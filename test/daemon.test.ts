@@ -96,8 +96,14 @@ const records = (): AgentRecord[] =>
 
 const stateOf = (id: number) => tasks().find((t) => t.id === id)!;
 const settled = (id: number) => () => stateOf(id).state === "failed";
+// Every agent run so far has finished. The waiting line is printed when the ask is
+// recorded, before the agent exits, so tests that need the run over check this too.
+const runsOver = () => {
+  const events = records().map((r) => r.event);
+  return events.filter((e) => e === "start").length === events.filter((e) => e === "end").length;
+};
 const waiting = (id: number) => () =>
-  lines.some((l) => l.includes(`Task ${id}: waiting for the developer`));
+  lines.some((l) => l.includes(`Task ${id}: waiting for the developer`)) && runsOver();
 const openAsks = () => {
   const db = openDatabase();
   const asks = listOpenAsks(db);
@@ -346,7 +352,8 @@ describe("daemon resume", () => {
   const starts = () => records().filter((r) => r.event === "start");
   const arg = (r: AgentRecord, flag: string) => r.args[r.args.indexOf(flag) + 1];
   const waitingOn = (id: number, askId: number) => () =>
-    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${askId})`));
+    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${askId})`)) &&
+    runsOver();
   const tokenOf = (r: AgentRecord) => JSON.parse(r.mcpConfig!).mcpServers.switch;
   const listTools = async (r: AgentRecord) => {
     const { url, headers } = tokenOf(r);
@@ -391,6 +398,20 @@ describe("daemon resume", () => {
     await until(settled(1), "task 1 to fail");
     expect(stateOf(1).failureReason).toBe(`working directory not found: ${work}`);
     expect(starts()).toHaveLength(1);
+  });
+
+  it("says the task is waiting even when the answer comes before the agent exits", async () => {
+    runs({ ask: "apples or pears?", sleepMs: 1000 }, {});
+    addTask("ask about fruit");
+    await start();
+    await until(() => records().some((r) => r.event === "ask"), "the agent to ask");
+    answer(1, "pears");
+    await until(() => starts().length === 2, "the resumed run to start");
+    const waiting = lines.findIndex((l) => l.includes("Task 1: waiting for the developer (ask 1)"));
+    const resumed = lines.findIndex((l) => l.includes("Task 1: doing (resumed with the answer to ask 1)"));
+    expect(waiting).toBeGreaterThanOrEqual(0);
+    expect(resumed).toBeGreaterThan(waiting);
+    expect(lines.filter((l) => l.includes("waiting for the developer (ask 1)"))).toHaveLength(1);
   });
 
   it("gives the resumed run a new token and refuses the first run's", async () => {
@@ -484,7 +505,8 @@ describe("daemon and closed tasks", () => {
   };
   const starts = () => records().filter((r) => r.event === "start");
   const waitingOn = (id: number, askId: number) => () =>
-    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${askId})`));
+    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${askId})`)) &&
+    runsOver();
   const polls = (n: number) => new Promise((r) => setTimeout(r, 20 * n));
 
   it("leaves a task closed while in attention alone", async () => {
