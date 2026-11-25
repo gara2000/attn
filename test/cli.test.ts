@@ -1,24 +1,38 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { askDeveloper, claimNextReadyTask, openDatabase } from "../src/core/index.js";
+import { askDeveloper, claimNextReadyTask, listTasks, openDatabase } from "../src/core/index.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let home: string;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "switch-cli-"));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "switch-cli-"))); // macOS: tmpdir is behind a symlink
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 function run(...args: string[]) {
+  return runIn(process.cwd(), ...args);
+}
+
+function runIn(cwd: string, ...args: string[]) {
   const r = spawnSync(process.execPath, [CLI, ...args], {
+    cwd,
     env: { ...process.env, SWITCH_HOME: home },
     encoding: "utf8",
   });
   return { out: r.stdout, err: r.stderr, code: r.status };
+}
+
+function storedDirs(): (string | null)[] {
+  process.env.SWITCH_HOME = home;
+  const db = openDatabase();
+  const dirs = listTasks(db, { all: true }).map((t) => t.dir);
+  db.close();
+  delete process.env.SWITCH_HOME;
+  return dirs;
 }
 
 function ask(question: string): void {
@@ -45,7 +59,7 @@ describe("cli", () => {
     const first = run("tasks");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 5; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 6; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("tasks").err).toBe("");
@@ -66,11 +80,40 @@ describe("cli", () => {
     }
   });
 
-  it("creates a task", () => {
-    expect(run("create", "fix the login bug")).toMatchObject({
-      out: "Created task 1 (ready)\n",
+  it("creates a task in the directory it is run from", () => {
+    const here = join(home, "here");
+    mkdirSync(here);
+    expect(runIn(here, "create", "fix the login bug")).toMatchObject({
+      out: `Created task 1 (ready) in ${here}\n`,
       code: 0,
     });
+    expect(storedDirs()).toEqual([here]);
+  });
+
+  it("creates a task in the directory given with --dir, absolute or relative", () => {
+    const a = join(home, "a");
+    mkdirSync(join(a, "b"), { recursive: true });
+    expect(run("create", "--dir", a, "one")).toMatchObject({
+      out: `Created task 1 (ready) in ${a}\n`,
+      code: 0,
+    });
+    expect(runIn(a, "create", "--dir", "b", "two")).toMatchObject({
+      out: `Created task 2 (ready) in ${join(a, "b")}\n`,
+      code: 0,
+    });
+    expect(storedDirs()).toEqual([a, join(a, "b")]);
+  });
+
+  it.each([
+    ["a missing path", "nowhere", /nowhere does not exist/],
+    ["a file", "file.txt", /file\.txt is not a directory/],
+  ])("refuses %s as --dir and stores nothing", (_, name, message) => {
+    writeFileSync(join(home, "file.txt"), "");
+    const r = run("create", "--dir", join(home, name), "x");
+    expect(r.code).toBe(1);
+    expect(r.out).toBe("");
+    expect(r.err).toMatch(message);
+    expect(storedDirs()).toEqual([]);
   });
 
   it.each([[[]], [["   "]]])("refuses a missing or blank description %j", (args) => {

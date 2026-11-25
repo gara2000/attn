@@ -1,8 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 export type TaskState = "ready" | "doing" | "attention" | "done" | "failed" | "dropped";
 
@@ -16,6 +16,8 @@ export interface Task {
   createdAt: string;
   sessionId: string | null;
   failureReason: string | null;
+  /** Absolute path the agent works in; null for tasks created before directories were recorded. */
+  dir: string | null;
 }
 
 // Ordered schema steps. PRAGMA user_version records how many have been applied.
@@ -65,6 +67,8 @@ const MIGRATIONS: string[] = [
    INSERT INTO sqlite_sequence (name, seq) SELECT 'tasks', seq FROM tasks_seq;
    DROP TABLE temp.tasks_copy;
    DROP TABLE temp.tasks_seq`,
+  // The directory the task's agent works in. Older rows keep NULL: the daemon's directory.
+  `ALTER TABLE tasks ADD COLUMN dir TEXT`,
 ];
 
 export function switchHome(): string {
@@ -159,9 +163,10 @@ interface TaskRow {
   created_at: string;
   session_id: string | null;
   failure_reason: string | null;
+  dir: string | null;
 }
 
-const COLUMNS = "id, description, state, created_at, session_id, failure_reason";
+const COLUMNS = "id, description, state, created_at, session_id, failure_reason, dir";
 
 function toTask(r: TaskRow): Task {
   return {
@@ -171,15 +176,34 @@ function toTask(r: TaskRow): Task {
     createdAt: r.created_at,
     sessionId: r.session_id,
     failureReason: r.failure_reason,
+    dir: r.dir,
   };
 }
 
-export function createTask(db: DatabaseSync, description: string): Task {
+export class WorkingDirectoryError extends Error {
+  constructor(path: string, problem: "does not exist" | "is not a directory") {
+    super(`${path} ${problem}; a task's directory must be an existing directory.`);
+    this.name = "WorkingDirectoryError";
+  }
+}
+
+/** Whether `path` names an existing directory. */
+export function isDirectory(path: string): boolean {
+  return statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+}
+
+// Create a Ready task whose agent works in `dir`, made absolute against the
+// caller's working directory. Refused unless `dir` is an existing directory.
+export function createTask(db: DatabaseSync, description: string, dir: string): Task {
   const trimmed = description.trim();
   if (trimmed === "") throw new Error("A task description is required");
+  const absolute = resolve(dir);
+  const stat = statSync(absolute, { throwIfNoEntry: false });
+  if (stat === undefined) throw new WorkingDirectoryError(absolute, "does not exist");
+  if (!stat.isDirectory()) throw new WorkingDirectoryError(absolute, "is not a directory");
   const row = db
-    .prepare(`INSERT INTO tasks (description) VALUES (?) RETURNING ${COLUMNS}`)
-    .get(trimmed) as unknown as TaskRow;
+    .prepare(`INSERT INTO tasks (description, dir) VALUES (?, ?) RETURNING ${COLUMNS}`)
+    .get(trimmed, absolute) as unknown as TaskRow;
   return toTask(row);
 }
 

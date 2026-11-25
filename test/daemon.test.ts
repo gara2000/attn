@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -29,13 +29,16 @@ const ENV_KEYS = [
 ];
 
 let home: string;
+let work: string;
 let record: string;
 let lines: string[];
 let daemons: Daemon[];
 
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "switch-daemon-"));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "switch-daemon-"))); // macOS: tmpdir is behind a symlink
   record = join(home, "record.jsonl");
+  work = join(home, "work");
+  mkdirSync(work);
   lines = [];
   daemons = [];
   for (const k of ENV_KEYS) delete process.env[k];
@@ -56,9 +59,9 @@ async function start(): Promise<Daemon> {
   return started.daemon;
 }
 
-function addTask(description: string): void {
+function addTask(description: string, dir = work): void {
   const db = openDatabase();
-  createTask(db, description);
+  createTask(db, description, dir);
   db.close();
 }
 
@@ -128,7 +131,7 @@ describe("daemon", () => {
     expect(stateOf(1).failureReason).toMatch(/^could not start: /);
   });
 
-  it("gives the agent the description, the stored session id and the daemon's directory", async () => {
+  it("gives the agent the description, the stored session id and the task's directory", async () => {
     addTask("fix the login bug");
     await start();
     await until(settled(1), "task 1 to fail");
@@ -144,7 +147,38 @@ describe("daemon", () => {
         "--dangerously-skip-permissions",
       ]),
     );
-    expect(first!.cwd).toBe(process.cwd());
+    expect(first!.cwd).toBe(work);
+    expect(lines.some((l) => l.endsWith(`Task 1: doing (session ${task.sessionId}) in ${work}`))).toBe(true);
+  });
+
+  it("starts each task's agent in that task's own directory", async () => {
+    const other = join(home, "other");
+    mkdirSync(other);
+    addTask("one");
+    addTask("two", other);
+    await start();
+    await until(settled(2), "task 2 to fail");
+    expect(records().filter((r) => r.event === "start").map((r) => r.cwd)).toEqual([work, other]);
+  });
+
+  it("fails a task whose directory is gone, without starting an agent", async () => {
+    addTask("x");
+    rmSync(work, { recursive: true });
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe(`working directory not found: ${work}`);
+    expect(records()).toEqual([]);
+    expect(lines.some((l) => l.includes(`Task 1: failed — working directory not found: ${work}`))).toBe(true);
+  });
+
+  it("runs a task created before directories were recorded in the daemon's directory", async () => {
+    addTask("old");
+    const db = openDatabase();
+    db.exec("UPDATE tasks SET dir = NULL");
+    db.close();
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(records()[0]!.cwd).toBe(process.cwd());
   });
 
   it("passes --model only when SWITCH_MODEL is set", async () => {
@@ -343,7 +377,20 @@ describe("daemon resume", () => {
     expect(arg(second!, "--append-system-prompt")).toBe(AGENT_INSTRUCTIONS);
     expect(stateOf(1)).toMatchObject({ state: "attention", sessionId: session, failureReason: null });
     expect(openAsks()).toMatchObject([{ id: 2, taskId: 1, question: "done, check fruit.txt" }]);
-    expect(lines.some((l) => l.includes("Task 1: doing (resumed with the answer to ask 1)"))).toBe(true);
+    expect(lines.some((l) => l.includes(`Task 1: doing (resumed with the answer to ask 1) in ${work}`))).toBe(true);
+    expect(starts().map((r) => r.cwd)).toEqual([work, work]);
+  });
+
+  it("fails a resume whose directory has gone, without starting an agent", async () => {
+    runs({ ask: "q" }, {});
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait on ask 1");
+    rmSync(work, { recursive: true });
+    answer(1, "a");
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe(`working directory not found: ${work}`);
+    expect(starts()).toHaveLength(1);
   });
 
   it("gives the resumed run a new token and refuses the first run's", async () => {

@@ -2,7 +2,7 @@
 
 Switch is a task workspace for a developer who runs several Claude Code sessions in parallel. Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue. Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
 
-**Status:** The full loop runs from the command line. You create a task; `switch daemon` runs Claude Code on Ready tasks, one at a time. When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch asks` shows the question. `switch answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch close` ends the task as Done; `switch close --drop` ends it as Dropped. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`). See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
+**Status:** The full loop runs from the command line. You create a task; `switch daemon` runs Claude Code on Ready tasks, one at a time. When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch asks` shows the question. `switch answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch close` ends the task as Done; `switch close --drop` ends it as Dropped. Each task records the directory its agent works in. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`). See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
 
 ## Install
 
@@ -32,17 +32,18 @@ The commands below use the installed `switch`. To try a checkout without install
 export SWITCH_HOME=$(mktemp -d)        # optional: keep data out of ~/.switch
 ```
 
-Start the daemon; it runs agents on Ready tasks:
+Start the daemon, from any directory; it runs agents on Ready tasks:
 
 ```bash
-mkdir /tmp/scratch && cd /tmp/scratch          # the agent works in this directory
 SWITCH_MODEL=haiku switch daemon     # Ctrl-C stops it
 ```
 
-Then, from another terminal (same `SWITCH_HOME`), take a task from creation to close:
+Then, from another terminal (same `SWITCH_HOME`), take a task from creation to close. Each task's agent works in the task's own directory: the one `switch create` is run in, or the one given with `--dir`:
 
 ```bash
+mkdir /tmp/scratch && cd /tmp/scratch
 switch create "Ask me apples or pears, then write my answer to fruit.txt"
+                          # Created task 1 (ready) in /tmp/scratch (macOS: /private/tmp/scratch)
 switch tasks              # 1  doing  …
 switch asks               # Ask 1: the agent's question
 switch answer 1 "pears"   # the daemon resumes the agent with your answer
@@ -54,9 +55,11 @@ switch tasks --all        # closed tasks too: 1  done  …
 
 To abandon a task instead, `close <task-id> --drop` ends it as Dropped. A task can be closed whenever no agent is working on it (Attention, Ready or Failed); closing a Doing task is refused.
 
+`switch create --dir <path> "<description>"` puts the task's agent in `<path>` instead; a relative path is taken from where you run the command. The directory must exist, or `create` refuses. If it has been removed by the time the agent is about to start or resume, the task ends Failed (`working directory not found: <path>`). Tasks created before Switch recorded directories run where the daemon was started.
+
 An answered task goes back to Ready and is resumed before any task not yet started, even if you answered while the daemon was stopped.
 
-**Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the directory where the daemon is started. Start the daemon in an empty scratch directory, never in a real project. Each task's agent output is in `$SWITCH_HOME/logs/task-<id>.log` (default `~/.switch/logs`). `SWITCH_MODEL` picks the model; without it Claude Code's default is used.
+**Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the task's directory. Create tasks in an empty scratch directory, never in a real project. Each task's agent output is in `$SWITCH_HOME/logs/task-<id>.log` (default `~/.switch/logs`). `SWITCH_MODEL` picks the model; without it Claude Code's default is used.
 
 ## More
 

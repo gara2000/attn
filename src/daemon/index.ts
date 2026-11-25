@@ -5,6 +5,7 @@ import {
   claimNextReadyTask,
   failDoingTasks,
   failTask,
+  isDirectory,
   openAskFor,
   openDatabase,
   switchHome,
@@ -100,11 +101,18 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
 
   function launch(task: ClaimedTask): void {
     const { resume } = task;
+    // Tasks created before directories were recorded run where the daemon runs.
+    const cwd = task.dir ?? process.cwd();
     say(
       resume === undefined
-        ? `Task ${task.id}: doing (session ${task.sessionId})`
-        : `Task ${task.id}: doing (resumed with the answer to ask ${resume.askId})`,
+        ? `Task ${task.id}: doing (session ${task.sessionId}) in ${cwd}`
+        : `Task ${task.id}: doing (resumed with the answer to ask ${resume.askId}) in ${cwd}`,
     );
+    if (!isDirectory(cwd)) {
+      const reason = `working directory not found: ${cwd}`;
+      if (failTask(db, task.id, reason)) say(`Task ${task.id}: failed — ${reason}`);
+      return;
+    }
     const logFd = openSync(join(home, "logs", `task-${task.id}.log`), "a");
     const token = endpoint.issueToken(task.id);
     const mcpConfig = join(home, "runs", `task-${task.id}.mcp.json`);
@@ -134,7 +142,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     args.push("--append-system-prompt", AGENT_INSTRUCTIONS, "--mcp-config", mcpConfig);
 
     const child = spawn(process.env.SWITCH_CLAUDE_BIN || "claude", args, {
-      cwd: process.cwd(),
+      cwd,
       stdio: ["ignore", logFd, logFd],
     });
     const finished = new Promise<void>((resolve) => {
