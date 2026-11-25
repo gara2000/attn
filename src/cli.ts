@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { createTask, listTasks, openDatabase } from "./core/index.js";
+import { startDaemon } from "./daemon/index.js";
 
 const USAGE = `Usage:
   switch create "<description>"   Create a task
   switch tasks                    List tasks
+  switch daemon                   Run agents on Ready tasks (until Ctrl-C)
 `;
 
 const MAX_DESCRIPTION = 60;
@@ -14,7 +16,7 @@ function oneLine(text: string): string {
   return flat.length > MAX_DESCRIPTION ? flat.slice(0, MAX_DESCRIPTION - 1) + "…" : flat;
 }
 
-function main(argv: string[]): number {
+async function main(argv: string[]): Promise<number> {
   let positionals: string[];
   let help: boolean;
   try {
@@ -60,10 +62,26 @@ function main(argv: string[]): number {
     const idWidth = Math.max(...tasks.map((t) => String(t.id).length));
     const stateWidth = Math.max(...tasks.map((t) => t.state.length));
     for (const t of tasks) {
+      const reason = t.state === "failed" && t.failureReason ? `  (${t.failureReason})` : "";
       process.stdout.write(
-        `${String(t.id).padStart(idWidth)}  ${t.state.padEnd(stateWidth)}  ${oneLine(t.description)}\n`,
+        `${String(t.id).padStart(idWidth)}  ${t.state.padEnd(stateWidth)}  ${oneLine(t.description)}${reason}\n`,
       );
     }
+    return 0;
+  }
+
+  if (command === "daemon") {
+    const started = startDaemon();
+    if ("alreadyRunning" in started) {
+      process.stderr.write(`A daemon is already running (pid ${started.alreadyRunning}).\n`);
+      return 1;
+    }
+    const { daemon } = started;
+    await new Promise<void>((resolve) => {
+      const stop = () => void daemon.stop().then(resolve);
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+    });
     return 0;
   }
 
@@ -71,4 +89,4 @@ function main(argv: string[]): number {
   return 1;
 }
 
-process.exitCode = main(process.argv.slice(2));
+process.exitCode = await main(process.argv.slice(2));
