@@ -9,11 +9,12 @@ import {
   listOpenAsks,
   listTasks,
   openDatabase,
+  retryTask,
   type Task,
 } from "../src/core/index.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { ASK_RECORDED } from "../src/daemon/endpoint.js";
-import { AGENT_INSTRUCTIONS, resumePrompt } from "../src/daemon/instructions.js";
+import { AGENT_INSTRUCTIONS, RETRY_PROMPT, resumePrompt } from "../src/daemon/instructions.js";
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const ENV_KEYS = [
@@ -522,5 +523,131 @@ describe("daemon and closed tasks", () => {
     expect(withDb((db) => db.prepare("SELECT delivered_at FROM asks").all())).toEqual([
       { delivered_at: null },
     ]);
+  });
+});
+
+describe("daemon retry", () => {
+  const runs = (...plans: object[]) => {
+    process.env.FAKE_AGENT_RUNS = JSON.stringify(plans);
+  };
+  const retry = (id: number, fresh = false) => {
+    const db = openDatabase();
+    retryTask(db, id, { fresh });
+    db.close();
+  };
+  const starts = () => records().filter((r) => r.event === "start");
+  const arg = (r: AgentRecord, flag: string) => r.args[r.args.indexOf(flag) + 1];
+  const waitingOn = (id: number, askId: number) => () =>
+    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${askId})`));
+  const startedTwice = () => starts().length === 2;
+
+  // Each failure reason, then a retry: the second run resumes the first one's session.
+  it.each([
+    ["exited without asking", {}],
+    ["exit code 1", { exit: 1 }],
+  ])("resumes the session of a task failed with '%s'", async (reason, plan) => {
+    runs(plan, { ask: "done" });
+    addTask("x");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe(reason);
+    const session = stateOf(1).sessionId!;
+    retry(1);
+    await until(waitingOn(1, 1), "the retried run to ask");
+    const [, second] = starts();
+    expect(second!.args.slice(0, 2)).toEqual(["-p", RETRY_PROMPT]);
+    expect(arg(second!, "--resume")).toBe(session);
+    expect(second!.args).not.toContain("--session-id");
+    expect(arg(second!, "--append-system-prompt")).toBe(AGENT_INSTRUCTIONS);
+    expect(lines.some((l) => l.includes(`Task 1: doing (retry, session resumed) in ${work}`))).toBe(true);
+    expect(stateOf(1)).toMatchObject({ state: "attention", sessionId: session, failureReason: null });
+  });
+
+  it("resumes the session of a task failed with 'daemon stopped', once restarted", async () => {
+    runs({ sleepMs: 30000 }, { ask: "done" });
+    addTask("x");
+    await start();
+    await until(() => starts().length === 1, "the agent to start");
+    await daemons.pop()!.stop();
+    expect(stateOf(1)).toMatchObject({ state: "failed", failureReason: "daemon stopped" });
+    const session = stateOf(1).sessionId!;
+    lines = [];
+    await start();
+    retry(1);
+    await until(waitingOn(1, 1), "the retried run to ask");
+    expect(arg(starts()[1]!, "--resume")).toBe(session);
+    expect(starts()[1]!.args[1]).toBe(RETRY_PROMPT);
+  });
+
+  it("starts a new session from the description with --fresh", async () => {
+    runs({}, {});
+    addTask("fix the login bug");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    const old = stateOf(1).sessionId!;
+    retry(1, true);
+    await until(startedTwice, "the fresh run to start");
+    await until(settled(1), "task 1 to fail again");
+    const second = starts()[1]!;
+    const session = stateOf(1).sessionId!;
+    expect(session).not.toBe(old);
+    expect(second.args.slice(0, 2)).toEqual(["-p", "fix the login bug"]);
+    expect(arg(second, "--session-id")).toBe(session);
+    expect(second.args).not.toContain("--resume");
+    expect(lines.some((l) => l.includes(`Task 1: doing (session ${session})`))).toBe(true);
+  });
+
+  it("fails a retried task again with the new reason", async () => {
+    runs({}, { exit: 2 });
+    addTask("x");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    retry(1);
+    await until(startedTwice, "the retry to start");
+    await until(settled(1), "task 1 to fail again");
+    expect(stateOf(1).failureReason).toBe("exit code 2");
+  });
+
+  it("keeps the ask history of a retried task and records its next ask", async () => {
+    runs({ ask: "q1" }, {}, { ask: "q2" });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to ask");
+    const db = openDatabase();
+    answerAsk(db, 1, "a1");
+    db.close();
+    await until(settled(1), "the resumed run to fail");
+    retry(1);
+    await until(waitingOn(1, 2), "the retried run to ask");
+    const third = starts()[2]!;
+    expect(third.args[1]).toBe(RETRY_PROMPT);
+    expect(arg(third, "--resume")).toBe(arg(starts()[1]!, "--resume"));
+    const db2 = openDatabase();
+    const asks = db2.prepare("SELECT question, answer FROM asks ORDER BY id").all();
+    db2.close();
+    expect(asks).toEqual([
+      { question: "q1", answer: "a1" },
+      { question: "q2", answer: null },
+    ]);
+  });
+
+  it("runs an answered task, then a retried one, then one never started", async () => {
+    runs({ ask: "q" }, {}, {}, {}, {});
+    addTask("asks"); // 1
+    addTask("fails"); // 2
+    await start();
+    await until(() => settled(2)(), "task 2 to fail");
+    await daemons.pop()!.stop();
+    addTask("new"); // 3
+    retry(2);
+    const db = openDatabase();
+    answerAsk(db, 1, "a");
+    db.close();
+    await start();
+    await until(() => starts().length === 5, "all three to run");
+    const [, , answered, retried, fresh] = starts();
+    expect(answered!.args[1]).toContain("You asked the developer");
+    expect(retried!.args[1]).toBe(RETRY_PROMPT);
+    expect(fresh!.args.slice(0, 2)).toEqual(["-p", "new"]);
   });
 });

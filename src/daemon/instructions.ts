@@ -19,3 +19,6 @@ ${answer}
 
 Continue the task with this answer. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
 }
+
+// The prompt of a retried run, which resumes the session of a run that failed.
+export const RETRY_PROMPT = `Your previous run on this task was interrupted before you handed it back. Look at what is already done, then continue the task. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;

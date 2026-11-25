@@ -18,7 +18,7 @@ Every component exists to serve one of these steps.
 |---|---|---|
 | Core | The database file and every operation on it | working |
 | CLI | Argument parsing and output | working |
-| Daemon | The polling loop, the agent processes (first starts and resumes with an answer), the agent tool endpoint (MCP over HTTP) and the per-run tokens | working |
+| Daemon | The polling loop, the agent processes (first starts, resumes with an answer, and retries), the agent tool endpoint (MCP over HTTP) and the per-run tokens | working |
 
 Status is one of: planned, skeleton, working.
 
@@ -53,7 +53,7 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — Answering puts the task back in Ready; the daemon resumes rather than starts fresh because the task has an answered ask it has not delivered yet.
 - 2026-11-25 — The answer reaches the agent inside the resume prompt (the question, then the answer); there is no tool for reading answers.
 - 2026-11-25 — When the daemon is free, tasks waiting to resume go before tasks never started.
-- 2026-11-25 — A session that cannot be resumed makes the task Failed with the reason, by the existing rule; no fresh-session fallback, no retry.
+- 2026-11-25 — A session that cannot be resumed makes the task Failed with the reason, by the existing rule; no automatic fresh-session fallback and no automatic retry.
 - 2026-11-25 — The developer answers with `switch answer <ask-id> "text"`; no standard input, no editor.
 - 2026-11-25 — A task can be closed only when no agent is running on it (Attention, Ready or Failed); closing a Doing task is refused.
 - 2026-11-25 — Closing leaves an open ask's row unchanged; `switch asks` lists only asks whose task is in Attention.
@@ -65,3 +65,6 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — The directory is made absolute when the task is created and must be an existing directory, or `create` refuses; the check lives in the core so every caller gets it.
 - 2026-11-25 — If the task's directory no longer exists when its agent is about to start or resume, the task is Failed with `working directory not found: <path>`; no agent is started.
 - 2026-11-25 — Tasks created before directories were recorded have none and run in the daemon's directory, as before.
+- 2026-11-25 — `switch retry <task-id>` puts a Failed task back to Ready and clears its failure reason; only Failed tasks can be retried. Retrying is always the developer's action: no automatic retries, no retry limit.
+- 2026-11-25 — A retry resumes the task's session (`--resume`) with a fixed prompt saying the previous run was interrupted (in `src/daemon/instructions.ts`); `switch retry --fresh` clears the session id instead, so the task starts over like one never started, without memory of earlier asks.
+- 2026-11-25 — A retry needs no schema change: a Ready task with a session id and no undelivered answer is a retry. When the daemon is free, tasks with a fresh answer go first, then retried tasks, then tasks never started.

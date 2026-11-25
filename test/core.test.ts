@@ -34,6 +34,8 @@ import {
   failTask,
   listTasks,
   openDatabase,
+  retryTask,
+  TaskNotFailedError,
   WorkingDirectoryError,
 } from "../src/core/index.js";
 
@@ -450,9 +452,12 @@ describe("answers", () => {
     answerAsk(db, askId, "pears");
     expect(claimNextReadyTask(db)!.resume?.askId).toBe(askId);
     expect((asksRows(db)[0] as { delivered_at: string }).delivered_at).toMatch(/^\d{4}-\d\d-\d\dT/);
-    // Even if the task were Ready again, the delivered answer is not handed out again.
+    // Even if the task were Ready again, the delivered answer is not handed out again:
+    // with its session id and no undelivered answer, it would be claimed as a retry.
     db.prepare("UPDATE tasks SET state = 'ready' WHERE id = ?").run(taskId);
-    expect(claimNextReadyTask(db)).toBeUndefined();
+    const again = claimNextReadyTask(db)!;
+    expect(again.resume).toBeUndefined();
+    expect(again.retry).toBe(true);
     db.close();
   });
 });
@@ -663,6 +668,140 @@ describe("closing", () => {
     expect(claimNextReadyTask(db)).toBeUndefined();
     expect(asksRows(db)).toMatchObject([{ id: askId, answer: "pears", delivered_at: null }]);
     expect(listTasks(db, { all: true }).map((t) => t.state)).toEqual(["done", "dropped"]);
+    db.close();
+  });
+});
+
+describe("retrying", () => {
+  type Db = ReturnType<typeof openDatabase>;
+  const stateOf = (db: Db, id: number) => listTasks(db, { all: true }).find((t) => t.id === id)!;
+  // A task whose run started and failed. Returns its id and session id.
+  const failedTask = (db: Db, description = "x", reason = "daemon stopped") => {
+    createTask(db, description, home);
+    const task = claimNextReadyTask(db)!;
+    failTask(db, task.id, reason);
+    return { taskId: task.id, session: task.sessionId! };
+  };
+  const askRows = (db: Db) => db.prepare("SELECT * FROM asks ORDER BY id").all();
+
+  it("sets a failed task ready, clears its reason and keeps its session id", () => {
+    const db = openDatabase();
+    const { taskId, session } = failedTask(db);
+    expect(retryTask(db, taskId)).toMatchObject({
+      id: taskId,
+      state: "ready",
+      failureReason: null,
+      sessionId: session,
+    });
+    expect(stateOf(db, taskId)).toMatchObject({ state: "ready", failureReason: null, sessionId: session });
+    db.close();
+  });
+
+  it("clears the session id too with fresh", () => {
+    const db = openDatabase();
+    const { taskId } = failedTask(db);
+    expect(retryTask(db, taskId, { fresh: true })).toMatchObject({
+      state: "ready",
+      failureReason: null,
+      sessionId: null,
+    });
+    db.close();
+  });
+
+  it("refuses an unknown task", () => {
+    const db = openDatabase();
+    expect(() => retryTask(db, 99)).toThrow(UnknownTaskError);
+    db.close();
+  });
+
+  it.each(["ready", "doing", "attention", "done", "dropped"])(
+    "refuses a %s task and changes nothing",
+    (state) => {
+      const db = openDatabase();
+      const { taskId } = failedTask(db);
+      db.prepare("UPDATE tasks SET state = ?, failure_reason = 'kept' WHERE id = ?").run(state, taskId);
+      const before = stateOf(db, taskId);
+      expect(() => retryTask(db, taskId)).toThrow(TaskNotFailedError);
+      expect(() => retryTask(db, taskId, { fresh: true })).toThrow(
+        `Task ${taskId} is ${state}, not failed; only a failed task can be retried.`,
+      );
+      expect(stateOf(db, taskId)).toEqual(before);
+      db.close();
+    },
+  );
+
+  it("claims a retried task with its session, marked as a retry", () => {
+    const db = openDatabase();
+    const { taskId, session } = failedTask(db);
+    retryTask(db, taskId);
+    const claimed = claimNextReadyTask(db)!;
+    expect(claimed).toMatchObject({ id: taskId, state: "doing", sessionId: session, retry: true });
+    expect(claimed.resume).toBeUndefined();
+    db.close();
+  });
+
+  it("claims a task retried with fresh as a first start, with a new session id", () => {
+    const db = openDatabase();
+    const { taskId, session } = failedTask(db);
+    retryTask(db, taskId, { fresh: true });
+    const claimed = claimNextReadyTask(db)!;
+    expect(claimed.id).toBe(taskId);
+    expect(claimed.retry).toBeUndefined();
+    expect(claimed.resume).toBeUndefined();
+    expect(claimed.sessionId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(claimed.sessionId).not.toBe(session);
+    db.close();
+  });
+
+  it("claims answered tasks first, then retried tasks oldest first, then tasks never started", () => {
+    const db = openDatabase();
+    createTask(db, "new early", home); // 1: never started, yet the oldest
+    db.prepare("UPDATE tasks SET state = 'dropped' WHERE id = 1").run();
+    const r1 = failedTask(db, "retried a"); // 2
+    const r2 = failedTask(db, "retried b"); // 3
+    createTask(db, "asked", home); // 4
+    const asked = claimNextReadyTask(db)!;
+    const { id: askId } = askDeveloper(db, asked.id, "q?");
+    db.prepare("UPDATE tasks SET state = 'ready' WHERE id = 1").run();
+    retryTask(db, r2.taskId);
+    retryTask(db, r1.taskId);
+    answerAsk(db, askId, "a");
+    createTask(db, "new late", home); // 5
+    const order = Array.from({ length: 5 }, () => claimNextReadyTask(db));
+    expect(order.map((t) => t?.description)).toEqual([
+      "asked",
+      "retried a",
+      "retried b",
+      "new early",
+      "new late",
+    ]);
+    expect(order.map((t) => (t?.resume ? "answer" : t?.retry ? "retry" : "new"))).toEqual([
+      "answer",
+      "retry",
+      "retry",
+      "new",
+      "new",
+    ]);
+    expect(claimNextReadyTask(db)).toBeUndefined();
+    db.close();
+  });
+
+  it("keeps the ask history of a task that failed after its answers were delivered", () => {
+    const db = openDatabase();
+    createTask(db, "x", home);
+    const task = claimNextReadyTask(db)!;
+    answerAsk(db, askDeveloper(db, task.id, "first?").id, "one");
+    claimNextReadyTask(db);
+    answerAsk(db, askDeveloper(db, task.id, "second?").id, "two");
+    claimNextReadyTask(db);
+    failTask(db, task.id, "exit code 1");
+    const before = askRows(db);
+    retryTask(db, task.id);
+    const claimed = claimNextReadyTask(db)!;
+    expect(claimed).toMatchObject({ id: task.id, retry: true, sessionId: task.sessionId });
+    expect(claimed.resume).toBeUndefined();
+    expect(askRows(db)).toEqual(before);
+    expect(before).toHaveLength(2);
     db.close();
   });
 });
