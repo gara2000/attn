@@ -38,6 +38,8 @@ import {
   clearWorktree,
   closedTasksWithWorktree,
   retryTask,
+  getTask,
+  listAsksForTask,
   TaskNotFailedError,
   WorkingDirectoryError,
 } from "../src/core/index.js";
@@ -928,5 +930,54 @@ describe("backup before a schema change", () => {
     );
     expect(files).not.toContain("switch-v4-20250101T000000000Z.db");
     expect(files).not.toContain("switch-v3-20250102T000000000Z.db");
+  });
+});
+
+describe("one task and its asks", () => {
+  it("returns a task by id in any state, with its recorded fields", () => {
+    const db = openDatabase();
+    createTask(db, "first", home);
+    createTask(db, "second", home);
+    const task = claimNextReadyTask(db)!;
+    failTask(db, task.id, "boom");
+    expect(getTask(db, 1)).toMatchObject({ id: 1, description: "first", state: "failed", failureReason: "boom", dir: home });
+    expect(getTask(db, 2)).toMatchObject({ id: 2, description: "second", state: "ready", failureReason: null });
+    db.close();
+  });
+
+  it("refuses an unknown task", () => {
+    const db = openDatabase();
+    expect(() => getTask(db, 9)).toThrow(UnknownTaskError);
+    expect(() => listAsksForTask(db, 9)).toThrow(UnknownTaskError);
+    expect(() => getTask(db, 9)).toThrow("Task 9 does not exist.");
+    db.close();
+  });
+
+  it("lists no asks for a task that never asked", () => {
+    const db = openDatabase();
+    createTask(db, "x", home);
+    expect(listAsksForTask(db, 1)).toEqual([]);
+    db.close();
+  });
+
+  it("lists a task's asks oldest first, answered and open, and only its own", () => {
+    const db = openDatabase();
+    createTask(db, "mine", home);
+    createTask(db, "other", home);
+    let claimed = claimNextReadyTask(db)!;
+    askDeveloper(db, claimed.id, "first?\nline two");
+    answerAsk(db, 1, "yes\nand more");
+    claimed = claimNextReadyTask(db)!; // resumes task 1
+    askDeveloper(db, claimed.id, "second?");
+    claimed = claimNextReadyTask(db)!; // task 2
+    askDeveloper(db, claimed.id, "other's?");
+    const asks = listAsksForTask(db, 1);
+    expect(asks).toMatchObject([
+      { id: 1, taskId: 1, question: "first?\nline two", answer: "yes\nand more" },
+      { id: 2, taskId: 1, question: "second?", answer: null, answeredAt: null },
+    ]);
+    expect(asks[0]!.answeredAt).toMatch(/^\d{4}-/);
+    expect(listAsksForTask(db, 2).map((a) => a.id)).toEqual([3]);
+    db.close();
   });
 });
