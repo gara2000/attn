@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { openDatabase } from "../src/core/index.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let home: string;
@@ -55,11 +56,47 @@ describe("cli", () => {
     expect(line.endsWith("…")).toBe(true);
   });
 
+  it("shows the reason after the description of a failed task", () => {
+    run("create", "fix the login bug");
+    process.env.SWITCH_HOME = home;
+    const db = openDatabase();
+    db.exec("UPDATE tasks SET state = 'failed', failure_reason = 'exit code 1'");
+    db.close();
+    delete process.env.SWITCH_HOME;
+    expect(run("tasks").out).toBe("1  failed  fix the login bug  (exit code 1)\n");
+  });
+
+  it("refuses to start a daemon when one is already running", () => {
+    writeFileSync(join(home, "daemon.pid"), `${process.pid}\n`);
+    const r = run("daemon");
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/already running/);
+  });
+
+  it("stops the daemon on SIGINT: exit 0, pid file removed", async () => {
+    const child = spawn(process.execPath, [CLI, "daemon"], {
+      env: { ...process.env, SWITCH_HOME: home },
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
+    const pidFile = join(home, "daemon.pid");
+    for (let i = 0; i < 250 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 20));
+    expect(existsSync(pidFile)).toBe(true);
+    child.kill("SIGINT");
+    expect(await exited).toBe(0);
+    expect(existsSync(pidFile)).toBe(false);
+    expect(out).toMatch(/Started/);
+    expect(out).toMatch(/Stopped/);
+  });
+
   it.each([[[]], [["--help"]]])("prints usage for %j", (args) => {
     const r = run(...args);
     expect(r.code).toBe(0);
     expect(r.out).toMatch(/switch create/);
     expect(r.out).toMatch(/switch tasks/);
+    expect(r.out).toMatch(/switch daemon/);
   });
 
   it("rejects unknown commands", () => {

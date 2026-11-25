@@ -18,12 +18,13 @@ Every component exists to serve one of these steps.
 |---|---|---|
 | Core | The database file and every operation on it | skeleton |
 | CLI | Argument parsing and output | skeleton |
+| Daemon | The polling loop and the agent processes | skeleton |
 
 Status is one of: planned, skeleton, working.
 
 ## How they connect
 
-`CLI → Core → SQLite file`. Dependencies point one way.
+`CLI → Core → SQLite file`, `Daemon → Core`, `Daemon → claude process`. Dependencies point one way.
 
 ## Decisions
 
@@ -37,3 +38,9 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — Tests: vitest.
 - 2026-11-25 — Layout: one package, npm, no monorepo; split when the GUI arrives.
 - 2026-11-25 — One core module owns the database and holds every operation; the CLI and the daemon's MCP endpoint both call it, and nothing else touches the tables.
+- 2026-11-25 — The daemon is a foreground command, `switch daemon`; Ctrl-C stops it, because it needs no service manager yet.
+- 2026-11-25 — The agent runs with `--dangerously-skip-permissions`; confinement is a later slice.
+- 2026-11-25 — On start, every task found in Doing is marked Failed, because nothing can be running for it.
+- 2026-11-25 — The agent's output goes to one log file per task, `logs/task-<id>.log` in the data directory.
+- 2026-11-25 — A Failed task records a short reason, shown by `switch tasks`.
+- 2026-11-25 — The agent uses Claude Code's default model unless `SWITCH_MODEL` is set.

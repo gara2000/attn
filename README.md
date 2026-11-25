@@ -2,7 +2,7 @@
 
 Switch is a task workspace for a developer who runs several Claude Code sessions in parallel. Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue. Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
 
-**Status:** Tasks can be created and listed from the command line. Agents, the daemon and the attention queue are not built yet; see [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
+**Status:** Tasks can be created and listed from the command line, and `switch daemon` runs Claude Code on Ready tasks, one at a time. The agent cannot ask for you yet, so every task ends Failed (`exited without asking`). The attention queue is not built yet; see [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
 
 ## Run it
 
@@ -15,6 +15,15 @@ export SWITCH_HOME=$(mktemp -d)        # optional: keep data out of ~/.switch
 node dist/cli.js create "fix the login bug"
 node dist/cli.js tasks
 ```
+
+Run agents on Ready tasks with the daemon (needs the `claude` command installed):
+
+```bash
+mkdir /tmp/scratch && cd /tmp/scratch          # the agent works in this directory
+SWITCH_MODEL=haiku node /path/to/switch/dist/cli.js daemon     # Ctrl-C stops it
+```
+
+**Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the directory where the daemon is started. Start the daemon in an empty scratch directory, never in a real project. Each task's agent output is in `$SWITCH_HOME/logs/task-<id>.log` (default `~/.switch/logs`). `SWITCH_MODEL` picks the model; without it Claude Code's default is used.
 
 ## More
 
