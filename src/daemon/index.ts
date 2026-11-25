@@ -3,14 +3,17 @@ import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } f
 import { join } from "node:path";
 import {
   claimNextReadyTask,
+  clearWorktree,
+  closedTasksWithWorktree,
   failDoingTasks,
   failTask,
   isDirectory,
-  openAskFor,
   openDatabase,
+  recordWorktree,
   switchHome,
   type ClaimedTask,
 } from "../core/index.js";
+import { addWorktree, baseRef, isClean, removeWorktree, repositoryOf } from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { AGENT_INSTRUCTIONS, RETRY_PROMPT, resumePrompt } from "./instructions.js";
 
@@ -86,7 +89,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   }
   let endpoint: ToolEndpoint;
   try {
-    endpoint = await startToolEndpoint(db);
+    // Said when the ask is recorded, not when the run ends: the developer may
+    // answer before the agent exits, and the ask is no longer open by then.
+    endpoint = await startToolEndpoint(db, {
+      onAsk: (ask) => say(`Task ${ask.taskId}: waiting for the developer (ask ${ask.id})`),
+    });
   } catch (err) {
     db.close();
     rmSync(pidFile, { force: true });
@@ -99,20 +106,65 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   let stopping = false;
   let agent: { task: ClaimedTask; child: ChildProcess; finished: Promise<void> } | undefined;
 
-  function launch(task: ClaimedTask): void {
+  // Closed tasks whose worktree was left because it had changes, told once per run.
+  const keptWorktrees = new Set<number>();
+
+  const fail = (id: number, reason: string) => {
+    if (failTask(db, id, reason)) say(`Task ${id}: failed — ${reason}`);
+  };
+
+  // Where the agent of a task whose directory exists runs: in the task's worktree
+  // when its directory is in a git repository, created on the first run that finds
+  // none recorded, else in the directory itself. Undefined when the task failed.
+  async function workingDirectory(task: ClaimedTask, dir: string): Promise<string | undefined> {
+    const repo = await repositoryOf(dir);
+    let worktree = task.worktree;
+    let branch = task.branch;
+    if (worktree === null) {
+      if (repo === undefined) return dir;
+      worktree = join(home, "worktrees", `task-${task.id}`);
+      branch = `switch/task-${task.id}`;
+      try {
+        mkdirSync(join(home, "worktrees"), { recursive: true });
+        await addWorktree(repo.root, worktree, branch, await baseRef(repo.root));
+      } catch (err) {
+        fail(task.id, `could not create worktree: ${(err as Error).message}`);
+        return undefined;
+      }
+      recordWorktree(db, task.id, worktree, branch);
+    } else if (!isDirectory(worktree)) {
+      fail(task.id, `worktree not found: ${worktree}`);
+      return undefined;
+    }
+    say(`Task ${task.id}: worktree ${worktree} on ${branch}`);
+    // A task created in a subdirectory of the repository starts in the same one.
+    const cwd = join(worktree, repo?.prefix ?? "");
+    if (!isDirectory(cwd)) {
+      fail(task.id, `working directory not found: ${cwd}`);
+      return undefined;
+    }
+    return cwd;
+  }
+
+  async function launch(task: ClaimedTask): Promise<void> {
     const { resume, retry } = task;
     // Tasks created before directories were recorded run where the daemon runs.
-    const cwd = task.dir ?? process.cwd();
+    const dir = task.dir ?? process.cwd();
     const how =
       resume !== undefined
         ? `resumed with the answer to ask ${resume.askId}`
         : retry
           ? "retry, session resumed"
           : `session ${task.sessionId}`;
-    say(`Task ${task.id}: doing (${how}) in ${cwd}`);
-    if (!isDirectory(cwd)) {
-      const reason = `working directory not found: ${cwd}`;
-      if (failTask(db, task.id, reason)) say(`Task ${task.id}: failed — ${reason}`);
+    say(`Task ${task.id}: doing (${how}) in ${dir}`);
+    if (!isDirectory(dir)) {
+      fail(task.id, `working directory not found: ${dir}`);
+      return;
+    }
+    const cwd = task.dir === null ? dir : await workingDirectory(task, dir);
+    if (cwd === undefined) return;
+    if (stopping) {
+      fail(task.id, "daemon stopped");
       return;
     }
     const logFd = openSync(join(home, "logs", `task-${task.id}.log`), "a");
@@ -160,9 +212,6 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         closeSync(logFd);
         if (failTask(db, task.id, stopping ? "daemon stopped" : reason)) {
           say(`Task ${task.id}: failed — ${stopping ? "daemon stopped" : reason}`);
-        } else {
-          const ask = openAskFor(db, task.id);
-          if (ask !== undefined) say(`Task ${task.id}: waiting for the developer (ask ${ask.id})`);
         }
         agent = undefined;
         resolve();
@@ -173,10 +222,48 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     agent = { task, child, finished };
   }
 
+  // Remove the worktree of each closed task, unless it has changes; its branch stays.
+  async function cleanUpWorktrees(): Promise<void> {
+    for (const task of closedTasksWithWorktree(db)) {
+      const worktree = task.worktree!;
+      if (!isDirectory(worktree)) {
+        clearWorktree(db, task.id);
+        continue;
+      }
+      let kept: string | undefined;
+      try {
+        if (await isClean(worktree)) {
+          await removeWorktree(worktree);
+          clearWorktree(db, task.id);
+          say(`Task ${task.id}: worktree ${worktree} removed (branch ${task.branch} kept)`);
+          continue;
+        }
+        kept = "it has uncommitted changes";
+      } catch (err) {
+        kept = (err as Error).message;
+      }
+      if (!keptWorktrees.has(task.id)) {
+        keptWorktrees.add(task.id);
+        say(`Task ${task.id}: worktree ${worktree} kept: ${kept}`);
+      }
+    }
+  }
+
+  async function poll(): Promise<void> {
+    if (!stopping && agent === undefined) {
+      const task = claimNextReadyTask(db);
+      if (task !== undefined) await launch(task);
+    }
+    if (!stopping) await cleanUpWorktrees();
+  }
+
+  // One poll at a time: a poll that waits on git must not overlap the next.
+  let polling: Promise<void> | undefined;
   function tick(): void {
-    if (stopping || agent !== undefined) return;
-    const task = claimNextReadyTask(db);
-    if (task !== undefined) launch(task);
+    if (polling !== undefined) return;
+    polling = poll().finally(() => {
+      polling = undefined;
+    });
   }
 
   tick();
@@ -189,6 +276,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       stopped ??= (async () => {
         stopping = true;
         clearInterval(timer);
+        await polling?.catch(() => undefined);
         if (agent !== undefined) {
           const { child, finished } = agent;
           child.kill("SIGTERM");

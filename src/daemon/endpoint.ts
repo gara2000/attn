@@ -8,6 +8,7 @@ import { z } from "zod";
 import {
   askDeveloper,
   AskAlreadyOpenError,
+  type Ask,
   EmptyQuestionError,
   TaskNotDoingError,
 } from "../core/index.js";
@@ -28,15 +29,20 @@ export interface ToolEndpoint {
   close(): Promise<void>;
 }
 
-function buildServer(db: DatabaseSync, taskId: number): McpServer {
+export interface ToolEndpointOptions {
+  /** Called once for each ask recorded, right after it is recorded; not for a refused ask. */
+  onAsk?: (ask: Ask) => void;
+}
+
+function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOptions): McpServer {
   const server = new McpServer({ name: "switch", version: "0.0.0" });
   server.registerTool(
     "ask",
     { description: ASK_DESCRIPTION, inputSchema: { question: z.string() } },
     async ({ question }) => {
+      let ask: Ask;
       try {
-        askDeveloper(db, taskId, question);
-        return { content: [{ type: "text", text: ASK_RECORDED }] };
+        ask = askDeveloper(db, taskId, question);
       } catch (err) {
         const refused =
           err instanceof AskAlreadyOpenError ||
@@ -45,6 +51,8 @@ function buildServer(db: DatabaseSync, taskId: number): McpServer {
         if (!refused) throw err;
         return { content: [{ type: "text", text: err.message }], isError: true };
       }
+      options.onAsk?.(ask);
+      return { content: [{ type: "text", text: ASK_RECORDED }] };
     },
   );
   return server;
@@ -55,7 +63,10 @@ function reply(res: ServerResponse, status: number, message: string, headers = {
 }
 
 // Serve the `ask` tool over MCP's streamable HTTP transport, stateless, at POST /mcp.
-export async function startToolEndpoint(db: DatabaseSync): Promise<ToolEndpoint> {
+export async function startToolEndpoint(
+  db: DatabaseSync,
+  options: ToolEndpointOptions = {},
+): Promise<ToolEndpoint> {
   const tokens = new Map<string, number>();
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -66,7 +77,7 @@ export async function startToolEndpoint(db: DatabaseSync): Promise<ToolEndpoint>
     const taskId = match ? tokens.get(match[1]!) : undefined;
     if (taskId === undefined) return reply(res, 401, "Unauthorized");
 
-    const server = buildServer(db, taskId);
+    const server = buildServer(db, taskId, options);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => {
       void transport.close();
