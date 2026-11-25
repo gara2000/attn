@@ -36,7 +36,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 
 ## Conventions
 
-- The agent's instruction text (appended to its system prompt) lives in `src/daemon/instructions.ts` and nowhere else. Tests import it rather than copying it.
+- The agent's instruction text (appended to its system prompt) lives in `src/daemon/instructions.ts` and nowhere else, including the code routine added for worktree tasks. Tests import it rather than copying it.
 
 ## Keeping this file true
 

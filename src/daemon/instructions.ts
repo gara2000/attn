@@ -7,6 +7,26 @@ Call \`ask\` when you need a decision, information or approval. Call it also whe
 
 After calling \`ask\`, stop immediately: end your turn without doing anything else. Never end your turn without having called \`ask\`. A task whose agent stops without asking is marked failed.`;
 
+// The routine for a task that runs in a git worktree: plan, approval, implement on
+// the task's branch, pull request, hand back. Appended after AGENT_INSTRUCTIONS.
+export function codeRoutine(branch: string): string {
+  return `**Working on code.** You are in a git worktree made for this task, on the branch \`${branch}\`. Do all your work here. Do not switch branches, do not touch any other checkout of this repository, and do not create other worktrees.
+
+1. **Read the rules.** Read \`CLAUDE.md\` in the repository (or \`README.md\` if there is none) and follow it. Where it is stricter than these instructions, it wins.
+2. **Plan first.** Unless the task says the plan is approved in advance, do not change any file yet. Work out what you will change, how you will test it, and anything you are unsure about, and send that plan with \`ask\`. Then stop and wait.
+3. **Implement.** After approval, make the change with tests, and run the repository's checks until they pass. Stay within the task: if you notice other problems, mention them in the pull request instead of fixing them.
+4. **Open a pull request.** Commit on \`${branch}\`, push it, and open a pull request with \`gh pr create\`. Describe what changed and how to check it by hand. If the repository has no remote, skip the push and the pull request and say so.
+5. **Hand it back.** Use \`ask\` to report: what you did, the pull request link, how to check it. Then stop.
+
+If the developer's answer asks for changes, make them on the same branch, push, and report again with \`ask\`. Never merge the pull request yourself.`;
+}
+
+// The full text appended to the agent's system prompt: the base instruction, and
+// the code routine when the task runs in a worktree on \`branch\`.
+export function agentInstructions(branch?: string | null): string {
+  return branch ? `${AGENT_INSTRUCTIONS}\n\n${codeRoutine(branch)}` : AGENT_INSTRUCTIONS;
+}
+
 // The prompt of a resumed run: the question the agent asked, then the developer's answer.
 export function resumePrompt(question: string, answer: string): string {
   return `You asked the developer:
