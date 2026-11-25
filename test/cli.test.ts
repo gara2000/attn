@@ -41,11 +41,12 @@ describe("cli", () => {
     const r = run("create", ...args);
     expect(r.code).toBe(1);
     expect(r.err).toMatch(/description is required/);
-    expect(run("tasks").out).toBe("No tasks.\n");
+    expect(run("tasks").out).toBe("No open tasks.\n");
   });
 
   it("says so when there are no tasks", () => {
-    expect(run("tasks")).toMatchObject({ out: "No tasks.\n", code: 0 });
+    expect(run("tasks")).toMatchObject({ out: "No open tasks.\n", code: 0 });
+    expect(run("tasks", "--all")).toMatchObject({ out: "No tasks.\n", code: 0 });
   });
 
   it("lists tasks with aligned columns", () => {
@@ -108,6 +109,8 @@ describe("cli", () => {
     expect(r.out).toMatch(/switch daemon/);
     expect(r.out).toMatch(/switch asks/);
     expect(r.out).toMatch(/switch answer <ask-id>/);
+    expect(r.out).toMatch(/switch close <task-id> \[--drop\]/);
+    expect(r.out).toMatch(/switch tasks \[--all\]/);
   });
 
   it("rejects unknown commands", () => {
@@ -212,5 +215,104 @@ describe("cli", () => {
         });
       },
     );
+  });
+
+  describe("close", () => {
+    const setState = (sql: string) => {
+      process.env.SWITCH_HOME = home;
+      const db = openDatabase();
+      db.exec(sql);
+      db.close();
+      delete process.env.SWITCH_HOME;
+    };
+
+    it("closes a task as done and drops its ask from asks", () => {
+      run("create", "pick a fruit");
+      ask("apples or pears?");
+      expect(run("close", "1")).toMatchObject({ out: "Closed task 1 (done).\n", err: "", code: 0 });
+      expect(run("asks").out).toBe("No open asks.\n");
+      expect(run("tasks", "--all").out).toBe("1  done  pick a fruit\n");
+    });
+
+    it("closes a task as dropped with --drop", () => {
+      run("create", "pick a colour");
+      ask("which colour?");
+      expect(run("close", "1", "--drop")).toMatchObject({
+        out: "Closed task 1 (dropped).\n",
+        err: "",
+        code: 0,
+      });
+      expect(run("tasks", "--all").out).toBe("1  dropped  pick a colour\n");
+    });
+
+    it("closes a ready task and a failed task", () => {
+      run("create", "ready one");
+      run("create", "failed one");
+      setState("UPDATE tasks SET state = 'failed', failure_reason = 'boom' WHERE id = 2");
+      expect(run("close", "1").out).toBe("Closed task 1 (done).\n");
+      expect(run("close", "2", "--drop").out).toBe("Closed task 2 (dropped).\n");
+    });
+
+    it("refuses a task an agent is working on", () => {
+      run("create", "x");
+      setState("UPDATE tasks SET state = 'doing'");
+      expect(run("close", "1")).toMatchObject({
+        out: "",
+        err: "An agent is working on task 1; it can be closed once the agent hands it back.\n",
+        code: 1,
+      });
+      expect(run("tasks").out).toBe("1  doing  x\n");
+    });
+
+    it("refuses a task already closed", () => {
+      run("create", "x");
+      run("close", "1", "--drop");
+      expect(run("close", "1")).toMatchObject({
+        out: "",
+        err: "Task 1 is already closed (dropped).\n",
+        code: 1,
+      });
+      expect(run("close", "1", "--drop").code).toBe(1);
+      expect(run("tasks", "--all").out).toBe("1  dropped  x\n");
+    });
+
+    it("refuses an unknown task", () => {
+      expect(run("close", "99")).toMatchObject({ out: "", err: "Task 99 does not exist.\n", code: 1 });
+    });
+
+    it.each([[[]], [["abc"]], [["0"]], [["1.5"]], [["--drop"]], [["1", "2"]]])(
+      "prints the command's usage for %j",
+      (args) => {
+        expect(run("close", ...args)).toMatchObject({
+          out: "",
+          err: "Usage: switch close <task-id> [--drop]\n",
+          code: 1,
+        });
+      },
+    );
+  });
+
+  describe("tasks after closing", () => {
+    it("lists only open tasks, and every task with --all", () => {
+      run("create", "one");
+      run("create", "two");
+      run("create", "three");
+      run("close", "1");
+      run("close", "3", "--drop");
+      expect(run("tasks")).toMatchObject({ out: "2  ready  two\n", code: 0 });
+      expect(run("tasks", "--all")).toMatchObject({
+        out: "1  done     one\n2  ready    two\n3  dropped  three\n",
+        code: 0,
+      });
+    });
+
+    it("points to --all when every task is closed", () => {
+      run("create", "one");
+      run("close", "1");
+      expect(run("tasks")).toMatchObject({
+        out: 'No open tasks.\nUse "switch tasks --all" to see closed tasks.\n',
+        code: 0,
+      });
+    });
   });
 });

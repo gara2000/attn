@@ -12,7 +12,11 @@ import {
   UnknownAskError,
   askDeveloper,
   claimNextReadyTask,
+  closeTask,
   EmptyQuestionError,
+  TaskAlreadyClosedError,
+  TaskDoingError,
+  UnknownTaskError,
   listOpenAsks,
   openAskFor,
   TaskNotDoingError,
@@ -37,9 +41,9 @@ const version = (db: ReturnType<typeof openDatabase>) =>
   (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
 
 describe("core", () => {
-  it("creates the tables and sets user_version 4 on a new database", () => {
+  it("creates the tables and sets user_version 5 on a new database", () => {
     const db = openDatabase();
-    expect(version(db)).toBe(4);
+    expect(version(db)).toBe(5);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'tasks'").get()).toBeTruthy();
     db.close();
   });
@@ -47,7 +51,7 @@ describe("core", () => {
   it("does not re-apply steps when opened twice", () => {
     openDatabase().close();
     const db = openDatabase();
-    expect(version(db)).toBe(4);
+    expect(version(db)).toBe(5);
     db.close();
   });
 
@@ -96,7 +100,7 @@ describe("core", () => {
     old.exec("PRAGMA user_version = 1");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(4);
+    expect(version(db)).toBe(5);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", state: "ready", sessionId: null, failureReason: null },
     ]);
@@ -170,7 +174,7 @@ describe("asks", () => {
     old.exec("PRAGMA user_version = 2");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(4);
+    expect(version(db)).toBe(5);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", failureReason: "boom" }]);
     expect(asksRows(db)).toEqual([]);
     db.close();
@@ -294,7 +298,7 @@ describe("answers", () => {
     old.exec("PRAGMA user_version = 3");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(4);
+    expect(version(db)).toBe(5);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", state: "attention", sessionId: "s-1" }]);
     expect(asksRows(db)).toMatchObject([
       { id: 1, task_id: 1, question: "old question", answer: null, delivered_at: null },
@@ -402,6 +406,215 @@ describe("answers", () => {
     // Even if the task were Ready again, the delivered answer is not handed out again.
     db.prepare("UPDATE tasks SET state = 'ready' WHERE id = ?").run(taskId);
     expect(claimNextReadyTask(db)).toBeUndefined();
+    db.close();
+  });
+});
+
+describe("closing", () => {
+  type Db = ReturnType<typeof openDatabase>;
+  const asksRows = (db: Db) => db.prepare("SELECT * FROM asks ORDER BY id").all();
+  const tasksRows = (db: Db) => db.prepare("SELECT * FROM tasks ORDER BY id").all();
+  const snapshot = (db: Db) => ({ tasks: tasksRows(db), asks: asksRows(db) });
+  const stateOf = (db: Db, id: number) => listTasks(db, { all: true }).find((t) => t.id === id)!;
+  // A task in Attention with one open ask.
+  const askedTask = (db: Db, description = "x") => {
+    createTask(db, description);
+    const task = claimNextReadyTask(db)!;
+    return { taskId: task.id, askId: askDeveloper(db, task.id, "q?").id };
+  };
+  // One task in each closable state: 1 attention (open ask), 2 ready, 3 failed.
+  const closable = (db: Db) => {
+    askedTask(db, "in attention");
+    createTask(db, "failed one");
+    claimNextReadyTask(db);
+    failTask(db, 2, "boom");
+    createTask(db, "ready one");
+    return { attention: 1, failed: 2, ready: 3 };
+  };
+
+  it("applies step 5 to a step-4 database: every row and id kept, foreign keys intact", () => {
+    const old = new DatabaseSync(join(home, "switch.db"));
+    old.exec(`CREATE TABLE tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+      state TEXT NOT NULL DEFAULT 'ready'
+        CHECK (state IN ('ready','doing','attention','done','failed')),
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    )`);
+    old.exec("ALTER TABLE tasks ADD COLUMN session_id TEXT");
+    old.exec("ALTER TABLE tasks ADD COLUMN failure_reason TEXT");
+    old.exec(`CREATE TABLE asks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL REFERENCES tasks(id),
+      question TEXT NOT NULL CHECK (length(trim(question)) > 0),
+      answer TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      answered_at TEXT
+    )`);
+    old.exec("CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL");
+    old.exec("ALTER TABLE asks ADD COLUMN delivered_at TEXT");
+    // Ids with gaps: 1, 2, 4, 5, 7; id 8 was used and deleted, so the next id is 9.
+    old.exec(`INSERT INTO tasks (id, description, state, session_id, failure_reason) VALUES
+      (1, 'ready one', 'ready', NULL, NULL),
+      (2, 'doing one', 'doing', 's-2', NULL),
+      (4, 'attention one', 'attention', 's-4', NULL),
+      (5, 'done one', 'done', 's-5', NULL),
+      (7, 'failed one', 'failed', 's-7', 'boom'),
+      (8, 'deleted', 'ready', NULL, NULL)`);
+    old.exec("DELETE FROM tasks WHERE id = 8");
+    old.exec(`INSERT INTO asks (task_id, question, answer, answered_at, delivered_at) VALUES
+      (4, 'open', NULL, NULL, NULL),
+      (5, 'answered', 'yes', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:01.000Z'),
+      (7, 'answered, not delivered', 'no', '2026-01-02T00:00:00.000Z', NULL)`);
+    old.exec("PRAGMA user_version = 4");
+    const before = {
+      tasks: old.prepare("SELECT * FROM tasks ORDER BY id").all(),
+      asks: old.prepare("SELECT * FROM asks ORDER BY id").all(),
+    };
+    old.close();
+
+    const db = openDatabase();
+    expect(version(db)).toBe(5);
+    expect(snapshot(db)).toEqual(before);
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    expect(db.prepare("PRAGMA foreign_key_list(asks)").all()).toMatchObject([
+      { table: "tasks", from: "task_id", to: "id" },
+    ]);
+    expect(createTask(db, "next").id).toBe(9);
+    // The rebuilt table still enforces the foreign key and the unique open ask.
+    expect(() => db.exec("INSERT INTO asks (task_id, question) VALUES (99, 'q')")).toThrow(/FOREIGN KEY/);
+    expect(() => db.exec("INSERT INTO asks (task_id, question) VALUES (4, 'q')")).toThrow(/UNIQUE/);
+    db.close();
+  });
+
+  it("refuses a state outside the six at the database", () => {
+    const db = openDatabase();
+    createTask(db, "x");
+    db.exec("UPDATE tasks SET state = 'dropped'");
+    expect(() => db.exec("UPDATE tasks SET state = 'closed'")).toThrow(/CHECK constraint failed/);
+    expect(stateOf(db, 1).state).toBe("dropped");
+    db.close();
+  });
+
+  for (const outcome of ["done", "dropped"] as const) {
+    for (const from of ["attention", "ready", "failed"] as const) {
+      it(`closes a task in ${from} as ${outcome}, changing only its state`, () => {
+        const db = openDatabase();
+        const ids = closable(db);
+        const id = ids[from];
+        const before = snapshot(db);
+        const closed = closeTask(db, id, outcome);
+        expect(closed).toMatchObject({ id, state: outcome });
+        const expected = before.tasks.map((t) => {
+          const row = t as { id: number };
+          return row.id === id ? { ...row, state: outcome } : row;
+        });
+        expect(snapshot(db)).toEqual({ tasks: expected, asks: before.asks });
+        db.close();
+      });
+    }
+  }
+
+  it("keeps the failure reason and session id of a closed failed task", () => {
+    const db = openDatabase();
+    closable(db);
+    const session = stateOf(db, 2).sessionId;
+    closeTask(db, 2, "dropped");
+    expect(stateOf(db, 2)).toMatchObject({ state: "dropped", failureReason: "boom", sessionId: session });
+    db.close();
+  });
+
+  it("leaves the open ask's row exactly as it was", () => {
+    const db = openDatabase();
+    const { taskId, askId } = askedTask(db);
+    const before = db.prepare("SELECT * FROM asks WHERE id = ?").get(askId);
+    closeTask(db, taskId, "done");
+    expect(db.prepare("SELECT * FROM asks WHERE id = ?").get(askId)).toEqual(before);
+    db.close();
+  });
+
+  it("refuses an unknown task and changes nothing", () => {
+    const db = openDatabase();
+    closable(db);
+    const before = snapshot(db);
+    expect(() => closeTask(db, 99, "done")).toThrow(UnknownTaskError);
+    expect(() => closeTask(db, 99, "done")).toThrow("Task 99 does not exist.");
+    expect(snapshot(db)).toEqual(before);
+    db.close();
+  });
+
+  it("refuses a task an agent is working on and changes nothing", () => {
+    const db = openDatabase();
+    createTask(db, "x");
+    claimNextReadyTask(db);
+    const before = snapshot(db);
+    for (const outcome of ["done", "dropped"] as const) {
+      expect(() => closeTask(db, 1, outcome)).toThrow(TaskDoingError);
+    }
+    expect(() => closeTask(db, 1, "done")).toThrow(
+      "An agent is working on task 1; it can be closed once the agent hands it back.",
+    );
+    expect(snapshot(db)).toEqual(before);
+    db.close();
+  });
+
+  for (const closedAs of ["done", "dropped"] as const) {
+    it(`refuses a task already ${closedAs} and changes nothing`, () => {
+      const db = openDatabase();
+      askedTask(db);
+      closeTask(db, 1, closedAs);
+      const before = snapshot(db);
+      for (const outcome of ["done", "dropped"] as const) {
+        expect(() => closeTask(db, 1, outcome)).toThrow(TaskAlreadyClosedError);
+      }
+      expect(() => closeTask(db, 1, "done")).toThrow(`Task 1 is already closed (${closedAs}).`);
+      expect(snapshot(db)).toEqual(before);
+      db.close();
+    });
+  }
+
+  it("hides the open ask of a closed task from listOpenAsks", () => {
+    const db = openDatabase();
+    askedTask(db, "a");
+    askedTask(db, "b");
+    closeTask(db, 1, "done");
+    expect(listOpenAsks(db)).toMatchObject([{ id: 2, taskId: 2 }]);
+    closeTask(db, 2, "dropped");
+    expect(listOpenAsks(db)).toEqual([]);
+    expect(asksRows(db)).toHaveLength(2);
+    db.close();
+  });
+
+  it("lists open tasks by default and every task with all", () => {
+    const db = openDatabase();
+    closable(db);
+    createTask(db, "to drop");
+    closeTask(db, 1, "done");
+    closeTask(db, 4, "dropped");
+    expect(listTasks(db).map((t) => [t.id, t.state])).toEqual([
+      [2, "failed"],
+      [3, "ready"],
+    ]);
+    expect(listTasks(db, { all: true }).map((t) => [t.id, t.state])).toEqual([
+      [1, "done"],
+      [2, "failed"],
+      [3, "ready"],
+      [4, "dropped"],
+    ]);
+    db.close();
+  });
+
+  it("never claims a closed task, even one Ready with an answered, undelivered ask", () => {
+    const db = openDatabase();
+    const { taskId, askId } = askedTask(db);
+    answerAsk(db, askId, "pears");
+    expect(stateOf(db, taskId).state).toBe("ready");
+    closeTask(db, taskId, "done");
+    createTask(db, "never started");
+    closeTask(db, 2, "dropped");
+    expect(claimNextReadyTask(db)).toBeUndefined();
+    expect(asksRows(db)).toMatchObject([{ id: askId, answer: "pears", delivered_at: null }]);
+    expect(listTasks(db, { all: true }).map((t) => t.state)).toEqual(["done", "dropped"]);
     db.close();
   });
 });

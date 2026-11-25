@@ -3,25 +3,31 @@ import { parseArgs } from "node:util";
 import {
   AskAlreadyAnsweredError,
   answerAsk,
+  closeTask,
   createTask,
   EmptyAnswerError,
   listOpenAsks,
   listTasks,
   openDatabase,
+  TaskAlreadyClosedError,
+  TaskDoingError,
   TaskNotInAttentionError,
   UnknownAskError,
+  UnknownTaskError,
 } from "./core/index.js";
 import { startDaemon } from "./daemon/index.js";
 
 const USAGE = `Usage:
   switch create "<description>"   Create a task
-  switch tasks                    List tasks
+  switch tasks [--all]            List open tasks (--all: closed ones too)
   switch asks                     List the questions agents are waiting on
   switch answer <ask-id> "<text>" Answer an ask; the agent resumes with it
+  switch close <task-id> [--drop] Close a task as done (--drop: as dropped)
   switch daemon                   Run agents on Ready tasks (until Ctrl-C)
 `;
 
 const ANSWER_USAGE = `Usage: switch answer <ask-id> "<text>"\n`;
+const CLOSE_USAGE = `Usage: switch close <task-id> [--drop]\n`;
 
 const MAX_DESCRIPTION = 60;
 
@@ -33,14 +39,22 @@ function oneLine(text: string): string {
 async function main(argv: string[]): Promise<number> {
   let positionals: string[];
   let help: boolean;
+  let all: boolean;
+  let drop: boolean;
   try {
     const parsed = parseArgs({
       args: argv,
       allowPositionals: true,
-      options: { help: { type: "boolean", short: "h" } },
+      options: {
+        help: { type: "boolean", short: "h" },
+        all: { type: "boolean" },
+        drop: { type: "boolean" },
+      },
     });
     positionals = parsed.positionals;
     help = parsed.values.help === true;
+    all = parsed.values.all === true;
+    drop = parsed.values.drop === true;
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n${USAGE}`);
     return 1;
@@ -67,10 +81,12 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "tasks") {
     const db = openDatabase();
-    const tasks = listTasks(db);
+    const tasks = listTasks(db, { all });
+    const anyClosed = !all && tasks.length === 0 && listTasks(db, { all: true }).length > 0;
     db.close();
     if (tasks.length === 0) {
-      process.stdout.write("No tasks.\n");
+      process.stdout.write(all ? "No tasks.\n" : "No open tasks.\n");
+      if (anyClosed) process.stdout.write('Use "switch tasks --all" to see closed tasks.\n');
       return 0;
     }
     const idWidth = Math.max(...tasks.map((t) => String(t.id).length));
@@ -117,6 +133,30 @@ async function main(argv: string[]): Promise<number> {
         err instanceof AskAlreadyAnsweredError ||
         err instanceof TaskNotInAttentionError ||
         err instanceof EmptyAnswerError;
+      if (!refused) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    } finally {
+      db.close();
+    }
+  }
+
+  if (command === "close") {
+    const [id, ...extra] = rest;
+    if (id === undefined || !/^[1-9]\d*$/.test(id) || extra.length > 0) {
+      process.stderr.write(CLOSE_USAGE);
+      return 1;
+    }
+    const db = openDatabase();
+    try {
+      const task = closeTask(db, Number(id), drop ? "dropped" : "done");
+      process.stdout.write(`Closed task ${task.id} (${task.state}).\n`);
+      return 0;
+    } catch (err) {
+      const refused =
+        err instanceof UnknownTaskError ||
+        err instanceof TaskDoingError ||
+        err instanceof TaskAlreadyClosedError;
       if (!refused) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;

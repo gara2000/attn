@@ -16,9 +16,9 @@ Every component exists to serve one of these steps.
 
 | Component | Owns | Status |
 |---|---|---|
-| Core | The database file and every operation on it | skeleton |
-| CLI | Argument parsing and output | skeleton |
-| Daemon | The polling loop, the agent processes (first starts and resumes with an answer), the agent tool endpoint (MCP over HTTP) and the per-run tokens | skeleton |
+| Core | The database file and every operation on it | working |
+| CLI | Argument parsing and output | working |
+| Daemon | The polling loop, the agent processes (first starts and resumes with an answer), the agent tool endpoint (MCP over HTTP) and the per-run tokens | working |
 
 Status is one of: planned, skeleton, working.
 
@@ -55,3 +55,7 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — When the daemon is free, tasks waiting to resume go before tasks never started.
 - 2026-11-25 — A session that cannot be resumed makes the task Failed with the reason, by the existing rule; no fresh-session fallback, no retry.
 - 2026-11-25 — The developer answers with `switch answer <ask-id> "text"`; no standard input, no editor.
+- 2026-11-25 — A task can be closed only when no agent is running on it (Attention, Ready or Failed); closing a Doing task is refused.
+- 2026-11-25 — Closing leaves an open ask's row unchanged; `switch asks` lists only asks whose task is in Attention.
+- 2026-11-25 — Two closing states: Done (the work is accepted, `switch close`) and Dropped (the task is abandoned, `switch close --drop`).
+- 2026-11-25 — `switch tasks` shows open tasks; `switch tasks --all` adds Done and Dropped.
