@@ -249,17 +249,31 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (command === "daemon") {
-    const started = await startDaemon({ version: versionString() });
+    // Listen before starting: the pid file is written early in startup, and a
+    // signal that lands then must stop the daemon, not kill the process.
+    let onSignal!: () => void;
+    const signalled = new Promise<void>((resolve) => (onSignal = resolve));
+    process.once("SIGINT", onSignal);
+    process.once("SIGTERM", onSignal);
+    const unlisten = () => {
+      process.off("SIGINT", onSignal);
+      process.off("SIGTERM", onSignal);
+    };
+    let started: Awaited<ReturnType<typeof startDaemon>>;
+    try {
+      started = await startDaemon({ version: versionString() });
+    } catch (err) {
+      unlisten();
+      throw err;
+    }
     if ("alreadyRunning" in started) {
+      unlisten();
       process.stderr.write(`A daemon is already running (pid ${started.alreadyRunning}).\n`);
       return 1;
     }
-    const { daemon } = started;
-    await new Promise<void>((resolve) => {
-      const stop = () => void daemon.stop().then(resolve);
-      process.once("SIGINT", stop);
-      process.once("SIGTERM", stop);
-    });
+    await signalled;
+    unlisten();
+    await started.daemon.stop();
     return 0;
   }
 
