@@ -15,7 +15,7 @@ import {
 } from "../core/index.js";
 import { addWorktree, baseRef, isClean, removeWorktree, repositoryOf } from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
-import { AGENT_INSTRUCTIONS, RETRY_PROMPT, resumePrompt } from "./instructions.js";
+import { RETRY_PROMPT, agentInstructions, resumePrompt } from "./instructions.js";
 
 export interface DaemonOptions {
   /** Milliseconds between polls. Default 2000. */
@@ -115,13 +115,17 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
 
   // Where the agent of a task whose directory exists runs: in the task's worktree
   // when its directory is in a git repository, created on the first run that finds
-  // none recorded, else in the directory itself. Undefined when the task failed.
-  async function workingDirectory(task: ClaimedTask, dir: string): Promise<string | undefined> {
+  // none recorded, else in the directory itself. Also the worktree's branch, if any.
+  // Undefined when the task failed.
+  async function workingDirectory(
+    task: ClaimedTask,
+    dir: string,
+  ): Promise<{ cwd: string; branch?: string } | undefined> {
     const repo = await repositoryOf(dir);
     let worktree = task.worktree;
     let branch = task.branch;
     if (worktree === null) {
-      if (repo === undefined) return dir;
+      if (repo === undefined) return { cwd: dir };
       worktree = join(home, "worktrees", `task-${task.id}`);
       branch = `switch/task-${task.id}`;
       try {
@@ -143,7 +147,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       fail(task.id, `working directory not found: ${cwd}`);
       return undefined;
     }
-    return cwd;
+    return { cwd, branch: branch ?? undefined };
   }
 
   async function launch(task: ClaimedTask): Promise<void> {
@@ -161,8 +165,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       fail(task.id, `working directory not found: ${dir}`);
       return;
     }
-    const cwd = task.dir === null ? dir : await workingDirectory(task, dir);
-    if (cwd === undefined) return;
+    const place = task.dir === null ? { cwd: dir } : await workingDirectory(task, dir);
+    if (place === undefined) return;
+    const { cwd, branch } = place;
     if (stopping) {
       fail(task.id, "daemon stopped");
       return;
@@ -196,7 +201,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       "--dangerously-skip-permissions",
     );
     if (process.env.SWITCH_MODEL) args.push("--model", process.env.SWITCH_MODEL);
-    args.push("--append-system-prompt", AGENT_INSTRUCTIONS, "--mcp-config", mcpConfig);
+    // The same text on every run of the task: the code routine too when it has a worktree.
+    args.push("--append-system-prompt", agentInstructions(branch), "--mcp-config", mcpConfig);
 
     const child = spawn(process.env.SWITCH_CLAUDE_BIN || "claude", args, {
       cwd,

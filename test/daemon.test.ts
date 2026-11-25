@@ -15,7 +15,13 @@ import {
 } from "../src/core/index.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { ASK_RECORDED } from "../src/daemon/endpoint.js";
-import { AGENT_INSTRUCTIONS, RETRY_PROMPT, resumePrompt } from "../src/daemon/instructions.js";
+import {
+  AGENT_INSTRUCTIONS,
+  RETRY_PROMPT,
+  agentInstructions,
+  codeRoutine,
+  resumePrompt,
+} from "../src/daemon/instructions.js";
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const ENV_KEYS = [
@@ -702,6 +708,7 @@ describe("daemon and git worktrees", () => {
     }
   };
   const worktreeOf = (id: number) => join(home, "worktrees", `task-${id}`);
+  const arg = (r: AgentRecord, flag: string) => r.args[r.args.indexOf(flag) + 1]!;
 
   let repo: string;
   // A checkout of a local "remote" whose main has moved on since the checkout last
@@ -766,6 +773,40 @@ describe("daemon and git worktrees", () => {
     await start();
     await until(settled(1), "task 1 to fail");
     expect(starts()[0]!.cwd).toBe(join(worktreeOf(1), "pkg", "app"));
+  });
+
+  it("gives a worktree task both instruction blocks, with its real branch name", async () => {
+    repoWithoutRemote();
+    addTask("x", repo);
+    await start();
+    await until(settled(1), "task 1 to fail");
+    const text = arg(starts()[0]!, "--append-system-prompt");
+    expect(text).toBe(agentInstructions("switch/task-1"));
+    expect(text.startsWith(AGENT_INSTRUCTIONS)).toBe(true);
+    expect(text).toContain(codeRoutine("switch/task-1"));
+    expect(text).toContain("on the branch `switch/task-1`");
+    expect(text).not.toContain("{branch}");
+  });
+
+  it("gives a task that is not in a repository only the base instruction", async () => {
+    addTask("x");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(arg(starts()[0]!, "--append-system-prompt")).toBe(AGENT_INSTRUCTIONS);
+  });
+
+  it("gives a resumed and a retried worktree task the same text as its first start", async () => {
+    repoWithoutRemote();
+    runs({ ask: "q" }, { exit: 1 }, {});
+    addTask("x", repo);
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait");
+    withDb((db) => answerAsk(db, 1, "a"));
+    await until(settled(1), "the resumed run to fail");
+    withDb((db) => retryTask(db, 1));
+    await until(() => starts().length === 3 && settled(1)(), "the retried run to fail");
+    const texts = starts().map((r) => arg(r, "--append-system-prompt"));
+    expect(texts).toEqual(Array(3).fill(agentInstructions("switch/task-1")));
   });
 
   it("gives a task whose directory is not in a repository no worktree", async () => {
@@ -852,5 +893,19 @@ describe("daemon and git worktrees", () => {
     expect(kept()[0]).toMatch(/uncommitted changes/);
     expect(existsSync(join(worktreeOf(1), "draft.txt"))).toBe(true);
     expect(stateOf(1).worktree).toBe(worktreeOf(1));
+  });
+});
+
+describe("agent instructions", () => {
+  it("is the base instruction alone without a branch", () => {
+    expect(agentInstructions()).toBe(AGENT_INSTRUCTIONS);
+    expect(agentInstructions(null)).toBe(AGENT_INSTRUCTIONS);
+  });
+
+  it("appends the code routine with the branch filled in everywhere", () => {
+    const text = agentInstructions("switch/task-7");
+    expect(text).toBe(`${AGENT_INSTRUCTIONS}\n\n${codeRoutine("switch/task-7")}`);
+    expect(text.match(/`switch\/task-7`/g)).toHaveLength(2);
+    expect(text).not.toMatch(/\{branch\}|undefined|null/);
   });
 });

@@ -98,6 +98,18 @@ switch retry 1 --fresh    # … or start over in a new session, from the descrip
 
 **Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the task's directory. Create tasks in an empty scratch directory, never in a real project. Each task's agent output is in `$SWITCH_HOME/logs/task-<id>.log` (default `~/.switch/logs`). `SWITCH_MODEL` picks the model; without it Claude Code's default is used.
 
+### What the agent does on a code task
+
+An agent working in a worktree follows one routine:
+
+1. It reads the repository's `CLAUDE.md` (or `README.md`) and follows it; where that is stricter than the routine, it wins.
+2. It sends you a plan with `ask` before changing any file: what it will change, how it will test it, what it is unsure about. Write "the plan is approved in advance" in the task description to skip this step.
+3. After your approval, it makes the change with tests on the task's branch and runs the repository's checks.
+4. It commits, pushes the branch and opens a pull request with `gh pr create`. With no remote, it skips the push and the pull request and says so.
+5. It reports through `ask`: what it did, the pull request link, how to check it by hand.
+
+If your answer asks for changes, it makes them on the same branch and reports again. It never merges the pull request; that, and closing the task, are yours.
+
 ## More
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): the parts of the system and how they fit.
