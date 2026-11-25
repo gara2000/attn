@@ -26,6 +26,15 @@ const MIGRATIONS: string[] = [
   )`,
   `ALTER TABLE tasks ADD COLUMN session_id TEXT;
    ALTER TABLE tasks ADD COLUMN failure_reason TEXT`,
+  `CREATE TABLE asks (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id     INTEGER NOT NULL REFERENCES tasks(id),
+    question    TEXT NOT NULL CHECK (length(trim(question)) > 0),
+    answer      TEXT,
+    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    answered_at TEXT
+  );
+  CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL`,
 ];
 
 export function switchHome(): string {
@@ -132,4 +141,109 @@ export function failDoingTasks(db: DatabaseSync, reason: string): number {
     .prepare("UPDATE tasks SET state = 'failed', failure_reason = ? WHERE state = 'doing'")
     .run(reason);
   return Number(r.changes);
+}
+
+export interface Ask {
+  id: number;
+  taskId: number;
+  question: string;
+  createdAt: string;
+}
+
+export interface OpenAsk extends Ask {
+  taskDescription: string;
+}
+
+export class EmptyQuestionError extends Error {
+  constructor() {
+    super("The question is empty. Write what you need from the developer.");
+    this.name = "EmptyQuestionError";
+  }
+}
+
+export class TaskNotDoingError extends Error {
+  constructor(taskId: number, state: string | undefined) {
+    super(
+      state === undefined
+        ? `Task ${taskId} does not exist.`
+        : `Task ${taskId} is ${state}, not doing, so it cannot ask the developer.`,
+    );
+    this.name = "TaskNotDoingError";
+  }
+}
+
+export class AskAlreadyOpenError extends Error {
+  constructor(taskId: number) {
+    super(
+      `Task ${taskId} already has a question waiting for the developer. Only one can be open at a time. End your turn now.`,
+    );
+    this.name = "AskAlreadyOpenError";
+  }
+}
+
+interface AskRow {
+  id: number;
+  task_id: number;
+  question: string;
+  created_at: string;
+}
+
+function toAsk(r: AskRow): Ask {
+  return { id: r.id, taskId: r.task_id, question: r.question, createdAt: r.created_at };
+}
+
+// Record a question for the developer and set the task to Attention, together or not at all.
+export function askDeveloper(db: DatabaseSync, taskId: number, question: string): Ask {
+  if (question.trim() === "") throw new EmptyQuestionError();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(taskId) as
+      | { state: TaskState }
+      | undefined;
+    // The open ask first: a task that has just asked is in attention, and the
+    // agent should hear that it already asked rather than that its task moved.
+    if (openAskFor(db, taskId) !== undefined) throw new AskAlreadyOpenError(taskId);
+    if (task?.state !== "doing") throw new TaskNotDoingError(taskId, task?.state);
+    let row: AskRow;
+    try {
+      row = db
+        .prepare(
+          "INSERT INTO asks (task_id, question) VALUES (?, ?) RETURNING id, task_id, question, created_at",
+        )
+        .get(taskId, question.trim()) as unknown as AskRow;
+    } catch (err) {
+      if (/UNIQUE constraint failed/.test((err as Error).message)) {
+        throw new AskAlreadyOpenError(taskId);
+      }
+      throw err;
+    }
+    db.prepare("UPDATE tasks SET state = 'attention' WHERE id = ?").run(taskId);
+    db.exec("COMMIT");
+    return toAsk(row);
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+// The task's open ask, if it has one.
+export function openAskFor(db: DatabaseSync, taskId: number): Ask | undefined {
+  const row = db
+    .prepare(
+      "SELECT id, task_id, question, created_at FROM asks WHERE task_id = ? AND answer IS NULL",
+    )
+    .get(taskId) as unknown as AskRow | undefined;
+  return row === undefined ? undefined : toAsk(row);
+}
+
+// Every open ask, oldest first, with its task's description.
+export function listOpenAsks(db: DatabaseSync): OpenAsk[] {
+  const rows = db
+    .prepare(
+      `SELECT a.id, a.task_id, a.question, a.created_at, t.description
+       FROM asks a JOIN tasks t ON t.id = a.task_id
+       WHERE a.answer IS NULL ORDER BY a.id ASC`,
+    )
+    .all() as unknown as (AskRow & { description: string })[];
+  return rows.map((r) => ({ ...toAsk(r), taskDescription: r.description }));
 }

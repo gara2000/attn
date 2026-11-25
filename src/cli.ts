@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { createTask, listTasks, openDatabase } from "./core/index.js";
+import { createTask, listOpenAsks, listTasks, openDatabase } from "./core/index.js";
 import { startDaemon } from "./daemon/index.js";
 
 const USAGE = `Usage:
   switch create "<description>"   Create a task
   switch tasks                    List tasks
+  switch asks                     List the questions agents are waiting on
   switch daemon                   Run agents on Ready tasks (until Ctrl-C)
 `;
 
@@ -70,8 +71,24 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
+  if (command === "asks") {
+    const db = openDatabase();
+    const asks = listOpenAsks(db);
+    db.close();
+    if (asks.length === 0) {
+      process.stdout.write("No open asks.\n");
+      return 0;
+    }
+    const entries = asks.map((a) => {
+      const question = a.question.replace(/^(?=.)/gm, "    ");
+      return `Ask ${a.id} · task ${a.taskId} · ${oneLine(a.taskDescription)}\n${question}\n`;
+    });
+    process.stdout.write(entries.join("\n"));
+    return 0;
+  }
+
   if (command === "daemon") {
-    const started = startDaemon();
+    const started = await startDaemon();
     if ("alreadyRunning" in started) {
       process.stderr.write(`A daemon is already running (pid ${started.alreadyRunning}).\n`);
       return 1;
