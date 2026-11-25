@@ -5,10 +5,13 @@ import {
   claimNextReadyTask,
   failDoingTasks,
   failTask,
+  openAskFor,
   openDatabase,
   switchHome,
   type Task,
 } from "../core/index.js";
+import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
+import { AGENT_INSTRUCTIONS } from "./instructions.js";
 
 export interface DaemonOptions {
   /** Milliseconds between polls. Default 2000. */
@@ -18,7 +21,9 @@ export interface DaemonOptions {
 }
 
 export interface Daemon {
-  /** Stop polling, kill a running agent (its task fails), remove daemon.pid. */
+  /** The port of the agent tool endpoint on 127.0.0.1. */
+  port: number;
+  /** Stop polling, kill a running agent (its task fails unless it asked), remove daemon.pid. */
   stop(): Promise<void>;
 }
 
@@ -57,20 +62,36 @@ function describeExit(code: number | null, signal: NodeJS.Signals | null): strin
   return `killed by ${signal}`;
 }
 
-export function startDaemon(options: DaemonOptions = {}): StartResult {
+export async function startDaemon(options: DaemonOptions = {}): Promise<StartResult> {
   const pollMs = options.pollMs ?? 2000;
   const print = options.print ?? ((line: string) => process.stdout.write(`${line}\n`));
   const say = (message: string) => print(`${new Date().toISOString()}  ${message}`);
 
   const home = switchHome();
   mkdirSync(join(home, "logs"), { recursive: true });
+  mkdirSync(join(home, "runs"), { recursive: true });
   const pidFile = join(home, "daemon.pid");
   const other = claimPidFile(pidFile);
   if (other !== undefined) return { alreadyRunning: other };
 
-  const db = openDatabase();
+  let db: ReturnType<typeof openDatabase>;
+  try {
+    db = openDatabase();
+  } catch (err) {
+    rmSync(pidFile, { force: true });
+    throw err;
+  }
+  let endpoint: ToolEndpoint;
+  try {
+    endpoint = await startToolEndpoint(db);
+  } catch (err) {
+    db.close();
+    rmSync(pidFile, { force: true });
+    throw err;
+  }
   const restarted = failDoingTasks(db, "daemon restarted");
-  say(restarted > 0 ? `Started (${restarted} task(s) left in doing marked failed)` : "Started");
+  const left = restarted > 0 ? `, ${restarted} task(s) left in doing marked failed` : "";
+  say(`Started (tool endpoint on port ${endpoint.port}${left})`);
 
   let stopping = false;
   let agent: { task: Task; child: ChildProcess; finished: Promise<void> } | undefined;
@@ -78,6 +99,19 @@ export function startDaemon(options: DaemonOptions = {}): StartResult {
   function launch(task: Task): void {
     say(`Task ${task.id}: doing (session ${task.sessionId})`);
     const logFd = openSync(join(home, "logs", `task-${task.id}.log`), "a");
+    const token = endpoint.issueToken(task.id);
+    const mcpConfig = join(home, "runs", `task-${task.id}.mcp.json`);
+    const url = `http://127.0.0.1:${endpoint.port}/mcp`;
+    writeFileSync(
+      mcpConfig,
+      JSON.stringify({
+        mcpServers: {
+          switch: { type: "http", url, headers: { Authorization: `Bearer ${token}` } },
+        },
+      }),
+      { mode: 0o600 },
+    );
+    // The prompt stays right after -p: --mcp-config takes a list and would swallow it.
     const args = [
       "-p",
       task.description,
@@ -89,6 +123,7 @@ export function startDaemon(options: DaemonOptions = {}): StartResult {
       "--dangerously-skip-permissions",
     ];
     if (process.env.SWITCH_MODEL) args.push("--model", process.env.SWITCH_MODEL);
+    args.push("--append-system-prompt", AGENT_INSTRUCTIONS, "--mcp-config", mcpConfig);
 
     const child = spawn(process.env.SWITCH_CLAUDE_BIN || "claude", args, {
       cwd: process.cwd(),
@@ -99,9 +134,14 @@ export function startDaemon(options: DaemonOptions = {}): StartResult {
       const end = (reason: string) => {
         if (settled) return;
         settled = true;
+        endpoint.revokeToken(token);
+        rmSync(mcpConfig, { force: true });
         closeSync(logFd);
         if (failTask(db, task.id, stopping ? "daemon stopped" : reason)) {
           say(`Task ${task.id}: failed — ${stopping ? "daemon stopped" : reason}`);
+        } else {
+          const ask = openAskFor(db, task.id);
+          if (ask !== undefined) say(`Task ${task.id}: waiting for the developer (ask ${ask.id})`);
         }
         agent = undefined;
         resolve();
@@ -123,6 +163,7 @@ export function startDaemon(options: DaemonOptions = {}): StartResult {
 
   let stopped: Promise<void> | undefined;
   const daemon: Daemon = {
+    port: endpoint.port,
     stop() {
       stopped ??= (async () => {
         stopping = true;
@@ -134,6 +175,7 @@ export function startDaemon(options: DaemonOptions = {}): StartResult {
           await finished;
           clearTimeout(force);
         }
+        await endpoint.close();
         rmSync(pidFile, { force: true });
         db.close();
         say("Stopped");

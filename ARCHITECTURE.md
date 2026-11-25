@@ -18,13 +18,13 @@ Every component exists to serve one of these steps.
 |---|---|---|
 | Core | The database file and every operation on it | skeleton |
 | CLI | Argument parsing and output | skeleton |
-| Daemon | The polling loop and the agent processes | skeleton |
+| Daemon | The polling loop, the agent processes, the agent tool endpoint (MCP over HTTP) and the per-run tokens | skeleton |
 
 Status is one of: planned, skeleton, working.
 
 ## How they connect
 
-`CLI → Core → SQLite file`, `Daemon → Core`, `Daemon → claude process`. Dependencies point one way.
+`CLI → Core → SQLite file`, `Daemon → Core`, `Daemon → claude process`, `claude process → Daemon (ask tool, MCP over HTTP) → Core`. Dependencies point one way.
 
 ## Decisions
 
@@ -44,3 +44,9 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — The agent's output goes to one log file per task, `logs/task-<id>.log` in the data directory.
 - 2026-11-25 — A Failed task records a short reason, shown by `switch tasks`.
 - 2026-11-25 — The agent uses Claude Code's default model unless `SWITCH_MODEL` is set.
+- 2026-11-25 — The agent learns the ask protocol from a short fixed instruction appended to its system prompt, kept in one file (`src/daemon/instructions.ts`).
+- 2026-11-25 — After `ask`, the tool's reply tells the agent to stop; the daemon waits for the process to exit by itself and never kills it for asking.
+- 2026-11-25 — A task has at most one open ask; a second `ask` while one is open is refused (a unique index guarantees it).
+- 2026-11-25 — An ask contains only the question text.
+- 2026-11-25 — The tool endpoint listens on 127.0.0.1 on a free port picked at each daemon start.
+- 2026-11-25 — The agent keeps the developer's own MCP servers; Switch's server is added alongside them (no `--strict-mcp-config`).

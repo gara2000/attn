@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openDatabase } from "../src/core/index.js";
+import { askDeveloper, claimNextReadyTask, openDatabase } from "../src/core/index.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let home: string;
@@ -18,6 +18,15 @@ function run(...args: string[]) {
     encoding: "utf8",
   });
   return { out: r.stdout, err: r.stderr, code: r.status };
+}
+
+function ask(question: string): void {
+  process.env.SWITCH_HOME = home;
+  const db = openDatabase();
+  const task = claimNextReadyTask(db)!;
+  askDeveloper(db, task.id, question);
+  db.close();
+  delete process.env.SWITCH_HOME;
 }
 
 describe("cli", () => {
@@ -97,6 +106,7 @@ describe("cli", () => {
     expect(r.out).toMatch(/switch create/);
     expect(r.out).toMatch(/switch tasks/);
     expect(r.out).toMatch(/switch daemon/);
+    expect(r.out).toMatch(/switch asks/);
   });
 
   it("rejects unknown commands", () => {
@@ -104,5 +114,34 @@ describe("cli", () => {
     expect(r.code).toBe(1);
     expect(r.err).toMatch(/^Unknown command: nonsense\n/);
     expect(r.err).toMatch(/Usage:/);
+  });
+
+  it("says so when there are no open asks", () => {
+    expect(run("asks")).toMatchObject({ out: "No open asks.\n", code: 0 });
+  });
+
+  it("shows an ask's header and its full question indented, line breaks kept", () => {
+    run("create", "pick a fruit");
+    ask("Apples or pears?\n\nI need one before I go on.");
+    expect(run("asks")).toMatchObject({
+      out:
+        "Ask 1 · task 1 · pick a fruit\n" +
+        "    Apples or pears?\n" +
+        "\n" +
+        "    I need one before I go on.\n",
+      code: 0,
+    });
+  });
+
+  it("lists two asks oldest first", () => {
+    run("create", "first task");
+    run("create", "x".repeat(100));
+    ask("one?");
+    ask("two?");
+    const out = run("asks").out;
+    expect(out).toBe(
+      "Ask 1 · task 1 · first task\n    one?\n\n" +
+        `Ask 2 · task 2 · ${"x".repeat(59)}…\n    two?\n`,
+    );
   });
 });

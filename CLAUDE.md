@@ -28,13 +28,13 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Build: `npm run build`
 - Test: `npm test` (the CLI tests run `dist/cli.js`, so build first)
 - Typecheck: `npm run typecheck`
-- Run the CLI: `node dist/cli.js <command>`. Set `SWITCH_HOME` to a throwaway directory to keep data out of `~/.switch`.
+- Run the CLI: `node dist/cli.js <command>` (`create`, `tasks`, `asks`, `daemon`). Set `SWITCH_HOME` to a throwaway directory to keep data out of `~/.switch`.
 - Run the daemon: `node dist/cli.js daemon`, from an empty scratch directory (the agent runs there with full permissions). Ctrl-C stops it.
 - Environment variables: `SWITCH_HOME` (data directory, default `~/.switch`); `SWITCH_MODEL` (model passed to the agent, default: Claude Code's own); `SWITCH_CLAUDE_BIN` (program to run instead of `claude`; tests point it at `test/fixtures/fake-agent.mjs`).
 
 ## Conventions
 
-None yet.
+- The agent's instruction text (appended to its system prompt) lives in `src/daemon/instructions.ts` and nowhere else. Tests import it rather than copying it.
 
 ## Keeping this file true
 
