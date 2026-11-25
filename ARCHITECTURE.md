@@ -59,3 +59,4 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — Closing leaves an open ask's row unchanged; `switch asks` lists only asks whose task is in Attention.
 - 2026-11-25 — Two closing states: Done (the work is accepted, `switch close`) and Dropped (the task is abandoned, `switch close --drop`).
 - 2026-11-25 — `switch tasks` shows open tasks; `switch tasks --all` adds Done and Dropped.
+- 2026-11-25 — Install: an npm-packed tarball installed globally (`npm run install-global`), a copy rather than a symlink, because the running daemon must not change when the checkout is rebuilt. The build records the git commit in `dist/build-info.json`, and `switch --version` prints it.

@@ -211,7 +211,7 @@ describe("daemon", () => {
 
   it("prints the tool endpoint's port in the start line", async () => {
     const daemon = await start();
-    expect(lines[0]).toMatch(new RegExp(`Started \\(tool endpoint on port ${daemon.port}\\)`));
+    expect(lines[0]).toMatch(new RegExp(`switch started \\(tool endpoint on port ${daemon.port}\\)`));
   });
 
   it("leaves a task that asked and exited in attention, with one open ask and no failure", async () => {

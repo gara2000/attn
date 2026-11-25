@@ -4,13 +4,29 @@ Switch is a task workspace for a developer who runs several Claude Code sessions
 
 **Status:** The full loop runs from the command line. You create a task; `switch daemon` runs Claude Code on Ready tasks, one at a time. When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch asks` shows the question. `switch answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch close` ends the task as Done; `switch close --drop` ends it as Dropped. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`). See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
 
-## Run it
+## Install
 
-Needs Node 24 or newer, and the `claude` command for the daemon.
+Needs Node 24 or newer, and the `claude` command for the daemon. From a checkout:
 
 ```bash
 npm install
-npm run build
+npm run install-global      # build, pack, install a copy on your PATH
+switch --version            # switch 0.1.0 (0d2c00e): the version and the commit it was built from
+```
+
+`install-global` installs a copy of the files (from `npm pack`), not a link back to the checkout, so rebuilding `dist/` in the checkout never changes the installed `switch`. A build from a tree with uncommitted changes prints `+dirty` after the commit.
+
+## Upgrade
+
+In the main clone: `git pull`, `npm install`, `npm run install-global`, restart the daemon, then check `switch --version`.
+
+**Run the daemon from the installed `switch`, never from a checkout's `dist/`.** Rebuilding the checkout would change the program under a running daemon. The daemon's start line in its output says which build it runs.
+
+## Run it
+
+The commands below use the installed `switch`. To try a checkout without installing, use `node dist/cli.js` after `npm run build`.
+
+```bash
 export SWITCH_HOME=$(mktemp -d)        # optional: keep data out of ~/.switch
 ```
 
@@ -18,20 +34,20 @@ Start the daemon; it runs agents on Ready tasks:
 
 ```bash
 mkdir /tmp/scratch && cd /tmp/scratch          # the agent works in this directory
-SWITCH_MODEL=haiku node /path/to/switch/dist/cli.js daemon     # Ctrl-C stops it
+SWITCH_MODEL=haiku switch daemon     # Ctrl-C stops it
 ```
 
 Then, from another terminal (same `SWITCH_HOME`), take a task from creation to close:
 
 ```bash
-node dist/cli.js create "Ask me apples or pears, then write my answer to fruit.txt"
-node dist/cli.js tasks              # 1  doing  …
-node dist/cli.js asks               # Ask 1: the agent's question
-node dist/cli.js answer 1 "pears"   # the daemon resumes the agent with your answer
-node dist/cli.js asks               # Ask 2: the agent says the work is done
-node dist/cli.js close 1            # accept it: Closed task 1 (done).
-node dist/cli.js tasks              # open tasks only: No open tasks.
-node dist/cli.js tasks --all        # closed tasks too: 1  done  …
+switch create "Ask me apples or pears, then write my answer to fruit.txt"
+switch tasks              # 1  doing  …
+switch asks               # Ask 1: the agent's question
+switch answer 1 "pears"   # the daemon resumes the agent with your answer
+switch asks               # Ask 2: the agent says the work is done
+switch close 1            # accept it: Closed task 1 (done).
+switch tasks              # open tasks only: No open tasks.
+switch tasks --all        # closed tasks too: 1  done  …
 ```
 
 To abandon a task instead, `close <task-id> --drop` ends it as Dropped. A task can be closed whenever no agent is working on it (Attention, Ready or Failed); closing a Doing task is refused.

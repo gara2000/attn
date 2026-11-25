@@ -18,6 +18,8 @@ export interface DaemonOptions {
   pollMs?: number;
   /** Where event lines go. Default: standard output. */
   print?: (line: string) => void;
+  /** The version line to print when starting, e.g. "switch 0.1.0 (0d2c00e)". Default "switch". */
+  version?: string;
 }
 
 export interface Daemon {
@@ -91,7 +93,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   }
   const restarted = failDoingTasks(db, "daemon restarted");
   const left = restarted > 0 ? `, ${restarted} task(s) left in doing marked failed` : "";
-  say(`Started (tool endpoint on port ${endpoint.port}${left})`);
+  say(`${options.version ?? "switch"} started (tool endpoint on port ${endpoint.port}${left})`);
 
   let stopping = false;
   let agent: { task: ClaimedTask; child: ChildProcess; finished: Promise<void> } | undefined;

@@ -97,8 +97,14 @@ describe("cli", () => {
     child.kill("SIGINT");
     expect(await exited).toBe(0);
     expect(existsSync(pidFile)).toBe(false);
-    expect(out).toMatch(/Started/);
+    expect(out).toMatch(/switch \d+\.\d+\.\d+ \(\S+\) started/);
     expect(out).toMatch(/Stopped/);
+  });
+
+  it.each([["--version"], ["-v"]])("prints the version and build commit for %s", (flag) => {
+    const r = run(flag);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/^switch \d+\.\d+\.\d+ \(([0-9a-f]{7,}(\+dirty)?|unknown)\)\n$/);
   });
 
   it.each([[[]], [["--help"]]])("prints usage for %j", (args) => {
@@ -111,6 +117,7 @@ describe("cli", () => {
     expect(r.out).toMatch(/switch answer <ask-id>/);
     expect(r.out).toMatch(/switch close <task-id> \[--drop\]/);
     expect(r.out).toMatch(/switch tasks \[--all\]/);
+    expect(r.out).toMatch(/switch --version/);
   });
 
   it("rejects unknown commands", () => {

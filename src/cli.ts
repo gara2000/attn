@@ -16,6 +16,7 @@ import {
   UnknownTaskError,
 } from "./core/index.js";
 import { startDaemon } from "./daemon/index.js";
+import { versionString } from "./version.js";
 
 const USAGE = `Usage:
   switch create "<description>"   Create a task
@@ -24,6 +25,7 @@ const USAGE = `Usage:
   switch answer <ask-id> "<text>" Answer an ask; the agent resumes with it
   switch close <task-id> [--drop] Close a task as done (--drop: as dropped)
   switch daemon                   Run agents on Ready tasks (until Ctrl-C)
+  switch --version                Print the version and the commit it was built from
 `;
 
 const ANSWER_USAGE = `Usage: switch answer <ask-id> "<text>"\n`;
@@ -41,6 +43,7 @@ async function main(argv: string[]): Promise<number> {
   let help: boolean;
   let all: boolean;
   let drop: boolean;
+  let version: boolean;
   try {
     const parsed = parseArgs({
       args: argv,
@@ -49,15 +52,22 @@ async function main(argv: string[]): Promise<number> {
         help: { type: "boolean", short: "h" },
         all: { type: "boolean" },
         drop: { type: "boolean" },
+        version: { type: "boolean", short: "v" },
       },
     });
     positionals = parsed.positionals;
     help = parsed.values.help === true;
     all = parsed.values.all === true;
     drop = parsed.values.drop === true;
+    version = parsed.values.version === true;
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n${USAGE}`);
     return 1;
+  }
+
+  if (version) {
+    process.stdout.write(`${versionString()}\n`);
+    return 0;
   }
 
   const [command, ...rest] = positionals;
@@ -166,7 +176,7 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (command === "daemon") {
-    const started = await startDaemon();
+    const started = await startDaemon({ version: versionString() });
     if ("alreadyRunning" in started) {
       process.stderr.write(`A daemon is already running (pid ${started.alreadyRunning}).\n`);
       return 1;
