@@ -22,6 +22,8 @@ In the main clone: `git pull`, `npm install`, `npm run install-global`, restart 
 
 **Run the daemon from the installed `switch`, never from a checkout's `dist/`.** Rebuilding the checkout would change the program under a running daemon. The daemon's start line in its output says which build it runs.
 
+When an upgrade changes the database schema, the first command run against the existing database copies it aside before changing it, and says so on stderr: `Database upgraded from version 3 to 5; backup: <path>`. Backups are in `$SWITCH_HOME/backups/` (default `~/.switch/backups`), named `switch-v<old version>-<UTC time>.db`; the five newest are kept. If the copy cannot be written, the upgrade is not applied and the command fails. To restore a backup: stop the daemon, copy the backup over `switch.db` in the data directory, and delete `switch.db-wal` and `switch.db-shm` beside it.
+
 ## Run it
 
 The commands below use the installed `switch`. To try a checkout without installing, use `node dist/cli.js` after `npm run build`.

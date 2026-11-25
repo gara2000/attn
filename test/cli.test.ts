@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { askDeveloper, claimNextReadyTask, openDatabase } from "../src/core/index.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
@@ -30,6 +31,41 @@ function ask(question: string): void {
 }
 
 describe("cli", () => {
+  it("reports an upgrade and its backup once, on stderr", () => {
+    const old = new DatabaseSync(join(home, "switch.db"));
+    old.exec(`CREATE TABLE tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+      state TEXT NOT NULL DEFAULT 'ready'
+        CHECK (state IN ('ready','doing','attention','done','failed')),
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    )`);
+    old.exec("INSERT INTO tasks (description) VALUES ('an old task'); PRAGMA user_version = 1");
+    old.close();
+    const first = run("tasks");
+    expect(first.code).toBe(0);
+    expect(first.err).toMatch(
+      new RegExp(`^Database upgraded from version 1 to 5; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+    );
+    expect(first.out).toMatch(/1\s+ready\s+an old task/);
+    expect(run("tasks").err).toBe("");
+  });
+
+  it("refuses to upgrade when the backup cannot be written", () => {
+    const old = new DatabaseSync(join(home, "switch.db"));
+    old.exec("CREATE TABLE tasks (id INTEGER PRIMARY KEY); PRAGMA user_version = 1");
+    old.close();
+    mkdirSync(join(home, "backups"));
+    chmodSync(join(home, "backups"), 0o500);
+    try {
+      const r = run("tasks");
+      expect(r.code).toBe(1);
+      expect(r.err).toMatch(/^Could not back up the database to .*; nothing was changed\.\n$/);
+    } finally {
+      chmodSync(join(home, "backups"), 0o700);
+    }
+  });
+
   it("creates a task", () => {
     expect(run("create", "fix the login bug")).toMatchObject({
       out: "Created task 1 (ready)\n",

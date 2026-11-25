@@ -1,11 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   AskAlreadyAnsweredError,
   AskAlreadyOpenError,
+  BackupFailedError,
   answerAsk,
   EmptyAnswerError,
   TaskNotInAttentionError,
@@ -616,5 +625,99 @@ describe("closing", () => {
     expect(asksRows(db)).toMatchObject([{ id: askId, answer: "pears", delivered_at: null }]);
     expect(listTasks(db, { all: true }).map((t) => t.state)).toEqual(["done", "dropped"]);
     db.close();
+  });
+});
+
+describe("backup before a schema change", () => {
+  // A database as the first version of Switch made it, with one task in it.
+  function makeV1Database(): void {
+    const old = new DatabaseSync(join(home, "switch.db"));
+    old.exec(`CREATE TABLE tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+      state TEXT NOT NULL DEFAULT 'ready'
+        CHECK (state IN ('ready','doing','attention','done','failed')),
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    )`);
+    old.exec("INSERT INTO tasks (description) VALUES ('old task')");
+    old.exec("PRAGMA user_version = 1");
+    old.close();
+  }
+  const backups = () => {
+    const dir = join(home, "backups");
+    return existsSync(dir) ? readdirSync(dir).sort() : [];
+  };
+
+  it("copies an older database aside before upgrading it", () => {
+    makeV1Database();
+    const db = openDatabase();
+    expect(version(db)).toBe(5);
+    db.close();
+    const files = backups();
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatch(/^switch-v1-\d{8}T\d{9}Z\.db$/);
+    const copy = new DatabaseSync(join(home, "backups", files[0]!), { readOnly: true });
+    expect(version(copy)).toBe(1);
+    expect(copy.prepare("SELECT description FROM tasks").all()).toEqual([
+      { description: "old task" },
+    ]);
+    copy.close();
+  });
+
+  it("makes no backup of a new database", () => {
+    openDatabase().close();
+    expect(backups()).toEqual([]);
+  });
+
+  it("makes no backup of an up-to-date database", () => {
+    makeV1Database();
+    openDatabase().close();
+    openDatabase().close();
+    expect(backups()).toHaveLength(1);
+  });
+
+  it("does not upgrade when the backup cannot be written", () => {
+    makeV1Database();
+    mkdirSync(join(home, "backups"));
+    chmodSync(join(home, "backups"), 0o500);
+    try {
+      expect(() => openDatabase()).toThrow(BackupFailedError);
+    } finally {
+      chmodSync(join(home, "backups"), 0o700);
+    }
+    const db = new DatabaseSync(join(home, "switch.db"), { readOnly: true });
+    expect(version(db)).toBe(1);
+    db.close();
+    expect(backups()).toEqual([]);
+  });
+
+  it("keeps only the five newest backups", () => {
+    makeV1Database();
+    mkdirSync(join(home, "backups"));
+    // Older backups, some from a higher version, so name order is not age order.
+    const old = [
+      "switch-v4-20250101T000000000Z.db",
+      "switch-v3-20250102T000000000Z.db",
+      "switch-v2-20250103T000000000Z.db",
+      "switch-v1-20250104T000000000Z.db",
+      "switch-v1-20250105T000000000Z.db",
+      "switch-v1-20250106T000000000Z.db",
+    ];
+    for (const f of old) writeFileSync(join(home, "backups", f), "");
+    writeFileSync(join(home, "backups", "notes.txt"), "not a backup");
+    openDatabase().close();
+    const files = backups();
+    expect(files).toHaveLength(6);
+    expect(files).toContain("notes.txt");
+    expect(files).toEqual(
+      expect.arrayContaining([
+        "switch-v1-20250105T000000000Z.db",
+        "switch-v1-20250106T000000000Z.db",
+        "switch-v2-20250103T000000000Z.db",
+        "switch-v1-20250104T000000000Z.db",
+      ]),
+    );
+    expect(files).not.toContain("switch-v4-20250101T000000000Z.db");
+    expect(files).not.toContain("switch-v3-20250102T000000000Z.db");
   });
 });

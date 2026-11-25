@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -77,13 +77,26 @@ export function openDatabase(): DatabaseSync {
   const db = new DatabaseSync(join(home, "switch.db"), { timeout: 5000 });
   db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA foreign_keys = ON");
-  migrate(db);
+  try {
+    migrate(db, home);
+  } catch (err) {
+    db.close();
+    throw err;
+  }
   return db;
 }
 
-function migrate(db: DatabaseSync): void {
+/** How many copies of the database, taken before schema changes, are kept. */
+const KEPT_BACKUPS = 5;
+const BACKUP_NAME = /^switch-v\d+-(\d{8}T\d{9}Z)\.db$/;
+
+function migrate(db: DatabaseSync, home: string): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number };
   if (row.user_version >= MIGRATIONS.length) return;
+  // An existing database is copied aside first, so a bad step cannot lose it.
+  // VACUUM INTO cannot run inside a transaction, so this comes before the lock;
+  // if another process migrates in between, the extra copy is harmless.
+  const backup = row.user_version > 0 ? backUp(db, home, row.user_version) : undefined;
   db.exec("BEGIN IMMEDIATE");
   try {
     // Re-read inside the write lock: another process may have migrated meanwhile.
@@ -98,6 +111,45 @@ function migrate(db: DatabaseSync): void {
     db.exec("ROLLBACK");
     throw err;
   }
+  if (backup) {
+    process.stderr.write(
+      `Database upgraded from version ${row.user_version} to ${MIGRATIONS.length}; backup: ${backup}\n`,
+    );
+    pruneBackups(join(home, "backups"));
+  }
+}
+
+/** Writes a consistent copy of the database to backups/; throws if it cannot. */
+function backUp(db: DatabaseSync, home: string, version: number): string {
+  const dir = join(home, "backups");
+  // 2026-11-25T19:30:05.123Z -> 20261125T193005123Z
+  const stamp = new Date().toISOString().replace(/[-:.]/g, "");
+  const path = join(dir, `switch-v${version}-${stamp}.db`);
+  try {
+    mkdirSync(dir, { recursive: true });
+    db.prepare("VACUUM INTO ?").run(path);
+  } catch (err) {
+    throw new BackupFailedError(path, (err as Error).message);
+  }
+  return path;
+}
+
+export class BackupFailedError extends Error {
+  constructor(path: string, reason: string) {
+    super(
+      `Could not back up the database to ${path} before upgrading it (${reason}); nothing was changed.`,
+    );
+    this.name = "BackupFailedError";
+  }
+}
+
+/** Deletes all but the newest backups, by the time in their names. */
+function pruneBackups(dir: string): void {
+  const backups = readdirSync(dir)
+    .map((name) => ({ name, stamp: BACKUP_NAME.exec(name)?.[1] }))
+    .filter((b): b is { name: string; stamp: string } => b.stamp !== undefined)
+    .sort((a, b) => b.stamp.localeCompare(a.stamp));
+  for (const old of backups.slice(KEPT_BACKUPS)) rmSync(join(dir, old.name), { force: true });
 }
 
 interface TaskRow {
