@@ -16,14 +16,14 @@ Every component exists to serve one of these steps.
 
 | Component | Owns | Status |
 |---|---|---|
-
-None yet. A component is added here by the slice that introduces it.
+| Core | The database file and every operation on it | skeleton |
+| CLI | Argument parsing and output | skeleton |
 
 Status is one of: planned, skeleton, working.
 
 ## How they connect
 
-Nothing to connect yet. Dependencies point one way.
+`CLI → Core → SQLite file`. Dependencies point one way.
 
 ## Decisions
 
