@@ -107,6 +107,7 @@ describe("cli", () => {
     expect(r.out).toMatch(/switch tasks/);
     expect(r.out).toMatch(/switch daemon/);
     expect(r.out).toMatch(/switch asks/);
+    expect(r.out).toMatch(/switch answer <ask-id>/);
   });
 
   it("rejects unknown commands", () => {
@@ -142,6 +143,74 @@ describe("cli", () => {
     expect(out).toBe(
       "Ask 1 · task 1 · first task\n    one?\n\n" +
         `Ask 2 · task 2 · ${"x".repeat(59)}…\n    two?\n`,
+    );
+  });
+
+  describe("answer", () => {
+    it("answers an open ask, sets the task ready and drops it from asks", () => {
+      run("create", "pick a fruit");
+      ask("apples or pears?");
+      expect(run("answer", "1", "pears")).toMatchObject({
+        out: "Answered ask 1. Task 1 is ready for the agent.\n",
+        err: "",
+        code: 0,
+      });
+      expect(run("tasks").out).toBe("1  ready  pick a fruit\n");
+      expect(run("asks").out).toBe("No open asks.\n");
+    });
+
+    it("refuses an ask already answered", () => {
+      run("create", "x");
+      ask("q");
+      run("answer", "1", "pears");
+      expect(run("answer", "1", "apples")).toMatchObject({
+        out: "",
+        err: "Ask 1 is already answered.\n",
+        code: 1,
+      });
+    });
+
+    it("refuses an unknown ask", () => {
+      expect(run("answer", "7", "pears")).toMatchObject({
+        out: "",
+        err: "Ask 7 does not exist.\n",
+        code: 1,
+      });
+    });
+
+    it("refuses an ask whose task is not in attention", () => {
+      run("create", "x");
+      ask("q");
+      process.env.SWITCH_HOME = home;
+      const db = openDatabase();
+      db.exec("UPDATE tasks SET state = 'failed'");
+      db.close();
+      delete process.env.SWITCH_HOME;
+      expect(run("answer", "1", "pears")).toMatchObject({
+        err: "Ask 1 cannot be answered: task 1 is failed, not attention.\n",
+        code: 1,
+      });
+    });
+
+    it("refuses an empty answer", () => {
+      run("create", "x");
+      ask("q");
+      expect(run("answer", "1", "   ")).toMatchObject({
+        err: "The answer is empty. Write what the agent should know.\n",
+        code: 1,
+      });
+      expect(run("asks").out).toMatch(/^Ask 1/);
+    });
+
+    it.each([[[]], [["1"]], [["abc", "pears"]], [["0", "pears"]], [["1.5", "pears"]]])(
+      "prints the command's usage for %j",
+      (args) => {
+        expect(run("answer", ...args)).toMatchObject({
+          out: "",
+          err: 'Usage: switch answer <ask-id> "<text>"\n',
+          code: 1,
+        });
+      },
     );
   });
 });

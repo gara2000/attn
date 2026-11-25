@@ -1,14 +1,27 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { createTask, listOpenAsks, listTasks, openDatabase } from "./core/index.js";
+import {
+  AskAlreadyAnsweredError,
+  answerAsk,
+  createTask,
+  EmptyAnswerError,
+  listOpenAsks,
+  listTasks,
+  openDatabase,
+  TaskNotInAttentionError,
+  UnknownAskError,
+} from "./core/index.js";
 import { startDaemon } from "./daemon/index.js";
 
 const USAGE = `Usage:
   switch create "<description>"   Create a task
   switch tasks                    List tasks
   switch asks                     List the questions agents are waiting on
+  switch answer <ask-id> "<text>" Answer an ask; the agent resumes with it
   switch daemon                   Run agents on Ready tasks (until Ctrl-C)
 `;
+
+const ANSWER_USAGE = `Usage: switch answer <ask-id> "<text>"\n`;
 
 const MAX_DESCRIPTION = 60;
 
@@ -85,6 +98,31 @@ async function main(argv: string[]): Promise<number> {
     });
     process.stdout.write(entries.join("\n"));
     return 0;
+  }
+
+  if (command === "answer") {
+    const [id, ...words] = rest;
+    if (id === undefined || !/^[1-9]\d*$/.test(id) || words.length === 0) {
+      process.stderr.write(ANSWER_USAGE);
+      return 1;
+    }
+    const db = openDatabase();
+    try {
+      const ask = answerAsk(db, Number(id), words.join(" "));
+      process.stdout.write(`Answered ask ${ask.id}. Task ${ask.taskId} is ready for the agent.\n`);
+      return 0;
+    } catch (err) {
+      const refused =
+        err instanceof UnknownAskError ||
+        err instanceof AskAlreadyAnsweredError ||
+        err instanceof TaskNotInAttentionError ||
+        err instanceof EmptyAnswerError;
+      if (!refused) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    } finally {
+      db.close();
+    }
   }
 
   if (command === "daemon") {

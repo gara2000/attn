@@ -6,3 +6,16 @@ export const AGENT_INSTRUCTIONS = `You are working on a task for a developer thr
 Call \`ask\` when you need a decision, information or approval. Call it also when you believe the work is finished: say what you did and ask the developer to check it. Put everything they need in the question, because it is all they will read.
 
 After calling \`ask\`, stop immediately: end your turn without doing anything else. Never end your turn without having called \`ask\`. A task whose agent stops without asking is marked failed.`;
+
+// The prompt of a resumed run: the question the agent asked, then the developer's answer.
+export function resumePrompt(question: string, answer: string): string {
+  return `You asked the developer:
+
+${question}
+
+The developer answered:
+
+${answer}
+
+Continue the task with this answer. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
+}

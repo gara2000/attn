@@ -35,6 +35,8 @@ const MIGRATIONS: string[] = [
     answered_at TEXT
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL`,
+  // When the daemon handed the answer to the agent.
+  `ALTER TABLE asks ADD COLUMN delivered_at TEXT`,
 ];
 
 export function switchHome(): string {
@@ -108,19 +110,56 @@ export function listTasks(db: DatabaseSync): Task[] {
   return rows.map(toTask);
 }
 
-// Take the oldest Ready task, set it Doing with a new session id, and return it.
-export function claimNextReadyTask(db: DatabaseSync): Task | undefined {
+/** What a resumed run needs: the answered ask it carries to the agent. */
+export interface Resume {
+  askId: number;
+  question: string;
+  answer: string;
+}
+
+/** A task just set to Doing. `resume` is present when it resumes with an answer. */
+export type ClaimedTask = Task & { resume?: Resume };
+
+// Take the next Ready task and set it Doing. Tasks with an answered, undelivered
+// ask go first (oldest answer first), then tasks never started (oldest first).
+// A resumed task keeps its session id and its answer is stamped delivered, so it
+// is returned at most once; a task never started gets a new session id.
+export function claimNextReadyTask(db: DatabaseSync): ClaimedTask | undefined {
   db.exec("BEGIN IMMEDIATE");
   try {
-    const row = db
+    let claimed: ClaimedTask | undefined;
+    const answered = db
       .prepare(
-        `UPDATE tasks SET state = 'doing', session_id = ?
-         WHERE id = (SELECT id FROM tasks WHERE state = 'ready' ORDER BY id ASC LIMIT 1)
-         RETURNING ${COLUMNS}`,
+        `SELECT a.id, a.task_id, a.question, a.answer
+         FROM asks a JOIN tasks t ON t.id = a.task_id
+         WHERE t.state = 'ready' AND a.answer IS NOT NULL AND a.delivered_at IS NULL
+         ORDER BY a.answered_at ASC, a.id ASC LIMIT 1`,
       )
-      .get(randomUUID()) as unknown as TaskRow | undefined;
+      .get() as { id: number; task_id: number; question: string; answer: string } | undefined;
+    if (answered !== undefined) {
+      db.prepare(
+        "UPDATE asks SET delivered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
+      ).run(answered.id);
+      const row = db
+        .prepare(`UPDATE tasks SET state = 'doing' WHERE id = ? RETURNING ${COLUMNS}`)
+        .get(answered.task_id) as unknown as TaskRow;
+      claimed = {
+        ...toTask(row),
+        resume: { askId: answered.id, question: answered.question, answer: answered.answer },
+      };
+    } else {
+      const row = db
+        .prepare(
+          `UPDATE tasks SET state = 'doing', session_id = ?
+           WHERE id = (SELECT id FROM tasks WHERE state = 'ready' AND session_id IS NULL
+                       ORDER BY id ASC LIMIT 1)
+           RETURNING ${COLUMNS}`,
+        )
+        .get(randomUUID()) as unknown as TaskRow | undefined;
+      if (row !== undefined) claimed = toTask(row);
+    }
     db.exec("COMMIT");
-    return row === undefined ? undefined : toTask(row);
+    return claimed;
   } catch (err) {
     db.exec("ROLLBACK");
     throw err;
@@ -246,4 +285,67 @@ export function listOpenAsks(db: DatabaseSync): OpenAsk[] {
     )
     .all() as unknown as (AskRow & { description: string })[];
   return rows.map((r) => ({ ...toAsk(r), taskDescription: r.description }));
+}
+
+export interface AnsweredAsk extends Ask {
+  answer: string;
+  answeredAt: string;
+}
+
+export class EmptyAnswerError extends Error {
+  constructor() {
+    super("The answer is empty. Write what the agent should know.");
+    this.name = "EmptyAnswerError";
+  }
+}
+
+export class UnknownAskError extends Error {
+  constructor(askId: number) {
+    super(`Ask ${askId} does not exist.`);
+    this.name = "UnknownAskError";
+  }
+}
+
+export class AskAlreadyAnsweredError extends Error {
+  constructor(askId: number) {
+    super(`Ask ${askId} is already answered.`);
+    this.name = "AskAlreadyAnsweredError";
+  }
+}
+
+export class TaskNotInAttentionError extends Error {
+  constructor(askId: number, taskId: number, state: string) {
+    super(`Ask ${askId} cannot be answered: task ${taskId} is ${state}, not attention.`);
+    this.name = "TaskNotInAttentionError";
+  }
+}
+
+// Store the developer's answer and set the task back to Ready, together or not at all.
+export function answerAsk(db: DatabaseSync, askId: number, text: string): AnsweredAsk {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const ask = db
+      .prepare(
+        `SELECT a.id, a.task_id, a.answer, t.state
+         FROM asks a JOIN tasks t ON t.id = a.task_id WHERE a.id = ?`,
+      )
+      .get(askId) as { id: number; task_id: number; answer: string | null; state: TaskState } | undefined;
+    if (ask === undefined) throw new UnknownAskError(askId);
+    if (ask.answer !== null) throw new AskAlreadyAnsweredError(askId);
+    if (ask.state !== "attention") throw new TaskNotInAttentionError(askId, ask.task_id, ask.state);
+    const answer = text.trim();
+    if (answer === "") throw new EmptyAnswerError();
+    const row = db
+      .prepare(
+        `UPDATE asks SET answer = ?, answered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE id = ? RETURNING id, task_id, question, created_at, answer, answered_at`,
+      )
+      .get(answer, askId) as unknown as AskRow & { answer: string; answered_at: string };
+    db.prepare("UPDATE tasks SET state = 'ready' WHERE id = ?").run(ask.task_id);
+    db.exec("COMMIT");
+    return { ...toAsk(row), answer: row.answer, answeredAt: row.answered_at };
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
 }

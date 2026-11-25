@@ -8,10 +8,10 @@ import {
   openAskFor,
   openDatabase,
   switchHome,
-  type Task,
+  type ClaimedTask,
 } from "../core/index.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
-import { AGENT_INSTRUCTIONS } from "./instructions.js";
+import { AGENT_INSTRUCTIONS, resumePrompt } from "./instructions.js";
 
 export interface DaemonOptions {
   /** Milliseconds between polls. Default 2000. */
@@ -94,10 +94,15 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   say(`Started (tool endpoint on port ${endpoint.port}${left})`);
 
   let stopping = false;
-  let agent: { task: Task; child: ChildProcess; finished: Promise<void> } | undefined;
+  let agent: { task: ClaimedTask; child: ChildProcess; finished: Promise<void> } | undefined;
 
-  function launch(task: Task): void {
-    say(`Task ${task.id}: doing (session ${task.sessionId})`);
+  function launch(task: ClaimedTask): void {
+    const { resume } = task;
+    say(
+      resume === undefined
+        ? `Task ${task.id}: doing (session ${task.sessionId})`
+        : `Task ${task.id}: doing (resumed with the answer to ask ${resume.askId})`,
+    );
     const logFd = openSync(join(home, "logs", `task-${task.id}.log`), "a");
     const token = endpoint.issueToken(task.id);
     const mcpConfig = join(home, "runs", `task-${task.id}.mcp.json`);
@@ -112,16 +117,17 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       { mode: 0o600 },
     );
     // The prompt stays right after -p: --mcp-config takes a list and would swallow it.
-    const args = [
-      "-p",
-      task.description,
-      "--session-id",
-      task.sessionId!,
+    // A resumed run continues the existing session: Claude Code refuses --session-id for it.
+    const args =
+      resume === undefined
+        ? ["-p", task.description, "--session-id", task.sessionId!]
+        : ["-p", resumePrompt(resume.question, resume.answer), "--resume", task.sessionId!];
+    args.push(
       "--output-format",
       "stream-json",
       "--verbose",
       "--dangerously-skip-permissions",
-    ];
+    );
     if (process.env.SWITCH_MODEL) args.push("--model", process.env.SWITCH_MODEL);
     args.push("--append-system-prompt", AGENT_INSTRUCTIONS, "--mcp-config", mcpConfig);
 
