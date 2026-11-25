@@ -61,3 +61,7 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — `switch tasks` shows open tasks; `switch tasks --all` adds Done and Dropped.
 - 2026-11-25 — Install: an npm-packed tarball installed globally (`npm run install-global`), a copy rather than a symlink, because the running daemon must not change when the checkout is rebuilt. The build records the git commit in `dist/build-info.json`, and `switch --version` prints it.
 - 2026-11-25 — Before schema steps are applied to an existing database, it is copied to `backups/switch-v<old version>-<UTC time>.db` with `VACUUM INTO` (consistent under the write-ahead log, unlike a file copy); if the copy fails the upgrade is refused; the five newest copies are kept.
+- 2026-11-25 — Each task records the directory its agent works in: `switch create --dir <path>`, or by default the directory `switch create` was run in, so the directory belongs to the task rather than to wherever the daemon was started.
+- 2026-11-25 — The directory is made absolute when the task is created and must be an existing directory, or `create` refuses; the check lives in the core so every caller gets it.
+- 2026-11-25 — If the task's directory no longer exists when its agent is about to start or resume, the task is Failed with `working directory not found: <path>`; no agent is started.
+- 2026-11-25 — Tasks created before directories were recorded have none and run in the daemon's directory, as before.

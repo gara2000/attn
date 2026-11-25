@@ -15,12 +15,15 @@ import {
   TaskNotInAttentionError,
   UnknownAskError,
   UnknownTaskError,
+  WorkingDirectoryError,
 } from "./core/index.js";
 import { startDaemon } from "./daemon/index.js";
 import { versionString } from "./version.js";
 
 const USAGE = `Usage:
-  switch create "<description>"   Create a task
+  switch create [--dir <path>] "<description>"
+                                  Create a task; its agent works in <path>
+                                  (default: the current directory)
   switch tasks [--all]            List open tasks (--all: closed ones too)
   switch asks                     List the questions agents are waiting on
   switch answer <ask-id> "<text>" Answer an ask; the agent resumes with it
@@ -45,6 +48,7 @@ async function main(argv: string[]): Promise<number> {
   let all: boolean;
   let drop: boolean;
   let version: boolean;
+  let dir: string | undefined;
   try {
     const parsed = parseArgs({
       args: argv,
@@ -54,6 +58,7 @@ async function main(argv: string[]): Promise<number> {
         all: { type: "boolean" },
         drop: { type: "boolean" },
         version: { type: "boolean", short: "v" },
+        dir: { type: "string" },
       },
     });
     positionals = parsed.positionals;
@@ -61,6 +66,7 @@ async function main(argv: string[]): Promise<number> {
     all = parsed.values.all === true;
     drop = parsed.values.drop === true;
     version = parsed.values.version === true;
+    dir = parsed.values.dir;
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n${USAGE}`);
     return 1;
@@ -84,10 +90,17 @@ async function main(argv: string[]): Promise<number> {
       return 1;
     }
     const db = openDatabase();
-    const task = createTask(db, description);
-    db.close();
-    process.stdout.write(`Created task ${task.id} (${task.state})\n`);
-    return 0;
+    try {
+      const task = createTask(db, description, dir ?? process.cwd());
+      process.stdout.write(`Created task ${task.id} (${task.state}) in ${task.dir}\n`);
+      return 0;
+    } catch (err) {
+      if (!(err instanceof WorkingDirectoryError)) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    } finally {
+      db.close();
+    }
   }
 
   if (command === "tasks") {

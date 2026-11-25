@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   AskAlreadyAnsweredError,
@@ -34,6 +34,7 @@ import {
   failTask,
   listTasks,
   openDatabase,
+  WorkingDirectoryError,
 } from "../src/core/index.js";
 
 let home: string;
@@ -50,9 +51,9 @@ const version = (db: ReturnType<typeof openDatabase>) =>
   (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
 
 describe("core", () => {
-  it("creates the tables and sets user_version 5 on a new database", () => {
+  it("creates the tables and sets user_version 6 on a new database", () => {
     const db = openDatabase();
-    expect(version(db)).toBe(5);
+    expect(version(db)).toBe(6);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'tasks'").get()).toBeTruthy();
     db.close();
   });
@@ -60,13 +61,13 @@ describe("core", () => {
   it("does not re-apply steps when opened twice", () => {
     openDatabase().close();
     const db = openDatabase();
-    expect(version(db)).toBe(5);
+    expect(version(db)).toBe(6);
     db.close();
   });
 
   it("stores a ready task and returns it, trimmed", () => {
     const db = openDatabase();
-    const task = createTask(db, "  fix the login bug  ");
+    const task = createTask(db, "  fix the login bug  ", home);
     expect(task).toMatchObject({ id: 1, description: "fix the login bug", state: "ready" });
     expect(task.createdAt).toMatch(/^\d{4}-\d\d-\d\dT/);
     db.close();
@@ -74,15 +75,52 @@ describe("core", () => {
 
   it.each(["", "   ", "\n\t"])("refuses a blank description %j and stores nothing", (d) => {
     const db = openDatabase();
-    expect(() => createTask(db, d)).toThrow(/description is required/);
+    expect(() => createTask(db, d, home)).toThrow(/description is required/);
     expect(listTasks(db)).toEqual([]);
+    db.close();
+  });
+
+  it("stores the task's directory as an absolute path", () => {
+    const db = openDatabase();
+    expect(createTask(db, "x", home).dir).toBe(home);
+    expect(createTask(db, "y", relative(process.cwd(), home)).dir).toBe(home);
+    expect(listTasks(db).map((t) => t.dir)).toEqual([home, home]);
+    db.close();
+  });
+
+  it.each([
+    ["a missing path", () => join(home, "nowhere"), /nowhere does not exist/],
+    ["a file", () => (writeFileSync(join(home, "f"), ""), join(home, "f")), /f is not a directory/],
+  ])("refuses %s as the directory and stores nothing", (_, path, message) => {
+    const db = openDatabase();
+    expect(() => createTask(db, "x", path())).toThrow(WorkingDirectoryError);
+    expect(() => createTask(db, "x", path())).toThrow(message);
+    expect(listTasks(db)).toEqual([]);
+    db.close();
+  });
+
+  it("applies step 6 to a step-5 database: old tasks have no directory", () => {
+    const old = new DatabaseSync(join(home, "switch.db"));
+    old.exec(`CREATE TABLE tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      description TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'ready',
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      session_id TEXT,
+      failure_reason TEXT
+    )`);
+    old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 5");
+    old.close();
+    const db = openDatabase();
+    expect(version(db)).toBe(6);
+    expect(listTasks(db)).toMatchObject([{ id: 1, description: "old task", dir: null }]);
     db.close();
   });
 
   it("lists tasks oldest first", () => {
     const db = openDatabase();
-    createTask(db, "first");
-    createTask(db, "second");
+    createTask(db, "first", home);
+    createTask(db, "second", home);
     expect(listTasks(db).map((t) => t.description)).toEqual(["first", "second"]);
     db.close();
   });
@@ -90,7 +128,7 @@ describe("core", () => {
   it("lets a second connection see the first one's task", () => {
     const a = openDatabase();
     const b = openDatabase();
-    createTask(a, "shared");
+    createTask(a, "shared", home);
     expect(listTasks(b).map((t) => t.description)).toEqual(["shared"]);
     a.close();
     b.close();
@@ -109,7 +147,7 @@ describe("core", () => {
     old.exec("PRAGMA user_version = 1");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(5);
+    expect(version(db)).toBe(6);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", state: "ready", sessionId: null, failureReason: null },
     ]);
@@ -118,8 +156,8 @@ describe("core", () => {
 
   it("claims the oldest ready task, sets doing and a session id", () => {
     const db = openDatabase();
-    createTask(db, "first");
-    createTask(db, "second");
+    createTask(db, "first", home);
+    createTask(db, "second", home);
     const claimed = claimNextReadyTask(db)!;
     expect(claimed).toMatchObject({ id: 1, state: "doing" });
     expect(claimed.sessionId).toMatch(/^[0-9a-f-]{36}$/);
@@ -131,7 +169,7 @@ describe("core", () => {
   it("returns undefined when nothing is ready", () => {
     const db = openDatabase();
     expect(claimNextReadyTask(db)).toBeUndefined();
-    createTask(db, "x");
+    createTask(db, "x", home);
     claimNextReadyTask(db);
     expect(claimNextReadyTask(db)).toBeUndefined();
     db.close();
@@ -139,7 +177,7 @@ describe("core", () => {
 
   it("fails a doing task with a reason, and refuses one that is not doing", () => {
     const db = openDatabase();
-    createTask(db, "x");
+    createTask(db, "x", home);
     expect(failTask(db, 1, "nope")).toBe(false);
     claimNextReadyTask(db);
     expect(failTask(db, 1, "boom")).toBe(true);
@@ -151,8 +189,8 @@ describe("core", () => {
 
   it("fails only doing tasks in failDoingTasks", () => {
     const db = openDatabase();
-    createTask(db, "a");
-    createTask(db, "b");
+    createTask(db, "a", home);
+    createTask(db, "b", home);
     claimNextReadyTask(db);
     expect(failDoingTasks(db, "restart")).toBe(1);
     expect(listTasks(db).map((t) => t.state)).toEqual(["failed", "ready"]);
@@ -164,7 +202,7 @@ describe("core", () => {
 describe("asks", () => {
   const asksRows = (db: DatabaseSync) => db.prepare("SELECT * FROM asks").all();
   const doingTask = (db: DatabaseSync, description = "x") => {
-    createTask(db, description);
+    createTask(db, description, home);
     return claimNextReadyTask(db)!.id;
   };
 
@@ -183,7 +221,7 @@ describe("asks", () => {
     old.exec("PRAGMA user_version = 2");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(5);
+    expect(version(db)).toBe(6);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", failureReason: "boom" }]);
     expect(asksRows(db)).toEqual([]);
     db.close();
@@ -211,7 +249,7 @@ describe("asks", () => {
 
   it("refuses a task that is not doing, stores nothing, changes nothing", () => {
     const db = openDatabase();
-    createTask(db, "ready one");
+    createTask(db, "ready one", home);
     expect(() => askDeveloper(db, 1, "q")).toThrow(TaskNotDoingError);
     expect(() => askDeveloper(db, 99, "q")).toThrow(TaskNotDoingError);
     expect(asksRows(db)).toEqual([]);
@@ -277,7 +315,7 @@ describe("answers", () => {
   const stateOf = (db: DatabaseSync, id: number) => listTasks(db).find((t) => t.id === id)!;
   // A task that has asked: Attention with one open ask. Returns the task and ask ids.
   const askedTask = (db: DatabaseSync, description = "x", question = "q?") => {
-    createTask(db, description);
+    createTask(db, description, home);
     const task = claimNextReadyTask(db)!;
     return { taskId: task.id, askId: askDeveloper(db, task.id, question).id };
   };
@@ -307,7 +345,7 @@ describe("answers", () => {
     old.exec("PRAGMA user_version = 3");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(5);
+    expect(version(db)).toBe(6);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", state: "attention", sessionId: "s-1" }]);
     expect(asksRows(db)).toMatchObject([
       { id: 1, task_id: 1, question: "old question", answer: null, delivered_at: null },
@@ -372,13 +410,13 @@ describe("answers", () => {
     const db = openDatabase();
     const a = askedTask(db, "a");
     const b = askedTask(db, "b");
-    createTask(db, "new c");
+    createTask(db, "new c", home);
     answerAsk(db, b.askId, "for b");
     answerAsk(db, a.askId, "for a");
     // Give the answers distinct times, b answered first.
     db.prepare("UPDATE asks SET answered_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(b.askId);
     db.prepare("UPDATE asks SET answered_at = '2026-01-02T00:00:00.000Z' WHERE id = ?").run(a.askId);
-    createTask(db, "new d");
+    createTask(db, "new d", home);
     const order = [claimNextReadyTask(db), claimNextReadyTask(db), claimNextReadyTask(db), claimNextReadyTask(db)];
     expect(order.map((t) => t?.description)).toEqual(["b", "a", "new c", "new d"]);
     expect(order.map((t) => t?.resume?.askId)).toEqual([b.askId, a.askId, undefined, undefined]);
@@ -398,7 +436,7 @@ describe("answers", () => {
       sessionId: session,
       resume: { askId, question: "apples or pears?", answer: "pears" },
     });
-    createTask(db, "new");
+    createTask(db, "new", home);
     const fresh = claimNextReadyTask(db)!;
     expect(fresh.resume).toBeUndefined();
     expect(fresh.sessionId).toMatch(/^[0-9a-f-]{36}$/);
@@ -427,17 +465,17 @@ describe("closing", () => {
   const stateOf = (db: Db, id: number) => listTasks(db, { all: true }).find((t) => t.id === id)!;
   // A task in Attention with one open ask.
   const askedTask = (db: Db, description = "x") => {
-    createTask(db, description);
+    createTask(db, description, home);
     const task = claimNextReadyTask(db)!;
     return { taskId: task.id, askId: askDeveloper(db, task.id, "q?").id };
   };
   // One task in each closable state: 1 attention (open ask), 2 ready, 3 failed.
   const closable = (db: Db) => {
     askedTask(db, "in attention");
-    createTask(db, "failed one");
+    createTask(db, "failed one", home);
     claimNextReadyTask(db);
     failTask(db, 2, "boom");
-    createTask(db, "ready one");
+    createTask(db, "ready one", home);
     return { attention: 1, failed: 2, ready: 3 };
   };
 
@@ -477,19 +515,20 @@ describe("closing", () => {
       (7, 'answered, not delivered', 'no', '2026-01-02T00:00:00.000Z', NULL)`);
     old.exec("PRAGMA user_version = 4");
     const before = {
-      tasks: old.prepare("SELECT * FROM tasks ORDER BY id").all(),
+      // Step 6 then adds an empty directory to every row.
+      tasks: old.prepare("SELECT *, NULL AS dir FROM tasks ORDER BY id").all(),
       asks: old.prepare("SELECT * FROM asks ORDER BY id").all(),
     };
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(5);
+    expect(version(db)).toBe(6);
     expect(snapshot(db)).toEqual(before);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(db.prepare("PRAGMA foreign_key_list(asks)").all()).toMatchObject([
       { table: "tasks", from: "task_id", to: "id" },
     ]);
-    expect(createTask(db, "next").id).toBe(9);
+    expect(createTask(db, "next", home).id).toBe(9);
     // The rebuilt table still enforces the foreign key and the unique open ask.
     expect(() => db.exec("INSERT INTO asks (task_id, question) VALUES (99, 'q')")).toThrow(/FOREIGN KEY/);
     expect(() => db.exec("INSERT INTO asks (task_id, question) VALUES (4, 'q')")).toThrow(/UNIQUE/);
@@ -498,7 +537,7 @@ describe("closing", () => {
 
   it("refuses a state outside the six at the database", () => {
     const db = openDatabase();
-    createTask(db, "x");
+    createTask(db, "x", home);
     db.exec("UPDATE tasks SET state = 'dropped'");
     expect(() => db.exec("UPDATE tasks SET state = 'closed'")).toThrow(/CHECK constraint failed/);
     expect(stateOf(db, 1).state).toBe("dropped");
@@ -554,7 +593,7 @@ describe("closing", () => {
 
   it("refuses a task an agent is working on and changes nothing", () => {
     const db = openDatabase();
-    createTask(db, "x");
+    createTask(db, "x", home);
     claimNextReadyTask(db);
     const before = snapshot(db);
     for (const outcome of ["done", "dropped"] as const) {
@@ -597,7 +636,7 @@ describe("closing", () => {
   it("lists open tasks by default and every task with all", () => {
     const db = openDatabase();
     closable(db);
-    createTask(db, "to drop");
+    createTask(db, "to drop", home);
     closeTask(db, 1, "done");
     closeTask(db, 4, "dropped");
     expect(listTasks(db).map((t) => [t.id, t.state])).toEqual([
@@ -619,7 +658,7 @@ describe("closing", () => {
     answerAsk(db, askId, "pears");
     expect(stateOf(db, taskId).state).toBe("ready");
     closeTask(db, taskId, "done");
-    createTask(db, "never started");
+    createTask(db, "never started", home);
     closeTask(db, 2, "dropped");
     expect(claimNextReadyTask(db)).toBeUndefined();
     expect(asksRows(db)).toMatchObject([{ id: askId, answer: "pears", delivered_at: null }]);
@@ -651,7 +690,7 @@ describe("backup before a schema change", () => {
   it("copies an older database aside before upgrading it", () => {
     makeV1Database();
     const db = openDatabase();
-    expect(version(db)).toBe(5);
+    expect(version(db)).toBe(6);
     db.close();
     const files = backups();
     expect(files).toHaveLength(1);

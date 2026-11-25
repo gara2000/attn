@@ -38,7 +38,7 @@ afterEach(async () => {
 const url = () => `http://127.0.0.1:${endpoint.port}/mcp`;
 
 function doingTask(description: string): number {
-  createTask(db, description);
+  createTask(db, description, home);
   return claimNextReadyTask(db)!.id;
 }
 
