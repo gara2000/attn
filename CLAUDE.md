@@ -28,6 +28,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Build: `npm run build`
 - Test: `npm test` (the CLI tests run `dist/cli.js`, so build first)
 - Typecheck: `npm run typecheck`
+- Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball). Agents never run it: upgrading the installed copy is the developer's action. `switch --version` says which build is installed.
 - Run the CLI: `node dist/cli.js <command>` (`create`, `tasks`, `asks`, `daemon`). Set `SWITCH_HOME` to a throwaway directory to keep data out of `~/.switch`.
 - Run the daemon: `node dist/cli.js daemon`, from an empty scratch directory (the agent runs there with full permissions). Ctrl-C stops it.
 - Environment variables: `SWITCH_HOME` (data directory, default `~/.switch`); `SWITCH_MODEL` (model passed to the agent, default: Claude Code's own); `SWITCH_CLAUDE_BIN` (program to run instead of `claude`; tests point it at `test/fixtures/fake-agent.mjs`).
