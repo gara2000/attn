@@ -1,5 +1,7 @@
 # Switch
 
+[![ci](https://github.com/gara2000/switch/actions/workflows/ci.yml/badge.svg)](https://github.com/gara2000/switch/actions/workflows/ci.yml)
+
 Switch is a task workspace for a developer who runs several Claude Code sessions in parallel. Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue. Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
 
 **Status:** The full loop runs from the command line. You create a task; `switch daemon` runs Claude Code on Ready tasks, one at a time. When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch asks` shows the question. `switch answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch close` ends the task as Done; `switch close --drop` ends it as Dropped. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`). See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.

@@ -19,6 +19,7 @@ Rules and commands for agents. What Switch is: [README.md](README.md). How it is
 - Updates ARCHITECTURE.md if the map changed: a component added, what a component owns, or how two components connect.
 - Updates README.md if what a user can do changed.
 - Says how to demonstrate the change.
+- Has green checks (the `ci` workflow: build, typecheck, test) before review is asked for.
 
 ## Commands
 
