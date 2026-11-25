@@ -245,8 +245,11 @@ async function main(argv: string[]): Promise<number> {
 try {
   process.exitCode = await main(process.argv.slice(2));
 } catch (err) {
-  // Every command opens the database; a refused upgrade is reported, not thrown.
-  if (!(err instanceof BackupFailedError)) throw err;
-  process.stderr.write(`${err.message}\n`);
+  // Anything that escapes a command is reported in one line, never as a stack
+  // trace. A refused upgrade already says what happened; anything else (a
+  // corrupt or locked database, an unusable data directory) is a raw message
+  // from SQLite or the file system, so it is marked as coming from switch.
+  const message = err instanceof Error ? err.message : String(err);
+  process.stderr.write(err instanceof BackupFailedError ? `${message}\n` : `switch: ${message}\n`);
   process.exitCode = 1;
 }

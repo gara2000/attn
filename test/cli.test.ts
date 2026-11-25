@@ -80,6 +80,24 @@ describe("cli", () => {
     }
   });
 
+  it("reports a corrupt database in one line, without a stack trace", () => {
+    writeFileSync(join(home, "switch.db"), "this is not a database, just text padding it out\n".repeat(20));
+    const r = run("tasks");
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^switch: .+\n$/);
+  });
+
+  it("reports an unusable data directory in one line, without a stack trace", () => {
+    const file = join(home, "not-a-dir");
+    writeFileSync(file, "");
+    const r = spawnSync(process.execPath, [CLI, "tasks"], {
+      env: { ...process.env, SWITCH_HOME: file },
+      encoding: "utf8",
+    });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/^switch: .+\n$/);
+  });
+
   it("creates a task in the directory it is run from", () => {
     const here = join(home, "here");
     mkdirSync(here);
