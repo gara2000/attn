@@ -4,7 +4,10 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export type TaskState = "ready" | "doing" | "attention" | "done" | "failed";
+export type TaskState = "ready" | "doing" | "attention" | "done" | "failed" | "dropped";
+
+/** How a closed task ended: the work accepted, or abandoned. */
+export type CloseOutcome = "done" | "dropped";
 
 export interface Task {
   id: number;
@@ -37,6 +40,31 @@ const MIGRATIONS: string[] = [
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL`,
   // When the daemon handed the answer to the agent.
   `ALTER TABLE asks ADD COLUMN delivered_at TEXT`,
+  // Allow 'dropped'. SQLite cannot alter a CHECK, so the table is rebuilt under its
+  // own name. Dropping it orphans the asks for a moment; with deferred foreign keys
+  // that only counts violations, and reinserting each task takes its asks off the
+  // count again, so the commit sees none. (Building a new table and renaming it
+  // does not work: the rename leaves the count from the drop in place.) The
+  // AUTOINCREMENT high-water mark is carried over so ids are never reused.
+  `PRAGMA defer_foreign_keys = ON;
+   CREATE TEMP TABLE tasks_copy AS SELECT * FROM tasks;
+   CREATE TEMP TABLE tasks_seq AS SELECT seq FROM sqlite_sequence WHERE name = 'tasks';
+   DROP TABLE tasks;
+   CREATE TABLE tasks (
+     id             INTEGER PRIMARY KEY AUTOINCREMENT,
+     description    TEXT NOT NULL CHECK (length(trim(description)) > 0),
+     state          TEXT NOT NULL DEFAULT 'ready'
+                    CHECK (state IN ('ready','doing','attention','done','failed','dropped')),
+     created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+     session_id     TEXT,
+     failure_reason TEXT
+   );
+   INSERT INTO tasks (id, description, state, created_at, session_id, failure_reason)
+     SELECT id, description, state, created_at, session_id, failure_reason FROM tasks_copy;
+   DELETE FROM sqlite_sequence WHERE name = 'tasks';
+   INSERT INTO sqlite_sequence (name, seq) SELECT 'tasks', seq FROM tasks_seq;
+   DROP TABLE temp.tasks_copy;
+   DROP TABLE temp.tasks_seq`,
 ];
 
 export function switchHome(): string {
@@ -103,11 +131,58 @@ export function createTask(db: DatabaseSync, description: string): Task {
   return toTask(row);
 }
 
-export function listTasks(db: DatabaseSync): Task[] {
+// Open tasks oldest first; with `all`, closed ones (Done, Dropped) too.
+export function listTasks(db: DatabaseSync, options: { all?: boolean } = {}): Task[] {
+  const where = options.all ? "" : "WHERE state NOT IN ('done','dropped')";
   const rows = db
-    .prepare(`SELECT ${COLUMNS} FROM tasks ORDER BY id ASC`)
+    .prepare(`SELECT ${COLUMNS} FROM tasks ${where} ORDER BY id ASC`)
     .all() as unknown as TaskRow[];
   return rows.map(toTask);
+}
+
+export class UnknownTaskError extends Error {
+  constructor(taskId: number) {
+    super(`Task ${taskId} does not exist.`);
+    this.name = "UnknownTaskError";
+  }
+}
+
+export class TaskDoingError extends Error {
+  constructor(taskId: number) {
+    super(`An agent is working on task ${taskId}; it can be closed once the agent hands it back.`);
+    this.name = "TaskDoingError";
+  }
+}
+
+export class TaskAlreadyClosedError extends Error {
+  constructor(taskId: number, state: string) {
+    super(`Task ${taskId} is already closed (${state}).`);
+    this.name = "TaskAlreadyClosedError";
+  }
+}
+
+// Close a task no agent is running on (Attention, Ready or Failed) as Done or
+// Dropped. Only the state changes: its asks, session id and failure reason stay.
+export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome): Task {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(id) as
+      | { state: TaskState }
+      | undefined;
+    if (task === undefined) throw new UnknownTaskError(id);
+    if (task.state === "doing") throw new TaskDoingError(id);
+    if (task.state === "done" || task.state === "dropped") {
+      throw new TaskAlreadyClosedError(id, task.state);
+    }
+    const row = db
+      .prepare(`UPDATE tasks SET state = ? WHERE id = ? RETURNING ${COLUMNS}`)
+      .get(outcome, id) as unknown as TaskRow;
+    db.exec("COMMIT");
+    return toTask(row);
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
 }
 
 /** What a resumed run needs: the answered ask it carries to the agent. */
@@ -275,13 +350,14 @@ export function openAskFor(db: DatabaseSync, taskId: number): Ask | undefined {
   return row === undefined ? undefined : toAsk(row);
 }
 
-// Every open ask, oldest first, with its task's description.
+// Every open ask whose task is waiting in Attention, oldest first, with its task's
+// description. The open ask of a closed task stays in the table but is not listed.
 export function listOpenAsks(db: DatabaseSync): OpenAsk[] {
   const rows = db
     .prepare(
       `SELECT a.id, a.task_id, a.question, a.created_at, t.description
        FROM asks a JOIN tasks t ON t.id = a.task_id
-       WHERE a.answer IS NULL ORDER BY a.id ASC`,
+       WHERE a.answer IS NULL AND t.state = 'attention' ORDER BY a.id ASC`,
     )
     .all() as unknown as (AskRow & { description: string })[];
   return rows.map((r) => ({ ...toAsk(r), taskDescription: r.description }));

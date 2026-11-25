@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   answerAsk,
+  closeTask,
   createTask,
   listOpenAsks,
   listTasks,
@@ -63,7 +64,7 @@ function addTask(description: string): void {
 
 function tasks(): Task[] {
   const db = openDatabase();
-  const all = listTasks(db);
+  const all = listTasks(db, { all: true });
   db.close();
   return all;
 }
@@ -419,5 +420,60 @@ describe("daemon resume", () => {
     const log = readFileSync(join(home, "logs", "task-1.log"), "utf8");
     expect(log).toContain("fake agent output (run 1)");
     expect(log).toContain("fake agent output (run 2)");
+  });
+});
+
+describe("daemon and closed tasks", () => {
+  const runs = (...plans: object[]) => {
+    process.env.FAKE_AGENT_RUNS = JSON.stringify(plans);
+  };
+  const withDb = <T>(f: (db: ReturnType<typeof openDatabase>) => T): T => {
+    const db = openDatabase();
+    try {
+      return f(db);
+    } finally {
+      db.close();
+    }
+  };
+  const starts = () => records().filter((r) => r.event === "start");
+  const waitingOn = (id: number, askId: number) => () =>
+    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${askId})`));
+  const polls = (n: number) => new Promise((r) => setTimeout(r, 20 * n));
+
+  it("leaves a task closed while in attention alone", async () => {
+    runs({ ask: "q" });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait");
+    withDb((db) => closeTask(db, 1, "done"));
+    await polls(10);
+    expect(stateOf(1)).toMatchObject({ state: "done", failureReason: null });
+    expect(starts()).toHaveLength(1);
+    expect(withDb((db) => db.prepare("SELECT answer FROM asks").all())).toEqual([{ answer: null }]);
+    expect(lines.filter((l) => l.includes("Task 1:"))).toHaveLength(2);
+  });
+
+  it("does not start or resume a Ready task closed before the next poll", async () => {
+    // Task 1 asks; task 2 keeps the daemon busy while task 1 is answered and closed,
+    // and task 3 (never started) is closed too. Neither is run once the daemon is free.
+    runs({ ask: "q" }, { sleepMs: 400 });
+    addTask("one");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait");
+    addTask("two");
+    await until(() => starts().length === 2, "task 2 to start");
+    addTask("three");
+    withDb((db) => {
+      answerAsk(db, 1, "pears");
+      closeTask(db, 1, "done");
+      closeTask(db, 3, "dropped");
+    });
+    await until(settled(2), "task 2 to fail");
+    await polls(10);
+    expect(starts()).toHaveLength(2);
+    expect(tasks().map((t) => t.state)).toEqual(["done", "failed", "dropped"]);
+    expect(withDb((db) => db.prepare("SELECT delivered_at FROM asks").all())).toEqual([
+      { delivered_at: null },
+    ]);
   });
 });
