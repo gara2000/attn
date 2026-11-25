@@ -22,10 +22,14 @@ function runIn(cwd: string, ...args: string[]) {
 }
 
 function runWithInput(cwd: string, input: string | undefined, ...args: string[]) {
+  return runWithEnv(cwd, input, {}, ...args);
+}
+
+function runWithEnv(cwd: string, input: string | undefined, env: Record<string, string>, ...args: string[]) {
   const r = spawnSync(process.execPath, [CLI, ...args], {
     cwd,
     input,
-    env: { ...process.env, SWITCH_HOME: home },
+    env: { ...process.env, SWITCH_HOME: home, ...env },
     encoding: "utf8",
   });
   return { out: r.stdout, err: r.stderr, code: r.status };
@@ -38,6 +42,15 @@ function storedDirs(): (string | null)[] {
   db.close();
   delete process.env.SWITCH_HOME;
   return dirs;
+}
+
+// Run SQL against the test database, e.g. to pin a timestamp or a state.
+function sql(statement: string): void {
+  process.env.SWITCH_HOME = home;
+  const db = openDatabase();
+  db.exec(statement);
+  db.close();
+  delete process.env.SWITCH_HOME;
 }
 
 function ask(question: string): void {
@@ -267,6 +280,8 @@ describe("cli", () => {
     expect(r.out).toMatch(/switch daemon/);
     expect(r.out).toMatch(/switch asks/);
     expect(r.out).toMatch(/switch answer <ask-id>/);
+    expect(r.out).toMatch(/switch answer <ask-id> --file <path>/);
+    expect(r.out).toMatch(/switch show <task-id>/);
     expect(r.out).toMatch(/switch close <task-id> \[--drop\]/);
     expect(r.out).toMatch(/switch retry <task-id> \[--fresh\]/);
     expect(r.out).toMatch(/switch tasks \[--all\]/);
@@ -370,11 +385,172 @@ describe("cli", () => {
       (args) => {
         expect(run("answer", ...args)).toMatchObject({
           out: "",
-          err: 'Usage: switch answer <ask-id> "<text>"\n',
+          err: 'Usage: switch answer <ask-id> "<text>"\n       switch answer <ask-id> --file <path>\n',
           code: 1,
         });
       },
     );
+  });
+
+  describe("answer --file", () => {
+    const answer = "milk\neggs\n\nbread\n";
+    const storedAnswer = () => {
+      process.env.SWITCH_HOME = home;
+      const db = openDatabase();
+      const row = db.prepare("SELECT answer FROM asks WHERE id = 1").get() as { answer: string | null };
+      db.close();
+      delete process.env.SWITCH_HOME;
+      return row.answer;
+    };
+
+    it("reads the answer from a file, keeping line breaks, trimmed at both ends", () => {
+      run("create", "shopping");
+      ask("what should I buy?");
+      writeFileSync(join(home, "answer.txt"), answer);
+      expect(run("answer", "1", "--file", join(home, "answer.txt"))).toMatchObject({
+        out: "Answered ask 1. Task 1 is ready for the agent.\n",
+        err: "",
+        code: 0,
+      });
+      expect(storedAnswer()).toBe(answer.trim());
+    });
+
+    it("reads the answer from standard input with --file -", () => {
+      run("create", "shopping");
+      ask("what should I buy?");
+      expect(runWithInput(process.cwd(), answer, "answer", "1", "--file", "-")).toMatchObject({ code: 0 });
+      expect(storedAnswer()).toBe(answer.trim());
+    });
+
+    it.each([
+      ["both text and --file", ["1", "--file", "x.txt", "and this"], /^Give the answer either as text or with --file, not both\.\n$/],
+      ["a missing file", ["1", "--file", "nope.txt"], /^Cannot read nope\.txt: ENOENT\n$/],
+      ["a directory", ["1", "--file", "."], /^Cannot read \.: /],
+      ["an empty file", ["1", "--file", "empty.txt"], /^The answer is empty: empty\.txt has no text\.\n$/],
+      ["an unknown ask", ["7", "--file", "x.txt"], /^Ask 7 does not exist\.\n$/],
+      ["a bad ask id", ["abc", "--file", "x.txt"], /^Usage: switch answer/],
+    ])("refuses %s, exit 1, and leaves the ask open", (_, args, message) => {
+      run("create", "shopping");
+      ask("what should I buy?");
+      writeFileSync(join(home, "x.txt"), "text");
+      writeFileSync(join(home, "empty.txt"), "  \n");
+      const r = runIn(home, "answer", ...args);
+      expect(r).toMatchObject({ out: "", code: 1 });
+      expect(r.err).toMatch(message);
+      expect(storedAnswer()).toBeNull();
+    });
+
+    it("refuses empty standard input", () => {
+      run("create", "shopping");
+      ask("what should I buy?");
+      expect(runWithInput(process.cwd(), "\n", "answer", "1", "--file", "-")).toMatchObject({
+        err: "The answer is empty: standard input has no text.\n",
+        code: 1,
+      });
+      expect(storedAnswer()).toBeNull();
+    });
+  });
+
+  describe("show", () => {
+    const utc = (...args: string[]) => runWithEnv(home, undefined, { TZ: "UTC" }, ...args);
+    const created = "UPDATE tasks SET created_at = '2026-11-25T14:02:31.123Z'";
+
+    it("shows a task with no asks: header, the lines that apply, the description as written", () => {
+      runWithInput(home, "# Fix it\n\nStep one.\nStep two.\n", "create", "--file", "-");
+      sql(created);
+      expect(utc("show", "1")).toMatchObject({
+        out:
+          "Task 1 · ready · created 2026-11-25 14:02\n" +
+          `Directory: ${home}\n` +
+          "\n" +
+          "# Fix it\n\nStep one.\nStep two.\n",
+        err: "",
+        code: 0,
+      });
+    });
+
+    it("shows the creation time in local time", () => {
+      run("create", "x");
+      sql(created);
+      expect(runWithEnv(home, undefined, { TZ: "Asia/Tokyo" }, "show", "1").out).toMatch(
+        /^Task 1 · ready · created 2026-11-25 23:02\n/,
+      );
+    });
+
+    it("shows every ask in order, answered ones with their answer, line breaks kept", () => {
+      runIn(home, "create", "shopping");
+      sql(created);
+      ask("What should I buy?\n\nOne item per line.");
+      writeFileSync(join(home, "answer.txt"), "milk\neggs\nbread\n");
+      run("answer", "1", "--file", join(home, "answer.txt"));
+      ask("Done. Anything else?");
+      expect(utc("show", "1")).toMatchObject({
+        out:
+          "Task 1 · attention · created 2026-11-25 14:02\n" +
+          `Directory: ${home}\n` +
+          "\n" +
+          "shopping\n" +
+          "\n" +
+          "── Ask 1 ───────────────────────────────\n" +
+          "What should I buy?\n\nOne item per line.\n" +
+          "\n" +
+          "Your answer:\n" +
+          "milk\neggs\nbread\n" +
+          "\n" +
+          "── Ask 2 (waiting for your answer) ─────\n" +
+          "Done. Anything else?\n",
+        code: 0,
+      });
+    });
+
+    it("shows a failed task's reason, and its worktree and branch when recorded", () => {
+      runIn(home, "create", "x");
+      sql(`${created}; UPDATE tasks SET state = 'failed', failure_reason = 'daemon stopped',
+           worktree = '/w/task-1', branch = 'switch/task-1'`);
+      expect(utc("show", "1").out).toBe(
+        "Task 1 · failed · created 2026-11-25 14:02\n" +
+          "Failed: daemon stopped\n" +
+          `Directory: ${home}\n` +
+          "Worktree: /w/task-1\n" +
+          "Branch: switch/task-1\n" +
+          "\n" +
+          "x\n",
+      );
+    });
+
+    it("shows a closed task, its unanswered ask marked as never answered", () => {
+      runIn(home, "create", "x");
+      sql(created);
+      ask("q?");
+      run("close", "1", "--drop");
+      expect(utc("show", "1").out).toBe(
+        "Task 1 · dropped · created 2026-11-25 14:02\n" +
+          `Directory: ${home}\n` +
+          "\n" +
+          "x\n" +
+          "\n" +
+          "── Ask 1 (never answered) ──────────────\n" +
+          "q?\n",
+      );
+    });
+
+    it("shows only the task's own asks", () => {
+      run("create", "one");
+      run("create", "two");
+      ask("for one?");
+      ask("for two?");
+      const out = utc("show", "2").out;
+      expect(out).toMatch(/── Ask 2 \(waiting for your answer\)/);
+      expect(out).not.toMatch(/Ask 1|for one/);
+    });
+
+    it("refuses an unknown task, exit 1", () => {
+      expect(run("show", "99")).toMatchObject({ out: "", err: "Task 99 does not exist.\n", code: 1 });
+    });
+
+    it.each([[[]], [["abc"]], [["0"]], [["1.5"]], [["1", "2"]]])("prints the command's usage for %j", (args) => {
+      expect(run("show", ...args)).toMatchObject({ out: "", err: "Usage: switch show <task-id>\n", code: 1 });
+    });
   });
 
   describe("close", () => {
