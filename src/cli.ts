@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import {
   AskAlreadyAnsweredError,
@@ -24,8 +25,11 @@ import { versionString } from "./version.js";
 
 const USAGE = `Usage:
   switch create [--dir <path>] "<description>"
+  switch create [--dir <path>] --file <path>
                                   Create a task; its agent works in <path>
-                                  (default: the current directory)
+                                  (default: the current directory). --file reads
+                                  the description from a file (--file -: from
+                                  standard input) instead of the command line
   switch tasks [--all]            List open tasks (--all: closed ones too)
   switch asks                     List the questions agents are waiting on
   switch answer <ask-id> "<text>" Answer an ask; the agent resumes with it
@@ -44,7 +48,8 @@ const RETRY_USAGE = `Usage: switch retry <task-id> [--fresh]\n`;
 const MAX_DESCRIPTION = 60;
 
 function oneLine(text: string): string {
-  const flat = text.replace(/\s+/g, " ");
+  const first = text.split("\n").find((line) => line.trim() !== "") ?? "";
+  const flat = first.replace(/^\s*#+\s*/, "").replace(/\s+/g, " ").trim();
   return flat.length > MAX_DESCRIPTION ? flat.slice(0, MAX_DESCRIPTION - 1) + "…" : flat;
 }
 
@@ -56,6 +61,7 @@ async function main(argv: string[]): Promise<number> {
   let fresh: boolean;
   let version: boolean;
   let dir: string | undefined;
+  let file: string | undefined;
   try {
     const parsed = parseArgs({
       args: argv,
@@ -67,6 +73,7 @@ async function main(argv: string[]): Promise<number> {
         fresh: { type: "boolean" },
         version: { type: "boolean", short: "v" },
         dir: { type: "string" },
+        file: { type: "string" },
       },
     });
     positionals = parsed.positionals;
@@ -76,6 +83,7 @@ async function main(argv: string[]): Promise<number> {
     fresh = parsed.values.fresh === true;
     version = parsed.values.version === true;
     dir = parsed.values.dir;
+    file = parsed.values.file;
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n${USAGE}`);
     return 1;
@@ -93,9 +101,26 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (command === "create") {
-    const description = rest.join(" ");
+    let description = rest.join(" ");
+    if (file !== undefined) {
+      if (rest.length > 0) {
+        process.stderr.write("Give the description either as text or with --file, not both.\n");
+        return 1;
+      }
+      try {
+        description = readFileSync(file === "-" ? 0 : file, "utf8");
+      } catch (err) {
+        const what = file === "-" ? "standard input" : file;
+        process.stderr.write(`Cannot read ${what}: ${(err as NodeJS.ErrnoException).code ?? (err as Error).message}\n`);
+        return 1;
+      }
+      if (description.trim() === "") {
+        process.stderr.write(`The description is empty: ${file === "-" ? "standard input" : file} has no text.\n`);
+        return 1;
+      }
+    }
     if (description.trim() === "") {
-      process.stderr.write("A task description is required: switch create \"<description>\"\n");
+      process.stderr.write("A task description is required: switch create \"<description>\" or --file <path>\n");
       return 1;
     }
     const db = openDatabase();

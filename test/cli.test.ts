@@ -18,8 +18,13 @@ function run(...args: string[]) {
 }
 
 function runIn(cwd: string, ...args: string[]) {
+  return runWithInput(cwd, undefined, ...args);
+}
+
+function runWithInput(cwd: string, input: string | undefined, ...args: string[]) {
   const r = spawnSync(process.execPath, [CLI, ...args], {
     cwd,
+    input,
     env: { ...process.env, SWITCH_HOME: home },
     encoding: "utf8",
   });
@@ -106,6 +111,56 @@ describe("cli", () => {
       code: 0,
     });
     expect(storedDirs()).toEqual([here]);
+  });
+
+  describe("create --file", () => {
+    const page = "\n# Fix the login bug\n\nSteps:\n1. open the page\n2. click login\n\nExpected: it works.\n";
+    const stored = () => {
+      process.env.SWITCH_HOME = home;
+      const db = openDatabase();
+      const all = listTasks(db, { all: true }).map((t) => t.description);
+      db.close();
+      delete process.env.SWITCH_HOME;
+      return all;
+    };
+
+    it("reads the description from a file, keeping line breaks, trimmed at both ends", () => {
+      const f = join(home, "task.md");
+      writeFileSync(f, page);
+      expect(run("create", "--file", f)).toMatchObject({ code: 0 });
+      expect(stored()).toEqual([page.trim()]);
+    });
+
+    it("reads the description from standard input with --file -", () => {
+      expect(runWithInput(process.cwd(), page, "create", "--file", "-")).toMatchObject({ code: 0 });
+      expect(stored()).toEqual([page.trim()]);
+    });
+
+    it("lists the first non-empty line, without its leading #", () => {
+      writeFileSync(join(home, "task.md"), page);
+      run("create", "--file", join(home, "task.md"));
+      expect(run("tasks").out).toBe("1  ready  Fix the login bug\n");
+    });
+
+    it.each([
+      ["both a description and --file", ["--file", "x.md", "also this"], /either as text or with --file/],
+      ["a missing file", ["--file", "nope.md"], /Cannot read .*nope\.md: ENOENT/],
+      ["a directory", ["--file", "."], /Cannot read/],
+      ["an empty file", ["--file", "empty.md"], /empty/],
+    ])("refuses %s and stores nothing", (_, args, message) => {
+      writeFileSync(join(home, "x.md"), "text");
+      writeFileSync(join(home, "empty.md"), "  \n");
+      const r = runIn(home, "create", ...args);
+      expect(r.code).toBe(1);
+      expect(r.err).toMatch(message);
+      expect(stored()).toEqual([]);
+    });
+
+    it("refuses empty standard input", () => {
+      const r = runWithInput(process.cwd(), "\n", "create", "--file", "-");
+      expect(r.code).toBe(1);
+      expect(r.err).toMatch(/empty/);
+    });
   });
 
   it("creates a task in the directory given with --dir, absolute or relative", () => {
