@@ -18,7 +18,7 @@ Every component exists to serve one of these steps.
 |---|---|---|
 | Core | The database file and every operation on it | skeleton |
 | CLI | Argument parsing and output | skeleton |
-| Daemon | The polling loop, the agent processes, the agent tool endpoint (MCP over HTTP) and the per-run tokens | skeleton |
+| Daemon | The polling loop, the agent processes (first starts and resumes with an answer), the agent tool endpoint (MCP over HTTP) and the per-run tokens | skeleton |
 
 Status is one of: planned, skeleton, working.
 
@@ -50,3 +50,8 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — An ask contains only the question text.
 - 2026-11-25 — The tool endpoint listens on 127.0.0.1 on a free port picked at each daemon start.
 - 2026-11-25 — The agent keeps the developer's own MCP servers; Switch's server is added alongside them (no `--strict-mcp-config`).
+- 2026-11-25 — Answering puts the task back in Ready; the daemon resumes rather than starts fresh because the task has an answered ask it has not delivered yet.
+- 2026-11-25 — The answer reaches the agent inside the resume prompt (the question, then the answer); there is no tool for reading answers.
+- 2026-11-25 — When the daemon is free, tasks waiting to resume go before tasks never started.
+- 2026-11-25 — A session that cannot be resumed makes the task Failed with the reason, by the existing rule; no fresh-session fallback, no retry.
+- 2026-11-25 — The developer answers with `switch answer <ask-id> "text"`; no standard input, no editor.

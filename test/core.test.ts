@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  AskAlreadyAnsweredError,
   AskAlreadyOpenError,
+  answerAsk,
+  EmptyAnswerError,
+  TaskNotInAttentionError,
+  UnknownAskError,
   askDeveloper,
   claimNextReadyTask,
   EmptyQuestionError,
@@ -32,9 +37,9 @@ const version = (db: ReturnType<typeof openDatabase>) =>
   (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
 
 describe("core", () => {
-  it("creates the tables and sets user_version 3 on a new database", () => {
+  it("creates the tables and sets user_version 4 on a new database", () => {
     const db = openDatabase();
-    expect(version(db)).toBe(3);
+    expect(version(db)).toBe(4);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'tasks'").get()).toBeTruthy();
     db.close();
   });
@@ -42,7 +47,7 @@ describe("core", () => {
   it("does not re-apply steps when opened twice", () => {
     openDatabase().close();
     const db = openDatabase();
-    expect(version(db)).toBe(3);
+    expect(version(db)).toBe(4);
     db.close();
   });
 
@@ -91,7 +96,7 @@ describe("core", () => {
     old.exec("PRAGMA user_version = 1");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(3);
+    expect(version(db)).toBe(4);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", state: "ready", sessionId: null, failureReason: null },
     ]);
@@ -165,7 +170,7 @@ describe("asks", () => {
     old.exec("PRAGMA user_version = 2");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(3);
+    expect(version(db)).toBe(4);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", failureReason: "boom" }]);
     expect(asksRows(db)).toEqual([]);
     db.close();
@@ -250,6 +255,153 @@ describe("asks", () => {
     expect(failTask(db, id, "exited without asking")).toBe(false);
     expect(listTasks(db)[0]).toMatchObject({ state: "attention", failureReason: null });
     expect(failDoingTasks(db, "daemon restarted")).toBe(0);
+    db.close();
+  });
+});
+
+describe("answers", () => {
+  const asksRows = (db: DatabaseSync) => db.prepare("SELECT * FROM asks ORDER BY id").all();
+  const stateOf = (db: DatabaseSync, id: number) => listTasks(db).find((t) => t.id === id)!;
+  // A task that has asked: Attention with one open ask. Returns the task and ask ids.
+  const askedTask = (db: DatabaseSync, description = "x", question = "q?") => {
+    createTask(db, description);
+    const task = claimNextReadyTask(db)!;
+    return { taskId: task.id, askId: askDeveloper(db, task.id, question).id };
+  };
+
+  it("applies step 4 to a step-3 database and keeps its rows", () => {
+    const old = new DatabaseSync(join(home, "switch.db"));
+    old.exec(`CREATE TABLE tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+      state TEXT NOT NULL DEFAULT 'ready'
+        CHECK (state IN ('ready','doing','attention','done','failed')),
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    )`);
+    old.exec("ALTER TABLE tasks ADD COLUMN session_id TEXT");
+    old.exec("ALTER TABLE tasks ADD COLUMN failure_reason TEXT");
+    old.exec(`CREATE TABLE asks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL REFERENCES tasks(id),
+      question TEXT NOT NULL CHECK (length(trim(question)) > 0),
+      answer TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      answered_at TEXT
+    )`);
+    old.exec("CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL");
+    old.exec("INSERT INTO tasks (description, state, session_id) VALUES ('old', 'attention', 's-1')");
+    old.exec("INSERT INTO asks (task_id, question) VALUES (1, 'old question')");
+    old.exec("PRAGMA user_version = 3");
+    old.close();
+    const db = openDatabase();
+    expect(version(db)).toBe(4);
+    expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", state: "attention", sessionId: "s-1" }]);
+    expect(asksRows(db)).toMatchObject([
+      { id: 1, task_id: 1, question: "old question", answer: null, delivered_at: null },
+    ]);
+    expect(listOpenAsks(db)).toHaveLength(1);
+    db.close();
+  });
+
+  it("stores the trimmed answer and sets the task ready together", () => {
+    const db = openDatabase();
+    const { taskId, askId } = askedTask(db, "x", "apples or pears?");
+    const answered = answerAsk(db, askId, "  pears \n");
+    expect(answered).toMatchObject({ id: askId, taskId, question: "apples or pears?", answer: "pears" });
+    expect(answered.answeredAt).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect(stateOf(db, taskId).state).toBe("ready");
+    expect(asksRows(db)).toMatchObject([{ answer: "pears", delivered_at: null }]);
+    expect(listOpenAsks(db)).toEqual([]);
+    db.close();
+  });
+
+  it("refuses an unknown ask and changes nothing", () => {
+    const db = openDatabase();
+    askedTask(db);
+    const before = { tasks: listTasks(db), asks: asksRows(db) };
+    expect(() => answerAsk(db, 99, "pears")).toThrow(UnknownAskError);
+    expect(() => answerAsk(db, 99, "pears")).toThrow("Ask 99 does not exist.");
+    expect({ tasks: listTasks(db), asks: asksRows(db) }).toEqual(before);
+    db.close();
+  });
+
+  it("refuses an ask already answered and changes nothing", () => {
+    const db = openDatabase();
+    const { askId } = askedTask(db);
+    answerAsk(db, askId, "pears");
+    const before = { tasks: listTasks(db), asks: asksRows(db) };
+    expect(() => answerAsk(db, askId, "apples")).toThrow(AskAlreadyAnsweredError);
+    expect({ tasks: listTasks(db), asks: asksRows(db) }).toEqual(before);
+    db.close();
+  });
+
+  it("refuses an open ask whose task is no longer in attention and changes nothing", () => {
+    const db = openDatabase();
+    const { taskId, askId } = askedTask(db);
+    db.prepare("UPDATE tasks SET state = 'failed' WHERE id = ?").run(taskId);
+    const before = { tasks: listTasks(db), asks: asksRows(db) };
+    expect(() => answerAsk(db, askId, "pears")).toThrow(TaskNotInAttentionError);
+    expect(() => answerAsk(db, askId, "pears")).toThrow(/task 1 is failed, not attention/);
+    expect({ tasks: listTasks(db), asks: asksRows(db) }).toEqual(before);
+    db.close();
+  });
+
+  it.each(["", "   ", "\n\t"])("refuses an empty answer %j and changes nothing", (text) => {
+    const db = openDatabase();
+    const { askId } = askedTask(db);
+    const before = { tasks: listTasks(db), asks: asksRows(db) };
+    expect(() => answerAsk(db, askId, text)).toThrow(EmptyAnswerError);
+    expect({ tasks: listTasks(db), asks: asksRows(db) }).toEqual(before);
+    db.close();
+  });
+
+  it("claims answered tasks first, oldest answer first, then tasks never started", () => {
+    const db = openDatabase();
+    const a = askedTask(db, "a");
+    const b = askedTask(db, "b");
+    createTask(db, "new c");
+    answerAsk(db, b.askId, "for b");
+    answerAsk(db, a.askId, "for a");
+    // Give the answers distinct times, b answered first.
+    db.prepare("UPDATE asks SET answered_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(b.askId);
+    db.prepare("UPDATE asks SET answered_at = '2026-01-02T00:00:00.000Z' WHERE id = ?").run(a.askId);
+    createTask(db, "new d");
+    const order = [claimNextReadyTask(db), claimNextReadyTask(db), claimNextReadyTask(db), claimNextReadyTask(db)];
+    expect(order.map((t) => t?.description)).toEqual(["b", "a", "new c", "new d"]);
+    expect(order.map((t) => t?.resume?.askId)).toEqual([b.askId, a.askId, undefined, undefined]);
+    expect(claimNextReadyTask(db)).toBeUndefined();
+    db.close();
+  });
+
+  it("keeps a resumed task's session id, returns its ask, and gives a new task a new one", () => {
+    const db = openDatabase();
+    const { taskId, askId } = askedTask(db, "x", "apples or pears?");
+    const session = stateOf(db, taskId).sessionId;
+    answerAsk(db, askId, "pears");
+    const resumed = claimNextReadyTask(db)!;
+    expect(resumed).toMatchObject({
+      id: taskId,
+      state: "doing",
+      sessionId: session,
+      resume: { askId, question: "apples or pears?", answer: "pears" },
+    });
+    createTask(db, "new");
+    const fresh = claimNextReadyTask(db)!;
+    expect(fresh.resume).toBeUndefined();
+    expect(fresh.sessionId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(fresh.sessionId).not.toBe(session);
+    db.close();
+  });
+
+  it("stamps delivered_at at claim and never returns the same answer twice", () => {
+    const db = openDatabase();
+    const { taskId, askId } = askedTask(db);
+    answerAsk(db, askId, "pears");
+    expect(claimNextReadyTask(db)!.resume?.askId).toBe(askId);
+    expect((asksRows(db)[0] as { delivered_at: string }).delivered_at).toMatch(/^\d{4}-\d\d-\d\dT/);
+    // Even if the task were Ready again, the delivered answer is not handed out again.
+    db.prepare("UPDATE tasks SET state = 'ready' WHERE id = ?").run(taskId);
+    expect(claimNextReadyTask(db)).toBeUndefined();
     db.close();
   });
 });

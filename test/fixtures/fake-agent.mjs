@@ -7,7 +7,10 @@
 //   FAKE_AGENT_ASK_TIMES  how many times to call `ask` (default 1)
 //   FAKE_AGENT_SLEEP_MS   how long to run before exiting
 //   FAKE_AGENT_EXIT       exit code
-import { appendFileSync, readFileSync } from "node:fs";
+//   FAKE_AGENT_RUNS       JSON array, one entry per run in order (counted from the record file):
+//                         {"ask": "q", "askTimes": n, "sleepMs": n, "exit": n}; when set it
+//                         replaces the four variables above, so {} asks nothing and exits 0
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
@@ -19,27 +22,42 @@ const note = (event, extra = {}) => {
   appendFileSync(record, JSON.stringify(line) + "\n");
 };
 
+// This run's behaviour: its FAKE_AGENT_RUNS entry, else the variables.
+const runIndex =
+  record && existsSync(record)
+    ? readFileSync(record, "utf8").split("\n").filter((l) => l.includes('"event":"start"')).length
+    : 0;
+const runs = JSON.parse(process.env.FAKE_AGENT_RUNS ?? "null");
+const plan = runs
+  ? (runs[runIndex] ?? {})
+  : {
+      ask: process.env.FAKE_AGENT_ASK,
+      askTimes: process.env.FAKE_AGENT_ASK_TIMES,
+      sleepMs: process.env.FAKE_AGENT_SLEEP_MS,
+      exit: process.env.FAKE_AGENT_EXIT,
+    };
+
 const configAt = args.indexOf("--mcp-config");
 const mcpConfig = configAt >= 0 ? readFileSync(args[configAt + 1], "utf8") : undefined;
-note("start", { mcpConfig });
+note("start", { mcpConfig, run: runIndex + 1 });
 
-if (process.env.FAKE_AGENT_ASK !== undefined) {
+if (plan.ask !== undefined) {
   const config = JSON.parse(mcpConfig);
   const { url, headers } = config.mcpServers.switch;
   const client = new Client({ name: "fake-agent", version: "0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }));
-  const times = Number(process.env.FAKE_AGENT_ASK_TIMES ?? 1);
+  const times = Number(plan.askTimes ?? 1);
   for (let i = 0; i < times; i++) {
     const result = await client.callTool({
       name: "ask",
-      arguments: { question: process.env.FAKE_AGENT_ASK },
+      arguments: { question: plan.ask },
     });
     note("ask", { result });
   }
   await client.close();
 }
 
-await new Promise((resolve) => setTimeout(resolve, Number(process.env.FAKE_AGENT_SLEEP_MS ?? 0)));
-process.stdout.write("fake agent output\n");
+await new Promise((resolve) => setTimeout(resolve, Number(plan.sleepMs ?? 0)));
+process.stdout.write(`fake agent output (run ${runIndex + 1})\n`);
 note("end");
-process.exit(Number(process.env.FAKE_AGENT_EXIT ?? 0));
+process.exit(Number(plan.exit ?? 0));

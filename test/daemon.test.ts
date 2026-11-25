@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  answerAsk,
   createTask,
   listOpenAsks,
   listTasks,
@@ -11,7 +12,7 @@ import {
 } from "../src/core/index.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { ASK_RECORDED } from "../src/daemon/endpoint.js";
-import { AGENT_INSTRUCTIONS } from "../src/daemon/instructions.js";
+import { AGENT_INSTRUCTIONS, resumePrompt } from "../src/daemon/instructions.js";
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const ENV_KEYS = [
@@ -23,6 +24,7 @@ const ENV_KEYS = [
   "FAKE_AGENT_EXIT",
   "FAKE_AGENT_ASK",
   "FAKE_AGENT_ASK_TIMES",
+  "FAKE_AGENT_RUNS",
 ];
 
 let home: string;
@@ -80,6 +82,7 @@ interface AgentRecord {
   args: string[];
   cwd: string;
   mcpConfig?: string;
+  run?: number;
   result?: { isError?: boolean; content: { text: string }[] };
 }
 const records = (): AgentRecord[] =>
@@ -292,5 +295,129 @@ describe("daemon", () => {
     expect(stateOf(1)).toMatchObject({ state: "attention", failureReason: null });
     expect(openAsks()).toMatchObject([{ id: 1, taskId: 1, question: "q" }]);
     expect(records().filter((r) => r.event === "start")).toHaveLength(1);
+  });
+
+});
+
+describe("daemon resume", () => {
+  const runs = (...plans: object[]) => {
+    process.env.FAKE_AGENT_RUNS = JSON.stringify(plans);
+  };
+  const answer = (askId: number, text: string) => {
+    const db = openDatabase();
+    answerAsk(db, askId, text);
+    db.close();
+  };
+  const starts = () => records().filter((r) => r.event === "start");
+  const arg = (r: AgentRecord, flag: string) => r.args[r.args.indexOf(flag) + 1];
+  const waitingOn = (id: number, askId: number) => () =>
+    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${askId})`));
+  const tokenOf = (r: AgentRecord) => JSON.parse(r.mcpConfig!).mcpServers.switch;
+  const listTools = async (r: AgentRecord) => {
+    const { url, headers } = tokenOf(r);
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    return res.status;
+  };
+
+  it("resumes the same session with the question and answer as the prompt", async () => {
+    runs({ ask: "apples or pears?" }, { ask: "done, check fruit.txt" });
+    addTask("ask about fruit");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait on ask 1");
+    const session = stateOf(1).sessionId!;
+    answer(1, "pears");
+    await until(waitingOn(1, 2), "task 1 to wait on ask 2");
+    const [first, second] = starts();
+    expect(arg(first!, "--session-id")).toBe(session);
+    expect(first!.args).not.toContain("--resume");
+    expect(arg(second!, "--resume")).toBe(session);
+    expect(second!.args).not.toContain("--session-id");
+    expect(second!.args.slice(0, 2)).toEqual(["-p", resumePrompt("apples or pears?", "pears")]);
+    expect(second!.args[1]).toContain("apples or pears?");
+    expect(second!.args[1]).toContain("pears");
+    expect(arg(second!, "--append-system-prompt")).toBe(AGENT_INSTRUCTIONS);
+    expect(stateOf(1)).toMatchObject({ state: "attention", sessionId: session, failureReason: null });
+    expect(openAsks()).toMatchObject([{ id: 2, taskId: 1, question: "done, check fruit.txt" }]);
+    expect(lines.some((l) => l.includes("Task 1: doing (resumed with the answer to ask 1)"))).toBe(true);
+  });
+
+  it("gives the resumed run a new token and refuses the first run's", async () => {
+    runs({ ask: "q" }, { sleepMs: 1000 });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait");
+    answer(1, "a");
+    await until(() => starts().length === 2, "the resumed run to start");
+    const [first, second] = starts();
+    expect(tokenOf(second!).headers.Authorization).not.toBe(tokenOf(first!).headers.Authorization);
+    expect(await listTools(first!)).toBe(401);
+    expect(await listTools(second!)).toBe(200);
+  });
+
+  it("fails a resumed task whose agent exits without asking", async () => {
+    runs({ ask: "q" }, {});
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait");
+    answer(1, "a");
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe("exited without asking");
+  });
+
+  it("fails a resume that exits with code 1", async () => {
+    runs({ ask: "q" }, { exit: 1 });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait");
+    answer(1, "a");
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe("exit code 1");
+  });
+
+  it("resumes a task answered while the daemon was stopped", async () => {
+    runs({ ask: "q" }, { ask: "again" });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait");
+    await daemons.pop()!.stop();
+    answer(1, "a");
+    expect(stateOf(1).state).toBe("ready");
+    lines = [];
+    await start();
+    await until(waitingOn(1, 2), "task 1 to wait on ask 2");
+    expect(lines[0]).not.toMatch(/marked failed/);
+    expect(arg(starts()[1]!, "--resume")).toBe(stateOf(1).sessionId);
+  });
+
+  it("runs an answered task before a task never started, one at a time", async () => {
+    runs({ ask: "q" }, { sleepMs: 100 }, {});
+    addTask("one");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait");
+    await daemons.pop()!.stop();
+    answer(1, "a");
+    addTask("two");
+    await start();
+    await until(() => settled(1)() && settled(2)(), "both tasks to fail");
+    const [, resumed, fresh] = starts();
+    expect(resumed!.args).toContain("--resume");
+    expect(fresh!.args.slice(0, 2)).toEqual(["-p", "two"]);
+    expect(records().map((r) => r.event)).toEqual(["start", "ask", "end", "start", "end", "start", "end"]);
+  });
+
+  it("appends both runs to the task's log file", async () => {
+    runs({ ask: "q" }, {});
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait");
+    answer(1, "a");
+    await until(settled(1), "task 1 to fail");
+    const log = readFileSync(join(home, "logs", "task-1.log"), "utf8");
+    expect(log).toContain("fake agent output (run 1)");
+    expect(log).toContain("fake agent output (run 2)");
   });
 });
