@@ -18,6 +18,10 @@ export interface Task {
   failureReason: string | null;
   /** Absolute path the agent works in; null for tasks created before directories were recorded. */
   dir: string | null;
+  /** The git worktree the agent works in, when the task's directory is in a repository. */
+  worktree: string | null;
+  /** The worktree's branch; kept after the worktree is removed. */
+  branch: string | null;
 }
 
 // Ordered schema steps. PRAGMA user_version records how many have been applied.
@@ -69,6 +73,9 @@ const MIGRATIONS: string[] = [
    DROP TABLE temp.tasks_seq`,
   // The directory the task's agent works in. Older rows keep NULL: the daemon's directory.
   `ALTER TABLE tasks ADD COLUMN dir TEXT`,
+  // The task's git worktree and its branch, recorded by the daemon at the first start.
+  `ALTER TABLE tasks ADD COLUMN worktree TEXT;
+   ALTER TABLE tasks ADD COLUMN branch TEXT`,
 ];
 
 export function switchHome(): string {
@@ -164,9 +171,12 @@ interface TaskRow {
   session_id: string | null;
   failure_reason: string | null;
   dir: string | null;
+  worktree: string | null;
+  branch: string | null;
 }
 
-const COLUMNS = "id, description, state, created_at, session_id, failure_reason, dir";
+const COLUMNS =
+  "id, description, state, created_at, session_id, failure_reason, dir, worktree, branch";
 
 function toTask(r: TaskRow): Task {
   return {
@@ -177,6 +187,8 @@ function toTask(r: TaskRow): Task {
     sessionId: r.session_id,
     failureReason: r.failure_reason,
     dir: r.dir,
+    worktree: r.worktree,
+    branch: r.branch,
   };
 }
 
@@ -367,6 +379,27 @@ export function retryTask(db: DatabaseSync, id: number, options: { fresh?: boole
     db.exec("ROLLBACK");
     throw err;
   }
+}
+
+// Record the git worktree and branch the task's agent works in.
+export function recordWorktree(db: DatabaseSync, id: number, worktree: string, branch: string): void {
+  db.prepare("UPDATE tasks SET worktree = ?, branch = ? WHERE id = ?").run(worktree, branch, id);
+}
+
+// Forget a removed worktree. The branch stays recorded: it outlives the worktree.
+export function clearWorktree(db: DatabaseSync, id: number): void {
+  db.prepare("UPDATE tasks SET worktree = NULL WHERE id = ?").run(id);
+}
+
+// Closed tasks (Done, Dropped) that still have a worktree, oldest first.
+export function closedTasksWithWorktree(db: DatabaseSync): Task[] {
+  const rows = db
+    .prepare(
+      `SELECT ${COLUMNS} FROM tasks
+       WHERE state IN ('done','dropped') AND worktree IS NOT NULL ORDER BY id ASC`,
+    )
+    .all() as unknown as TaskRow[];
+  return rows.map(toTask);
 }
 
 // Fail a task only if it is Doing. Returns whether anything changed.
