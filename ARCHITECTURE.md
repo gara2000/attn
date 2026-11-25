@@ -54,7 +54,7 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — The answer reaches the agent inside the resume prompt (the question, then the answer); there is no tool for reading answers.
 - 2026-11-25 — When the daemon is free, tasks waiting to resume go before tasks never started.
 - 2026-11-25 — A session that cannot be resumed makes the task Failed with the reason, by the existing rule; no automatic fresh-session fallback and no automatic retry.
-- 2026-11-25 — The developer answers with `switch answer <ask-id> "text"`; no standard input, no editor.
+- 2026-11-25 — The developer answers with `switch answer <ask-id> "text"`, or `--file <path>` (`-`: standard input) for a longer answer, exactly one source; no editor. The answer is stored as written, trimmed at both ends.
 - 2026-11-25 — A task can be closed only when no agent is running on it (Attention, Ready or Failed); closing a Doing task is refused.
 - 2026-11-25 — Closing leaves an open ask's row unchanged; `switch asks` lists only asks whose task is in Attention.
 - 2026-11-25 — Two closing states: Done (the work is accepted, `switch close`) and Dropped (the task is abandoned, `switch close --drop`).
@@ -74,6 +74,7 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — The daemon creates the worktree on the first run that finds none recorded (normally the first start; also a retry after creation failed), records it on the task, and reuses it on every resume and retry. A worktree that cannot be created fails the task (`could not create worktree: <git's message>`); a recorded one that is missing fails it too (`worktree not found: <path>`).
 - 2026-11-25 — Once a task is Done or Dropped, the daemon removes its worktree on its next poll, only if it has no uncommitted changes (untracked files count); otherwise it is kept and a line says so once per daemon run. The branch is never deleted, and the daemon never pushes.
 - 2026-11-25 — Git is run as `git -C <dir>` with argument arrays, no shell, asynchronously, with credential prompts off.
+- 2026-11-25 — `switch show <task-id>` prints one task in full: its state, creation time (local, to the minute), the failure reason, directory, worktree and branch when recorded, the full description, then every ask in order with its answer. Asks are headed by their id, the number `switch answer` takes. Plain text, no colours, no pager; the agent's log is not shown.
 - 2026-11-25 — A task that runs in a worktree gets a second instruction block after the first, the code routine, with its branch filled in: read the repository's rules, plan and get approval through `ask`, implement with tests on the branch, push and open a pull request with `gh`, report through `ask`. Other tasks keep only the first block. Every run of a task (first start, resume, retry) gets the same text. One fixed routine, no task types.
 - 2026-11-25 — The plan needs approval before any file is changed, unless the task description says the plan is approved in advance.
 - 2026-11-25 — The agent pushes its branch and opens the pull request itself when the repository has a remote; it never merges or closes anything. The daemon never pushes, opens pull requests or checks their state.

@@ -8,6 +8,8 @@ import {
   closeTask,
   createTask,
   EmptyAnswerError,
+  getTask,
+  listAsksForTask,
   listOpenAsks,
   listTasks,
   openDatabase,
@@ -32,7 +34,11 @@ const USAGE = `Usage:
                                   standard input) instead of the command line
   switch tasks [--all]            List open tasks (--all: closed ones too)
   switch asks                     List the questions agents are waiting on
+  switch show <task-id>           Show a task: its details, full description, and
+                                  every ask with its answer
   switch answer <ask-id> "<text>" Answer an ask; the agent resumes with it
+  switch answer <ask-id> --file <path>
+                                  Answer from a file (--file -: from standard input)
   switch close <task-id> [--drop] Close a task as done (--drop: as dropped)
   switch retry <task-id> [--fresh]
                                   Put a failed task back to work, resuming its
@@ -41,7 +47,8 @@ const USAGE = `Usage:
   switch --version                Print the version and the commit it was built from
 `;
 
-const ANSWER_USAGE = `Usage: switch answer <ask-id> "<text>"\n`;
+const ANSWER_USAGE = `Usage: switch answer <ask-id> "<text>"\n       switch answer <ask-id> --file <path>\n`;
+const SHOW_USAGE = `Usage: switch show <task-id>\n`;
 const CLOSE_USAGE = `Usage: switch close <task-id> [--drop]\n`;
 const RETRY_USAGE = `Usage: switch retry <task-id> [--fresh]\n`;
 
@@ -51,6 +58,31 @@ function oneLine(text: string): string {
   const first = text.split("\n").find((line) => line.trim() !== "") ?? "";
   const flat = first.replace(/^\s*#+\s*/, "").replace(/\s+/g, " ").trim();
   return flat.length > MAX_DESCRIPTION ? flat.slice(0, MAX_DESCRIPTION - 1) + "…" : flat;
+}
+
+/** Reads text from a file, or from standard input for "-"; on failure, the reason to print. */
+function readSource(file: string): { text: string } | { error: string } {
+  const what = file === "-" ? "standard input" : file;
+  try {
+    return { text: readFileSync(file === "-" ? 0 : file, "utf8") };
+  } catch (err) {
+    return { error: `Cannot read ${what}: ${(err as NodeJS.ErrnoException).code ?? (err as Error).message}` };
+  }
+}
+
+const RULE_WIDTH = 40;
+
+/** A separator line: `── <label> ──…` padded to a fixed width. */
+function rule(label: string): string {
+  const head = `── ${label} `;
+  return head + "─".repeat(Math.max(2, RULE_WIDTH - head.length));
+}
+
+/** A stored UTC timestamp as local time, to the minute: 2026-11-25 14:02. */
+function localMinute(stamp: string): string {
+  const d = new Date(stamp);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -107,13 +139,12 @@ async function main(argv: string[]): Promise<number> {
         process.stderr.write("Give the description either as text or with --file, not both.\n");
         return 1;
       }
-      try {
-        description = readFileSync(file === "-" ? 0 : file, "utf8");
-      } catch (err) {
-        const what = file === "-" ? "standard input" : file;
-        process.stderr.write(`Cannot read ${what}: ${(err as NodeJS.ErrnoException).code ?? (err as Error).message}\n`);
+      const read = readSource(file);
+      if ("error" in read) {
+        process.stderr.write(`${read.error}\n`);
         return 1;
       }
+      description = read.text;
       if (description.trim() === "") {
         process.stderr.write(`The description is empty: ${file === "-" ? "standard input" : file} has no text.\n`);
         return 1;
@@ -174,15 +205,67 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  if (command === "answer") {
-    const [id, ...words] = rest;
-    if (id === undefined || !/^[1-9]\d*$/.test(id) || words.length === 0) {
-      process.stderr.write(ANSWER_USAGE);
+  if (command === "show") {
+    const [id, ...extra] = rest;
+    if (id === undefined || !/^[1-9]\d*$/.test(id) || extra.length > 0) {
+      process.stderr.write(SHOW_USAGE);
       return 1;
     }
     const db = openDatabase();
+    let task;
+    let asks;
     try {
-      const ask = answerAsk(db, Number(id), words.join(" "));
+      task = getTask(db, Number(id));
+      asks = listAsksForTask(db, task.id);
+    } catch (err) {
+      if (!(err instanceof UnknownTaskError)) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    } finally {
+      db.close();
+    }
+    const lines = [`Task ${task.id} · ${task.state} · created ${localMinute(task.createdAt)}`];
+    if (task.failureReason) lines.push(`Failed: ${task.failureReason}`);
+    if (task.dir) lines.push(`Directory: ${task.dir}`);
+    if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
+    if (task.branch) lines.push(`Branch: ${task.branch}`);
+    lines.push("", task.description);
+    for (const a of asks) {
+      const open = a.answer === null;
+      const status = !open ? "" : task.state === "attention" ? " (waiting for your answer)" : " (never answered)";
+      lines.push("", rule(`Ask ${a.id}${status}`), a.question);
+      if (!open) lines.push("", "Your answer:", a.answer!);
+    }
+    process.stdout.write(lines.join("\n") + "\n");
+    return 0;
+  }
+
+  if (command === "answer") {
+    const [id, ...words] = rest;
+    if (id === undefined || !/^[1-9]\d*$/.test(id) || (words.length === 0 && file === undefined)) {
+      process.stderr.write(ANSWER_USAGE);
+      return 1;
+    }
+    let text = words.join(" ");
+    if (file !== undefined) {
+      if (words.length > 0) {
+        process.stderr.write("Give the answer either as text or with --file, not both.\n");
+        return 1;
+      }
+      const read = readSource(file);
+      if ("error" in read) {
+        process.stderr.write(`${read.error}\n`);
+        return 1;
+      }
+      if (read.text.trim() === "") {
+        process.stderr.write(`The answer is empty: ${file === "-" ? "standard input" : file} has no text.\n`);
+        return 1;
+      }
+      text = read.text;
+    }
+    const db = openDatabase();
+    try {
+      const ask = answerAsk(db, Number(id), text);
       process.stdout.write(`Answered ask ${ask.id}. Task ${ask.taskId} is ready for the agent.\n`);
       return 0;
     } catch (err) {

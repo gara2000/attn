@@ -235,6 +235,15 @@ export class UnknownTaskError extends Error {
   }
 }
 
+// One task by id, in any state.
+export function getTask(db: DatabaseSync, id: number): Task {
+  const row = db.prepare(`SELECT ${COLUMNS} FROM tasks WHERE id = ?`).get(id) as
+    | TaskRow
+    | undefined;
+  if (row === undefined) throw new UnknownTaskError(id);
+  return toTask(row);
+}
+
 export class TaskDoingError extends Error {
   constructor(taskId: number) {
     super(`An agent is working on task ${taskId}; it can be closed once the agent hands it back.`);
@@ -527,6 +536,26 @@ export function listOpenAsks(db: DatabaseSync): OpenAsk[] {
 export interface AnsweredAsk extends Ask {
   answer: string;
   answeredAt: string;
+}
+
+/** An ask of one task, answered or not: `answer` and `answeredAt` are null while it is open. */
+export interface TaskAsk extends Ask {
+  answer: string | null;
+  answeredAt: string | null;
+}
+
+// Every ask of a task, answered and open, oldest first.
+export function listAsksForTask(db: DatabaseSync, taskId: number): TaskAsk[] {
+  if (db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(taskId) === undefined) {
+    throw new UnknownTaskError(taskId);
+  }
+  const rows = db
+    .prepare(
+      `SELECT id, task_id, question, created_at, answer, answered_at
+       FROM asks WHERE task_id = ? ORDER BY id ASC`,
+    )
+    .all(taskId) as unknown as (AskRow & { answer: string | null; answered_at: string | null })[];
+  return rows.map((r) => ({ ...toAsk(r), answer: r.answer, answeredAt: r.answered_at }));
 }
 
 export class EmptyAnswerError extends Error {
