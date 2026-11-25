@@ -2,6 +2,7 @@
 import { parseArgs } from "node:util";
 import {
   AskAlreadyAnsweredError,
+  BackupFailedError,
   answerAsk,
   closeTask,
   createTask,
@@ -194,4 +195,11 @@ async function main(argv: string[]): Promise<number> {
   return 1;
 }
 
-process.exitCode = await main(process.argv.slice(2));
+try {
+  process.exitCode = await main(process.argv.slice(2));
+} catch (err) {
+  // Every command opens the database; a refused upgrade is reported, not thrown.
+  if (!(err instanceof BackupFailedError)) throw err;
+  process.stderr.write(`${err.message}\n`);
+  process.exitCode = 1;
+}
