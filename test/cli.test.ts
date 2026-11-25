@@ -59,7 +59,7 @@ describe("cli", () => {
     const first = run("tasks");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 6; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 7; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("tasks").err).toBe("");

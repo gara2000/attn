@@ -4,7 +4,7 @@
 
 Switch is a task workspace for a developer who runs several Claude Code sessions in parallel. Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue. Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
 
-**Status:** The full loop runs from the command line. You create a task; `switch daemon` runs Claude Code on Ready tasks, one at a time. When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch asks` shows the question. `switch answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch close` ends the task as Done; `switch close --drop` ends it as Dropped. Each task records the directory its agent works in. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
+**Status:** The full loop runs from the command line. You create a task; `switch daemon` runs Claude Code on Ready tasks, one at a time. When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch asks` shows the question. `switch answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch close` ends the task as Done; `switch close --drop` ends it as Dropped. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
 
 ## Install
 
@@ -60,6 +60,12 @@ switch tasks --all        # closed tasks too: 1  done  …
 To abandon a task instead, `close <task-id> --drop` ends it as Dropped. A task can be closed whenever no agent is working on it (Attention, Ready or Failed); closing a Doing task is refused.
 
 `switch create --dir <path> "<description>"` puts the task's agent in `<path>` instead; a relative path is taken from where you run the command. The directory must exist, or `create` refuses. If it has been removed by the time the agent is about to start or resume, the task ends Failed (`working directory not found: <path>`). Tasks created before Switch recorded directories run where the daemon was started.
+
+### Tasks in a git repository
+
+When a task's directory is inside a git repository, its agent never touches your checkout. The daemon gives the task a worktree of its own, `$SWITCH_HOME/worktrees/task-<id>`, on a new branch `switch/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote. The daemon prints `Task 4: worktree <path> on switch/task-4`. A task created in a subdirectory of the repository starts in the same subdirectory of the worktree.
+
+To look at the work, `cd` to the worktree, or from your checkout `git log switch/task-<id>` / `git checkout switch/task-<id>` (once the worktree is gone). When the task is closed, the daemon removes the worktree if it has no uncommitted changes; the branch is always kept. A worktree with changes is kept, and the daemon says so. A task whose worktree could not be created ends Failed (`could not create worktree: …`); a task that ran before Switch made worktrees and is resumed in a repository gets one, and if its session is not found there, `switch retry <id> --fresh` starts it over.
 
 An answered task goes back to Ready and is resumed before any task not yet started, even if you answered while the daemon was stopped.
 

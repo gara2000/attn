@@ -18,13 +18,13 @@ Every component exists to serve one of these steps.
 |---|---|---|
 | Core | The database file and every operation on it | working |
 | CLI | Argument parsing and output | working |
-| Daemon | The polling loop, the agent processes (first starts, resumes with an answer, and retries), the agent tool endpoint (MCP over HTTP) and the per-run tokens | working |
+| Daemon | The polling loop, the agent processes (first starts, resumes with an answer, and retries), the agent tool endpoint (MCP over HTTP), the per-run tokens, and each task's git worktree (created, reused, removed) | working |
 
 Status is one of: planned, skeleton, working.
 
 ## How they connect
 
-`CLI → Core → SQLite file`, `Daemon → Core`, `Daemon → claude process`, `claude process → Daemon (ask tool, MCP over HTTP) → Core`. Dependencies point one way.
+`CLI → Core → SQLite file`, `Daemon → Core`, `Daemon → claude process`, `claude process → Daemon (ask tool, MCP over HTTP) → Core`, `Daemon → git` (worktrees, through `src/daemon/git.ts`). Dependencies point one way.
 
 ## Decisions
 
@@ -68,3 +68,8 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — `switch retry <task-id>` puts a Failed task back to Ready and clears its failure reason; only Failed tasks can be retried. Retrying is always the developer's action: no automatic retries, no retry limit.
 - 2026-11-25 — A retry resumes the task's session (`--resume`) with a fixed prompt saying the previous run was interrupted (in `src/daemon/instructions.ts`); `switch retry --fresh` clears the session id instead, so the task starts over like one never started, without memory of earlier asks.
 - 2026-11-25 — A retry needs no schema change: a Ready task with a session id and no undelivered answer is a retry. When the daemon is free, tasks with a fresh answer go first, then retried tasks, then tasks never started.
+- 2026-11-25 — When a task's directory is inside a git repository, its agent works in a worktree of its own, `worktrees/task-<id>` in the data directory, on a new branch `switch/task-<id>`, so the agent never edits the main checkout. Other directories behave as before. A task created in a subdirectory of the repository starts in the same subdirectory of the worktree.
+- 2026-11-25 — The branch starts from the remote's default branch after a `git fetch` (`origin/HEAD`, else `origin/main`), or from the checkout's `HEAD` when there is no remote or the fetch fails.
+- 2026-11-25 — The daemon creates the worktree on the first run that finds none recorded (normally the first start; also a retry after creation failed), records it on the task, and reuses it on every resume and retry. A worktree that cannot be created fails the task (`could not create worktree: <git's message>`); a recorded one that is missing fails it too (`worktree not found: <path>`).
+- 2026-11-25 — Once a task is Done or Dropped, the daemon removes its worktree on its next poll, only if it has no uncommitted changes (untracked files count); otherwise it is kept and a line says so once per daemon run. The branch is never deleted, and the daemon never pushes.
+- 2026-11-25 — Git is run as `git -C <dir>` with argument arrays, no shell, asynchronously, with credential prompts off.

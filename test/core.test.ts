@@ -34,6 +34,9 @@ import {
   failTask,
   listTasks,
   openDatabase,
+  recordWorktree,
+  clearWorktree,
+  closedTasksWithWorktree,
   retryTask,
   TaskNotFailedError,
   WorkingDirectoryError,
@@ -53,9 +56,9 @@ const version = (db: ReturnType<typeof openDatabase>) =>
   (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
 
 describe("core", () => {
-  it("creates the tables and sets user_version 6 on a new database", () => {
+  it("creates the tables and sets user_version 7 on a new database", () => {
     const db = openDatabase();
-    expect(version(db)).toBe(6);
+    expect(version(db)).toBe(7);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'tasks'").get()).toBeTruthy();
     db.close();
   });
@@ -63,7 +66,7 @@ describe("core", () => {
   it("does not re-apply steps when opened twice", () => {
     openDatabase().close();
     const db = openDatabase();
-    expect(version(db)).toBe(6);
+    expect(version(db)).toBe(7);
     db.close();
   });
 
@@ -114,8 +117,34 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 5");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(6);
-    expect(listTasks(db)).toMatchObject([{ id: 1, description: "old task", dir: null }]);
+    expect(version(db)).toBe(7);
+    expect(listTasks(db)).toMatchObject([
+      { id: 1, description: "old task", dir: null, worktree: null, branch: null },
+    ]);
+    db.close();
+  });
+
+  it("records a task's worktree and branch, and clears the worktree but keeps the branch", () => {
+    const db = openDatabase();
+    const task = createTask(db, "x", home);
+    expect(task).toMatchObject({ worktree: null, branch: null });
+    recordWorktree(db, task.id, "/w/task-1", "switch/task-1");
+    expect(listTasks(db)[0]).toMatchObject({ worktree: "/w/task-1", branch: "switch/task-1" });
+    clearWorktree(db, task.id);
+    expect(listTasks(db)[0]).toMatchObject({ worktree: null, branch: "switch/task-1" });
+    db.close();
+  });
+
+  it("lists only closed tasks that still have a worktree", () => {
+    const db = openDatabase();
+    for (const d of ["open", "done", "dropped", "done, removed", "done, none"]) createTask(db, d, home);
+    for (const id of [1, 2, 3, 4]) recordWorktree(db, id, `/w/task-${id}`, `switch/task-${id}`);
+    closeTask(db, 2, "done");
+    closeTask(db, 3, "dropped");
+    closeTask(db, 4, "done");
+    closeTask(db, 5, "done");
+    clearWorktree(db, 4);
+    expect(closedTasksWithWorktree(db).map((t) => t.id)).toEqual([2, 3]);
     db.close();
   });
 
@@ -149,7 +178,7 @@ describe("core", () => {
     old.exec("PRAGMA user_version = 1");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(6);
+    expect(version(db)).toBe(7);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", state: "ready", sessionId: null, failureReason: null },
     ]);
@@ -223,7 +252,7 @@ describe("asks", () => {
     old.exec("PRAGMA user_version = 2");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(6);
+    expect(version(db)).toBe(7);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", failureReason: "boom" }]);
     expect(asksRows(db)).toEqual([]);
     db.close();
@@ -347,7 +376,7 @@ describe("answers", () => {
     old.exec("PRAGMA user_version = 3");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(6);
+    expect(version(db)).toBe(7);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", state: "attention", sessionId: "s-1" }]);
     expect(asksRows(db)).toMatchObject([
       { id: 1, task_id: 1, question: "old question", answer: null, delivered_at: null },
@@ -520,14 +549,16 @@ describe("closing", () => {
       (7, 'answered, not delivered', 'no', '2026-01-02T00:00:00.000Z', NULL)`);
     old.exec("PRAGMA user_version = 4");
     const before = {
-      // Step 6 then adds an empty directory to every row.
-      tasks: old.prepare("SELECT *, NULL AS dir FROM tasks ORDER BY id").all(),
+      // Steps 6 and 7 then add an empty directory, worktree and branch to every row.
+      tasks: old
+        .prepare("SELECT *, NULL AS dir, NULL AS worktree, NULL AS branch FROM tasks ORDER BY id")
+        .all(),
       asks: old.prepare("SELECT * FROM asks ORDER BY id").all(),
     };
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(6);
+    expect(version(db)).toBe(7);
     expect(snapshot(db)).toEqual(before);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(db.prepare("PRAGMA foreign_key_list(asks)").all()).toMatchObject([
@@ -829,7 +860,7 @@ describe("backup before a schema change", () => {
   it("copies an older database aside before upgrading it", () => {
     makeV1Database();
     const db = openDatabase();
-    expect(version(db)).toBe(6);
+    expect(version(db)).toBe(7);
     db.close();
     const files = backups();
     expect(files).toHaveLength(1);

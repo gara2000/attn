@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import {
   answerAsk,
@@ -671,5 +672,185 @@ describe("daemon retry", () => {
     expect(answered!.args[1]).toContain("You asked the developer");
     expect(retried!.args[1]).toBe(RETRY_PROMPT);
     expect(fresh!.args.slice(0, 2)).toEqual(["-p", "new"]);
+  });
+});
+
+describe("daemon and git worktrees", () => {
+  const runs = (...plans: object[]) => {
+    process.env.FAKE_AGENT_RUNS = JSON.stringify(plans);
+  };
+  const git = (dir: string, ...args: string[]) =>
+    execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  const commit = (dir: string, file: string, text: string) => {
+    writeFileSync(join(dir, file), text);
+    git(dir, "add", file);
+    git(dir, "commit", "-qm", file);
+    return git(dir, "rev-parse", "HEAD");
+  };
+  const starts = () => records().filter((r) => r.event === "start");
+  const waitingOn = (id: number, askId: number) => () =>
+    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${askId})`));
+  const withDb = <T>(f: (db: ReturnType<typeof openDatabase>) => T): T => {
+    const db = openDatabase();
+    try {
+      return f(db);
+    } finally {
+      db.close();
+    }
+  };
+  const worktreeOf = (id: number) => join(home, "worktrees", `task-${id}`);
+
+  let repo: string;
+  // A checkout of a local "remote" whose main has moved on since the checkout last
+  // fetched, with the checkout itself on another branch: the task must start from
+  // the remote's main, not from the checkout.
+  function repoWithRemote(): { remoteMain: string; checkoutHead: string } {
+    const origin = join(home, "origin.git");
+    git(home, "init", "-q", "--bare", "-b", "main", origin);
+    git(home, "clone", "-q", origin, repo);
+    commit(repo, "README.md", "hello\n");
+    git(repo, "push", "-q", "origin", "HEAD:main");
+    git(repo, "remote", "set-head", "origin", "main");
+    const other = join(home, "other-clone");
+    git(home, "clone", "-q", origin, other);
+    const remoteMain = commit(other, "later.txt", "later\n");
+    git(other, "push", "-q", "origin", "HEAD:main");
+    git(repo, "checkout", "-qb", "feature");
+    const checkoutHead = commit(repo, "feature.txt", "wip\n");
+    return { remoteMain, checkoutHead };
+  }
+  function repoWithoutRemote(): string {
+    git(home, "init", "-q", "-b", "main", repo);
+    commit(repo, "README.md", "hello\n");
+    git(repo, "checkout", "-qb", "feature");
+    return commit(repo, "feature.txt", "wip\n");
+  }
+
+  beforeEach(() => {
+    repo = join(home, "repo");
+  });
+
+  it("starts the agent in a worktree on the task's branch, from the remote's default branch", async () => {
+    const { remoteMain } = repoWithRemote();
+    addTask("x", repo);
+    await start();
+    await until(settled(1), "task 1 to fail");
+    const worktree = worktreeOf(1);
+    expect(starts()[0]!.cwd).toBe(worktree);
+    expect(stateOf(1)).toMatchObject({ worktree, branch: "switch/task-1" });
+    expect(git(worktree, "rev-parse", "HEAD")).toBe(remoteMain);
+    expect(git(worktree, "branch", "--show-current")).toBe("switch/task-1");
+    expect(lines.some((l) => l.endsWith(`Task 1: worktree ${worktree} on switch/task-1`))).toBe(true);
+    // The main checkout is untouched.
+    expect(git(repo, "branch", "--show-current")).toBe("feature");
+    expect(git(repo, "status", "--porcelain")).toBe("");
+  });
+
+  it("branches from the checkout's HEAD when the repository has no remote", async () => {
+    const head = repoWithoutRemote();
+    addTask("x", repo);
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(git(worktreeOf(1), "rev-parse", "HEAD")).toBe(head);
+    expect(git(repo, "branch", "--show-current")).toBe("feature");
+  });
+
+  it("starts in the same subdirectory of the worktree as the task's directory", async () => {
+    repoWithoutRemote();
+    mkdirSync(join(repo, "pkg", "app"), { recursive: true });
+    commit(repo, "pkg/app/index.js", "");
+    addTask("x", join(repo, "pkg", "app"));
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(starts()[0]!.cwd).toBe(join(worktreeOf(1), "pkg", "app"));
+  });
+
+  it("gives a task whose directory is not in a repository no worktree", async () => {
+    addTask("x");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(starts()[0]!.cwd).toBe(work);
+    expect(stateOf(1)).toMatchObject({ worktree: null, branch: null });
+    expect(existsSync(join(home, "worktrees", "task-1"))).toBe(false);
+  });
+
+  it("reuses the worktree when the task resumes and when it is retried", async () => {
+    repoWithoutRemote();
+    runs({ ask: "q" }, { exit: 1 }, {});
+    addTask("x", repo);
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait");
+    writeFileSync(join(worktreeOf(1), "progress.txt"), "half done");
+    withDb((db) => answerAsk(db, 1, "a"));
+    await until(settled(1), "the resumed run to fail");
+    withDb((db) => retryTask(db, 1));
+    await until(() => starts().length === 3 && settled(1)(), "the retried run to fail");
+    expect(starts().map((r) => r.cwd)).toEqual([worktreeOf(1), worktreeOf(1), worktreeOf(1)]);
+    expect(readFileSync(join(worktreeOf(1), "progress.txt"), "utf8")).toBe("half done");
+    expect(existsSync(join(repo, "progress.txt"))).toBe(false);
+  });
+
+  it("fails a resume whose worktree has gone, without starting an agent", async () => {
+    repoWithoutRemote();
+    runs({ ask: "q" }, {});
+    addTask("x", repo);
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait");
+    rmSync(worktreeOf(1), { recursive: true });
+    withDb((db) => answerAsk(db, 1, "a"));
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe(`worktree not found: ${worktreeOf(1)}`);
+    expect(starts()).toHaveLength(1);
+  });
+
+  it("fails a task whose worktree cannot be created, with git's reason", async () => {
+    repoWithoutRemote();
+    git(repo, "branch", "switch/task-1");
+    addTask("x", repo);
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe(
+      "could not create worktree: fatal: a branch named 'switch/task-1' already exists",
+    );
+    expect(stateOf(1).worktree).toBeNull();
+    expect(starts()).toHaveLength(0);
+  });
+
+  it("removes a closed task's clean worktree and keeps its branch", async () => {
+    repoWithoutRemote();
+    runs({ ask: "q" });
+    addTask("x", repo);
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait");
+    commit(worktreeOf(1), "note.txt", "hi\n");
+    withDb((db) => closeTask(db, 1, "done"));
+    await until(
+      () => lines.some((l) => l.endsWith(`Task 1: worktree ${worktreeOf(1)} removed (branch switch/task-1 kept)`)),
+      "the worktree to be removed",
+    );
+    expect(existsSync(worktreeOf(1))).toBe(false);
+    expect(stateOf(1)).toMatchObject({ worktree: null, branch: "switch/task-1" });
+    expect(git(repo, "log", "--format=%s", "-1", "switch/task-1")).toBe("note.txt");
+    expect(git(repo, "worktree", "list")).not.toContain("task-1");
+  });
+
+  it("keeps a closed task's worktree that has uncommitted changes, and says so once", async () => {
+    repoWithoutRemote();
+    runs({ ask: "q" });
+    addTask("x", repo);
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait");
+    writeFileSync(join(worktreeOf(1), "draft.txt"), "x");
+    withDb((db) => closeTask(db, 1, "dropped"));
+    const kept = () => lines.filter((l) => l.includes(`Task 1: worktree ${worktreeOf(1)} kept`));
+    await until(() => kept().length > 0, "the kept line");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(kept()).toHaveLength(1);
+    expect(kept()[0]).toMatch(/uncommitted changes/);
+    expect(existsSync(join(worktreeOf(1), "draft.txt"))).toBe(true);
+    expect(stateOf(1).worktree).toBe(worktreeOf(1));
   });
 });
