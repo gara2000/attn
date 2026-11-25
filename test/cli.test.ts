@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { askDeveloper, claimNextReadyTask, listTasks, openDatabase } from "../src/core/index.js";
+import { askDeveloper, claimNextReadyTask, failTask, listTasks, openDatabase } from "../src/core/index.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let home: string;
@@ -195,6 +195,7 @@ describe("cli", () => {
     expect(r.out).toMatch(/switch asks/);
     expect(r.out).toMatch(/switch answer <ask-id>/);
     expect(r.out).toMatch(/switch close <task-id> \[--drop\]/);
+    expect(r.out).toMatch(/switch retry <task-id> \[--fresh\]/);
     expect(r.out).toMatch(/switch tasks \[--all\]/);
     expect(r.out).toMatch(/switch --version/);
   });
@@ -400,5 +401,73 @@ describe("cli", () => {
         code: 0,
       });
     });
+  });
+
+  describe("retry", () => {
+    const sql = (statement: string) => {
+      process.env.SWITCH_HOME = home;
+      const db = openDatabase();
+      const rows = db.prepare(statement).all();
+      db.close();
+      delete process.env.SWITCH_HOME;
+      return rows;
+    };
+    // Task 1, started and failed by a stopped daemon.
+    const failed = () => {
+      run("create", "x");
+      process.env.SWITCH_HOME = home;
+      const db = openDatabase();
+      claimNextReadyTask(db);
+      failTask(db, 1, "daemon stopped");
+      db.close();
+      delete process.env.SWITCH_HOME;
+    };
+
+    it("puts a failed task back to ready, keeping its session", () => {
+      failed();
+      const [before] = sql("SELECT session_id FROM tasks");
+      expect(run("tasks").out).toBe("1  failed  x  (daemon stopped)\n");
+      expect(run("retry", "1")).toMatchObject({
+        out: "Task 1 is ready again; its session will be resumed.\n",
+        err: "",
+        code: 0,
+      });
+      expect(run("tasks").out).toBe("1  ready  x\n");
+      expect(sql("SELECT session_id FROM tasks")).toEqual([before]);
+    });
+
+    it("starts over in a new session with --fresh, and says so", () => {
+      failed();
+      expect(run("retry", "1", "--fresh")).toMatchObject({
+        out: "Task 1 is ready again; it will start over in a new session. The agent will not remember earlier asks and answers.\n",
+        err: "",
+        code: 0,
+      });
+      expect(sql("SELECT state, session_id FROM tasks")).toEqual([{ state: "ready", session_id: null }]);
+    });
+
+    it("refuses a task that is not failed", () => {
+      run("create", "x");
+      expect(run("retry", "1")).toMatchObject({
+        out: "",
+        err: "Task 1 is ready, not failed; only a failed task can be retried.\n",
+        code: 1,
+      });
+    });
+
+    it("refuses an unknown task", () => {
+      expect(run("retry", "99")).toMatchObject({ out: "", err: "Task 99 does not exist.\n", code: 1 });
+    });
+
+    it.each([[[]], [["abc"]], [["0"]], [["--fresh"]], [["1", "2"]]])(
+      "prints the command's usage for %j",
+      (args) => {
+        expect(run("retry", ...args)).toMatchObject({
+          out: "",
+          err: "Usage: switch retry <task-id> [--fresh]\n",
+          code: 1,
+        });
+      },
+    );
   });
 });

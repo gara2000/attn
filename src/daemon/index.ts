@@ -12,7 +12,7 @@ import {
   type ClaimedTask,
 } from "../core/index.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
-import { AGENT_INSTRUCTIONS, resumePrompt } from "./instructions.js";
+import { AGENT_INSTRUCTIONS, RETRY_PROMPT, resumePrompt } from "./instructions.js";
 
 export interface DaemonOptions {
   /** Milliseconds between polls. Default 2000. */
@@ -100,14 +100,16 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   let agent: { task: ClaimedTask; child: ChildProcess; finished: Promise<void> } | undefined;
 
   function launch(task: ClaimedTask): void {
-    const { resume } = task;
+    const { resume, retry } = task;
     // Tasks created before directories were recorded run where the daemon runs.
     const cwd = task.dir ?? process.cwd();
-    say(
-      resume === undefined
-        ? `Task ${task.id}: doing (session ${task.sessionId}) in ${cwd}`
-        : `Task ${task.id}: doing (resumed with the answer to ask ${resume.askId}) in ${cwd}`,
-    );
+    const how =
+      resume !== undefined
+        ? `resumed with the answer to ask ${resume.askId}`
+        : retry
+          ? "retry, session resumed"
+          : `session ${task.sessionId}`;
+    say(`Task ${task.id}: doing (${how}) in ${cwd}`);
     if (!isDirectory(cwd)) {
       const reason = `working directory not found: ${cwd}`;
       if (failTask(db, task.id, reason)) say(`Task ${task.id}: failed — ${reason}`);
@@ -127,11 +129,14 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       { mode: 0o600 },
     );
     // The prompt stays right after -p: --mcp-config takes a list and would swallow it.
-    // A resumed run continues the existing session: Claude Code refuses --session-id for it.
+    // A resumed or retried run continues the existing session: Claude Code refuses
+    // --session-id for it.
     const args =
-      resume === undefined
-        ? ["-p", task.description, "--session-id", task.sessionId!]
-        : ["-p", resumePrompt(resume.question, resume.answer), "--resume", task.sessionId!];
+      resume !== undefined
+        ? ["-p", resumePrompt(resume.question, resume.answer), "--resume", task.sessionId!]
+        : retry
+          ? ["-p", RETRY_PROMPT, "--resume", task.sessionId!]
+          : ["-p", task.description, "--session-id", task.sessionId!];
     args.push(
       "--output-format",
       "stream-json",

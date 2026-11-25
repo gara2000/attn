@@ -10,8 +10,10 @@ import {
   listOpenAsks,
   listTasks,
   openDatabase,
+  retryTask,
   TaskAlreadyClosedError,
   TaskDoingError,
+  TaskNotFailedError,
   TaskNotInAttentionError,
   UnknownAskError,
   UnknownTaskError,
@@ -28,12 +30,16 @@ const USAGE = `Usage:
   switch asks                     List the questions agents are waiting on
   switch answer <ask-id> "<text>" Answer an ask; the agent resumes with it
   switch close <task-id> [--drop] Close a task as done (--drop: as dropped)
+  switch retry <task-id> [--fresh]
+                                  Put a failed task back to work, resuming its
+                                  session (--fresh: start over in a new one)
   switch daemon                   Run agents on Ready tasks (until Ctrl-C)
   switch --version                Print the version and the commit it was built from
 `;
 
 const ANSWER_USAGE = `Usage: switch answer <ask-id> "<text>"\n`;
 const CLOSE_USAGE = `Usage: switch close <task-id> [--drop]\n`;
+const RETRY_USAGE = `Usage: switch retry <task-id> [--fresh]\n`;
 
 const MAX_DESCRIPTION = 60;
 
@@ -47,6 +53,7 @@ async function main(argv: string[]): Promise<number> {
   let help: boolean;
   let all: boolean;
   let drop: boolean;
+  let fresh: boolean;
   let version: boolean;
   let dir: string | undefined;
   try {
@@ -57,6 +64,7 @@ async function main(argv: string[]): Promise<number> {
         help: { type: "boolean", short: "h" },
         all: { type: "boolean" },
         drop: { type: "boolean" },
+        fresh: { type: "boolean" },
         version: { type: "boolean", short: "v" },
         dir: { type: "string" },
       },
@@ -65,6 +73,7 @@ async function main(argv: string[]): Promise<number> {
     help = parsed.values.help === true;
     all = parsed.values.all === true;
     drop = parsed.values.drop === true;
+    fresh = parsed.values.fresh === true;
     version = parsed.values.version === true;
     dir = parsed.values.dir;
   } catch (err) {
@@ -181,6 +190,31 @@ async function main(argv: string[]): Promise<number> {
         err instanceof UnknownTaskError ||
         err instanceof TaskDoingError ||
         err instanceof TaskAlreadyClosedError;
+      if (!refused) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    } finally {
+      db.close();
+    }
+  }
+
+  if (command === "retry") {
+    const [id, ...extra] = rest;
+    if (id === undefined || !/^[1-9]\d*$/.test(id) || extra.length > 0) {
+      process.stderr.write(RETRY_USAGE);
+      return 1;
+    }
+    const db = openDatabase();
+    try {
+      const task = retryTask(db, Number(id), { fresh });
+      process.stdout.write(
+        fresh
+          ? `Task ${task.id} is ready again; it will start over in a new session. The agent will not remember earlier asks and answers.\n`
+          : `Task ${task.id} is ready again; its session will be resumed.\n`,
+      );
+      return 0;
+    } catch (err) {
+      const refused = err instanceof UnknownTaskError || err instanceof TaskNotFailedError;
       if (!refused) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;

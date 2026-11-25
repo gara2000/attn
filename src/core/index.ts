@@ -268,13 +268,18 @@ export interface Resume {
   answer: string;
 }
 
-/** A task just set to Doing. `resume` is present when it resumes with an answer. */
-export type ClaimedTask = Task & { resume?: Resume };
+/**
+ * A task just set to Doing. `resume` is present when it resumes with an answer;
+ * `retry` is true when it continues a session after a failed run.
+ */
+export type ClaimedTask = Task & { resume?: Resume; retry?: boolean };
 
 // Take the next Ready task and set it Doing. Tasks with an answered, undelivered
-// ask go first (oldest answer first), then tasks never started (oldest first).
-// A resumed task keeps its session id and its answer is stamped delivered, so it
-// is returned at most once; a task never started gets a new session id.
+// ask go first (oldest answer first), then retried tasks (oldest first), then
+// tasks never started (oldest first). A resumed task keeps its session id and its
+// answer is stamped delivered, so it is returned at most once. A Ready task with a
+// session id and no such answer has been retried: it keeps its session id too.
+// A task never started gets a new session id.
 export function claimNextReadyTask(db: DatabaseSync): ClaimedTask | undefined {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -298,7 +303,21 @@ export function claimNextReadyTask(db: DatabaseSync): ClaimedTask | undefined {
         ...toTask(row),
         resume: { askId: answered.id, question: answered.question, answer: answered.answer },
       };
-    } else {
+    }
+    if (claimed === undefined) {
+      const row = db
+        .prepare(
+          `UPDATE tasks SET state = 'doing'
+           WHERE id = (SELECT id FROM tasks t WHERE state = 'ready' AND session_id IS NOT NULL
+                       AND NOT EXISTS (SELECT 1 FROM asks a WHERE a.task_id = t.id
+                                       AND a.answer IS NOT NULL AND a.delivered_at IS NULL)
+                       ORDER BY id ASC LIMIT 1)
+           RETURNING ${COLUMNS}`,
+        )
+        .get() as unknown as TaskRow | undefined;
+      if (row !== undefined) claimed = { ...toTask(row), retry: true };
+    }
+    if (claimed === undefined) {
       const row = db
         .prepare(
           `UPDATE tasks SET state = 'doing', session_id = ?
@@ -311,6 +330,39 @@ export function claimNextReadyTask(db: DatabaseSync): ClaimedTask | undefined {
     }
     db.exec("COMMIT");
     return claimed;
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+export class TaskNotFailedError extends Error {
+  constructor(taskId: number, state: string) {
+    super(`Task ${taskId} is ${state}, not failed; only a failed task can be retried.`);
+    this.name = "TaskNotFailedError";
+  }
+}
+
+// Put a Failed task back to Ready and clear its failure reason. Its session id
+// stays, so the next run resumes that session; with `fresh` it is cleared, so the
+// next run starts a new session from the description, like a task never started.
+export function retryTask(db: DatabaseSync, id: number, options: { fresh?: boolean } = {}): Task {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(id) as
+      | { state: TaskState }
+      | undefined;
+    if (task === undefined) throw new UnknownTaskError(id);
+    if (task.state !== "failed") throw new TaskNotFailedError(id, task.state);
+    const session = options.fresh ? ", session_id = NULL" : "";
+    const row = db
+      .prepare(
+        `UPDATE tasks SET state = 'ready', failure_reason = NULL${session}
+         WHERE id = ? RETURNING ${COLUMNS}`,
+      )
+      .get(id) as unknown as TaskRow;
+    db.exec("COMMIT");
+    return toTask(row);
   } catch (err) {
     db.exec("ROLLBACK");
     throw err;
