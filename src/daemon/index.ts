@@ -6,7 +6,6 @@ import {
   failDoingTasks,
   failTask,
   isDirectory,
-  openAskFor,
   openDatabase,
   switchHome,
   type ClaimedTask,
@@ -86,7 +85,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   }
   let endpoint: ToolEndpoint;
   try {
-    endpoint = await startToolEndpoint(db);
+    // Said when the ask is recorded, not when the run ends: the developer may
+    // answer before the agent exits, and the ask is no longer open by then.
+    endpoint = await startToolEndpoint(db, {
+      onAsk: (ask) => say(`Task ${ask.taskId}: waiting for the developer (ask ${ask.id})`),
+    });
   } catch (err) {
     db.close();
     rmSync(pidFile, { force: true });
@@ -160,9 +163,6 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         closeSync(logFd);
         if (failTask(db, task.id, stopping ? "daemon stopped" : reason)) {
           say(`Task ${task.id}: failed — ${stopping ? "daemon stopped" : reason}`);
-        } else {
-          const ask = openAskFor(db, task.id);
-          if (ask !== undefined) say(`Task ${task.id}: waiting for the developer (ask ${ask.id})`);
         }
         agent = undefined;
         resolve();

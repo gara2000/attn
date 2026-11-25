@@ -10,6 +10,7 @@ import {
   listOpenAsks,
   listTasks,
   openDatabase,
+  type Ask,
 } from "../src/core/index.js";
 import {
   ASK_DESCRIPTION,
@@ -21,12 +22,14 @@ import {
 let home: string;
 let db: ReturnType<typeof openDatabase>;
 let endpoint: ToolEndpoint;
+let asked: Ask[];
 
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), "switch-endpoint-"));
   process.env.SWITCH_HOME = home;
   db = openDatabase();
-  endpoint = await startToolEndpoint(db);
+  asked = [];
+  endpoint = await startToolEndpoint(db, { onAsk: (ask) => asked.push(ask) });
 });
 afterEach(async () => {
   await endpoint.close();
@@ -122,6 +125,17 @@ describe("tool endpoint", () => {
     expect(second.isError).toBe(true);
     expect(text(second)).toMatch(/already has a question waiting/);
     expect(listOpenAsks(db)).toHaveLength(1);
+    await client.close();
+  });
+
+  it("tells the daemon about each recorded ask, and not about a refused one", async () => {
+    const id = doingTask("x");
+    const client = await connect(endpoint.issueToken(id));
+    await client.callTool({ name: "ask", arguments: { question: "  " } });
+    expect(asked).toEqual([]);
+    await client.callTool({ name: "ask", arguments: { question: "first" } });
+    await client.callTool({ name: "ask", arguments: { question: "second" } });
+    expect(asked).toMatchObject([{ id: 1, taskId: id, question: "first" }]);
     await client.close();
   });
 
