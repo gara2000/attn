@@ -1,0 +1,71 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
+let home: string;
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "switch-cli-"));
+});
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+function run(...args: string[]) {
+  const r = spawnSync(process.execPath, [CLI, ...args], {
+    env: { ...process.env, SWITCH_HOME: home },
+    encoding: "utf8",
+  });
+  return { out: r.stdout, err: r.stderr, code: r.status };
+}
+
+describe("cli", () => {
+  it("creates a task", () => {
+    expect(run("create", "fix the login bug")).toMatchObject({
+      out: "Created task 1 (ready)\n",
+      code: 0,
+    });
+  });
+
+  it.each([[[]], [["   "]]])("refuses a missing or blank description %j", (args) => {
+    const r = run("create", ...args);
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/description is required/);
+    expect(run("tasks").out).toBe("No tasks.\n");
+  });
+
+  it("says so when there are no tasks", () => {
+    expect(run("tasks")).toMatchObject({ out: "No tasks.\n", code: 0 });
+  });
+
+  it("lists tasks with aligned columns", () => {
+    run("create", "fix the login bug");
+    run("create", "add dark mode");
+    expect(run("tasks")).toMatchObject({
+      out: "1  ready  fix the login bug\n2  ready  add dark mode\n",
+      code: 0,
+    });
+  });
+
+  it("cuts long descriptions to one line of about 60 characters", () => {
+    run("create", "x".repeat(200));
+    const line = run("tasks").out.trimEnd();
+    expect(line.split("\n")).toHaveLength(1);
+    expect(line.length).toBeLessThanOrEqual(75);
+    expect(line.endsWith("…")).toBe(true);
+  });
+
+  it.each([[[]], [["--help"]]])("prints usage for %j", (args) => {
+    const r = run(...args);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/switch create/);
+    expect(r.out).toMatch(/switch tasks/);
+  });
+
+  it("rejects unknown commands", () => {
+    const r = run("nonsense");
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^Unknown command: nonsense\n/);
+    expect(r.err).toMatch(/Usage:/);
+  });
+});

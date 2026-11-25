@@ -22,7 +22,13 @@ Rules and commands for agents. What Switch is: [README.md](README.md). How it is
 
 ## Commands
 
-None yet.
+From a checkout (Node 24 or newer; `.node-version` says 26):
+
+- Install: `npm install`
+- Build: `npm run build`
+- Test: `npm test` (the CLI tests run `dist/cli.js`, so build first)
+- Typecheck: `npm run typecheck`
+- Run the CLI: `node dist/cli.js <command>`. Set `SWITCH_HOME` to a throwaway directory to keep data out of `~/.switch`.
 
 ## Conventions
 
