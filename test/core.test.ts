@@ -23,6 +23,7 @@ import {
   askDeveloper,
   claimNextReadyTask,
   closeTask,
+  countOpenTasks,
   EmptyQuestionError,
   TaskAlreadyClosedError,
   TaskDoingError,
@@ -121,6 +122,20 @@ describe("core", () => {
     const db = openDatabase();
     expect(version(db)).toBe(8);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old task", model: null }]);
+    db.close();
+  });
+
+  it("counts open tasks by state in a fixed order, leaving out empty and closed states", () => {
+    const db = openDatabase();
+    expect(countOpenTasks(db)).toEqual([]);
+    for (const d of ["a", "b", "c", "d", "e"]) createTask(db, d, home);
+    db.exec("UPDATE tasks SET state = 'failed' WHERE id = 1; UPDATE tasks SET state = 'attention' WHERE id IN (2, 3)");
+    db.exec("UPDATE tasks SET state = 'dropped' WHERE id = 4");
+    expect(countOpenTasks(db)).toEqual([
+      { state: "ready", count: 1 },
+      { state: "attention", count: 2 },
+      { state: "failed", count: 1 },
+    ]);
     db.close();
   });
 

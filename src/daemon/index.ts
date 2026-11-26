@@ -13,6 +13,7 @@ import {
   switchHome,
   type ClaimedTask,
 } from "../core/index.js";
+import { isAlive, removeDaemonInfo, writeDaemonInfo } from "./control.js";
 import { addWorktree, baseRef, isClean, removeWorktree, repositoryOf } from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { RETRY_PROMPT, agentInstructions, resumePrompt } from "./instructions.js";
@@ -29,22 +30,13 @@ export interface DaemonOptions {
 export interface Daemon {
   /** The port of the agent tool endpoint on 127.0.0.1. */
   port: number;
-  /** Stop polling, kill a running agent (its task fails unless it asked), remove daemon.pid. */
+  /** Stop polling, kill a running agent (its task fails unless it asked), remove daemon.json and daemon.pid. */
   stop(): Promise<void>;
 }
 
 export type StartResult = { daemon: Daemon } | { alreadyRunning: number };
 
 const KILL_GRACE_MS = 5000;
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
 
 // Write daemon.pid; return the pid of a live daemon instead if there is one.
 function claimPidFile(path: string): number | undefined {
@@ -121,7 +113,17 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   }
   const restarted = failDoingTasks(db, "daemon restarted");
   const left = restarted > 0 ? `, ${restarted} task(s) left in doing marked failed` : "";
-  say(`${options.version ?? "switch"} started (tool endpoint on port ${endpoint.port}${left})`);
+  const version = options.version ?? "switch";
+  // Written once the daemon is up, so `switch start` can wait for it.
+  try {
+    writeDaemonInfo({ pid: process.pid, version, startedAt: new Date().toISOString(), port: endpoint.port }, home);
+  } catch (err) {
+    await endpoint.close();
+    db.close();
+    rmSync(pidFile, { force: true });
+    throw err;
+  }
+  say(`${version} started (tool endpoint on port ${endpoint.port}${left})`);
 
   let stopping = false;
   let agent: { task: ClaimedTask; child: ChildProcess; finished: Promise<void> } | undefined;
@@ -316,6 +318,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           clearTimeout(force);
         }
         await endpoint.close();
+        removeDaemonInfo(home);
         rmSync(pidFile, { force: true });
         db.close();
         say("Stopped");

@@ -1,11 +1,14 @@
 #!/usr/bin/env node
-import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { closeSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
   AskAlreadyAnsweredError,
   BackupFailedError,
   answerAsk,
   closeTask,
+  countOpenTasks,
   createTask,
   EmptyAnswerError,
   EmptyModelError,
@@ -15,6 +18,7 @@ import {
   listTasks,
   openDatabase,
   retryTask,
+  switchHome,
   TaskAlreadyClosedError,
   TaskDoingError,
   TaskNotFailedError,
@@ -23,6 +27,7 @@ import {
   UnknownTaskError,
   WorkingDirectoryError,
 } from "./core/index.js";
+import { daemonLogPath, isAlive, readDaemonInfo } from "./daemon/control.js";
 import { startDaemon } from "./daemon/index.js";
 import { versionString } from "./version.js";
 
@@ -46,7 +51,13 @@ const USAGE = `Usage:
   switch retry <task-id> [--fresh]
                                   Put a failed task back to work, resuming its
                                   session (--fresh: start over in a new one)
-  switch daemon                   Run agents on Ready tasks (until Ctrl-C)
+  switch start                    Start the daemon in the background; it runs
+                                  agents on Ready tasks (output: daemon.log in
+                                  the data directory)
+  switch stop                     Stop the background daemon
+  switch status                   Whether the daemon runs, its version, and how
+                                  many open tasks are in each state
+  switch daemon                   Run the daemon in the foreground (until Ctrl-C)
   switch --version                Print the version and the commit it was built from
 `;
 
@@ -86,6 +97,103 @@ function localMinute(stamp: string): string {
   const d = new Date(stamp);
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+const START_WAIT_MS = 5000;
+const STOP_WAIT_MS = 20_000;
+const LOG_TAIL_LINES = 10;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The last lines of the log written since byte `from`. */
+function logTail(path: string, from: number): string {
+  let text: string;
+  try {
+    text = readFileSync(path).subarray(from).toString("utf8");
+  } catch {
+    return "";
+  }
+  const lines = text.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  return lines.slice(-LOG_TAIL_LINES).map((l) => l + "\n").join("");
+}
+
+async function startInBackground(): Promise<number> {
+  const running = readDaemonInfo();
+  if (running !== undefined) {
+    process.stdout.write(`Already running (pid ${running.pid}).\n`);
+    return 0;
+  }
+  mkdirSync(switchHome(), { recursive: true });
+  const log = daemonLogPath();
+  const fd = openSync(log, "a");
+  const from = statSync(log).size;
+  // The same program, with the caller's environment (SWITCH_HOME, SWITCH_MODEL, ...).
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "daemon"], {
+    detached: true,
+    stdio: ["ignore", fd, fd],
+    env: process.env,
+  });
+  closeSync(fd);
+  let exited = false;
+  child.on("exit", () => (exited = true));
+  child.on("error", () => (exited = true));
+  child.unref();
+  const deadline = Date.now() + START_WAIT_MS;
+  while (Date.now() < deadline && !exited) {
+    if (readDaemonInfo()?.pid === child.pid) {
+      process.stdout.write(`Started (pid ${child.pid}). Log: ${log}\n`);
+      return 0;
+    }
+    await sleep(50);
+  }
+  process.stderr.write(
+    exited
+      ? `The daemon exited while starting. The end of ${log}:\n`
+      : `The daemon (pid ${child.pid}) was not up after ${START_WAIT_MS / 1000} seconds. The end of ${log}:\n`,
+  );
+  process.stderr.write(logTail(log, from));
+  return 1;
+}
+
+async function stopDaemon(): Promise<number> {
+  const running = readDaemonInfo();
+  if (running === undefined) {
+    process.stdout.write("Not running.\n");
+    return 0;
+  }
+  const { pid } = running;
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ESRCH") throw err;
+  }
+  const deadline = Date.now() + STOP_WAIT_MS;
+  while (isAlive(pid)) {
+    if (Date.now() > deadline) {
+      process.stderr.write(`Still stopping (pid ${pid}) after ${STOP_WAIT_MS / 1000} seconds.\n`);
+      return 1;
+    }
+    await sleep(100);
+  }
+  process.stdout.write("Stopped.\n");
+  return 0;
+}
+
+function showStatus(): number {
+  const running = readDaemonInfo();
+  process.stdout.write(
+    running === undefined
+      ? "Not running.\n"
+      : `Running (pid ${running.pid}) since ${localMinute(running.startedAt)}, ${running.version}\n`,
+  );
+  const db = openDatabase();
+  const counts = countOpenTasks(db);
+  db.close();
+  process.stdout.write(
+    counts.length === 0 ? "No open tasks.\n" : counts.map((c) => `${c.state} ${c.count}`).join(", ") + "\n",
+  );
+  return 0;
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -336,6 +444,16 @@ async function main(argv: string[]): Promise<number> {
     } finally {
       db.close();
     }
+  }
+
+  if (command === "start" || command === "stop" || command === "status") {
+    if (rest.length > 0) {
+      process.stderr.write(`Usage: switch ${command}\n`);
+      return 1;
+    }
+    if (command === "start") return startInBackground();
+    if (command === "stop") return stopDaemon();
+    return showStatus();
   }
 
   if (command === "daemon") {
