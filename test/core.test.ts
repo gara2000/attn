@@ -412,7 +412,7 @@ describe("asks", () => {
     db.prepare("UPDATE asks SET answer = 'x' WHERE task_id = ?").run(b);
     expect(listOpenAsks(db)).toMatchObject([
       { id: 1, taskId: a, question: "qa", taskDescription: "task a" },
-      { id: 3, taskId: c, question: "qc", taskDescription: "task c" },
+      { id: 3, taskId: c, seq: 1, question: "qc", taskDescription: "task c" },
     ]);
     db.close();
   });
@@ -576,6 +576,7 @@ describe("answers", () => {
     interruptTask(db, taskId);
     expect(claimNextReadyTask(db)!.resume).toEqual({
       askId,
+      label: `${taskId}-1`,
       question: "apples or pears?",
       answer: "pears",
     });
@@ -1097,8 +1098,8 @@ describe("one task and its asks", () => {
     askDeveloper(db, claimed.id, "other's?");
     const asks = listAsksForTask(db, 1);
     expect(asks).toMatchObject([
-      { id: 1, taskId: 1, question: "first?\nline two", answer: "yes\nand more" },
-      { id: 2, taskId: 1, question: "second?", answer: null, answeredAt: null },
+      { id: 1, taskId: 1, seq: 1, question: "first?\nline two", answer: "yes\nand more" },
+      { id: 2, taskId: 1, seq: 2, question: "second?", answer: null, answeredAt: null },
     ]);
     expect(asks[0]!.answeredAt).toMatch(/^\d{4}-/);
     expect(listAsksForTask(db, 2).map((a) => a.id)).toEqual([3]);

@@ -19,6 +19,7 @@ import {
   tasksClosableByMerge,
   clearBranch,
   clearWorktree,
+  askLabel,
   closedTasksWithWorktree,
   countTasksToResume,
   failTask,
@@ -198,8 +199,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // answer before the agent exits, and the ask is no longer open by then.
     endpoint = await startToolEndpoint(db, {
       onAsk: (ask) => {
-        say(`Task ${ask.taskId}: waiting for the developer (ask ${ask.id})`);
-        notify(askTitle(ask.taskId, ask.id), ask.question);
+        say(`Task ${ask.taskId}: waiting for the developer (ask ${askLabel(ask)})`);
+        notify(askTitle(ask.taskId, askLabel(ask)), ask.question);
       },
       onPullRequest: (pr) => say(`Task ${pr.taskId}: pull request registered (${pr.url})`),
     });
@@ -291,7 +292,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     const dir = task.dir ?? process.cwd();
     const how =
       resume !== undefined
-        ? `resumed with the answer to ask ${resume.askId}`
+        ? `resumed with the answer to ask ${resume.label}`
         : retry
           ? "retry, session resumed"
           : `session ${task.sessionId}`;

@@ -277,7 +277,7 @@ describe("daemon", () => {
     await until(waiting(1), "task 1 to wait");
     expect(stateOf(1)).toMatchObject({ state: "attention", failureReason: null });
     expect(openAsks()).toMatchObject([{ id: 1, taskId: 1, question: "apples or pears?" }]);
-    expect(lines.some((l) => l.includes("Task 1: waiting for the developer (ask 1)"))).toBe(true);
+    expect(lines.some((l) => l.includes("Task 1: waiting for the developer (ask 1-1)"))).toBe(true);
     expect(lines.some((l) => l.includes("Task 1: failed"))).toBe(false);
     const asked = records().filter((r) => r.event === "ask");
     expect(asked.map((r) => r.result!.content[0]!.text)).toEqual([ASK_RECORDED]);
@@ -368,7 +368,7 @@ describe("daemon resume", () => {
   const starts = () => records().filter((r) => r.event === "start");
   const arg = (r: AgentRecord, flag: string) => r.args[r.args.indexOf(flag) + 1];
   const waitingOn = (id: number, askId: number) => () =>
-    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${askId})`)) &&
+    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${id}-${askId})`)) &&
     runsOver();
   const tokenOf = (r: AgentRecord) => JSON.parse(r.mcpConfig!).mcpServers.switch;
   const listTools = async (r: AgentRecord) => {
@@ -400,7 +400,7 @@ describe("daemon resume", () => {
     expect(arg(second!, "--append-system-prompt")).toBe(AGENT_INSTRUCTIONS);
     expect(stateOf(1)).toMatchObject({ state: "attention", sessionId: session, failureReason: null });
     expect(openAsks()).toMatchObject([{ id: 2, taskId: 1, question: "done, check fruit.txt" }]);
-    expect(lines.some((l) => l.includes(`Task 1: doing (resumed with the answer to ask 1) in ${work}`))).toBe(true);
+    expect(lines.some((l) => l.includes(`Task 1: doing (resumed with the answer to ask 1-1) in ${work}`))).toBe(true);
     expect(starts().map((r) => r.cwd)).toEqual([work, work]);
   });
 
@@ -423,11 +423,11 @@ describe("daemon resume", () => {
     await until(() => records().some((r) => r.event === "ask"), "the agent to ask");
     answer(1, "pears");
     await until(() => starts().length === 2, "the resumed run to start");
-    const waiting = lines.findIndex((l) => l.includes("Task 1: waiting for the developer (ask 1)"));
-    const resumed = lines.findIndex((l) => l.includes("Task 1: doing (resumed with the answer to ask 1)"));
+    const waiting = lines.findIndex((l) => l.includes("Task 1: waiting for the developer (ask 1-1)"));
+    const resumed = lines.findIndex((l) => l.includes("Task 1: doing (resumed with the answer to ask 1-1)"));
     expect(waiting).toBeGreaterThanOrEqual(0);
     expect(resumed).toBeGreaterThan(waiting);
-    expect(lines.filter((l) => l.includes("waiting for the developer (ask 1)"))).toHaveLength(1);
+    expect(lines.filter((l) => l.includes("waiting for the developer (ask 1-1)"))).toHaveLength(1);
   });
 
   it("gives the resumed run a new token and refuses the first run's", async () => {
@@ -514,7 +514,7 @@ describe("daemon and models", () => {
   const starts = () => records().filter((r) => r.event === "start");
   const modelOf = (r: AgentRecord) => (r.args.includes("--model") ? r.args[r.args.indexOf("--model") + 1] : undefined);
   const waitingOn = (id: number, askId: number) => () =>
-    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${askId})`)) && runsOver();
+    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${id}-${askId})`)) && runsOver();
   const withDb = (f: (db: ReturnType<typeof openDatabase>) => void) => {
     const db = openDatabase();
     f(db);
@@ -609,7 +609,7 @@ describe("daemon and closed tasks", () => {
   };
   const starts = () => records().filter((r) => r.event === "start");
   const waitingOn = (id: number, askId: number) => () =>
-    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${askId})`)) &&
+    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${id}-${askId})`)) &&
     runsOver();
   const polls = (n: number) => new Promise((r) => setTimeout(r, 20 * n));
 
@@ -663,7 +663,7 @@ describe("daemon retry", () => {
   const starts = () => records().filter((r) => r.event === "start");
   const arg = (r: AgentRecord, flag: string) => r.args[r.args.indexOf(flag) + 1];
   const waitingOn = (id: number, askId: number) => () =>
-    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${askId})`));
+    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${id}-${askId})`));
   const startedTwice = () => starts().length === 2;
 
   // Each failure reason, then a retry: the second run resumes the first one's session.
@@ -778,7 +778,7 @@ describe("daemon and git worktrees", () => {
   };
   const starts = () => records().filter((r) => r.event === "start");
   const waitingOn = (id: number, askId: number) => () =>
-    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${askId})`));
+    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${id}-${askId})`));
   const withDb = <T>(f: (db: ReturnType<typeof openDatabase>) => T): T => {
     const db = openDatabase();
     try {
@@ -1039,7 +1039,7 @@ describe("daemon restart", () => {
   const arg = (r: AgentRecord, flag: string) => r.args[r.args.indexOf(flag) + 1];
   // Not `runsOver`: a run killed by a stop never records its end.
   const waitingOn = (id: number, askId: number) => () =>
-    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${askId})`)) &&
+    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${id}-${askId})`)) &&
     stateOf(id).state === "attention";
   const withDb = <T>(f: (db: ReturnType<typeof openDatabase>) => T): T => {
     const db = openDatabase();
@@ -1122,7 +1122,7 @@ describe("daemon restart", () => {
     await until(waitingOn(1, 2), "the second ask");
     const third = starts()[2]!;
     expect(third.args.slice(0, 2)).toEqual(["-p", resumePrompt("apples or pears?", "pears")]);
-    expect(lines.some((l) => l.includes("Task 1: doing (resumed with the answer to ask 1)"))).toBe(true);
+    expect(lines.some((l) => l.includes("Task 1: doing (resumed with the answer to ask 1-1)"))).toBe(true);
     // Asking again stamped the answer delivered.
     const delivered = withDb((db) => db.prepare("SELECT id, delivered_at FROM asks").all());
     expect(delivered).toEqual([
@@ -1180,7 +1180,7 @@ describe("daemon restart", () => {
     addTask("x");
     await start();
     await until(
-      () => lines.some((l) => l.includes("Task 1: waiting for the developer (ask 1)")),
+      () => lines.some((l) => l.includes("Task 1: waiting for the developer (ask 1-1)")),
       "the ask",
     );
     await restart();
@@ -1513,8 +1513,8 @@ describe("notifications", () => {
   });
 
   it("notifies once per ask, with the first non-empty line of the question", async () => {
-    // Task 1 fails without asking, so the ask's number (1) differs from its task's (2):
-    // the title carries the ask's, the one `switch answer` takes.
+    // Task 1 fails without asking, so task 2 still gets the label 2-1 (task id, then its own count):
+    // the title carries it, the one `switch answer` takes.
     runs({}, { ask: "\n  Tea or coffee?  \nTake your time." });
     addTask("x");
     addTask("y");
@@ -1524,7 +1524,7 @@ describe("notifications", () => {
     await pause();
     expect(notifications()).toEqual([
       ["Switch — task 1 failed", "exited without asking"],
-      ["Switch — task 2 needs you (ask 1)", "Tea or coffee?"],
+      ["Switch — task 2 needs you (ask 2-1)", "Tea or coffee?"],
     ]);
     expect(stateOf(2).state).toBe("attention");
   });
