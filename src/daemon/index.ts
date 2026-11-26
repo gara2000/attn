@@ -37,6 +37,7 @@ import {
 } from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { RETRY_PROMPT, agentInstructions, resumePrompt } from "./instructions.js";
+import { askTitle, createNotifier, failureTitle } from "./notify.js";
 
 export interface DaemonOptions {
   /** Milliseconds between polls. Default 2000. */
@@ -163,6 +164,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const print = options.print ?? ((line: string) => process.stdout.write(`${line}\n`));
   const say = (message: string) => print(`${new Date().toISOString()}  ${message}`);
 
+  const notify = createNotifier(say);
+
   const home = switchHome();
   mkdirSync(join(home, "logs"), { recursive: true });
   mkdirSync(join(home, "runs"), { recursive: true });
@@ -182,7 +185,10 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // Said when the ask is recorded, not when the run ends: the developer may
     // answer before the agent exits, and the ask is no longer open by then.
     endpoint = await startToolEndpoint(db, {
-      onAsk: (ask) => say(`Task ${ask.taskId}: waiting for the developer (ask ${ask.id})`),
+      onAsk: (ask) => {
+        say(`Task ${ask.taskId}: waiting for the developer (ask ${ask.id})`);
+        notify(askTitle(ask.taskId), ask.question);
+      },
     });
   } catch (err) {
     db.close();
@@ -215,7 +221,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const keptWorktrees = new Set<number>();
 
   const fail = (id: number, reason: string) => {
-    if (failTask(db, id, reason)) say(`Task ${id}: failed — ${reason}`);
+    if (!failTask(db, id, reason)) return;
+    say(`Task ${id}: failed — ${reason}`);
+    notify(failureTitle(id), reason);
   };
   const interrupt = (id: number, options?: { forgetSession?: boolean }) => {
     if (interruptTask(db, id, options)) say(`Task ${id}: interrupted, will resume`);

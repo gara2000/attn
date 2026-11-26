@@ -111,6 +111,15 @@ switch retry 1 --fresh    # … or start over in a new session, from the descrip
 
 **Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the task's directory. Create tasks in an empty scratch directory, never in a real project. Each task's agent output is in `$SWITCH_HOME/logs/task-<id>.log` (default `~/.switch/logs`). `switch create --model <name>` picks the model for that task (`opus`, `sonnet`, a full id: passed to Claude Code as written, not checked); without it `SWITCH_MODEL` is used, and without that Claude Code's default. Every run of a task, including resumes and retries, uses the same model; `switch show` prints it (`Model: default` when none is set). A model Claude Code rejects fails the task, and `switch tasks` shows Claude Code's message.
 
+### Notifications
+
+You do not have to watch `switch asks`. The daemon shows a system notification when an agent asks, `Switch — task 4 needs you`, and when a task fails, `Switch — task 4 failed`, with the first line of the question or the failure reason (cut at 120 characters). On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default. Set these where you run `switch start`:
+
+- `SWITCH_NOTIFY_CMD=<program>` runs your program instead, with two arguments: the title and the message.
+- `SWITCH_NOTIFY=off` sends nothing.
+
+A notifier that fails never affects a task; the daemon's log says so once.
+
 ### What the agent does on a code task
 
 An agent working in a worktree follows one routine:

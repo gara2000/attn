@@ -18,13 +18,13 @@ Every component exists to serve one of these steps.
 |---|---|---|
 | Core | The database file and every operation on it | working |
 | CLI | Argument parsing and output | working |
-| Daemon | Its own description while it runs (`daemon.json`: pid, version, start time, port), the polling loop, the agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`, the agent tool endpoint (MCP over HTTP), the per-run tokens, and each task's git worktree (created, reused, removed) and its branch (deleted after the worktree) | working |
+| Daemon | Its own description while it runs (`daemon.json`: pid, version, start time, port), the polling loop, the agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`, the agent tool endpoint (MCP over HTTP), the per-run tokens, each task's git worktree (created, reused, removed) and its branch (deleted after the worktree), and the system notifications (an ask recorded, a task failed) | working |
 
 Status is one of: planned, skeleton, working.
 
 ## How they connect
 
-`CLI → Core → SQLite file`, `Daemon → Core`, `Daemon → claude process`, `claude process → Daemon (ask tool, MCP over HTTP) → Core`, `Daemon → git` (worktrees, through `src/daemon/git.ts`), `CLI → daemon process` (`switch start` launches `switch daemon` in the background; `stop` signals it; `status` reads `daemon.json`). Dependencies point one way.
+`CLI → Core → SQLite file`, `Daemon → Core`, `Daemon → claude process`, `claude process → Daemon (ask tool, MCP over HTTP) → Core`, `Daemon → git` (worktrees, through `src/daemon/git.ts`), `Daemon → notifier program` (through `src/daemon/notify.ts`), `CLI → daemon process` (`switch start` launches `switch daemon` in the background; `stop` signals it; `status` reads `daemon.json`). Dependencies point one way.
 
 ## Decisions
 
@@ -83,3 +83,4 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-26 — Each run records its agent's pid and session id in `runs/task-<id>.pid`, removed when the run ends. At start, the daemon stops (SIGTERM, then SIGKILL) each recorded process still alive whose command line names that session, before any task is made Ready, so one session never gets two agents; a reused pid is left alone.
 - 2026-11-26 — A seventh state, Backlog: a task written but not yet released. `switch create --backlog` creates one there (without the option, `create` makes a Ready task as before); `switch ready <task-id>` moves a Backlog task to Ready and refuses any other state. There is no way back to Backlog. A Backlog task can be closed (`close`, `close --drop`) and is listed by `switch tasks` with the open ones. The daemon claims only Ready tasks, so it needs no change.
 - 2026-11-26 — Right after removing a closed task's worktree, the daemon deletes its branch with `git branch -d`, in the repository of the task's directory. git deletes it only when every commit on it is in its upstream (the agent pushes with `-u`), or in the checkout's `HEAD` when it has none, so no work is lost. A branch git refuses to delete is kept and stays recorded, with one line giving git's reason; it is not tried again. A deleted branch is cleared from the task. Branches of tasks whose worktree was removed before this change are not touched.
+- 2026-11-26 — The daemon shows a system notification when an ask is recorded (`Switch — task 4 needs you`) and when a task becomes Failed (`Switch — task 4 failed`); the message is the first non-empty line of the question or the reason, cut at 120 characters. On macOS it runs `osascript` with the text passed as arguments, never pasted into the script, so no dependency is added; on other systems nothing is sent by default. `SWITCH_NOTIFY_CMD=<program>` replaces the notifier (run with the title and the message), `SWITCH_NOTIFY=off` disables it. The notifier is started without waiting, and its first failure is said once in the daemon's output. No sounds, no click actions, nothing from the CLI.
