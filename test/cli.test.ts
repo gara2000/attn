@@ -962,7 +962,7 @@ describe("cli", () => {
       }
       expect(existsSync(join(home, "daemon.pid"))).toBe(false);
       expect(existsSync(join(home, "daemon.log"))).toBe(false);
-    });
+    }, 30_000); // 20 CLI runs: about the default 5 seconds on a slow runner.
 
     it("takes the limit from SWITCH_MAX_AGENTS, and from --max-agents before it", async () => {
       expect(sw({ SWITCH_MAX_AGENTS: "4" }, "start").code).toBe(0);
