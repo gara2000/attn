@@ -10,6 +10,10 @@ import {
   AskAlreadyOpenError,
   type Ask,
   EmptyQuestionError,
+  type PullRequest,
+  PullRequestUrlError,
+  registerPullRequest,
+  TaskClosedError,
   TaskNotDoingError,
 } from "../core/index.js";
 
@@ -18,6 +22,12 @@ export const ASK_DESCRIPTION =
 
 export const ASK_RECORDED =
   "Recorded: the developer has been asked. End your turn now. Do not continue working and do not call ask again.";
+
+export const PULL_REQUEST_DESCRIPTION =
+  "Register a pull request you opened for this task, by its full link (https://github.com/<owner>/<repo>/pull/<number>). Switch then watches it and closes the task once it is merged. Call it once for each pull request, right after opening it. It does not reach the developer: report with ask as usual.";
+
+export const PULL_REQUEST_RECORDED =
+  "Recorded: this pull request is now watched, and merging it will close the task. Carry on: the developer has not been told, so report with ask as usual.";
 
 export interface ToolEndpoint {
   /** The port the endpoint listens on, on 127.0.0.1. */
@@ -32,6 +42,8 @@ export interface ToolEndpoint {
 export interface ToolEndpointOptions {
   /** Called once for each ask recorded, right after it is recorded; not for a refused ask. */
   onAsk?: (ask: Ask) => void;
+  /** Called once for each pull request newly registered; not for a repeat or a refusal. */
+  onPullRequest?: (pullRequest: PullRequest) => void;
 }
 
 function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOptions): McpServer {
@@ -55,6 +67,22 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
       return { content: [{ type: "text", text: ASK_RECORDED }] };
     },
   );
+  server.registerTool(
+    "pull_request",
+    { description: PULL_REQUEST_DESCRIPTION, inputSchema: { url: z.string() } },
+    async ({ url }) => {
+      let registered: ReturnType<typeof registerPullRequest>;
+      try {
+        registered = registerPullRequest(db, taskId, url);
+      } catch (err) {
+        const refused = err instanceof PullRequestUrlError || err instanceof TaskClosedError;
+        if (!refused) throw err;
+        return { content: [{ type: "text", text: err.message }], isError: true };
+      }
+      if (registered.added) options.onPullRequest?.(registered.pullRequest);
+      return { content: [{ type: "text", text: PULL_REQUEST_RECORDED }] };
+    },
+  );
   return server;
 }
 
@@ -62,7 +90,7 @@ function reply(res: ServerResponse, status: number, message: string, headers = {
   res.writeHead(status, { "Content-Type": "text/plain", ...headers }).end(`${message}\n`);
 }
 
-// Serve the `ask` tool over MCP's streamable HTTP transport, stateless, at POST /mcp.
+// Serve the agent tools (`ask`, `pull_request`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
 export async function startToolEndpoint(
   db: DatabaseSync,
   options: ToolEndpointOptions = {},

@@ -32,10 +32,12 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball). Agents never run it: upgrading the installed copy is the developer's action. `switch --version` says which build is installed.
 - Run the CLI: `node dist/cli.js <command>` (`create`, `tasks`, `show`, `asks`, `answer`, `close`, `ready`, `retry`, `start`, `stop`, `status`, `daemon`). Set `SWITCH_HOME` to a throwaway directory to keep data out of `~/.switch`.
 - Run the daemon: `node dist/cli.js start [--max-agents <n>]` (background, output in `$SWITCH_HOME/daemon.log`), `node dist/cli.js status`, `node dist/cli.js stop`; or `node dist/cli.js daemon` in the foreground, where Ctrl-C stops it. Each agent runs with full permissions in its task's directory (`create --dir <path>`, default the directory `create` is run in), so create test tasks in an empty scratch directory.
-- Environment variables: `SWITCH_HOME` (data directory, default `~/.switch`); `SWITCH_MODEL` (model for tasks created without `--model`, default: Claude Code's own); `SWITCH_MAX_AGENTS` (how many agents the daemon runs at the same time, default 10; `--max-agents` on `start` and `daemon` wins over it); `SWITCH_CLAUDE_BIN` (program to run instead of `claude`; tests point it at `test/fixtures/fake-agent.mjs`).
+- Environment variables: `SWITCH_HOME` (data directory, default `~/.switch`); `SWITCH_MODEL` (model for tasks created without `--model`, default: Claude Code's own); `SWITCH_MAX_AGENTS` (how many agents the daemon runs at the same time, default 10; `--max-agents` on `start` and `daemon` wins over it); `SWITCH_CLAUDE_BIN` (program to run instead of `claude`; tests point it at `test/fixtures/fake-agent.mjs`); `SWITCH_GH_BIN` (program to run instead of `gh`; tests point it at `test/fixtures/fake-gh.mjs`).
+- Agent tools, served by the daemon: `ask` (`mcp__switch__ask`) and `pull_request` (`mcp__switch__pull_request`, registers a pull request link on the calling task).
 
 ## Conventions
 
+- The daemon runs `gh` only through `src/daemon/github.ts`, as it runs `git` only through `src/daemon/git.ts`.
 - The agent's instruction text (appended to its system prompt) lives in `src/daemon/instructions.ts` and nowhere else, including the code routine added for worktree tasks. Tests import it rather than copying it.
 
 ## Keeping this file true

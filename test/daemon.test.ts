@@ -9,13 +9,14 @@ import {
   closeTask,
   createTask,
   listOpenAsks,
+  listPullRequests,
   listTasks,
   openDatabase,
   retryTask,
   type Task,
 } from "../src/core/index.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
-import { ASK_RECORDED } from "../src/daemon/endpoint.js";
+import { ASK_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
 import {
   AGENT_INSTRUCTIONS,
   RETRY_PROMPT,
@@ -35,6 +36,9 @@ const ENV_KEYS = [
   "FAKE_AGENT_ASK",
   "FAKE_AGENT_ASK_TIMES",
   "FAKE_AGENT_RUNS",
+  "SWITCH_GH_BIN",
+  "FAKE_GH_STATES",
+  "FAKE_GH_RECORD",
 ];
 
 let home: string;
@@ -64,7 +68,7 @@ afterEach(async () => {
 // One agent at a time unless a test says otherwise: most tests here are about one
 // run, and tell runs apart by their order.
 async function start(maxAgents: number | undefined = 1): Promise<Daemon> {
-  const started = await startDaemon({ pollMs: 20, print: (l) => lines.push(l), maxAgents });
+  const started = await startDaemon({ pollMs: 20, pullRequestCheckMs: 20, print: (l) => lines.push(l), maxAgents });
   if ("alreadyRunning" in started) throw new Error("daemon already running");
   daemons.push(started.daemon);
   return started.daemon;
@@ -1016,6 +1020,7 @@ describe("agent instructions", () => {
     const text = agentInstructions("switch/task-7");
     expect(text).toBe(`${AGENT_INSTRUCTIONS}\n\n${codeRoutine("switch/task-7")}`);
     expect(text.match(/`switch\/task-7`/g)).toHaveLength(2);
+    expect(text).toMatch(/gh pr create`, then register it with the `pull_request` tool \(`mcp__switch__pull_request`\)/);
     expect(text).not.toMatch(/\{branch\}|undefined|null/);
   });
 });
@@ -1179,6 +1184,186 @@ describe("daemon restart", () => {
     expect(lines[0]).not.toMatch(/will resume/);
     expect(lines.some((l) => l.includes("interrupted"))).toBe(false);
     expect(openAsks().map((a) => a.id)).toEqual([1]);
+  });
+});
+
+describe("daemon and pull requests", () => {
+  const FAKE_GH = join(import.meta.dirname, "fixtures", "fake-gh.mjs");
+  const ONE = "https://github.com/acme/widgets/pull/1";
+  const TWO = "https://github.com/acme/widgets/pull/2";
+  let states: string;
+  let ghRecord: string;
+
+  beforeEach(() => {
+    states = join(home, "gh-states.json");
+    ghRecord = join(home, "gh-record.jsonl");
+    process.env.SWITCH_GH_BIN = FAKE_GH;
+    process.env.FAKE_GH_STATES = states;
+    process.env.FAKE_GH_RECORD = ghRecord;
+  });
+
+  const github = (answers: Record<string, string>) => writeFileSync(states, JSON.stringify(answers));
+  const runs = (...plans: object[]) => {
+    process.env.FAKE_AGENT_RUNS = JSON.stringify(plans);
+  };
+  const said = (text: string) => lines.filter((l) => l.includes(text));
+  const says = (text: string) => () => said(text).length > 0;
+  const rounds = (n: number) => new Promise((r) => setTimeout(r, 20 * n));
+  const pullRequests = (id: number) => {
+    const db = openDatabase();
+    const all = listPullRequests(db, id).map((p) => [p.url, p.state]);
+    db.close();
+    return all;
+  };
+  const ghCalls = (): string[][] =>
+    existsSync(ghRecord)
+      ? readFileSync(ghRecord, "utf8").trim().split("\n").map((l) => JSON.parse(l))
+      : [];
+  // A task whose agent registered these pull requests, reported, and stopped.
+  async function handedBack(...links: string[]): Promise<void> {
+    runs({ pullRequests: links, ask: "ready to check" });
+    addTask("x");
+    await start();
+    await until(waiting(1), "task 1 to wait");
+  }
+
+  it("records the pull request the agent registers, says so, and lets the agent go on to ask", async () => {
+    github({ [ONE]: "OPEN" });
+    await handedBack(ONE);
+    expect(pullRequests(1)).toEqual([[ONE, "open"]]);
+    expect(said(`Task 1: pull request registered (${ONE})`)).toHaveLength(1);
+    const call = records().find((r) => r.event === "pull_request")!;
+    expect(call.result).toMatchObject({ content: [{ text: PULL_REQUEST_RECORDED }] });
+    expect(call.result!.isError).toBeFalsy();
+    await until(() => ghCalls().length > 1, "gh to be asked twice");
+    expect(stateOf(1).state).toBe("attention");
+    expect(ghCalls()[0]).toEqual(["pr", "view", ONE, "--json", "state"]);
+  });
+
+  it("takes a duplicate without an error and refuses a bad link, failing nothing", async () => {
+    github({ [ONE]: "OPEN" });
+    await handedBack(ONE, ONE, "not-a-link");
+    const [first, second, bad] = records().filter((r) => r.event === "pull_request");
+    expect(first!.result!.isError).toBeFalsy();
+    expect(second!.result!.isError).toBeFalsy();
+    expect(bad!.result).toMatchObject({ isError: true });
+    expect(bad!.result!.content[0]!.text).toMatch(/not a pull request link/);
+    expect(pullRequests(1)).toEqual([[ONE, "open"]]);
+    expect(said("pull request registered")).toHaveLength(1);
+    expect(stateOf(1).state).toBe("attention");
+  });
+
+  it("closes a task in attention as done once its pull request is merged, leaving its open ask", async () => {
+    github({ [ONE]: "OPEN" });
+    await handedBack(ONE);
+    await rounds(5);
+    expect(stateOf(1).state).toBe("attention");
+    github({ [ONE]: "MERGED" });
+    await until(() => stateOf(1).state === "done", "task 1 to be done");
+    expect(said(`Task 1: pull request merged (${ONE})`)).toHaveLength(1);
+    expect(said(`Task 1: done — pull request merged (${ONE})`)).toHaveLength(1);
+    expect(pullRequests(1)).toEqual([[ONE, "merged"]]);
+    const db = openDatabase();
+    expect(db.prepare("SELECT answer FROM asks WHERE task_id = 1").all()).toEqual([{ answer: null }]);
+    db.close();
+    // A merged pull request is not asked about again.
+    const asked = ghCalls().length;
+    await rounds(5);
+    expect(ghCalls()).toHaveLength(asked);
+  });
+
+  it("does not close a task while its agent runs, and closes it once the agent stops", async () => {
+    github({ [ONE]: "MERGED" });
+    runs({ pullRequests: [ONE], sleepMs: 1500 });
+    addTask("x");
+    await start();
+    await until(says(`Task 1: pull request merged (${ONE})`), "the merge to be seen");
+    await rounds(5);
+    expect(stateOf(1).state).toBe("doing");
+    expect(said("Task 1: done")).toEqual([]);
+    await until(() => stateOf(1).state === "done", "task 1 to be done");
+    expect(lines.findIndex((l) => l.includes("Task 1: failed — exited without asking"))).toBeLessThan(
+      lines.findIndex((l) => l.includes("Task 1: done — pull request merged")),
+    );
+  });
+
+  it("waits while one of two pull requests is still open", async () => {
+    github({ [ONE]: "MERGED", [TWO]: "OPEN" });
+    await handedBack(ONE, TWO);
+    await until(says(`Task 1: pull request merged (${ONE})`), "the merge to be seen");
+    await rounds(5);
+    expect(stateOf(1).state).toBe("attention");
+    github({ [ONE]: "MERGED", [TWO]: "MERGED" });
+    await until(() => stateOf(1).state === "done", "task 1 to be done");
+    expect(pullRequests(1)).toEqual([[ONE, "merged"], [TWO, "merged"]]);
+  });
+
+  it("closes a task with one pull request merged and the other closed without merging", async () => {
+    github({ [ONE]: "CLOSED", [TWO]: "MERGED" });
+    await handedBack(ONE, TWO);
+    await until(() => stateOf(1).state === "done", "task 1 to be done");
+    expect(said(`Task 1: pull request closed without merging (${ONE})`)).toHaveLength(1);
+    expect(said(`Task 1: done — pull request merged (${TWO})`)).toHaveLength(1);
+    expect(pullRequests(1)).toEqual([[ONE, "closed"], [TWO, "merged"]]);
+  });
+
+  it("never closes a task whose pull requests were all closed without merging, and stops watching them", async () => {
+    github({ [ONE]: "CLOSED" });
+    await handedBack(ONE);
+    await until(says(`Task 1: pull request closed without merging (${ONE})`), "the close to be seen");
+    const asked = ghCalls().length;
+    await rounds(5);
+    expect(stateOf(1).state).toBe("attention");
+    expect(pullRequests(1)).toEqual([[ONE, "closed"]]);
+    expect(ghCalls()).toHaveLength(asked);
+  });
+
+  it("says once that gh fails, fails no task, and closes the task once gh works", async () => {
+    // No states file: every call fails.
+    await handedBack(ONE);
+    await until(says("Pull requests are not being checked"), "the failure to be said");
+    await rounds(8);
+    expect(said("Pull requests are not being checked: fake gh: could not resolve to a PullRequest")).toHaveLength(1);
+    expect(said("Pull requests are not being checked")).toHaveLength(1);
+    expect(stateOf(1)).toMatchObject({ state: "attention", failureReason: null });
+    github({ [ONE]: "MERGED" });
+    await until(() => stateOf(1).state === "done", "task 1 to be done");
+    expect(said("Pull requests are being checked again")).toHaveLength(1);
+  });
+
+  it("says once that gh is missing, and keeps running tasks", async () => {
+    process.env.SWITCH_GH_BIN = join(home, "no-such-gh");
+    await handedBack(ONE);
+    await until(says("Pull requests are not being checked"), "the failure to be said");
+    await rounds(5);
+    expect(said(`Pull requests are not being checked: ${join(home, "no-such-gh")} was not found`)).toHaveLength(1);
+    expect(stateOf(1).state).toBe("attention");
+  });
+
+  it("sees at start a merge made while the daemon was stopped", async () => {
+    github({ [ONE]: "OPEN" });
+    await handedBack(ONE);
+    await daemons.pop()!.stop();
+    github({ [ONE]: "MERGED" });
+    lines.length = 0;
+    await start();
+    await until(() => stateOf(1).state === "done", "task 1 to be done");
+    expect(said(`Task 1: done — pull request merged (${ONE})`)).toHaveLength(1);
+  });
+
+  it("leaves a task closed by the developer alone, and stops watching its pull request", async () => {
+    github({ [ONE]: "OPEN" });
+    await handedBack(ONE);
+    const db = openDatabase();
+    closeTask(db, 1, "dropped");
+    db.close();
+    await rounds(15);
+    const asked = ghCalls().length;
+    github({ [ONE]: "MERGED" });
+    await rounds(5);
+    expect(stateOf(1).state).toBe("dropped");
+    expect(ghCalls()).toHaveLength(asked);
+    expect(said("Task 1: done")).toEqual([]);
   });
 });
 
