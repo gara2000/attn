@@ -870,7 +870,7 @@ describe("cli", () => {
       const status = sw({}, "status");
       expect(status.code).toBe(0);
       expect(status.out).toMatch(
-        new RegExp(`^Running \\(pid ${pid}\\) since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d, switch \\d+\\.\\d+\\.\\d+ \\(\\S+\\)\nNo open tasks\.\n$`),
+        new RegExp(`^Running \\(pid ${pid}\\) since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d, switch \\d+\\.\\d+\\.\\d+ \\(\\S+\\), up to 10 agents\nNo open tasks\.\n$`),
       );
 
       // The daemon outlives the command that started it and runs a task.
@@ -921,6 +921,55 @@ describe("cli", () => {
         `The daemon exited while starting. The end of ${join(home, "daemon.log")}:\nswitch: file is not a database\n`,
       );
       expect(existsSync(join(home, "daemon.json"))).toBe(false);
+    });
+
+    it("refuses a limit that is not a whole number of 1 or more, starting nothing", () => {
+      for (const bad of ["0", "-1", "2.5", "abc", ""]) {
+        for (const command of ["start", "daemon"]) {
+          expect(sw({ SWITCH_MAX_AGENTS: bad }, command)).toEqual({
+            out: "",
+            err: `SWITCH_MAX_AGENTS must be a whole number of 1 or more, not "${bad}".\n`,
+            code: 1,
+          });
+          expect(sw({}, command, `--max-agents=${bad}`)).toEqual({
+            out: "",
+            err: `--max-agents must be a whole number of 1 or more, not "${bad}".\n`,
+            code: 1,
+          });
+        }
+      }
+      expect(existsSync(join(home, "daemon.pid"))).toBe(false);
+      expect(existsSync(join(home, "daemon.log"))).toBe(false);
+    });
+
+    it("takes the limit from SWITCH_MAX_AGENTS, and from --max-agents before it", async () => {
+      expect(sw({ SWITCH_MAX_AGENTS: "4" }, "start").code).toBe(0);
+      expect(sw({}, "status").out).toMatch(/, up to 4 agents\nNo open tasks\.\n$/);
+      expect(sw({}, "stop").out).toBe("Stopped.\n");
+
+      expect(sw({ SWITCH_MAX_AGENTS: "4", FAKE_AGENT_SLEEP_MS: "30000" }, "start", "--max-agents", "2").code).toBe(0);
+      expect(readFileSync(join(home, "daemon.log"), "utf8")).toMatch(/up to 2 agents\)\n$/);
+      // Three tasks in directories of their own: two run, one waits for a place.
+      for (const name of ["a", "b", "c"]) {
+        mkdirSync(join(home, name));
+        sw({}, "create", "--dir", join(home, name), name);
+      }
+      await until(() => sw({}, "status").out.endsWith("ready 1, doing 2 of 2\n"), "two agents to run");
+      expect(sw({}, "status").out).toMatch(/, up to 2 agents\nready 1, doing 2 of 2\n$/);
+      expect(sw({}, "stop").out).toBe("Stopped.\n");
+      // No daemon, no limit to show; the interrupted tasks are Ready again.
+      expect(sw({}, "status").out).toBe("Not running.\nready 3\n");
+    });
+
+    it("says `up to 1 agent` for a limit of 1, and shows no limit for a daemon.json without one", () => {
+      expect(sw({}, "start", "--max-agents", "1").code).toBe(0);
+      expect(sw({}, "status").out).toMatch(/, up to 1 agent\nNo open tasks\.\n$/);
+      // As an older build's daemon wrote it.
+      const file = join(home, "daemon.json");
+      const { maxAgents: _, ...old } = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+      writeFileSync(file, JSON.stringify(old));
+      expect(sw({}, "status").out).toMatch(/switch \d+\.\d+\.\d+ \(\S+\)\nNo open tasks\.\n$/);
+      expect(sw({}, "stop").out).toBe("Stopped.\n");
     });
 
     it("passes the SWITCH_MODEL given to start on to the agent", async () => {

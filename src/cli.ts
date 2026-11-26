@@ -30,7 +30,7 @@ import {
   UnknownTaskError,
   WorkingDirectoryError,
 } from "./core/index.js";
-import { daemonLogPath, isAlive, readDaemonInfo } from "./daemon/control.js";
+import { daemonLogPath, isAlive, maxAgentsFrom, MaxAgentsError, readDaemonInfo } from "./daemon/control.js";
 import { startDaemon } from "./daemon/index.js";
 import { versionString } from "./version.js";
 
@@ -56,13 +56,15 @@ const USAGE = `Usage:
   switch retry <task-id> [--fresh]
                                   Put a failed task back to work, resuming its
                                   session (--fresh: start over in a new one)
-  switch start                    Start the daemon in the background; it runs
-                                  agents on Ready tasks (output: daemon.log in
-                                  the data directory)
+  switch start [--max-agents <n>] Start the daemon in the background; it runs
+                                  agents on Ready tasks, up to <n> at the same
+                                  time (default: SWITCH_MAX_AGENTS, else 10;
+                                  output: daemon.log in the data directory)
   switch stop                     Stop the background daemon
   switch status                   Whether the daemon runs, its version, and how
                                   many open tasks are in each state
-  switch daemon                   Run the daemon in the foreground (until Ctrl-C)
+  switch daemon [--max-agents <n>]
+                                  Run the daemon in the foreground (until Ctrl-C)
   switch --version                Print the version and the commit it was built from
 `;
 
@@ -124,7 +126,7 @@ function logTail(path: string, from: number): string {
   return lines.slice(-LOG_TAIL_LINES).map((l) => l + "\n").join("");
 }
 
-async function startInBackground(): Promise<number> {
+async function startInBackground(maxAgents: number): Promise<number> {
   const running = readDaemonInfo();
   if (running !== undefined) {
     process.stdout.write(`Already running (pid ${running.pid}).\n`);
@@ -135,7 +137,9 @@ async function startInBackground(): Promise<number> {
   const fd = openSync(log, "a");
   const from = statSync(log).size;
   // The same program, with the caller's environment (SWITCH_HOME, SWITCH_MODEL, ...).
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "daemon"], {
+  // The limit is passed as checked here, whether it came from the option or the variable.
+  const args = [fileURLToPath(import.meta.url), "daemon", "--max-agents", String(maxAgents)];
+  const child = spawn(process.execPath, args, {
     detached: true,
     stdio: ["ignore", fd, fd],
     env: process.env,
@@ -188,16 +192,22 @@ async function stopDaemon(): Promise<number> {
 
 function showStatus(): number {
   const running = readDaemonInfo();
+  // Unknown when no daemon runs, or when the running one is an older build.
+  const limit = running?.maxAgents;
   process.stdout.write(
     running === undefined
       ? "Not running.\n"
-      : `Running (pid ${running.pid}) since ${localMinute(running.startedAt)}, ${running.version}\n`,
+      : `Running (pid ${running.pid}) since ${localMinute(running.startedAt)}, ${running.version}${
+          limit === undefined ? "" : `, up to ${limit} agent${limit === 1 ? "" : "s"}`
+        }\n`,
   );
   const db = openDatabase();
   const counts = countOpenTasks(db);
   db.close();
   process.stdout.write(
-    counts.length === 0 ? "No open tasks.\n" : counts.map((c) => `${c.state} ${c.count}`).join(", ") + "\n",
+    counts.length === 0 ? "No open tasks.\n" : counts
+          .map((c) => `${c.state} ${c.count}${c.state === "doing" && limit !== undefined ? ` of ${limit}` : ""}`)
+          .join(", ") + "\n",
   );
   return 0;
 }
@@ -213,6 +223,7 @@ async function main(argv: string[]): Promise<number> {
   let dir: string | undefined;
   let file: string | undefined;
   let model: string | undefined;
+  let maxAgentsOption: string | undefined;
   try {
     const parsed = parseArgs({
       args: argv,
@@ -227,6 +238,7 @@ async function main(argv: string[]): Promise<number> {
         dir: { type: "string" },
         file: { type: "string" },
         model: { type: "string" },
+        "max-agents": { type: "string" },
       },
     });
     positionals = parsed.positionals;
@@ -239,6 +251,7 @@ async function main(argv: string[]): Promise<number> {
     dir = parsed.values.dir;
     file = parsed.values.file;
     model = parsed.values.model;
+    maxAgentsOption = parsed.values["max-agents"];
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n${USAGE}`);
     return 1;
@@ -484,15 +497,34 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "start" || command === "stop" || command === "status") {
     if (rest.length > 0) {
-      process.stderr.write(`Usage: switch ${command}\n`);
+      process.stderr.write(`Usage: switch ${command}${command === "start" ? " [--max-agents <n>]" : ""}\n`);
       return 1;
     }
-    if (command === "start") return startInBackground();
+    if (command === "start") {
+      // Refused here, before anything is launched.
+      let maxAgents: number;
+      try {
+        maxAgents = maxAgentsFrom(maxAgentsOption);
+      } catch (err) {
+        if (!(err instanceof MaxAgentsError)) throw err;
+        process.stderr.write(`${err.message}\n`);
+        return 1;
+      }
+      return startInBackground(maxAgents);
+    }
     if (command === "stop") return stopDaemon();
     return showStatus();
   }
 
   if (command === "daemon") {
+    let maxAgents: number;
+    try {
+      maxAgents = maxAgentsFrom(maxAgentsOption);
+    } catch (err) {
+      if (!(err instanceof MaxAgentsError)) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    }
     // Listen before starting: the pid file is written early in startup, and a
     // signal that lands then must stop the daemon, not kill the process.
     let onSignal!: () => void;
@@ -505,7 +537,7 @@ async function main(argv: string[]): Promise<number> {
     };
     let started: Awaited<ReturnType<typeof startDaemon>>;
     try {
-      started = await startDaemon({ version: versionString() });
+      started = await startDaemon({ version: versionString(), maxAgents });
     } catch (err) {
       unlisten();
       throw err;

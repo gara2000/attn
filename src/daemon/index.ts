@@ -32,7 +32,7 @@ import {
   type ClaimedTask,
   type Task,
 } from "../core/index.js";
-import { isAlive, removeDaemonInfo, writeDaemonInfo } from "./control.js";
+import { DEFAULT_MAX_AGENTS, isAlive, removeDaemonInfo, writeDaemonInfo } from "./control.js";
 import {
   addWorktree,
   baseRef,
@@ -54,12 +54,14 @@ export interface DaemonOptions {
   print?: (line: string) => void;
   /** The version line to print when starting, e.g. "switch 0.1.0 (0d2c00e)". Default "switch". */
   version?: string;
+  /** How many agents may run at the same time. Default 10. */
+  maxAgents?: number;
 }
 
 export interface Daemon {
   /** The port of the agent tool endpoint on 127.0.0.1. */
   port: number;
-  /** Stop polling, kill a running agent (its task goes back to Ready unless it asked), remove daemon.json and daemon.pid. */
+  /** Stop polling, kill every running agent (its task goes back to Ready unless it asked), remove daemon.json and daemon.pid. */
   stop(): Promise<void>;
 }
 
@@ -171,6 +173,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const pollMs = options.pollMs ?? 2000;
   const print = options.print ?? ((line: string) => process.stdout.write(`${line}\n`));
   const say = (message: string) => print(`${new Date().toISOString()}  ${message}`);
+  const maxAgents = options.maxAgents ?? DEFAULT_MAX_AGENTS;
 
   const home = switchHome();
   mkdirSync(join(home, "logs"), { recursive: true });
@@ -208,18 +211,23 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const version = options.version ?? "switch";
   // Written once the daemon is up, so `switch start` can wait for it.
   try {
-    writeDaemonInfo({ pid: process.pid, version, startedAt: new Date().toISOString(), port: endpoint.port }, home);
+    writeDaemonInfo(
+      { pid: process.pid, version, startedAt: new Date().toISOString(), port: endpoint.port, maxAgents },
+      home,
+    );
   } catch (err) {
     await endpoint.close();
     db.close();
     rmSync(pidFile, { force: true });
     throw err;
   }
-  say(`${version} started (tool endpoint on port ${endpoint.port}${left})`);
+  say(`${version} started (tool endpoint on port ${endpoint.port}, up to ${maxAgents} agent${maxAgents === 1 ? "" : "s"}${left})`);
   for (const line of leftovers) say(line);
 
   let stopping = false;
-  let agent: { task: ClaimedTask; child: ChildProcess; finished: Promise<void> } | undefined;
+  // The running agents, by task id. `busyDir` is the directory a task without a
+  // worktree works in: no other such task may run there until this one ends.
+  const agents = new Map<number, { child: ChildProcess; finished: Promise<void>; busyDir?: string }>();
 
   // Closed tasks whose worktree was left because it had changes, told once per run.
   const keptWorktrees = new Set<number>();
@@ -268,6 +276,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     return { cwd, branch: branch ?? undefined };
   }
 
+  // Start the task's agent. When the task fails before an agent runs, none is added to `agents`.
   async function launch(task: ClaimedTask): Promise<void> {
     const { resume, retry } = task;
     // Tasks created before directories were recorded run where the daemon runs.
@@ -350,7 +359,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           if (resume !== undefined) markDelivered(db, resume.askId);
           fail(task.id, reason);
         }
-        agent = undefined;
+        agents.delete(task.id);
         resolve();
       };
       child.on("error", (err) => end(`could not start: ${err.message}`));
@@ -358,7 +367,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         end((code !== null && lastResultError(logPath)) || describeExit(code, signal)),
       );
     });
-    agent = { task, child, finished };
+    agents.set(task.id, { child, finished, busyDir: branch === undefined ? dir : undefined });
   }
 
   // Delete a closed task's branch once its worktree is gone, unless git says that
@@ -469,9 +478,13 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
 
   async function poll(): Promise<void> {
     if (!stopping) closeMergedTasks();
-    if (!stopping && agent === undefined) {
-      const task = claimNextReadyTask(db);
-      if (task !== undefined) await launch(task);
+    // Fill the free places. One launch at a time, so two worktrees are never
+    // being added to the same repository at once.
+    while (!stopping && agents.size < maxAgents) {
+      const dirs = [...agents.values()].flatMap((a) => (a.busyDir === undefined ? [] : [a.busyDir]));
+      const task = claimNextReadyTask(db, { dirs, defaultDir: process.cwd() });
+      if (task === undefined) break;
+      await launch(task);
     }
     if (!stopping) await cleanUpWorktrees();
   }
@@ -501,13 +514,14 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         ghCalls.abort();
         await checking;
         await polling?.catch(() => undefined);
-        if (agent !== undefined) {
-          const { child, finished } = agent;
-          child.kill("SIGTERM");
-          const force = setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS);
-          await finished;
-          clearTimeout(force);
-        }
+        await Promise.all(
+          [...agents.values()].map(async ({ child, finished }) => {
+            child.kill("SIGTERM");
+            const force = setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS);
+            await finished;
+            clearTimeout(force);
+          }),
+        );
         await endpoint.close();
         removeDaemonInfo(home);
         rmSync(pidFile, { force: true });

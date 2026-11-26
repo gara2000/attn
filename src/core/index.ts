@@ -393,6 +393,14 @@ export interface Resume {
  */
 export type ClaimedTask = Task & { resume?: Resume; retry?: boolean };
 
+/** The directories agents are running in, for the claim to keep clear of. */
+export interface BusyDirectories {
+  /** Directories in use by a running task that has no worktree. */
+  dirs: readonly string[];
+  /** Where a task with no recorded directory runs (the daemon's own directory). */
+  defaultDir?: string;
+}
+
 // Take the next Ready task and set it Doing. Tasks with an answered, undelivered
 // ask go first (oldest answer first), then retried tasks (oldest first), then
 // tasks never started (oldest first). A resumed task keeps its session id. Its
@@ -401,7 +409,17 @@ export type ClaimedTask = Task & { resume?: Resume; retry?: boolean };
 // agent read it carries the same answer next time. A Ready task with a session id
 // and no such answer has been retried or interrupted: it keeps its session id too.
 // A task never started gets a new session id.
-export function claimNextReadyTask(db: DatabaseSync): ClaimedTask | undefined {
+// A task without a worktree whose directory is in `busy` is passed over, so two
+// agents never work in the same directory; the next task in the order is taken.
+// A task with a worktree has a directory of its own and is never passed over.
+export function claimNextReadyTask(
+  db: DatabaseSync,
+  busy: BusyDirectories = { dirs: [] },
+): ClaimedTask | undefined {
+  // '' matches no directory: stored ones are absolute.
+  const free = `(t.worktree IS NOT NULL
+                 OR COALESCE(t.dir, ?, '') NOT IN (SELECT value FROM json_each(?)))`;
+  const busyArgs = [busy.defaultDir ?? null, JSON.stringify(busy.dirs)];
   db.exec("BEGIN IMMEDIATE");
   try {
     let claimed: ClaimedTask | undefined;
@@ -410,9 +428,12 @@ export function claimNextReadyTask(db: DatabaseSync): ClaimedTask | undefined {
         `SELECT a.id, a.task_id, a.question, a.answer
          FROM asks a JOIN tasks t ON t.id = a.task_id
          WHERE t.state = 'ready' AND a.answer IS NOT NULL AND a.delivered_at IS NULL
+           AND ${free}
          ORDER BY a.answered_at ASC, a.id ASC LIMIT 1`,
       )
-      .get() as { id: number; task_id: number; question: string; answer: string } | undefined;
+      .get(...busyArgs) as
+      | { id: number; task_id: number; question: string; answer: string }
+      | undefined;
     if (answered !== undefined) {
       const row = db
         .prepare(`UPDATE tasks SET state = 'doing' WHERE id = ? RETURNING ${COLUMNS}`)
@@ -429,21 +450,23 @@ export function claimNextReadyTask(db: DatabaseSync): ClaimedTask | undefined {
            WHERE id = (SELECT id FROM tasks t WHERE state = 'ready' AND session_id IS NOT NULL
                        AND NOT EXISTS (SELECT 1 FROM asks a WHERE a.task_id = t.id
                                        AND a.answer IS NOT NULL AND a.delivered_at IS NULL)
+                       AND ${free}
                        ORDER BY id ASC LIMIT 1)
            RETURNING ${COLUMNS}`,
         )
-        .get() as unknown as TaskRow | undefined;
+        .get(...busyArgs) as unknown as TaskRow | undefined;
       if (row !== undefined) claimed = { ...toTask(row), retry: true };
     }
     if (claimed === undefined) {
       const row = db
         .prepare(
           `UPDATE tasks SET state = 'doing', session_id = ?
-           WHERE id = (SELECT id FROM tasks WHERE state = 'ready' AND session_id IS NULL
+           WHERE id = (SELECT id FROM tasks t WHERE state = 'ready' AND session_id IS NULL
+                       AND ${free}
                        ORDER BY id ASC LIMIT 1)
            RETURNING ${COLUMNS}`,
         )
-        .get(randomUUID()) as unknown as TaskRow | undefined;
+        .get(randomUUID(), ...busyArgs) as unknown as TaskRow | undefined;
       if (row !== undefined) claimed = toTask(row);
     }
     db.exec("COMMIT");
