@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -718,5 +718,113 @@ describe("cli", () => {
         });
       },
     );
+  });
+
+  describe("start, stop, status", () => {
+    const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
+    let record: string;
+    let scratch: string;
+    beforeEach(() => {
+      record = join(home, "agent-record.jsonl");
+      scratch = join(home, "scratch");
+      mkdirSync(scratch);
+    });
+    // Never leave a background daemon behind, whatever the test did.
+    afterEach(() => {
+      const info = join(home, "daemon.json");
+      if (!existsSync(info)) return;
+      try {
+        process.kill((JSON.parse(readFileSync(info, "utf8")) as { pid: number }).pid, "SIGKILL");
+      } catch {
+        // already gone
+      }
+    });
+
+    const sw = (env: Record<string, string>, ...args: string[]) =>
+      runWithEnv(scratch, undefined, { SWITCH_CLAUDE_BIN: FAKE_AGENT, FAKE_AGENT_RECORD: record, ...env }, ...args);
+
+    async function until(check: () => boolean, what: string): Promise<void> {
+      const deadline = Date.now() + 10_000;
+      while (!check()) {
+        if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    }
+
+    it("starts in the background, reports its status, and stops", async () => {
+      expect(sw({}, "status")).toEqual({ out: "Not running.\nNo open tasks.\n", err: "", code: 0 });
+
+      const started = sw({ FAKE_AGENT_ASK: "Which colour?" }, "start");
+      expect(started.code).toBe(0);
+      const m = /^Started \(pid (\d+)\)\. Log: (.+)\n$/.exec(started.out);
+      expect(m).not.toBeNull();
+      const pid = Number(m![1]);
+      expect(m![2]).toBe(join(home, "daemon.log"));
+      expect(JSON.parse(readFileSync(join(home, "daemon.json"), "utf8"))).toMatchObject({ pid });
+
+      const status = sw({}, "status");
+      expect(status.code).toBe(0);
+      expect(status.out).toMatch(
+        new RegExp(`^Running \\(pid ${pid}\\) since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d, switch \\d+\\.\\d+\\.\\d+ \\(\\S+\\)\nNo open tasks\.\n$`),
+      );
+
+      // The daemon outlives the command that started it and runs a task.
+      sw({}, "create", "pick a colour");
+      await until(() => sw({}, "status").out.endsWith("attention 1\n"), "task 1 to ask");
+      expect(readFileSync(join(home, "daemon.log"), "utf8")).toMatch(/Task 1: waiting for the developer/);
+
+      expect(sw({}, "stop")).toEqual({ out: "Stopped.\n", err: "", code: 0 });
+      expect(existsSync(join(home, "daemon.json"))).toBe(false);
+      expect(existsSync(join(home, "daemon.pid"))).toBe(false);
+      expect(sw({}, "status").out).toBe("Not running.\nattention 1\n");
+      expect(readFileSync(join(home, "daemon.log"), "utf8")).toMatch(/Stopped\n$/);
+    });
+
+    it("says it is already running when started twice", () => {
+      const first = sw({}, "start");
+      const pid = /pid (\d+)/.exec(first.out)![1];
+      expect(sw({}, "start")).toEqual({ out: `Already running (pid ${pid}).\n`, err: "", code: 0 });
+      expect(sw({}, "stop").out).toBe("Stopped.\n");
+    });
+
+    it("says not running when stopped with no daemon", () => {
+      expect(sw({}, "stop")).toEqual({ out: "Not running.\n", err: "", code: 0 });
+    });
+
+    it("treats a daemon.json whose process is gone as not running", () => {
+      writeFileSync(
+        join(home, "daemon.json"),
+        JSON.stringify({ pid: 2147483646, version: "switch 0.0.0 (x)", startedAt: new Date().toISOString(), port: 1 }),
+      );
+      expect(sw({}, "status").out).toBe("Not running.\nNo open tasks.\n");
+      expect(sw({}, "stop").out).toBe("Not running.\n");
+    });
+
+    it("counts open tasks by state, leaving out closed ones", () => {
+      for (const d of ["a", "b", "c", "d"]) sw({}, "create", d);
+      sql("UPDATE tasks SET state = 'doing' WHERE id = 1; UPDATE tasks SET state = 'failed' WHERE id = 2;");
+      sql("UPDATE tasks SET state = 'done' WHERE id = 3;");
+      expect(sw({}, "status").out).toBe("Not running.\nready 1, doing 1, failed 1\n");
+    });
+
+    it("reports the end of the log when the daemon fails to start", () => {
+      writeFileSync(join(home, "switch.db"), "not a database");
+      const r = sw({}, "start");
+      expect(r.code).toBe(1);
+      expect(r.out).toBe("");
+      expect(r.err).toBe(
+        `The daemon exited while starting. The end of ${join(home, "daemon.log")}:\nswitch: file is not a database\n`,
+      );
+      expect(existsSync(join(home, "daemon.json"))).toBe(false);
+    });
+
+    it("passes the SWITCH_MODEL given to start on to the agent", async () => {
+      expect(sw({ SWITCH_MODEL: "haiku" }, "start").code).toBe(0);
+      sw({}, "create", "x");
+      await until(() => existsSync(record) && readFileSync(record, "utf8").includes('"end"'), "the agent to run");
+      const args = (JSON.parse(readFileSync(record, "utf8").split("\n")[0]) as { args: string[] }).args;
+      expect(args[args.indexOf("--model") + 1]).toBe("haiku");
+      expect(sw({}, "stop").out).toBe("Stopped.\n");
+    });
   });
 });
