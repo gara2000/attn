@@ -11,6 +11,7 @@ import {
 import { join } from "node:path";
 import {
   claimNextReadyTask,
+  clearBranch,
   clearWorktree,
   closedTasksWithWorktree,
   countTasksToResume,
@@ -23,9 +24,17 @@ import {
   recordWorktree,
   switchHome,
   type ClaimedTask,
+  type Task,
 } from "../core/index.js";
 import { isAlive, removeDaemonInfo, writeDaemonInfo } from "./control.js";
-import { addWorktree, baseRef, isClean, removeWorktree, repositoryOf } from "./git.js";
+import {
+  addWorktree,
+  baseRef,
+  deleteBranch,
+  isClean,
+  removeWorktree,
+  repositoryOf,
+} from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { RETRY_PROMPT, agentInstructions, resumePrompt } from "./instructions.js";
 
@@ -342,7 +351,23 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     agent = { task, child, finished };
   }
 
-  // Remove the worktree of each closed task, unless it has changes; its branch stays.
+  // Delete a closed task's branch once its worktree is gone, unless git says that
+  // would lose commits (not pushed, not merged). Tried once; a kept branch stays recorded.
+  async function deleteTaskBranch(task: Task): Promise<string> {
+    const branch = task.branch;
+    if (branch === null) return "";
+    try {
+      const repo = task.dir === null ? undefined : await repositoryOf(task.dir);
+      if (repo === undefined) throw new Error(`repository not found: ${task.dir}`);
+      await deleteBranch(repo.root, branch);
+      clearBranch(db, task.id);
+      return `, branch ${branch} deleted`;
+    } catch (err) {
+      return `, branch ${branch} kept: ${(err as Error).message}`;
+    }
+  }
+
+  // Remove the worktree of each closed task, unless it has changes, then its branch.
   async function cleanUpWorktrees(): Promise<void> {
     for (const task of closedTasksWithWorktree(db)) {
       const worktree = task.worktree!;
@@ -355,7 +380,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         if (await isClean(worktree)) {
           await removeWorktree(worktree);
           clearWorktree(db, task.id);
-          say(`Task ${task.id}: worktree ${worktree} removed (branch ${task.branch} kept)`);
+          say(`Task ${task.id}: worktree ${worktree} removed${await deleteTaskBranch(task)}`);
           continue;
         }
         kept = "it has uncommitted changes";

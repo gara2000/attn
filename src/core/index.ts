@@ -20,7 +20,7 @@ export interface Task {
   dir: string | null;
   /** The git worktree the agent works in, when the task's directory is in a repository. */
   worktree: string | null;
-  /** The worktree's branch; kept after the worktree is removed. */
+  /** The worktree's branch; cleared once the daemon deletes it, after the worktree. */
   branch: string | null;
   /** The model the agent runs on, as given to `create`; null: SWITCH_MODEL, else Claude Code's default. */
   model: string | null;
@@ -482,9 +482,14 @@ export function recordWorktree(db: DatabaseSync, id: number, worktree: string, b
   db.prepare("UPDATE tasks SET worktree = ?, branch = ? WHERE id = ?").run(worktree, branch, id);
 }
 
-// Forget a removed worktree. The branch stays recorded: it outlives the worktree.
+// Forget a removed worktree. The branch stays recorded until it is deleted too.
 export function clearWorktree(db: DatabaseSync, id: number): void {
   db.prepare("UPDATE tasks SET worktree = NULL WHERE id = ?").run(id);
+}
+
+// Forget a deleted branch.
+export function clearBranch(db: DatabaseSync, id: number): void {
+  db.prepare("UPDATE tasks SET branch = NULL WHERE id = ?").run(id);
 }
 
 // Closed tasks (Done, Dropped) that still have a worktree, oldest first.
