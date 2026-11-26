@@ -77,7 +77,7 @@ describe("cli", () => {
     const first = run("tasks");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 8; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 9; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("tasks").err).toBe("");
@@ -174,6 +174,24 @@ describe("cli", () => {
       expect(r.code).toBe(1);
       expect(r.err).toMatch(/empty/);
     });
+  });
+
+  it("records the model given with --model, as written", () => {
+    expect(runIn(home, "create", "--model", "sonnet", "x")).toMatchObject({ code: 0 });
+    expect(runIn(home, "create", "y")).toMatchObject({ code: 0 });
+    process.env.SWITCH_HOME = home;
+    const db = openDatabase();
+    const models = listTasks(db, { all: true }).map((t) => t.model);
+    db.close();
+    delete process.env.SWITCH_HOME;
+    expect(models).toEqual(["sonnet", null]);
+  });
+
+  it.each(["", "  "])("refuses a blank --model %j and stores nothing", (m) => {
+    const r = runIn(home, "create", "--model", m, "x");
+    expect(r).toMatchObject({ out: "", code: 1 });
+    expect(r.err).toMatch(/model name is required/);
+    expect(runIn(home, "tasks").out).toBe("No open tasks.\n");
   });
 
   it("creates a task in the directory given with --dir, absolute or relative", () => {
@@ -454,8 +472,18 @@ describe("cli", () => {
   });
 
   describe("show", () => {
-    const utc = (...args: string[]) => runWithEnv(home, undefined, { TZ: "UTC" }, ...args);
+    const utc = (...args: string[]) => runWithEnv(home, undefined, { TZ: "UTC", SWITCH_MODEL: "" }, ...args);
     const created = "UPDATE tasks SET created_at = '2026-11-25T14:02:31.123Z'";
+
+    it("shows the task's model, else SWITCH_MODEL, else 'default'", () => {
+      runWithInput(home, "x", "create", "--model", "sonnet", "--file", "-");
+      runWithInput(home, "y", "create", "--file", "-");
+      const withEnv = (model: string, id: string) =>
+        runWithEnv(home, undefined, { SWITCH_MODEL: model }, "show", id).out;
+      expect(withEnv("haiku", "1")).toContain(`Directory: ${home}\nModel: sonnet\n`);
+      expect(withEnv("haiku", "2")).toContain(`Directory: ${home}\nModel: haiku\n`);
+      expect(withEnv("", "2")).toContain(`Directory: ${home}\nModel: default\n`);
+    });
 
     it("shows a task with no asks: header, the lines that apply, the description as written", () => {
       runWithInput(home, "# Fix it\n\nStep one.\nStep two.\n", "create", "--file", "-");
@@ -464,6 +492,7 @@ describe("cli", () => {
         out:
           "Task 1 · ready · created 2026-11-25 14:02\n" +
           `Directory: ${home}\n` +
+          "Model: default\n" +
           "\n" +
           "# Fix it\n\nStep one.\nStep two.\n",
         err: "",
@@ -490,6 +519,7 @@ describe("cli", () => {
         out:
           "Task 1 · attention · created 2026-11-25 14:02\n" +
           `Directory: ${home}\n` +
+          "Model: default\n" +
           "\n" +
           "shopping\n" +
           "\n" +
@@ -513,6 +543,7 @@ describe("cli", () => {
         "Task 1 · failed · created 2026-11-25 14:02\n" +
           "Failed: daemon stopped\n" +
           `Directory: ${home}\n` +
+          "Model: default\n" +
           "Worktree: /w/task-1\n" +
           "Branch: switch/task-1\n" +
           "\n" +
@@ -528,6 +559,7 @@ describe("cli", () => {
       expect(utc("show", "1").out).toBe(
         "Task 1 · dropped · created 2026-11-25 14:02\n" +
           `Directory: ${home}\n` +
+          "Model: default\n" +
           "\n" +
           "x\n" +
           "\n" +

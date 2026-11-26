@@ -22,6 +22,8 @@ export interface Task {
   worktree: string | null;
   /** The worktree's branch; kept after the worktree is removed. */
   branch: string | null;
+  /** The model the agent runs on, as given to `create`; null: SWITCH_MODEL, else Claude Code's default. */
+  model: string | null;
 }
 
 // Ordered schema steps. PRAGMA user_version records how many have been applied.
@@ -76,8 +78,10 @@ const MIGRATIONS: string[] = [
   // The task's git worktree and its branch, recorded by the daemon at the first start.
   `ALTER TABLE tasks ADD COLUMN worktree TEXT;
    ALTER TABLE tasks ADD COLUMN branch TEXT`,
+  // The model named at creation. Older rows keep NULL: no choice was made for them.
+  `ALTER TABLE tasks ADD COLUMN model TEXT`,
   // Allow 'backlog': a task written but not yet released. Rebuilt the same way as
-  // the step that added 'dropped' (see there for why); every column is kept.
+  // the step that added 'dropped' (see there for why); every column (model included) is kept.
   `PRAGMA defer_foreign_keys = ON;
    CREATE TEMP TABLE tasks_copy AS SELECT * FROM tasks;
    CREATE TEMP TABLE tasks_seq AS SELECT seq FROM sqlite_sequence WHERE name = 'tasks';
@@ -92,10 +96,11 @@ const MIGRATIONS: string[] = [
      failure_reason TEXT,
      dir            TEXT,
      worktree       TEXT,
-     branch         TEXT
+     branch         TEXT,
+     model          TEXT
    );
-   INSERT INTO tasks (id, description, state, created_at, session_id, failure_reason, dir, worktree, branch)
-     SELECT id, description, state, created_at, session_id, failure_reason, dir, worktree, branch
+   INSERT INTO tasks (id, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model)
+     SELECT id, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model
      FROM tasks_copy;
    DELETE FROM sqlite_sequence WHERE name = 'tasks';
    INSERT INTO sqlite_sequence (name, seq) SELECT 'tasks', seq FROM tasks_seq;
@@ -198,10 +203,11 @@ interface TaskRow {
   dir: string | null;
   worktree: string | null;
   branch: string | null;
+  model: string | null;
 }
 
 const COLUMNS =
-  "id, description, state, created_at, session_id, failure_reason, dir, worktree, branch";
+  "id, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model";
 
 function toTask(r: TaskRow): Task {
   return {
@@ -214,6 +220,7 @@ function toTask(r: TaskRow): Task {
     dir: r.dir,
     worktree: r.worktree,
     branch: r.branch,
+    model: r.model,
   };
 }
 
@@ -229,24 +236,35 @@ export function isDirectory(path: string): boolean {
   return statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
 }
 
+export class EmptyModelError extends Error {
+  constructor() {
+    super("A model name is required: pass --model <name>, or leave --model out.");
+    this.name = "EmptyModelError";
+  }
+}
+
 // Create a task whose agent works in `dir`, made absolute against the caller's
 // working directory, Ready unless `state` says Backlog (written, not yet
 // released; see readyTask). Refused unless `dir` is an existing directory.
+// `model` is passed to Claude Code as written; undefined means no choice, a blank one is refused.
 export function createTask(
   db: DatabaseSync,
   description: string,
   dir: string,
+  model?: string,
   state: "ready" | "backlog" = "ready",
 ): Task {
   const trimmed = description.trim();
   if (trimmed === "") throw new Error("A task description is required");
+  const chosen = model === undefined ? null : model.trim();
+  if (chosen === "") throw new EmptyModelError();
   const absolute = resolve(dir);
   const stat = statSync(absolute, { throwIfNoEntry: false });
   if (stat === undefined) throw new WorkingDirectoryError(absolute, "does not exist");
   if (!stat.isDirectory()) throw new WorkingDirectoryError(absolute, "is not a directory");
   const row = db
-    .prepare(`INSERT INTO tasks (description, dir, state) VALUES (?, ?, ?) RETURNING ${COLUMNS}`)
-    .get(trimmed, absolute, state) as unknown as TaskRow;
+    .prepare(`INSERT INTO tasks (description, dir, model, state) VALUES (?, ?, ?, ?) RETURNING ${COLUMNS}`)
+    .get(trimmed, absolute, chosen, state) as unknown as TaskRow;
   return toTask(row);
 }
 
