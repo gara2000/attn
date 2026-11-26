@@ -470,14 +470,17 @@ describe("cli", () => {
   });
 
   describe("show", () => {
-    const utc = (...args: string[]) => runWithEnv(home, undefined, { TZ: "UTC" }, ...args);
+    const utc = (...args: string[]) => runWithEnv(home, undefined, { TZ: "UTC", SWITCH_MODEL: "" }, ...args);
     const created = "UPDATE tasks SET created_at = '2026-11-25T14:02:31.123Z'";
 
-    it("shows the model when the task has one, and no Model line when it has none", () => {
+    it("shows the task's model, else SWITCH_MODEL, else 'default'", () => {
       runWithInput(home, "x", "create", "--model", "sonnet", "--file", "-");
       runWithInput(home, "y", "create", "--file", "-");
-      expect(utc("show", "1").out).toContain(`Directory: ${home}\nModel: sonnet\n`);
-      expect(utc("show", "2").out).not.toContain("Model:");
+      const withEnv = (model: string, id: string) =>
+        runWithEnv(home, undefined, { SWITCH_MODEL: model }, "show", id).out;
+      expect(withEnv("haiku", "1")).toContain(`Directory: ${home}\nModel: sonnet\n`);
+      expect(withEnv("haiku", "2")).toContain(`Directory: ${home}\nModel: haiku\n`);
+      expect(withEnv("", "2")).toContain(`Directory: ${home}\nModel: default\n`);
     });
 
     it("shows a task with no asks: header, the lines that apply, the description as written", () => {
@@ -487,6 +490,7 @@ describe("cli", () => {
         out:
           "Task 1 · ready · created 2026-11-25 14:02\n" +
           `Directory: ${home}\n` +
+          "Model: default\n" +
           "\n" +
           "# Fix it\n\nStep one.\nStep two.\n",
         err: "",
@@ -513,6 +517,7 @@ describe("cli", () => {
         out:
           "Task 1 · attention · created 2026-11-25 14:02\n" +
           `Directory: ${home}\n` +
+          "Model: default\n" +
           "\n" +
           "shopping\n" +
           "\n" +
@@ -536,6 +541,7 @@ describe("cli", () => {
         "Task 1 · failed · created 2026-11-25 14:02\n" +
           "Failed: daemon stopped\n" +
           `Directory: ${home}\n` +
+          "Model: default\n" +
           "Worktree: /w/task-1\n" +
           "Branch: switch/task-1\n" +
           "\n" +
@@ -551,6 +557,7 @@ describe("cli", () => {
       expect(utc("show", "1").out).toBe(
         "Task 1 · dropped · created 2026-11-25 14:02\n" +
           `Directory: ${home}\n` +
+          "Model: default\n" +
           "\n" +
           "x\n" +
           "\n" +

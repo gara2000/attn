@@ -341,7 +341,8 @@ async function main(argv: string[]): Promise<number> {
     const lines = [`Task ${task.id} · ${task.state} · created ${localMinute(task.createdAt)}`];
     if (task.failureReason) lines.push(`Failed: ${task.failureReason}`);
     if (task.dir) lines.push(`Directory: ${task.dir}`);
-    if (task.model) lines.push(`Model: ${task.model}`);
+    // The task's own model, else the one SWITCH_MODEL gives here (the daemon's may differ), else the default.
+    lines.push(`Model: ${task.model ?? (process.env.SWITCH_MODEL || "default")}`);
     if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
     if (task.branch) lines.push(`Branch: ${task.branch}`);
     lines.push("", task.description);
