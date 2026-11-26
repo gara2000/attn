@@ -58,10 +58,10 @@ mkdir /tmp/scratch && cd /tmp/scratch
 switch create "Ask me apples or pears, then write my answer to fruit.txt"
                           # Created task default#1 (ready) in /tmp/scratch (macOS: /private/tmp/scratch)
 switch tasks              # default#1  doing  …
-switch asks               # Ask 1: the agent's question
-switch answer 1 "pears"   # the daemon resumes the agent with your answer
+switch asks               # Ask 1-1: the agent's question (task 1, its first ask)
+switch answer 1-1 "pears" # the daemon resumes the agent with your answer
 switch show 1             # the task in full: state, directory, description, every ask and answer
-switch asks               # Ask 2: the agent says the work is done
+switch asks               # Ask 1-2: the agent says the work is done
 switch close 1            # accept it: Closed task 1 (done).
 switch tasks              # open tasks only: No open tasks.
 switch tasks --all        # closed tasks too: default#1  done  …
@@ -89,8 +89,8 @@ cat task.md | switch create --file -
 A longer answer, too, can come from a file or standard input; line breaks are kept. Give either text or `--file`, not both:
 
 ```bash
-switch answer 2 --file answer.txt
-echo "thanks" | switch answer 2 --file -
+switch answer 1-2 --file answer.txt
+echo "thanks" | switch answer 1-2 --file -
 ```
 
 `switch create --dir <path> "<description>"` puts the task's agent in `<path>` instead; a relative path is taken from where you run the command. The directory must exist, or `create` refuses. If it has been removed by the time the agent is about to start or resume, the task ends Failed (`working directory not found: <path>`). Tasks created before Switch recorded directories run where the daemon was started.

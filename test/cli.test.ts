@@ -297,8 +297,8 @@ describe("cli", () => {
     expect(r.out).toMatch(/switch tasks/);
     expect(r.out).toMatch(/switch daemon/);
     expect(r.out).toMatch(/switch asks/);
-    expect(r.out).toMatch(/switch answer <ask-id>/);
-    expect(r.out).toMatch(/switch answer <ask-id> --file <path>/);
+    expect(r.out).toMatch(/switch answer <ask>/);
+    expect(r.out).toMatch(/switch answer <ask> --file <path>/);
     expect(r.out).toMatch(/switch show <task-id>/);
     expect(r.out).toMatch(/switch close <task-id> \[--drop\]/);
     expect(r.out).toMatch(/switch retry <task-id> \[--fresh\]/);
@@ -324,7 +324,7 @@ describe("cli", () => {
     ask("Apples or pears?\n\nI need one before I go on.");
     expect(run("asks")).toMatchObject({
       out:
-        "Ask 1 · task default#1 · pick a fruit\n" +
+        "Ask 1-1 · task default#1 · pick a fruit\n" +
         "    Apples or pears?\n" +
         "\n" +
         "    I need one before I go on.\n",
@@ -339,8 +339,8 @@ describe("cli", () => {
     ask("two?");
     const out = run("asks").out;
     expect(out).toBe(
-      "Ask 1 · task default#1 · first task\n    one?\n\n" +
-        `Ask 2 · task default#2 · ${"x".repeat(59)}…\n    two?\n`,
+      "Ask 1-1 · task default#1 · first task\n    one?\n\n" +
+        `Ask 2-1 · task default#2 · ${"x".repeat(59)}…\n    two?\n`,
     );
   });
 
@@ -348,8 +348,8 @@ describe("cli", () => {
     it("answers an open ask, sets the task ready and drops it from asks", () => {
       run("create", "pick a fruit");
       ask("apples or pears?");
-      expect(run("answer", "1", "pears")).toMatchObject({
-        out: "Answered ask 1. Task 1 is ready for the agent.\n",
+      expect(run("answer", "1-1", "pears")).toMatchObject({
+        out: "Answered ask 1-1. Task 1 is ready for the agent.\n",
         err: "",
         code: 0,
       });
@@ -357,21 +357,38 @@ describe("cli", () => {
       expect(run("asks").out).toBe("No open asks.\n");
     });
 
+    it("names a task's second ask 1-2 and answers it by that label", () => {
+      run("create", "pick a fruit");
+      ask("first?");
+      run("answer", "1-1", "pears");
+      process.env.SWITCH_HOME = home;
+      const db = openDatabase();
+      claimNextReadyTask(db);
+      askDeveloper(db, 1, "second?");
+      db.close();
+      delete process.env.SWITCH_HOME;
+      expect(run("asks").out).toMatch(/^Ask 1-2 · task default#1/);
+      expect(run("answer", "1-2", "apples")).toMatchObject({
+        out: "Answered ask 1-2. Task 1 is ready for the agent.\n",
+        code: 0,
+      });
+    });
+
     it("refuses an ask already answered", () => {
       run("create", "x");
       ask("q");
-      run("answer", "1", "pears");
-      expect(run("answer", "1", "apples")).toMatchObject({
+      run("answer", "1-1", "pears");
+      expect(run("answer", "1-1", "apples")).toMatchObject({
         out: "",
-        err: "Ask 1 is already answered.\n",
+        err: "Ask 1-1 is already answered.\n",
         code: 1,
       });
     });
 
     it("refuses an unknown ask", () => {
-      expect(run("answer", "7", "pears")).toMatchObject({
+      expect(run("answer", "7-1", "pears")).toMatchObject({
         out: "",
-        err: "Ask 7 does not exist.\n",
+        err: "Ask 7-1 does not exist.\n",
         code: 1,
       });
     });
@@ -384,8 +401,8 @@ describe("cli", () => {
       db.exec("UPDATE tasks SET state = 'failed'");
       db.close();
       delete process.env.SWITCH_HOME;
-      expect(run("answer", "1", "pears")).toMatchObject({
-        err: "Ask 1 cannot be answered: task 1 is failed, not attention.\n",
+      expect(run("answer", "1-1", "pears")).toMatchObject({
+        err: "Ask 1-1 cannot be answered: task 1 is failed, not attention.\n",
         code: 1,
       });
     });
@@ -393,19 +410,19 @@ describe("cli", () => {
     it("refuses an empty answer", () => {
       run("create", "x");
       ask("q");
-      expect(run("answer", "1", "   ")).toMatchObject({
+      expect(run("answer", "1-1", "   ")).toMatchObject({
         err: "The answer is empty. Write what the agent should know.\n",
         code: 1,
       });
-      expect(run("asks").out).toMatch(/^Ask 1/);
+      expect(run("asks").out).toMatch(/^Ask 1-1/);
     });
 
-    it.each([[[]], [["1"]], [["abc", "pears"]], [["0", "pears"]], [["1.5", "pears"]]])(
+    it.each([[[]], [["1-1"]], [["1", "pears"]], [["abc", "pears"]], [["0-1", "pears"]], [["1-0", "pears"]], [["1.5-1", "pears"]]])(
       "prints the command's usage for %j",
       (args) => {
         expect(run("answer", ...args)).toMatchObject({
           out: "",
-          err: 'Usage: switch answer <ask-id> "<text>"\n       switch answer <ask-id> --file <path>\n',
+          err: 'Usage: switch answer <ask> "<text>"\n       switch answer <ask> --file <path>\n',
           code: 1,
         });
       },
@@ -427,8 +444,8 @@ describe("cli", () => {
       run("create", "shopping");
       ask("what should I buy?");
       writeFileSync(join(home, "answer.txt"), answer);
-      expect(run("answer", "1", "--file", join(home, "answer.txt"))).toMatchObject({
-        out: "Answered ask 1. Task 1 is ready for the agent.\n",
+      expect(run("answer", "1-1", "--file", join(home, "answer.txt"))).toMatchObject({
+        out: "Answered ask 1-1. Task 1 is ready for the agent.\n",
         err: "",
         code: 0,
       });
@@ -438,16 +455,16 @@ describe("cli", () => {
     it("reads the answer from standard input with --file -", () => {
       run("create", "shopping");
       ask("what should I buy?");
-      expect(runWithInput(process.cwd(), answer, "answer", "1", "--file", "-")).toMatchObject({ code: 0 });
+      expect(runWithInput(process.cwd(), answer, "answer", "1-1", "--file", "-")).toMatchObject({ code: 0 });
       expect(storedAnswer()).toBe(answer.trim());
     });
 
     it.each([
-      ["both text and --file", ["1", "--file", "x.txt", "and this"], /^Give the answer either as text or with --file, not both\.\n$/],
-      ["a missing file", ["1", "--file", "nope.txt"], /^Cannot read nope\.txt: ENOENT\n$/],
-      ["a directory", ["1", "--file", "."], /^Cannot read \.: /],
-      ["an empty file", ["1", "--file", "empty.txt"], /^The answer is empty: empty\.txt has no text\.\n$/],
-      ["an unknown ask", ["7", "--file", "x.txt"], /^Ask 7 does not exist\.\n$/],
+      ["both text and --file", ["1-1", "--file", "x.txt", "and this"], /^Give the answer either as text or with --file, not both\.\n$/],
+      ["a missing file", ["1-1", "--file", "nope.txt"], /^Cannot read nope\.txt: ENOENT\n$/],
+      ["a directory", ["1-1", "--file", "."], /^Cannot read \.: /],
+      ["an empty file", ["1-1", "--file", "empty.txt"], /^The answer is empty: empty\.txt has no text\.\n$/],
+      ["an unknown ask", ["7-1", "--file", "x.txt"], /^Ask 7-1 does not exist\.\n$/],
       ["a bad ask id", ["abc", "--file", "x.txt"], /^Usage: switch answer/],
     ])("refuses %s, exit 1, and leaves the ask open", (_, args, message) => {
       run("create", "shopping");
@@ -463,7 +480,7 @@ describe("cli", () => {
     it("refuses empty standard input", () => {
       run("create", "shopping");
       ask("what should I buy?");
-      expect(runWithInput(process.cwd(), "\n", "answer", "1", "--file", "-")).toMatchObject({
+      expect(runWithInput(process.cwd(), "\n", "answer", "1-1", "--file", "-")).toMatchObject({
         err: "The answer is empty: standard input has no text.\n",
         code: 1,
       });
@@ -514,7 +531,7 @@ describe("cli", () => {
       sql(created);
       ask("What should I buy?\n\nOne item per line.");
       writeFileSync(join(home, "answer.txt"), "milk\neggs\nbread\n");
-      run("answer", "1", "--file", join(home, "answer.txt"));
+      run("answer", "1-1", "--file", join(home, "answer.txt"));
       ask("Done. Anything else?");
       expect(utc("show", "1")).toMatchObject({
         out:
@@ -525,13 +542,13 @@ describe("cli", () => {
           "\n" +
           "shopping\n" +
           "\n" +
-          "── Ask 1 ───────────────────────────────\n" +
+          "── Ask 1-1 ─────────────────────────────\n" +
           "What should I buy?\n\nOne item per line.\n" +
           "\n" +
           "Your answer:\n" +
           "milk\neggs\nbread\n" +
           "\n" +
-          "── Ask 2 (waiting for your answer) ─────\n" +
+          "── Ask 1-2 (waiting for your answer) ───\n" +
           "Done. Anything else?\n",
         code: 0,
       });
@@ -589,7 +606,7 @@ describe("cli", () => {
           "\n" +
           "x\n" +
           "\n" +
-          "── Ask 1 (never answered) ──────────────\n" +
+          "── Ask 1-1 (never answered) ────────────\n" +
           "q?\n",
       );
     });
@@ -600,8 +617,8 @@ describe("cli", () => {
       ask("for one?");
       ask("for two?");
       const out = utc("show", "2").out;
-      expect(out).toMatch(/── Ask 2 \(waiting for your answer\)/);
-      expect(out).not.toMatch(/Ask 1|for one/);
+      expect(out).toMatch(/── Ask 2-1 \(waiting for your answer\)/);
+      expect(out).not.toMatch(/Ask 1-1|for one/);
     });
 
     it("refuses an unknown task, exit 1", () => {

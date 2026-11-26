@@ -6,7 +6,7 @@ const MESSAGE_MAX = 120;
 const OSASCRIPT_ARGS = ["-e", "on run {t, m}", "-e", "display notification m with title t", "-e", "end run"];
 
 // The ask's id is the number `switch answer` takes.
-export const askTitle = (taskId: number, askId: number) => `Switch — task ${taskId} needs you (ask ${askId})`;
+export const askTitle = (taskId: number, label: string) => `Switch — task ${taskId} needs you (ask ${label})`;
 export const failureTitle = (taskId: number) => `Switch — task ${taskId} failed`;
 
 /** The first non-empty line of a text, cut at 120 characters. */
