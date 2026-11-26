@@ -36,6 +36,7 @@ import {
   listTasks,
   openDatabase,
   recordWorktree,
+  clearBranch,
   clearWorktree,
   closedTasksWithWorktree,
   retryTask,
@@ -149,6 +150,8 @@ describe("core", () => {
     expect(listTasks(db)[0]).toMatchObject({ worktree: "/w/task-1", branch: "switch/task-1" });
     clearWorktree(db, task.id);
     expect(listTasks(db)[0]).toMatchObject({ worktree: null, branch: "switch/task-1" });
+    clearBranch(db, task.id);
+    expect(listTasks(db)[0]).toMatchObject({ worktree: null, branch: null });
     db.close();
   });
 
