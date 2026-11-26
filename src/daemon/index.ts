@@ -199,7 +199,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     endpoint = await startToolEndpoint(db, {
       onAsk: (ask) => {
         say(`Task ${ask.taskId}: waiting for the developer (ask ${ask.id})`);
-        notify(askTitle(ask.taskId), ask.question);
+        notify(askTitle(ask.taskId, ask.id), ask.question);
       },
       onPullRequest: (pr) => say(`Task ${pr.taskId}: pull request registered (${pr.url})`),
     });

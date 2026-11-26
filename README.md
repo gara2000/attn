@@ -117,7 +117,7 @@ switch retry 1 --fresh    # … or start over in a new session, from the descrip
 
 ### Notifications
 
-You do not have to watch `switch asks`. The daemon shows a system notification when an agent asks, `Switch — task 4 needs you`, and when a task fails, `Switch — task 4 failed`, with the first line of the question or the failure reason (cut at 120 characters). On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default. Set these where you run `switch start`:
+You do not have to watch `switch asks`. The daemon shows a system notification when an agent asks, `Switch — task 4 needs you (ask 7)` (the number `switch answer` takes), and when a task fails, `Switch — task 4 failed`, with the first line of the question or the failure reason (cut at 120 characters). On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default. Set these where you run `switch start`:
 
 - `SWITCH_NOTIFY_CMD=<program>` runs your program instead, with two arguments: the title and the message.
 - `SWITCH_NOTIFY=off` sends nothing.

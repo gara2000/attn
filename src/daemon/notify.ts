@@ -5,7 +5,8 @@ const MESSAGE_MAX = 120;
 // The script takes the text as arguments: it is the agent's text, never pasted into the script.
 const OSASCRIPT_ARGS = ["-e", "on run {t, m}", "-e", "display notification m with title t", "-e", "end run"];
 
-export const askTitle = (taskId: number) => `Switch — task ${taskId} needs you`;
+// The ask's id is the number `switch answer` takes.
+export const askTitle = (taskId: number, askId: number) => `Switch — task ${taskId} needs you (ask ${askId})`;
 export const failureTitle = (taskId: number) => `Switch — task ${taskId} failed`;
 
 /** The first non-empty line of a text, cut at 120 characters. */

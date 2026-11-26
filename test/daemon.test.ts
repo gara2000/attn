@@ -1513,14 +1513,20 @@ describe("notifications", () => {
   });
 
   it("notifies once per ask, with the first non-empty line of the question", async () => {
-    process.env.FAKE_AGENT_ASK = "\n  Tea or coffee?  \nTake your time.";
+    // Task 1 fails without asking, so the ask's number (1) differs from its task's (2):
+    // the title carries the ask's, the one `switch answer` takes.
+    runs({}, { ask: "\n  Tea or coffee?  \nTake your time." });
     addTask("x");
+    addTask("y");
     await start();
-    await until(waiting(1), "the ask");
-    await until(() => notifications().length > 0, "the notification");
+    await until(waiting(2), "the ask");
+    await until(() => notifications().length > 1, "the notifications");
     await pause();
-    expect(notifications()).toEqual([["Switch — task 1 needs you", "Tea or coffee?"]]);
-    expect(stateOf(1).state).toBe("attention");
+    expect(notifications()).toEqual([
+      ["Switch — task 1 failed", "exited without asking"],
+      ["Switch — task 2 needs you (ask 1)", "Tea or coffee?"],
+    ]);
+    expect(stateOf(2).state).toBe("attention");
   });
 
   it("cuts the message at 120 characters", async () => {
