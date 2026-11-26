@@ -96,7 +96,7 @@ switch retry 1 --fresh    # … or start over in a new session, from the descrip
 
 `retry` resumes the agent's session with a prompt saying its previous run was interrupted, so it continues from what is already done. `--fresh` starts a new session instead, for when the old one cannot be resumed; the agent then does not remember earlier asks and answers. Only a Failed task can be retried. A retried task runs after tasks with a fresh answer and before tasks never started. Switch never retries by itself.
 
-**Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the task's directory. Create tasks in an empty scratch directory, never in a real project. Each task's agent output is in `$SWITCH_HOME/logs/task-<id>.log` (default `~/.switch/logs`). `SWITCH_MODEL` picks the model; without it Claude Code's default is used.
+**Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the task's directory. Create tasks in an empty scratch directory, never in a real project. Each task's agent output is in `$SWITCH_HOME/logs/task-<id>.log` (default `~/.switch/logs`). `switch create --model <name>` picks the model for that task (`opus`, `sonnet`, a full id: passed to Claude Code as written, not checked); without it `SWITCH_MODEL` is used, and without that Claude Code's default. Every run of a task, including resumes and retries, uses the same model; `switch show` prints it. A model Claude Code rejects fails the task, and `switch tasks` shows Claude Code's message.
 
 ### What the agent does on a code task
 

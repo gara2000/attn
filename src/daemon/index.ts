@@ -68,6 +68,26 @@ function describeExit(code: number | null, signal: NodeJS.Signals | null): strin
   return `killed by ${signal}`;
 }
 
+/**
+ * Claude Code's own account of why a run that exited on its own did no work, when the last line of
+ * its log is a result marked as an error (a model it rejects, for one); otherwise undefined.
+ */
+function lastResultError(logPath: string): string | undefined {
+  try {
+    const lines = readFileSync(logPath, "utf8").split("\n").filter((l) => l.trim() !== "");
+    const last = JSON.parse(lines[lines.length - 1] ?? "") as {
+      type?: unknown;
+      is_error?: unknown;
+      result?: unknown;
+    };
+    if (last.type !== "result" || last.is_error !== true || typeof last.result !== "string") return undefined;
+    const text = last.result.replace(/\s+/g, " ").trim();
+    return text === "" ? undefined : text;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function startDaemon(options: DaemonOptions = {}): Promise<StartResult> {
   const pollMs = options.pollMs ?? 2000;
   const print = options.print ?? ((line: string) => process.stdout.write(`${line}\n`));
@@ -160,7 +180,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         : retry
           ? "retry, session resumed"
           : `session ${task.sessionId}`;
-    say(`Task ${task.id}: doing (${how}) in ${dir}`);
+    // The task's own model, else SWITCH_MODEL, else Claude Code's default.
+    const model = task.model ?? (process.env.SWITCH_MODEL || null);
+    say(`Task ${task.id}: doing (${how}) in ${dir}${model ? ` on model ${model}` : ""}`);
     if (!isDirectory(dir)) {
       fail(task.id, `working directory not found: ${dir}`);
       return;
@@ -172,7 +194,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       fail(task.id, "daemon stopped");
       return;
     }
-    const logFd = openSync(join(home, "logs", `task-${task.id}.log`), "a");
+    const logPath = join(home, "logs", `task-${task.id}.log`);
+    const logFd = openSync(logPath, "a");
     const token = endpoint.issueToken(task.id);
     const mcpConfig = join(home, "runs", `task-${task.id}.mcp.json`);
     const url = `http://127.0.0.1:${endpoint.port}/mcp`;
@@ -200,7 +223,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       "--verbose",
       "--dangerously-skip-permissions",
     );
-    if (process.env.SWITCH_MODEL) args.push("--model", process.env.SWITCH_MODEL);
+    if (model) args.push("--model", model);
     // The same text on every run of the task: the code routine too when it has a worktree.
     args.push("--append-system-prompt", agentInstructions(branch), "--mcp-config", mcpConfig);
 
@@ -223,7 +246,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         resolve();
       };
       child.on("error", (err) => end(`could not start: ${err.message}`));
-      child.on("exit", (code, signal) => end(describeExit(code, signal)));
+      child.on("exit", (code, signal) =>
+        end((code !== null && lastResultError(logPath)) || describeExit(code, signal)),
+      );
     });
     agent = { task, child, finished };
   }

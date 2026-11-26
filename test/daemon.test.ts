@@ -67,9 +67,9 @@ async function start(): Promise<Daemon> {
   return started.daemon;
 }
 
-function addTask(description: string, dir = work): void {
+function addTask(description: string, dir = work, model?: string): void {
   const db = openDatabase();
-  createTask(db, description, dir);
+  createTask(db, description, dir, model);
   db.close();
 }
 
@@ -496,6 +496,94 @@ describe("daemon resume", () => {
     const log = readFileSync(join(home, "logs", "task-1.log"), "utf8");
     expect(log).toContain("fake agent output (run 1)");
     expect(log).toContain("fake agent output (run 2)");
+  });
+});
+
+describe("daemon and models", () => {
+  const runs = (...plans: object[]) => {
+    process.env.FAKE_AGENT_RUNS = JSON.stringify(plans);
+  };
+  const starts = () => records().filter((r) => r.event === "start");
+  const modelOf = (r: AgentRecord) => (r.args.includes("--model") ? r.args[r.args.indexOf("--model") + 1] : undefined);
+  const waitingOn = (id: number, askId: number) => () =>
+    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${askId})`)) && runsOver();
+  const withDb = (f: (db: ReturnType<typeof openDatabase>) => void) => {
+    const db = openDatabase();
+    f(db);
+    db.close();
+  };
+
+  it("passes the task's model on a first start, a resume and a retry", async () => {
+    runs({ ask: "q" }, { exit: 1 }, {});
+    addTask("x", work, "sonnet");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait");
+    withDb((db) => answerAsk(db, 1, "a"));
+    await until(settled(1), "the resumed run to fail");
+    withDb((db) => retryTask(db, 1));
+    await until(() => starts().length === 3 && runsOver(), "the retried run to end");
+    expect(starts().map(modelOf)).toEqual(["sonnet", "sonnet", "sonnet"]);
+    expect(lines.some((l) => l.includes(`Task 1: doing (retry, session resumed) in ${work} on model sonnet`))).toBe(true);
+  });
+
+  it("prefers the task's model to SWITCH_MODEL, and falls back to it", async () => {
+    process.env.SWITCH_MODEL = "haiku";
+    addTask("one", work, "opus");
+    addTask("two");
+    await start();
+    await until(() => settled(1)() && settled(2)(), "both tasks to fail");
+    expect(starts().map(modelOf)).toEqual(["opus", "haiku"]);
+    expect(lines.some((l) => l.includes("Task 1: doing") && l.endsWith(" on model opus"))).toBe(true);
+    expect(lines.some((l) => l.includes("Task 2: doing") && l.endsWith(" on model haiku"))).toBe(true);
+  });
+
+  it("passes no --model, and names none, for a task without one when SWITCH_MODEL is unset or empty", async () => {
+    process.env.SWITCH_MODEL = "";
+    addTask("one");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(starts().map(modelOf)).toEqual([undefined]);
+    expect(lines.some((l) => l.includes("Task 1: doing") && l.includes(" on model"))).toBe(false);
+  });
+
+  it("runs an old task with no model as before", async () => {
+    addTask("old");
+    withDb((db) => db.exec("UPDATE tasks SET model = NULL"));
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(starts().map(modelOf)).toEqual([undefined]);
+  });
+
+  it("uses Claude Code's message as the reason when the last log line is an error result", async () => {
+    runs({ errorResult: "There's an issue with the selected model (nope)." });
+    addTask("x", work, "nope");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe("There's an issue with the selected model (nope).");
+  });
+
+  it("keeps 'exited without asking' when the last log line is not an error result", async () => {
+    runs({});
+    addTask("x");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe("exited without asking");
+  });
+
+  it("uses the message too when Claude Code exits with code 1, as it does for a rejected model", async () => {
+    runs({ exit: 1, errorResult: "There's an issue with the selected model (nope)." });
+    addTask("x", work, "nope");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe("There's an issue with the selected model (nope).");
+  });
+
+  it("keeps the exit code as the reason when the run exits non-zero without an error result", async () => {
+    runs({ exit: 1 });
+    addTask("x");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe("exit code 1");
   });
 });
 

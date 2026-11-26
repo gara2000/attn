@@ -17,6 +17,7 @@ import {
   BackupFailedError,
   answerAsk,
   EmptyAnswerError,
+  EmptyModelError,
   TaskNotInAttentionError,
   UnknownAskError,
   askDeveloper,
@@ -58,9 +59,9 @@ const version = (db: ReturnType<typeof openDatabase>) =>
   (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
 
 describe("core", () => {
-  it("creates the tables and sets user_version 7 on a new database", () => {
+  it("creates the tables and sets user_version 8 on a new database", () => {
     const db = openDatabase();
-    expect(version(db)).toBe(7);
+    expect(version(db)).toBe(8);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'tasks'").get()).toBeTruthy();
     db.close();
   });
@@ -68,7 +69,7 @@ describe("core", () => {
   it("does not re-apply steps when opened twice", () => {
     openDatabase().close();
     const db = openDatabase();
-    expect(version(db)).toBe(7);
+    expect(version(db)).toBe(8);
     db.close();
   });
 
@@ -84,6 +85,42 @@ describe("core", () => {
     const db = openDatabase();
     expect(() => createTask(db, d, home)).toThrow(/description is required/);
     expect(listTasks(db)).toEqual([]);
+    db.close();
+  });
+
+  it("stores the task's model as given, trimmed; a task without one has none", () => {
+    const db = openDatabase();
+    expect(createTask(db, "a", home, " claude-opus-4-1 ").model).toBe("claude-opus-4-1");
+    expect(createTask(db, "b", home).model).toBeNull();
+    expect(listTasks(db).map((t) => t.model)).toEqual(["claude-opus-4-1", null]);
+    db.close();
+  });
+
+  it.each(["", "   ", "\n\t"])("refuses a blank model %j and stores nothing", (m) => {
+    const db = openDatabase();
+    expect(() => createTask(db, "a", home, m)).toThrow(EmptyModelError);
+    expect(listTasks(db)).toEqual([]);
+    db.close();
+  });
+
+  it("applies step 8 to a step-7 database: old tasks have no model", () => {
+    const old = new DatabaseSync(join(home, "switch.db"));
+    old.exec(`CREATE TABLE tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      description TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'ready',
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      session_id TEXT,
+      failure_reason TEXT,
+      dir TEXT,
+      worktree TEXT,
+      branch TEXT
+    )`);
+    old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 7");
+    old.close();
+    const db = openDatabase();
+    expect(version(db)).toBe(8);
+    expect(listTasks(db)).toMatchObject([{ id: 1, description: "old task", model: null }]);
     db.close();
   });
 
@@ -119,7 +156,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 5");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(7);
+    expect(version(db)).toBe(8);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", dir: null, worktree: null, branch: null },
     ]);
@@ -180,7 +217,7 @@ describe("core", () => {
     old.exec("PRAGMA user_version = 1");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(7);
+    expect(version(db)).toBe(8);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", state: "ready", sessionId: null, failureReason: null },
     ]);
@@ -254,7 +291,7 @@ describe("asks", () => {
     old.exec("PRAGMA user_version = 2");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(7);
+    expect(version(db)).toBe(8);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", failureReason: "boom" }]);
     expect(asksRows(db)).toEqual([]);
     db.close();
@@ -378,7 +415,7 @@ describe("answers", () => {
     old.exec("PRAGMA user_version = 3");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(7);
+    expect(version(db)).toBe(8);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", state: "attention", sessionId: "s-1" }]);
     expect(asksRows(db)).toMatchObject([
       { id: 1, task_id: 1, question: "old question", answer: null, delivered_at: null },
@@ -551,16 +588,16 @@ describe("closing", () => {
       (7, 'answered, not delivered', 'no', '2026-01-02T00:00:00.000Z', NULL)`);
     old.exec("PRAGMA user_version = 4");
     const before = {
-      // Steps 6 and 7 then add an empty directory, worktree and branch to every row.
+      // Steps 6 to 8 then add an empty directory, worktree, branch and model to every row.
       tasks: old
-        .prepare("SELECT *, NULL AS dir, NULL AS worktree, NULL AS branch FROM tasks ORDER BY id")
+        .prepare("SELECT *, NULL AS dir, NULL AS worktree, NULL AS branch, NULL AS model FROM tasks ORDER BY id")
         .all(),
       asks: old.prepare("SELECT * FROM asks ORDER BY id").all(),
     };
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(7);
+    expect(version(db)).toBe(8);
     expect(snapshot(db)).toEqual(before);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(db.prepare("PRAGMA foreign_key_list(asks)").all()).toMatchObject([
@@ -862,7 +899,7 @@ describe("backup before a schema change", () => {
   it("copies an older database aside before upgrading it", () => {
     makeV1Database();
     const db = openDatabase();
-    expect(version(db)).toBe(7);
+    expect(version(db)).toBe(8);
     db.close();
     const files = backups();
     expect(files).toHaveLength(1);
