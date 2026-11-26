@@ -18,7 +18,7 @@ Every component exists to serve one of these steps.
 |---|---|---|
 | Core | The database file and every operation on it | working |
 | CLI | Argument parsing and output | working |
-| Daemon | Its own description while it runs (`daemon.json`: pid, version, start time, port), the polling loop, the agent processes (first starts, resumes with an answer, and retries), the agent tool endpoint (MCP over HTTP), the per-run tokens, and each task's git worktree (created, reused, removed) | working |
+| Daemon | Its own description while it runs (`daemon.json`: pid, version, start time, port), the polling loop, the agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`, the agent tool endpoint (MCP over HTTP), the per-run tokens, and each task's git worktree (created, reused, removed) | working |
 
 Status is one of: planned, skeleton, working.
 
@@ -39,7 +39,6 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — Layout: one package, npm, no monorepo; split when the GUI arrives.
 - 2026-11-25 — One core module owns the database and holds every operation; the CLI and the daemon's MCP endpoint both call it, and nothing else touches the tables.
 - 2026-11-25 — The agent runs with `--dangerously-skip-permissions`; confinement is a later slice.
-- 2026-11-25 — On start, every task found in Doing is marked Failed, because nothing can be running for it.
 - 2026-11-25 — The agent's output goes to one log file per task, `logs/task-<id>.log` in the data directory.
 - 2026-11-25 — A Failed task records a short reason, shown by `switch tasks`.
 - 2026-11-26 — The agent's model is the task's own (`switch create --model`, passed to Claude Code as written and not checked), else `SWITCH_MODEL`, else Claude Code's default; every run of a task uses the same one.
@@ -66,7 +65,6 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — Tasks created before directories were recorded have none and run in the daemon's directory, as before.
 - 2026-11-25 — `switch retry <task-id>` puts a Failed task back to Ready and clears its failure reason; only Failed tasks can be retried. Retrying is always the developer's action: no automatic retries, no retry limit.
 - 2026-11-25 — A retry resumes the task's session (`--resume`) with a fixed prompt saying the previous run was interrupted (in `src/daemon/instructions.ts`); `switch retry --fresh` clears the session id instead, so the task starts over like one never started, without memory of earlier asks.
-- 2026-11-25 — A retry needs no schema change: a Ready task with a session id and no undelivered answer is a retry. When the daemon is free, tasks with a fresh answer go first, then retried tasks, then tasks never started.
 - 2026-11-25 — A task description can be given as `switch create --file <path>` (`-`: standard input) instead of as text, exactly one source; it is stored as written, trimmed at both ends. Lists show its first non-empty line without a leading `#`. No schema change: the column has no length limit.
 - 2026-11-25 — When a task's directory is inside a git repository, its agent works in a worktree of its own, `worktrees/task-<id>` in the data directory, on a new branch `switch/task-<id>`, so the agent never edits the main checkout. Other directories behave as before. A task created in a subdirectory of the repository starts in the same subdirectory of the worktree.
 - 2026-11-25 — The branch starts from the remote's default branch after a `git fetch` (`origin/HEAD`, else `origin/main`), or from the checkout's `HEAD` when there is no remote or the fetch fails.
@@ -79,3 +77,7 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — The agent pushes its branch and opens the pull request itself when the repository has a remote; it never merges or closes anything. The daemon never pushes, opens pull requests or checks their state.
 - 2026-11-25 — The repository's own rules (`CLAUDE.md`, else `README.md`) outrank the routine where they are stricter.
 - 2026-11-26 — The daemon runs in the background: `switch start` launches `switch daemon` detached, with the caller's environment, its output appended to `daemon.log` in the data directory; `switch stop` sends SIGTERM and waits for it to exit; `switch daemon` stays as the foreground form. The running daemon describes itself in `daemon.json` (pid, version, start time, port), written once it is up and removed when it stops; `daemon.pid` stays the lock. No login item, service manager, log rotation or restart on crash: after a reboot, run `switch start` again.
+- 2026-11-26 — A run interrupted by the daemon stopping is resumed, not failed: on stop, the killed agent's task goes back to Ready with its session (`Task <id>: interrupted, will resume`), and at start every task found in Doing (the daemon crashed or was killed) is put back the same way. The next run resumes the session like `switch retry`. A run that ends by itself (no ask, non-zero exit, could not start) still ends Failed; no automatic fallback when the session cannot be resumed.
+- 2026-11-26 — A Ready task with a session id and no undelivered answer is a retry, whether `switch retry` or an interruption put it there; no schema change. When the daemon is free, tasks with a fresh answer go first, then retried tasks, then tasks never started. The start line counts Ready tasks with a session: `N task(s) will resume`.
+- 2026-11-26 — An answer is stamped delivered when the run carrying it asks again or ends by itself, not when the task is claimed, so a run interrupted before the agent read it carries the same answer next time.
+- 2026-11-26 — Each run records its agent's pid and session id in `runs/task-<id>.pid`, removed when the run ends. At start, the daemon stops (SIGTERM, then SIGKILL) each recorded process still alive whose command line names that session, before any task is made Ready, so one session never gets two agents; a reused pid is left alone.

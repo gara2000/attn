@@ -22,7 +22,7 @@ switch --version            # switch 0.1.0 (0d2c00e): the version and the commit
 
 In the main clone: `git pull`, `npm install`, `npm run install-global`, then `switch stop` and `switch start`. `switch status` says which build the daemon runs.
 
-Stopping the daemon fails the task an agent was working on (`daemon stopped`). After restarting it, `switch tasks` shows any task that was interrupted; `switch retry <task-id>` continues it in the same session.
+Restarting the daemon needs no retry. Stopping it puts the task an agent was working on back to Ready (`Task 4: interrupted, will resume`), and the next start resumes its session, with the same answer if the agent was receiving one. The same happens after a crash or `kill -9`: the start line says `N task(s) will resume`, and an agent the dead daemon left running is stopped first. A task that had already asked stays in Attention.
 
 **Run the daemon from the installed `switch`, never from a checkout's `dist/`.** Rebuilding the checkout would change the program under a running daemon. `switch status`, and the daemon's start line in its log, say which build it runs.
 
@@ -94,7 +94,7 @@ An answered task goes back to Ready and is resumed before any task not yet start
 A Failed task can be put back to work:
 
 ```bash
-switch tasks              # 1  failed  …  (daemon stopped)
+switch tasks              # 1  failed  …  (exit code 1)
 switch retry 1            # Task 1 is ready again; its session will be resumed.
 switch retry 1 --fresh    # … or start over in a new session, from the description
 ```

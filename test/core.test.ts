@@ -32,8 +32,10 @@ import {
   openAskFor,
   TaskNotDoingError,
   createTask,
-  failDoingTasks,
   failTask,
+  interruptDoingTasks,
+  interruptTask,
+  markDelivered,
   listTasks,
   openDatabase,
   recordWorktree,
@@ -272,14 +274,33 @@ describe("core", () => {
     db.close();
   });
 
-  it("fails only doing tasks in failDoingTasks", () => {
+  it("puts only doing tasks back to ready in interruptDoingTasks, sessions kept", () => {
     const db = openDatabase();
     createTask(db, "a", home);
     createTask(db, "b", home);
+    const session = claimNextReadyTask(db)!.sessionId;
+    expect(interruptDoingTasks(db)).toBe(1);
+    expect(listTasks(db).map((t) => [t.state, t.sessionId])).toEqual([
+      ["ready", session],
+      ["ready", null],
+    ]);
+    expect(interruptDoingTasks(db)).toBe(0);
+    // The interrupted task is claimed again as a retry of its session.
+    expect(claimNextReadyTask(db)).toMatchObject({ id: 1, retry: true, sessionId: session });
+    db.close();
+  });
+
+  it("interrupts one doing task, optionally forgetting its session", () => {
+    const db = openDatabase();
+    createTask(db, "a", home);
     claimNextReadyTask(db);
-    expect(failDoingTasks(db, "restart")).toBe(1);
-    expect(listTasks(db).map((t) => t.state)).toEqual(["failed", "ready"]);
-    expect(failDoingTasks(db, "restart")).toBe(0);
+    expect(interruptTask(db, 1, { forgetSession: true })).toBe(true);
+    expect(listTasks(db)[0]).toMatchObject({ state: "ready", sessionId: null });
+    expect(interruptTask(db, 1)).toBe(false);
+    claimNextReadyTask(db);
+    failTask(db, 1, "boom");
+    expect(interruptTask(db, 1)).toBe(false);
+    expect(listTasks(db)[0]!.state).toBe("failed");
     db.close();
   });
 });
@@ -390,7 +411,9 @@ describe("asks", () => {
     askDeveloper(db, id, "q");
     expect(failTask(db, id, "exited without asking")).toBe(false);
     expect(listTasks(db)[0]).toMatchObject({ state: "attention", failureReason: null });
-    expect(failDoingTasks(db, "daemon restarted")).toBe(0);
+    expect(interruptDoingTasks(db)).toBe(0);
+    expect(interruptTask(db, id)).toBe(false);
+    expect(listTasks(db)[0]!.state).toBe("attention");
     db.close();
   });
 });
@@ -529,18 +552,53 @@ describe("answers", () => {
     db.close();
   });
 
-  it("stamps delivered_at at claim and never returns the same answer twice", () => {
+  const deliveredAt = (db: DatabaseSync) => (asksRows(db)[0] as { delivered_at: string | null }).delivered_at;
+
+  it("does not stamp delivered_at at claim: an interrupted run hands the answer over again", () => {
+    const db = openDatabase();
+    const { taskId, askId } = askedTask(db, "x", "apples or pears?");
+    answerAsk(db, askId, "pears");
+    expect(claimNextReadyTask(db)!.resume?.askId).toBe(askId);
+    expect(deliveredAt(db)).toBeNull();
+    expect(claimNextReadyTask(db)).toBeUndefined(); // Doing: not claimed twice
+    interruptTask(db, taskId);
+    expect(claimNextReadyTask(db)!.resume).toEqual({
+      askId,
+      question: "apples or pears?",
+      answer: "pears",
+    });
+    db.close();
+  });
+
+  it("stamps delivered_at with markDelivered: the answer is not handed out again", () => {
     const db = openDatabase();
     const { taskId, askId } = askedTask(db);
     answerAsk(db, askId, "pears");
-    expect(claimNextReadyTask(db)!.resume?.askId).toBe(askId);
-    expect((asksRows(db)[0] as { delivered_at: string }).delivered_at).toMatch(/^\d{4}-\d\d-\d\dT/);
+    claimNextReadyTask(db);
+    markDelivered(db, askId);
+    const stamp = deliveredAt(db);
+    expect(stamp).toMatch(/^\d{4}-\d\d-\d\dT/);
+    markDelivered(db, askId);
+    expect(deliveredAt(db)).toBe(stamp);
     // Even if the task were Ready again, the delivered answer is not handed out again:
     // with its session id and no undelivered answer, it would be claimed as a retry.
-    db.prepare("UPDATE tasks SET state = 'ready' WHERE id = ?").run(taskId);
+    interruptTask(db, taskId);
     const again = claimNextReadyTask(db)!;
     expect(again.resume).toBeUndefined();
     expect(again.retry).toBe(true);
+    db.close();
+  });
+
+  it("stamps the answer the run carried delivered when the agent asks again", () => {
+    const db = openDatabase();
+    const { taskId, askId } = askedTask(db);
+    answerAsk(db, askId, "pears");
+    claimNextReadyTask(db);
+    const next = askDeveloper(db, taskId, "and then?");
+    expect(asksRows(db)).toMatchObject([
+      { id: askId, delivered_at: expect.stringMatching(/^\d{4}-/) },
+      { id: next.id, answer: null, delivered_at: null },
+    ]);
     db.close();
   });
 });
@@ -878,7 +936,9 @@ describe("retrying", () => {
     answerAsk(db, askDeveloper(db, task.id, "first?").id, "one");
     claimNextReadyTask(db);
     answerAsk(db, askDeveloper(db, task.id, "second?").id, "two");
-    claimNextReadyTask(db);
+    const resumed = claimNextReadyTask(db)!;
+    // As the daemon does when a run ends by itself: its answer was read.
+    markDelivered(db, resumed.resume!.askId);
     failTask(db, task.id, "exit code 1");
     const before = askRows(db);
     retryTask(db, task.id);

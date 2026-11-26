@@ -1,13 +1,24 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   claimNextReadyTask,
   clearWorktree,
   closedTasksWithWorktree,
-  failDoingTasks,
+  countTasksToResume,
   failTask,
+  interruptDoingTasks,
+  interruptTask,
   isDirectory,
+  markDelivered,
   openDatabase,
   recordWorktree,
   switchHome,
@@ -30,7 +41,7 @@ export interface DaemonOptions {
 export interface Daemon {
   /** The port of the agent tool endpoint on 127.0.0.1. */
   port: number;
-  /** Stop polling, kill a running agent (its task fails unless it asked), remove daemon.json and daemon.pid. */
+  /** Stop polling, kill a running agent (its task goes back to Ready unless it asked), remove daemon.json and daemon.pid. */
   stop(): Promise<void>;
 }
 
@@ -52,6 +63,64 @@ function claimPidFile(path: string): number | undefined {
     rmSync(path, { force: true }); // stale: the process is gone
   }
   throw new Error(`Could not take ${path}`);
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The command line of a live process, or undefined if there is none.
+function commandLine(pid: number): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    execFile("ps", ["-p", String(pid), "-o", "args="], (err, stdout) =>
+      resolve(err ? undefined : stdout.trim()),
+    );
+  });
+}
+
+// Wait up to `ms` for a process to be gone.
+async function gone(pid: number, ms: number): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (isAlive(pid)) {
+    if (Date.now() > deadline) return false;
+    await sleep(50);
+  }
+  return true;
+}
+
+// Stop each agent recorded in runs/task-<id>.pid that is still running: the last
+// daemon died without stopping it, and its task is about to be resumed, which must
+// not put a second agent on the same session. A process is stopped only if its
+// command line names the recorded session, so a reused pid is left alone.
+// Returns a line for each agent stopped, or that could not be.
+async function stopLeftoverAgents(runs: string): Promise<string[]> {
+  const told: string[] = [];
+  for (const name of readdirSync(runs)) {
+    const match = /^task-(\d+)\.pid$/.exec(name);
+    if (match === null) continue;
+    const file = join(runs, name);
+    const [pidText, session] = readFileSync(file, "utf8").split("\n");
+    const pid = Number.parseInt(pidText ?? "", 10);
+    if (Number.isInteger(pid) && pid > 0 && session && isAlive(pid)) {
+      const command = await commandLine(pid);
+      if (command?.includes(session)) {
+        try {
+          process.kill(pid, "SIGTERM");
+          if (!(await gone(pid, KILL_GRACE_MS))) {
+            process.kill(pid, "SIGKILL");
+            await gone(pid, KILL_GRACE_MS);
+          }
+        } catch {
+          // Gone between the check and the signal.
+        }
+        told.push(
+          isAlive(pid)
+            ? `Task ${match[1]}: could not stop its leftover agent (pid ${pid})`
+            : `Task ${match[1]}: stopped its leftover agent (pid ${pid})`,
+        );
+      }
+    }
+    rmSync(file, { force: true });
+  }
+  return told;
 }
 
 function describeExit(code: number | null, signal: NodeJS.Signals | null): string {
@@ -111,8 +180,12 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     rmSync(pidFile, { force: true });
     throw err;
   }
-  const restarted = failDoingTasks(db, "daemon restarted");
-  const left = restarted > 0 ? `, ${restarted} task(s) left in doing marked failed` : "";
+  // Leftover agents first: a task is made Ready only once nothing runs on its session.
+  const leftovers = await stopLeftoverAgents(join(home, "runs"));
+  interruptDoingTasks(db);
+  // Found in Doing just now, or put back to Ready when the last daemon stopped.
+  const toResume = countTasksToResume(db);
+  const left = toResume > 0 ? `, ${toResume} task(s) will resume` : "";
   const version = options.version ?? "switch";
   // Written once the daemon is up, so `switch start` can wait for it.
   try {
@@ -124,6 +197,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     throw err;
   }
   say(`${version} started (tool endpoint on port ${endpoint.port}${left})`);
+  for (const line of leftovers) say(line);
 
   let stopping = false;
   let agent: { task: ClaimedTask; child: ChildProcess; finished: Promise<void> } | undefined;
@@ -133,6 +207,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
 
   const fail = (id: number, reason: string) => {
     if (failTask(db, id, reason)) say(`Task ${id}: failed — ${reason}`);
+  };
+  const interrupt = (id: number, options?: { forgetSession?: boolean }) => {
+    if (interruptTask(db, id, options)) say(`Task ${id}: interrupted, will resume`);
   };
 
   // Where the agent of a task whose directory exists runs: in the task's worktree
@@ -193,7 +270,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     if (place === undefined) return;
     const { cwd, branch } = place;
     if (stopping) {
-      fail(task.id, "daemon stopped");
+      // No agent ran: a first start begins again from the description.
+      interrupt(task.id, { forgetSession: resume === undefined && !retry });
       return;
     }
     const logPath = join(home, "logs", `task-${task.id}.log`);
@@ -233,6 +311,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       cwd,
       stdio: ["ignore", logFd, logFd],
     });
+    // Recorded so the next daemon can stop this agent if this one dies without doing so.
+    const runPidFile = join(home, "runs", `task-${task.id}.pid`);
+    if (child.pid !== undefined) writeFileSync(runPidFile, `${child.pid}\n${task.sessionId}\n`);
     const finished = new Promise<void>((resolve) => {
       let settled = false;
       const end = (reason: string) => {
@@ -240,9 +321,15 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         settled = true;
         endpoint.revokeToken(token);
         rmSync(mcpConfig, { force: true });
+        rmSync(runPidFile, { force: true });
         closeSync(logFd);
-        if (failTask(db, task.id, stopping ? "daemon stopped" : reason)) {
-          say(`Task ${task.id}: failed — ${stopping ? "daemon stopped" : reason}`);
+        if (stopping) {
+          // Interrupted: the answer this run carried, if any, is handed over again.
+          interrupt(task.id);
+        } else {
+          // The run ended by itself, so the agent had the answer.
+          if (resume !== undefined) markDelivered(db, resume.askId);
+          fail(task.id, reason);
         }
         agent = undefined;
         resolve();
