@@ -13,10 +13,12 @@ import {
   listOpenAsks,
   listTasks,
   openDatabase,
+  readyTask,
   retryTask,
   TaskAlreadyClosedError,
   TaskDoingError,
   TaskNotFailedError,
+  TaskNotInBacklogError,
   TaskNotInAttentionError,
   UnknownAskError,
   UnknownTaskError,
@@ -26,12 +28,14 @@ import { startDaemon } from "./daemon/index.js";
 import { versionString } from "./version.js";
 
 const USAGE = `Usage:
-  switch create [--dir <path>] "<description>"
-  switch create [--dir <path>] --file <path>
+  switch create [--backlog] [--dir <path>] "<description>"
+  switch create [--backlog] [--dir <path>] --file <path>
                                   Create a task; its agent works in <path>
                                   (default: the current directory). --file reads
                                   the description from a file (--file -: from
-                                  standard input) instead of the command line
+                                  standard input) instead of the command line.
+                                  --backlog creates it waiting, not Ready
+  switch ready <task-id>          Release a backlog task: set it Ready
   switch tasks [--all]            List open tasks (--all: closed ones too)
   switch asks                     List the questions agents are waiting on
   switch show <task-id>           Show a task: its details, full description, and
@@ -50,6 +54,7 @@ const USAGE = `Usage:
 const ANSWER_USAGE = `Usage: switch answer <ask-id> "<text>"\n       switch answer <ask-id> --file <path>\n`;
 const SHOW_USAGE = `Usage: switch show <task-id>\n`;
 const CLOSE_USAGE = `Usage: switch close <task-id> [--drop]\n`;
+const READY_USAGE = `Usage: switch ready <task-id>\n`;
 const RETRY_USAGE = `Usage: switch retry <task-id> [--fresh]\n`;
 
 const MAX_DESCRIPTION = 60;
@@ -91,6 +96,7 @@ async function main(argv: string[]): Promise<number> {
   let all: boolean;
   let drop: boolean;
   let fresh: boolean;
+  let backlog: boolean;
   let version: boolean;
   let dir: string | undefined;
   let file: string | undefined;
@@ -103,6 +109,7 @@ async function main(argv: string[]): Promise<number> {
         all: { type: "boolean" },
         drop: { type: "boolean" },
         fresh: { type: "boolean" },
+        backlog: { type: "boolean" },
         version: { type: "boolean", short: "v" },
         dir: { type: "string" },
         file: { type: "string" },
@@ -113,6 +120,7 @@ async function main(argv: string[]): Promise<number> {
     all = parsed.values.all === true;
     drop = parsed.values.drop === true;
     fresh = parsed.values.fresh === true;
+    backlog = parsed.values.backlog === true;
     version = parsed.values.version === true;
     dir = parsed.values.dir;
     file = parsed.values.file;
@@ -156,7 +164,7 @@ async function main(argv: string[]): Promise<number> {
     }
     const db = openDatabase();
     try {
-      const task = createTask(db, description, dir ?? process.cwd());
+      const task = createTask(db, description, dir ?? process.cwd(), backlog ? "backlog" : "ready");
       process.stdout.write(`Created task ${task.id} (${task.state}) in ${task.dir}\n`);
       return 0;
     } catch (err) {
@@ -298,6 +306,27 @@ async function main(argv: string[]): Promise<number> {
         err instanceof UnknownTaskError ||
         err instanceof TaskDoingError ||
         err instanceof TaskAlreadyClosedError;
+      if (!refused) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    } finally {
+      db.close();
+    }
+  }
+
+  if (command === "ready") {
+    const [id, ...extra] = rest;
+    if (id === undefined || !/^[1-9]\d*$/.test(id) || extra.length > 0) {
+      process.stderr.write(READY_USAGE);
+      return 1;
+    }
+    const db = openDatabase();
+    try {
+      const task = readyTask(db, Number(id));
+      process.stdout.write(`Task ${task.id} is ready.\n`);
+      return 0;
+    } catch (err) {
+      const refused = err instanceof UnknownTaskError || err instanceof TaskNotInBacklogError;
       if (!refused) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;

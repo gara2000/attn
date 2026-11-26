@@ -6,7 +6,7 @@ The map of the system: what the parts are and how they fit. Keep it to one page.
 
 Every component exists to serve one of these steps.
 
-1. The developer creates a task and marks it Ready.
+1. The developer creates a task and marks it Ready (a task can wait in the Backlog first).
 2. An agent starts on it without further action.
 3. When the agent needs the developer, the task appears in the attention queue with what is being asked.
 4. The developer answers. The agent resumes without further action.
@@ -79,3 +79,4 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — The plan needs approval before any file is changed, unless the task description says the plan is approved in advance.
 - 2026-11-25 — The agent pushes its branch and opens the pull request itself when the repository has a remote; it never merges or closes anything. The daemon never pushes, opens pull requests or checks their state.
 - 2026-11-25 — The repository's own rules (`CLAUDE.md`, else `README.md`) outrank the routine where they are stricter.
+- 2026-11-26 — A seventh state, Backlog: a task written but not yet released. `switch create --backlog` creates one there (without the option, `create` makes a Ready task as before); `switch ready <task-id>` moves a Backlog task to Ready and refuses any other state. There is no way back to Backlog. A Backlog task can be closed (`close`, `close --drop`) and is listed by `switch tasks` with the open ones. The daemon claims only Ready tasks, so it needs no change.

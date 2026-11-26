@@ -37,7 +37,9 @@ import {
   recordWorktree,
   clearWorktree,
   closedTasksWithWorktree,
+  readyTask,
   retryTask,
+  TaskNotInBacklogError,
   getTask,
   listAsksForTask,
   TaskNotFailedError,
@@ -58,9 +60,9 @@ const version = (db: ReturnType<typeof openDatabase>) =>
   (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
 
 describe("core", () => {
-  it("creates the tables and sets user_version 7 on a new database", () => {
+  it("creates the tables and sets user_version 8 on a new database", () => {
     const db = openDatabase();
-    expect(version(db)).toBe(7);
+    expect(version(db)).toBe(8);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'tasks'").get()).toBeTruthy();
     db.close();
   });
@@ -68,7 +70,7 @@ describe("core", () => {
   it("does not re-apply steps when opened twice", () => {
     openDatabase().close();
     const db = openDatabase();
-    expect(version(db)).toBe(7);
+    expect(version(db)).toBe(8);
     db.close();
   });
 
@@ -119,7 +121,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 5");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(7);
+    expect(version(db)).toBe(8);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", dir: null, worktree: null, branch: null },
     ]);
@@ -180,7 +182,7 @@ describe("core", () => {
     old.exec("PRAGMA user_version = 1");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(7);
+    expect(version(db)).toBe(8);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", state: "ready", sessionId: null, failureReason: null },
     ]);
@@ -254,7 +256,7 @@ describe("asks", () => {
     old.exec("PRAGMA user_version = 2");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(7);
+    expect(version(db)).toBe(8);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", failureReason: "boom" }]);
     expect(asksRows(db)).toEqual([]);
     db.close();
@@ -378,7 +380,7 @@ describe("answers", () => {
     old.exec("PRAGMA user_version = 3");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(7);
+    expect(version(db)).toBe(8);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", state: "attention", sessionId: "s-1" }]);
     expect(asksRows(db)).toMatchObject([
       { id: 1, task_id: 1, question: "old question", answer: null, delivered_at: null },
@@ -560,7 +562,7 @@ describe("closing", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(7);
+    expect(version(db)).toBe(8);
     expect(snapshot(db)).toEqual(before);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(db.prepare("PRAGMA foreign_key_list(asks)").all()).toMatchObject([
@@ -573,7 +575,7 @@ describe("closing", () => {
     db.close();
   });
 
-  it("refuses a state outside the six at the database", () => {
+  it("refuses a state outside the seven at the database", () => {
     const db = openDatabase();
     createTask(db, "x", home);
     db.exec("UPDATE tasks SET state = 'dropped'");
@@ -862,7 +864,7 @@ describe("backup before a schema change", () => {
   it("copies an older database aside before upgrading it", () => {
     makeV1Database();
     const db = openDatabase();
-    expect(version(db)).toBe(7);
+    expect(version(db)).toBe(8);
     db.close();
     const files = backups();
     expect(files).toHaveLength(1);
@@ -978,6 +980,132 @@ describe("one task and its asks", () => {
     ]);
     expect(asks[0]!.answeredAt).toMatch(/^\d{4}-/);
     expect(listAsksForTask(db, 2).map((a) => a.id)).toEqual([3]);
+    db.close();
+  });
+});
+
+describe("backlog", () => {
+  it("creates a task in the backlog only when asked, Ready otherwise", () => {
+    const db = openDatabase();
+    expect(createTask(db, "a", home)).toMatchObject({ id: 1, state: "ready" });
+    expect(createTask(db, "b", home, "backlog")).toMatchObject({ id: 2, state: "backlog" });
+    expect(listTasks(db).map((t) => t.state)).toEqual(["ready", "backlog"]);
+    db.close();
+  });
+
+  it("never claims a backlog task, until it is made ready", () => {
+    const db = openDatabase();
+    createTask(db, "waiting", home, "backlog");
+    expect(claimNextReadyTask(db)).toBeUndefined();
+    expect(getTask(db, 1).state).toBe("backlog");
+    readyTask(db, 1);
+    expect(claimNextReadyTask(db)).toMatchObject({ id: 1, state: "doing" });
+    db.close();
+  });
+
+  it("makes a backlog task ready, changing only its state", () => {
+    const db = openDatabase();
+    createTask(db, "waiting", home, "backlog");
+    const before = getTask(db, 1);
+    expect(readyTask(db, 1)).toEqual({ ...before, state: "ready" });
+    db.close();
+  });
+
+  it("refuses to ready a task in any other state, and changes nothing", () => {
+    const db = openDatabase();
+    createTask(db, "ready", home);
+    createTask(db, "will be doing", home);
+    createTask(db, "will ask", home);
+    createTask(db, "will fail", home);
+    createTask(db, "will be done", home);
+    createTask(db, "will be dropped", home);
+    claimNextReadyTask(db); // 1 doing
+    failTask(db, 1, "boom"); // 1 failed
+    claimNextReadyTask(db); // 2 doing
+    claimNextReadyTask(db); // 3 doing
+    askDeveloper(db, 3, "q?"); // 3 attention
+    closeTask(db, 5, "done");
+    closeTask(db, 6, "dropped");
+    const expected: Record<number, string> = {
+      1: "failed", 2: "doing", 3: "attention", 4: "ready", 5: "done", 6: "dropped",
+    };
+    for (const [id, state] of Object.entries(expected)) {
+      expect(() => readyTask(db, Number(id))).toThrow(TaskNotInBacklogError);
+      expect(() => readyTask(db, Number(id))).toThrow(
+        `Task ${id} is ${state}, not in the backlog; only a backlog task can be made ready.`,
+      );
+      expect(getTask(db, Number(id)).state).toBe(state);
+    }
+    db.close();
+  });
+
+  it("refuses an unknown id", () => {
+    const db = openDatabase();
+    expect(() => readyTask(db, 9)).toThrow(UnknownTaskError);
+    db.close();
+  });
+
+  for (const outcome of ["done", "dropped"] as const) {
+    it(`closes a backlog task as ${outcome}`, () => {
+      const db = openDatabase();
+      createTask(db, "waiting", home, "backlog");
+      expect(closeTask(db, 1, outcome)).toMatchObject({ id: 1, state: outcome });
+      expect(listTasks(db)).toEqual([]);
+      db.close();
+    });
+  }
+
+  it("applies step 8 to a step-7 database: every row, column and id kept", () => {
+    const old = new DatabaseSync(join(home, "switch.db"));
+    old.exec("PRAGMA foreign_keys = ON");
+    old.exec(`CREATE TABLE tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+      state TEXT NOT NULL DEFAULT 'ready'
+            CHECK (state IN ('ready','doing','attention','done','failed','dropped')),
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      session_id TEXT,
+      failure_reason TEXT,
+      dir TEXT,
+      worktree TEXT,
+      branch TEXT
+    )`);
+    old.exec(`CREATE TABLE asks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL REFERENCES tasks(id),
+      question TEXT NOT NULL CHECK (length(trim(question)) > 0),
+      answer TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      answered_at TEXT,
+      delivered_at TEXT
+    )`);
+    old.exec("CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL");
+    old.exec(`INSERT INTO tasks (id, description, state, session_id, failure_reason, dir, worktree, branch) VALUES
+      (1, 'ready one', 'ready', NULL, NULL, '/d/1', NULL, NULL),
+      (2, 'doing one', 'doing', 's-2', NULL, '/d/2', '/w/2', 'switch/task-2'),
+      (3, 'attention one', 'attention', 's-3', NULL, NULL, NULL, NULL),
+      (4, 'done one', 'done', 's-4', NULL, '/d/4', NULL, 'switch/task-4'),
+      (5, 'failed one', 'failed', 's-5', 'boom', '/d/5', NULL, NULL),
+      (6, 'dropped one', 'dropped', NULL, NULL, '/d/6', NULL, NULL),
+      (8, 'deleted', 'ready', NULL, NULL, NULL, NULL, NULL)`);
+    old.exec("DELETE FROM tasks WHERE id = 8");
+    old.exec("INSERT INTO asks (task_id, question) VALUES (3, 'open q')");
+    old.exec("PRAGMA user_version = 7");
+    const before = {
+      tasks: old.prepare("SELECT * FROM tasks ORDER BY id").all(),
+      asks: old.prepare("SELECT * FROM asks ORDER BY id").all(),
+    };
+    old.close();
+
+    const db = openDatabase();
+    expect(version(db)).toBe(8);
+    expect(db.prepare("SELECT * FROM tasks ORDER BY id").all()).toEqual(before.tasks);
+    expect(db.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before.asks);
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    expect(createTask(db, "next", home, "backlog")).toMatchObject({ id: 9, state: "backlog" });
+    expect(() => db.exec("UPDATE tasks SET state = 'closed'")).toThrow(/CHECK constraint failed/);
+    expect(() => db.exec("INSERT INTO asks (task_id, question) VALUES (99, 'q')")).toThrow(/FOREIGN KEY/);
+    expect(() => db.exec("INSERT INTO asks (task_id, question) VALUES (3, 'q')")).toThrow(/UNIQUE/);
     db.close();
   });
 });
