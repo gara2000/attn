@@ -1029,6 +1029,14 @@ describe("agent instructions", () => {
     expect(text).toMatch(/gh pr create`, then register it with the `pull_request` tool \(`mcp__switch__pull_request`\)/);
     expect(text).not.toMatch(/\{branch\}|undefined|null/);
   });
+
+  it("names the doc tools by their real names, and has the plan written as a doc titled Plan", () => {
+    for (const tool of ["doc_write", "doc_read", "doc_list"]) {
+      expect(AGENT_INSTRUCTIONS).toContain(`\`${tool}\``);
+    }
+    expect(AGENT_INSTRUCTIONS).toContain("`mcp__switch__doc_write`");
+    expect(codeRoutine("b")).toMatch(/with `doc_write` as a doc of this task titled `Plan`.*ask for approval with `ask` in a few lines that name the doc/);
+  });
 });
 
 describe("daemon restart", () => {

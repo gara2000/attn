@@ -9,6 +9,15 @@ import {
   askDeveloper,
   AskAlreadyOpenError,
   type Ask,
+  type Doc,
+  DocBodyError,
+  DocTitleError,
+  listAgentDocs,
+  MAX_DOC_BODY,
+  ProjectArchivedError,
+  readAgentDoc,
+  UnknownDocError,
+  writeAgentDoc,
   EmptyQuestionError,
   type PullRequest,
   PullRequestUrlError,
@@ -28,6 +37,21 @@ export const PULL_REQUEST_DESCRIPTION =
 
 export const PULL_REQUEST_RECORDED =
   "Recorded: this pull request is now watched, and merging it will close the task. Carry on: the developer has not been told, so report with ask as usual.";
+
+export const DOC_WRITE_DESCRIPTION = `Write a doc: a titled Markdown text kept by Switch, for anything too long for an ask (a plan, findings, a report). scope "task" (the default) attaches it to this task; scope "project" puts it among the project's own docs, for every task of the project. A doc with the same title in that place is replaced. At most ${MAX_DOC_BODY} characters. It does not reach the developer: name the doc in your ask when they should read it.`;
+
+export const DOC_READ_DESCRIPTION =
+  "Read a doc of this task's project by its number (from doc_list): this task's docs, the project's own docs, and other tasks' docs of the project.";
+
+export const DOC_LIST_DESCRIPTION =
+  "List the docs of this task's project: number, title, where each belongs (this task, the project, or another task, which you can read but not write), and when it was last written.";
+
+/** Where a doc belongs, as the agent of task `taskId` sees it. */
+function agentPlace(doc: Doc, taskId: number): string {
+  if (doc.taskId === null) return "project";
+  if (doc.taskId === taskId) return "this task";
+  return `task ${doc.taskId} (read only)`;
+}
 
 export interface ToolEndpoint {
   /** The port the endpoint listens on, on 127.0.0.1. */
@@ -83,6 +107,61 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
       return { content: [{ type: "text", text: PULL_REQUEST_RECORDED }] };
     },
   );
+  server.registerTool(
+    "doc_write",
+    {
+      description: DOC_WRITE_DESCRIPTION,
+      inputSchema: {
+        title: z.string(),
+        body: z.string(),
+        scope: z.enum(["task", "project"]).optional(),
+      },
+    },
+    async ({ title, body, scope }) => {
+      let written: ReturnType<typeof writeAgentDoc>;
+      try {
+        written = writeAgentDoc(db, taskId, scope ?? "task", title, body);
+      } catch (err) {
+        const refused =
+          err instanceof DocTitleError || err instanceof DocBodyError || err instanceof ProjectArchivedError;
+        if (!refused) throw err;
+        return { content: [{ type: "text", text: err.message }], isError: true };
+      }
+      const { doc, replaced } = written;
+      const where = doc.taskId === null ? `the project's docs` : "this task";
+      return {
+        content: [
+          {
+            type: "text",
+            text: `${replaced ? "Replaced" : "Saved"} doc ${doc.id}, "${doc.title}", on ${where}. The developer has not been told: name the doc in your ask when they should read it.`,
+          },
+        ],
+      };
+    },
+  );
+  server.registerTool(
+    "doc_read",
+    { description: DOC_READ_DESCRIPTION, inputSchema: { number: z.number().int() } },
+    async ({ number }) => {
+      let doc: Doc;
+      try {
+        doc = readAgentDoc(db, taskId, number);
+      } catch (err) {
+        if (!(err instanceof UnknownDocError)) throw err;
+        return { content: [{ type: "text", text: `${err.message} Use doc_list to see the docs you can read.` }], isError: true };
+      }
+      const head = `Doc ${doc.id}: ${doc.title} (${agentPlace(doc, taskId)}; last written by ${doc.writtenBy}, ${doc.updatedAt})`;
+      return { content: [{ type: "text", text: `${head}\n\n${doc.body}` }] };
+    },
+  );
+  server.registerTool("doc_list", { description: DOC_LIST_DESCRIPTION }, async () => {
+    const docs = listAgentDocs(db, taskId);
+    const text =
+      docs.length === 0
+        ? "The project has no docs yet."
+        : docs.map((d) => `${d.id}. ${d.title} (${agentPlace(d, taskId)}; updated ${d.updatedAt})`).join("\n");
+    return { content: [{ type: "text", text }] };
+  });
   return server;
 }
 
@@ -90,7 +169,7 @@ function reply(res: ServerResponse, status: number, message: string, headers = {
   res.writeHead(status, { "Content-Type": "text/plain", ...headers }).end(`${message}\n`);
 }
 
-// Serve the agent tools (`ask`, `pull_request`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
+// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
 export async function startToolEndpoint(
   db: DatabaseSync,
   options: ToolEndpointOptions = {},
