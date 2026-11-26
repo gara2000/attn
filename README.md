@@ -4,7 +4,7 @@
 
 Switch is a task workspace for a developer who runs several Claude Code sessions in parallel. Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue. Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
 
-**Status:** The full loop runs from the command line. You create a task; `switch daemon` runs Claude Code on Ready tasks, one at a time. When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch asks` shows the question. `switch answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch close` ends the task as Done; `switch close --drop` ends it as Dropped. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
+**Status:** The full loop runs from the command line. You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, one at a time. When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch asks` shows the question. `switch answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch close` ends the task as Done; `switch close --drop` ends it as Dropped. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
 
 ## Install
 
@@ -20,11 +20,11 @@ switch --version            # switch 0.1.0 (0d2c00e): the version and the commit
 
 ## Upgrade
 
-In the main clone: `git pull`, `npm install`, `npm run install-global`, restart the daemon, then check `switch --version`.
+In the main clone: `git pull`, `npm install`, `npm run install-global`, then `switch stop` and `switch start`. `switch status` says which build the daemon runs.
 
 Restarting the daemon needs no retry. Stopping it puts the task an agent was working on back to Ready (`Task 4: interrupted, will resume`), and the next start resumes its session, with the same answer if the agent was receiving one. The same happens after a crash or `kill -9`: the start line says `N task(s) will resume`, and an agent the dead daemon left running is stopped first. A task that had already asked stays in Attention.
 
-**Run the daemon from the installed `switch`, never from a checkout's `dist/`.** Rebuilding the checkout would change the program under a running daemon. The daemon's start line in its output says which build it runs.
+**Run the daemon from the installed `switch`, never from a checkout's `dist/`.** Rebuilding the checkout would change the program under a running daemon. `switch status`, and the daemon's start line in its log, say which build it runs.
 
 When an upgrade changes the database schema, the first command run against the existing database copies it aside before changing it, and says so on stderr: `Database upgraded from version 3 to 5; backup: <path>`. Backups are in `$SWITCH_HOME/backups/` (default `~/.switch/backups`), named `switch-v<old version>-<UTC time>.db`; the five newest are kept. If the copy cannot be written, the upgrade is not applied and the command fails. To restore a backup: stop the daemon, copy the backup over `switch.db` in the data directory, and delete `switch.db-wal` and `switch.db-shm` beside it.
 
@@ -36,13 +36,18 @@ The commands below use the installed `switch`. To try a checkout without install
 export SWITCH_HOME=$(mktemp -d)        # optional: keep data out of ~/.switch
 ```
 
-Start the daemon, from any directory; it runs agents on Ready tasks:
+Start the daemon in the background, from any directory; it runs agents on Ready tasks, and keeps running after the terminal is closed:
 
 ```bash
-SWITCH_MODEL=haiku switch daemon     # Ctrl-C stops it
+SWITCH_MODEL=haiku switch start   # Started (pid 4242). Log: ~/.switch/daemon.log
+switch status                     # Running (pid 4242) since 2026-11-26 14:02, switch 0.1.0 (0d2c00e)
+                                  # doing 1, attention 2   (open tasks in each state)
+switch stop                       # Stopped.
 ```
 
-Then, from another terminal (same `SWITCH_HOME`), take a task from creation to close. Each task's agent works in the task's own directory: the one `switch create` is run in, or the one given with `--dir`:
+`start` passes your environment (`SWITCH_HOME`, `SWITCH_MODEL`, …) to the daemon and appends its output to `daemon.log` in the data directory. Starting a running daemon says `Already running (pid N).`; if the daemon fails to start, `start` prints the end of its log. There is no service manager: after a reboot, run `switch start` again. `switch daemon` runs the same daemon in the foreground instead, until Ctrl-C.
+
+Then take a task from creation to close (same `SWITCH_HOME`). Each task's agent works in the task's own directory: the one `switch create` is run in, or the one given with `--dir`:
 
 ```bash
 mkdir /tmp/scratch && cd /tmp/scratch
@@ -80,7 +85,7 @@ echo "thanks" | switch answer 2 --file -
 
 ### Tasks in a git repository
 
-When a task's directory is inside a git repository, its agent never touches your checkout. The daemon gives the task a worktree of its own, `$SWITCH_HOME/worktrees/task-<id>`, on a new branch `switch/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote. The daemon prints `Task 4: worktree <path> on switch/task-4`. A task created in a subdirectory of the repository starts in the same subdirectory of the worktree.
+When a task's directory is inside a git repository, its agent never touches your checkout. The daemon gives the task a worktree of its own, `$SWITCH_HOME/worktrees/task-<id>`, on a new branch `switch/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote. The daemon logs `Task 4: worktree <path> on switch/task-4`. A task created in a subdirectory of the repository starts in the same subdirectory of the worktree.
 
 To look at the work, `cd` to the worktree, or from your checkout `git log switch/task-<id>` / `git checkout switch/task-<id>` (once the worktree is gone). When the task is closed, the daemon removes the worktree if it has no uncommitted changes; the branch is always kept. A worktree with changes is kept, and the daemon says so. A task whose worktree could not be created ends Failed (`could not create worktree: …`); a task that ran before Switch made worktrees and is resumed in a repository gets one, and if its session is not found there, `switch retry <id> --fresh` starts it over.
 

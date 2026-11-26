@@ -18,13 +18,13 @@ Every component exists to serve one of these steps.
 |---|---|---|
 | Core | The database file and every operation on it | working |
 | CLI | Argument parsing and output | working |
-| Daemon | The polling loop, the agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`, the agent tool endpoint (MCP over HTTP), the per-run tokens, and each task's git worktree (created, reused, removed) | working |
+| Daemon | Its own description while it runs (`daemon.json`: pid, version, start time, port), the polling loop, the agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`, the agent tool endpoint (MCP over HTTP), the per-run tokens, and each task's git worktree (created, reused, removed) | working |
 
 Status is one of: planned, skeleton, working.
 
 ## How they connect
 
-`CLI → Core → SQLite file`, `Daemon → Core`, `Daemon → claude process`, `claude process → Daemon (ask tool, MCP over HTTP) → Core`, `Daemon → git` (worktrees, through `src/daemon/git.ts`). Dependencies point one way.
+`CLI → Core → SQLite file`, `Daemon → Core`, `Daemon → claude process`, `claude process → Daemon (ask tool, MCP over HTTP) → Core`, `Daemon → git` (worktrees, through `src/daemon/git.ts`), `CLI → daemon process` (`switch start` launches `switch daemon` in the background; `stop` signals it; `status` reads `daemon.json`). Dependencies point one way.
 
 ## Decisions
 
@@ -38,7 +38,6 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — Tests: vitest.
 - 2026-11-25 — Layout: one package, npm, no monorepo; split when the GUI arrives.
 - 2026-11-25 — One core module owns the database and holds every operation; the CLI and the daemon's MCP endpoint both call it, and nothing else touches the tables.
-- 2026-11-25 — The daemon is a foreground command, `switch daemon`; Ctrl-C stops it, because it needs no service manager yet.
 - 2026-11-25 — The agent runs with `--dangerously-skip-permissions`; confinement is a later slice.
 - 2026-11-25 — The agent's output goes to one log file per task, `logs/task-<id>.log` in the data directory.
 - 2026-11-25 — A Failed task records a short reason, shown by `switch tasks`.
@@ -77,6 +76,7 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — The plan needs approval before any file is changed, unless the task description says the plan is approved in advance.
 - 2026-11-25 — The agent pushes its branch and opens the pull request itself when the repository has a remote; it never merges or closes anything. The daemon never pushes, opens pull requests or checks their state.
 - 2026-11-25 — The repository's own rules (`CLAUDE.md`, else `README.md`) outrank the routine where they are stricter.
+- 2026-11-26 — The daemon runs in the background: `switch start` launches `switch daemon` detached, with the caller's environment, its output appended to `daemon.log` in the data directory; `switch stop` sends SIGTERM and waits for it to exit; `switch daemon` stays as the foreground form. The running daemon describes itself in `daemon.json` (pid, version, start time, port), written once it is up and removed when it stops; `daemon.pid` stays the lock. No login item, service manager, log rotation or restart on crash: after a reboot, run `switch start` again.
 - 2026-11-26 — A run interrupted by the daemon stopping is resumed, not failed: on stop, the killed agent's task goes back to Ready with its session (`Task <id>: interrupted, will resume`), and at start every task found in Doing (the daemon crashed or was killed) is put back the same way. The next run resumes the session like `switch retry`. A run that ends by itself (no ask, non-zero exit, could not start) still ends Failed; no automatic fallback when the session cannot be resumed.
 - 2026-11-26 — A Ready task with a session id and no undelivered answer is a retry, whether `switch retry` or an interruption put it there; no schema change. When the daemon is free, tasks with a fresh answer go first, then retried tasks, then tasks never started. The start line counts Ready tasks with a session: `N task(s) will resume`.
 - 2026-11-26 — An answer is stamped delivered when the run carrying it asks again or ends by itself, not when the task is claimed, so a run interrupted before the agent read it carries the same answer next time.

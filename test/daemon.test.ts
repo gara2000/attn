@@ -238,6 +238,20 @@ describe("daemon", () => {
     expect(readFileSync(join(home, "daemon.pid"), "utf8").trim()).toBe(String(process.pid));
   });
 
+  it("describes itself in daemon.json while running, and removes it when stopped", async () => {
+    const daemon = await startDaemon({ pollMs: 20, print: () => {}, version: "switch 9.9.9 (abc1234)" });
+    if ("alreadyRunning" in daemon) throw new Error("daemon already running");
+    const info = JSON.parse(readFileSync(join(home, "daemon.json"), "utf8"));
+    expect(info).toEqual({
+      pid: process.pid,
+      version: "switch 9.9.9 (abc1234)",
+      startedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
+      port: daemon.daemon.port,
+    });
+    await daemon.daemon.stop();
+    expect(existsSync(join(home, "daemon.json"))).toBe(false);
+  });
+
   it("prints the tool endpoint's port in the start line", async () => {
     const daemon = await start();
     expect(lines[0]).toMatch(new RegExp(`switch started \\(tool endpoint on port ${daemon.port}\\)`));
