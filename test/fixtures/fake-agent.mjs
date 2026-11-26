@@ -10,6 +10,8 @@
 //   FAKE_AGENT_RUNS       JSON array, one entry per run in order (counted from the record file):
 //                         {"ask": "q", "askTimes": n, "sleepMs": n, "exit": n}; when set it
 //                         replaces the four variables above, so {} asks nothing and exits 0
+//                         A run may also have "errorResult": "text": its last output line is then
+//                         a Claude Code result marked as an error, with that text
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -59,5 +61,8 @@ if (plan.ask !== undefined) {
 
 await new Promise((resolve) => setTimeout(resolve, Number(plan.sleepMs ?? 0)));
 process.stdout.write(`fake agent output (run ${runIndex + 1})\n`);
+if (plan.errorResult !== undefined) {
+  process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: true, result: plan.errorResult }) + "\n");
+}
 note("end");
 process.exit(Number(plan.exit ?? 0));

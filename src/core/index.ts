@@ -22,6 +22,8 @@ export interface Task {
   worktree: string | null;
   /** The worktree's branch; kept after the worktree is removed. */
   branch: string | null;
+  /** The model the agent runs on, as given to `create`; null: SWITCH_MODEL, else Claude Code's default. */
+  model: string | null;
 }
 
 // Ordered schema steps. PRAGMA user_version records how many have been applied.
@@ -76,6 +78,8 @@ const MIGRATIONS: string[] = [
   // The task's git worktree and its branch, recorded by the daemon at the first start.
   `ALTER TABLE tasks ADD COLUMN worktree TEXT;
    ALTER TABLE tasks ADD COLUMN branch TEXT`,
+  // The model named at creation. Older rows keep NULL: no choice was made for them.
+  `ALTER TABLE tasks ADD COLUMN model TEXT`,
 ];
 
 export function switchHome(): string {
@@ -173,10 +177,11 @@ interface TaskRow {
   dir: string | null;
   worktree: string | null;
   branch: string | null;
+  model: string | null;
 }
 
 const COLUMNS =
-  "id, description, state, created_at, session_id, failure_reason, dir, worktree, branch";
+  "id, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model";
 
 function toTask(r: TaskRow): Task {
   return {
@@ -189,6 +194,7 @@ function toTask(r: TaskRow): Task {
     dir: r.dir,
     worktree: r.worktree,
     branch: r.branch,
+    model: r.model,
   };
 }
 
@@ -204,18 +210,28 @@ export function isDirectory(path: string): boolean {
   return statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
 }
 
+export class EmptyModelError extends Error {
+  constructor() {
+    super("A model name is required: pass --model <name>, or leave --model out.");
+    this.name = "EmptyModelError";
+  }
+}
+
 // Create a Ready task whose agent works in `dir`, made absolute against the
 // caller's working directory. Refused unless `dir` is an existing directory.
-export function createTask(db: DatabaseSync, description: string, dir: string): Task {
+// `model` is passed to Claude Code as written; undefined means no choice, a blank one is refused.
+export function createTask(db: DatabaseSync, description: string, dir: string, model?: string): Task {
   const trimmed = description.trim();
   if (trimmed === "") throw new Error("A task description is required");
+  const chosen = model === undefined ? null : model.trim();
+  if (chosen === "") throw new EmptyModelError();
   const absolute = resolve(dir);
   const stat = statSync(absolute, { throwIfNoEntry: false });
   if (stat === undefined) throw new WorkingDirectoryError(absolute, "does not exist");
   if (!stat.isDirectory()) throw new WorkingDirectoryError(absolute, "is not a directory");
   const row = db
-    .prepare(`INSERT INTO tasks (description, dir) VALUES (?, ?) RETURNING ${COLUMNS}`)
-    .get(trimmed, absolute) as unknown as TaskRow;
+    .prepare(`INSERT INTO tasks (description, dir, model) VALUES (?, ?, ?) RETURNING ${COLUMNS}`)
+    .get(trimmed, absolute, chosen) as unknown as TaskRow;
   return toTask(row);
 }
 

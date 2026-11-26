@@ -42,7 +42,7 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — On start, every task found in Doing is marked Failed, because nothing can be running for it.
 - 2026-11-25 — The agent's output goes to one log file per task, `logs/task-<id>.log` in the data directory.
 - 2026-11-25 — A Failed task records a short reason, shown by `switch tasks`.
-- 2026-11-25 — The agent uses Claude Code's default model unless `SWITCH_MODEL` is set.
+- 2026-11-26 — The agent's model is the task's own (`switch create --model`, passed to Claude Code as written and not checked), else `SWITCH_MODEL`, else Claude Code's default; every run of a task uses the same one.
 - 2026-11-25 — The agent learns the ask protocol from a short fixed instruction appended to its system prompt, kept in one file (`src/daemon/instructions.ts`).
 - 2026-11-25 — After `ask`, the tool's reply tells the agent to stop; the daemon waits for the process to exit by itself and never kills it for asking.
 - 2026-11-25 — A task has at most one open ask; a second `ask` while one is open is refused (a unique index guarantees it).
