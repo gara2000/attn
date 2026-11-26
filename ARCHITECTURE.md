@@ -18,13 +18,13 @@ Every component exists to serve one of these steps.
 |---|---|---|
 | Core | The database file and every operation on it | working |
 | CLI | Argument parsing and output | working |
-| Daemon | The polling loop, the agent processes (first starts, resumes with an answer, and retries), the agent tool endpoint (MCP over HTTP), the per-run tokens, and each task's git worktree (created, reused, removed) | working |
+| Daemon | Its own description while it runs (`daemon.json`: pid, version, start time, port), the polling loop, the agent processes (first starts, resumes with an answer, and retries), the agent tool endpoint (MCP over HTTP), the per-run tokens, and each task's git worktree (created, reused, removed) | working |
 
 Status is one of: planned, skeleton, working.
 
 ## How they connect
 
-`CLI → Core → SQLite file`, `Daemon → Core`, `Daemon → claude process`, `claude process → Daemon (ask tool, MCP over HTTP) → Core`, `Daemon → git` (worktrees, through `src/daemon/git.ts`). Dependencies point one way.
+`CLI → Core → SQLite file`, `Daemon → Core`, `Daemon → claude process`, `claude process → Daemon (ask tool, MCP over HTTP) → Core`, `Daemon → git` (worktrees, through `src/daemon/git.ts`), `CLI → daemon process` (`switch start` launches `switch daemon` in the background; `stop` signals it; `status` reads `daemon.json`). Dependencies point one way.
 
 ## Decisions
 
@@ -38,7 +38,6 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — Tests: vitest.
 - 2026-11-25 — Layout: one package, npm, no monorepo; split when the GUI arrives.
 - 2026-11-25 — One core module owns the database and holds every operation; the CLI and the daemon's MCP endpoint both call it, and nothing else touches the tables.
-- 2026-11-25 — The daemon is a foreground command, `switch daemon`; Ctrl-C stops it, because it needs no service manager yet.
 - 2026-11-25 — The agent runs with `--dangerously-skip-permissions`; confinement is a later slice.
 - 2026-11-25 — On start, every task found in Doing is marked Failed, because nothing can be running for it.
 - 2026-11-25 — The agent's output goes to one log file per task, `logs/task-<id>.log` in the data directory.
@@ -79,4 +78,5 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-25 — The plan needs approval before any file is changed, unless the task description says the plan is approved in advance.
 - 2026-11-25 — The agent pushes its branch and opens the pull request itself when the repository has a remote; it never merges or closes anything. The daemon never pushes, opens pull requests or checks their state.
 - 2026-11-25 — The repository's own rules (`CLAUDE.md`, else `README.md`) outrank the routine where they are stricter.
+- 2026-11-26 — The daemon runs in the background: `switch start` launches `switch daemon` detached, with the caller's environment, its output appended to `daemon.log` in the data directory; `switch stop` sends SIGTERM and waits for it to exit; `switch daemon` stays as the foreground form. The running daemon describes itself in `daemon.json` (pid, version, start time, port), written once it is up and removed when it stops; `daemon.pid` stays the lock. No login item, service manager, log rotation or restart on crash: after a reboot, run `switch start` again.
 - 2026-11-26 — A seventh state, Backlog: a task written but not yet released. `switch create --backlog` creates one there (without the option, `create` makes a Ready task as before); `switch ready <task-id>` moves a Backlog task to Ready and refuses any other state. There is no way back to Backlog. A Backlog task can be closed (`close`, `close --drop`) and is listed by `switch tasks` with the open ones. The daemon claims only Ready tasks, so it needs no change.
