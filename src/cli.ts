@@ -11,6 +11,7 @@ import {
   countOpenTasks,
   createTask,
   EmptyAnswerError,
+  EmptyModelError,
   getTask,
   listAsksForTask,
   listOpenAsks,
@@ -31,12 +32,14 @@ import { startDaemon } from "./daemon/index.js";
 import { versionString } from "./version.js";
 
 const USAGE = `Usage:
-  switch create [--dir <path>] "<description>"
-  switch create [--dir <path>] --file <path>
+  switch create [--dir <path>] [--model <name>] "<description>"
+  switch create [--dir <path>] [--model <name>] --file <path>
                                   Create a task; its agent works in <path>
-                                  (default: the current directory). --file reads
-                                  the description from a file (--file -: from
-                                  standard input) instead of the command line
+                                  (default: the current directory) on the model
+                                  <name>, as Claude Code understands it (default:
+                                  SWITCH_MODEL, else Claude Code's own). --file
+                                  reads the description from a file (--file -:
+                                  from standard input) instead of the command line
   switch tasks [--all]            List open tasks (--all: closed ones too)
   switch asks                     List the questions agents are waiting on
   switch show <task-id>           Show a task: its details, full description, and
@@ -202,6 +205,7 @@ async function main(argv: string[]): Promise<number> {
   let version: boolean;
   let dir: string | undefined;
   let file: string | undefined;
+  let model: string | undefined;
   try {
     const parsed = parseArgs({
       args: argv,
@@ -214,6 +218,7 @@ async function main(argv: string[]): Promise<number> {
         version: { type: "boolean", short: "v" },
         dir: { type: "string" },
         file: { type: "string" },
+        model: { type: "string" },
       },
     });
     positionals = parsed.positionals;
@@ -224,6 +229,7 @@ async function main(argv: string[]): Promise<number> {
     version = parsed.values.version === true;
     dir = parsed.values.dir;
     file = parsed.values.file;
+    model = parsed.values.model;
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n${USAGE}`);
     return 1;
@@ -264,11 +270,11 @@ async function main(argv: string[]): Promise<number> {
     }
     const db = openDatabase();
     try {
-      const task = createTask(db, description, dir ?? process.cwd());
+      const task = createTask(db, description, dir ?? process.cwd(), model);
       process.stdout.write(`Created task ${task.id} (${task.state}) in ${task.dir}\n`);
       return 0;
     } catch (err) {
-      if (!(err instanceof WorkingDirectoryError)) throw err;
+      if (!(err instanceof WorkingDirectoryError || err instanceof EmptyModelError)) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;
     } finally {
@@ -335,6 +341,8 @@ async function main(argv: string[]): Promise<number> {
     const lines = [`Task ${task.id} · ${task.state} · created ${localMinute(task.createdAt)}`];
     if (task.failureReason) lines.push(`Failed: ${task.failureReason}`);
     if (task.dir) lines.push(`Directory: ${task.dir}`);
+    // The task's own model, else the one SWITCH_MODEL gives here (the daemon's may differ), else the default.
+    lines.push(`Model: ${task.model ?? (process.env.SWITCH_MODEL || "default")}`);
     if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
     if (task.branch) lines.push(`Branch: ${task.branch}`);
     lines.push("", task.description);
