@@ -11,6 +11,33 @@ export interface DaemonInfo {
   startedAt: string;
   /** The port of the agent tool endpoint on 127.0.0.1. */
   port: number;
+  /** How many agents it runs at the same time. Absent in a file written by an older build. */
+  maxAgents?: number;
+}
+
+/** How many agents run at the same time when nothing says otherwise. */
+export const DEFAULT_MAX_AGENTS = 10;
+
+export class MaxAgentsError extends Error {
+  constructor(source: string, value: string) {
+    super(`${source} must be a whole number of 1 or more, not "${value}".`);
+    this.name = "MaxAgentsError";
+  }
+}
+
+/**
+ * The limit on agents running at the same time: the `--max-agents` option, else
+ * `SWITCH_MAX_AGENTS`, else 10. Throws MaxAgentsError for a value that is not a
+ * whole number of 1 or more.
+ */
+export function maxAgentsFrom(option: string | undefined, env = process.env.SWITCH_MAX_AGENTS): number {
+  const [source, value] =
+    option !== undefined ? ["--max-agents", option] : ["SWITCH_MAX_AGENTS", env];
+  if (value === undefined) return DEFAULT_MAX_AGENTS;
+  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    throw new MaxAgentsError(source!, value);
+  }
+  return Number(value);
 }
 
 export function daemonInfoPath(home = switchHome()): string {
@@ -51,11 +78,11 @@ export function readDaemonInfo(home = switchHome()): DaemonInfo | undefined {
     return undefined;
   }
   if (typeof parsed !== "object" || parsed === null) return undefined;
-  const { pid, version, startedAt, port } = parsed as Record<string, unknown>;
+  const { pid, version, startedAt, port, maxAgents } = parsed as Record<string, unknown>;
   if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return undefined;
   if (typeof version !== "string" || typeof startedAt !== "string" || typeof port !== "number") {
     return undefined;
   }
   if (!isAlive(pid)) return undefined;
-  return { pid, version, startedAt, port };
+  return { pid, version, startedAt, port, maxAgents: typeof maxAgents === "number" ? maxAgents : undefined };
 }
