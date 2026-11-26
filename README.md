@@ -65,6 +65,14 @@ switch tasks --all        # closed tasks too: 1  done  …
 
 To abandon a task instead, `close <task-id> --drop` ends it as Dropped. A task can be closed whenever no agent is working on it (Attention, Ready or Failed); closing a Doing task is refused.
 
+To write a task down without starting it, create it in the backlog; `ready` releases it for the daemon. Only a backlog task can be made ready, and a backlog task can be closed like any other:
+
+```bash
+switch create --backlog "Add a --json option"   # Created task 2 (backlog) in /tmp/scratch
+switch tasks                                    # 2  backlog  Add a --json option
+switch ready 2                                  # Task 2 is ready.
+```
+
 A longer description can come from a file, or from standard input with `--file -`; it is stored as written (line breaks kept, trimmed at both ends), and `switch tasks` shows its first non-empty line without a leading `#`. Give either text or `--file`, not both; a missing file or an empty one is refused:
 
 ```bash

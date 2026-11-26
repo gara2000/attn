@@ -6,7 +6,7 @@ The map of the system: what the parts are and how they fit. Keep it to one page.
 
 Every component exists to serve one of these steps.
 
-1. The developer creates a task and marks it Ready.
+1. The developer creates a task and marks it Ready (a task can wait in the Backlog first).
 2. An agent starts on it without further action.
 3. When the agent needs the developer, the task appears in the attention queue with what is being asked.
 4. The developer answers. The agent resumes without further action.
@@ -81,4 +81,5 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-26 — A Ready task with a session id and no undelivered answer is a retry, whether `switch retry` or an interruption put it there; no schema change. When the daemon is free, tasks with a fresh answer go first, then retried tasks, then tasks never started. The start line counts Ready tasks with a session: `N task(s) will resume`.
 - 2026-11-26 — An answer is stamped delivered when the run carrying it asks again or ends by itself, not when the task is claimed, so a run interrupted before the agent read it carries the same answer next time.
 - 2026-11-26 — Each run records its agent's pid and session id in `runs/task-<id>.pid`, removed when the run ends. At start, the daemon stops (SIGTERM, then SIGKILL) each recorded process still alive whose command line names that session, before any task is made Ready, so one session never gets two agents; a reused pid is left alone.
+- 2026-11-26 — A seventh state, Backlog: a task written but not yet released. `switch create --backlog` creates one there (without the option, `create` makes a Ready task as before); `switch ready <task-id>` moves a Backlog task to Ready and refuses any other state. There is no way back to Backlog. A Backlog task can be closed (`close`, `close --drop`) and is listed by `switch tasks` with the open ones. The daemon claims only Ready tasks, so it needs no change.
 - 2026-11-26 — Right after removing a closed task's worktree, the daemon deletes its branch with `git branch -d`, in the repository of the task's directory. git deletes it only when every commit on it is in its upstream (the agent pushes with `-u`), or in the checkout's `HEAD` when it has none, so no work is lost. A branch git refuses to delete is kept and stays recorded, with one line giving git's reason; it is not tried again. A deleted branch is cleared from the task. Branches of tasks whose worktree was removed before this change are not touched.
