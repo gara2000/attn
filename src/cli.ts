@@ -7,6 +7,9 @@ import {
   AskAlreadyAnsweredError,
   BackupFailedError,
   answerAsk,
+  askLabel,
+  findAskId,
+  parseAskLabel,
   closeTask,
   countOpenTasks,
   createTask,
@@ -49,8 +52,8 @@ const USAGE = `Usage:
   switch asks                     List the questions agents are waiting on
   switch show <task-id>           Show a task: its details, full description, and
                                   every ask with its answer
-  switch answer <ask-id> "<text>" Answer an ask; the agent resumes with it
-  switch answer <ask-id> --file <path>
+  switch answer <ask> "<text>"    Answer an ask (e.g. 3-1); the agent resumes with it
+  switch answer <ask> --file <path>
                                   Answer from a file (--file -: from standard input)
   switch close <task-id> [--drop] Close a task as done (--drop: as dropped)
   switch retry <task-id> [--fresh]
@@ -68,7 +71,7 @@ const USAGE = `Usage:
   switch --version                Print the version and the commit it was built from
 `;
 
-const ANSWER_USAGE = `Usage: switch answer <ask-id> "<text>"\n       switch answer <ask-id> --file <path>\n`;
+const ANSWER_USAGE = `Usage: switch answer <ask> "<text>"\n       switch answer <ask> --file <path>\n`;
 const SHOW_USAGE = `Usage: switch show <task-id>\n`;
 const CLOSE_USAGE = `Usage: switch close <task-id> [--drop]\n`;
 const READY_USAGE = `Usage: switch ready <task-id>\n`;
@@ -335,7 +338,7 @@ async function main(argv: string[]): Promise<number> {
     }
     const entries = asks.map((a) => {
       const question = a.question.replace(/^(?=.)/gm, "    ");
-      return `Ask ${a.id} · task ${a.taskId} · ${oneLine(a.taskDescription)}\n${question}\n`;
+      return `Ask ${askLabel(a)} · task ${a.taskId} · ${oneLine(a.taskDescription)}\n${question}\n`;
     });
     process.stdout.write(entries.join("\n"));
     return 0;
@@ -376,7 +379,7 @@ async function main(argv: string[]): Promise<number> {
     for (const a of asks) {
       const open = a.answer === null;
       const status = !open ? "" : task.state === "attention" ? " (waiting for your answer)" : " (never answered)";
-      lines.push("", rule(`Ask ${a.id}${status}`), a.question);
+      lines.push("", rule(`Ask ${askLabel(a)}${status}`), a.question);
       if (!open) lines.push("", "Your answer:", a.answer!);
     }
     process.stdout.write(lines.join("\n") + "\n");
@@ -385,7 +388,8 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "answer") {
     const [id, ...words] = rest;
-    if (id === undefined || !/^[1-9]\d*$/.test(id) || (words.length === 0 && file === undefined)) {
+    const label = id === undefined ? undefined : parseAskLabel(id);
+    if (id === undefined || label === undefined || (words.length === 0 && file === undefined)) {
       process.stderr.write(ANSWER_USAGE);
       return 1;
     }
@@ -408,8 +412,10 @@ async function main(argv: string[]): Promise<number> {
     }
     const db = openDatabase();
     try {
-      const ask = answerAsk(db, Number(id), text);
-      process.stdout.write(`Answered ask ${ask.id}. Task ${ask.taskId} is ready for the agent.\n`);
+      const askId = findAskId(db, label);
+      if (askId === undefined) throw new UnknownAskError(id);
+      const ask = answerAsk(db, askId, text);
+      process.stdout.write(`Answered ask ${askLabel(ask)}. Task ${ask.taskId} is ready for the agent.\n`);
       return 0;
     } catch (err) {
       const refused =

@@ -383,6 +383,8 @@ export function readyTask(db: DatabaseSync, id: number): Task {
 /** What a resumed run needs: the answered ask it carries to the agent. */
 export interface Resume {
   askId: number;
+  /** The ask's label for the developer, e.g. `3-1`. */
+  label: string;
   question: string;
   answer: string;
 }
@@ -425,14 +427,14 @@ export function claimNextReadyTask(
     let claimed: ClaimedTask | undefined;
     const answered = db
       .prepare(
-        `SELECT a.id, a.task_id, a.question, a.answer
+        `SELECT a.id, a.task_id, ${SEQ_A}, a.question, a.answer
          FROM asks a JOIN tasks t ON t.id = a.task_id
          WHERE t.state = 'ready' AND a.answer IS NOT NULL AND a.delivered_at IS NULL
            AND ${free}
          ORDER BY a.answered_at ASC, a.id ASC LIMIT 1`,
       )
       .get(...busyArgs) as
-      | { id: number; task_id: number; question: string; answer: string }
+      | { id: number; task_id: number; seq: number; question: string; answer: string }
       | undefined;
     if (answered !== undefined) {
       const row = db
@@ -440,7 +442,7 @@ export function claimNextReadyTask(
         .get(answered.task_id) as unknown as TaskRow;
       claimed = {
         ...toTask(row),
-        resume: { askId: answered.id, question: answered.question, answer: answered.answer },
+        resume: { askId: answered.id, label: `${answered.task_id}-${answered.seq}`, question: answered.question, answer: answered.answer },
       };
     }
     if (claimed === undefined) {
@@ -594,6 +596,8 @@ export function markDelivered(db: DatabaseSync, askId: number): void {
 export interface Ask {
   id: number;
   taskId: number;
+  /** This ask's count among its task's asks, 1 for the first. */
+  seq: number;
   question: string;
   createdAt: string;
 }
@@ -629,15 +633,19 @@ export class AskAlreadyOpenError extends Error {
   }
 }
 
+// An ask's count among its task's asks, selected as `seq` from `asks a`.
+const SEQ_A = "(SELECT count(*) FROM asks s WHERE s.task_id = a.task_id AND s.id <= a.id) AS seq";
+
 interface AskRow {
   id: number;
   task_id: number;
+  seq: number;
   question: string;
   created_at: string;
 }
 
 function toAsk(r: AskRow): Ask {
-  return { id: r.id, taskId: r.task_id, question: r.question, createdAt: r.created_at };
+  return { id: r.id, taskId: r.task_id, seq: r.seq, question: r.question, createdAt: r.created_at };
 }
 
 // Record a question for the developer and set the task to Attention, together or not at all.
@@ -656,9 +664,10 @@ export function askDeveloper(db: DatabaseSync, taskId: number, question: string)
     try {
       row = db
         .prepare(
-          "INSERT INTO asks (task_id, question) VALUES (?, ?) RETURNING id, task_id, question, created_at",
+          "INSERT INTO asks (task_id, question) VALUES (?, ?) RETURNING id, task_id, question, created_at, 0 AS seq",
         )
         .get(taskId, question.trim()) as unknown as AskRow;
+      row.seq = (db.prepare("SELECT count(*) AS n FROM asks WHERE task_id = ?").get(taskId) as { n: number }).n;
     } catch (err) {
       if (/UNIQUE constraint failed/.test((err as Error).message)) {
         throw new AskAlreadyOpenError(taskId);
@@ -684,7 +693,7 @@ export function askDeveloper(db: DatabaseSync, taskId: number, question: string)
 export function openAskFor(db: DatabaseSync, taskId: number): Ask | undefined {
   const row = db
     .prepare(
-      "SELECT id, task_id, question, created_at FROM asks WHERE task_id = ? AND answer IS NULL",
+      `SELECT a.id, a.task_id, ${SEQ_A}, a.question, a.created_at FROM asks a WHERE a.task_id = ? AND a.answer IS NULL`,
     )
     .get(taskId) as unknown as AskRow | undefined;
   return row === undefined ? undefined : toAsk(row);
@@ -695,7 +704,7 @@ export function openAskFor(db: DatabaseSync, taskId: number): Ask | undefined {
 export function listOpenAsks(db: DatabaseSync): OpenAsk[] {
   const rows = db
     .prepare(
-      `SELECT a.id, a.task_id, a.question, a.created_at, t.description
+      `SELECT a.id, a.task_id, ${SEQ_A}, a.question, a.created_at, t.description
        FROM asks a JOIN tasks t ON t.id = a.task_id
        WHERE a.answer IS NULL AND t.state = 'attention' ORDER BY a.id ASC`,
     )
@@ -721,8 +730,8 @@ export function listAsksForTask(db: DatabaseSync, taskId: number): TaskAsk[] {
   }
   const rows = db
     .prepare(
-      `SELECT id, task_id, question, created_at, answer, answered_at
-       FROM asks WHERE task_id = ? ORDER BY id ASC`,
+      `SELECT a.id, a.task_id, ${SEQ_A}, a.question, a.created_at, a.answer, a.answered_at
+       FROM asks a WHERE a.task_id = ? ORDER BY a.id ASC`,
     )
     .all(taskId) as unknown as (AskRow & { answer: string | null; answered_at: string | null })[];
   return rows.map((r) => ({ ...toAsk(r), answer: r.answer, answeredAt: r.answered_at }));
@@ -735,22 +744,41 @@ export class EmptyAnswerError extends Error {
   }
 }
 
+/** How the developer names an ask: its task's id and its count among that task's asks, `3-1`. */
+export function askLabel(ask: { taskId: number; seq: number }): string {
+  return `${ask.taskId}-${ask.seq}`;
+}
+
+/** The label's task id and count, or undefined when `text` is not of the form `<task>-<n>`. */
+export function parseAskLabel(text: string): { taskId: number; seq: number } | undefined {
+  const m = /^([1-9]\d*)-([1-9]\d*)$/.exec(text);
+  return m === null ? undefined : { taskId: Number(m[1]), seq: Number(m[2]) };
+}
+
+/** The row id of the ask with this label, or undefined when there is none. */
+export function findAskId(db: DatabaseSync, label: { taskId: number; seq: number }): number | undefined {
+  const row = db
+    .prepare("SELECT id FROM asks WHERE task_id = ? ORDER BY id ASC LIMIT 1 OFFSET ?")
+    .get(label.taskId, label.seq - 1) as { id: number } | undefined;
+  return row?.id;
+}
+
 export class UnknownAskError extends Error {
-  constructor(askId: number) {
+  constructor(askId: number | string) {
     super(`Ask ${askId} does not exist.`);
     this.name = "UnknownAskError";
   }
 }
 
 export class AskAlreadyAnsweredError extends Error {
-  constructor(askId: number) {
+  constructor(askId: number | string) {
     super(`Ask ${askId} is already answered.`);
     this.name = "AskAlreadyAnsweredError";
   }
 }
 
 export class TaskNotInAttentionError extends Error {
-  constructor(askId: number, taskId: number, state: string) {
+  constructor(askId: number | string, taskId: number, state: string) {
     super(`Ask ${askId} cannot be answered: task ${taskId} is ${state}, not attention.`);
     this.name = "TaskNotInAttentionError";
   }
@@ -762,19 +790,20 @@ export function answerAsk(db: DatabaseSync, askId: number, text: string): Answer
   try {
     const ask = db
       .prepare(
-        `SELECT a.id, a.task_id, a.answer, t.state
+        `SELECT a.id, a.task_id, ${SEQ_A}, a.answer, t.state
          FROM asks a JOIN tasks t ON t.id = a.task_id WHERE a.id = ?`,
       )
-      .get(askId) as { id: number; task_id: number; answer: string | null; state: TaskState } | undefined;
+      .get(askId) as { id: number; task_id: number; seq: number; answer: string | null; state: TaskState } | undefined;
     if (ask === undefined) throw new UnknownAskError(askId);
-    if (ask.answer !== null) throw new AskAlreadyAnsweredError(askId);
-    if (ask.state !== "attention") throw new TaskNotInAttentionError(askId, ask.task_id, ask.state);
+    const label = `${ask.task_id}-${ask.seq}`;
+    if (ask.answer !== null) throw new AskAlreadyAnsweredError(label);
+    if (ask.state !== "attention") throw new TaskNotInAttentionError(label, ask.task_id, ask.state);
     const answer = text.trim();
     if (answer === "") throw new EmptyAnswerError();
     const row = db
       .prepare(
         `UPDATE asks SET answer = ?, answered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-         WHERE id = ? RETURNING id, task_id, question, created_at, answer, answered_at`,
+         WHERE id = ? RETURNING id, task_id, ${ask.seq} AS seq, question, created_at, answer, answered_at`,
       )
       .get(answer, askId) as unknown as AskRow & { answer: string; answered_at: string };
     db.prepare("UPDATE tasks SET state = 'ready' WHERE id = ?").run(ask.task_id);
