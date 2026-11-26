@@ -56,15 +56,15 @@ Then take a task from creation to close (same `SWITCH_HOME`). Each task's agent 
 ```bash
 mkdir /tmp/scratch && cd /tmp/scratch
 switch create "Ask me apples or pears, then write my answer to fruit.txt"
-                          # Created task 1 (ready) in /tmp/scratch (macOS: /private/tmp/scratch)
-switch tasks              # 1  doing  …
+                          # Created task default#1 (ready) in /tmp/scratch (macOS: /private/tmp/scratch)
+switch tasks              # default#1  doing  …
 switch asks               # Ask 1-1: the agent's question (task 1, its first ask)
 switch answer 1-1 "pears" # the daemon resumes the agent with your answer
 switch show 1             # the task in full: state, directory, description, every ask and answer
 switch asks               # Ask 1-2: the agent says the work is done
 switch close 1            # accept it: Closed task 1 (done).
 switch tasks              # open tasks only: No open tasks.
-switch tasks --all        # closed tasks too: 1  done  …
+switch tasks --all        # closed tasks too: default#1  done  …
 ```
 
 To abandon a task instead, `close <task-id> --drop` ends it as Dropped. A task can be closed whenever no agent is working on it (Attention, Ready or Failed); closing a Doing task is refused.
@@ -72,8 +72,8 @@ To abandon a task instead, `close <task-id> --drop` ends it as Dropped. A task c
 To write a task down without starting it, create it in the backlog; `ready` releases it for the daemon. Only a backlog task can be made ready, and a backlog task can be closed like any other:
 
 ```bash
-switch create --backlog "Add a --json option"   # Created task 2 (backlog) in /tmp/scratch
-switch tasks                                    # 2  backlog  Add a --json option
+switch create --backlog "Add a --json option"   # Created task default#2 (backlog) in /tmp/scratch
+switch tasks                                    # default#2  backlog  Add a --json option
 switch ready 2                                  # Task 2 is ready.
 ```
 
@@ -84,7 +84,7 @@ switch create --file task.md
 cat task.md | switch create --file -
 ```
 
-`switch show <task-id>` prints everything about one task: its state and when it was created, its failure reason, directory, the model (the task's own, else `SWITCH_MODEL` as set where you run `show`, else `default`), worktree and branch when it has them, its pull requests with their state (`open`, `merged`, `closed`), the full description, then every ask in order with your answer, an unanswered one marked `(waiting for your answer)`.
+`switch show <task-id>` prints everything about one task: its state and when it was created, its project, its failure reason, directory, the model (the task's own, else `SWITCH_MODEL` as set where you run `show`, else `default`), worktree and branch when it has them, its pull requests with their state (`open`, `merged`, `closed`), the full description, then every ask in order with your answer, an unanswered one marked `(waiting for your answer)`.
 
 A longer answer, too, can come from a file or standard input; line breaks are kept. Give either text or `--file`, not both:
 
@@ -94,6 +94,30 @@ echo "thanks" | switch answer 1-2 --file -
 ```
 
 `switch create --dir <path> "<description>"` puts the task's agent in `<path>` instead; a relative path is taken from where you run the command. The directory must exist, or `create` refuses. If it has been removed by the time the agent is about to start or resume, the task ends Failed (`working directory not found: <path>`). Tasks created before Switch recorded directories run where the daemon was started.
+
+### Projects
+
+Every task belongs to one project. Switch starts with one, `default`, and a task created without `--project` goes there. A task keeps its number for life, across projects; lists show it with its project, `switch#4`, and commands take the bare number.
+
+```bash
+switch project add switch                         # Added project switch.
+switch create --project switch "Add a --json option"
+                                                  # Created task switch#3 (ready) in /tmp/scratch
+switch tasks                                      # every active project's open tasks
+switch tasks --project switch                     # that project's only
+switch move 3 default                             # Moved task 3 to default (was switch).
+switch project list                               # default  2 open
+                                                  # switch   0 open
+switch project rename default inbox               # the default keeps its role under the new name
+```
+
+- A name is 1 to 32 lowercase letters, digits and hyphens, unique among all projects, archived ones included.
+- `move` works in any state, even while an agent runs: only the project changes; number, branch, worktree, log and asks stay. Moving into an archived project is refused.
+- `project archive <name>` hides a project with no open task (only Done and Dropped ones) from `project list` and its tasks from `switch tasks`; `project list --all` and `tasks --all` still show them, and `project restore <name>` brings it back. Creating a task in an archived project is refused.
+- `project remove <name>` deletes a project that has no task at all; one with history can only be archived.
+- The default project can be renamed, never archived or removed.
+
+The daemon runs Ready tasks from every project the same way; its log still says `Task 4`.
 
 ### Tasks in a git repository
 
@@ -106,7 +130,7 @@ An answered task goes back to Ready and is resumed before any task not yet start
 A Failed task can be put back to work:
 
 ```bash
-switch tasks              # 1  failed  …  (exit code 1)
+switch tasks              # default#1  failed  …  (exit code 1)
 switch retry 1            # Task 1 is ready again; its session will be resumed.
 switch retry 1 --fresh    # … or start over in a new session, from the description
 ```

@@ -56,6 +56,24 @@ import {
   registerPullRequest,
   TaskClosedError,
   tasksClosableByMerge,
+  addProject,
+  archiveProject,
+  DefaultProjectError,
+  getProject,
+  listProjects,
+  moveTask,
+  ProjectAlreadyArchivedError,
+  ProjectArchivedError,
+  ProjectExistsError,
+  ProjectHasOpenTasksError,
+  ProjectHasTasksError,
+  ProjectNameError,
+  ProjectNotArchivedError,
+  removeProject,
+  renameProject,
+  restoreProject,
+  TaskAlreadyInProjectError,
+  UnknownProjectError,
 } from "../src/core/index.js";
 
 let home: string;
@@ -71,10 +89,20 @@ afterEach(() => {
 const version = (db: ReturnType<typeof openDatabase>) =>
   (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
 
+// Every task row with its project column left out, for comparing with a database
+// from before projects (step 11), whose rows all land in the default project, id 1.
+const tasksWithoutProject = (db: ReturnType<typeof openDatabase>) =>
+  (db.prepare("SELECT * FROM tasks ORDER BY id").all() as Record<string, unknown>[]).map(
+    ({ project_id, ...rest }) => {
+      expect(project_id).toBe(1);
+      return rest;
+    },
+  );
+
 describe("core", () => {
-  it("creates the tables and sets user_version 10 on a new database", () => {
+  it("creates the tables and sets user_version 11 on a new database", () => {
     const db = openDatabase();
-    expect(version(db)).toBe(10);
+    expect(version(db)).toBe(11);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'tasks'").get()).toBeTruthy();
     db.close();
   });
@@ -82,7 +110,7 @@ describe("core", () => {
   it("does not re-apply steps when opened twice", () => {
     openDatabase().close();
     const db = openDatabase();
-    expect(version(db)).toBe(10);
+    expect(version(db)).toBe(11);
     db.close();
   });
 
@@ -132,7 +160,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 7");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(10);
+    expect(version(db)).toBe(11);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old task", model: null }]);
     db.close();
   });
@@ -183,7 +211,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 5");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(10);
+    expect(version(db)).toBe(11);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", dir: null, worktree: null, branch: null },
     ]);
@@ -246,7 +274,7 @@ describe("core", () => {
     old.exec("PRAGMA user_version = 1");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(10);
+    expect(version(db)).toBe(11);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", state: "ready", sessionId: null, failureReason: null },
     ]);
@@ -339,7 +367,7 @@ describe("asks", () => {
     old.exec("PRAGMA user_version = 2");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(10);
+    expect(version(db)).toBe(11);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", failureReason: "boom" }]);
     expect(asksRows(db)).toEqual([]);
     db.close();
@@ -465,7 +493,7 @@ describe("answers", () => {
     old.exec("PRAGMA user_version = 3");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(10);
+    expect(version(db)).toBe(11);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", state: "attention", sessionId: "s-1" }]);
     expect(asksRows(db)).toMatchObject([
       { id: 1, task_id: 1, question: "old question", answer: null, delivered_at: null },
@@ -683,8 +711,8 @@ describe("closing", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(10);
-    expect(snapshot(db)).toEqual(before);
+    expect(version(db)).toBe(11);
+    expect({ ...snapshot(db), tasks: tasksWithoutProject(db) }).toEqual(before);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(db.prepare("PRAGMA foreign_key_list(asks)").all()).toMatchObject([
       { table: "tasks", from: "task_id", to: "id" },
@@ -987,7 +1015,7 @@ describe("backup before a schema change", () => {
   it("copies an older database aside before upgrading it", () => {
     makeV1Database();
     const db = openDatabase();
-    expect(version(db)).toBe(10);
+    expect(version(db)).toBe(11);
     db.close();
     const files = backups();
     expect(files).toHaveLength(1);
@@ -1222,8 +1250,8 @@ describe("backlog", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(10);
-    expect(db.prepare("SELECT * FROM tasks ORDER BY id").all()).toEqual(before.tasks);
+    expect(version(db)).toBe(11);
+    expect(tasksWithoutProject(db)).toEqual(before.tasks);
     expect(db.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before.asks);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(createTask(db, "next", home, undefined, "backlog")).toMatchObject({ id: 9, state: "backlog" });
@@ -1239,12 +1267,18 @@ describe("pull requests", () => {
   const TWO = "https://github.com/acme/widgets/pull/2";
 
   it("adds the table to an existing database, leaving tasks alone", () => {
-    const first = openDatabase();
-    createTask(first, "kept", home);
-    first.exec("DROP TABLE pull_requests; PRAGMA user_version = 9");
+    const first = new DatabaseSync(join(home, "switch.db"));
+    first.exec(`CREATE TABLE tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      description TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'ready',
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      session_id TEXT, failure_reason TEXT, dir TEXT, worktree TEXT, branch TEXT, model TEXT
+    )`);
+    first.exec("INSERT INTO tasks (description) VALUES ('kept'); PRAGMA user_version = 9");
     first.close();
     const db = openDatabase();
-    expect(version(db)).toBe(10);
+    expect(version(db)).toBe(11);
     expect(listTasks(db).map((t) => t.description)).toEqual(["kept"]);
     expect(listPullRequests(db, 1)).toEqual([]);
     db.close();
@@ -1437,6 +1471,261 @@ describe("claiming around busy directories", () => {
     db.exec("UPDATE tasks SET dir = NULL");
     expect(claimNextReadyTask(db, { dirs: [a], defaultDir: a })).toBeUndefined();
     expect(claimNextReadyTask(db, { dirs: [a] })).toMatchObject({ id: 1 });
+    db.close();
+  });
+});
+
+describe("projects", () => {
+  // A database as step 10 left it: tasks in every state, asks, pull requests, and a
+  // gap in the ids (task 8 was deleted), so the sequence must be carried over.
+  function makeV10Database(): void {
+    const old = new DatabaseSync(join(home, "switch.db"));
+    old.exec(`CREATE TABLE tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+      state TEXT NOT NULL DEFAULT 'ready'
+        CHECK (state IN ('backlog','ready','doing','attention','done','failed','dropped')),
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      session_id TEXT, failure_reason TEXT, dir TEXT, worktree TEXT, branch TEXT, model TEXT
+    )`);
+    old.exec(`CREATE TABLE asks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL REFERENCES tasks(id),
+      question TEXT NOT NULL CHECK (length(trim(question)) > 0),
+      answer TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      answered_at TEXT,
+      delivered_at TEXT
+    );
+    CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL`);
+    old.exec(`CREATE TABLE pull_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL REFERENCES tasks(id),
+      url TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','merged','closed')),
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      UNIQUE (task_id, url)
+    )`);
+    old.exec(`INSERT INTO tasks (id, description, state, session_id, failure_reason, dir, worktree, branch, model) VALUES
+      (1, 'backlog one', 'backlog', NULL, NULL, '/d/1', NULL, NULL, NULL),
+      (2, 'doing one', 'doing', 's-2', NULL, '/d/2', '/w/2', 'switch/task-2', 'opus'),
+      (3, 'attention one', 'attention', 's-3', NULL, NULL, NULL, NULL, NULL),
+      (4, 'done one', 'done', 's-4', NULL, '/d/4', NULL, 'switch/task-4', 'haiku'),
+      (5, 'failed one', 'failed', 's-5', 'boom', '/d/5', NULL, NULL, NULL),
+      (6, 'dropped one', 'dropped', NULL, NULL, '/d/6', NULL, NULL, NULL),
+      (8, 'deleted', 'ready', NULL, NULL, NULL, NULL, NULL, NULL)`);
+    old.exec("DELETE FROM tasks WHERE id = 8");
+    old.exec("INSERT INTO asks (task_id, question) VALUES (3, 'open q')");
+    old.exec("INSERT INTO pull_requests (task_id, url) VALUES (2, 'https://github.com/a/b/pull/1')");
+    old.exec("PRAGMA user_version = 10");
+    old.close();
+  }
+
+  it("upgrades a step-10 database: every task lands in default, nothing lost, a backup taken", () => {
+    makeV10Database();
+    const old = new DatabaseSync(join(home, "switch.db"), { readOnly: true });
+    const before = {
+      tasks: old.prepare("SELECT * FROM tasks ORDER BY id").all(),
+      asks: old.prepare("SELECT * FROM asks ORDER BY id").all(),
+      pullRequests: old.prepare("SELECT * FROM pull_requests ORDER BY id").all(),
+    };
+    old.close();
+    const db = openDatabase();
+    expect(version(db)).toBe(11);
+    expect(tasksWithoutProject(db)).toEqual(before.tasks);
+    expect(db.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before.asks);
+    expect(db.prepare("SELECT * FROM pull_requests ORDER BY id").all()).toEqual(before.pullRequests);
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    expect(listTasks(db, { all: true }).map((t) => t.project)).toEqual(Array(6).fill("default"));
+    expect(listProjects(db)).toMatchObject([{ name: "default", isDefault: true, archivedAt: null, openTasks: 4 }]);
+    expect(createTask(db, "next", home).id).toBe(9);
+    db.close();
+    expect(readdirSync(join(home, "backups"))).toEqual([expect.stringMatching(/^switch-v10-.*\.db$/)]);
+  });
+
+  it("makes a new database with one project, default, marked as the default", () => {
+    const db = openDatabase();
+    expect(listProjects(db, { all: true })).toMatchObject([
+      { name: "default", isDefault: true, archivedAt: null, openTasks: 0 },
+    ]);
+    db.close();
+  });
+
+  it("enforces a project on every task, and a known one, at the database", () => {
+    const db = openDatabase();
+    expect(() => db.exec("INSERT INTO tasks (description) VALUES ('x')")).toThrow(/NOT NULL/);
+    expect(() => db.exec("INSERT INTO tasks (description, project_id) VALUES ('x', 99)")).toThrow(/FOREIGN KEY/);
+    expect(() => db.exec("INSERT INTO projects (name) VALUES ('Bad')")).toThrow(/CHECK/);
+    expect(() => db.exec("INSERT INTO projects (name, is_default) VALUES ('two', 1)")).toThrow(/UNIQUE/);
+    db.close();
+  });
+
+  it("adds a project, and creates a task in it", () => {
+    const db = openDatabase();
+    expect(addProject(db, "switch")).toMatchObject({ name: "switch", isDefault: false, archivedAt: null, openTasks: 0 });
+    expect(createTask(db, "a", home, undefined, "ready", "switch")).toMatchObject({ id: 1, project: "switch" });
+    expect(createTask(db, "b", home).project).toBe("default");
+    expect(getTask(db, 1).project).toBe("switch");
+    db.close();
+  });
+
+  it.each(["", "Bad", "a_b", "with space", "x".repeat(33), "é"])("refuses the project name %j", (name) => {
+    const db = openDatabase();
+    expect(() => addProject(db, name)).toThrow(ProjectNameError);
+    expect(() => renameProject(db, "default", name)).toThrow(ProjectNameError);
+    expect(listProjects(db).map((p) => p.name)).toEqual(["default"]);
+    db.close();
+  });
+
+  it("accepts 32 characters of lowercase letters, digits and hyphens", () => {
+    const db = openDatabase();
+    const name = "a-1".repeat(10) + "zz";
+    expect(addProject(db, name).name).toBe(name);
+    db.close();
+  });
+
+  it("refuses a duplicate name, an archived project's included", () => {
+    const db = openDatabase();
+    addProject(db, "old");
+    archiveProject(db, "old");
+    expect(() => addProject(db, "old")).toThrow(ProjectExistsError);
+    expect(() => addProject(db, "default")).toThrow(ProjectExistsError);
+    addProject(db, "new");
+    expect(() => renameProject(db, "new", "old")).toThrow(ProjectExistsError);
+    expect(() => renameProject(db, "new", "new")).toThrow(ProjectExistsError);
+    db.close();
+  });
+
+  it("refuses an unknown project everywhere", () => {
+    const db = openDatabase();
+    createTask(db, "a", home);
+    expect(() => createTask(db, "b", home, undefined, "ready", "nope")).toThrow(UnknownProjectError);
+    expect(() => listTasks(db, { project: "nope" })).toThrow(UnknownProjectError);
+    expect(() => getProject(db, "nope")).toThrow(UnknownProjectError);
+    expect(() => renameProject(db, "nope", "yes")).toThrow(UnknownProjectError);
+    expect(() => archiveProject(db, "nope")).toThrow(UnknownProjectError);
+    expect(() => restoreProject(db, "nope")).toThrow(UnknownProjectError);
+    expect(() => removeProject(db, "nope")).toThrow(UnknownProjectError);
+    expect(() => moveTask(db, 1, "nope")).toThrow(UnknownProjectError);
+    expect(listTasks(db, { all: true })).toHaveLength(1);
+    db.close();
+  });
+
+  it("lists one project's tasks; counts open tasks, Backlog included, closed ones not", () => {
+    const db = openDatabase();
+    addProject(db, "switch");
+    createTask(db, "a", home, undefined, "backlog", "switch");
+    createTask(db, "b", home, undefined, "ready", "switch");
+    createTask(db, "c", home);
+    closeTask(db, 2, "done");
+    expect(listTasks(db, { project: "switch" }).map((t) => t.id)).toEqual([1]);
+    expect(listTasks(db, { project: "switch", all: true }).map((t) => t.id)).toEqual([1, 2]);
+    expect(listTasks(db).map((t) => t.id)).toEqual([1, 3]);
+    expect(listProjects(db).map((p) => [p.name, p.openTasks])).toEqual([
+      ["default", 1],
+      ["switch", 1],
+    ]);
+    db.close();
+  });
+
+  it("renames the default project and keeps its role: create without a project goes to it", () => {
+    const db = openDatabase();
+    createTask(db, "a", home);
+    expect(renameProject(db, "default", "inbox")).toMatchObject({ name: "inbox", isDefault: true });
+    expect(getTask(db, 1).project).toBe("inbox");
+    expect(createTask(db, "b", home).project).toBe("inbox");
+    expect(() => archiveProject(db, "inbox")).toThrow(DefaultProjectError);
+    db.close();
+  });
+
+  it("archives a project with only closed tasks, hides it, and restores it", () => {
+    const db = openDatabase();
+    addProject(db, "switch");
+    createTask(db, "a", home, undefined, "ready", "switch");
+    closeTask(db, 1, "dropped");
+    expect(archiveProject(db, "switch").archivedAt).toMatch(/^\d{4}-/);
+    expect(listProjects(db).map((p) => p.name)).toEqual(["default"]);
+    expect(listProjects(db, { all: true }).map((p) => p.name)).toEqual(["default", "switch"]);
+    expect(listTasks(db, { all: true }).map((t) => t.id)).toEqual([1]);
+    expect(listTasks(db, { project: "switch", all: true }).map((t) => t.id)).toEqual([1]);
+    expect(() => archiveProject(db, "switch")).toThrow(ProjectAlreadyArchivedError);
+    expect(restoreProject(db, "switch").archivedAt).toBeNull();
+    expect(() => restoreProject(db, "switch")).toThrow(ProjectNotArchivedError);
+    expect(listProjects(db).map((p) => p.name)).toEqual(["default", "switch"]);
+    db.close();
+  });
+
+  it("refuses to archive a project with an open task, saying how many", () => {
+    const db = openDatabase();
+    addProject(db, "switch");
+    createTask(db, "a", home, undefined, "backlog", "switch");
+    createTask(db, "b", home, undefined, "ready", "switch");
+    expect(() => archiveProject(db, "switch")).toThrow(new ProjectHasOpenTasksError("switch", 2));
+    expect(getProject(db, "switch").archivedAt).toBeNull();
+    db.close();
+  });
+
+  it("refuses to archive or remove the default project", () => {
+    const db = openDatabase();
+    expect(() => archiveProject(db, "default")).toThrow(DefaultProjectError);
+    expect(() => removeProject(db, "default")).toThrow(DefaultProjectError);
+    expect(listProjects(db).map((p) => p.name)).toEqual(["default"]);
+    db.close();
+  });
+
+  it("removes an empty project, and refuses one with a closed task", () => {
+    const db = openDatabase();
+    addProject(db, "scratch");
+    removeProject(db, "scratch");
+    expect(listProjects(db, { all: true }).map((p) => p.name)).toEqual(["default"]);
+    addProject(db, "switch");
+    createTask(db, "a", home, undefined, "ready", "switch");
+    closeTask(db, 1, "done");
+    expect(() => removeProject(db, "switch")).toThrow(ProjectHasTasksError);
+    archiveProject(db, "switch");
+    expect(() => removeProject(db, "switch")).toThrow(ProjectHasTasksError);
+    expect(getTask(db, 1).project).toBe("switch");
+    db.close();
+  });
+
+  it("refuses to create a task in, or move one into, an archived project", () => {
+    const db = openDatabase();
+    addProject(db, "old");
+    archiveProject(db, "old");
+    createTask(db, "a", home);
+    expect(() => createTask(db, "b", home, undefined, "ready", "old")).toThrow(ProjectArchivedError);
+    expect(() => moveTask(db, 1, "old")).toThrow(ProjectArchivedError);
+    expect(listTasks(db, { all: true }).map((t) => [t.id, t.project])).toEqual([[1, "default"]]);
+    db.close();
+  });
+
+  it("moves a Doing task: only its project changes, its asks and pull requests stay", () => {
+    const db = openDatabase();
+    addProject(db, "switch");
+    createTask(db, "a", home);
+    claimNextReadyTask(db);
+    recordWorktree(db, 1, "/w/task-1", "switch/task-1");
+    registerPullRequest(db, 1, "https://github.com/a/b/pull/1");
+    const before = getTask(db, 1);
+    expect(before.state).toBe("doing");
+    const asksBefore = db.prepare("SELECT * FROM asks").all();
+    const { task, from } = moveTask(db, 1, "switch");
+    expect(from).toBe("default");
+    expect(task).toEqual({ ...before, project: "switch" });
+    expect(getTask(db, 1)).toEqual({ ...before, project: "switch" });
+    expect(db.prepare("SELECT * FROM asks").all()).toEqual(asksBefore);
+    expect(listPullRequests(db, 1)).toHaveLength(1);
+    // The agent can still ask: the task is still Doing.
+    askDeveloper(db, 1, "q?");
+    expect(listOpenAsks(db)).toMatchObject([{ taskId: 1, taskProject: "switch" }]);
+    db.close();
+  });
+
+  it("refuses to move an unknown task, or a task into its own project", () => {
+    const db = openDatabase();
+    createTask(db, "a", home);
+    expect(() => moveTask(db, 99, "default")).toThrow(UnknownTaskError);
+    expect(() => moveTask(db, 1, "default")).toThrow(TaskAlreadyInProjectError);
     db.close();
   });
 });
