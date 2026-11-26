@@ -17,6 +17,7 @@ import {
 } from "../src/core/index.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { ASK_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
+import { firstLine } from "../src/daemon/notify.js";
 import {
   AGENT_INSTRUCTIONS,
   RETRY_PROMPT,
@@ -39,6 +40,9 @@ const ENV_KEYS = [
   "SWITCH_GH_BIN",
   "FAKE_GH_STATES",
   "FAKE_GH_RECORD",
+  "SWITCH_NOTIFY_CMD",
+  "FAKE_NOTIFIER_RECORD",
+  "FAKE_NOTIFIER_EXIT",
 ];
 
 let home: string;
@@ -58,9 +62,11 @@ beforeEach(() => {
   process.env.SWITCH_HOME = home;
   process.env.SWITCH_CLAUDE_BIN = FAKE_AGENT;
   process.env.FAKE_AGENT_RECORD = record;
+  process.env.SWITCH_NOTIFY = "off"; // as vitest.config.ts sets it; the notification tests turn it on
 });
 afterEach(async () => {
   for (const d of daemons) await d.stop();
+  process.env.SWITCH_NOTIFY = "off";
   for (const k of ENV_KEYS) delete process.env[k];
   rmSync(home, { recursive: true, force: true });
 });
@@ -1479,4 +1485,115 @@ describe("several agents at once", () => {
     expect(mostAtOnce()).toBe(2);
     await until(allSettled(3), "all to end");
   });
+});
+
+describe("notifications", () => {
+  const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
+  let notified: string;
+  const notifications = (): string[][] =>
+    existsSync(notified)
+      ? readFileSync(notified, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))
+      : [];
+  const runs = (...plans: object[]) => {
+    process.env.FAKE_AGENT_RUNS = JSON.stringify(plans);
+  };
+  // Long enough for a notifier that was started to have written its line.
+  const pause = () => new Promise((r) => setTimeout(r, 300));
+
+  beforeEach(() => {
+    notified = join(home, "notified.jsonl");
+    delete process.env.SWITCH_NOTIFY;
+    process.env.SWITCH_NOTIFY_CMD = FAKE_NOTIFIER;
+    process.env.FAKE_NOTIFIER_RECORD = notified;
+  });
+
+  it("is off for the test suite unless a test turns it on", async () => {
+    const { default: config } = await import("../vitest.config.js");
+    expect((config as { test?: { env?: Record<string, string> } }).test?.env?.SWITCH_NOTIFY).toBe("off");
+  });
+
+  it("notifies once per ask, with the first non-empty line of the question", async () => {
+    // Task 1 fails without asking, so the ask's number (1) differs from its task's (2):
+    // the title carries the ask's, the one `switch answer` takes.
+    runs({}, { ask: "\n  Tea or coffee?  \nTake your time." });
+    addTask("x");
+    addTask("y");
+    await start();
+    await until(waiting(2), "the ask");
+    await until(() => notifications().length > 1, "the notifications");
+    await pause();
+    expect(notifications()).toEqual([
+      ["Switch — task 1 failed", "exited without asking"],
+      ["Switch — task 2 needs you (ask 1)", "Tea or coffee?"],
+    ]);
+    expect(stateOf(2).state).toBe("attention");
+  });
+
+  it("cuts the message at 120 characters", async () => {
+    process.env.FAKE_AGENT_ASK = "q".repeat(300);
+    addTask("x");
+    await start();
+    await until(() => notifications().length > 0, "the notification");
+    expect(notifications()[0]![1]).toBe("q".repeat(120));
+    expect(firstLine("\n\n")).toBe("");
+  });
+
+  it("notifies once per failure, with the reason", async () => {
+    addTask("x");
+    addTask("y");
+    await start();
+    await until(() => settled(1)() && settled(2)(), "both tasks to fail");
+    await until(() => notifications().length > 1, "the notifications");
+    await pause();
+    expect(notifications()).toEqual([
+      ["Switch — task 1 failed", "exited without asking"],
+      ["Switch — task 2 failed", "exited without asking"],
+    ]);
+  });
+
+  it("does not notify when a task is interrupted by the daemon stopping", async () => {
+    process.env.FAKE_AGENT_SLEEP_MS = "30000";
+    addTask("x");
+    const daemon = await start();
+    await until(() => records().length > 0, "the agent to start");
+    await daemon.stop();
+    await pause();
+    expect(stateOf(1).state).toBe("ready");
+    expect(notifications()).toEqual([]);
+  });
+
+  it("sends nothing with SWITCH_NOTIFY=off, and the ask is still recorded", async () => {
+    process.env.SWITCH_NOTIFY = "off";
+    runs({ ask: "Cats or dogs?" }, {});
+    addTask("x");
+    addTask("y");
+    await start();
+    await until(() => waiting(1)() && settled(2)(), "an ask and a failure");
+    await pause();
+    expect(notifications()).toEqual([]);
+    expect(openAsks().map((a) => a.question)).toEqual(["Cats or dogs?"]);
+  });
+
+  for (const [what, setUp, why] of [
+    ["exits non-zero", () => (process.env.FAKE_NOTIFIER_EXIT = "7"), "exit code 7"],
+    ["does not exist", () => (process.env.SWITCH_NOTIFY_CMD = join(home, "no-such-notifier")), "ENOENT"],
+  ] as const) {
+    it(`changes nothing for the task when the notifier ${what}, and says so once`, async () => {
+      setUp();
+      runs({ ask: "Tea or coffee?" }, {});
+      addTask("x");
+      addTask("y");
+      await start();
+      await until(() => waiting(1)() && settled(2)(), "an ask and a failure");
+      await until(() => lines.some((l) => l.includes("Notifications:")), "the failure line");
+      await pause();
+      expect(stateOf(1).state).toBe("attention");
+      expect(openAsks().map((a) => a.question)).toEqual(["Tea or coffee?"]);
+      expect(stateOf(2)).toMatchObject({ state: "failed", failureReason: "exited without asking" });
+      const said = lines.filter((l) => l.includes("Notifications:"));
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain(`${process.env.SWITCH_NOTIFY_CMD} failed`);
+      expect(said[0]).toContain(why);
+    });
+  }
 });
