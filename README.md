@@ -4,11 +4,11 @@
 
 Switch is a task workspace for a developer who runs several Claude Code sessions in parallel. Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue. Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
 
-**Status:** The full loop runs from the command line. You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default). When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch asks` shows the question. `switch answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch close` ends the task as Done; `switch close --drop` ends it as Dropped. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
+**Status:** The full loop runs from the command line. You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default). When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch asks` shows the question. `switch answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch close` ends the task as Done; `switch close --drop` ends it as Dropped. A task whose agent opened a pull request closes by itself as Done once you merge it. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
 
 ## Install
 
-Needs Node 24 or newer, and the `claude` command for the daemon. From a checkout:
+Needs Node 24 or newer, and the `claude` command for the daemon. The daemon uses `gh` (logged in) to see merged pull requests; without it everything else works. From a checkout:
 
 ```bash
 npm install
@@ -84,7 +84,7 @@ switch create --file task.md
 cat task.md | switch create --file -
 ```
 
-`switch show <task-id>` prints everything about one task: its state and when it was created, its failure reason, directory, the model (the task's own, else `SWITCH_MODEL` as set where you run `show`, else `default`), worktree and branch when it has them, the full description, then every ask in order with your answer, an unanswered one marked `(waiting for your answer)`.
+`switch show <task-id>` prints everything about one task: its state and when it was created, its failure reason, directory, the model (the task's own, else `SWITCH_MODEL` as set where you run `show`, else `default`), worktree and branch when it has them, its pull requests with their state (`open`, `merged`, `closed`), the full description, then every ask in order with your answer, an unanswered one marked `(waiting for your answer)`.
 
 A longer answer, too, can come from a file or standard input; line breaks are kept. Give either text or `--file`, not both:
 
@@ -131,10 +131,22 @@ An agent working in a worktree follows one routine:
 1. It reads the repository's `CLAUDE.md` (or `README.md`) and follows it; where that is stricter than the routine, it wins.
 2. It sends you a plan with `ask` before changing any file: what it will change, how it will test it, what it is unsure about. Write "the plan is approved in advance" in the task description to skip this step.
 3. After your approval, it makes the change with tests on the task's branch and runs the repository's checks.
-4. It commits, pushes the branch and opens a pull request with `gh pr create`. With no remote, it skips the push and the pull request and says so.
+4. It commits, pushes the branch, opens a pull request with `gh pr create` and registers it on the task. With no remote, it skips the push and the pull request and says so.
 5. It reports through `ask`: what it did, the pull request link, how to check it by hand.
 
-If your answer asks for changes, it makes them on the same branch and reports again. It never merges the pull request; that, and closing the task, are yours.
+If your answer asks for changes, it makes them on the same branch and reports again. It never merges the pull request; that is yours.
+
+### Merging closes the task
+
+Merge the pull request on GitHub and the task closes as Done, within about a minute: the daemon logs `Task 4: done — pull request merged (<url>)` and removes the worktree as for any closed task. There is no need to run `switch close`, which stays for work without a pull request, and for dropping a task.
+
+- The daemon asks GitHub about each registered pull request about once a minute, and once when it starts, so a merge made while it was stopped is seen at the next `switch start`.
+- A task closes only when no agent is working on it. If you merge while the agent is still running, the task closes when the agent stops.
+- With several pull requests on one task, it closes when at least one is merged and none is still open. A pull request closed without merging never closes the task by itself.
+- The task closes even if its last question is unanswered: merging is the answer.
+- If `gh` is missing, not logged in, or fails, the daemon says so once (`Pull requests are not being checked: …`) and keeps trying; no task fails because of it. `switch close` still works.
+
+Switch only reads the pull request's state. It never merges, closes or comments.
 
 ## More
 

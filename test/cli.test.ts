@@ -77,7 +77,7 @@ describe("cli", () => {
     const first = run("tasks");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 9; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 10; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("tasks").err).toBe("");
@@ -549,6 +549,27 @@ describe("cli", () => {
           "\n" +
           "x\n",
       );
+    });
+
+    it("lists the task's pull requests with their state, and no section without any", () => {
+      runIn(home, "create", "x");
+      runIn(home, "create", "y");
+      sql(`${created}; INSERT INTO pull_requests (task_id, url, state) VALUES
+           (1, 'https://github.com/acme/widgets/pull/1', 'merged'),
+           (1, 'https://github.com/acme/widgets/pull/2', 'open'),
+           (2, 'https://github.com/acme/widgets/pull/3', 'closed')`);
+      expect(utc("show", "1").out).toBe(
+        "Task 1 · ready · created 2026-11-25 14:02\n" +
+          `Directory: ${home}\n` +
+          "Model: default\n" +
+          "Pull requests:\n" +
+          "  https://github.com/acme/widgets/pull/1  merged\n" +
+          "  https://github.com/acme/widgets/pull/2  open\n" +
+          "\n" +
+          "x\n",
+      );
+      sql("DELETE FROM pull_requests");
+      expect(utc("show", "1").out).not.toMatch(/Pull requests/);
     });
 
     it("shows a closed task, its unanswered ask marked as never answered", () => {

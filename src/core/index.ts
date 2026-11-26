@@ -106,6 +106,16 @@ const MIGRATIONS: string[] = [
    INSERT INTO sqlite_sequence (name, seq) SELECT 'tasks', seq FROM tasks_seq;
    DROP TABLE temp.tasks_copy;
    DROP TABLE temp.tasks_seq`,
+  // The pull requests an agent registered on its task, and what the daemon last
+  // learned of each from GitHub.
+  `CREATE TABLE pull_requests (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id    INTEGER NOT NULL REFERENCES tasks(id),
+    url        TEXT NOT NULL,
+    state      TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','merged','closed')),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    UNIQUE (task_id, url)
+  )`,
 ];
 
 export function switchHome(): string {
@@ -774,4 +784,125 @@ export function answerAsk(db: DatabaseSync, askId: number, text: string): Answer
     db.exec("ROLLBACK");
     throw err;
   }
+}
+
+export type PullRequestState = "open" | "merged" | "closed";
+
+/** A pull request registered on a task, with its state as last learned from GitHub. */
+export interface PullRequest {
+  id: number;
+  taskId: number;
+  url: string;
+  state: PullRequestState;
+  createdAt: string;
+}
+
+interface PullRequestRow {
+  id: number;
+  task_id: number;
+  url: string;
+  state: PullRequestState;
+  created_at: string;
+}
+
+const PR_COLUMNS = "id, task_id, url, state, created_at";
+
+function toPullRequest(r: PullRequestRow): PullRequest {
+  return { id: r.id, taskId: r.task_id, url: r.url, state: r.state, createdAt: r.created_at };
+}
+
+const PULL_REQUEST_URL = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*$/;
+
+export class PullRequestUrlError extends Error {
+  constructor(url: string) {
+    super(
+      `"${url}" is not a pull request link. Give the full link, exactly of the form https://github.com/<owner>/<repo>/pull/<number>.`,
+    );
+    this.name = "PullRequestUrlError";
+  }
+}
+
+export class TaskClosedError extends Error {
+  constructor(taskId: number, state: string) {
+    super(`Task ${taskId} is closed (${state}); a pull request cannot be registered on it.`);
+    this.name = "TaskClosedError";
+  }
+}
+
+// Record a pull request on an open task, to be watched. Only a GitHub pull request
+// link is accepted. The same link again changes nothing: `added` is then false.
+export function registerPullRequest(
+  db: DatabaseSync,
+  taskId: number,
+  url: string,
+): { pullRequest: PullRequest; added: boolean } {
+  const link = url.trim();
+  if (!PULL_REQUEST_URL.test(link)) throw new PullRequestUrlError(link);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(taskId) as
+      | { state: TaskState }
+      | undefined;
+    if (task === undefined) throw new UnknownTaskError(taskId);
+    if (task.state === "done" || task.state === "dropped") throw new TaskClosedError(taskId, task.state);
+    const inserted = db
+      .prepare(
+        `INSERT INTO pull_requests (task_id, url) VALUES (?, ?)
+         ON CONFLICT (task_id, url) DO NOTHING RETURNING ${PR_COLUMNS}`,
+      )
+      .get(taskId, link) as unknown as PullRequestRow | undefined;
+    const row =
+      inserted ??
+      (db
+        .prepare(`SELECT ${PR_COLUMNS} FROM pull_requests WHERE task_id = ? AND url = ?`)
+        .get(taskId, link) as unknown as PullRequestRow);
+    db.exec("COMMIT");
+    return { pullRequest: toPullRequest(row), added: inserted !== undefined };
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+// A task's pull requests, in the order they were registered.
+export function listPullRequests(db: DatabaseSync, taskId: number): PullRequest[] {
+  const rows = db
+    .prepare(`SELECT ${PR_COLUMNS} FROM pull_requests WHERE task_id = ? ORDER BY id ASC`)
+    .all(taskId) as unknown as PullRequestRow[];
+  return rows.map(toPullRequest);
+}
+
+// The pull requests still to watch: open ones whose task is not closed, oldest first.
+export function openPullRequestsOfOpenTasks(db: DatabaseSync): PullRequest[] {
+  const rows = db
+    .prepare(
+      `SELECT p.id, p.task_id, p.url, p.state, p.created_at
+       FROM pull_requests p JOIN tasks t ON t.id = p.task_id
+       WHERE p.state = 'open' AND t.state NOT IN ('done','dropped') ORDER BY p.id ASC`,
+    )
+    .all() as unknown as PullRequestRow[];
+  return rows.map(toPullRequest);
+}
+
+// Record what GitHub says of a pull request.
+export function recordPullRequestState(db: DatabaseSync, id: number, state: PullRequestState): void {
+  db.prepare("UPDATE pull_requests SET state = ? WHERE id = ?").run(state, id);
+}
+
+// Open tasks a merge can close now: no agent is running on them (not Doing), at
+// least one of their pull requests is merged and none is still open. Each comes
+// with its first merged pull request. Closing is `closeTask`.
+export function tasksClosableByMerge(db: DatabaseSync): { taskId: number; url: string }[] {
+  return db
+    .prepare(
+      `SELECT t.id AS taskId,
+              (SELECT url FROM pull_requests WHERE task_id = t.id AND state = 'merged'
+               ORDER BY id ASC LIMIT 1) AS url
+       FROM tasks t
+       WHERE t.state NOT IN ('doing','done','dropped')
+         AND EXISTS (SELECT 1 FROM pull_requests WHERE task_id = t.id AND state = 'merged')
+         AND NOT EXISTS (SELECT 1 FROM pull_requests WHERE task_id = t.id AND state = 'open')
+       ORDER BY t.id ASC`,
+    )
+    .all() as unknown as { taskId: number; url: string }[];
 }

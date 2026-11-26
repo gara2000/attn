@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A stand-in for `claude` in tests. Records how it was called, optionally calls
-// the `ask` tool, optionally sleeps, and exits with the code in FAKE_AGENT_EXIT (default 0).
+// the `pull_request` tool, then the `ask` tool, optionally sleeps, and exits with the code in FAKE_AGENT_EXIT (default 0).
 //   FAKE_AGENT_RECORD     file to append one JSON line to (at start, after each ask, at end);
 //                         the start line carries the --mcp-config file's contents
 //   FAKE_AGENT_ASK        a question: read the file after --mcp-config and call `ask` with it
@@ -8,7 +8,8 @@
 //   FAKE_AGENT_SLEEP_MS   how long to run before exiting
 //   FAKE_AGENT_EXIT       exit code
 //   FAKE_AGENT_RUNS       JSON array, one entry per run in order (counted from the record file):
-//                         {"ask": "q", "askTimes": n, "sleepMs": n, "exit": n}; when set it
+//                         {"ask": "q", "askTimes": n, "sleepMs": n, "exit": n,
+//                          "pullRequests": ["url", ...]}; when set it
 //                         replaces the four variables above, so {} asks nothing and exits 0
 //                         A run may also have "errorResult": "text": its last output line is then
 //                         a Claude Code result marked as an error, with that text
@@ -43,12 +44,18 @@ const configAt = args.indexOf("--mcp-config");
 const mcpConfig = configAt >= 0 ? readFileSync(args[configAt + 1], "utf8") : undefined;
 note("start", { mcpConfig, run: runIndex + 1 });
 
-if (plan.ask !== undefined) {
+const pullRequests = plan.pullRequests ?? [];
+if (plan.ask !== undefined || pullRequests.length > 0) {
   const config = JSON.parse(mcpConfig);
   const { url, headers } = config.mcpServers.switch;
   const client = new Client({ name: "fake-agent", version: "0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }));
-  const times = Number(plan.askTimes ?? 1);
+  // Each link is registered with `pull_request` before asking, as the routine says.
+  for (const link of pullRequests) {
+    const result = await client.callTool({ name: "pull_request", arguments: { url: link } });
+    note("pull_request", { result });
+  }
+  const times = plan.ask === undefined ? 0 : Number(plan.askTimes ?? 1);
   for (let i = 0; i < times; i++) {
     const result = await client.callTool({
       name: "ask",

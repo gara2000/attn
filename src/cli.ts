@@ -14,6 +14,7 @@ import {
   EmptyModelError,
   getTask,
   listAsksForTask,
+  listPullRequests,
   listOpenAsks,
   listTasks,
   openDatabase,
@@ -349,9 +350,11 @@ async function main(argv: string[]): Promise<number> {
     const db = openDatabase();
     let task;
     let asks;
+    let pullRequests;
     try {
       task = getTask(db, Number(id));
       asks = listAsksForTask(db, task.id);
+      pullRequests = listPullRequests(db, task.id);
     } catch (err) {
       if (!(err instanceof UnknownTaskError)) throw err;
       process.stderr.write(`${err.message}\n`);
@@ -366,6 +369,9 @@ async function main(argv: string[]): Promise<number> {
     lines.push(`Model: ${task.model ?? (process.env.SWITCH_MODEL || "default")}`);
     if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
     if (task.branch) lines.push(`Branch: ${task.branch}`);
+    if (pullRequests.length > 0) {
+      lines.push("Pull requests:", ...pullRequests.map((p) => `  ${p.url}  ${p.state}`));
+    }
     lines.push("", task.description);
     for (const a of asks) {
       const open = a.answer === null;
