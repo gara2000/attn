@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import {
   answerAsk,
+  claimNextReadyTask,
   closeTask,
   createTask,
   listOpenAsks,
@@ -223,26 +224,6 @@ describe("daemon", () => {
     await start();
     await until(settled(1), "task 1 to fail");
     expect(readFileSync(join(home, "logs", "task-1.log"), "utf8")).toContain("fake agent output");
-  });
-
-  it("fails a task left in doing at start with 'daemon restarted'", async () => {
-    addTask("stuck");
-    const db = openDatabase();
-    db.exec("UPDATE tasks SET state = 'doing'");
-    db.close();
-    await start();
-    expect(stateOf(1)).toMatchObject({ state: "failed", failureReason: "daemon restarted" });
-    expect(records()).toEqual([]);
-  });
-
-  it("kills a running agent when stopped, and fails its task with 'daemon stopped'", async () => {
-    process.env.FAKE_AGENT_SLEEP_MS = "30000";
-    addTask("long");
-    const daemon = await start();
-    await until(() => records().length > 0, "the agent to start");
-    await daemon.stop();
-    expect(stateOf(1)).toMatchObject({ state: "failed", failureReason: "daemon stopped" });
-    expect(existsSync(join(home, "daemon.pid"))).toBe(false);
   });
 
   it("refuses to start a second daemon on the same data directory", async () => {
@@ -592,22 +573,6 @@ describe("daemon retry", () => {
     expect(stateOf(1)).toMatchObject({ state: "attention", sessionId: session, failureReason: null });
   });
 
-  it("resumes the session of a task failed with 'daemon stopped', once restarted", async () => {
-    runs({ sleepMs: 30000 }, { ask: "done" });
-    addTask("x");
-    await start();
-    await until(() => starts().length === 1, "the agent to start");
-    await daemons.pop()!.stop();
-    expect(stateOf(1)).toMatchObject({ state: "failed", failureReason: "daemon stopped" });
-    const session = stateOf(1).sessionId!;
-    lines = [];
-    await start();
-    retry(1);
-    await until(waitingOn(1, 1), "the retried run to ask");
-    expect(arg(starts()[1]!, "--resume")).toBe(session);
-    expect(starts()[1]!.args[1]).toBe(RETRY_PROMPT);
-  });
-
   it("starts a new session from the description with --fresh", async () => {
     runs({}, {});
     addTask("fix the login bug");
@@ -907,5 +872,167 @@ describe("agent instructions", () => {
     expect(text).toBe(`${AGENT_INSTRUCTIONS}\n\n${codeRoutine("switch/task-7")}`);
     expect(text.match(/`switch\/task-7`/g)).toHaveLength(2);
     expect(text).not.toMatch(/\{branch\}|undefined|null/);
+  });
+});
+
+describe("daemon restart", () => {
+  const runs = (...plans: object[]) => {
+    process.env.FAKE_AGENT_RUNS = JSON.stringify(plans);
+  };
+  const starts = () => records().filter((r) => r.event === "start");
+  const arg = (r: AgentRecord, flag: string) => r.args[r.args.indexOf(flag) + 1];
+  // Not `runsOver`: a run killed by a stop never records its end.
+  const waitingOn = (id: number, askId: number) => () =>
+    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${askId})`)) &&
+    stateOf(id).state === "attention";
+  const withDb = <T>(f: (db: ReturnType<typeof openDatabase>) => T): T => {
+    const db = openDatabase();
+    try {
+      return f(db);
+    } finally {
+      db.close();
+    }
+  };
+  const restart = async () => {
+    await daemons.pop()!.stop();
+    lines = [];
+    return start();
+  };
+  const pidFile = (id: number) => {
+    mkdirSync(join(home, "runs"), { recursive: true });
+    return join(home, "runs", `task-${id}.pid`);
+  };
+  // Processes a test started itself, killed afterwards if still running.
+  let strays: ChildProcess[] = [];
+  afterEach(() => {
+    for (const c of strays) if (c.exitCode === null && c.signalCode === null) c.kill("SIGKILL");
+    strays = [];
+  });
+  // A long-running fake agent outside any daemon, with `args` on its command line.
+  const stray = async (args: string[]) => {
+    const own = join(home, `stray-${strays.length}.jsonl`);
+    const env = { ...process.env, FAKE_AGENT_RECORD: own, FAKE_AGENT_SLEEP_MS: "30000" };
+    delete env.FAKE_AGENT_RUNS;
+    const child = spawn(process.execPath, [FAKE_AGENT, ...args], { env, stdio: "ignore" });
+    strays.push(child);
+    const exited = new Promise<number>((resolve) => child.on("exit", () => resolve(Date.now())));
+    await until(() => existsSync(own), "the stray agent to start");
+    return { child, exited };
+  };
+
+  it("puts the task of an agent killed by a stop back to ready, and resumes its session at start", async () => {
+    runs({ sleepMs: 30000 }, { ask: "done" });
+    addTask("x");
+    await start();
+    await until(() => starts().length === 1, "the agent to start");
+    expect(existsSync(pidFile(1))).toBe(true);
+    const session = stateOf(1).sessionId!;
+    await daemons.pop()!.stop();
+    expect(lines.some((l) => l.endsWith("Task 1: interrupted, will resume"))).toBe(true);
+    expect(lines.some((l) => l.includes("failed"))).toBe(false);
+    expect(stateOf(1)).toMatchObject({ state: "ready", sessionId: session, failureReason: null });
+    expect(existsSync(pidFile(1))).toBe(false);
+    lines = [];
+    await start();
+    expect(lines[0]).toMatch(/, 1 task\(s\) will resume\)$/);
+    await until(waitingOn(1, 1), "the resumed run to ask");
+    const second = starts()[1]!;
+    expect(second.args.slice(0, 2)).toEqual(["-p", RETRY_PROMPT]);
+    expect(arg(second, "--resume")).toBe(session);
+    expect(second.args).not.toContain("--session-id");
+    expect(lines.some((l) => l.includes(`Task 1: doing (retry, session resumed) in ${work}`))).toBe(true);
+    expect(stateOf(1)).toMatchObject({ state: "attention", sessionId: session });
+  });
+
+  it("resumes a task left in doing at start, and says so in the start line", async () => {
+    runs({ ask: "done" });
+    addTask("stuck");
+    const session = withDb((db) => claimNextReadyTask(db)!.sessionId!);
+    await start();
+    expect(lines[0]).toMatch(/started \(tool endpoint on port \d+, 1 task\(s\) will resume\)$/);
+    await until(waitingOn(1, 1), "the resumed run to ask");
+    expect(starts()[0]!.args.slice(0, 2)).toEqual(["-p", RETRY_PROMPT]);
+    expect(arg(starts()[0]!, "--resume")).toBe(session);
+  });
+
+  it("hands an answer over again when the run carrying it was interrupted", async () => {
+    runs({ ask: "apples or pears?" }, { sleepMs: 30000 }, { ask: "done" });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "the first ask");
+    withDb((db) => answerAsk(db, 1, "pears"));
+    await until(() => starts().length === 2, "the resumed run to start");
+    await restart();
+    await until(waitingOn(1, 2), "the second ask");
+    const third = starts()[2]!;
+    expect(third.args.slice(0, 2)).toEqual(["-p", resumePrompt("apples or pears?", "pears")]);
+    expect(lines.some((l) => l.includes("Task 1: doing (resumed with the answer to ask 1)"))).toBe(true);
+    // Asking again stamped the answer delivered.
+    const delivered = withDb((db) => db.prepare("SELECT id, delivered_at FROM asks").all());
+    expect(delivered).toEqual([
+      { id: 1, delivered_at: expect.stringMatching(/^\d{4}-/) },
+      { id: 2, delivered_at: null },
+    ]);
+  });
+
+  it("stamps the answer delivered when the run carrying it fails by itself", async () => {
+    runs({ ask: "q" }, { exit: 1 });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "the first ask");
+    withDb((db) => answerAsk(db, 1, "pears"));
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe("exit code 1");
+    expect(withDb((db) => db.prepare("SELECT delivered_at FROM asks").get())).toEqual({
+      delivered_at: expect.stringMatching(/^\d{4}-/),
+    });
+  });
+
+  it("stops a leftover agent recorded in runs/ before resuming its task", async () => {
+    runs({ ask: "done" });
+    addTask("x");
+    const session = withDb((db) => claimNextReadyTask(db)!.sessionId!);
+    const leftover = await stray(["-p", RETRY_PROMPT, "--resume", session]);
+    writeFileSync(pidFile(1), `${leftover.child.pid}\n${session}\n`);
+    await start();
+    const stoppedAt = await leftover.exited;
+    await until(waitingOn(1, 1), "the resumed run to ask");
+    await until(runsOver, "the resumed run to end");
+    expect(stoppedAt).toBeLessThanOrEqual(starts()[0]!.time);
+    expect(starts()).toHaveLength(1);
+    expect(lines).toContainEqual(
+      expect.stringContaining(`Task 1: stopped its leftover agent (pid ${leftover.child.pid})`),
+    );
+    // Removed when the run ends.
+    await until(() => !existsSync(pidFile(1)), "the run's pid file to go");
+  });
+
+  it("leaves a recorded pid alone when its process is not that task's agent", async () => {
+    addTask("x");
+    withDb((db) => db.exec("UPDATE tasks SET state = 'done'"));
+    const other = await stray(["unrelated"]);
+    writeFileSync(pidFile(1), `${other.child.pid}\nsome-session-id\n`);
+    await start();
+    expect(other.child.exitCode).toBeNull();
+    expect(other.child.signalCode).toBeNull();
+    expect(existsSync(pidFile(1))).toBe(false);
+    expect(lines.some((l) => l.includes("leftover"))).toBe(false);
+  });
+
+  it("keeps a task that asked in attention through a restart", async () => {
+    runs({ ask: "q", sleepMs: 30000 });
+    addTask("x");
+    await start();
+    await until(
+      () => lines.some((l) => l.includes("Task 1: waiting for the developer (ask 1)")),
+      "the ask",
+    );
+    await restart();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(stateOf(1).state).toBe("attention");
+    expect(starts()).toHaveLength(1);
+    expect(lines[0]).not.toMatch(/will resume/);
+    expect(lines.some((l) => l.includes("interrupted"))).toBe(false);
+    expect(openAsks().map((a) => a.id)).toEqual([1]);
   });
 });

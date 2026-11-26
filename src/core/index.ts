@@ -297,9 +297,11 @@ export type ClaimedTask = Task & { resume?: Resume; retry?: boolean };
 
 // Take the next Ready task and set it Doing. Tasks with an answered, undelivered
 // ask go first (oldest answer first), then retried tasks (oldest first), then
-// tasks never started (oldest first). A resumed task keeps its session id and its
-// answer is stamped delivered, so it is returned at most once. A Ready task with a
-// session id and no such answer has been retried: it keeps its session id too.
+// tasks never started (oldest first). A resumed task keeps its session id. Its
+// answer is not stamped delivered here: that waits until the run ends by itself or
+// asks again (`markDelivered`, `askDeveloper`), so a run interrupted before the
+// agent read it carries the same answer next time. A Ready task with a session id
+// and no such answer has been retried or interrupted: it keeps its session id too.
 // A task never started gets a new session id.
 export function claimNextReadyTask(db: DatabaseSync): ClaimedTask | undefined {
   db.exec("BEGIN IMMEDIATE");
@@ -314,9 +316,6 @@ export function claimNextReadyTask(db: DatabaseSync): ClaimedTask | undefined {
       )
       .get() as { id: number; task_id: number; question: string; answer: string } | undefined;
     if (answered !== undefined) {
-      db.prepare(
-        "UPDATE asks SET delivered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
-      ).run(answered.id);
       const row = db
         .prepare(`UPDATE tasks SET state = 'doing' WHERE id = ? RETURNING ${COLUMNS}`)
         .get(answered.task_id) as unknown as TaskRow;
@@ -419,12 +418,51 @@ export function failTask(db: DatabaseSync, id: number, reason: string): boolean 
   return Number(r.changes) > 0;
 }
 
-// Fail every Doing task. Returns how many were changed.
-export function failDoingTasks(db: DatabaseSync, reason: string): number {
+// Put a Doing task whose run the daemon interrupted back to Ready. Its session id
+// stays, so the next run resumes it (with the undelivered answer, if it carried
+// one); with `forgetSession` it is cleared, for a first start whose agent never
+// ran. Returns whether anything changed: a task that asked before the interruption
+// is in Attention and stays there.
+export function interruptTask(
+  db: DatabaseSync,
+  id: number,
+  options: { forgetSession?: boolean } = {},
+): boolean {
+  const session = options.forgetSession ? ", session_id = NULL" : "";
   const r = db
-    .prepare("UPDATE tasks SET state = 'failed', failure_reason = ? WHERE state = 'doing'")
-    .run(reason);
+    .prepare(
+      `UPDATE tasks SET state = 'ready', failure_reason = NULL${session}
+       WHERE id = ? AND state = 'doing'`,
+    )
+    .run(id);
+  return Number(r.changes) > 0;
+}
+
+// Put every Doing task back to Ready, sessions kept: found at start, their runs
+// were interrupted by the daemon stopping. Returns how many were changed.
+export function interruptDoingTasks(db: DatabaseSync): number {
+  const r = db
+    .prepare("UPDATE tasks SET state = 'ready', failure_reason = NULL WHERE state = 'doing'")
+    .run();
   return Number(r.changes);
+}
+
+// How many Ready tasks will continue an existing session when they run: tasks
+// interrupted or retried, and tasks with an answer waiting.
+export function countTasksToResume(db: DatabaseSync): number {
+  const row = db
+    .prepare("SELECT count(*) AS n FROM tasks WHERE state = 'ready' AND session_id IS NOT NULL")
+    .get() as { n: number };
+  return row.n;
+}
+
+// Stamp an answered ask delivered: the run that carried it ended by itself.
+// Already stamped stays as it was.
+export function markDelivered(db: DatabaseSync, askId: number): void {
+  db.prepare(
+    `UPDATE asks SET delivered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+     WHERE id = ? AND answer IS NOT NULL AND delivered_at IS NULL`,
+  ).run(askId);
 }
 
 export interface Ask {
@@ -501,6 +539,12 @@ export function askDeveloper(db: DatabaseSync, taskId: number, question: string)
       }
       throw err;
     }
+    // Asking again shows the agent read the answer its run carried. While the task
+    // is Doing no new answer can arrive, so any undelivered one is that answer.
+    db.prepare(
+      `UPDATE asks SET delivered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+       WHERE task_id = ? AND answer IS NOT NULL AND delivered_at IS NULL`,
+    ).run(taskId);
     db.prepare("UPDATE tasks SET state = 'attention' WHERE id = ?").run(taskId);
     db.exec("COMMIT");
     return toAsk(row);
