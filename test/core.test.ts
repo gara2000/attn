@@ -1222,3 +1222,89 @@ describe("backlog", () => {
     db.close();
   });
 });
+
+describe("claiming around busy directories", () => {
+  let a: string;
+  let b: string;
+  beforeEach(() => {
+    a = join(home, "a");
+    b = join(home, "b");
+    mkdirSync(a);
+    mkdirSync(b);
+  });
+
+  it("claims as before when no directory is busy", () => {
+    const db = openDatabase();
+    createTask(db, "one", a);
+    createTask(db, "two", a);
+    expect(claimNextReadyTask(db, { dirs: [] })).toMatchObject({ id: 1 });
+    expect(claimNextReadyTask(db)).toMatchObject({ id: 2 });
+    db.close();
+  });
+
+  it("passes over a new task whose directory is busy and takes the next one", () => {
+    const db = openDatabase();
+    createTask(db, "one", a);
+    createTask(db, "two", b);
+    expect(claimNextReadyTask(db, { dirs: [a] })).toMatchObject({ id: 2, state: "doing" });
+    expect(claimNextReadyTask(db, { dirs: [a, b] })).toBeUndefined();
+    expect(getTask(db, 1)).toMatchObject({ state: "ready", sessionId: null });
+    // Free again: it is first, as it would have been.
+    expect(claimNextReadyTask(db, { dirs: [b] })).toMatchObject({ id: 1 });
+    db.close();
+  });
+
+  it("passes over an answered task whose directory is busy, for the next answered one, then lower ranks", () => {
+    const db = openDatabase();
+    createTask(db, "answered in a", a);
+    createTask(db, "answered in b", b);
+    createTask(db, "retried in b", b);
+    createTask(db, "new in b", b);
+    for (let n = 0; n < 3; n++) claimNextReadyTask(db);
+    for (const id of [1, 2]) answerAsk(db, askDeveloper(db, id, "q").id, "yes");
+    failTask(db, 3, "boom");
+    retryTask(db, 3);
+    const first = claimNextReadyTask(db, { dirs: [a] })!;
+    expect(first).toMatchObject({ id: 2 });
+    expect(first.resume).toMatchObject({ answer: "yes" });
+    failTask(db, 2, "x");
+    expect(claimNextReadyTask(db, { dirs: [a] })).toMatchObject({ id: 3, retry: true });
+    failTask(db, 3, "x");
+    expect(claimNextReadyTask(db, { dirs: [a] })).toMatchObject({ id: 4 });
+    failTask(db, 4, "x");
+    expect(claimNextReadyTask(db, { dirs: [a] })).toBeUndefined();
+    expect(claimNextReadyTask(db, { dirs: [] })!.resume).toMatchObject({ askId: 1 });
+    db.close();
+  });
+
+  it("passes over a retried task whose directory is busy", () => {
+    const db = openDatabase();
+    createTask(db, "retried in a", a);
+    createTask(db, "new in b", b);
+    claimNextReadyTask(db);
+    failTask(db, 1, "boom");
+    retryTask(db, 1);
+    expect(claimNextReadyTask(db, { dirs: [a] })).toMatchObject({ id: 2 });
+    expect(claimNextReadyTask(db, { dirs: [] })).toMatchObject({ id: 1, retry: true });
+    db.close();
+  });
+
+  it("still claims a task with a worktree when its directory is busy", () => {
+    const db = openDatabase();
+    createTask(db, "x", a);
+    claimNextReadyTask(db);
+    recordWorktree(db, 1, join(home, "wt"), "switch/task-1");
+    interruptTask(db, 1);
+    expect(claimNextReadyTask(db, { dirs: [a] })).toMatchObject({ id: 1, retry: true });
+    db.close();
+  });
+
+  it("counts a task with no recorded directory as the default directory", () => {
+    const db = openDatabase();
+    createTask(db, "old", a);
+    db.exec("UPDATE tasks SET dir = NULL");
+    expect(claimNextReadyTask(db, { dirs: [a], defaultDir: a })).toBeUndefined();
+    expect(claimNextReadyTask(db, { dirs: [a] })).toMatchObject({ id: 1 });
+    db.close();
+  });
+});

@@ -4,7 +4,7 @@
 
 Switch is a task workspace for a developer who runs several Claude Code sessions in parallel. Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue. Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
 
-**Status:** The full loop runs from the command line. You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, one at a time. When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch asks` shows the question. `switch answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch close` ends the task as Done; `switch close --drop` ends it as Dropped. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
+**Status:** The full loop runs from the command line. You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default). When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch asks` shows the question. `switch answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch close` ends the task as Done; `switch close --drop` ends it as Dropped. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
 
 ## Install
 
@@ -40,12 +40,16 @@ Start the daemon in the background, from any directory; it runs agents on Ready 
 
 ```bash
 SWITCH_MODEL=haiku switch start   # Started (pid 4242). Log: ~/.switch/daemon.log
-switch status                     # Running (pid 4242) since 2026-11-26 14:02, switch 0.1.0 (0d2c00e)
-                                  # doing 1, attention 2   (open tasks in each state)
+switch status                     # Running (pid 4242) since 2026-11-26 14:02, switch 0.1.0 (0d2c00e), up to 10 agents
+                                  # doing 1 of 10, attention 2   (open tasks in each state)
 switch stop                       # Stopped.
 ```
 
 `start` passes your environment (`SWITCH_HOME`, `SWITCH_MODEL`, …) to the daemon and appends its output to `daemon.log` in the data directory. Starting a running daemon says `Already running (pid N).`; if the daemon fails to start, `start` prints the end of its log. There is no service manager: after a reboot, run `switch start` again. `switch daemon` runs the same daemon in the foreground instead, until Ctrl-C.
+
+The daemon runs up to 10 agents at the same time. `switch start --max-agents 4` (or `switch daemon --max-agents 4`) sets another limit for that daemon; so does `SWITCH_MAX_AGENTS=4`, and the option wins when both are given. The limit must be a whole number of 1 or more, or the daemon is not started. It is fixed while the daemon runs: to change it, `switch stop` and start again (running tasks are resumed). `switch status` shows it, and how many places are taken: `doing 2 of 4`.
+
+Two tasks never run at the same time in the same directory. Tasks in a git repository each get a worktree of their own (below), so they run together. Tasks that share a plain directory (the same path) run one after the other; a task waiting for its directory stays Ready and does not hold up the tasks after it. The order is otherwise unchanged: tasks you have just answered first, then retried or interrupted ones, then new ones.
 
 Then take a task from creation to close (same `SWITCH_HOME`). Each task's agent works in the task's own directory: the one `switch create` is run in, or the one given with `--dir`:
 

@@ -61,8 +61,10 @@ afterEach(async () => {
   rmSync(home, { recursive: true, force: true });
 });
 
-async function start(): Promise<Daemon> {
-  const started = await startDaemon({ pollMs: 20, print: (l) => lines.push(l) });
+// One agent at a time unless a test says otherwise: most tests here are about one
+// run, and tell runs apart by their order.
+async function start(maxAgents: number | undefined = 1): Promise<Daemon> {
+  const started = await startDaemon({ pollMs: 20, print: (l) => lines.push(l), maxAgents });
   if ("alreadyRunning" in started) throw new Error("daemon already running");
   daemons.push(started.daemon);
   return started.daemon;
@@ -210,7 +212,7 @@ describe("daemon", () => {
     expect(started[1]!.args[started[1]!.args.indexOf("--model") + 1]).toBe("haiku");
   });
 
-  it("runs two ready tasks one after the other, never together", async () => {
+  it("runs two ready tasks one after the other, never together, with a limit of 1", async () => {
     process.env.FAKE_AGENT_SLEEP_MS = "150";
     addTask("one");
     addTask("two");
@@ -247,6 +249,7 @@ describe("daemon", () => {
       version: "switch 9.9.9 (abc1234)",
       startedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
       port: daemon.daemon.port,
+      maxAgents: 10, // the default: no limit was given
     });
     await daemon.daemon.stop();
     expect(existsSync(join(home, "daemon.json"))).toBe(false);
@@ -254,7 +257,7 @@ describe("daemon", () => {
 
   it("prints the tool endpoint's port in the start line", async () => {
     const daemon = await start();
-    expect(lines[0]).toMatch(new RegExp(`switch started \\(tool endpoint on port ${daemon.port}\\)`));
+    expect(lines[0]).toMatch(new RegExp(`switch started \\(tool endpoint on port ${daemon.port}, up to 1 agent\\)`));
   });
 
   it("leaves a task that asked and exited in attention, with one open ask and no failure", async () => {
@@ -1051,7 +1054,7 @@ describe("daemon restart", () => {
     addTask("stuck");
     const session = withDb((db) => claimNextReadyTask(db)!.sessionId!);
     await start();
-    expect(lines[0]).toMatch(/started \(tool endpoint on port \d+, 1 task\(s\) will resume\)$/);
+    expect(lines[0]).toMatch(/started \(tool endpoint on port \d+, up to 1 agent, 1 task\(s\) will resume\)$/);
     await until(waitingOn(1, 1), "the resumed run to ask");
     expect(starts()[0]!.args.slice(0, 2)).toEqual(["-p", RETRY_PROMPT]);
     expect(arg(starts()[0]!, "--resume")).toBe(session);
@@ -1136,5 +1139,119 @@ describe("daemon restart", () => {
     expect(lines[0]).not.toMatch(/will resume/);
     expect(lines.some((l) => l.includes("interrupted"))).toBe(false);
     expect(openAsks().map((a) => a.id)).toEqual([1]);
+  });
+});
+
+describe("several agents at once", () => {
+  const git = (dir: string, ...args: string[]) =>
+    execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  const dirNamed = (name: string) => {
+    const dir = join(home, name);
+    mkdirSync(dir);
+    return dir;
+  };
+  const starts = () => records().filter((r) => r.event === "start");
+  // The most agents running at one moment, among the runs `only` picks, from the order of the record lines.
+  const mostAtOnce = (only: (r: AgentRecord) => boolean = () => true) => {
+    let now = 0;
+    let most = 0;
+    for (const r of records().filter(only)) {
+      if (r.event === "start") most = Math.max(most, ++now);
+      if (r.event === "end") now--;
+    }
+    return most;
+  };
+  const allSettled = (count: number) => () => tasks().filter((t) => t.state === "failed").length === count;
+
+  it("runs two of three ready tasks with a limit of 2, and the third when one ends", async () => {
+    process.env.FAKE_AGENT_SLEEP_MS = "400";
+    for (const name of ["a", "b", "c"]) addTask(name, dirNamed(name));
+    await start(2);
+    await until(() => starts().length === 2, "two agents to start");
+    expect(tasks().map((t) => t.state)).toEqual(["doing", "doing", "ready"]);
+    await until(allSettled(3), "all three to end");
+    expect(mostAtOnce()).toBe(2);
+    // The third started only after one of the first two had ended.
+    const events = records().map((r) => r.event);
+    expect(events.slice(0, 2)).toEqual(["start", "start"]);
+    expect(events.indexOf("end")).toBeLessThan(events.lastIndexOf("start"));
+    expect(lines[0]).toMatch(/up to 2 agents\)$/);
+  });
+
+  it("never runs two tasks in the same plain directory together, even with free places", async () => {
+    process.env.FAKE_AGENT_SLEEP_MS = "300";
+    const other = dirNamed("other");
+    addTask("one");
+    addTask("two");
+    addTask("three", other);
+    await start(3);
+    await until(() => starts().length === 2, "two agents to start");
+    // Task 2 waits for task 1's directory; task 3, after it in the order, does not wait.
+    expect(tasks().map((t) => t.state)).toEqual(["doing", "ready", "doing"]);
+    await until(allSettled(3), "all three to end");
+    expect(mostAtOnce((r) => r.cwd === work)).toBe(1);
+    expect(mostAtOnce()).toBe(2);
+    expect(starts().map((r) => r.args[1])).toEqual(["one", "three", "two"]);
+  });
+
+  it("runs two tasks in the same git repository together, each in its own worktree", async () => {
+    process.env.FAKE_AGENT_SLEEP_MS = "400";
+    const repo = join(home, "repo");
+    git(home, "init", "-q", "-b", "main", repo);
+    writeFileSync(join(repo, "README.md"), "hello\n");
+    git(repo, "add", "README.md");
+    git(repo, "commit", "-qm", "init");
+    addTask("one", repo);
+    addTask("two", repo);
+    await start(2);
+    await until(allSettled(2), "both to end");
+    expect(records().map((r) => r.event)).toEqual(["start", "start", "end", "end"]);
+    expect(starts().map((r) => r.cwd).sort()).toEqual([
+      join(home, "worktrees", "task-1"),
+      join(home, "worktrees", "task-2"),
+    ]);
+    expect(git(repo, "branch", "--list", "switch/*").split("\n").map((b) => b.trim().replace(/^\+ /, ""))).toEqual([
+      "switch/task-1",
+      "switch/task-2",
+    ]);
+  });
+
+  it("interrupts every running agent when stopped, and puts each task back to ready", async () => {
+    process.env.FAKE_AGENT_SLEEP_MS = "30000";
+    for (const name of ["a", "b", "c"]) addTask(name, dirNamed(name));
+    await start(3);
+    await until(() => starts().length === 3, "three agents to start");
+    const pids = [1, 2, 3].map((id) =>
+      Number(readFileSync(join(home, "runs", `task-${id}.pid`), "utf8").split("\n")[0]),
+    );
+    const sessions = tasks().map((t) => t.sessionId);
+    await daemons.pop()!.stop();
+    for (const id of [1, 2, 3]) {
+      expect(lines.some((l) => l.endsWith(`Task ${id}: interrupted, will resume`))).toBe(true);
+      expect(existsSync(join(home, "runs", `task-${id}.pid`))).toBe(false);
+    }
+    expect(tasks().map((t) => t.state)).toEqual(["ready", "ready", "ready"]);
+    expect(tasks().map((t) => t.sessionId)).toEqual(sessions);
+    for (const pid of pids) {
+      expect(() => process.kill(pid, 0)).toThrow();
+    }
+    expect(lines.at(-1)).toMatch(/Stopped$/);
+  });
+
+  it("goes on filling places after a task that fails before its agent starts", async () => {
+    process.env.FAKE_AGENT_SLEEP_MS = "300";
+    const gone = dirNamed("gone");
+    addTask("lost", gone);
+    addTask("a", dirNamed("a"));
+    addTask("b", dirNamed("b"));
+    rmSync(gone, { recursive: true });
+    await start(2);
+    await until(() => starts().length === 2, "two agents to start");
+    expect(stateOf(1)).toMatchObject({ state: "failed", failureReason: `working directory not found: ${gone}` });
+    expect(mostAtOnce()).toBe(2);
+    await until(allSettled(3), "all to end");
   });
 });
