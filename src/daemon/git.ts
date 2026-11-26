@@ -92,7 +92,16 @@ export async function isClean(path: string): Promise<boolean> {
   return (await git(path, ["status", "--porcelain"])).trim() === "";
 }
 
-/** Remove a clean worktree; git refuses a dirty one. The branch is kept. Throws GitError. */
+/** Remove a clean worktree; git refuses a dirty one. The branch is not touched. Throws GitError. */
 export async function removeWorktree(path: string): Promise<void> {
   await git(path, ["worktree", "remove", path]);
+}
+
+/**
+ * Delete a local branch with `git branch -d`: git refuses unless every commit on
+ * it is already in its upstream, or in HEAD when it has none, so no work is lost.
+ * Throws GitError with git's reason when it refuses.
+ */
+export async function deleteBranch(root: string, branch: string): Promise<void> {
+  await git(root, ["branch", "-d", "--quiet", branch]);
 }

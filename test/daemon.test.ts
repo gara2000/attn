@@ -930,7 +930,44 @@ describe("daemon and git worktrees", () => {
     expect(starts()).toHaveLength(0);
   });
 
-  it("removes a closed task's clean worktree and keeps its branch", async () => {
+  it("removes a closed task's clean worktree and deletes its branch when nothing on it would be lost", async () => {
+    repoWithoutRemote();
+    runs({ ask: "q" });
+    addTask("x", repo);
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait");
+    withDb((db) => closeTask(db, 1, "done"));
+    await until(
+      () =>
+        lines.some((l) =>
+          l.endsWith(`Task 1: worktree ${worktreeOf(1)} removed, branch switch/task-1 deleted`),
+        ),
+      "the worktree and branch to be removed",
+    );
+    expect(existsSync(worktreeOf(1))).toBe(false);
+    expect(stateOf(1)).toMatchObject({ worktree: null, branch: null });
+    expect(git(repo, "branch", "--list", "switch/task-1")).toBe("");
+    expect(git(repo, "worktree", "list")).not.toContain("task-1");
+  });
+
+  it("deletes a closed task's branch once its commits are pushed", async () => {
+    repoWithRemote();
+    runs({ ask: "q" });
+    addTask("x", repo);
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait");
+    commit(worktreeOf(1), "note.txt", "hi\n");
+    git(worktreeOf(1), "push", "-q", "-u", "origin", "switch/task-1");
+    withDb((db) => closeTask(db, 1, "done"));
+    await until(
+      () => lines.some((l) => l.endsWith("branch switch/task-1 deleted")),
+      "the branch to be deleted",
+    );
+    expect(git(repo, "branch", "--list", "switch/task-1")).toBe("");
+    expect(git(repo, "ls-remote", "--heads", "origin", "switch/task-1")).toContain("switch/task-1");
+  });
+
+  it("removes a closed task's clean worktree but keeps a branch with unpushed commits, and says so once", async () => {
     repoWithoutRemote();
     runs({ ask: "q" });
     addTask("x", repo);
@@ -938,14 +975,17 @@ describe("daemon and git worktrees", () => {
     await until(waitingOn(1, 1), "task 1 to wait");
     commit(worktreeOf(1), "note.txt", "hi\n");
     withDb((db) => closeTask(db, 1, "done"));
-    await until(
-      () => lines.some((l) => l.endsWith(`Task 1: worktree ${worktreeOf(1)} removed (branch switch/task-1 kept)`)),
-      "the worktree to be removed",
-    );
+    const kept = () =>
+      lines.filter((l) =>
+        l.includes(`Task 1: worktree ${worktreeOf(1)} removed, branch switch/task-1 kept: `),
+      );
+    await until(() => kept().length > 0, "the kept line");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(kept()).toHaveLength(1);
+    expect(kept()[0]).toMatch(/not fully merged/);
     expect(existsSync(worktreeOf(1))).toBe(false);
     expect(stateOf(1)).toMatchObject({ worktree: null, branch: "switch/task-1" });
     expect(git(repo, "log", "--format=%s", "-1", "switch/task-1")).toBe("note.txt");
-    expect(git(repo, "worktree", "list")).not.toContain("task-1");
   });
 
   it("keeps a closed task's worktree that has uncommitted changes, and says so once", async () => {
