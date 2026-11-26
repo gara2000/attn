@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
-export type TaskState = "ready" | "doing" | "attention" | "done" | "failed" | "dropped";
+export type TaskState = "backlog" | "ready" | "doing" | "attention" | "done" | "failed" | "dropped";
 
 /** How a closed task ended: the work accepted, or abandoned. */
 export type CloseOutcome = "done" | "dropped";
@@ -80,6 +80,32 @@ const MIGRATIONS: string[] = [
    ALTER TABLE tasks ADD COLUMN branch TEXT`,
   // The model named at creation. Older rows keep NULL: no choice was made for them.
   `ALTER TABLE tasks ADD COLUMN model TEXT`,
+  // Allow 'backlog': a task written but not yet released. Rebuilt the same way as
+  // the step that added 'dropped' (see there for why); every column (model included) is kept.
+  `PRAGMA defer_foreign_keys = ON;
+   CREATE TEMP TABLE tasks_copy AS SELECT * FROM tasks;
+   CREATE TEMP TABLE tasks_seq AS SELECT seq FROM sqlite_sequence WHERE name = 'tasks';
+   DROP TABLE tasks;
+   CREATE TABLE tasks (
+     id             INTEGER PRIMARY KEY AUTOINCREMENT,
+     description    TEXT NOT NULL CHECK (length(trim(description)) > 0),
+     state          TEXT NOT NULL DEFAULT 'ready'
+                    CHECK (state IN ('backlog','ready','doing','attention','done','failed','dropped')),
+     created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+     session_id     TEXT,
+     failure_reason TEXT,
+     dir            TEXT,
+     worktree       TEXT,
+     branch         TEXT,
+     model          TEXT
+   );
+   INSERT INTO tasks (id, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model)
+     SELECT id, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model
+     FROM tasks_copy;
+   DELETE FROM sqlite_sequence WHERE name = 'tasks';
+   INSERT INTO sqlite_sequence (name, seq) SELECT 'tasks', seq FROM tasks_seq;
+   DROP TABLE temp.tasks_copy;
+   DROP TABLE temp.tasks_seq`,
 ];
 
 export function switchHome(): string {
@@ -217,10 +243,17 @@ export class EmptyModelError extends Error {
   }
 }
 
-// Create a Ready task whose agent works in `dir`, made absolute against the
-// caller's working directory. Refused unless `dir` is an existing directory.
+// Create a task whose agent works in `dir`, made absolute against the caller's
+// working directory, Ready unless `state` says Backlog (written, not yet
+// released; see readyTask). Refused unless `dir` is an existing directory.
 // `model` is passed to Claude Code as written; undefined means no choice, a blank one is refused.
-export function createTask(db: DatabaseSync, description: string, dir: string, model?: string): Task {
+export function createTask(
+  db: DatabaseSync,
+  description: string,
+  dir: string,
+  model?: string,
+  state: "ready" | "backlog" = "ready",
+): Task {
   const trimmed = description.trim();
   if (trimmed === "") throw new Error("A task description is required");
   const chosen = model === undefined ? null : model.trim();
@@ -230,8 +263,8 @@ export function createTask(db: DatabaseSync, description: string, dir: string, m
   if (stat === undefined) throw new WorkingDirectoryError(absolute, "does not exist");
   if (!stat.isDirectory()) throw new WorkingDirectoryError(absolute, "is not a directory");
   const row = db
-    .prepare(`INSERT INTO tasks (description, dir, model) VALUES (?, ?, ?) RETURNING ${COLUMNS}`)
-    .get(trimmed, absolute, chosen) as unknown as TaskRow;
+    .prepare(`INSERT INTO tasks (description, dir, model, state) VALUES (?, ?, ?, ?) RETURNING ${COLUMNS}`)
+    .get(trimmed, absolute, chosen, state) as unknown as TaskRow;
   return toTask(row);
 }
 
@@ -286,7 +319,7 @@ export class TaskAlreadyClosedError extends Error {
   }
 }
 
-// Close a task no agent is running on (Attention, Ready or Failed) as Done or
+// Close a task no agent is running on (Backlog, Attention, Ready or Failed) as Done or
 // Dropped. Only the state changes: its asks, session id and failure reason stay.
 export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome): Task {
   db.exec("BEGIN IMMEDIATE");
@@ -302,6 +335,33 @@ export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome): 
     const row = db
       .prepare(`UPDATE tasks SET state = ? WHERE id = ? RETURNING ${COLUMNS}`)
       .get(outcome, id) as unknown as TaskRow;
+    db.exec("COMMIT");
+    return toTask(row);
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+export class TaskNotInBacklogError extends Error {
+  constructor(taskId: number, state: string) {
+    super(`Task ${taskId} is ${state}, not in the backlog; only a backlog task can be made ready.`);
+    this.name = "TaskNotInBacklogError";
+  }
+}
+
+// Release a Backlog task: set it Ready, so the daemon can claim it. Only Backlog tasks.
+export function readyTask(db: DatabaseSync, id: number): Task {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(id) as
+      | { state: TaskState }
+      | undefined;
+    if (task === undefined) throw new UnknownTaskError(id);
+    if (task.state !== "backlog") throw new TaskNotInBacklogError(id, task.state);
+    const row = db
+      .prepare(`UPDATE tasks SET state = 'ready' WHERE id = ? RETURNING ${COLUMNS}`)
+      .get(id) as unknown as TaskRow;
     db.exec("COMMIT");
     return toTask(row);
   } catch (err) {

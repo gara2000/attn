@@ -77,7 +77,7 @@ describe("cli", () => {
     const first = run("tasks");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 8; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 9; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("tasks").err).toBe("");
@@ -302,6 +302,8 @@ describe("cli", () => {
     expect(r.out).toMatch(/switch show <task-id>/);
     expect(r.out).toMatch(/switch close <task-id> \[--drop\]/);
     expect(r.out).toMatch(/switch retry <task-id> \[--fresh\]/);
+    expect(r.out).toMatch(/switch ready <task-id>/);
+    expect(r.out).toMatch(/switch create \[--backlog\]/);
     expect(r.out).toMatch(/switch tasks \[--all\]/);
     expect(r.out).toMatch(/switch --version/);
   });
@@ -750,6 +752,56 @@ describe("cli", () => {
         });
       },
     );
+  });
+
+  describe("backlog and ready", () => {
+    it("creates a backlog task only with --backlog", () => {
+      const dir = join(home, "w");
+      mkdirSync(dir);
+      expect(runIn(dir, "create", "--backlog", "First idea")).toMatchObject({
+        out: `Created task 1 (backlog) in ${dir}\n`,
+        code: 0,
+      });
+      expect(runIn(dir, "create", "Starts now")).toMatchObject({
+        out: `Created task 2 (ready) in ${dir}\n`,
+        code: 0,
+      });
+      const tasks = run("tasks").out.split("\n");
+      expect(tasks[0]).toMatch(/^1  backlog  First idea$/);
+      expect(tasks[1]).toMatch(/^2  ready    Starts now$/);
+    });
+
+    it("readies a backlog task, and refuses a task that is not in the backlog", () => {
+      run("create", "--backlog", "a");
+      run("create", "b");
+      expect(run("ready", "2")).toMatchObject({
+        out: "",
+        err: "Task 2 is ready, not in the backlog; only a backlog task can be made ready.\n",
+        code: 1,
+      });
+      expect(run("ready", "1")).toMatchObject({ out: "Task 1 is ready.\n", err: "", code: 0 });
+      expect(run("tasks").out).toMatch(/1  ready  a\n2  ready  b\n/);
+      expect(run("ready", "1").code).toBe(1);
+    });
+
+    it("refuses an unknown id and a bad argument", () => {
+      expect(run("ready", "99")).toMatchObject({ out: "", err: "Task 99 does not exist.\n", code: 1 });
+      for (const args of [[], ["abc"], ["0"], ["1", "2"]]) {
+        expect(run("ready", ...args)).toMatchObject({
+          out: "",
+          err: "Usage: switch ready <task-id>\n",
+          code: 1,
+        });
+      }
+    });
+
+    it("closes a backlog task, done or dropped", () => {
+      run("create", "--backlog", "x");
+      run("create", "--backlog", "y");
+      expect(run("close", "1")).toMatchObject({ out: "Closed task 1 (done).\n", code: 0 });
+      expect(run("close", "2", "--drop")).toMatchObject({ out: "Closed task 2 (dropped).\n", code: 0 });
+      expect(run("tasks").out).toBe("No open tasks.\nUse \"switch tasks --all\" to see closed tasks.\n");
+    });
   });
 
   describe("start, stop, status", () => {
