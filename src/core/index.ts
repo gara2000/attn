@@ -24,6 +24,8 @@ export interface Task {
   branch: string | null;
   /** The model the agent runs on, as given to `create`; null: SWITCH_MODEL, else Claude Code's default. */
   model: string | null;
+  /** The name of the project the task belongs to. */
+  project: string;
 }
 
 // Ordered schema steps. PRAGMA user_version records how many have been applied.
@@ -116,6 +118,49 @@ const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     UNIQUE (task_id, url)
   )`,
+  // Projects: every task belongs to exactly one. The default project takes every
+  // existing task; it is marked, not named, so renaming it keeps its role, and it
+  // can never be archived. `archived_at` is NULL while the project is active.
+  // tasks is rebuilt the same way as the step that added 'dropped' (see there for
+  // why), because SQLite cannot add a NOT NULL column with a foreign key.
+  `CREATE TABLE projects (
+     id          INTEGER PRIMARY KEY AUTOINCREMENT,
+     name        TEXT NOT NULL UNIQUE
+                 CHECK (length(name) BETWEEN 1 AND 32 AND name NOT GLOB '*[^a-z0-9-]*'),
+     created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+     archived_at TEXT,
+     is_default  INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+     CHECK (is_default = 0 OR archived_at IS NULL)
+   );
+   CREATE UNIQUE INDEX projects_one_default ON projects(is_default) WHERE is_default = 1;
+   INSERT INTO projects (name, is_default) VALUES ('default', 1);
+   PRAGMA defer_foreign_keys = ON;
+   CREATE TEMP TABLE tasks_copy AS SELECT * FROM tasks;
+   CREATE TEMP TABLE tasks_seq AS SELECT seq FROM sqlite_sequence WHERE name = 'tasks';
+   DROP TABLE tasks;
+   CREATE TABLE tasks (
+     id             INTEGER PRIMARY KEY AUTOINCREMENT,
+     description    TEXT NOT NULL CHECK (length(trim(description)) > 0),
+     state          TEXT NOT NULL DEFAULT 'ready'
+                    CHECK (state IN ('backlog','ready','doing','attention','done','failed','dropped')),
+     created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+     session_id     TEXT,
+     failure_reason TEXT,
+     dir            TEXT,
+     worktree       TEXT,
+     branch         TEXT,
+     model          TEXT,
+     project_id     INTEGER NOT NULL REFERENCES projects(id)
+   );
+   INSERT INTO tasks (id, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, project_id)
+     SELECT id, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model,
+            (SELECT id FROM projects WHERE is_default = 1)
+     FROM tasks_copy;
+   CREATE INDEX tasks_project ON tasks(project_id);
+   DELETE FROM sqlite_sequence WHERE name = 'tasks';
+   INSERT INTO sqlite_sequence (name, seq) SELECT 'tasks', seq FROM tasks_seq;
+   DROP TABLE temp.tasks_copy;
+   DROP TABLE temp.tasks_seq`,
 ];
 
 export function switchHome(): string {
@@ -214,10 +259,15 @@ interface TaskRow {
   worktree: string | null;
   branch: string | null;
   model: string | null;
+  project: string;
 }
 
+// The project's name comes through a subquery, so the same list serves SELECT and
+// RETURNING. `project_id` is unqualified: projects has no such column, so it
+// names the outer task's.
 const COLUMNS =
-  "id, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model";
+  "id, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, " +
+  "(SELECT p.name FROM projects p WHERE p.id = project_id) AS project";
 
 function toTask(r: TaskRow): Task {
   return {
@@ -231,6 +281,7 @@ function toTask(r: TaskRow): Task {
     worktree: r.worktree,
     branch: r.branch,
     model: r.model,
+    project: r.project,
   };
 }
 
@@ -257,12 +308,15 @@ export class EmptyModelError extends Error {
 // working directory, Ready unless `state` says Backlog (written, not yet
 // released; see readyTask). Refused unless `dir` is an existing directory.
 // `model` is passed to Claude Code as written; undefined means no choice, a blank one is refused.
+// `project` names the task's project; undefined means the default project. An
+// unknown or archived project is refused.
 export function createTask(
   db: DatabaseSync,
   description: string,
   dir: string,
   model?: string,
   state: "ready" | "backlog" = "ready",
+  project?: string,
 ): Task {
   const trimmed = description.trim();
   if (trimmed === "") throw new Error("A task description is required");
@@ -272,18 +326,44 @@ export function createTask(
   const stat = statSync(absolute, { throwIfNoEntry: false });
   if (stat === undefined) throw new WorkingDirectoryError(absolute, "does not exist");
   if (!stat.isDirectory()) throw new WorkingDirectoryError(absolute, "is not a directory");
-  const row = db
-    .prepare(`INSERT INTO tasks (description, dir, model, state) VALUES (?, ?, ?, ?) RETURNING ${COLUMNS}`)
-    .get(trimmed, absolute, chosen, state) as unknown as TaskRow;
-  return toTask(row);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const target = project === undefined ? defaultProject(db) : projectNamed(db, project);
+    if (target.archived_at !== null) throw new ProjectArchivedError(target.name);
+    const row = db
+      .prepare(
+        `INSERT INTO tasks (description, dir, model, state, project_id) VALUES (?, ?, ?, ?, ?)
+         RETURNING ${COLUMNS}`,
+      )
+      .get(trimmed, absolute, chosen, state, target.id) as unknown as TaskRow;
+    db.exec("COMMIT");
+    return toTask(row);
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
 }
 
-// Open tasks oldest first; with `all`, closed ones (Done, Dropped) too.
-export function listTasks(db: DatabaseSync, options: { all?: boolean } = {}): Task[] {
-  const where = options.all ? "" : "WHERE state NOT IN ('done','dropped')";
+// Open tasks oldest first; with `all`, closed ones (Done, Dropped) too. Tasks of
+// archived projects are left out unless `all` is given or `project` names one;
+// with `project`, only that project's tasks (an unknown name is refused).
+export function listTasks(
+  db: DatabaseSync,
+  options: { all?: boolean; project?: string } = {},
+): Task[] {
+  const where: string[] = [];
+  const args: number[] = [];
+  if (!options.all) where.push("state NOT IN ('done','dropped')");
+  if (options.project !== undefined) {
+    where.push("project_id = ?");
+    args.push(projectNamed(db, options.project).id);
+  } else if (!options.all) {
+    where.push("project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)");
+  }
+  const clause = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
   const rows = db
-    .prepare(`SELECT ${COLUMNS} FROM tasks ${where} ORDER BY id ASC`)
-    .all() as unknown as TaskRow[];
+    .prepare(`SELECT ${COLUMNS} FROM tasks ${clause} ORDER BY id ASC`)
+    .all(...args) as unknown as TaskRow[];
   return rows.map(toTask);
 }
 
@@ -600,6 +680,8 @@ export interface Ask {
 
 export interface OpenAsk extends Ask {
   taskDescription: string;
+  /** The name of the task's project. */
+  taskProject: string;
 }
 
 export class EmptyQuestionError extends Error {
@@ -695,12 +777,12 @@ export function openAskFor(db: DatabaseSync, taskId: number): Ask | undefined {
 export function listOpenAsks(db: DatabaseSync): OpenAsk[] {
   const rows = db
     .prepare(
-      `SELECT a.id, a.task_id, a.question, a.created_at, t.description
-       FROM asks a JOIN tasks t ON t.id = a.task_id
+      `SELECT a.id, a.task_id, a.question, a.created_at, t.description, p.name AS project
+       FROM asks a JOIN tasks t ON t.id = a.task_id JOIN projects p ON p.id = t.project_id
        WHERE a.answer IS NULL AND t.state = 'attention' ORDER BY a.id ASC`,
     )
-    .all() as unknown as (AskRow & { description: string })[];
-  return rows.map((r) => ({ ...toAsk(r), taskDescription: r.description }));
+    .all() as unknown as (AskRow & { description: string; project: string })[];
+  return rows.map((r) => ({ ...toAsk(r), taskDescription: r.description, taskProject: r.project }));
 }
 
 export interface AnsweredAsk extends Ask {
@@ -905,4 +987,256 @@ export function tasksClosableByMerge(db: DatabaseSync): { taskId: number; url: s
        ORDER BY t.id ASC`,
     )
     .all() as unknown as { taskId: number; url: string }[];
+}
+
+/** A named group of tasks. Exactly one project is the default; it is never archived. */
+export interface Project {
+  id: number;
+  name: string;
+  createdAt: string;
+  /** When it was archived; null while it is active. */
+  archivedAt: string | null;
+  isDefault: boolean;
+  /** Its tasks that are not Done or Dropped. */
+  openTasks: number;
+}
+
+interface ProjectRow {
+  id: number;
+  name: string;
+  created_at: string;
+  archived_at: string | null;
+  is_default: number;
+}
+
+const PROJECT_COLUMNS = "id, name, created_at, archived_at, is_default";
+
+/** A project's name: lowercase letters, digits and hyphens, 1 to 32 characters. The schema checks the same. */
+const PROJECT_NAME = /^[a-z0-9-]{1,32}$/;
+
+export class ProjectNameError extends Error {
+  constructor(name: string) {
+    super(`"${name}" is not a valid project name: use 1 to 32 lowercase letters, digits and hyphens.`);
+    this.name = "ProjectNameError";
+  }
+}
+
+export class ProjectExistsError extends Error {
+  constructor(name: string) {
+    super(`A project named ${name} already exists.`);
+    this.name = "ProjectExistsError";
+  }
+}
+
+export class UnknownProjectError extends Error {
+  constructor(name: string) {
+    super(`There is no project named ${name}.`);
+    this.name = "UnknownProjectError";
+  }
+}
+
+export class ProjectArchivedError extends Error {
+  constructor(name: string) {
+    super(`Project ${name} is archived; restore it first (switch project restore ${name}).`);
+    this.name = "ProjectArchivedError";
+  }
+}
+
+export class ProjectAlreadyArchivedError extends Error {
+  constructor(name: string) {
+    super(`Project ${name} is already archived.`);
+    this.name = "ProjectAlreadyArchivedError";
+  }
+}
+
+export class ProjectNotArchivedError extends Error {
+  constructor(name: string) {
+    super(`Project ${name} is not archived.`);
+    this.name = "ProjectNotArchivedError";
+  }
+}
+
+export class DefaultProjectError extends Error {
+  constructor(name: string, action: "archived" | "removed") {
+    super(`${name} is the default project; it cannot be ${action}.`);
+    this.name = "DefaultProjectError";
+  }
+}
+
+export class ProjectHasOpenTasksError extends Error {
+  constructor(name: string, open: number) {
+    super(
+      `Project ${name} has ${open} open task${open === 1 ? "" : "s"}; close them or move them to another project first.`,
+    );
+    this.name = "ProjectHasOpenTasksError";
+  }
+}
+
+export class ProjectHasTasksError extends Error {
+  constructor(name: string) {
+    super(`Project ${name} has tasks, so it cannot be removed; archive it instead.`);
+    this.name = "ProjectHasTasksError";
+  }
+}
+
+export class TaskAlreadyInProjectError extends Error {
+  constructor(taskId: number, name: string) {
+    super(`Task ${taskId} is already in ${name}.`);
+    this.name = "TaskAlreadyInProjectError";
+  }
+}
+
+function checkProjectName(name: string): void {
+  if (!PROJECT_NAME.test(name)) throw new ProjectNameError(name);
+}
+
+function projectNamed(db: DatabaseSync, name: string): ProjectRow {
+  const row = db.prepare(`SELECT ${PROJECT_COLUMNS} FROM projects WHERE name = ?`).get(name) as
+    | ProjectRow
+    | undefined;
+  if (row === undefined) throw new UnknownProjectError(name);
+  return row;
+}
+
+function defaultProject(db: DatabaseSync): ProjectRow {
+  return db
+    .prepare(`SELECT ${PROJECT_COLUMNS} FROM projects WHERE is_default = 1`)
+    .get() as unknown as ProjectRow;
+}
+
+function openTaskCount(db: DatabaseSync, projectId: number): number {
+  const row = db
+    .prepare("SELECT count(*) AS n FROM tasks WHERE project_id = ? AND state NOT IN ('done','dropped')")
+    .get(projectId) as { n: number };
+  return Number(row.n);
+}
+
+function toProject(db: DatabaseSync, r: ProjectRow): Project {
+  return {
+    id: r.id,
+    name: r.name,
+    createdAt: r.created_at,
+    archivedAt: r.archived_at,
+    isDefault: r.is_default === 1,
+    openTasks: openTaskCount(db, r.id),
+  };
+}
+
+// Run `body` in a write transaction: all of it or none.
+function inTransaction<T>(db: DatabaseSync, body: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = body();
+    db.exec("COMMIT");
+    return result;
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+// One project by name, archived or not.
+export function getProject(db: DatabaseSync, name: string): Project {
+  return toProject(db, projectNamed(db, name));
+}
+
+// Create an empty, active project. Names are unique, archived projects included.
+export function addProject(db: DatabaseSync, name: string): Project {
+  checkProjectName(name);
+  return inTransaction(db, () => {
+    if (db.prepare("SELECT 1 FROM projects WHERE name = ?").get(name) !== undefined) {
+      throw new ProjectExistsError(name);
+    }
+    const row = db
+      .prepare(`INSERT INTO projects (name) VALUES (?) RETURNING ${PROJECT_COLUMNS}`)
+      .get(name) as unknown as ProjectRow;
+    return toProject(db, row);
+  });
+}
+
+// Active projects in the order they were created; with `all`, archived ones too.
+export function listProjects(db: DatabaseSync, options: { all?: boolean } = {}): Project[] {
+  const where = options.all ? "" : "WHERE archived_at IS NULL";
+  const rows = db
+    .prepare(`SELECT ${PROJECT_COLUMNS} FROM projects ${where} ORDER BY id ASC`)
+    .all() as unknown as ProjectRow[];
+  return rows.map((r) => toProject(db, r));
+}
+
+// Give a project a new name; its tasks, and the default mark, stay with it.
+export function renameProject(db: DatabaseSync, name: string, newName: string): Project {
+  checkProjectName(newName);
+  return inTransaction(db, () => {
+    const project = projectNamed(db, name);
+    if (db.prepare("SELECT 1 FROM projects WHERE name = ?").get(newName) !== undefined) {
+      throw new ProjectExistsError(newName);
+    }
+    const row = db
+      .prepare(`UPDATE projects SET name = ? WHERE id = ? RETURNING ${PROJECT_COLUMNS}`)
+      .get(newName, project.id) as unknown as ProjectRow;
+    return toProject(db, row);
+  });
+}
+
+// Hide a project from lists, keeping it and its tasks. Refused for the default
+// project and while the project has open tasks.
+export function archiveProject(db: DatabaseSync, name: string): Project {
+  return inTransaction(db, () => {
+    const project = projectNamed(db, name);
+    if (project.is_default === 1) throw new DefaultProjectError(name, "archived");
+    if (project.archived_at !== null) throw new ProjectAlreadyArchivedError(name);
+    const open = openTaskCount(db, project.id);
+    if (open > 0) throw new ProjectHasOpenTasksError(name, open);
+    const row = db
+      .prepare(
+        `UPDATE projects SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE id = ? RETURNING ${PROJECT_COLUMNS}`,
+      )
+      .get(project.id) as unknown as ProjectRow;
+    return toProject(db, row);
+  });
+}
+
+// Make an archived project active again.
+export function restoreProject(db: DatabaseSync, name: string): Project {
+  return inTransaction(db, () => {
+    const project = projectNamed(db, name);
+    if (project.archived_at === null) throw new ProjectNotArchivedError(name);
+    const row = db
+      .prepare(`UPDATE projects SET archived_at = NULL WHERE id = ? RETURNING ${PROJECT_COLUMNS}`)
+      .get(project.id) as unknown as ProjectRow;
+    return toProject(db, row);
+  });
+}
+
+// Delete a project that has never had a task of any state (or has none left
+// after moves). The default project is never removed.
+export function removeProject(db: DatabaseSync, name: string): void {
+  inTransaction(db, () => {
+    const project = projectNamed(db, name);
+    if (project.is_default === 1) throw new DefaultProjectError(name, "removed");
+    if (db.prepare("SELECT 1 FROM tasks WHERE project_id = ? LIMIT 1").get(project.id) !== undefined) {
+      throw new ProjectHasTasksError(name);
+    }
+    db.prepare("DELETE FROM projects WHERE id = ?").run(project.id);
+  });
+}
+
+// Move a task, in any state (an agent may be running on it), to another active
+// project. Only its project changes: number, branch, worktree, log, asks and
+// pull requests stay. Returns the task as moved and the project it left.
+export function moveTask(db: DatabaseSync, taskId: number, name: string): { task: Task; from: string } {
+  return inTransaction(db, () => {
+    const current = db.prepare(`SELECT ${COLUMNS} FROM tasks WHERE id = ?`).get(taskId) as
+      | TaskRow
+      | undefined;
+    if (current === undefined) throw new UnknownTaskError(taskId);
+    const target = projectNamed(db, name);
+    if (current.project === target.name) throw new TaskAlreadyInProjectError(taskId, target.name);
+    if (target.archived_at !== null) throw new ProjectArchivedError(target.name);
+    const row = db
+      .prepare(`UPDATE tasks SET project_id = ? WHERE id = ? RETURNING ${COLUMNS}`)
+      .get(target.id, taskId) as unknown as TaskRow;
+    return { task: toTask(row), from: current.project };
+  });
 }

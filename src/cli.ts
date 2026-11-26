@@ -4,29 +4,46 @@ import { closeSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs"
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
+  addProject,
+  archiveProject,
   AskAlreadyAnsweredError,
   BackupFailedError,
   answerAsk,
   closeTask,
   countOpenTasks,
   createTask,
+  DefaultProjectError,
   EmptyAnswerError,
   EmptyModelError,
   getTask,
   listAsksForTask,
   listPullRequests,
   listOpenAsks,
+  listProjects,
   listTasks,
+  moveTask,
   openDatabase,
+  ProjectAlreadyArchivedError,
+  ProjectArchivedError,
+  ProjectExistsError,
+  ProjectHasOpenTasksError,
+  ProjectHasTasksError,
+  ProjectNameError,
+  ProjectNotArchivedError,
   readyTask,
+  removeProject,
+  renameProject,
+  restoreProject,
   retryTask,
   switchHome,
   TaskAlreadyClosedError,
+  TaskAlreadyInProjectError,
   TaskDoingError,
   TaskNotFailedError,
   TaskNotInBacklogError,
   TaskNotInAttentionError,
   UnknownAskError,
+  UnknownProjectError,
   UnknownTaskError,
   WorkingDirectoryError,
 } from "./core/index.js";
@@ -35,9 +52,10 @@ import { startDaemon } from "./daemon/index.js";
 import { versionString } from "./version.js";
 
 const USAGE = `Usage:
-  switch create [--backlog] [--dir <path>] [--model <name>] "<description>"
-  switch create [--backlog] [--dir <path>] [--model <name>] --file <path>
-                                  Create a task; its agent works in <path>
+  switch create [--backlog] [--project <name>] [--dir <path>] [--model <name>] "<description>"
+  switch create [--backlog] [--project <name>] [--dir <path>] [--model <name>] --file <path>
+                                  Create a task in the project <name> (default:
+                                  the default project); its agent works in <path>
                                   (default: the current directory) on the model
                                   <name>, as Claude Code understands it (default:
                                   SWITCH_MODEL, else Claude Code's own). --file
@@ -45,7 +63,21 @@ const USAGE = `Usage:
                                   from standard input) instead of the command line.
                                   --backlog creates it waiting, not Ready
   switch ready <task-id>          Release a backlog task: set it Ready
-  switch tasks [--all]            List open tasks (--all: closed ones too)
+  switch tasks [--all] [--project <name>]
+                                  List open tasks of every active project, shown
+                                  as <project>#<number> (--all: closed tasks and
+                                  archived projects too; --project: that
+                                  project's only)
+  switch move <task-id> <project> Move a task, in any state, to another project
+  switch project add <name>       Create a project (lowercase letters, digits and
+                                  hyphens, up to 32)
+  switch project list [--all]     List projects and their open tasks (--all:
+                                  archived ones too)
+  switch project rename <name> <new-name>
+                                  Rename a project
+  switch project archive <name>   Hide a project with no open task, keeping it
+  switch project restore <name>   Make an archived project active again
+  switch project remove <name>    Delete a project that has no task
   switch asks                     List the questions agents are waiting on
   switch show <task-id>           Show a task: its details, full description, and
                                   every ask with its answer
@@ -73,6 +105,20 @@ const SHOW_USAGE = `Usage: switch show <task-id>\n`;
 const CLOSE_USAGE = `Usage: switch close <task-id> [--drop]\n`;
 const READY_USAGE = `Usage: switch ready <task-id>\n`;
 const RETRY_USAGE = `Usage: switch retry <task-id> [--fresh]\n`;
+const MOVE_USAGE = `Usage: switch move <task-id> <project>\n`;
+const PROJECT_USAGE = `Usage:
+  switch project add <name>
+  switch project list [--all]
+  switch project rename <name> <new-name>
+  switch project archive <name>
+  switch project restore <name>
+  switch project remove <name>
+`;
+
+/** How a task is shown: its project and its global number, `switch#4`. */
+function label(task: { id: number; project: string }): string {
+  return `${task.project}#${task.id}`;
+}
 
 const MAX_DESCRIPTION = 60;
 
@@ -223,6 +269,7 @@ async function main(argv: string[]): Promise<number> {
   let dir: string | undefined;
   let file: string | undefined;
   let model: string | undefined;
+  let project: string | undefined;
   let maxAgentsOption: string | undefined;
   try {
     const parsed = parseArgs({
@@ -238,6 +285,7 @@ async function main(argv: string[]): Promise<number> {
         dir: { type: "string" },
         file: { type: "string" },
         model: { type: "string" },
+        project: { type: "string" },
         "max-agents": { type: "string" },
       },
     });
@@ -251,6 +299,7 @@ async function main(argv: string[]): Promise<number> {
     dir = parsed.values.dir;
     file = parsed.values.file;
     model = parsed.values.model;
+    project = parsed.values.project;
     maxAgentsOption = parsed.values["max-agents"];
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n${USAGE}`);
@@ -292,11 +341,16 @@ async function main(argv: string[]): Promise<number> {
     }
     const db = openDatabase();
     try {
-      const task = createTask(db, description, dir ?? process.cwd(), model, backlog ? "backlog" : "ready");
-      process.stdout.write(`Created task ${task.id} (${task.state}) in ${task.dir}\n`);
+      const task = createTask(db, description, dir ?? process.cwd(), model, backlog ? "backlog" : "ready", project);
+      process.stdout.write(`Created task ${label(task)} (${task.state}) in ${task.dir}\n`);
       return 0;
     } catch (err) {
-      if (!(err instanceof WorkingDirectoryError || err instanceof EmptyModelError)) throw err;
+      const refused =
+        err instanceof WorkingDirectoryError ||
+        err instanceof EmptyModelError ||
+        err instanceof UnknownProjectError ||
+        err instanceof ProjectArchivedError;
+      if (!refused) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;
     } finally {
@@ -305,21 +359,34 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (command === "tasks") {
+    if (rest.length > 0) {
+      process.stderr.write("Usage: switch tasks [--all] [--project <name>]\n");
+      return 1;
+    }
     const db = openDatabase();
-    const tasks = listTasks(db, { all });
-    const anyClosed = !all && tasks.length === 0 && listTasks(db, { all: true }).length > 0;
-    db.close();
+    let tasks;
+    let anyClosed;
+    try {
+      tasks = listTasks(db, { all, project });
+      anyClosed = !all && tasks.length === 0 && listTasks(db, { all: true, project }).length > 0;
+    } catch (err) {
+      if (!(err instanceof UnknownProjectError)) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    } finally {
+      db.close();
+    }
     if (tasks.length === 0) {
       process.stdout.write(all ? "No tasks.\n" : "No open tasks.\n");
       if (anyClosed) process.stdout.write('Use "switch tasks --all" to see closed tasks.\n');
       return 0;
     }
-    const idWidth = Math.max(...tasks.map((t) => String(t.id).length));
+    const labelWidth = Math.max(...tasks.map((t) => label(t).length));
     const stateWidth = Math.max(...tasks.map((t) => t.state.length));
     for (const t of tasks) {
       const reason = t.state === "failed" && t.failureReason ? `  (${t.failureReason})` : "";
       process.stdout.write(
-        `${String(t.id).padStart(idWidth)}  ${t.state.padEnd(stateWidth)}  ${oneLine(t.description)}${reason}\n`,
+        `${label(t).padEnd(labelWidth)}  ${t.state.padEnd(stateWidth)}  ${oneLine(t.description)}${reason}\n`,
       );
     }
     return 0;
@@ -335,7 +402,7 @@ async function main(argv: string[]): Promise<number> {
     }
     const entries = asks.map((a) => {
       const question = a.question.replace(/^(?=.)/gm, "    ");
-      return `Ask ${a.id} · task ${a.taskId} · ${oneLine(a.taskDescription)}\n${question}\n`;
+      return `Ask ${a.id} · task ${label({ id: a.taskId, project: a.taskProject })} · ${oneLine(a.taskDescription)}\n${question}\n`;
     });
     process.stdout.write(entries.join("\n"));
     return 0;
@@ -362,7 +429,8 @@ async function main(argv: string[]): Promise<number> {
     } finally {
       db.close();
     }
-    const lines = [`Task ${task.id} · ${task.state} · created ${localMinute(task.createdAt)}`];
+    const lines = [`Task ${label(task)} · ${task.state} · created ${localMinute(task.createdAt)}`];
+    lines.push(`Project: ${task.project}`);
     if (task.failureReason) lines.push(`Failed: ${task.failureReason}`);
     if (task.dir) lines.push(`Directory: ${task.dir}`);
     // The task's own model, else the one SWITCH_MODEL gives here (the daemon's may differ), else the default.
@@ -495,6 +563,35 @@ async function main(argv: string[]): Promise<number> {
     }
   }
 
+  if (command === "move") {
+    const [id, name, ...extra] = rest;
+    if (id === undefined || !/^[1-9]\d*$/.test(id) || name === undefined || extra.length > 0) {
+      process.stderr.write(MOVE_USAGE);
+      return 1;
+    }
+    const db = openDatabase();
+    try {
+      const { task, from } = moveTask(db, Number(id), name);
+      process.stdout.write(`Moved task ${task.id} to ${task.project} (was ${from}).\n`);
+      return 0;
+    } catch (err) {
+      const refused =
+        err instanceof UnknownTaskError ||
+        err instanceof UnknownProjectError ||
+        err instanceof ProjectArchivedError ||
+        err instanceof TaskAlreadyInProjectError;
+      if (!refused) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    } finally {
+      db.close();
+    }
+  }
+
+  if (command === "project") {
+    return projectCommand(rest, all);
+  }
+
   if (command === "start" || command === "stop" || command === "status") {
     if (rest.length > 0) {
       process.stderr.write(`Usage: switch ${command}${command === "start" ? " [--max-agents <n>]" : ""}\n`);
@@ -555,6 +652,59 @@ async function main(argv: string[]): Promise<number> {
 
   process.stderr.write(`Unknown command: ${command}\n${USAGE}`);
   return 1;
+}
+
+// `switch project <subcommand> ...`.
+function projectCommand(args: string[], all: boolean): number {
+  const [sub, ...names] = args;
+  const arity: Record<string, number> = { add: 1, list: 0, rename: 2, archive: 1, restore: 1, remove: 1 };
+  if (sub === undefined || !(sub in arity) || names.length !== arity[sub]) {
+    process.stderr.write(PROJECT_USAGE);
+    return 1;
+  }
+  const [name, newName] = names as [string, string];
+  const db = openDatabase();
+  try {
+    if (sub === "list") {
+      const projects = listProjects(db, { all });
+      const width = Math.max(...projects.map((p) => p.name.length));
+      for (const p of projects) {
+        const archived = p.archivedAt !== null ? "  archived" : "";
+        process.stdout.write(`${p.name.padEnd(width)}  ${p.openTasks} open${archived}\n`);
+      }
+    } else if (sub === "add") {
+      addProject(db, name);
+      process.stdout.write(`Added project ${name}.\n`);
+    } else if (sub === "rename") {
+      renameProject(db, name, newName);
+      process.stdout.write(`Renamed project ${name} to ${newName}.\n`);
+    } else if (sub === "archive") {
+      archiveProject(db, name);
+      process.stdout.write(`Archived project ${name}.\n`);
+    } else if (sub === "restore") {
+      restoreProject(db, name);
+      process.stdout.write(`Restored project ${name}.\n`);
+    } else {
+      removeProject(db, name);
+      process.stdout.write(`Removed project ${name}.\n`);
+    }
+    return 0;
+  } catch (err) {
+    const refused =
+      err instanceof ProjectNameError ||
+      err instanceof ProjectExistsError ||
+      err instanceof UnknownProjectError ||
+      err instanceof ProjectAlreadyArchivedError ||
+      err instanceof ProjectNotArchivedError ||
+      err instanceof DefaultProjectError ||
+      err instanceof ProjectHasOpenTasksError ||
+      err instanceof ProjectHasTasksError;
+    if (!refused) throw err;
+    process.stderr.write(`${err.message}\n`);
+    return 1;
+  } finally {
+    db.close();
+  }
 }
 
 try {
