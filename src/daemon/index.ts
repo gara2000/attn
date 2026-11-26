@@ -11,6 +11,12 @@ import {
 import { join } from "node:path";
 import {
   claimNextReadyTask,
+  closeTask,
+  TaskAlreadyClosedError,
+  TaskDoingError,
+  openPullRequestsOfOpenTasks,
+  recordPullRequestState,
+  tasksClosableByMerge,
   clearBranch,
   clearWorktree,
   closedTasksWithWorktree,
@@ -36,11 +42,14 @@ import {
   repositoryOf,
 } from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
+import { pullRequestState } from "./github.js";
 import { RETRY_PROMPT, agentInstructions, resumePrompt } from "./instructions.js";
 
 export interface DaemonOptions {
   /** Milliseconds between polls. Default 2000. */
   pollMs?: number;
+  /** Milliseconds between checks of the registered pull requests. Default 60000. */
+  pullRequestCheckMs?: number;
   /** Where event lines go. Default: standard output. */
   print?: (line: string) => void;
   /** The version line to print when starting, e.g. "switch 0.1.0 (0d2c00e)". Default "switch". */
@@ -183,6 +192,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // answer before the agent exits, and the ask is no longer open by then.
     endpoint = await startToolEndpoint(db, {
       onAsk: (ask) => say(`Task ${ask.taskId}: waiting for the developer (ask ${ask.id})`),
+      onPullRequest: (pr) => say(`Task ${pr.taskId}: pull request registered (${pr.url})`),
     });
   } catch (err) {
     db.close();
@@ -394,7 +404,71 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     }
   }
 
+  // Close as Done each task a merge can close: decided from the database alone,
+  // on every poll, so a task whose pull request was merged while its agent ran
+  // closes as soon as the agent stops. Its worktree goes with the usual cleanup.
+  function closeMergedTasks(): void {
+    for (const { taskId, url } of tasksClosableByMerge(db)) {
+      try {
+        closeTask(db, taskId, "done");
+      } catch (err) {
+        // Claimed or closed by someone else since the list was read.
+        if (err instanceof TaskDoingError || err instanceof TaskAlreadyClosedError) continue;
+        throw err;
+      }
+      say(`Task ${taskId}: done — pull request merged (${url})`);
+    }
+  }
+
+  // Ask GitHub about every pull request still to watch and record what changed.
+  // A gh that is missing or fails never fails a task: it is said once, the round
+  // goes on with the other pull requests, and the next round tries again.
+  let ghFailing = false;
+  const ghCalls = new AbortController();
+  async function checkPullRequests(): Promise<void> {
+    let failure: string | undefined;
+    let answered = false;
+    for (const pr of openPullRequestsOfOpenTasks(db)) {
+      let state;
+      try {
+        state = await pullRequestState(pr.url, ghCalls.signal);
+      } catch (err) {
+        if (stopping) return;
+        failure ??= (err as Error).message;
+        continue;
+      }
+      if (stopping) return;
+      answered = true;
+      if (state === "open") continue;
+      recordPullRequestState(db, pr.id, state);
+      say(
+        `Task ${pr.taskId}: pull request ${state === "merged" ? "merged" : "closed without merging"} (${pr.url})`,
+      );
+    }
+    if (failure !== undefined && !ghFailing) {
+      ghFailing = true;
+      say(`Pull requests are not being checked: ${failure}`);
+    } else if (failure === undefined && answered && ghFailing) {
+      ghFailing = false;
+      say("Pull requests are being checked again");
+    }
+  }
+
+  // Its own timer, apart from the poll, so a slow gh never delays starting an
+  // agent; one round at a time. The first round runs at start: merges made while
+  // the daemon was stopped are seen at once.
+  let checking: Promise<void> | undefined;
+  function checkTick(): void {
+    if (checking !== undefined || stopping) return;
+    checking = checkPullRequests()
+      .catch((err) => say(`Pull request check failed: ${(err as Error).message}`))
+      .finally(() => {
+        checking = undefined;
+      });
+  }
+
   async function poll(): Promise<void> {
+    if (!stopping) closeMergedTasks();
     if (!stopping && agent === undefined) {
       const task = claimNextReadyTask(db);
       if (task !== undefined) await launch(task);
@@ -413,6 +487,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
 
   tick();
   const timer = setInterval(tick, pollMs);
+  checkTick();
+  const checkTimer = setInterval(checkTick, options.pullRequestCheckMs ?? 60_000);
 
   let stopped: Promise<void> | undefined;
   const daemon: Daemon = {
@@ -421,6 +497,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       stopped ??= (async () => {
         stopping = true;
         clearInterval(timer);
+        clearInterval(checkTimer);
+        ghCalls.abort();
+        await checking;
         await polling?.catch(() => undefined);
         if (agent !== undefined) {
           const { child, finished } = agent;

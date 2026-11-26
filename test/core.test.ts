@@ -49,6 +49,13 @@ import {
   listAsksForTask,
   TaskNotFailedError,
   WorkingDirectoryError,
+  listPullRequests,
+  openPullRequestsOfOpenTasks,
+  PullRequestUrlError,
+  recordPullRequestState,
+  registerPullRequest,
+  TaskClosedError,
+  tasksClosableByMerge,
 } from "../src/core/index.js";
 
 let home: string;
@@ -65,9 +72,9 @@ const version = (db: ReturnType<typeof openDatabase>) =>
   (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
 
 describe("core", () => {
-  it("creates the tables and sets user_version 9 on a new database", () => {
+  it("creates the tables and sets user_version 10 on a new database", () => {
     const db = openDatabase();
-    expect(version(db)).toBe(9);
+    expect(version(db)).toBe(10);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'tasks'").get()).toBeTruthy();
     db.close();
   });
@@ -75,7 +82,7 @@ describe("core", () => {
   it("does not re-apply steps when opened twice", () => {
     openDatabase().close();
     const db = openDatabase();
-    expect(version(db)).toBe(9);
+    expect(version(db)).toBe(10);
     db.close();
   });
 
@@ -125,7 +132,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 7");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(9);
+    expect(version(db)).toBe(10);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old task", model: null }]);
     db.close();
   });
@@ -176,7 +183,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 5");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(9);
+    expect(version(db)).toBe(10);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", dir: null, worktree: null, branch: null },
     ]);
@@ -239,7 +246,7 @@ describe("core", () => {
     old.exec("PRAGMA user_version = 1");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(9);
+    expect(version(db)).toBe(10);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", state: "ready", sessionId: null, failureReason: null },
     ]);
@@ -332,7 +339,7 @@ describe("asks", () => {
     old.exec("PRAGMA user_version = 2");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(9);
+    expect(version(db)).toBe(10);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", failureReason: "boom" }]);
     expect(asksRows(db)).toEqual([]);
     db.close();
@@ -458,7 +465,7 @@ describe("answers", () => {
     old.exec("PRAGMA user_version = 3");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(9);
+    expect(version(db)).toBe(10);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", state: "attention", sessionId: "s-1" }]);
     expect(asksRows(db)).toMatchObject([
       { id: 1, task_id: 1, question: "old question", answer: null, delivered_at: null },
@@ -675,7 +682,7 @@ describe("closing", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(9);
+    expect(version(db)).toBe(10);
     expect(snapshot(db)).toEqual(before);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(db.prepare("PRAGMA foreign_key_list(asks)").all()).toMatchObject([
@@ -979,7 +986,7 @@ describe("backup before a schema change", () => {
   it("copies an older database aside before upgrading it", () => {
     makeV1Database();
     const db = openDatabase();
-    expect(version(db)).toBe(9);
+    expect(version(db)).toBe(10);
     db.close();
     const files = backups();
     expect(files).toHaveLength(1);
@@ -1214,7 +1221,7 @@ describe("backlog", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(9);
+    expect(version(db)).toBe(10);
     expect(db.prepare("SELECT * FROM tasks ORDER BY id").all()).toEqual(before.tasks);
     expect(db.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before.asks);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -1222,6 +1229,127 @@ describe("backlog", () => {
     expect(() => db.exec("UPDATE tasks SET state = 'closed'")).toThrow(/CHECK constraint failed/);
     expect(() => db.exec("INSERT INTO asks (task_id, question) VALUES (99, 'q')")).toThrow(/FOREIGN KEY/);
     expect(() => db.exec("INSERT INTO asks (task_id, question) VALUES (3, 'q')")).toThrow(/UNIQUE/);
+    db.close();
+  });
+});
+
+describe("pull requests", () => {
+  const ONE = "https://github.com/acme/widgets/pull/1";
+  const TWO = "https://github.com/acme/widgets/pull/2";
+
+  it("adds the table to an existing database, leaving tasks alone", () => {
+    const first = openDatabase();
+    createTask(first, "kept", home);
+    first.exec("DROP TABLE pull_requests; PRAGMA user_version = 9");
+    first.close();
+    const db = openDatabase();
+    expect(version(db)).toBe(10);
+    expect(listTasks(db).map((t) => t.description)).toEqual(["kept"]);
+    expect(listPullRequests(db, 1)).toEqual([]);
+    db.close();
+  });
+
+  it("registers a pull request on a task as open, and lists a task's own in order", () => {
+    const db = openDatabase();
+    createTask(db, "a", home);
+    createTask(db, "b", home);
+    expect(registerPullRequest(db, 1, ` ${ONE}\n`)).toMatchObject({
+      added: true,
+      pullRequest: { id: 1, taskId: 1, url: ONE, state: "open" },
+    });
+    registerPullRequest(db, 2, ONE);
+    registerPullRequest(db, 1, TWO);
+    expect(listPullRequests(db, 1).map((p) => p.url)).toEqual([ONE, TWO]);
+    expect(listPullRequests(db, 2).map((p) => p.url)).toEqual([ONE]);
+    db.close();
+  });
+
+  it("takes the same link twice without an error or a second row, keeping its state", () => {
+    const db = openDatabase();
+    createTask(db, "a", home);
+    const { pullRequest } = registerPullRequest(db, 1, ONE);
+    recordPullRequestState(db, pullRequest.id, "merged");
+    expect(registerPullRequest(db, 1, ONE)).toMatchObject({
+      added: false,
+      pullRequest: { id: pullRequest.id, state: "merged" },
+    });
+    expect(listPullRequests(db, 1)).toHaveLength(1);
+    db.close();
+  });
+
+  it("refuses anything but a GitHub pull request link", () => {
+    const db = openDatabase();
+    createTask(db, "a", home);
+    for (const bad of [
+      "",
+      "42",
+      "acme/widgets#1",
+      "http://github.com/acme/widgets/pull/1",
+      "https://gitlab.com/acme/widgets/pull/1",
+      "https://github.com/acme/widgets/issues/1",
+      "https://github.com/acme/widgets/pull/0",
+      "https://github.com/acme/widgets/pull/1/files",
+      "https://github.com/acme/widgets/pull/1/",
+      `see ${ONE}`,
+    ]) {
+      expect(() => registerPullRequest(db, 1, bad), bad).toThrow(PullRequestUrlError);
+    }
+    expect(() => registerPullRequest(db, 1, "x")).toThrow(
+      /https:\/\/github\.com\/<owner>\/<repo>\/pull\/<number>/,
+    );
+    expect(listPullRequests(db, 1)).toEqual([]);
+    db.close();
+  });
+
+  it("refuses a task that does not exist or is closed", () => {
+    const db = openDatabase();
+    createTask(db, "a", home);
+    closeTask(db, 1, "done");
+    expect(() => registerPullRequest(db, 1, ONE)).toThrow(TaskClosedError);
+    expect(() => registerPullRequest(db, 9, ONE)).toThrow(UnknownTaskError);
+    db.close();
+  });
+
+  it("lists to watch only open pull requests of tasks that are not closed", () => {
+    const db = openDatabase();
+    for (const d of ["a", "b", "c"]) createTask(db, d, home);
+    registerPullRequest(db, 1, ONE);
+    const merged = registerPullRequest(db, 1, TWO).pullRequest;
+    registerPullRequest(db, 2, ONE);
+    registerPullRequest(db, 3, ONE);
+    recordPullRequestState(db, merged.id, "merged");
+    closeTask(db, 3, "dropped");
+    expect(openPullRequestsOfOpenTasks(db).map((p) => [p.taskId, p.url])).toEqual([
+      [1, ONE],
+      [2, ONE],
+    ]);
+    db.close();
+  });
+
+  it("finds a task closable when one pull request is merged, none is open and no agent runs", () => {
+    const db = openDatabase();
+    const set = (id: number, state: "open" | "merged" | "closed") => recordPullRequestState(db, id, state);
+    createTask(db, "a", home);
+    expect(tasksClosableByMerge(db)).toEqual([]); // no pull request
+    const one = registerPullRequest(db, 1, ONE).pullRequest.id;
+    const two = registerPullRequest(db, 1, TWO).pullRequest.id;
+    expect(tasksClosableByMerge(db)).toEqual([]); // both open
+    set(two, "merged");
+    expect(tasksClosableByMerge(db)).toEqual([]); // one still open
+    set(one, "closed");
+    expect(tasksClosableByMerge(db)).toEqual([{ taskId: 1, url: TWO }]); // merged + closed
+    set(two, "closed");
+    expect(tasksClosableByMerge(db)).toEqual([]); // only closed ones
+    set(two, "merged");
+
+    db.exec("UPDATE tasks SET state = 'doing'");
+    expect(tasksClosableByMerge(db)).toEqual([]);
+    for (const state of ["attention", "ready", "failed", "backlog"]) {
+      db.exec(`UPDATE tasks SET state = '${state}'`);
+      expect(tasksClosableByMerge(db), state).toHaveLength(1);
+    }
+    closeTask(db, 1, "done");
+    expect(tasksClosableByMerge(db)).toEqual([]);
     db.close();
   });
 });
