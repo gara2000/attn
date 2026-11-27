@@ -4,6 +4,7 @@ import { BoardView } from "./BoardView.js";
 import { ConnectionMark } from "./ConnectionMark.js";
 import { useEvents } from "./events.js";
 import { StatusView } from "./StatusView.js";
+import { TaskView } from "./TaskView.js";
 
 function NotFound() {
   return (
@@ -38,6 +39,7 @@ export function App() {
         <Routes>
           <Route path="/" element={<BoardView />} />
           <Route path="/status" element={<StatusView />} />
+          <Route path="/tasks/:id" element={<TaskView />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>

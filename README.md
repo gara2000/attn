@@ -4,7 +4,7 @@
 
 Switch is a task workspace for a developer who runs several Claude Code sessions in parallel. Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue. Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
 
-**Status:** The full loop runs from the command line; a local web page shows the tasks on a board, and the daemon's status. You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default). When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch ask list` shows the question. `switch ask answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch task close` ends the task as Done; `switch task close --drop` ends it as Dropped. A task whose agent opened a pull request closes by itself as Done once you merge it. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch task retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
+**Status:** The full loop runs from the command line; a local web page shows the tasks on a board, each task in full on a page of its own, and the daemon's status. You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default). When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch ask list` shows the question. `switch ask answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch task close` ends the task as Done; `switch task close --drop` ends it as Dropped. A task whose agent opened a pull request closes by itself as Done once you merge it. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch task retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
 
 ## Install
 
@@ -105,7 +105,7 @@ echo "thanks" | switch ask answer 1-2 --file -
 
 ### The page
 
-The daemon serves a page in your browser at `http://127.0.0.1:4747`; `switch status` prints the address (`Page: …`). It has two screens, named in its header: the board (below), which is the first one, and Status, which shows what `switch status` shows: the build the daemon runs, since when, and how many open tasks are in each state. It keeps itself up to date: a task created or changed from the command line, or by an agent, shows within a few seconds without reloading. A mark in the header says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back. After an upgrade an open page reloads itself.
+The daemon serves a page in your browser at `http://127.0.0.1:4747`; `switch status` prints the address (`Page: …`). It has two screens named in its header: the board (below), which is the first one and leads to each task's own page, and Status, which shows what `switch status` shows: the build the daemon runs, since when, and how many open tasks are in each state. It keeps itself up to date: a task created or changed from the command line, or by an agent, shows within a few seconds without reloading. A mark in the header says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back. After an upgrade an open page reloads itself.
 
 - `SWITCH_PORT=<port>` (set where you run `switch start`) serves the page on another port.
 - If the port is taken, the daemon still starts and runs agents without the page, and says why: `Page not available: port 4747 is in use`, in `switch start`, `switch status` and its log.
@@ -120,6 +120,10 @@ The page's first screen shows every open task as a card in the column of its sta
 - Both choices are part of the address (`http://127.0.0.1:4747/?project=demo&closed=1`), so a view can be bookmarked.
 
 The board only shows: creating, answering and closing stay on the command line.
+
+### The task page
+
+Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`), with everything about it: its name, state and time in that state; its project, directory, worktree, branch, model, creation time, and the reason when it Failed; its description; the conversation, each ask followed by your answer, the open ask marked "Waiting for you"; then its docs, each opening in place under its title, and its pull requests with their state, when it has any. Descriptions, asks, answers and docs are rendered from Markdown (GitHub flavour: tables, code blocks, task lists). HTML written in them is shown as text, never run, and links open in a new tab. Images from other sites do not show: the page loads images only from its own address. The page follows the task like the board does: a new ask, an answer or a change of state shows within a few seconds. "Back to the board" returns to the board with the project you had chosen. A number that is not a task says "No such task". Like the board, the task page only shows.
 
 ### Projects
 

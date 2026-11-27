@@ -1,8 +1,19 @@
 // The API's shapes are written once, in the server code, and imported here type-only.
 import type { TaskState } from "../../src/core/index.js";
-import type { ErrorResponse, ProjectSummary, StatusResponse, TaskCard } from "../../src/daemon/page.js";
+import type { ErrorResponse, ProjectSummary, StatusResponse, TaskCard, TaskDetail } from "../../src/daemon/page.js";
 
-export type { ProjectSummary, StatusResponse, TaskCard, TaskState };
+export type { ProjectSummary, StatusResponse, TaskCard, TaskDetail, TaskState };
+
+/** A request the API refused; `status` is the HTTP status, so a screen can tell "not found" from a failure. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
 
 async function getJson<T>(path: string): Promise<T> {
   const response = await fetch(path, { headers: { Accept: "application/json" } });
@@ -12,7 +23,7 @@ async function getJson<T>(path: string): Promise<T> {
       .json()
       .then((body: Partial<ErrorResponse>) => body.error)
       .catch(() => undefined);
-    throw new Error(typeof said === "string" ? said : `${path}: ${response.status} ${response.statusText}`);
+    throw new ApiError(typeof said === "string" ? said : `${path}: ${response.status} ${response.statusText}`, response.status);
   }
   return (await response.json()) as T;
 }
@@ -37,5 +48,17 @@ export function tasksQuery(options: { project?: string; closed?: boolean } = {})
   return {
     queryKey: ["tasks", options.project ?? null, options.closed === true],
     queryFn: () => getJson<TaskCard[]>(`/api/tasks${query === "" ? "" : `?${query}`}`),
+  };
+}
+
+/** Whether `error` is the API saying the thing asked for does not exist. */
+export const isNotFound = (error: unknown): boolean => error instanceof ApiError && error.status === 404;
+
+/** One task in full, by the number in its address. "No such task" is an answer, so it is not asked again. */
+export function taskQuery(id: string) {
+  return {
+    queryKey: ["task", id],
+    queryFn: () => getJson<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`),
+    retry: (failures: number, error: Error) => !isNotFound(error) && failures < 3,
   };
 }

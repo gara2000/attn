@@ -6,10 +6,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  addDoc,
   addProject,
+  answerAsk,
   archiveProject,
+  askDeveloper,
+  claimNextReadyTask,
   closeTask,
   createTask,
+  failTask,
+  recordWorktree,
+  registerPullRequest,
+  writeAgentDoc,
   getTask,
   listTasks,
   openDatabase,
@@ -484,5 +492,164 @@ describe("the board's API", () => {
       }
     }
     expect(withDb((db) => listTasks(db, { all: true }))).toEqual([]);
+  });
+});
+
+describe("the task's API", () => {
+  const get = async (url: string) => {
+    const response = await fetch(url);
+    expect(response.headers.get("content-type")).toMatch(/^application\/json/);
+    return { status: response.status, body: await response.json() };
+  };
+  /** The page listener alone: these tests need no agent, and no daemon asking GitHub about a pull request. */
+  async function serve(): Promise<string> {
+    const db = openDatabase();
+    const page = await startPageListener(db, {
+      port: 0,
+      build: BUILD,
+      startedAt: new Date().toISOString(),
+      maxAgents: 1,
+      watch: openDatabase(),
+      watchMs: 20,
+    });
+    closers.push(() => db.close(), () => page.close());
+    return page.url;
+  }
+  const DESCRIPTION = "# Fruit\n\nAsk me **apples or pears**.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n<script>alert(1)</script>";
+
+  it("answers GET /api/tasks/<number> with everything about the task: asks answered and open, docs, pull requests", async () => {
+    const id = withDb((db) => {
+      addProject(db, "demo");
+      const other = createTask(db, "Another task", work, undefined, "backlog", "demo").id;
+      addDoc(db, { task: other }, "Not mine", "another task's doc");
+      addDoc(db, { project: "demo" }, "Project doc", "the project's own doc");
+      const id = createTask(db, DESCRIPTION, work, "haiku", "ready", "demo").id;
+      expect(claimNextReadyTask(db)?.id).toBe(id);
+      recordWorktree(db, id, join(home, "worktrees", `task-${id}`), `switch/task-${id}`);
+      const first = askDeveloper(db, id, "Apples or **pears**?");
+      answerAsk(db, first.id, "pears");
+      expect(claimNextReadyTask(db)?.id).toBe(id);
+      writeAgentDoc(db, id, "task", "Plan", "## Steps\n\n1. Write the file");
+      registerPullRequest(db, id, "https://github.com/acme/fruit/pull/7");
+      askDeveloper(db, id, "Done: see the pull request.");
+      return id;
+    });
+    const url = await serve();
+    const { status, body } = await get(`${url}/api/tasks/${id}`);
+    expect(status).toBe(200);
+    expect(body).toEqual({
+      id,
+      project: "demo",
+      state: "attention",
+      stateSince: expect.any(String),
+      createdAt: expect.any(String),
+      title: "Fruit",
+      description: DESCRIPTION,
+      dir: work,
+      worktree: join(home, "worktrees", `task-${id}`),
+      branch: `switch/task-${id}`,
+      model: "haiku",
+      failureReason: null,
+      asks: [
+        {
+          label: `${id}-1`,
+          question: "Apples or **pears**?",
+          createdAt: expect.any(String),
+          answer: "pears",
+          answeredAt: expect.any(String),
+        },
+        {
+          label: `${id}-2`,
+          question: "Done: see the pull request.",
+          createdAt: expect.any(String),
+          answer: null,
+          answeredAt: null,
+        },
+      ],
+      docs: [
+        { id: expect.any(Number), title: "Plan", body: "## Steps\n\n1. Write the file", writtenBy: "agent", updatedAt: expect.any(String) },
+      ],
+      pullRequests: [{ url: "https://github.com/acme/fruit/pull/7", state: "open" }],
+    });
+    for (const time of [body.stateSince, body.createdAt, body.asks[0].answeredAt]) {
+      expect(new Date(time).toISOString()).toBe(time);
+    }
+  });
+
+  it("answers empty lists for a task with no ask, doc or pull request, and the reason for a Failed one", async () => {
+    const id = withDb((db) => createTask(db, "Just this", work, undefined, "backlog").id);
+    const url = await serve();
+    const { body } = await get(`${url}/api/tasks/${id}`);
+    expect(body).toMatchObject({
+      id,
+      project: "default",
+      state: "backlog",
+      title: "Just this",
+      worktree: null,
+      branch: null,
+      model: null,
+      failureReason: null,
+      asks: [],
+      docs: [],
+      pullRequests: [],
+    });
+
+    const failedId = withDb((db) => {
+      const failedId = createTask(db, "Breaks", work).id;
+      expect(claimNextReadyTask(db)?.id).toBe(failedId);
+      expect(failTask(db, failedId, "exited without asking")).toBe(true);
+      return failedId;
+    });
+    expect((await get(`${url}/api/tasks/${failedId}`)).body).toMatchObject({
+      state: "failed",
+      failureReason: "exited without asking",
+    });
+  });
+
+  it("answers 404 as JSON for a number that is no task, and for anything that is not a number", async () => {
+    const id = withDb((db) => createTask(db, "The only task", work, undefined, "backlog").id);
+    const url = await serve();
+    expect(await get(`${url}/api/tasks/999`)).toEqual({ status: 404, body: { error: "No such task: 999" } });
+    for (const text of ["0", "-1", "1.5", "abc", `${id}x`, "99999999999999999999"]) {
+      expect((await get(`${url}/api/tasks/${text}`)).status, text).toBe(404);
+    }
+    expect((await get(`${url}/api/tasks/${id}`)).status).toBe(200);
+  });
+
+  it("follows the task: a new ask and its answer show on the next read, after a changed event", async () => {
+    const id = withDb((db) => {
+      const id = createTask(db, "Ask me", work).id;
+      claimNextReadyTask(db);
+      return id;
+    });
+    const url = await serve();
+    const events = await listen(url);
+    await events.next("build");
+    const ask = withDb((db) => askDeveloper(db, id, "Which one?"));
+    await events.next("changed");
+    expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({
+      state: "attention",
+      asks: [{ label: `${id}-1`, answer: null }],
+    });
+    withDb((db) => answerAsk(db, ask.id, "this one"));
+    await events.next("changed");
+    expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({
+      state: "ready",
+      asks: [{ label: `${id}-1`, answer: "this one" }],
+    });
+  });
+
+  it("has no route that changes anything", async () => {
+    const id = withDb((db) => createTask(db, "Untouched", work, undefined, "backlog").id);
+    const url = await serve();
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      const response = await fetch(`${url}/api/tasks/${id}`, {
+        method,
+        headers: { "Content-Type": "application/json", Origin: url, "Sec-Fetch-Site": "same-origin" },
+        body: "{}",
+      });
+      expect(response.status, method).toBe(404);
+    }
+    expect(withDb((db) => getTask(db, id))).toMatchObject({ state: "backlog", description: "Untouched" });
   });
 });

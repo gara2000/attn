@@ -40,6 +40,15 @@ const projects: ProjectSummary[] = [
   { name: "demo", isDefault: false, openTasks: 2 },
 ];
 
+/** The board alone, at `address`: its cards are links, so it needs a router around it. */
+function renderBoard(shown: TaskCard[], showClosed: boolean, address = "/") {
+  return render(
+    <MemoryRouter initialEntries={[address]}>
+      <Board tasks={shown} showClosed={showClosed} now={NOW} />
+    </MemoryRouter>,
+  );
+}
+
 /** The cards of each column shown, by task id, in the order of the columns. */
 function columns(): Record<string, number[]> {
   return Object.fromEntries(
@@ -68,13 +77,13 @@ describe("age", () => {
 
 describe("Board", () => {
   it("puts each open task in the column of its state, columns in order", () => {
-    render(<Board tasks={tasks.filter((t) => t.state !== "done" && t.state !== "dropped")} showClosed={false} now={NOW} />);
+    renderBoard(tasks.filter((t) => t.state !== "done" && t.state !== "dropped"), false);
     expect(Object.keys(columns())).toEqual(["Backlog", "Ready", "Doing", "Attention", "Failed"]);
     expect(columns()).toEqual({ Backlog: [1], Ready: [2], Doing: [3], Attention: [4, 5], Failed: [6] });
   });
 
   it("adds Done and Dropped when closed tasks are shown", () => {
-    render(<Board tasks={tasks} showClosed={true} now={NOW} />);
+    renderBoard(tasks, true);
     expect(columns()).toEqual({
       Backlog: [1],
       Ready: [2],
@@ -87,7 +96,7 @@ describe("Board", () => {
   });
 
   it("shows on a card its name, title, folder, model when set, and how long it has been in its state", () => {
-    render(<Board tasks={tasks} showClosed={false} now={NOW} />);
+    renderBoard(tasks, false);
     const doing = within(screen.getByRole("region", { name: "Doing" })).getByRole("listitem");
     expect(within(doing).getByText("default#3")).toBeTruthy();
     expect(within(doing).getByText("Task 3")).toBeTruthy();
@@ -101,12 +110,22 @@ describe("Board", () => {
     expect(backlog.querySelector("[data-field=model]")).toBeNull();
   });
 
-  it("shows a task's text as text, never as HTML, and cards are not links", () => {
+  it("shows a task's text as text, never as HTML, and a card offers nothing but its link", () => {
     const title = '<img src=x onerror="alert(1)"> <b>bold</b>';
-    render(<Board tasks={[card(9, "ready", { title })]} showClosed={false} now={NOW} />);
+    renderBoard([card(9, "ready", { title })], false);
     expect(screen.getByText(title)).toBeTruthy();
     expect(document.querySelector("img, b")).toBeNull();
-    expect(document.querySelector("a, button, form")).toBeNull();
+    expect(document.querySelector("button, form")).toBeNull();
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+  });
+
+  it("makes each card a link to its task, carrying the board's choices along", () => {
+    renderBoard([card(3, "doing"), card(4, "attention")], false);
+    expect(screen.getByRole("link", { name: "Task 3" }).getAttribute("href")).toBe("/tasks/3");
+    expect(screen.getByRole("link", { name: "Task 4" }).getAttribute("href")).toBe("/tasks/4");
+    cleanup();
+    renderBoard([card(3, "doing")], true, "/?project=demo&closed=1");
+    expect(screen.getByRole("link", { name: "Task 3" }).getAttribute("href")).toBe("/tasks/3?project=demo&closed=1");
   });
 });
 
