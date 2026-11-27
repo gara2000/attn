@@ -1180,11 +1180,13 @@ describe("backlog", () => {
     db.close();
   });
 
-  it("makes a backlog task ready, changing only its state", () => {
+  it("makes a backlog task ready, changing only its state and when it entered it", () => {
     const db = openDatabase();
     createTask(db, "waiting", home, undefined, "backlog");
     const before = getTask(db, 1);
-    expect(readyTask(db, 1)).toEqual({ ...before, state: "ready" });
+    const ready = readyTask(db, 1);
+    expect(ready).toEqual({ ...before, state: "ready", stateSince: ready.stateSince });
+    expect(getTask(db, 1)).toEqual(ready);
     db.close();
   });
 
