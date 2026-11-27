@@ -45,6 +45,14 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
 const bare = (more: Partial<TaskDetail> = {}) =>
   detail({ dir: null, worktree: null, branch: null, model: null, asks: [], docs: [], pullRequests: [], ...more });
 
+/** The task alone. Its answer box sends requests, so it needs a query client like the application gives it. */
+const renderTask = (task: TaskDetail) =>
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Task task={task} now={NOW} />
+    </QueryClientProvider>,
+  );
+
 const section = (name: string) => screen.getByRole("region", { name });
 /** The facts shown, by name. */
 const facts = () =>
@@ -52,7 +60,7 @@ const facts = () =>
 
 describe("Task", () => {
   it("heads the page with the task's name, its state and how long it has been there", () => {
-    render(<Task task={detail({ stateSince: ago(180) })} now={NOW} />);
+    renderTask(detail({ stateSince: ago(180) }));
     expect(document.querySelector("header h1")?.textContent).toBe("demo#12");
     expect(document.querySelector("[data-field=state]")?.textContent).toBe("Attention");
     const time = document.querySelector("header time")!;
@@ -61,7 +69,7 @@ describe("Task", () => {
   });
 
   it("lists the facts: project, directory, worktree, branch, model, created", () => {
-    render(<Task task={detail()} now={NOW} />);
+    renderTask(detail());
     expect(facts()).toEqual({
       Project: "demo",
       Directory: "/Users/me/work/fruit",
@@ -73,16 +81,16 @@ describe("Task", () => {
   });
 
   it("leaves out the facts not recorded, and gives the reason when Failed", () => {
-    render(<Task task={bare()} now={NOW} />);
+    renderTask(bare());
     expect(Object.keys(facts())).toEqual(["Project", "Created"]);
     cleanup();
-    render(<Task task={bare({ state: "failed", failureReason: "exited without asking" })} now={NOW} />);
+    renderTask(bare({ state: "failed", failureReason: "exited without asking" }));
     expect(document.querySelector("[data-field=state]")?.textContent).toBe("Failed");
     expect(facts().Failed).toBe("exited without asking");
   });
 
   it("renders the description from Markdown: heading, bold, table, code block, and a script tag as harmless text", () => {
-    render(<Task task={detail()} now={NOW} />);
+    renderTask(detail());
     const description = section("Description");
     expect(within(description).getByRole("heading", { name: "Fruit" })).toBeTruthy();
     expect(description.querySelector("strong")?.textContent).toBe("apples or pears");
@@ -93,7 +101,7 @@ describe("Task", () => {
   });
 
   it("shows the conversation in order, each ask with its answer, both rendered, the open one marked as waiting for you", () => {
-    render(<Task task={detail()} now={NOW} />);
+    renderTask(detail());
     const asks = within(section("Conversation")).getAllByRole("listitem");
     expect(asks.map((li) => li.getAttribute("data-ask"))).toEqual(["12-1", "12-2"]);
 
@@ -106,17 +114,38 @@ describe("Task", () => {
     expect(answered.querySelector("[data-waiting]")).toBeNull();
 
     expect(open.querySelector("em")?.textContent).toBe("pull request");
-    expect(open.querySelector("[data-waiting]")?.textContent).toBe("Waiting for you");
+    expect(open.querySelector("[data-waiting]")?.textContent).toContain("Waiting for you");
     expect(open.querySelector("[data-answer]")).toBeNull();
   });
 
+  it("puts the answer box under the open ask while the task is in Attention, and nowhere else", () => {
+    renderTask(detail());
+    const [answered, open] = within(section("Conversation")).getAllByRole("listitem") as [HTMLElement, HTMLElement];
+    const box = within(open).getByRole("form", { name: "Answer ask 12-2" });
+    expect(within(box).getByRole("textbox")).toBeTruthy();
+    expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Answer", "Approve", "Close task"]);
+    expect(within(answered).queryByRole("form")).toBeNull();
+    expect(document.querySelectorAll("form, textarea, button")).toHaveLength(5);
+  });
+
+  it("offers nothing to answer once the task left Attention with its ask open: it says never answered", () => {
+    for (const state of ["done", "dropped", "failed"] as const) {
+      renderTask(detail({ state }));
+      const open = document.querySelector("[data-ask='12-2']")!;
+      expect(open.querySelector("[data-unanswered]")?.textContent, state).toBe("Never answered");
+      expect(open.querySelector("[data-waiting]"), state).toBeNull();
+      expect(document.querySelector("button, form, input, textarea, select"), state).toBeNull();
+      cleanup();
+    }
+  });
+
   it("says so when the agent has not asked anything", () => {
-    render(<Task task={bare()} now={NOW} />);
+    renderTask(bare());
     expect(within(section("Conversation")).getByText("The agent has not asked anything yet.")).toBeTruthy();
   });
 
   it("lists the docs by title, each opening rendered on the same page", () => {
-    render(<Task task={detail()} now={NOW} />);
+    renderTask(detail());
     const docs = within(section("Docs")).getAllByRole("listitem").filter((li) => li.hasAttribute("data-doc"));
     expect(docs.map((li) => li.querySelector("summary span")?.textContent)).toEqual(["Plan", "Notes"]);
     const plan = docs[0]!.querySelector("details")!;
@@ -129,7 +158,7 @@ describe("Task", () => {
   });
 
   it("lists the pull requests as links that open in a new tab, each with its state", () => {
-    render(<Task task={detail()} now={NOW} />);
+    renderTask(detail());
     const rows = within(section("Pull requests")).getAllByRole("listitem");
     expect(
       rows.map((li) => [li.querySelector("a")?.getAttribute("href"), li.querySelector("[data-field=pr-state]")?.textContent]),
@@ -144,12 +173,12 @@ describe("Task", () => {
   });
 
   it("has no Docs or Pull requests section when the task has none", () => {
-    render(<Task task={bare()} now={NOW} />);
+    renderTask(bare());
     expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Description", "Conversation"]);
   });
 
-  it("offers no action: no button, no form, no input", () => {
-    render(<Task task={detail()} now={NOW} />);
+  it("offers no action on a task that waits for nothing: no button, no form, no input", () => {
+    renderTask(bare());
     expect(document.querySelector("button, form, input, textarea, select")).toBeNull();
   });
 });

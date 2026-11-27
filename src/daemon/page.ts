@@ -8,16 +8,28 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { basename } from "node:path";
+import { z } from "zod";
 import {
+  answerAsk,
+  AskAlreadyAnsweredError,
   askLabel,
+  closeTask,
   countOpenTasks,
+  EmptyAnswerError,
+  findAskId,
   getTask,
   listAsksForTask,
   listDocs,
+  listOpenAsks,
   listProjects,
   listPullRequests,
   listTasks,
+  parseAskLabel,
+  TaskAlreadyClosedError,
+  TaskDoingError,
+  TaskNotInAttentionError,
   taskTitle,
+  UnknownAskError,
   UnknownProjectError,
   UnknownTaskError,
   type DocAuthor,
@@ -95,6 +107,41 @@ export interface TaskDetail {
   docs: { id: number; title: string; body: string; writtenBy: DocAuthor; updatedAt: string }[];
   /** Its registered pull requests, in the order they were registered. */
   pullRequests: { url: string; state: PullRequestState }[];
+}
+
+/** One entry of `GET /api/asks`: an ask waiting for the developer, as `switch ask list` shows it. */
+export interface OpenAskSummary {
+  /** The name the answer route and `switch ask answer` take, e.g. "3-1". */
+  label: string;
+  /** Its task's number, project and first line. */
+  taskId: number;
+  project: string;
+  title: string;
+  /** The question, Markdown as the agent wrote it. */
+  question: string;
+  createdAt: string;
+}
+
+/** The body of `POST /api/asks/<label>/answer`. */
+export const AnswerRequest = z.object({ text: z.string() });
+export type AnswerRequest = z.infer<typeof AnswerRequest>;
+
+/** What `POST /api/asks/<label>/answer` answers: the ask, now answered, and its task back in Ready. */
+export interface AnswerResponse {
+  label: string;
+  taskId: number;
+  answer: string;
+  answeredAt: string;
+}
+
+/** The body of `POST /api/tasks/<number>/close`: nothing to say, the page closes only as Done. */
+export const CloseRequest = z.object({});
+export type CloseRequest = z.infer<typeof CloseRequest>;
+
+/** What `POST /api/tasks/<number>/close` answers. */
+export interface CloseResponse {
+  id: number;
+  state: TaskState;
 }
 
 /** An unknown /api path or a refused request. */
@@ -205,6 +252,26 @@ function protection(port: () => number): MiddlewareHandler {
   };
 }
 
+/**
+ * The status a refusal by the core answers with; its message goes along as it is.
+ * 404: the thing named does not exist. 409: it exists but is not in a state that
+ * allows this (answered from the CLI meanwhile, no longer in Attention, an agent
+ * at work, already closed). 400: the request itself is wrong.
+ */
+function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
+  if (err instanceof UnknownAskError || err instanceof UnknownTaskError) return 404;
+  if (
+    err instanceof AskAlreadyAnsweredError ||
+    err instanceof TaskNotInAttentionError ||
+    err instanceof TaskDoingError ||
+    err instanceof TaskAlreadyClosedError
+  ) {
+    return 409;
+  }
+  if (err instanceof EmptyAnswerError) return 400;
+  return undefined;
+}
+
 export function pageApp(
   db: DatabaseSync,
   options: Omit<PageListenerOptions, "watch" | "watchMs" | "port"> & {
@@ -299,6 +366,63 @@ export function pageApp(
       throw err;
     } finally {
       db.exec("COMMIT");
+    }
+  });
+
+  // The attention queue: every open ask whose task waits in Attention, oldest first, across projects.
+  app.get("/api/asks", (c) =>
+    c.json(
+      listOpenAsks(db).map((a) => ({
+        label: askLabel(a),
+        taskId: a.taskId,
+        project: a.taskProject,
+        title: taskTitle(a.taskDescription),
+        question: a.question,
+        createdAt: a.createdAt,
+      })) satisfies OpenAskSummary[],
+    ),
+  );
+
+  const refused = (err: unknown): Response => {
+    const status = refusalStatus(err);
+    if (status === undefined) throw err;
+    return Response.json({ error: (err as Error).message } satisfies ErrorResponse, { status });
+  };
+  const badBody = () => Response.json({ error: "The body is not what this address takes." } satisfies ErrorResponse, { status: 400 });
+  /** The request's body as JSON; undefined when it is not JSON at all, which no schema accepts. */
+  const body = (c: { req: { json(): Promise<unknown> } }) => c.req.json().catch(() => undefined);
+
+  // Answer an ask, as `switch ask answer` does: the task goes back to Ready and the daemon resumes its agent.
+  app.post("/api/asks/:label/answer", async (c) => {
+    const parsed = AnswerRequest.safeParse(await body(c));
+    if (!parsed.success) return badBody();
+    const name = c.req.param("label");
+    const label = parseAskLabel(name);
+    try {
+      const askId = label === undefined ? undefined : findAskId(db, label);
+      if (askId === undefined) throw new UnknownAskError(name);
+      const ask = answerAsk(db, askId, parsed.data.text);
+      return c.json({
+        label: askLabel(ask),
+        taskId: ask.taskId,
+        answer: ask.answer,
+        answeredAt: ask.answeredAt,
+      } satisfies AnswerResponse);
+    } catch (err) {
+      return refused(err);
+    }
+  });
+
+  // Close a task as Done, as `switch task close` does.
+  app.post("/api/tasks/:id/close", async (c) => {
+    if (!CloseRequest.safeParse(await body(c)).success) return badBody();
+    const text = c.req.param("id");
+    if (!/^[1-9]\d{0,14}$/.test(text)) return c.json({ error: `No such task: ${text}` } satisfies ErrorResponse, 404);
+    try {
+      const task = closeTask(db, Number(text), "done");
+      return c.json({ id: task.id, state: task.state } satisfies CloseResponse);
+    } catch (err) {
+      return refused(err);
     }
   });
 

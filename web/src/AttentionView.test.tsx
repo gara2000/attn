@@ -1,0 +1,335 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router";
+import { App } from "./App.js";
+import type { OpenAskSummary, TaskDetail } from "./api.js";
+
+/** Stands in for the browser's EventSource, which jsdom lacks; `changed()` is the daemon saying something changed. */
+class FakeEventSource {
+  static all: FakeEventSource[] = [];
+  onerror: (() => void) | null = null;
+  private listeners = new Map<string, ((e: MessageEvent) => void)[]>();
+  constructor() {
+    FakeEventSource.all.push(this);
+  }
+  addEventListener(name: string, listener: (e: MessageEvent) => void) {
+    this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]);
+  }
+  close() {}
+  emit(name: string, data = "") {
+    act(() => this.listeners.get(name)?.forEach((l) => l(new MessageEvent(name, { data }))));
+  }
+}
+const changed = () => FakeEventSource.all.at(-1)!.emit("changed");
+
+const ask = (taskId: number, more: Partial<OpenAskSummary> = {}): OpenAskSummary => ({
+  label: `${taskId}-1`,
+  taskId,
+  project: "demo",
+  title: `Task ${taskId}`,
+  question: `Question of task ${taskId}?`,
+  createdAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+  ...more,
+});
+
+/** The daemon, as far as these screens know it: the queue, and the two addresses that change it. */
+let asks: OpenAskSummary[];
+/** Every POST the page made: its address, its headers and its body. */
+let posts: { path: string; contentType: string | null; body: unknown }[];
+/** A refusal to answer the next POST with, once. */
+let refuseNext: { status: number; error: string } | undefined;
+/** Holds every POST back until called, to see the page while a request is on its way. */
+let release: (() => void) | undefined;
+let held = false;
+
+const detail = (taskId: number): TaskDetail => ({
+  id: taskId,
+  project: "demo",
+  state: asks.some((a) => a.taskId === taskId) ? "attention" : "ready",
+  stateSince: new Date().toISOString(),
+  createdAt: new Date().toISOString(),
+  title: `Task ${taskId}`,
+  description: `Task ${taskId}`,
+  dir: null,
+  worktree: null,
+  branch: null,
+  model: null,
+  failureReason: null,
+  asks: [
+    {
+      label: `${taskId}-1`,
+      question: `Question of task ${taskId}?`,
+      createdAt: new Date().toISOString(),
+      ...(asks.some((a) => a.taskId === taskId) ? { answer: null, answeredAt: null } : { answer: "tea", answeredAt: new Date().toISOString() }),
+    },
+  ],
+  docs: [],
+  pullRequests: [],
+});
+
+beforeEach(() => {
+  asks = [];
+  posts = [];
+  refuseNext = undefined;
+  release = undefined;
+  FakeEventSource.all = [];
+  document.title = "Switch";
+  vi.stubGlobal("EventSource", FakeEventSource);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init: RequestInit = {}) => {
+      const { pathname } = new URL(path, "http://127.0.0.1");
+      if (init.method === "POST") {
+        posts.push({
+          path: pathname,
+          contentType: new Headers(init.headers).get("Content-Type"),
+          body: JSON.parse(init.body as string),
+        });
+        if (release === undefined && held) await new Promise<void>((resolve) => (release = resolve));
+        if (refuseNext !== undefined) {
+          const { status, error } = refuseNext;
+          refuseNext = undefined;
+          return Response.json({ error }, { status });
+        }
+        const answered = /^\/api\/asks\/(\d+-\d+)\/answer$/.exec(pathname);
+        const closed = /^\/api\/tasks\/(\d+)\/close$/.exec(pathname);
+        if (answered) asks = asks.filter((a) => a.label !== answered[1]);
+        else if (closed) asks = asks.filter((a) => a.taskId !== Number(closed[1]));
+        else return Response.json({ error: "Not found" }, { status: 404 });
+        return Response.json({});
+      }
+      if (pathname === "/api/asks") return Response.json(asks);
+      if (pathname === "/api/projects") return Response.json([]);
+      if (pathname === "/api/tasks") return Response.json([]);
+      if (pathname === "/api/status") return Response.json({ build: "b", startedAt: new Date().toISOString(), maxAgents: 1, counts: [] });
+      const task = /^\/api\/tasks\/(\d+)$/.exec(pathname);
+      if (task) return Response.json(detail(Number(task[1])));
+      return Response.json({ error: "Not found" }, { status: 404 });
+    }),
+  );
+});
+afterEach(() => {
+  held = false;
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+/** The whole application at `address`, as main.tsx sets it up. */
+function open(address = "/attention") {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retryDelay: 1 } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[address]}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+const queue = () => screen.getByRole("list", { name: "Asks waiting for you" });
+const shown = () => [...document.querySelectorAll("[data-ask]")].map((li) => li.getAttribute("data-ask"));
+const item = (label: string) => document.querySelector<HTMLElement>(`[data-ask='${label}']`)!;
+const type = (label: string, text: string) =>
+  fireEvent.change(within(item(label)).getByRole("textbox"), { target: { value: text } });
+const press = (label: string, name: string) => fireEvent.click(within(item(label)).getByRole("button", { name }));
+
+describe("the Attention screen", () => {
+  it("lists every ask waiting, in the order given, each with its task, a link to it and the question from Markdown", async () => {
+    asks = [
+      ask(3, { project: "demo", title: "Drinks", question: "Tea or **coffee**?\n\n<script>alert(1)</script>" }),
+      ask(7, { project: "default", title: "Pets", question: "- cats\n- dogs" }),
+    ];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1", "7-1"]));
+    const [first, second] = within(queue()).getAllByRole("listitem").filter((li) => li.hasAttribute("data-ask")) as [HTMLElement, HTMLElement];
+    const link = within(first).getByRole("link", { name: "demo#3" });
+    expect(link.getAttribute("href")).toBe("/tasks/3");
+    expect(first.querySelector("[data-field=title]")?.textContent).toBe("Drinks");
+    expect(first.querySelector("time")?.textContent).toBe("asked 5 min ago");
+    expect(first.querySelector("strong")?.textContent).toBe("coffee");
+    expect(first.querySelector("script")).toBeNull();
+    expect(first.textContent).toContain("<script>alert(1)</script>");
+    expect(within(second).getByRole("link", { name: "default#7" })).toBeTruthy();
+    expect([...second.querySelectorAll(".markdown li")].map((li) => li.textContent)).toEqual(["cats", "dogs"]);
+    for (const li of [first, second]) {
+      expect(within(li).getAllByRole("button").map((b) => b.textContent)).toEqual(["Answer", "Approve", "Close task"]);
+    }
+  });
+
+  it("says plainly when nothing is waiting", async () => {
+    open();
+    expect(await screen.findByText("Nothing is waiting for you.")).toBeTruthy();
+    expect(document.querySelector("form, button, textarea")).toBeNull();
+  });
+
+  it("sends the typed answer as JSON; the ask leaves and the next one is in place", async () => {
+    asks = [ask(3), ask(7)];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1", "7-1"]));
+    // Nothing to send yet.
+    expect((within(item("3-1")).getByRole("button", { name: "Answer" }) as HTMLButtonElement).disabled).toBe(true);
+    type("3-1", "   ");
+    expect((within(item("3-1")).getByRole("button", { name: "Answer" }) as HTMLButtonElement).disabled).toBe(true);
+    type("3-1", "tea");
+    press("3-1", "Answer");
+    await waitFor(() => expect(shown()).toEqual(["7-1"]));
+    expect(posts).toEqual([{ path: "/api/asks/3-1/answer", contentType: "application/json", body: { text: "tea" } }]);
+    // The box of the next ask starts empty.
+    expect((within(item("7-1")).getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("sends the answer Approved. when Approve is pressed, whatever is typed", async () => {
+    asks = [ask(3)];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1"]));
+    type("3-1", "half a thought");
+    press("3-1", "Approve");
+    expect(await screen.findByText("Nothing is waiting for you.")).toBeTruthy();
+    expect(posts).toEqual([{ path: "/api/asks/3-1/answer", contentType: "application/json", body: { text: "Approved." } }]);
+  });
+
+  it("closes the task as Done only after a confirmation, which can be cancelled", async () => {
+    asks = [ask(3), ask(7)];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1", "7-1"]));
+    press("3-1", "Close task");
+    const confirm = within(item("3-1")).getByRole("group", { name: "Close demo#3" });
+    expect(confirm.textContent).toContain("Close demo#3 as Done?");
+    // The question replaces the other buttons of this ask, and only of this one.
+    expect(within(item("3-1")).queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(within(item("7-1")).getByRole("button", { name: "Approve" })).toBeTruthy();
+    expect(posts).toEqual([]);
+
+    press("3-1", "Cancel");
+    expect(within(item("3-1")).queryByRole("group")).toBeNull();
+    expect(within(item("3-1")).getByRole("button", { name: "Close task" })).toBeTruthy();
+    expect(posts).toEqual([]);
+
+    press("3-1", "Close task");
+    press("3-1", "Close as Done");
+    await waitFor(() => expect(shown()).toEqual(["7-1"]));
+    expect(posts).toEqual([{ path: "/api/tasks/3/close", contentType: "application/json", body: {} }]);
+  });
+
+  it("shows a refusal as the daemon said it, and keeps what was typed", async () => {
+    asks = [ask(3)];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1"]));
+    refuseNext = { status: 409, error: "Ask 3-1 is already answered." };
+    type("3-1", "tea, I think");
+    press("3-1", "Answer");
+    expect((await within(item("3-1")).findByRole("alert")).textContent).toBe("Ask 3-1 is already answered.");
+    expect((within(item("3-1")).getByRole("textbox") as HTMLTextAreaElement).value).toBe("tea, I think");
+
+    refuseNext = { status: 409, error: "An agent is working on task 3; it can be closed once the agent hands it back." };
+    press("3-1", "Close task");
+    press("3-1", "Close as Done");
+    await waitFor(() =>
+      expect(within(item("3-1")).getByRole("alert").textContent).toBe(
+        "An agent is working on task 3; it can be closed once the agent hands it back.",
+      ),
+    );
+    expect(shown()).toEqual(["3-1"]);
+  });
+
+  it("cannot send twice: the box and its buttons wait while a request is on its way", async () => {
+    asks = [ask(3)];
+    held = true;
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1"]));
+    type("3-1", "tea");
+    press("3-1", "Answer");
+    await waitFor(() => expect(release).toBeDefined());
+    const box = within(item("3-1"));
+    expect((box.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(true);
+    for (const b of box.getAllByRole("button")) expect((b as HTMLButtonElement).disabled, b.textContent!).toBe(true);
+    fireEvent.submit(box.getByRole("form"));
+    release!();
+    expect(await screen.findByText("Nothing is waiting for you.")).toBeTruthy();
+    expect(posts).toHaveLength(1);
+  });
+
+  it("follows the daemon: a new ask appears and one answered elsewhere leaves, when it says something changed", async () => {
+    asks = [ask(3)];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1"]));
+    asks = [ask(3), ask(7)];
+    changed();
+    await waitFor(() => expect(shown()).toEqual(["3-1", "7-1"]));
+    type("7-1", "being typed");
+    asks = [ask(7)]; // 3-1 answered from the command line
+    changed();
+    await waitFor(() => expect(shown()).toEqual(["7-1"]));
+    // What was being typed under another ask is not lost.
+    expect((within(item("7-1")).getByRole("textbox") as HTMLTextAreaElement).value).toBe("being typed");
+    expect(posts).toEqual([]);
+  });
+});
+
+describe("the number of asks waiting", () => {
+  const entry = () => screen.getByRole("link", { name: /^Attention/ });
+
+  it("is in the header and starts the tab's title, on every screen", async () => {
+    asks = [ask(3), ask(7)];
+    for (const address of ["/", "/status", "/attention", "/tasks/3", "/no/such/screen"]) {
+      open(address);
+      await waitFor(() => expect(entry().textContent, address).toBe("Attention (2)"));
+      expect(document.title, address).toBe("(2) Switch");
+      expect(entry().getAttribute("href")).toBe("/attention");
+      cleanup();
+    }
+  });
+
+  it("is left out when nothing waits", async () => {
+    open("/");
+    await screen.findByText("No open tasks.");
+    expect(entry().textContent).toBe("Attention");
+    expect(document.title).toBe("Switch");
+  });
+
+  it("goes down as asks are answered and back up when one arrives, without a reload", async () => {
+    asks = [ask(3), ask(7)];
+    open();
+    await waitFor(() => expect(document.title).toBe("(2) Switch"));
+    press("3-1", "Approve");
+    await waitFor(() => expect(document.title).toBe("(1) Switch"));
+    expect(entry().textContent).toBe("Attention (1)");
+    press("7-1", "Approve");
+    await waitFor(() => expect(document.title).toBe("Switch"));
+    expect(entry().textContent).toBe("Attention");
+    asks = [ask(9)];
+    changed();
+    await waitFor(() => expect(document.title).toBe("(1) Switch"));
+  });
+});
+
+describe("the task page's answer box", () => {
+  it("answers the open ask from the task page; the answer then shows in the conversation", async () => {
+    asks = [ask(3)];
+    open("/tasks/3");
+    const box = await screen.findByRole("form", { name: "Answer ask 3-1" });
+    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "tea" } });
+    fireEvent.click(within(box).getByRole("button", { name: "Answer" }));
+    await waitFor(() => expect(item("3-1").querySelector("[data-answer]")?.textContent).toContain("tea"));
+    expect(posts).toEqual([{ path: "/api/asks/3-1/answer", contentType: "application/json", body: { text: "tea" } }]);
+    expect(screen.queryByRole("form")).toBeNull();
+    expect(document.title).toBe("Switch");
+  });
+
+  it("approves and closes from the task page too", async () => {
+    asks = [ask(3), ask(7)];
+    open("/tasks/3");
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    cleanup();
+    open("/tasks/7");
+    fireEvent.click(await screen.findByRole("button", { name: "Close task" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close as Done" }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts.map((p) => [p.path, p.body])).toEqual([
+      ["/api/asks/3-1/answer", { text: "Approved." }],
+      ["/api/tasks/7/close", {}],
+    ]);
+  });
+});
