@@ -1007,7 +1007,7 @@ describe("cli", () => {
       }
       expect(existsSync(join(home, "daemon.pid"))).toBe(false);
       expect(existsSync(join(home, "daemon.log"))).toBe(false);
-    }, 30_000); // 20 CLI runs: about the default 5 seconds on a slow runner.
+    });
 
     it("takes the limit from SWITCH_MAX_AGENTS, and from --max-agents before it", async () => {
       expect(sw({ SWITCH_MAX_AGENTS: "4" }, "start").code).toBe(0);
@@ -1142,7 +1142,7 @@ describe("cli", () => {
       expect(sw("project", "add", "scratch").code).toBe(0);
       expect(sw("project", "remove", "scratch")).toMatchObject(ok("Removed project scratch.\n"));
       expect(sw("project", "list", "--all")).toMatchObject(ok("inbox   1 open\nswitch  0 open\n"));
-    }, 30_000); // About 25 CLI runs: more than the default 5 seconds on a slow runner.
+    });
 
     it("refuses bad names, duplicates, unknown projects, and archiving the default", () => {
       expect(run("project", "add", "Bad")).toMatchObject(
