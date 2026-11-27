@@ -4,8 +4,19 @@ import { closeSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs"
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
+  addDoc,
   addProject,
   archiveProject,
+  DocBodyError,
+  DocTitleError,
+  DocTitleTakenError,
+  type Doc,
+  editDoc,
+  getDoc,
+  listDocs,
+  ProjectHasDocsError,
+  removeDoc,
+  UnknownDocError,
   AskAlreadyAnsweredError,
   BackupFailedError,
   answerAsk,
@@ -95,7 +106,20 @@ const USAGE = `Usage:
                                   Rename a project
   switch project archive <name>   Hide a project with no open task, keeping it
   switch project restore <name>   Make an archived project active again
-  switch project remove <name>    Delete a project that has no task
+  switch project remove <name>    Delete a project that has no task and no doc
+  switch doc add --title "<title>" [--project <name> | --task <task-id>] --file <path>
+                                  Add a doc from a file (--file -: from standard
+                                  input) to a project's own docs (default: the
+                                  default project) or to a task
+  switch doc list [--project <name> | --task <task-id>]
+                                  List docs of every active project (--project:
+                                  that project's, its tasks' included; --task:
+                                  that task's)
+  switch doc show <doc-id>        Show a doc: its title, where it belongs, who
+                                  last wrote it, and its text
+  switch doc edit <doc-id> [--title "<title>"] [--file <path>]
+                                  Change a doc's title, its text, or both
+  switch doc remove <doc-id>      Delete a doc
   switch start [--max-agents <n>] Start the daemon in the background; it runs
                                   agents on Ready tasks, up to <n> at the same
                                   time (default: SWITCH_MAX_AGENTS, else 10;
@@ -115,6 +139,13 @@ const CLOSE_USAGE = `Usage: switch task close <task-id> [--drop]\n`;
 const READY_USAGE = `Usage: switch task ready <task-id>\n`;
 const RETRY_USAGE = `Usage: switch task retry <task-id> [--fresh]\n`;
 const MOVE_USAGE = `Usage: switch task move <task-id> <project>\n`;
+const DOC_USAGE = `Usage:
+  switch doc add --title "<title>" [--project <name> | --task <task-id>] --file <path>
+  switch doc list [--project <name> | --task <task-id>]
+  switch doc show <doc-id>
+  switch doc edit <doc-id> [--title "<title>"] [--file <path>]
+  switch doc remove <doc-id>
+`;
 const TASK_USAGE = `Usage:
   switch task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] "<description>" | --file <path>
   switch task list [--all] [--project <name>]
@@ -312,6 +343,8 @@ async function main(argv: string[]): Promise<number> {
   let file: string | undefined;
   let model: string | undefined;
   let project: string | undefined;
+  let title: string | undefined;
+  let taskOption: string | undefined;
   let maxAgentsOption: string | undefined;
   try {
     const parsed = parseArgs({
@@ -328,6 +361,8 @@ async function main(argv: string[]): Promise<number> {
         file: { type: "string" },
         model: { type: "string" },
         project: { type: "string" },
+        title: { type: "string" },
+        task: { type: "string" },
         "max-agents": { type: "string" },
       },
     });
@@ -342,6 +377,8 @@ async function main(argv: string[]): Promise<number> {
     file = parsed.values.file;
     model = parsed.values.model;
     project = parsed.values.project;
+    title = parsed.values.title;
+    taskOption = parsed.values.task;
     maxAgentsOption = parsed.values["max-agents"];
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n${USAGE}`);
@@ -512,10 +549,12 @@ async function main(argv: string[]): Promise<number> {
     let task;
     let asks;
     let pullRequests;
+    let docs;
     try {
       task = getTask(db, Number(id));
       asks = listAsksForTask(db, task.id);
       pullRequests = listPullRequests(db, task.id);
+      docs = listDocs(db, { task: task.id });
     } catch (err) {
       if (!(err instanceof UnknownTaskError)) throw err;
       process.stderr.write(`${err.message}\n`);
@@ -533,6 +572,10 @@ async function main(argv: string[]): Promise<number> {
     if (task.branch) lines.push(`Branch: ${task.branch}`);
     if (pullRequests.length > 0) {
       lines.push("Pull requests:", ...pullRequests.map((p) => `  ${p.url}  ${p.state}`));
+    }
+    if (docs.length > 0) {
+      const width = Math.max(...docs.map((d) => String(d.id).length));
+      lines.push("Docs:", ...docs.map((d) => `  ${String(d.id).padStart(width)}  ${d.title}`));
     }
     lines.push("", task.description);
     for (const a of asks) {
@@ -689,6 +732,10 @@ async function main(argv: string[]): Promise<number> {
     return projectCommand(rest, all);
   }
 
+  if (command === "doc") {
+    return docCommand(rest, { title, file, project, task: taskOption });
+  }
+
   if (command === "start" || command === "stop" || command === "status") {
     if (rest.length > 0) {
       process.stderr.write(`Usage: switch ${command}${command === "start" ? " [--max-agents <n>]" : ""}\n`);
@@ -795,7 +842,104 @@ function projectCommand(args: string[], all: boolean): number {
       err instanceof ProjectNotArchivedError ||
       err instanceof DefaultProjectError ||
       err instanceof ProjectHasOpenTasksError ||
-      err instanceof ProjectHasTasksError;
+      err instanceof ProjectHasTasksError ||
+      err instanceof ProjectHasDocsError;
+    if (!refused) throw err;
+    process.stderr.write(`${err.message}\n`);
+    return 1;
+  } finally {
+    db.close();
+  }
+}
+
+/** Where a doc belongs, as lists show it: its project, or its task `demo#4`. */
+function docPlace(doc: Doc): string {
+  return doc.taskId === null ? doc.project : label({ id: doc.taskId, project: doc.project });
+}
+
+const ID = /^[1-9]\d*$/;
+
+// `switch doc <subcommand> ...`.
+function docCommand(
+  args: string[],
+  options: { title?: string; file?: string; project?: string; task?: string },
+): number {
+  const [sub, ...ids] = args;
+  const fail = (message: string) => {
+    process.stderr.write(message);
+    return 1;
+  };
+  const { title, file, project, task } = options;
+  const arity: Record<string, number> = { add: 0, list: 0, show: 1, edit: 1, remove: 1 };
+  if (sub === undefined || !(sub in arity) || ids.length !== arity[sub]) return fail(DOC_USAGE);
+  const [id] = ids;
+  if (id !== undefined && !ID.test(id)) return fail(DOC_USAGE);
+  // Which options each subcommand takes; any other is refused rather than ignored.
+  const takes: Record<string, string[]> = {
+    add: ["title", "file", "project", "task"],
+    list: ["project", "task"],
+    show: [],
+    edit: ["title", "file"],
+    remove: [],
+  };
+  for (const [name, value] of Object.entries(options)) {
+    if (value !== undefined && !takes[sub]!.includes(name)) return fail(DOC_USAGE);
+  }
+  if (project !== undefined && task !== undefined) return fail("Give either --project or --task, not both.\n");
+  if (task !== undefined && !ID.test(task)) return fail(`"${task}" is not a task number.\n`);
+  let body: string | undefined;
+  if (file !== undefined) {
+    const read = readSource(file);
+    if ("error" in read) return fail(`${read.error}\n`);
+    if (read.text.trim() === "") return fail(`The doc is empty: ${file === "-" ? "standard input" : file} has no text.\n`);
+    body = read.text;
+  }
+  if (sub === "add" && (title === undefined || body === undefined)) {
+    return fail(`A doc needs a title and a text: switch doc add --title "<title>" --file <path>\n`);
+  }
+  if (sub === "edit" && title === undefined && body === undefined) {
+    return fail(`Nothing to change: give --title, --file, or both.\n`);
+  }
+  const taskId = task === undefined ? undefined : Number(task);
+  const db = openDatabase();
+  try {
+    if (sub === "add") {
+      const doc = addDoc(db, { project, task: taskId }, title!, body!);
+      process.stdout.write(`Added doc ${doc.id} to ${docPlace(doc)}.\n`);
+    } else if (sub === "list") {
+      const docs = listDocs(db, { project, task: taskId });
+      if (docs.length === 0) {
+        process.stdout.write("No docs.\n");
+        return 0;
+      }
+      const rows = docs.map((d) => [String(d.id), d.title, docPlace(d), localMinute(d.updatedAt)]);
+      const widths = [0, 1, 2].map((i) => Math.max(...rows.map((r) => r[i]!.length)));
+      for (const r of rows) {
+        process.stdout.write(`${r[0]!.padStart(widths[0]!)}  ${r[1]!.padEnd(widths[1]!)}  ${r[2]!.padEnd(widths[2]!)}  ${r[3]}\n`);
+      }
+    } else if (sub === "show") {
+      const doc = getDoc(db, Number(id));
+      const where = doc.taskId === null ? `project doc of ${doc.project}` : `task doc of ${docPlace(doc)}`;
+      process.stdout.write(
+        `${doc.title}\nDoc ${doc.id} · ${where} · last written by ${doc.writtenBy}, ${localMinute(doc.updatedAt)}\n\n${doc.body}\n`,
+      );
+    } else if (sub === "edit") {
+      const doc = editDoc(db, Number(id), { title, body });
+      process.stdout.write(`Edited doc ${doc.id}.\n`);
+    } else {
+      const doc = removeDoc(db, Number(id));
+      process.stdout.write(`Removed doc ${doc.id} (${doc.title}).\n`);
+    }
+    return 0;
+  } catch (err) {
+    const refused =
+      err instanceof DocTitleError ||
+      err instanceof DocBodyError ||
+      err instanceof DocTitleTakenError ||
+      err instanceof UnknownDocError ||
+      err instanceof UnknownTaskError ||
+      err instanceof UnknownProjectError ||
+      err instanceof ProjectArchivedError;
     if (!refused) throw err;
     process.stderr.write(`${err.message}\n`);
     return 1;

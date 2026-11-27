@@ -74,6 +74,20 @@ import {
   restoreProject,
   TaskAlreadyInProjectError,
   UnknownProjectError,
+  addDoc,
+  DocBodyError,
+  DocTitleError,
+  DocTitleTakenError,
+  editDoc,
+  getDoc,
+  listAgentDocs,
+  listDocs,
+  MAX_DOC_BODY,
+  ProjectHasDocsError,
+  readAgentDoc,
+  removeDoc,
+  UnknownDocError,
+  writeAgentDoc,
 } from "../src/core/index.js";
 
 let home: string;
@@ -100,9 +114,9 @@ const tasksWithoutProject = (db: ReturnType<typeof openDatabase>) =>
   );
 
 describe("core", () => {
-  it("creates the tables and sets user_version 11 on a new database", () => {
+  it("creates the tables and sets user_version 12 on a new database", () => {
     const db = openDatabase();
-    expect(version(db)).toBe(11);
+    expect(version(db)).toBe(12);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'tasks'").get()).toBeTruthy();
     db.close();
   });
@@ -110,7 +124,7 @@ describe("core", () => {
   it("does not re-apply steps when opened twice", () => {
     openDatabase().close();
     const db = openDatabase();
-    expect(version(db)).toBe(11);
+    expect(version(db)).toBe(12);
     db.close();
   });
 
@@ -160,7 +174,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 7");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(11);
+    expect(version(db)).toBe(12);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old task", model: null }]);
     db.close();
   });
@@ -211,7 +225,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 5");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(11);
+    expect(version(db)).toBe(12);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", dir: null, worktree: null, branch: null },
     ]);
@@ -274,7 +288,7 @@ describe("core", () => {
     old.exec("PRAGMA user_version = 1");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(11);
+    expect(version(db)).toBe(12);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", state: "ready", sessionId: null, failureReason: null },
     ]);
@@ -367,7 +381,7 @@ describe("asks", () => {
     old.exec("PRAGMA user_version = 2");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(11);
+    expect(version(db)).toBe(12);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", failureReason: "boom" }]);
     expect(asksRows(db)).toEqual([]);
     db.close();
@@ -493,7 +507,7 @@ describe("answers", () => {
     old.exec("PRAGMA user_version = 3");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(11);
+    expect(version(db)).toBe(12);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", state: "attention", sessionId: "s-1" }]);
     expect(asksRows(db)).toMatchObject([
       { id: 1, task_id: 1, question: "old question", answer: null, delivered_at: null },
@@ -711,7 +725,7 @@ describe("closing", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(11);
+    expect(version(db)).toBe(12);
     expect({ ...snapshot(db), tasks: tasksWithoutProject(db) }).toEqual(before);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(db.prepare("PRAGMA foreign_key_list(asks)").all()).toMatchObject([
@@ -1015,7 +1029,7 @@ describe("backup before a schema change", () => {
   it("copies an older database aside before upgrading it", () => {
     makeV1Database();
     const db = openDatabase();
-    expect(version(db)).toBe(11);
+    expect(version(db)).toBe(12);
     db.close();
     const files = backups();
     expect(files).toHaveLength(1);
@@ -1250,7 +1264,7 @@ describe("backlog", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(11);
+    expect(version(db)).toBe(12);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
     expect(db.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before.asks);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -1278,7 +1292,7 @@ describe("pull requests", () => {
     first.exec("INSERT INTO tasks (description) VALUES ('kept'); PRAGMA user_version = 9");
     first.close();
     const db = openDatabase();
-    expect(version(db)).toBe(11);
+    expect(version(db)).toBe(12);
     expect(listTasks(db).map((t) => t.description)).toEqual(["kept"]);
     expect(listPullRequests(db, 1)).toEqual([]);
     db.close();
@@ -1531,7 +1545,7 @@ describe("projects", () => {
     };
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(11);
+    expect(version(db)).toBe(12);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
     expect(db.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before.asks);
     expect(db.prepare("SELECT * FROM pull_requests ORDER BY id").all()).toEqual(before.pullRequests);
@@ -1726,6 +1740,180 @@ describe("projects", () => {
     createTask(db, "a", home);
     expect(() => moveTask(db, 99, "default")).toThrow(UnknownTaskError);
     expect(() => moveTask(db, 1, "default")).toThrow(TaskAlreadyInProjectError);
+    db.close();
+  });
+});
+
+describe("docs", () => {
+  it("adds a project doc and a task doc, numbered globally, written by the developer", () => {
+    const db = openDatabase();
+    addProject(db, "demo");
+    createTask(db, "a", home, undefined, "ready", "demo");
+    const rules = addDoc(db, { project: "demo" }, "  House rules ", "\n# Goal\n\nEnd with END.\n");
+    expect(rules).toMatchObject({ id: 1, title: "House rules", body: "# Goal\n\nEnd with END.", project: "demo", taskId: null, writtenBy: "developer" });
+    expect(rules.updatedAt).toBe(rules.createdAt);
+    expect(addDoc(db, { task: 1 }, "Notes", "n")).toMatchObject({ id: 2, project: "demo", taskId: 1 });
+    expect(addDoc(db, {}, "Elsewhere", "e")).toMatchObject({ id: 3, project: "default", taskId: null });
+    expect(getDoc(db, 2).title).toBe("Notes");
+    db.close();
+  });
+
+  it("keeps titles unique within their place only", () => {
+    const db = openDatabase();
+    addProject(db, "demo");
+    createTask(db, "a", home, undefined, "ready", "demo");
+    createTask(db, "b", home, undefined, "ready", "demo");
+    addDoc(db, { project: "demo" }, "Plan", "p");
+    // The same title is free in another project, on a task, and on another task.
+    addDoc(db, {}, "Plan", "p");
+    addDoc(db, { task: 1 }, "Plan", "p");
+    addDoc(db, { task: 2 }, "Plan", "p");
+    expect(() => addDoc(db, { project: "demo" }, "Plan", "again")).toThrow(
+      new DocTitleTakenError("Plan", "Project demo", 1),
+    );
+    expect(() => addDoc(db, { task: 1 }, "Plan", "again")).toThrow(/Task 1 already has a doc titled "Plan" \(doc 3\)/);
+    // The database guarantees it too.
+    expect(() => db.exec("INSERT INTO docs (project_id, task_id, title, body, written_by) VALUES (2, 1, 'Plan', 'x', 'agent')")).toThrow(/UNIQUE/);
+    expect(listDocs(db, { project: "demo" })).toHaveLength(3);
+    db.close();
+  });
+
+  it.each([
+    ["", "body", DocTitleError, /title is required/],
+    ["two\nlines", "body", DocTitleError, /one line/],
+    ["x".repeat(201), "body", DocTitleError, /at most 200/],
+    ["T", "  \n ", DocBodyError, /empty/],
+    ["T", "x".repeat(MAX_DOC_BODY + 1), DocBodyError, /200001 characters long; a doc is at most 200000/],
+  ])("refuses the title %j with that body and stores nothing", (title, body, type, message) => {
+    const db = openDatabase();
+    createTask(db, "a", home);
+    expect(() => addDoc(db, {}, title, body)).toThrow(type);
+    expect(() => addDoc(db, {}, title, body)).toThrow(message);
+    expect(() => writeAgentDoc(db, 1, "task", title, body)).toThrow(type);
+    expect(listDocs(db)).toEqual([]);
+    db.close();
+  });
+
+  it("accepts a body of exactly the limit", () => {
+    const db = openDatabase();
+    expect(addDoc(db, {}, "Big", "x".repeat(MAX_DOC_BODY)).body).toHaveLength(MAX_DOC_BODY);
+    db.close();
+  });
+
+  it("refuses an unknown project or task, and a new doc in an archived project", () => {
+    const db = openDatabase();
+    addProject(db, "old");
+    archiveProject(db, "old");
+    expect(() => addDoc(db, { project: "nope" }, "T", "b")).toThrow(UnknownProjectError);
+    expect(() => addDoc(db, { task: 9 }, "T", "b")).toThrow(UnknownTaskError);
+    expect(() => addDoc(db, { project: "old" }, "T", "b")).toThrow(ProjectArchivedError);
+    expect(() => listDocs(db, { project: "nope" })).toThrow(UnknownProjectError);
+    expect(() => listDocs(db, { task: 9 })).toThrow(UnknownTaskError);
+    expect(() => getDoc(db, 1)).toThrow(UnknownDocError);
+    db.close();
+  });
+
+  it("lists by task, by project (its tasks' docs included), or every active project's", () => {
+    const db = openDatabase();
+    addProject(db, "demo");
+    addProject(db, "old");
+    createTask(db, "a", home, undefined, "ready", "demo");
+    addDoc(db, { project: "demo" }, "Rules", "r");
+    addDoc(db, { task: 1 }, "Plan", "p");
+    addDoc(db, {}, "Inbox", "i");
+    addDoc(db, { project: "old" }, "Old", "o");
+    archiveProject(db, "old");
+    expect(listDocs(db, { task: 1 }).map((d) => d.id)).toEqual([2]);
+    expect(listDocs(db, { project: "demo" }).map((d) => d.id)).toEqual([1, 2]);
+    expect(listDocs(db).map((d) => d.id)).toEqual([1, 2, 3]);
+    expect(listDocs(db, { project: "old" }).map((d) => d.id)).toEqual([4]);
+    db.close();
+  });
+
+  it("edits a title, a body or both; refuses a title taken in the same place", () => {
+    const db = openDatabase();
+    createTask(db, "a", home);
+    addDoc(db, {}, "One", "1");
+    addDoc(db, {}, "Two", "2");
+    writeAgentDoc(db, 1, "task", "Plan", "agent wrote");
+    expect(editDoc(db, 1, { title: "Uno" })).toMatchObject({ title: "Uno", body: "1" });
+    expect(editDoc(db, 1, { body: " new \n" })).toMatchObject({ title: "Uno", body: "new" });
+    expect(editDoc(db, 3, { title: "Plan", body: "mine" })).toMatchObject({ title: "Plan", body: "mine", writtenBy: "developer" });
+    expect(() => editDoc(db, 1, { title: "Two" })).toThrow(DocTitleTakenError);
+    expect(() => editDoc(db, 1, { body: "" })).toThrow(DocBodyError);
+    expect(() => editDoc(db, 9, { body: "x" })).toThrow(UnknownDocError);
+    db.close();
+  });
+
+  it("removes a doc", () => {
+    const db = openDatabase();
+    addDoc(db, {}, "One", "1");
+    expect(removeDoc(db, 1).title).toBe("One");
+    expect(() => getDoc(db, 1)).toThrow(UnknownDocError);
+    expect(() => removeDoc(db, 1)).toThrow(UnknownDocError);
+    db.close();
+  });
+
+  it("lets an agent write on its task or its project, replacing the same title", () => {
+    const db = openDatabase();
+    addProject(db, "demo");
+    createTask(db, "a", home, undefined, "ready", "demo");
+    const first = writeAgentDoc(db, 1, "task", "Plan", "v1");
+    expect(first).toMatchObject({ replaced: false, doc: { id: 1, taskId: 1, project: "demo", writtenBy: "agent" } });
+    editDoc(db, 1, { body: "developer's" });
+    const again = writeAgentDoc(db, 1, "task", "Plan", "v2");
+    expect(again).toMatchObject({ replaced: true, doc: { id: 1, body: "v2", writtenBy: "agent" } });
+    expect(writeAgentDoc(db, 1, "project", "Plan", "shared")).toMatchObject({
+      replaced: false,
+      doc: { id: 2, taskId: null, project: "demo" },
+    });
+    expect(listDocs(db).map((d) => [d.id, d.body])).toEqual([[1, "v2"], [2, "shared"]]);
+    db.close();
+  });
+
+  it("lets an agent read every doc of its project, and nothing outside it", () => {
+    const db = openDatabase();
+    addProject(db, "demo");
+    createTask(db, "mine", home, undefined, "ready", "demo");
+    createTask(db, "sibling", home, undefined, "ready", "demo");
+    createTask(db, "other", home);
+    addDoc(db, { project: "demo" }, "Rules", "r");
+    addDoc(db, { task: 2 }, "Sibling notes", "s");
+    addDoc(db, {}, "Default rules", "d");
+    addDoc(db, { task: 3 }, "Other notes", "o");
+    expect(listAgentDocs(db, 1).map((d) => d.id)).toEqual([1, 2]);
+    expect(readAgentDoc(db, 1, 2).title).toBe("Sibling notes");
+    expect(() => readAgentDoc(db, 1, 3)).toThrow(new UnknownDocError(3));
+    expect(() => readAgentDoc(db, 1, 4)).toThrow(UnknownDocError);
+    db.close();
+  });
+
+  it("moves a task's docs with it, and keeps a task doc in its task's project at the database", () => {
+    const db = openDatabase();
+    addProject(db, "demo");
+    addProject(db, "other");
+    createTask(db, "a", home, undefined, "ready", "demo");
+    addDoc(db, { project: "demo" }, "Rules", "r");
+    addDoc(db, { task: 1 }, "Plan", "p");
+    moveTask(db, 1, "other");
+    expect(listDocs(db, { project: "other" }).map((d) => [d.id, d.taskId])).toEqual([[2, 1]]);
+    expect(listDocs(db, { project: "demo" }).map((d) => d.id)).toEqual([1]);
+    expect(() => db.exec("UPDATE docs SET project_id = 2 WHERE id = 2")).toThrow(/its task's project/);
+    expect(() =>
+      db.exec("INSERT INTO docs (project_id, task_id, title, body, written_by) VALUES (2, 1, 'X', 'x', 'agent')"),
+    ).toThrow(/its task's project/);
+    db.close();
+  });
+
+  it("refuses to remove a project with docs, and removes it once they are gone", () => {
+    const db = openDatabase();
+    addProject(db, "demo");
+    addDoc(db, { project: "demo" }, "Rules", "r");
+    expect(() => removeProject(db, "demo")).toThrow(ProjectHasDocsError);
+    expect(() => removeProject(db, "demo")).toThrow(/Project demo has docs/);
+    removeDoc(db, 1);
+    removeProject(db, "demo");
+    expect(listProjects(db, { all: true }).map((p) => p.name)).toEqual(["default"]);
     db.close();
   });
 });

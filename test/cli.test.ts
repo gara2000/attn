@@ -77,7 +77,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 11; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 12; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("task", "list").err).toBe("");
@@ -1161,6 +1161,108 @@ describe("cli", () => {
       for (const args of [["task", "move"], ["task", "move", "1"], ["task", "move", "x", "default"], ["task", "move", "1", "a", "b"]]) {
         expect(run(...args)).toMatchObject(refused("Usage: switch task move <task-id> <project>\n"));
       }
+    });
+  });
+
+  describe("docs", () => {
+    const ok = (out: string) => ({ out, err: "", code: 0 });
+    const refused = (err: string) => ({ out: "", err, code: 1 });
+    const pinTimes = () => sql("UPDATE docs SET created_at = '2026-11-25T14:02:00.000Z', updated_at = '2026-11-25T14:02:00.000Z'");
+    const minute = new Date("2026-11-25T14:02:00.000Z");
+    const p = (n: number) => String(n).padStart(2, "0");
+    const local = `${minute.getFullYear()}-${p(minute.getMonth() + 1)}-${p(minute.getDate())} ${p(minute.getHours())}:${p(minute.getMinutes())}`;
+
+    it("adds, lists, shows, edits and removes docs; show lists a task's docs", () => {
+      const dir = join(home, "w");
+      mkdirSync(dir);
+      const sw = (...args: string[]) => runIn(dir, ...args);
+      const swIn = (input: string, ...args: string[]) => runWithInput(dir, input, ...args);
+      sw("project", "add", "demo");
+      expect(swIn("# Goal\n\nEnd with END.\n", "doc", "add", "--project", "demo", "--title", "House rules", "--file", "-")).toMatchObject(
+        ok("Added doc 1 to demo.\n"),
+      );
+      sw("task", "create", "--backlog", "--project", "demo", "Colours");
+      writeFileSync(join(dir, "plan.md"), "Step one.\n");
+      expect(sw("doc", "add", "--task", "1", "--title", "Plan", "--file", "plan.md")).toMatchObject(ok("Added doc 2 to demo#1.\n"));
+      expect(swIn("i", "doc", "add", "--title", "Inbox", "--file", "-")).toMatchObject(ok("Added doc 3 to default.\n"));
+      pinTimes();
+      expect(sw("doc", "list", "--project", "demo")).toMatchObject(
+        ok(`1  House rules  demo    ${local}\n2  Plan         demo#1  ${local}\n`),
+      );
+      expect(sw("doc", "list", "--task", "1")).toMatchObject(ok(`2  Plan  demo#1  ${local}\n`));
+      expect(sw("doc", "list").out.split("\n")).toHaveLength(4);
+      expect(sw("doc", "show", "1")).toMatchObject(
+        ok(`House rules\nDoc 1 · project doc of demo · last written by developer, ${local}\n\n# Goal\n\nEnd with END.\n`),
+      );
+      expect(sw("doc", "show", "2").out).toMatch(/^Plan\nDoc 2 · task doc of demo#1 · /);
+      expect(sw("task", "show", "1").out).toContain("Docs:\n  2  Plan\n");
+      expect(sw("doc", "edit", "2", "--title", "Plan v2")).toMatchObject(ok("Edited doc 2.\n"));
+      expect(swIn("Step two.", "doc", "edit", "2", "--file", "-")).toMatchObject(ok("Edited doc 2.\n"));
+      expect(sw("doc", "show", "2").out).toMatch(/^Plan v2\n[^\n]*\n\nStep two\.\n$/);
+      expect(sw("doc", "remove", "3")).toMatchObject(ok("Removed doc 3 (Inbox).\n"));
+      expect(sw("doc", "show", "3")).toMatchObject(refused("Doc 3 does not exist.\n"));
+      expect(sw("task", "show", "1").out).toContain("Docs:\n  2  Plan v2\n");
+    });
+
+    it("leaves Docs out of show for a task with none, and says so when there are no docs", () => {
+      run("task", "create", "a");
+      expect(run("task", "show", "1").out).not.toContain("Docs:");
+      expect(run("doc", "list")).toMatchObject(ok("No docs.\n"));
+    });
+
+    it("refuses a taken title, bad input, unknown places, and an archived project", () => {
+      const add = (input: string, ...args: string[]) => runWithInput(process.cwd(), input, "doc", "add", ...args, "--file", "-");
+      run("task", "create", "a");
+      add("x", "--title", "Plan", "--task", "1");
+      expect(add("y", "--title", "Plan", "--task", "1")).toMatchObject(refused('Task 1 already has a doc titled "Plan" (doc 1).\n'));
+      expect(add("y", "--title", " ")).toMatchObject(refused("A doc title is required.\n"));
+      expect(add("y", "--title", "a\nb")).toMatchObject(refused("A doc title is one line; it cannot contain a line break.\n"));
+      expect(add("  \n", "--title", "T")).toMatchObject(refused("The doc is empty: standard input has no text.\n"));
+      expect(add("x".repeat(200_001), "--title", "T").err).toBe(
+        "The doc is 200001 characters long; a doc is at most 200000 characters. Shorten it or split it into several docs.\n",
+      );
+      expect(add("y", "--title", "T", "--task", "9")).toMatchObject(refused("Task 9 does not exist.\n"));
+      expect(add("y", "--title", "T", "--task", "x")).toMatchObject(refused('"x" is not a task number.\n'));
+      expect(add("y", "--title", "T", "--project", "nope")).toMatchObject(refused("There is no project named nope.\n"));
+      expect(add("y", "--title", "T", "--project", "default", "--task", "1")).toMatchObject(
+        refused("Give either --project or --task, not both.\n"),
+      );
+      run("project", "add", "old");
+      run("project", "archive", "old");
+      expect(add("y", "--title", "T", "--project", "old")).toMatchObject(
+        refused("Project old is archived; restore it first (switch project restore old).\n"),
+      );
+      expect(run("doc", "add", "--file", "/nope/x", "--title", "T")).toMatchObject(refused("Cannot read /nope/x: ENOENT\n"));
+      expect(run("doc", "add", "--title", "T")).toMatchObject(
+        refused('A doc needs a title and a text: switch doc add --title "<title>" --file <path>\n'),
+      );
+      expect(run("doc", "edit", "1")).toMatchObject(refused("Nothing to change: give --title, --file, or both.\n"));
+      expect(run("doc", "edit", "9", "--title", "X")).toMatchObject(refused("Doc 9 does not exist.\n"));
+      expect(run("doc", "remove", "9")).toMatchObject(refused("Doc 9 does not exist.\n"));
+      expect(run("doc", "list", "--task", "9")).toMatchObject(refused("Task 9 does not exist.\n"));
+    });
+
+    it("prints usage for a malformed doc command", () => {
+      for (const args of [["doc"], ["doc", "nope"], ["doc", "show"], ["doc", "show", "x"], ["doc", "remove", "1", "2"], ["doc", "list", "1"], ["doc", "show", "1", "--title", "x"], ["doc", "remove", "1", "--project", "p"]]) {
+        expect(run(...args)).toMatchObject({ out: "", err: expect.stringMatching(/^Usage:\n  switch doc add /), code: 1 });
+      }
+    });
+
+    it("moves a task's docs with it and refuses removing a project that has docs", () => {
+      const swIn = (input: string, ...args: string[]) => runWithInput(process.cwd(), input, ...args);
+      run("project", "add", "demo");
+      run("project", "add", "other");
+      swIn("r", "doc", "add", "--project", "demo", "--title", "House rules", "--file", "-");
+      run("task", "create", "--project", "demo", "a");
+      swIn("p", "doc", "add", "--task", "1", "--title", "Plan", "--file", "-");
+      run("task", "move", "1", "other");
+      expect(run("doc", "list", "--project", "other").out).toMatch(/^2  Plan  other#1  /);
+      expect(run("doc", "list", "--project", "demo").out).toMatch(/^1  House rules  demo  \S+ \S+\n$/);
+      expect(run("project", "remove", "demo")).toMatchObject(
+        refused("Project demo has docs, so it cannot be removed; remove them (switch doc remove) or archive it instead.\n"),
+      );
+      run("doc", "remove", "1");
+      expect(run("project", "remove", "demo")).toMatchObject(ok("Removed project demo.\n"));
     });
   });
 });

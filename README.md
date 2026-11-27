@@ -118,10 +118,30 @@ switch project rename default inbox  # the default keeps its role under the new 
 - A name is 1 to 32 lowercase letters, digits and hyphens, unique among all projects, archived ones included.
 - `task move` works in any state, even while an agent runs: only the project changes; number, branch, worktree, log and asks stay. Moving into an archived project is refused.
 - `project archive <name>` hides a project with no open task (only Done and Dropped ones) from `project list` and its tasks from `switch task list`; `project list --all` and `task list --all` still show them, and `project restore <name>` brings it back. Creating a task in an archived project is refused.
-- `project remove <name>` deletes a project that has no task at all; one with history can only be archived.
+- `project remove <name>` deletes a project that has no task and no doc at all; one with history can only be archived.
 - The default project can be renamed, never archived or removed.
 
 The daemon runs Ready tasks from every project the same way; its log still says `Task 4`.
+
+### Docs
+
+A doc is a titled Markdown text kept in Switch's database (never as a file). It belongs to a project: either among the project's own docs (rules, context, notes for every task), or attached to one of its tasks (a plan, a report). Docs have a number of their own, like tasks.
+
+```bash
+switch doc add --project demo --title "House rules" --file rules.md   # Added doc 1 to demo.
+cat notes.md | switch doc add --task 4 --title "Notes" --file -        # Added doc 2 to demo#4.
+switch doc list --project demo     # 1  House rules  demo    2026-11-27 14:02
+                                   # 2  Notes        demo#4  2026-11-27 14:05
+switch doc show 1                  # the title, where it belongs, who last wrote it, then the text
+switch doc edit 1 --title "Rules" --file rules-v2.md                  # either option, or both
+switch doc remove 2
+```
+
+- Without `--project` or `--task`, `doc add` puts the doc in the default project. `doc list` without an option lists the docs of every active project; `--project` includes its tasks' docs; `--task` only that task's.
+- A title is one line of up to 200 characters, unique among a project's own docs and among one task's docs. The text is at most 200,000 characters, stored as written (trimmed at both ends). There is no history of earlier versions.
+- `switch task show <task-id>` lists the task's docs. A task's docs move with it to another project. A project that has docs cannot be removed.
+
+Agents use docs too, through three tools: `doc_list` and `doc_read` reach every doc of the task's project (other tasks' docs are read only), and `doc_write` writes on the agent's own task or among the project's own docs, replacing a doc of the same title there. Agents are told to put long material in a doc and keep their asks short, and to look at the project's docs before starting, so a project doc is the place for context every task should know.
 
 ### Tasks in a git repository
 
@@ -157,7 +177,7 @@ A notifier that fails never affects a task; the daemon's log says so once.
 An agent working in a worktree follows one routine:
 
 1. It reads the repository's `CLAUDE.md` (or `README.md`) and follows it; where that is stricter than the routine, it wins.
-2. It sends you a plan with `ask` before changing any file: what it will change, how it will test it, what it is unsure about. Write "the plan is approved in advance" in the task description to skip this step.
+2. Before changing any file, it writes a plan as a doc of the task titled `Plan` (what it will change, how it will test it, what it is unsure about) and asks for your approval in a few lines naming it: `switch task show <task-id>` lists the doc, `switch doc show <doc-id>` prints it. Write "the plan is approved in advance" in the task description to skip this step.
 3. After your approval, it makes the change with tests on the task's branch and runs the repository's checks.
 4. It commits, pushes the branch, opens a pull request with `gh pr create` and registers it on the task. With no remote, it skips the push and the pull request and says so.
 5. It reports through `ask`: what it did, the pull request link, how to check it by hand.

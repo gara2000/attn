@@ -1029,6 +1029,14 @@ describe("agent instructions", () => {
     expect(text).toMatch(/gh pr create`, then register it with the `pull_request` tool \(`mcp__switch__pull_request`\)/);
     expect(text).not.toMatch(/\{branch\}|undefined|null/);
   });
+
+  it("names the doc tools by their real names, and has the plan written as a doc titled Plan", () => {
+    for (const tool of ["doc_write", "doc_read", "doc_list"]) {
+      expect(AGENT_INSTRUCTIONS).toContain(`\`${tool}\``);
+    }
+    expect(AGENT_INSTRUCTIONS).toContain("`mcp__switch__doc_write`");
+    expect(codeRoutine("b")).toMatch(/with `doc_write` as a doc of this task titled `Plan`.*ask for approval with `ask` in a few lines that name the doc/);
+  });
 });
 
 describe("daemon restart", () => {
@@ -1425,7 +1433,10 @@ describe("several agents at once", () => {
     await until(allSettled(3), "all three to end");
     expect(mostAtOnce((r) => r.cwd === work)).toBe(1);
     expect(mostAtOnce()).toBe(2);
-    expect(starts().map((r) => r.args[1])).toEqual(["one", "three", "two"]);
+    // One and three start in the same tick, so their records land in either order; two comes after both.
+    const names = starts().map((r) => r.args[1]);
+    expect(names.at(-1)).toBe("two");
+    expect(names.slice(0, 2).sort()).toEqual(["one", "three"]);
   });
 
   it("runs two tasks in the same git repository together, each in its own worktree", async () => {
