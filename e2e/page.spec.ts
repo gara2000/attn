@@ -54,26 +54,60 @@ test.afterAll(async () => {
   rmSync(home, { recursive: true, force: true });
 });
 
-test("the page shows the status and follows a change made from the CLI without a reload", async ({ page }) => {
+test("the page shows the board and the status, and follows changes made from the CLI without a reload", async ({ page }) => {
   const problems: string[] = [];
   page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
   page.on("pageerror", (e) => problems.push(e.message));
 
+  // The board is the first screen.
   await page.goto(url);
   await expect(page.getByText("Switch", { exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Status" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Board" })).toBeVisible();
   await expect(page.getByRole("status")).toHaveText("Connected");
-  const version = spawnSync(process.execPath, [CLI, "--version"], { encoding: "utf8" }).stdout.trim();
-  await expect(page.getByText(version)).toBeVisible();
   await expect(page.getByText("No open tasks.")).toBeVisible();
 
   // Marked so a reload would show: it would lose the mark.
   await page.evaluate(() => ((window as unknown as { kept: boolean }).kept = true));
-  sw("create", "--backlog", "Waiting in the backlog");
+  const kept = () => page.evaluate(() => (window as unknown as { kept?: boolean }).kept);
+
+  // A task created from the CLI appears as a card in its column.
+  sw("project", "add", "demo");
+  sw("create", "--backlog", "--project", "demo", "Waiting in the backlog");
+  const backlog = page.getByRole("region", { name: "Backlog" });
+  await expect(backlog.getByRole("listitem")).toHaveCount(1, { timeout: 5_000 });
+  await expect(backlog.getByRole("listitem")).toContainText("demo#1");
+  await expect(backlog.getByRole("listitem")).toContainText("Waiting in the backlog");
+  expect(await kept()).toBe(true);
+
+  // The project chosen is part of the address.
+  await page.getByRole("combobox", { name: "Project" }).selectOption("default");
+  await expect(page).toHaveURL(`${url}/?project=default`);
+  await expect(page.getByText("No open tasks in default.")).toBeVisible();
+  await page.getByRole("combobox", { name: "Project" }).selectOption("demo");
+  await expect(backlog.getByRole("listitem")).toHaveCount(1);
+
+  // A closed task leaves the board; "Show closed" brings it back under Done.
+  sw("close", "1");
+  await expect(page.getByText("No open tasks in demo.")).toBeVisible({ timeout: 5_000 });
+  // click, not check: the box follows the address, which React Router changes a moment after the click.
+  await page.getByRole("checkbox", { name: "Show closed" }).click();
+  await expect(page.getByRole("checkbox", { name: "Show closed" })).toBeChecked();
+  await expect(page.getByRole("region", { name: "Done" }).getByRole("listitem")).toContainText("demo#1");
+  await expect(page).toHaveURL(`${url}/?project=demo&closed=1`);
+
+  // The Status screen is reached from the header, and follows changes too.
+  await page.getByRole("link", { name: "Status" }).click();
+  await expect(page).toHaveURL(`${url}/status`);
+  const version = spawnSync(process.execPath, [CLI, "--version"], { encoding: "utf8" }).stdout.trim();
+  await expect(page.getByText(version)).toBeVisible();
+  await expect(page.getByText("No open tasks.")).toBeVisible();
+  sw("create", "--backlog", "Another one");
   await expect(page.getByRole("listitem")).toHaveText("backlog 1", { timeout: 5_000 });
-  expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
+  expect(await kept()).toBe(true);
 
   // A screen's address can be opened directly.
+  await page.goto(`${url}/?project=demo&closed=1`);
+  await expect(page.getByRole("region", { name: "Done" }).getByRole("listitem")).toHaveCount(1);
   await page.goto(`${url}/no/such/screen`);
   await expect(page.getByText("No such page.")).toBeVisible();
 

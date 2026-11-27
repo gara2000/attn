@@ -46,6 +46,7 @@ import {
   retryTask,
   TaskNotInBacklogError,
   getTask,
+  taskTitle,
   listAsksForTask,
   TaskNotFailedError,
   WorkingDirectoryError,
@@ -110,20 +111,22 @@ const version = (db: ReturnType<typeof openDatabase>) =>
 
 // Every task row with its project and creator columns left out, for comparing with
 // a database from before projects (step 11), whose rows all land in the default
-// project, id 1, and record no creator (step 13).
+// project, id 1, record no creator (step 13), and entered their state when they
+// were created, for all the upgrade knows (step 14).
 const tasksWithoutProject = (db: ReturnType<typeof openDatabase>) =>
   (db.prepare("SELECT * FROM tasks ORDER BY id").all() as Record<string, unknown>[]).map(
-    ({ project_id, created_by, ...rest }) => {
+    ({ project_id, created_by, state_since, ...rest }) => {
       expect(project_id).toBe(1);
+      expect(state_since).toBe(rest.created_at);
       expect(created_by).toBeNull();
       return rest;
     },
   );
 
 describe("core", () => {
-  it("creates the tables and sets user_version 13 on a new database", () => {
+  it("creates the tables and sets user_version 14 on a new database", () => {
     const db = openDatabase();
-    expect(version(db)).toBe(13);
+    expect(version(db)).toBe(14);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'tasks'").get()).toBeTruthy();
     db.close();
   });
@@ -131,7 +134,7 @@ describe("core", () => {
   it("does not re-apply steps when opened twice", () => {
     openDatabase().close();
     const db = openDatabase();
-    expect(version(db)).toBe(13);
+    expect(version(db)).toBe(14);
     db.close();
   });
 
@@ -181,7 +184,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 7");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(13);
+    expect(version(db)).toBe(14);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old task", model: null }]);
     db.close();
   });
@@ -234,7 +237,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 5");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(13);
+    expect(version(db)).toBe(14);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", dir: null, worktree: null, branch: null },
     ]);
@@ -297,7 +300,7 @@ describe("core", () => {
     old.exec("PRAGMA user_version = 1");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(13);
+    expect(version(db)).toBe(14);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", state: "ready", sessionId: null, failureReason: null },
     ]);
@@ -390,7 +393,7 @@ describe("asks", () => {
     old.exec("PRAGMA user_version = 2");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(13);
+    expect(version(db)).toBe(14);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", failureReason: "boom" }]);
     expect(asksRows(db)).toEqual([]);
     db.close();
@@ -516,7 +519,7 @@ describe("answers", () => {
     old.exec("PRAGMA user_version = 3");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(13);
+    expect(version(db)).toBe(14);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", state: "attention", sessionId: "s-1" }]);
     expect(asksRows(db)).toMatchObject([
       { id: 1, task_id: 1, question: "old question", answer: null, delivered_at: null },
@@ -734,7 +737,7 @@ describe("closing", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(13);
+    expect(version(db)).toBe(14);
     expect({ ...snapshot(db), tasks: tasksWithoutProject(db) }).toEqual(before);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(db.prepare("PRAGMA foreign_key_list(asks)").all()).toMatchObject([
@@ -758,7 +761,7 @@ describe("closing", () => {
 
   for (const outcome of ["done", "dropped"] as const) {
     for (const from of ["attention", "ready", "failed"] as const) {
-      it(`closes a task in ${from} as ${outcome}, changing only its state`, () => {
+      it(`closes a task in ${from} as ${outcome}, changing only its state and when it entered it`, () => {
         const db = openDatabase();
         const ids = closable(db);
         const id = ids[from];
@@ -767,7 +770,7 @@ describe("closing", () => {
         expect(closed).toMatchObject({ id, state: outcome });
         const expected = before.tasks.map((t) => {
           const row = t as { id: number };
-          return row.id === id ? { ...row, state: outcome } : row;
+          return row.id === id ? { ...row, state: outcome, state_since: closed.stateSince } : row;
         });
         expect(snapshot(db)).toEqual({ tasks: expected, asks: before.asks });
         db.close();
@@ -1038,7 +1041,7 @@ describe("backup before a schema change", () => {
   it("copies an older database aside before upgrading it", () => {
     makeV1Database();
     const db = openDatabase();
-    expect(version(db)).toBe(13);
+    expect(version(db)).toBe(14);
     db.close();
     const files = backups();
     expect(files).toHaveLength(1);
@@ -1177,11 +1180,13 @@ describe("backlog", () => {
     db.close();
   });
 
-  it("makes a backlog task ready, changing only its state", () => {
+  it("makes a backlog task ready, changing only its state and when it entered it", () => {
     const db = openDatabase();
     createTask(db, "waiting", home, undefined, "backlog");
     const before = getTask(db, 1);
-    expect(readyTask(db, 1)).toEqual({ ...before, state: "ready" });
+    const ready = readyTask(db, 1);
+    expect(ready).toEqual({ ...before, state: "ready", stateSince: ready.stateSince });
+    expect(getTask(db, 1)).toEqual(ready);
     db.close();
   });
 
@@ -1273,7 +1278,7 @@ describe("backlog", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(13);
+    expect(version(db)).toBe(14);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
     expect(db.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before.asks);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -1301,7 +1306,7 @@ describe("pull requests", () => {
     first.exec("INSERT INTO tasks (description) VALUES ('kept'); PRAGMA user_version = 9");
     first.close();
     const db = openDatabase();
-    expect(version(db)).toBe(13);
+    expect(version(db)).toBe(14);
     expect(listTasks(db).map((t) => t.description)).toEqual(["kept"]);
     expect(listPullRequests(db, 1)).toEqual([]);
     db.close();
@@ -1554,7 +1559,7 @@ describe("projects", () => {
     };
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(13);
+    expect(version(db)).toBe(14);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
     expect(db.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before.asks);
     expect(db.prepare("SELECT * FROM pull_requests ORDER BY id").all()).toEqual(before.pullRequests);
@@ -2039,5 +2044,92 @@ describe("tasks created by agents", () => {
     readyTask(db, 2);
     expect(claimNextReadyTask(db)).toMatchObject({ id: 2, state: "doing", createdBy: 1 });
     db.close();
+  });
+});
+
+describe("the time a task entered its state", () => {
+  const LONG_AGO = "2020-01-01T00:00:00.000Z";
+  let db: ReturnType<typeof openDatabase>;
+  beforeEach(() => {
+    db = openDatabase();
+  });
+  afterEach(() => db.close());
+
+  /** Runs `change` on a task whose state looks old, and says whether its state time moved to now. */
+  function moves(id: number, change: () => unknown): boolean {
+    db.prepare("UPDATE tasks SET state_since = ? WHERE id = ?").run(LONG_AGO, id);
+    const before = Date.now();
+    change();
+    const since = getTask(db, id).stateSince;
+    if (since === LONG_AGO) return false;
+    expect(Date.parse(since)).toBeGreaterThanOrEqual(before - 1000);
+    expect(Date.parse(since)).toBeLessThanOrEqual(Date.now() + 1000);
+    return true;
+  }
+
+  it("is the creation time for a new task, Ready or Backlog", () => {
+    for (const state of ["ready", "backlog"] as const) {
+      const task = createTask(db, "new", home, undefined, state);
+      expect(task.stateSince).toBe(task.createdAt);
+      expect(task.stateSince).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+    }
+  });
+
+  it("moves at every change of state, and the task returned carries it", () => {
+    const { id } = createTask(db, "walk", home, undefined, "backlog");
+    expect(moves(id, () => expect(readyTask(db, id).stateSince).not.toBe(LONG_AGO))).toBe(true);
+    // A first start.
+    expect(moves(id, () => expect(claimNextReadyTask(db)!.stateSince).not.toBe(LONG_AGO))).toBe(true);
+    const ask = { id: 0 };
+    expect(moves(id, () => (ask.id = askDeveloper(db, id, "tea or coffee?").id))).toBe(true);
+    expect(getTask(db, id).state).toBe("attention");
+    expect(moves(id, () => answerAsk(db, ask.id, "tea"))).toBe(true);
+    // A resume with the answer.
+    expect(moves(id, () => expect(claimNextReadyTask(db)!.stateSince).not.toBe(LONG_AGO))).toBe(true);
+    expect(moves(id, () => failTask(db, id, "boom"))).toBe(true);
+    expect(moves(id, () => expect(retryTask(db, id).stateSince).not.toBe(LONG_AGO))).toBe(true);
+    // A run after a retry.
+    expect(moves(id, () => expect(claimNextReadyTask(db)).toMatchObject({ id, state: "doing" }))).toBe(true);
+    expect(moves(id, () => interruptTask(db, id))).toBe(true);
+    claimNextReadyTask(db);
+    expect(moves(id, () => interruptDoingTasks(db))).toBe(true);
+    expect(getTask(db, id).state).toBe("ready");
+    expect(moves(id, () => expect(closeTask(db, id, "done").stateSince).not.toBe(LONG_AGO))).toBe(true);
+  });
+
+  it("stays when something else about the task changes", () => {
+    const { id } = createTask(db, "stay", home);
+    addProject(db, "demo");
+    expect(moves(id, () => moveTask(db, id, "demo"))).toBe(false);
+    expect(moves(id, () => recordWorktree(db, id, "/w/1", "switch/task-1"))).toBe(false);
+    expect(moves(id, () => clearWorktree(db, id))).toBe(false);
+    // A change refused leaves it too.
+    expect(moves(id, () => expect(failTask(db, id, "not doing")).toBe(false))).toBe(false);
+  });
+});
+
+describe("listTasks with closed", () => {
+  it("adds Done and Dropped, and still hides the tasks of archived projects, unlike all", () => {
+    const db = openDatabase();
+    addProject(db, "old");
+    const open = createTask(db, "open", home);
+    const done = createTask(db, "done", home);
+    closeTask(db, done.id, "done");
+    const archived = createTask(db, "in an archived project", home, undefined, "ready", "old");
+    closeTask(db, archived.id, "dropped");
+    archiveProject(db, "old");
+    expect(listTasks(db).map((t) => t.id)).toEqual([open.id]);
+    expect(listTasks(db, { closed: true }).map((t) => t.id)).toEqual([open.id, done.id]);
+    expect(listTasks(db, { all: true }).map((t) => t.id)).toEqual([open.id, done.id, archived.id]);
+    expect(listTasks(db, { closed: true, project: "old" }).map((t) => t.id)).toEqual([archived.id]);
+    db.close();
+  });
+});
+
+describe("taskTitle", () => {
+  it("is the first non-empty line, without a leading #, on one line", () => {
+    expect(taskTitle("Fix the build")).toBe("Fix the build");
+    expect(taskTitle("\n\n  ## Fix   the\tbuild  \nmore\n")).toBe("Fix the build");
+    expect(taskTitle("C# is a language")).toBe("C# is a language");
   });
 });
