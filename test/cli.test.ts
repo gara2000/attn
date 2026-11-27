@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -883,16 +884,17 @@ describe("cli", () => {
 
       const started = sw({ FAKE_AGENT_ASK: "Which colour?" }, "start");
       expect(started.code).toBe(0);
-      const m = /^Started \(pid (\d+)\)\. Log: (.+)\n$/.exec(started.out);
+      const m = /^Started \(pid (\d+)\)\. Log: (.+)\nPage: (http:\/\/127\.0\.0\.1:\d+)\n$/.exec(started.out);
       expect(m).not.toBeNull();
       const pid = Number(m![1]);
       expect(m![2]).toBe(join(home, "daemon.log"));
-      expect(JSON.parse(readFileSync(join(home, "daemon.json"), "utf8"))).toMatchObject({ pid });
+      const pageUrl = m![3]!;
+      expect(JSON.parse(readFileSync(join(home, "daemon.json"), "utf8"))).toMatchObject({ pid, pageUrl });
 
       const status = sw({}, "status");
       expect(status.code).toBe(0);
       expect(status.out).toMatch(
-        new RegExp(`^Running \\(pid ${pid}\\) since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d, switch \\d+\\.\\d+\\.\\d+ \\(\\S+\\), up to 10 agents\nNo open tasks\.\n$`),
+        new RegExp(`^Running \\(pid ${pid}\\) since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d, switch \\d+\\.\\d+\\.\\d+ \\(\\S+\\), up to 10 agents\nPage: ${pageUrl}\nNo open tasks\.\n$`),
       );
 
       // The daemon outlives the command that started it and runs a task.
@@ -934,6 +936,41 @@ describe("cli", () => {
       expect(sw({}, "status").out).toBe("Not running.\nready 1, doing 1, failed 1\n");
     });
 
+    it("counts Backlog tasks first", () => {
+      sw({}, "create", "--backlog", "later");
+      sw({}, "create", "now");
+      expect(sw({}, "status").out).toBe("Not running.\nbacklog 1, ready 1\n");
+    });
+
+    it("starts without the page when its port is taken, and says why in start and status", async () => {
+      const taken = createServer();
+      await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+      const port = String((taken.address() as AddressInfo).port);
+      try {
+        const started = sw({ SWITCH_PORT: port }, "start");
+        expect(started.code).toBe(0);
+        expect(started.out).toMatch(new RegExp(`\nPage not available: port ${port} is in use\n$`));
+        expect(sw({}, "status").out).toMatch(new RegExp(`\nPage not available: port ${port} is in use\nNo open tasks\.\n$`));
+        expect(readFileSync(join(home, "daemon.log"), "utf8")).toMatch(`Page not available: port ${port} is in use`);
+        expect(sw({}, "stop").out).toBe("Stopped.\n");
+      } finally {
+        await new Promise((resolve) => taken.close(resolve));
+      }
+    });
+
+    it("refuses a SWITCH_PORT that is not a port number, starting nothing", () => {
+      for (const bad of ["-1", "65536", "abc"]) {
+        for (const command of ["start", "daemon"]) {
+          expect(sw({ SWITCH_PORT: bad }, command)).toEqual({
+            out: "",
+            err: `SWITCH_PORT must be a port number from 0 to 65535 (0: any free port), not "${bad}".\n`,
+            code: 1,
+          });
+        }
+      }
+      expect(existsSync(join(home, "daemon.pid"))).toBe(false);
+    });
+
     it("reports the end of the log when the daemon fails to start", () => {
       writeFileSync(join(home, "switch.db"), "not a database");
       const r = sw({}, "start");
@@ -966,18 +1003,18 @@ describe("cli", () => {
 
     it("takes the limit from SWITCH_MAX_AGENTS, and from --max-agents before it", async () => {
       expect(sw({ SWITCH_MAX_AGENTS: "4" }, "start").code).toBe(0);
-      expect(sw({}, "status").out).toMatch(/, up to 4 agents\nNo open tasks\.\n$/);
+      expect(sw({}, "status").out).toMatch(/, up to 4 agents\nPage: \S+\nNo open tasks\.\n$/);
       expect(sw({}, "stop").out).toBe("Stopped.\n");
 
       expect(sw({ SWITCH_MAX_AGENTS: "4", FAKE_AGENT_SLEEP_MS: "30000" }, "start", "--max-agents", "2").code).toBe(0);
-      expect(readFileSync(join(home, "daemon.log"), "utf8")).toMatch(/up to 2 agents\)\n$/);
+      expect(readFileSync(join(home, "daemon.log"), "utf8")).toMatch(/up to 2 agents\)\n.*Page: \S+\n$/);
       // Three tasks in directories of their own: two run, one waits for a place.
       for (const name of ["a", "b", "c"]) {
         mkdirSync(join(home, name));
         sw({}, "create", "--dir", join(home, name), name);
       }
       await until(() => sw({}, "status").out.endsWith("ready 1, doing 2 of 2\n"), "two agents to run");
-      expect(sw({}, "status").out).toMatch(/, up to 2 agents\nready 1, doing 2 of 2\n$/);
+      expect(sw({}, "status").out).toMatch(/, up to 2 agents\nPage: \S+\nready 1, doing 2 of 2\n$/);
       expect(sw({}, "stop").out).toBe("Stopped.\n");
       // No daemon, no limit to show; the interrupted tasks are Ready again.
       expect(sw({}, "status").out).toBe("Not running.\nready 3\n");
@@ -985,12 +1022,12 @@ describe("cli", () => {
 
     it("says `up to 1 agent` for a limit of 1, and shows no limit for a daemon.json without one", () => {
       expect(sw({}, "start", "--max-agents", "1").code).toBe(0);
-      expect(sw({}, "status").out).toMatch(/, up to 1 agent\nNo open tasks\.\n$/);
+      expect(sw({}, "status").out).toMatch(/, up to 1 agent\nPage: \S+\nNo open tasks\.\n$/);
       // As an older build's daemon wrote it.
       const file = join(home, "daemon.json");
       const { maxAgents: _, ...old } = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
       writeFileSync(file, JSON.stringify(old));
-      expect(sw({}, "status").out).toMatch(/switch \d+\.\d+\.\d+ \(\S+\)\nNo open tasks\.\n$/);
+      expect(sw({}, "status").out).toMatch(/switch \d+\.\d+\.\d+ \(\S+\)\nPage: \S+\nNo open tasks\.\n$/);
       expect(sw({}, "stop").out).toBe("Stopped.\n");
     });
 

@@ -395,12 +395,12 @@ export function listTasks(
   return rows.map(toTask);
 }
 
-/** How many open tasks are in each open state, in the order ready, doing, attention, failed; states with none are left out. */
+/** How many open tasks are in each open state, in the order backlog, ready, doing, attention, failed; states with none are left out. */
 export function countOpenTasks(db: DatabaseSync): { state: TaskState; count: number }[] {
   const rows = db
     .prepare("SELECT state, count(*) AS count FROM tasks WHERE state NOT IN ('done','dropped') GROUP BY state")
     .all() as { state: TaskState; count: number }[];
-  const order: TaskState[] = ["ready", "doing", "attention", "failed"];
+  const order: TaskState[] = ["backlog", "ready", "doing", "attention", "failed"];
   return order.flatMap((state) => {
     const row = rows.find((r) => r.state === state);
     return row ? [{ state, count: Number(row.count) }] : [];

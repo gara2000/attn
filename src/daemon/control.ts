@@ -13,6 +13,10 @@ export interface DaemonInfo {
   port: number;
   /** How many agents it runs at the same time. Absent in a file written by an older build. */
   maxAgents?: number;
+  /** The web page's address, when it is served. */
+  pageUrl?: string;
+  /** Why the page is not served, e.g. "port 4747 is in use". */
+  pageError?: string;
 }
 
 /** How many agents run at the same time when nothing says otherwise. */
@@ -38,6 +42,26 @@ export function maxAgentsFrom(option: string | undefined, env = process.env.SWIT
     throw new MaxAgentsError(source!, value);
   }
   return Number(value);
+}
+
+/** The port of the web page when nothing says otherwise. */
+export const DEFAULT_PAGE_PORT = 4747;
+
+export class PagePortError extends Error {
+  constructor(value: string) {
+    super(`SWITCH_PORT must be a port number from 0 to 65535 (0: any free port), not "${value}".`);
+    this.name = "PagePortError";
+  }
+}
+
+/**
+ * The web page's port: `SWITCH_PORT`, else 4747. 0 takes any free port (the tests
+ * use it so they never take the developer's). Throws PagePortError for anything else.
+ */
+export function pagePortFrom(env = process.env.SWITCH_PORT): number {
+  if (env === undefined || env === "") return DEFAULT_PAGE_PORT;
+  if (!/^\d{1,5}$/.test(env) || Number(env) > 65535) throw new PagePortError(env);
+  return Number(env);
 }
 
 export function daemonInfoPath(home = switchHome()): string {
@@ -78,11 +102,19 @@ export function readDaemonInfo(home = switchHome()): DaemonInfo | undefined {
     return undefined;
   }
   if (typeof parsed !== "object" || parsed === null) return undefined;
-  const { pid, version, startedAt, port, maxAgents } = parsed as Record<string, unknown>;
+  const { pid, version, startedAt, port, maxAgents, pageUrl, pageError } = parsed as Record<string, unknown>;
   if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return undefined;
   if (typeof version !== "string" || typeof startedAt !== "string" || typeof port !== "number") {
     return undefined;
   }
   if (!isAlive(pid)) return undefined;
-  return { pid, version, startedAt, port, maxAgents: typeof maxAgents === "number" ? maxAgents : undefined };
+  return {
+    pid,
+    version,
+    startedAt,
+    port,
+    maxAgents: typeof maxAgents === "number" ? maxAgents : undefined,
+    pageUrl: typeof pageUrl === "string" ? pageUrl : undefined,
+    pageError: typeof pageError === "string" ? pageError : undefined,
+  };
 }
