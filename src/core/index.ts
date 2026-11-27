@@ -26,6 +26,8 @@ export interface Task {
   model: string | null;
   /** The name of the project the task belongs to. */
   project: string;
+  /** The task whose agent created this one with `create_task`; null when the developer did. */
+  createdBy: number | null;
 }
 
 // Ordered schema steps. PRAGMA user_version records how many have been applied.
@@ -189,6 +191,8 @@ const MIGRATIONS: string[] = [
    BEGIN SELECT RAISE(ABORT, 'a task doc belongs to its task''s project'); END;
    CREATE TRIGGER tasks_move_docs AFTER UPDATE OF project_id ON tasks
    BEGIN UPDATE docs SET project_id = NEW.project_id WHERE task_id = NEW.id; END`,
+  // The task whose agent created this one (the create_task tool). NULL: the developer did.
+  `ALTER TABLE tasks ADD COLUMN created_by INTEGER REFERENCES tasks(id)`,
 ];
 
 export function switchHome(): string {
@@ -288,13 +292,14 @@ interface TaskRow {
   branch: string | null;
   model: string | null;
   project: string;
+  created_by: number | null;
 }
 
 // The project's name comes through a subquery, so the same list serves SELECT and
 // RETURNING. `project_id` is unqualified: projects has no such column, so it
 // names the outer task's.
 const COLUMNS =
-  "id, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, " +
+  "id, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, created_by, " +
   "(SELECT p.name FROM projects p WHERE p.id = project_id) AS project";
 
 function toTask(r: TaskRow): Task {
@@ -310,6 +315,7 @@ function toTask(r: TaskRow): Task {
     branch: r.branch,
     model: r.model,
     project: r.project,
+    createdBy: r.created_by,
   };
 }
 
@@ -332,6 +338,52 @@ export class EmptyModelError extends Error {
   }
 }
 
+export class EmptyDescriptionError extends Error {
+  constructor() {
+    super("A task description is required");
+    this.name = "EmptyDescriptionError";
+  }
+}
+
+/** A task to insert, its fields already checked. */
+interface NewTask {
+  description: string;
+  dir: string;
+  model: string | null;
+  state: "ready" | "backlog";
+  /** undefined: the default project. */
+  project: string | undefined;
+  createdBy: number | null;
+}
+
+// Check a new task's fields: the description and model are trimmed (a blank one is
+// refused; undefined model means no choice), the directory is made absolute against
+// `base` and must be an existing directory.
+function checkNewTask(description: string, dir: string, model: string | undefined, base?: string) {
+  const trimmed = description.trim();
+  if (trimmed === "") throw new EmptyDescriptionError();
+  const chosen = model === undefined ? null : model.trim();
+  if (chosen === "") throw new EmptyModelError();
+  const absolute = base === undefined ? resolve(dir) : resolve(base, dir);
+  const stat = statSync(absolute, { throwIfNoEntry: false });
+  if (stat === undefined) throw new WorkingDirectoryError(absolute, "does not exist");
+  if (!stat.isDirectory()) throw new WorkingDirectoryError(absolute, "is not a directory");
+  return { description: trimmed, dir: absolute, model: chosen };
+}
+
+// Insert a checked task; inside a transaction. An unknown or archived project is refused.
+function insertTask(db: DatabaseSync, t: NewTask): Task {
+  const target = t.project === undefined ? defaultProject(db) : projectNamed(db, t.project);
+  if (target.archived_at !== null) throw new ProjectArchivedError(target.name);
+  const row = db
+    .prepare(
+      `INSERT INTO tasks (description, dir, model, state, project_id, created_by) VALUES (?, ?, ?, ?, ?, ?)
+       RETURNING ${COLUMNS}`,
+    )
+    .get(t.description, t.dir, t.model, t.state, target.id, t.createdBy) as unknown as TaskRow;
+  return toTask(row);
+}
+
 // Create a task whose agent works in `dir`, made absolute against the caller's
 // working directory, Ready unless `state` says Backlog (written, not yet
 // released; see readyTask). Refused unless `dir` is an existing directory.
@@ -346,30 +398,51 @@ export function createTask(
   state: "ready" | "backlog" = "ready",
   project?: string,
 ): Task {
-  const trimmed = description.trim();
-  if (trimmed === "") throw new Error("A task description is required");
-  const chosen = model === undefined ? null : model.trim();
-  if (chosen === "") throw new EmptyModelError();
-  const absolute = resolve(dir);
-  const stat = statSync(absolute, { throwIfNoEntry: false });
-  if (stat === undefined) throw new WorkingDirectoryError(absolute, "does not exist");
-  if (!stat.isDirectory()) throw new WorkingDirectoryError(absolute, "is not a directory");
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const target = project === undefined ? defaultProject(db) : projectNamed(db, project);
-    if (target.archived_at !== null) throw new ProjectArchivedError(target.name);
-    const row = db
-      .prepare(
-        `INSERT INTO tasks (description, dir, model, state, project_id) VALUES (?, ?, ?, ?, ?)
-         RETURNING ${COLUMNS}`,
-      )
-      .get(trimmed, absolute, chosen, state, target.id) as unknown as TaskRow;
-    db.exec("COMMIT");
-    return toTask(row);
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
+  const checked = checkNewTask(description, dir, model);
+  return inTransaction(db, () => insertTask(db, { ...checked, state, project, createdBy: null }));
+}
+
+/** How many tasks one task's agent may create. */
+export const MAX_TASKS_CREATED_BY_TASK = 20;
+
+export class TaskLimitError extends Error {
+  constructor(taskId: number) {
+    super(
+      `Task ${taskId} has already created ${MAX_TASKS_CREATED_BY_TASK} tasks, the most one task may create; no task was created.`,
+    );
+    this.name = "TaskLimitError";
   }
+}
+
+// How many tasks the agent of task `taskId` has created, in any state.
+export function countTasksCreatedBy(db: DatabaseSync, taskId: number): number {
+  const row = db.prepare("SELECT count(*) AS n FROM tasks WHERE created_by = ?").get(taskId) as { n: number };
+  return Number(row.n);
+}
+
+// The agent of task `callerId` creates a task (the create_task tool). It is always
+// created in Backlog and records its creator. What is left out comes from the
+// caller: its project, its directory (the one it was created with, never its
+// worktree; a relative `dir` is taken against it), and no model. The same checks
+// as createTask apply, and a caller that has already created
+// MAX_TASKS_CREATED_BY_TASK tasks is refused.
+export function createTaskForAgent(
+  db: DatabaseSync,
+  callerId: number,
+  request: { description: string; project?: string; dir?: string; model?: string },
+): Task {
+  return inTransaction(db, () => {
+    const caller = getTask(db, callerId);
+    if (countTasksCreatedBy(db, callerId) >= MAX_TASKS_CREATED_BY_TASK) throw new TaskLimitError(callerId);
+    const base = caller.dir ?? process.cwd();
+    const checked = checkNewTask(request.description, request.dir ?? base, request.model, base);
+    return insertTask(db, {
+      ...checked,
+      state: "backlog",
+      project: request.project ?? caller.project,
+      createdBy: callerId,
+    });
+  });
 }
 
 // Open tasks oldest first; with `all`, closed ones (Done, Dropped) too. Tasks of
