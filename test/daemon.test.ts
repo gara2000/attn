@@ -1433,7 +1433,10 @@ describe("several agents at once", () => {
     await until(allSettled(3), "all three to end");
     expect(mostAtOnce((r) => r.cwd === work)).toBe(1);
     expect(mostAtOnce()).toBe(2);
-    expect(starts().map((r) => r.args[1])).toEqual(["one", "three", "two"]);
+    // One and three start in the same tick, so their records land in either order; two comes after both.
+    const names = starts().map((r) => r.args[1]);
+    expect(names.at(-1)).toBe("two");
+    expect(names.slice(0, 2).sort()).toEqual(["one", "three"]);
   });
 
   it("runs two tasks in the same git repository together, each in its own worktree", async () => {
