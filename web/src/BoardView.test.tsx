@@ -110,13 +110,16 @@ describe("Board", () => {
     expect(backlog.querySelector("[data-field=model]")).toBeNull();
   });
 
-  it("shows a task's text as text, never as HTML, and a card offers nothing but its link", () => {
+  it("shows a task's text as text, never as HTML, and a card offers its link and its menu, closed", () => {
     const title = '<img src=x onerror="alert(1)"> <b>bold</b>';
     renderBoard([card(9, "ready", { title })], false);
     expect(screen.getByText(title)).toBeTruthy();
     expect(document.querySelector("img, b")).toBeNull();
-    expect(document.querySelector("button, form")).toBeNull();
     expect(screen.getAllByRole("link")).toHaveLength(1);
+    const menu = screen.getByRole("button", { name: "Menu of default#9" });
+    expect(menu.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(document.querySelector("form, [data-menu]")).toBeNull();
   });
 
   it("makes each card a link to its task, carrying the board's choices along", () => {

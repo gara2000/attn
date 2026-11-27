@@ -37,6 +37,7 @@ import {
   interruptTask,
   markDelivered,
   listTasks,
+  listTaskDirs,
   openDatabase,
   recordWorktree,
   clearBranch,
@@ -2122,6 +2123,29 @@ describe("listTasks with closed", () => {
     expect(listTasks(db, { closed: true }).map((t) => t.id)).toEqual([open.id, done.id]);
     expect(listTasks(db, { all: true }).map((t) => t.id)).toEqual([open.id, done.id, archived.id]);
     expect(listTasks(db, { closed: true, project: "old" }).map((t) => t.id)).toEqual([archived.id]);
+    db.close();
+  });
+});
+
+describe("listTaskDirs", () => {
+  it("lists a project's directories once each, the most recently used first, closed tasks included", () => {
+    const db = openDatabase();
+    addProject(db, "demo");
+    const a = join(home, "a");
+    const b = join(home, "b");
+    mkdirSync(a);
+    mkdirSync(b);
+    createTask(db, "one", a, undefined, "backlog", "demo");
+    const two = createTask(db, "two", b, undefined, "backlog", "demo");
+    closeTask(db, two.id, "dropped");
+    createTask(db, "elsewhere", home);
+    expect(listTaskDirs(db, "demo")).toEqual([b, a]);
+    createTask(db, "three", a, undefined, "backlog", "demo");
+    expect(listTaskDirs(db, "demo")).toEqual([a, b]);
+    expect(listTaskDirs(db, "default")).toEqual([home]);
+    addProject(db, "empty");
+    expect(listTaskDirs(db, "empty")).toEqual([]);
+    expect(() => listTaskDirs(db, "nope")).toThrow(UnknownProjectError);
     db.close();
   });
 });

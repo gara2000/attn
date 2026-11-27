@@ -5,6 +5,7 @@ import { AnswerBox } from "./AnswerBox.js";
 import { isNotFound, taskQuery, type TaskDetail, type TaskState } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { Markdown } from "./Markdown.js";
+import { TaskActions } from "./TaskActions.js";
 
 const STATE_NAME: Record<TaskState, string> = {
   backlog: "Backlog",
@@ -160,6 +161,9 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
           for {age(task.stateSince, now)}
         </time>
       </header>
+      <div className="mt-3">
+        <TaskActions task={task} />
+      </div>
       <Facts task={task} />
       <Section title="Description">
         <Markdown text={task.description} />
