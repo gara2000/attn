@@ -1,0 +1,231 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, useLocation } from "react-router";
+import { age, Board, BoardView } from "./BoardView.js";
+import type { ProjectSummary, TaskCard } from "./api.js";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const NOW = Date.parse("2026-11-27T12:00:00.000Z");
+const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+
+const card = (id: number, state: TaskCard["state"], more: Partial<TaskCard> = {}): TaskCard => ({
+  id,
+  project: "default",
+  state,
+  title: `Task ${id}`,
+  folder: "work",
+  model: null,
+  stateSince: ago(5),
+  ...more,
+});
+
+const tasks: TaskCard[] = [
+  card(1, "backlog", { title: "Waiting in the backlog", project: "demo" }),
+  card(2, "ready"),
+  card(3, "doing", { model: "haiku", folder: "switch", stateSince: ago(180) }),
+  card(4, "attention", { project: "demo" }),
+  card(5, "attention"),
+  card(6, "failed"),
+  card(7, "done"),
+  card(8, "dropped"),
+];
+
+const projects: ProjectSummary[] = [
+  { name: "default", isDefault: true, openTasks: 4 },
+  { name: "demo", isDefault: false, openTasks: 2 },
+];
+
+/** The cards of each column shown, by task id, in the order of the columns. */
+function columns(): Record<string, number[]> {
+  return Object.fromEntries(
+    screen.getAllByRole("region").map((column) => [
+      column.getAttribute("aria-label")!,
+      within(column)
+        .queryAllByRole("listitem")
+        .map((li) => Number(li.getAttribute("data-task"))),
+    ]),
+  );
+}
+
+describe("age", () => {
+  it("says how long ago in the largest whole unit", () => {
+    expect(age(ago(0), NOW)).toBe("now");
+    expect(age(ago(0.9), NOW)).toBe("now");
+    expect(age(ago(1), NOW)).toBe("1 min");
+    expect(age(ago(59), NOW)).toBe("59 min");
+    expect(age(ago(60), NOW)).toBe("1 h");
+    expect(age(ago(60 * 23 + 59), NOW)).toBe("23 h");
+    expect(age(ago(60 * 24 * 3), NOW)).toBe("3 d");
+    // A clock a little behind the daemon's never shows a negative time.
+    expect(age(ago(-2), NOW)).toBe("now");
+  });
+});
+
+describe("Board", () => {
+  it("puts each open task in the column of its state, columns in order", () => {
+    render(<Board tasks={tasks.filter((t) => t.state !== "done" && t.state !== "dropped")} showClosed={false} now={NOW} />);
+    expect(Object.keys(columns())).toEqual(["Backlog", "Ready", "Doing", "Attention", "Failed"]);
+    expect(columns()).toEqual({ Backlog: [1], Ready: [2], Doing: [3], Attention: [4, 5], Failed: [6] });
+  });
+
+  it("adds Done and Dropped when closed tasks are shown", () => {
+    render(<Board tasks={tasks} showClosed={true} now={NOW} />);
+    expect(columns()).toEqual({
+      Backlog: [1],
+      Ready: [2],
+      Doing: [3],
+      Attention: [4, 5],
+      Failed: [6],
+      Done: [7],
+      Dropped: [8],
+    });
+  });
+
+  it("shows on a card its name, title, folder, model when set, and how long it has been in its state", () => {
+    render(<Board tasks={tasks} showClosed={false} now={NOW} />);
+    const doing = within(screen.getByRole("region", { name: "Doing" })).getByRole("listitem");
+    expect(within(doing).getByText("default#3")).toBeTruthy();
+    expect(within(doing).getByText("Task 3")).toBeTruthy();
+    expect(doing.querySelector("[data-field=folder]")?.textContent).toBe("switch");
+    expect(doing.querySelector("[data-field=model]")?.textContent).toBe("haiku");
+    expect(doing.querySelector("time")?.textContent).toBe("3 h");
+    expect(doing.querySelector("time")?.getAttribute("datetime")).toBe(ago(180));
+
+    const backlog = within(screen.getByRole("region", { name: "Backlog" })).getByRole("listitem");
+    expect(within(backlog).getByText("demo#1")).toBeTruthy();
+    expect(backlog.querySelector("[data-field=model]")).toBeNull();
+  });
+
+  it("shows a task's text as text, never as HTML, and cards are not links", () => {
+    const title = '<img src=x onerror="alert(1)"> <b>bold</b>';
+    render(<Board tasks={[card(9, "ready", { title })]} showClosed={false} now={NOW} />);
+    expect(screen.getByText(title)).toBeTruthy();
+    expect(document.querySelector("img, b")).toBeNull();
+    expect(document.querySelector("a, button, form")).toBeNull();
+  });
+});
+
+/** Renders the Board screen at `address`, the API answered from `answers` by path. */
+function renderView(address: string, answer: (url: URL) => unknown) {
+  const fetch = vi.fn(async (path: string) => {
+    const body = answer(new URL(path, "http://127.0.0.1"));
+    return body instanceof Response ? body : Response.json(body);
+  });
+  vi.stubGlobal("fetch", fetch);
+  let location = "";
+  function Address() {
+    const { pathname, search } = useLocation();
+    location = pathname + search;
+    return null;
+  }
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={[address]}>
+        <BoardView />
+        <Address />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return {
+    requests: () => fetch.mock.calls.map(([path]) => path),
+    address: () => location,
+  };
+}
+
+/** The API over the fixed data: the tasks of the project asked for, closed ones only when asked. */
+const api = (url: URL) => {
+  if (url.pathname === "/api/projects") return projects;
+  const project = url.searchParams.get("project");
+  const closed = url.searchParams.get("closed") === "1";
+  return tasks.filter(
+    (t) => (project === null || t.project === project) && (closed || (t.state !== "done" && t.state !== "dropped")),
+  );
+};
+
+describe("BoardView", () => {
+  it("shows every active project's open tasks by default, and offers the projects", async () => {
+    const view = renderView("/", api);
+    await screen.findByText("Waiting in the backlog");
+    expect(columns()).toEqual({ Backlog: [1], Ready: [2], Doing: [3], Attention: [4, 5], Failed: [6] });
+    expect(view.requests()).toContain("/api/tasks");
+    const select = screen.getByRole("combobox", { name: "Project" }) as HTMLSelectElement;
+    await waitFor(() =>
+      expect([...select.options].map((o) => o.textContent)).toEqual(["All projects", "default", "demo"]),
+    );
+    expect(select.value).toBe("");
+    expect((screen.getByRole("checkbox", { name: "Show closed" }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("shows one project when chosen, and keeps the choice in the address", async () => {
+    const view = renderView("/", api);
+    await screen.findByText("Waiting in the backlog");
+    await waitFor(() => expect(screen.getByRole("option", { name: "demo" })).toBeTruthy());
+    fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "demo" } });
+    await waitFor(() => expect(columns()).toEqual({ Backlog: [1], Ready: [], Doing: [], Attention: [4], Failed: [] }));
+    expect(view.address()).toBe("/?project=demo");
+    expect(view.requests()).toContain("/api/tasks?project=demo");
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "" } });
+    await waitFor(() => expect(columns().Ready).toEqual([2]));
+    expect(view.address()).toBe("/");
+  });
+
+  it("opens on the project and the switch its address names", async () => {
+    const view = renderView("/?project=default&closed=1", api);
+    await screen.findByText("Task 7");
+    expect(columns()).toEqual({
+      Backlog: [],
+      Ready: [2],
+      Doing: [3],
+      Attention: [5],
+      Failed: [6],
+      Done: [7],
+      Dropped: [8],
+    });
+    expect(view.requests()).toContain("/api/tasks?project=default&closed=1");
+    await waitFor(() =>
+      expect((screen.getByRole("combobox", { name: "Project" }) as HTMLSelectElement).value).toBe("default"),
+    );
+    expect((screen.getByRole("checkbox", { name: "Show closed" }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("adds the closed columns when Show closed is switched on, and keeps it in the address", async () => {
+    const view = renderView("/", api);
+    await screen.findByText("Waiting in the backlog");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show closed" }));
+    await screen.findByText("Task 7");
+    expect(columns().Done).toEqual([7]);
+    expect(columns().Dropped).toEqual([8]);
+    expect(view.address()).toBe("/?closed=1");
+  });
+
+  it("says so when there is no task to show", async () => {
+    renderView("/", (url) => (url.pathname === "/api/projects" ? projects : []));
+    expect(await screen.findByText("No open tasks.")).toBeTruthy();
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("names the project in the empty state, and says closed ones were looked at too", async () => {
+    renderView("/?project=demo", (url) => (url.pathname === "/api/projects" ? projects : []));
+    expect(await screen.findByText("No open tasks in demo.")).toBeTruthy();
+    cleanup();
+    renderView("/?project=demo&closed=1", (url) => (url.pathname === "/api/projects" ? projects : []));
+    expect(await screen.findByText("No tasks in demo.")).toBeTruthy();
+  });
+
+  it("says why when the tasks cannot be read", async () => {
+    renderView("/?project=nope", (url) =>
+      url.pathname === "/api/projects"
+        ? projects
+        : Response.json({ error: 'There is no project named nope.' }, { status: 404 }),
+    );
+    expect(await screen.findByText('Could not read the tasks: There is no project named nope.')).toBeTruthy();
+    // The address's project stays the choice shown, though it is not offered.
+    expect((screen.getByRole("combobox", { name: "Project" }) as HTMLSelectElement).value).toBe("nope");
+  });
+});

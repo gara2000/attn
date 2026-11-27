@@ -34,6 +34,7 @@ import {
   listPullRequests,
   listOpenAsks,
   listProjects,
+  taskTitle,
   listTasks,
   moveTask,
   openDatabase,
@@ -207,8 +208,7 @@ function label(task: { id: number; project: string }): string {
 const MAX_DESCRIPTION = 60;
 
 function oneLine(text: string): string {
-  const first = text.split("\n").find((line) => line.trim() !== "") ?? "";
-  const flat = first.replace(/^\s*#+\s*/, "").replace(/\s+/g, " ").trim();
+  const flat = taskTitle(text);
   return flat.length > MAX_DESCRIPTION ? flat.slice(0, MAX_DESCRIPTION - 1) + "…" : flat;
 }
 

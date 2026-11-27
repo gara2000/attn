@@ -7,7 +7,15 @@ import { createAdaptorServer } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
-import { countOpenTasks, type TaskState } from "../core/index.js";
+import { basename } from "node:path";
+import {
+  countOpenTasks,
+  listProjects,
+  listTasks,
+  taskTitle,
+  UnknownProjectError,
+  type TaskState,
+} from "../core/index.js";
 
 // The page listener: the web page's files, its JSON API under /api, and the event
 // stream that tells the page to fetch again. Separate from the agent tool endpoint.
@@ -22,6 +30,30 @@ export interface StatusResponse {
   maxAgents: number;
   /** Open tasks per state, states with none left out. */
   counts: { state: TaskState; count: number }[];
+}
+
+/** One entry of `GET /api/projects`: an active project, as the board offers it. */
+export interface ProjectSummary {
+  name: string;
+  isDefault: boolean;
+  /** Its tasks that are not Done or Dropped. */
+  openTasks: number;
+}
+
+/** One entry of `GET /api/tasks`: a task as the board shows it on a card. */
+export interface TaskCard {
+  /** The task's global number; shown with its project, `demo#12`. */
+  id: number;
+  project: string;
+  state: TaskState;
+  /** The first non-empty line of the description, without a leading `#`. */
+  title: string;
+  /** The last folder name of the directory the agent works in; null when none is recorded. */
+  folder: string | null;
+  /** The model given to `create`; null when none was. */
+  model: string | null;
+  /** When the task entered its state, as an ISO timestamp (UTC). */
+  stateSince: string;
 }
 
 /** An unknown /api path or a refused request. */
@@ -152,6 +184,36 @@ export function pageApp(
       counts: countOpenTasks(db),
     } satisfies StatusResponse),
   );
+
+  // Active projects, in the order they were created.
+  app.get("/api/projects", (c) =>
+    c.json(
+      listProjects(db).map(({ name, isDefault, openTasks }) => ({ name, isDefault, openTasks })) satisfies ProjectSummary[],
+    ),
+  );
+
+  // The board's tasks, oldest first: `?project=<name>` for one project, else every
+  // active project's; `?closed=1` adds Done and Dropped.
+  app.get("/api/tasks", (c) => {
+    const project = c.req.query("project");
+    const closed = c.req.query("closed") === "1";
+    try {
+      return c.json(
+        listTasks(db, { project, closed }).map((t) => ({
+          id: t.id,
+          project: t.project,
+          state: t.state,
+          title: taskTitle(t.description),
+          folder: t.dir === null ? null : basename(t.dir),
+          model: t.model,
+          stateSince: t.stateSince,
+        })) satisfies TaskCard[],
+      );
+    } catch (err) {
+      if (err instanceof UnknownProjectError) return c.json({ error: err.message } satisfies ErrorResponse, 404);
+      throw err;
+    }
+  });
 
   app.get("/api/events", (c) =>
     streamSSE(c, async (stream) => {

@@ -27,6 +27,8 @@ export interface Task {
   /** The name of the project the task belongs to. */
   project: string;
   /** The task whose agent created this one with `create_task`; null when the developer did. */
+  /** When the task entered its current state, as an ISO timestamp (UTC). */
+  stateSince: string;
   createdBy: number | null;
 }
 
@@ -193,6 +195,10 @@ const MIGRATIONS: string[] = [
    BEGIN UPDATE docs SET project_id = NEW.project_id WHERE task_id = NEW.id; END`,
   // The task whose agent created this one (the create_task tool). NULL: the developer did.
   `ALTER TABLE tasks ADD COLUMN created_by INTEGER REFERENCES tasks(id)`,
+  // When the task entered its current state. Existing tasks take their creation time;
+  // from here on every statement that changes `state` sets it (see setState).
+  `ALTER TABLE tasks ADD COLUMN state_since TEXT;
+   UPDATE tasks SET state_since = created_at`,
 ];
 
 export function switchHome(): string {
@@ -292,14 +298,22 @@ interface TaskRow {
   branch: string | null;
   model: string | null;
   project: string;
+  state_since: string;
   created_by: number | null;
 }
+
+// The current time as SQL, in the form every timestamp column uses.
+const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+
+// The SET clause that puts a task in a state (a quoted state or `?`): the state and
+// when it was entered, always together, so no statement changes one without the other.
+const setState = (value: string): string => `state = ${value}, state_since = ${NOW}`;
 
 // The project's name comes through a subquery, so the same list serves SELECT and
 // RETURNING. `project_id` is unqualified: projects has no such column, so it
 // names the outer task's.
 const COLUMNS =
-  "id, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, created_by, " +
+  "id, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, created_by, state_since, " +
   "(SELECT p.name FROM projects p WHERE p.id = project_id) AS project";
 
 function toTask(r: TaskRow): Task {
@@ -316,7 +330,14 @@ function toTask(r: TaskRow): Task {
     model: r.model,
     project: r.project,
     createdBy: r.created_by,
+    stateSince: r.state_since,
   };
+}
+
+/** How a task is named in a list: the first non-empty line of its description, without a leading `#`, on one line. */
+export function taskTitle(description: string): string {
+  const first = description.split("\n").find((line) => line.trim() !== "") ?? "";
+  return first.replace(/^\s*#+\s*/, "").replace(/\s+/g, " ").trim();
 }
 
 export class WorkingDirectoryError extends Error {
@@ -377,7 +398,8 @@ function insertTask(db: DatabaseSync, t: NewTask): Task {
   if (target.archived_at !== null) throw new ProjectArchivedError(target.name);
   const row = db
     .prepare(
-      `INSERT INTO tasks (description, dir, model, state, project_id, created_by) VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO tasks (description, dir, model, state, project_id, created_by, state_since)
+       VALUES (?, ?, ?, ?, ?, ?, ${NOW})
        RETURNING ${COLUMNS}`,
     )
     .get(t.description, t.dir, t.model, t.state, target.id, t.createdBy) as unknown as TaskRow;
@@ -445,16 +467,17 @@ export function createTaskForAgent(
   });
 }
 
-// Open tasks oldest first; with `all`, closed ones (Done, Dropped) too. Tasks of
-// archived projects are left out unless `all` is given or `project` names one;
-// with `project`, only that project's tasks (an unknown name is refused).
+// Open tasks oldest first; with `closed`, closed ones (Done, Dropped) too. Tasks of
+// archived projects are left out unless `project` names one; with `project`, only
+// that project's tasks (an unknown name is refused). `all` is `closed` plus the
+// tasks of archived projects.
 export function listTasks(
   db: DatabaseSync,
-  options: { all?: boolean; project?: string } = {},
+  options: { all?: boolean; closed?: boolean; project?: string } = {},
 ): Task[] {
   const where: string[] = [];
   const args: number[] = [];
-  if (!options.all) where.push("state NOT IN ('done','dropped')");
+  if (!options.all && !options.closed) where.push("state NOT IN ('done','dropped')");
   if (options.project !== undefined) {
     where.push("project_id = ?");
     args.push(projectNamed(db, options.project).id);
@@ -524,7 +547,7 @@ export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome): 
       throw new TaskAlreadyClosedError(id, task.state);
     }
     const row = db
-      .prepare(`UPDATE tasks SET state = ? WHERE id = ? RETURNING ${COLUMNS}`)
+      .prepare(`UPDATE tasks SET ${setState("?")} WHERE id = ? RETURNING ${COLUMNS}`)
       .get(outcome, id) as unknown as TaskRow;
     db.exec("COMMIT");
     return toTask(row);
@@ -551,7 +574,7 @@ export function readyTask(db: DatabaseSync, id: number): Task {
     if (task === undefined) throw new UnknownTaskError(id);
     if (task.state !== "backlog") throw new TaskNotInBacklogError(id, task.state);
     const row = db
-      .prepare(`UPDATE tasks SET state = 'ready' WHERE id = ? RETURNING ${COLUMNS}`)
+      .prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ? RETURNING ${COLUMNS}`)
       .get(id) as unknown as TaskRow;
     db.exec("COMMIT");
     return toTask(row);
@@ -619,7 +642,7 @@ export function claimNextReadyTask(
       | undefined;
     if (answered !== undefined) {
       const row = db
-        .prepare(`UPDATE tasks SET state = 'doing' WHERE id = ? RETURNING ${COLUMNS}`)
+        .prepare(`UPDATE tasks SET ${setState("'doing'")} WHERE id = ? RETURNING ${COLUMNS}`)
         .get(answered.task_id) as unknown as TaskRow;
       claimed = {
         ...toTask(row),
@@ -629,7 +652,7 @@ export function claimNextReadyTask(
     if (claimed === undefined) {
       const row = db
         .prepare(
-          `UPDATE tasks SET state = 'doing'
+          `UPDATE tasks SET ${setState("'doing'")}
            WHERE id = (SELECT id FROM tasks t WHERE state = 'ready' AND session_id IS NOT NULL
                        AND NOT EXISTS (SELECT 1 FROM asks a WHERE a.task_id = t.id
                                        AND a.answer IS NOT NULL AND a.delivered_at IS NULL)
@@ -643,7 +666,7 @@ export function claimNextReadyTask(
     if (claimed === undefined) {
       const row = db
         .prepare(
-          `UPDATE tasks SET state = 'doing', session_id = ?
+          `UPDATE tasks SET ${setState("'doing'")}, session_id = ?
            WHERE id = (SELECT id FROM tasks t WHERE state = 'ready' AND session_id IS NULL
                        AND ${free}
                        ORDER BY id ASC LIMIT 1)
@@ -681,7 +704,7 @@ export function retryTask(db: DatabaseSync, id: number, options: { fresh?: boole
     const session = options.fresh ? ", session_id = NULL" : "";
     const row = db
       .prepare(
-        `UPDATE tasks SET state = 'ready', failure_reason = NULL${session}
+        `UPDATE tasks SET ${setState("'ready'")}, failure_reason = NULL${session}
          WHERE id = ? RETURNING ${COLUMNS}`,
       )
       .get(id) as unknown as TaskRow;
@@ -722,7 +745,7 @@ export function closedTasksWithWorktree(db: DatabaseSync): Task[] {
 // Fail a task only if it is Doing. Returns whether anything changed.
 export function failTask(db: DatabaseSync, id: number, reason: string): boolean {
   const r = db
-    .prepare("UPDATE tasks SET state = 'failed', failure_reason = ? WHERE id = ? AND state = 'doing'")
+    .prepare(`UPDATE tasks SET ${setState("'failed'")}, failure_reason = ? WHERE id = ? AND state = 'doing'`)
     .run(reason, id);
   return Number(r.changes) > 0;
 }
@@ -740,7 +763,7 @@ export function interruptTask(
   const session = options.forgetSession ? ", session_id = NULL" : "";
   const r = db
     .prepare(
-      `UPDATE tasks SET state = 'ready', failure_reason = NULL${session}
+      `UPDATE tasks SET ${setState("'ready'")}, failure_reason = NULL${session}
        WHERE id = ? AND state = 'doing'`,
     )
     .run(id);
@@ -751,7 +774,7 @@ export function interruptTask(
 // were interrupted by the daemon stopping. Returns how many were changed.
 export function interruptDoingTasks(db: DatabaseSync): number {
   const r = db
-    .prepare("UPDATE tasks SET state = 'ready', failure_reason = NULL WHERE state = 'doing'")
+    .prepare(`UPDATE tasks SET ${setState("'ready'")}, failure_reason = NULL WHERE state = 'doing'`)
     .run();
   return Number(r.changes);
 }
@@ -863,7 +886,7 @@ export function askDeveloper(db: DatabaseSync, taskId: number, question: string)
       `UPDATE asks SET delivered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
        WHERE task_id = ? AND answer IS NOT NULL AND delivered_at IS NULL`,
     ).run(taskId);
-    db.prepare("UPDATE tasks SET state = 'attention' WHERE id = ?").run(taskId);
+    db.prepare(`UPDATE tasks SET ${setState("'attention'")} WHERE id = ?`).run(taskId);
     db.exec("COMMIT");
     return toAsk(row);
   } catch (err) {
@@ -989,7 +1012,7 @@ export function answerAsk(db: DatabaseSync, askId: number, text: string): Answer
          WHERE id = ? RETURNING id, task_id, ${ask.seq} AS seq, question, created_at, answer, answered_at`,
       )
       .get(answer, askId) as unknown as AskRow & { answer: string; answered_at: string };
-    db.prepare("UPDATE tasks SET state = 'ready' WHERE id = ?").run(ask.task_id);
+    db.prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ?`).run(ask.task_id);
     db.exec("COMMIT");
     return { ...toAsk(row), answer: row.answer, answeredAt: row.answered_at };
   } catch (err) {

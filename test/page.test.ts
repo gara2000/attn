@@ -5,7 +5,16 @@ import { createServer, type AddressInfo, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { createTask, listTasks, openDatabase, readyTask } from "../src/core/index.js";
+import {
+  addProject,
+  archiveProject,
+  closeTask,
+  createTask,
+  getTask,
+  listTasks,
+  openDatabase,
+  readyTask,
+} from "../src/core/index.js";
 import { DEFAULT_PAGE_PORT, PagePortError, pagePortFrom } from "../src/daemon/control.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { CONTENT_SECURITY_POLICY, startPageListener, watchDatabase, type PageListener } from "../src/daemon/page.js";
@@ -348,5 +357,132 @@ describe("watchDatabase", () => {
     createTask(watcher, "the watcher's write", work);
     await new Promise((r) => setTimeout(r, 100));
     expect(changes).toBe(2);
+  });
+});
+
+describe("the board's API", () => {
+  /** Three projects (one archived) and tasks in several states; returns the ids by name. */
+  function fixture() {
+    return withDb((db) => {
+      addProject(db, "demo");
+      addProject(db, "old");
+      const repo = join(work, "my-repo");
+      mkdirSync(repo);
+      const ids = {
+        backlog: createTask(db, "# Waiting in the backlog\n\nwith more below", repo, "haiku", "backlog", "demo").id,
+        other: createTask(db, "In the default project", work, undefined, "backlog").id,
+        done: createTask(db, "Finished", work, undefined, "backlog", "demo").id,
+        dropped: createTask(db, "Abandoned", work, undefined, "backlog").id,
+        archived: createTask(db, "In an archived project", work, undefined, "backlog", "old").id,
+      };
+      closeTask(db, ids.done, "done");
+      closeTask(db, ids.dropped, "dropped");
+      closeTask(db, ids.archived, "done");
+      archiveProject(db, "old");
+      return ids;
+    });
+  }
+  const get = async (url: string) => {
+    const response = await fetch(url);
+    return { status: response.status, body: await response.json() };
+  };
+  const ids = (body: { id: number }[]) => body.map((t) => t.id);
+
+  it("answers GET /api/projects with the active projects, in the order they were created", async () => {
+    const daemon = await start();
+    fixture();
+    expect(await get(`${daemon.pageUrl}/api/projects`)).toEqual({
+      status: 200,
+      body: [
+        { name: "default", isDefault: true, openTasks: 1 },
+        { name: "demo", isDefault: false, openTasks: 1 },
+      ],
+    });
+  });
+
+  it("answers GET /api/tasks with every active project's open tasks, each as its card", async () => {
+    const daemon = await start();
+    const made = fixture();
+    const { status, body } = await get(`${daemon.pageUrl}/api/tasks`);
+    expect(status).toBe(200);
+    const since = withDb((db) => getTask(db, made.backlog).stateSince);
+    expect(body).toEqual([
+      {
+        id: made.backlog,
+        project: "demo",
+        state: "backlog",
+        title: "Waiting in the backlog",
+        folder: "my-repo",
+        model: "haiku",
+        stateSince: since,
+      },
+      {
+        id: made.other,
+        project: "default",
+        state: "backlog",
+        title: "In the default project",
+        folder: "work",
+        model: null,
+        stateSince: expect.any(String),
+      },
+    ]);
+  });
+
+  it("adds Done and Dropped with closed=1, still without archived projects", async () => {
+    const daemon = await start();
+    const made = fixture();
+    const { body } = await get(`${daemon.pageUrl}/api/tasks?closed=1`);
+    expect(ids(body)).toEqual([made.backlog, made.other, made.done, made.dropped]);
+    expect(body.map((t: { state: string }) => t.state)).toEqual(["backlog", "backlog", "done", "dropped"]);
+  });
+
+  it("keeps to one project with project=<name>, with and without closed", async () => {
+    const daemon = await start();
+    const made = fixture();
+    expect(ids((await get(`${daemon.pageUrl}/api/tasks?project=demo`)).body)).toEqual([made.backlog]);
+    expect(ids((await get(`${daemon.pageUrl}/api/tasks?project=demo&closed=1`)).body)).toEqual([made.backlog, made.done]);
+    expect(ids((await get(`${daemon.pageUrl}/api/tasks?project=default`)).body)).toEqual([made.other]);
+    expect(ids((await get(`${daemon.pageUrl}/api/tasks?project=default&closed=1`)).body)).toEqual([
+      made.other,
+      made.dropped,
+    ]);
+  });
+
+  it("answers an empty list for a project without tasks, and 404 for a project that does not exist", async () => {
+    const daemon = await start();
+    withDb((db) => addProject(db, "empty"));
+    expect(await get(`${daemon.pageUrl}/api/tasks?project=empty`)).toEqual({ status: 200, body: [] });
+    expect(await get(`${daemon.pageUrl}/api/tasks?project=nope`)).toEqual({
+      status: 404,
+      body: { error: "There is no project named nope." },
+    });
+  });
+
+  it("follows a task through its states, the time it entered each one moving along", async () => {
+    const daemon = await start();
+    const id = withDb((db) => createTask(db, "later", work, undefined, "backlog").id);
+    const first = (await get(`${daemon.pageUrl}/api/tasks`)).body[0];
+    expect(first).toMatchObject({ id, state: "backlog" });
+    await new Promise((r) => setTimeout(r, 5));
+    withDb((db) => closeTask(db, id, "done"));
+    expect((await get(`${daemon.pageUrl}/api/tasks`)).body).toEqual([]);
+    const closed = (await get(`${daemon.pageUrl}/api/tasks?closed=1`)).body[0];
+    expect(closed).toMatchObject({ id, state: "done" });
+    expect(Date.parse(closed.stateSince)).toBeGreaterThan(Date.parse(first.stateSince));
+  });
+
+  it("has no route that changes anything: every other method on the board's routes is refused", async () => {
+    const daemon = await start();
+    for (const path of ["/api/tasks", "/api/projects"]) {
+      for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+        const response = await fetch(`${daemon.pageUrl}${path}`, {
+          method,
+          headers: { "Content-Type": "application/json", Origin: daemon.pageUrl!, "Sec-Fetch-Site": "same-origin" },
+          body: "{}",
+        });
+        expect(response.status, `${method} ${path}`).toBe(404);
+      }
+    }
+    expect(withDb((db) => listTasks(db, { all: true }))).toEqual([]);
   });
 });
