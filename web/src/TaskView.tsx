@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
+import { AnswerBox } from "./AnswerBox.js";
 import { isNotFound, taskQuery, type TaskDetail, type TaskState } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { Markdown } from "./Markdown.js";
@@ -62,7 +63,8 @@ function Facts({ task }: { task: TaskDetail }) {
   );
 }
 
-function Conversation({ asks }: { asks: TaskDetail["asks"] }) {
+function Conversation({ task }: { task: TaskDetail }) {
+  const { asks } = task;
   if (asks.length === 0) return <p className="text-sm text-slate-500">The agent has not asked anything yet.</p>;
   return (
     <ol className="flex flex-col gap-4">
@@ -76,11 +78,18 @@ function Conversation({ asks }: { asks: TaskDetail["asks"] }) {
             </div>
             <Markdown text={ask.question} />
           </div>
-          {ask.answer === null ? (
-            <p data-waiting className="rounded-b border-t border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
-              Waiting for you
-            </p>
+          {ask.answer !== null ? null : task.state === "attention" ? (
+            <div data-waiting className="rounded-b border-t border-amber-200 bg-amber-50 p-3">
+              <p className="mb-2 text-sm font-medium text-amber-900">Waiting for you</p>
+              <AnswerBox ask={{ label: ask.label, taskId: task.id, project: task.project }} />
+            </div>
           ) : (
+            // The task left Attention with this ask open (closed, or failed): nothing to answer any more.
+            <p data-unanswered className="rounded-b border-t border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+              Never answered
+            </p>
+          )}
+          {ask.answer !== null && (
             <div data-answer className="rounded-b border-t border-slate-200 bg-slate-50 p-3">
               <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
                 <span className="font-semibold text-slate-700">You</span>
@@ -156,7 +165,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
         <Markdown text={task.description} />
       </Section>
       <Section title="Conversation">
-        <Conversation asks={task.asks} />
+        <Conversation task={task} />
       </Section>
       {task.docs.length > 0 && (
         <Section title="Docs">

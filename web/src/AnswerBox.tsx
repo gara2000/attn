@@ -1,0 +1,94 @@
+import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { answerAsk, closeTask } from "./api.js";
+
+/** The answer the Approve button sends. */
+export const APPROVED = "Approved.";
+
+const BUTTON = "rounded border px-3 py-1 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50";
+const PLAIN = `${BUTTON} border-slate-300 bg-white text-slate-800 hover:bg-slate-50`;
+
+/**
+ * What the developer can do about an open ask, the same in the attention queue and
+ * on the task page: answer in their own words, approve (the answer "Approved."),
+ * or close the task as Done after confirming. A refusal by the daemon is shown
+ * as it was said, and what was typed stays.
+ */
+export function AnswerBox({ ask }: { ask: { label: string; taskId: number; project: string } }) {
+  const queryClient = useQueryClient();
+  const [text, setText] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  // The ask leaves by itself once the queries are read again; no waiting for the daemon's event.
+  const onSuccess = () => queryClient.invalidateQueries();
+  const answer = useMutation({ mutationFn: (said: string) => answerAsk(ask.label, said), onSuccess });
+  const close = useMutation({ mutationFn: () => closeTask(ask.taskId), onSuccess });
+  const busy = answer.isPending || close.isPending;
+  const error = answer.error ?? close.error;
+  const name = `${ask.project}#${ask.taskId}`;
+
+  const send = (said: string) => {
+    close.reset();
+    answer.mutate(said);
+  };
+
+  return (
+    <form
+      aria-label={`Answer ask ${ask.label}`}
+      className="flex flex-col gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (text.trim() !== "" && !busy) send(text);
+      }}
+    >
+      <textarea
+        aria-label={`Your answer to ask ${ask.label}`}
+        className="min-h-20 w-full rounded border border-slate-300 bg-white p-2 text-sm"
+        placeholder="Your answer"
+        value={text}
+        disabled={busy}
+        onChange={(e) => setText(e.target.value)}
+      />
+      {confirming ? (
+        <div role="group" aria-label={`Close ${name}`} className="flex flex-wrap items-center gap-2">
+          <span className="text-sm">Close {name} as Done? Its agent will not be resumed.</span>
+          <button
+            type="button"
+            className={`${BUTTON} border-red-700 bg-red-700 text-white hover:bg-red-800`}
+            disabled={busy}
+            onClick={() => {
+              setConfirming(false);
+              answer.reset();
+              close.mutate();
+            }}
+          >
+            Close as Done
+          </button>
+          <button type="button" className={PLAIN} onClick={() => setConfirming(false)}>
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="submit"
+            className={`${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`}
+            disabled={busy || text.trim() === ""}
+          >
+            Answer
+          </button>
+          <button type="button" className={PLAIN} disabled={busy} onClick={() => send(APPROVED)}>
+            Approve
+          </button>
+          <button type="button" className={`${PLAIN} ml-auto`} disabled={busy} onClick={() => setConfirming(true)}>
+            Close task
+          </button>
+        </div>
+      )}
+      {error !== null && (
+        <p role="alert" className="text-sm text-red-700">
+          {error.message}
+        </p>
+      )}
+    </form>
+  );
+}

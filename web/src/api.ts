@@ -1,8 +1,19 @@
 // The API's shapes are written once, in the server code, and imported here type-only.
 import type { TaskState } from "../../src/core/index.js";
-import type { ErrorResponse, ProjectSummary, StatusResponse, TaskCard, TaskDetail } from "../../src/daemon/page.js";
+import type {
+  AnswerRequest,
+  AnswerResponse,
+  CloseRequest,
+  CloseResponse,
+  ErrorResponse,
+  OpenAskSummary,
+  ProjectSummary,
+  StatusResponse,
+  TaskCard,
+  TaskDetail,
+} from "../../src/daemon/page.js";
 
-export type { ProjectSummary, StatusResponse, TaskCard, TaskDetail, TaskState };
+export type { OpenAskSummary, ProjectSummary, StatusResponse, TaskCard, TaskDetail, TaskState };
 
 /** A request the API refused; `status` is the HTTP status, so a screen can tell "not found" from a failure. */
 export class ApiError extends Error {
@@ -15,8 +26,8 @@ export class ApiError extends Error {
   }
 }
 
-async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(path, { headers: { Accept: "application/json" } });
+/** The answer to a request, or an ApiError carrying what the API said when it refused. */
+async function readJson<T>(path: string, response: Response): Promise<T> {
   if (!response.ok) {
     // A refusal says why in its body; anything else is named by its status.
     const said = await response
@@ -26,6 +37,25 @@ async function getJson<T>(path: string): Promise<T> {
     throw new ApiError(typeof said === "string" ? said : `${path}: ${response.status} ${response.statusText}`, response.status);
   }
   return (await response.json()) as T;
+}
+
+async function getJson<T>(path: string): Promise<T> {
+  return readJson<T>(path, await fetch(path, { headers: { Accept: "application/json" } }));
+}
+
+/**
+ * A request that changes something. The daemon takes it only from this page: the
+ * browser itself says where a request comes from (Sec-Fetch-Site, Origin), and the body must be JSON.
+ */
+async function postJson<T>(path: string, body: unknown): Promise<T> {
+  return readJson<T>(
+    path,
+    await fetch(path, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
 }
 
 export const statusQuery = {
@@ -62,3 +92,17 @@ export function taskQuery(id: string) {
     retry: (failures: number, error: Error) => !isNotFound(error) && failures < 3,
   };
 }
+
+/** The attention queue: every ask waiting for the developer, oldest first, across projects. */
+export const asksQuery = {
+  queryKey: ["asks"],
+  queryFn: () => getJson<OpenAskSummary[]>("/api/asks"),
+};
+
+/** Answer the ask named `label` ("3-1"); its task goes back to Ready and its agent resumes. */
+export const answerAsk = (label: string, text: string) =>
+  postJson<AnswerResponse>(`/api/asks/${encodeURIComponent(label)}/answer`, { text } satisfies AnswerRequest);
+
+/** Close a task as Done. */
+export const closeTask = (id: number) =>
+  postJson<CloseResponse>(`/api/tasks/${id}/close`, {} satisfies CloseRequest);

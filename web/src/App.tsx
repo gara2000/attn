@@ -1,5 +1,8 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, NavLink, Route, Routes } from "react-router";
+import { asksQuery } from "./api.js";
+import { AttentionView } from "./AttentionView.js";
 import { BoardView } from "./BoardView.js";
 import { ConnectionMark } from "./ConnectionMark.js";
 import { useEvents } from "./events.js";
@@ -17,11 +20,17 @@ function NotFound() {
 // The header's navigation: one entry per screen, in order. Later screens are added here.
 const SCREENS = [
   { to: "/", name: "Board" },
+  { to: "/attention", name: "Attention" },
   { to: "/status", name: "Status" },
 ];
 
 export function App() {
   const connection = useEvents(useQueryClient());
+  // How many asks wait, on every screen: beside "Attention" in the header and at the start of the tab's title.
+  const waiting = useQuery(asksQuery).data?.length ?? 0;
+  useEffect(() => {
+    document.title = waiting > 0 ? `(${waiting}) Switch` : "Switch";
+  }, [waiting]);
   return (
     <div className="min-h-screen bg-white text-slate-900">
       <header className="flex items-center gap-8 border-b border-slate-200 px-6 py-3">
@@ -30,6 +39,7 @@ export function App() {
           {SCREENS.map(({ to, name }) => (
             <NavLink key={to} to={to} end className={({ isActive }) => (isActive ? "font-semibold" : "text-slate-600")}>
               {name}
+              {to === "/attention" && waiting > 0 && <span data-field="waiting"> ({waiting})</span>}
             </NavLink>
           ))}
         </nav>
@@ -38,6 +48,7 @@ export function App() {
       <main className="px-6 py-6">
         <Routes>
           <Route path="/" element={<BoardView />} />
+          <Route path="/attention" element={<AttentionView />} />
           <Route path="/status" element={<StatusView />} />
           <Route path="/tasks/:id" element={<TaskView />} />
           <Route path="*" element={<NotFound />} />

@@ -1,0 +1,107 @@
+import { expect, test, type Page } from "@playwright/test";
+import { startSwitch, type Switch } from "./switch.js";
+
+// Answering from the page, in a real browser: only there does the browser itself say where a
+// request comes from (Sec-Fetch-Site), which is the proof the daemon asks of every write.
+// The fake agent asks the same question on every run, so each answer brings the task's next ask.
+
+let daemon: Switch;
+const sw = (...args: string[]) => daemon.sw(...args);
+
+test.beforeAll(async () => {
+  daemon = await startSwitch({ FAKE_AGENT_ASK: "Tea or **coffee**?" });
+});
+test.afterAll(() => daemon.stop());
+
+// One task after the other: the header's count is of the whole queue.
+test.describe.configure({ mode: "serial" });
+
+/** Creates a task and returns its number; its agent asks at once. */
+function create(description: string): number {
+  const said = /#(\d+)/.exec(sw("task", "create", description));
+  expect(said, "task create prints the task's name").not.toBeNull();
+  return Number(said![1]);
+}
+
+/** Console errors and script errors: a request refused by the daemon or the content security policy shows here. */
+function watch(page: Page): string[] {
+  const problems: string[] = [];
+  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+  page.on("pageerror", (e) => problems.push(e.message));
+  return problems;
+}
+
+const ask = (page: Page, label: string) => page.locator(`[data-ask="${label}"]`);
+const mark = (page: Page) => page.evaluate(() => ((window as unknown as { kept: boolean }).kept = true));
+const kept = (page: Page) => page.evaluate(() => (window as unknown as { kept?: boolean }).kept);
+
+test("an answer typed in the page resumes the agent, and its next ask arrives", async ({ page }) => {
+  const problems = watch(page);
+  await page.goto(`${daemon.url}/attention`);
+  await expect(page.getByText("Nothing is waiting for you.")).toBeVisible();
+  await expect(page).toHaveTitle("Switch");
+  await mark(page);
+
+  const id = create("# Drinks\n\nAsk me tea or coffee");
+  const first = ask(page, `${id}-1`);
+  await expect(first).toBeVisible({ timeout: 5_000 });
+  await expect(first.getByRole("link", { name: `default#${id}` })).toHaveAttribute("href", `/tasks/${id}`);
+  await expect(first).toContainText("Drinks");
+  await expect(first.locator("strong")).toHaveText("coffee");
+  await expect(page).toHaveTitle("(1) Switch");
+  await expect(page.getByRole("link", { name: "Attention (1)" })).toBeVisible();
+
+  await first.getByRole("textbox").fill("tea");
+  await first.getByRole("button", { name: "Answer" }).click();
+  await expect(first).toHaveCount(0);
+  // The agent was resumed with the answer and asks again.
+  await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 10_000 });
+  await expect(page).toHaveTitle("(1) Switch");
+  expect(sw("ask", "show", `${id}-1`)).toContain("tea");
+  expect(await kept(page)).toBe(true);
+  expect(problems).toEqual([]);
+  sw("task", "close", String(id));
+  await expect(page).toHaveTitle("Switch");
+});
+
+test("Approve sends the answer Approved., and Close task closes the task as Done once confirmed", async ({ page }) => {
+  const problems = watch(page);
+  const id = create("Report when done");
+  await page.goto(`${daemon.url}/attention`);
+  const first = ask(page, `${id}-1`);
+  await first.getByRole("button", { name: "Approve" }).click();
+  await expect(first).toHaveCount(0);
+  expect(sw("ask", "show", `${id}-1`)).toContain("Approved.");
+
+  // The same box on the task page, under the ask that came next.
+  await page.goto(`${daemon.url}/tasks/${id}`);
+  const next = ask(page, `${id}-2`);
+  await expect(next.getByText("Waiting for you")).toBeVisible({ timeout: 10_000 });
+  await next.getByRole("button", { name: "Close task" }).click();
+  await expect(next.getByText(`Close default#${id} as Done?`)).toBeVisible();
+  expect(sw("task", "list")).toContain(`default#${id}  attention`);
+  await next.getByRole("button", { name: "Close as Done" }).click();
+  await expect(page.locator("[data-field=state]")).toHaveText("Done");
+  await expect(next.getByText("Never answered")).toBeVisible();
+  await expect(page.getByRole("form")).toHaveCount(0);
+  expect(sw("task", "list", "--all")).toContain(`default#${id}  done`);
+  await expect(page).toHaveTitle("Switch");
+  expect(problems).toEqual([]);
+});
+
+test("an ask answered from the CLI disappears from the page by itself", async ({ page }) => {
+  const id = create("Cats or dogs");
+  await page.goto(`${daemon.url}/attention`);
+  const first = ask(page, `${id}-1`);
+  await expect(first).toBeVisible();
+  await mark(page);
+  await first.getByRole("textbox").fill("about to answer here");
+
+  sw("ask", "answer", `${id}-1`, "dogs");
+  await expect(first).toHaveCount(0, { timeout: 5_000 });
+  await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 10_000 });
+  await expect(ask(page, `${id}-2`).getByRole("textbox")).toHaveValue("");
+  expect(await kept(page)).toBe(true);
+  sw("task", "close", String(id));
+  await expect(page.getByText("Nothing is waiting for you.")).toBeVisible({ timeout: 5_000 });
+});

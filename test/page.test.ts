@@ -19,6 +19,8 @@ import {
   registerPullRequest,
   writeAgentDoc,
   getTask,
+  listAsksForTask,
+  listOpenAsks,
   listTasks,
   openDatabase,
   readyTask,
@@ -162,6 +164,21 @@ async function listen(url: string) {
   };
   closers.push(stream.close);
   return stream;
+}
+
+/** The page listener alone: for tests that need no agent, and no daemon asking GitHub about a pull request. */
+async function serve(): Promise<string> {
+  const db = openDatabase();
+  const page = await startPageListener(db, {
+    port: 0,
+    build: BUILD,
+    startedAt: new Date().toISOString(),
+    maxAgents: 1,
+    watch: openDatabase(),
+    watchMs: 20,
+  });
+  closers.push(() => db.close(), () => page.close());
+  return page.url;
 }
 
 describe("page listener", () => {
@@ -501,20 +518,6 @@ describe("the task's API", () => {
     expect(response.headers.get("content-type")).toMatch(/^application\/json/);
     return { status: response.status, body: await response.json() };
   };
-  /** The page listener alone: these tests need no agent, and no daemon asking GitHub about a pull request. */
-  async function serve(): Promise<string> {
-    const db = openDatabase();
-    const page = await startPageListener(db, {
-      port: 0,
-      build: BUILD,
-      startedAt: new Date().toISOString(),
-      maxAgents: 1,
-      watch: openDatabase(),
-      watchMs: 20,
-    });
-    closers.push(() => db.close(), () => page.close());
-    return page.url;
-  }
   const DESCRIPTION = "# Fruit\n\nAsk me **apples or pears**.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n<script>alert(1)</script>";
 
   it("answers GET /api/tasks/<number> with everything about the task: asks answered and open, docs, pull requests", async () => {
@@ -651,5 +654,280 @@ describe("the task's API", () => {
       expect(response.status, method).toBe(404);
     }
     expect(withDb((db) => getTask(db, id))).toMatchObject({ state: "backlog", description: "Untouched" });
+  });
+});
+
+describe("the attention queue's API", () => {
+  /** A task whose agent has asked `question`: in Attention, with one open ask. Returns the task's id. */
+  function asking(db: DatabaseSync, question: string, description = "A task", project?: string): number {
+    const id = createTask(db, description, work, undefined, "ready", project).id;
+    expect(claimNextReadyTask(db)?.id).toBe(id);
+    askDeveloper(db, id, question);
+    return id;
+  }
+  const get = async (url: string) => {
+    const response = await fetch(url);
+    expect(response.headers.get("content-type")).toMatch(/^application\/json/);
+    return { status: response.status, body: await response.json() };
+  };
+  /** A request as the page itself sends it: same origin, a JSON body. */
+  const post = async (url: string, body: unknown) => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+    expect(response.headers.get("content-type")).toMatch(/^application\/json/);
+    return { status: response.status, body: await response.json() };
+  };
+  /** What a write could change: every task's state and every ask's answer. */
+  const snapshot = () =>
+    withDb((db) =>
+      listTasks(db, { all: true }).map((t) => ({
+        id: t.id,
+        state: t.state,
+        answers: listAsksForTask(db, t.id).map((a) => a.answer),
+      })),
+    );
+
+  it("answers GET /api/asks with every ask waiting, oldest first across projects, each with its task", async () => {
+    const ids = withDb((db) => {
+      addProject(db, "demo");
+      const first = asking(db, "Tea or **coffee**?", "# Drinks\n\nAsk me.", "demo");
+      const second = asking(db, "Cats or dogs?", "Pets");
+      const answered = asking(db, "Answered already", "Answered");
+      const closed = asking(db, "Never answered", "Closed with its ask open");
+      // Only now: an answered task is Ready again, and `asking` claims the oldest Ready task.
+      answerAsk(db, listOpenAsks(db).find((a) => a.taskId === answered)!.id, "yes");
+      closeTask(db, closed, "done");
+      createTask(db, "Has not asked", work, undefined, "backlog");
+      return { first, second };
+    });
+    const url = await serve();
+    const { status, body } = await get(`${url}/api/asks`);
+    expect(status).toBe(200);
+    expect(body).toEqual([
+      { label: `${ids.first}-1`, taskId: ids.first, project: "demo", title: "Drinks", question: "Tea or **coffee**?", createdAt: expect.any(String) },
+      { label: `${ids.second}-1`, taskId: ids.second, project: "default", title: "Pets", question: "Cats or dogs?", createdAt: expect.any(String) },
+    ]);
+  });
+
+  it("answers an empty list when nothing is waiting", async () => {
+    const url = await serve();
+    expect(await get(`${url}/api/asks`)).toEqual({ status: 200, body: [] });
+  });
+
+  it("stores an answer posted to /api/asks/<label>/answer and sets the task Ready, as switch ask answer does", async () => {
+    const id = withDb((db) => asking(db, "Tea or coffee?"));
+    const url = await serve();
+    const events = await listen(url);
+    await events.next("build");
+    const { status, body } = await post(`${url}/api/asks/${id}-1/answer`, { text: "  tea\n" });
+    expect(status).toBe(200);
+    expect(body).toEqual({ label: `${id}-1`, taskId: id, answer: "tea", answeredAt: expect.any(String) });
+    expect(snapshot()).toEqual([{ id, state: "ready", answers: ["tea"] }]);
+    // The page hears of its own write like of any other.
+    await events.next("changed");
+    expect((await get(`${url}/api/asks`)).body).toEqual([]);
+  });
+
+  it("resumes the agent with the answer: its next ask arrives in the queue", async () => {
+    process.env.FAKE_AGENT_ASK = "Tea or coffee?";
+    closers.push(() => delete process.env.FAKE_AGENT_ASK);
+    const daemon = await start();
+    const id = withDb((db) => createTask(db, "Ask me", work).id);
+    const waiting = async () => ((await get(`${daemon.pageUrl}/api/asks`)).body as { label: string }[]).map((a) => a.label);
+    await until(() => withDb((db) => listOpenAsks(db)).length === 1, "the first ask");
+    expect(await waiting()).toEqual([`${id}-1`]);
+    expect((await post(`${daemon.pageUrl}/api/asks/${id}-1/answer`, { text: "tea" })).status).toBe(200);
+    await until(() => withDb((db) => listAsksForTask(db, id)).length === 2, "the second ask");
+    expect(await waiting()).toEqual([`${id}-2`]);
+    const runs = readFileSync(join(home, "record.jsonl"), "utf8")
+      .split("\n")
+      .filter((l) => l.includes('"event":"start"'))
+      .map((l) => (JSON.parse(l) as { args: string[] }).args);
+    expect(runs).toHaveLength(2);
+    expect(runs[1]).toContain("--resume");
+    expect(runs[1]!.join("\n")).toContain("tea");
+  });
+
+  it("refuses an answer with the core's own message: no such ask, already answered, task not in Attention, empty", async () => {
+    const ids = withDb((db) => {
+      const answered = asking(db, "Answered from the CLI");
+      const closed = asking(db, "Closed meanwhile");
+      const open = asking(db, "Still open");
+      answerAsk(db, listOpenAsks(db)[0]!.id, "from the CLI");
+      closeTask(db, closed, "done");
+      return { answered, closed, open };
+    });
+    const url = await serve();
+    const before = snapshot();
+    const answer = (label: string, body: unknown = { text: "from the page" }) => post(`${url}/api/asks/${label}/answer`, body);
+
+    expect(await answer("999-1")).toEqual({ status: 404, body: { error: "Ask 999-1 does not exist." } });
+    expect(await answer(`${ids.open}-2`)).toEqual({ status: 404, body: { error: `Ask ${ids.open}-2 does not exist.` } });
+    for (const label of ["abc", "0-1", `${ids.open}`, `${ids.open}-0`, `${ids.open}-1x`]) {
+      expect((await answer(label)).status, label).toBe(404);
+    }
+    expect(await answer(`${ids.answered}-1`)).toEqual({
+      status: 409,
+      body: { error: `Ask ${ids.answered}-1 is already answered.` },
+    });
+    expect(await answer(`${ids.closed}-1`)).toEqual({
+      status: 409,
+      body: { error: `Ask ${ids.closed}-1 cannot be answered: task ${ids.closed} is done, not attention.` },
+    });
+    expect(await answer(`${ids.open}-1`, { text: "  \n" })).toEqual({
+      status: 400,
+      body: { error: "The answer is empty. Write what the agent should know." },
+    });
+    // A body that is not what the route takes.
+    for (const body of [{}, { text: 5 }, { answer: "tea" }, [], "null", '"tea"', "{not json"]) {
+      expect((await answer(`${ids.open}-1`, body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("closes a task as Done on POST /api/tasks/<number>/close, from Attention and from any state no agent works in", async () => {
+    const ids = withDb((db) => ({
+      asking: asking(db, "Done. Anything else?"),
+      backlog: createTask(db, "Waiting", work, undefined, "backlog").id,
+    }));
+    const url = await serve();
+    expect(await post(`${url}/api/tasks/${ids.asking}/close`, {})).toEqual({
+      status: 200,
+      body: { id: ids.asking, state: "done" },
+    });
+    expect((await post(`${url}/api/tasks/${ids.backlog}/close`, {})).status).toBe(200);
+    expect(snapshot().map((t) => t.state)).toEqual(["done", "done"]);
+    // Its ask leaves the queue, never answered.
+    expect((await get(`${url}/api/asks`)).body).toEqual([]);
+    expect(withDb((db) => listAsksForTask(db, ids.asking))[0]!.answer).toBeNull();
+  });
+
+  it("refuses to close with the core's own message: no such task, an agent at work, already closed", async () => {
+    const ids = withDb((db) => {
+      const closed = createTask(db, "Closed", work, undefined, "backlog").id;
+      closeTask(db, closed, "dropped");
+      const doing = createTask(db, "Being worked on", work).id;
+      claimNextReadyTask(db);
+      return { closed, doing };
+    });
+    const url = await serve();
+    const before = snapshot();
+    const close = (id: number | string, body: unknown = {}) => post(`${url}/api/tasks/${id}/close`, body);
+
+    expect(await close(999)).toEqual({ status: 404, body: { error: "Task 999 does not exist." } });
+    for (const text of ["0", "-1", "1.5", "abc"]) expect((await close(text)).status, text).toBe(404);
+    expect(await close(ids.doing)).toEqual({
+      status: 409,
+      body: { error: `An agent is working on task ${ids.doing}; it can be closed once the agent hands it back.` },
+    });
+    expect(await close(ids.closed)).toEqual({
+      status: 409,
+      body: { error: `Task ${ids.closed} is already closed (dropped).` },
+    });
+    for (const body of [[], "null", "5", "{not json"]) {
+      expect((await close(ids.doing, body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("protects both routes: a request from another site, without proof, not JSON, or for another host changes nothing", async () => {
+    const id = withDb((db) => asking(db, "Tea or coffee?"));
+    const url = await serve();
+    const { host } = new URL(url);
+    const before = snapshot();
+    const routes = [
+      { path: `/api/asks/${id}-1/answer`, body: JSON.stringify({ text: "tea" }) },
+      { path: `/api/tasks/${id}/close`, body: "{}" },
+    ];
+    const json = { "Content-Type": "application/json" };
+    const refusals: { why: string; headers: Record<string, string>; status: number; error: string }[] = [
+      {
+        why: "Sec-Fetch-Site: cross-site",
+        headers: { ...json, "Sec-Fetch-Site": "cross-site", Origin: url },
+        status: 403,
+        error: "Cross-site requests are refused.",
+      },
+      {
+        why: "Sec-Fetch-Site: same-site (another port of this machine)",
+        headers: { ...json, "Sec-Fetch-Site": "same-site", Origin: url },
+        status: 403,
+        error: "Cross-site requests are refused.",
+      },
+      {
+        why: "a foreign Origin without Sec-Fetch-Site",
+        headers: { ...json, Origin: "http://evil.example" },
+        status: 403,
+        error: "Cross-site requests are refused.",
+      },
+      { why: "neither header", headers: json, status: 403, error: "Cross-site requests are refused." },
+      {
+        why: "a body not declared as JSON",
+        headers: { "Content-Type": "text/plain", "Sec-Fetch-Site": "same-origin" },
+        status: 415,
+        error: "The body must be JSON (Content-Type: application/json).",
+      },
+      {
+        why: "a form, as a page of another site can send without asking",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": "same-origin" },
+        status: 415,
+        error: "The body must be JSON (Content-Type: application/json).",
+      },
+      {
+        why: "no Content-Type",
+        headers: { "Sec-Fetch-Site": "same-origin" },
+        status: 415,
+        error: "The body must be JSON (Content-Type: application/json).",
+      },
+      {
+        why: "a wrong Host",
+        headers: { ...json, "Sec-Fetch-Site": "same-origin", Host: `evil.example:${new URL(url).port}` },
+        status: 403,
+        error: "This address is not served here.",
+      },
+    ];
+    for (const route of routes) {
+      for (const { why, headers, status, error } of refusals) {
+        const reply = await send(`${url}${route.path}`, { method: "POST", headers, body: route.body });
+        expect({ status: reply.status, body: JSON.parse(reply.body) }, `${route.path}: ${why}`).toEqual({ status, body: { error } });
+        expect(snapshot(), `${route.path}: ${why}`).toEqual(before);
+      }
+    }
+
+    // The same requests with the proof pass: Sec-Fetch-Site: same-origin, or the page's own Origin
+    // from a browser that sends no Sec-Fetch-Site, either way with a JSON body.
+    const answered = await send(`${url}${routes[0]!.path}`, {
+      method: "POST",
+      headers: { ...json, "Sec-Fetch-Site": "same-origin" },
+      body: routes[0]!.body,
+    });
+    expect(answered.status).toBe(200);
+    expect(snapshot()).toEqual([{ id, state: "ready", answers: ["tea"] }]);
+    const closed = await send(`${url}${routes[1]!.path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8", Origin: `http://${host}` },
+      body: routes[1]!.body,
+    });
+    expect(closed.status).toBe(200);
+    expect(snapshot()).toEqual([{ id, state: "done", answers: ["tea"] }]);
+  });
+
+  it("changes nothing on GET: the write addresses answer only to POST", async () => {
+    const id = withDb((db) => asking(db, "Tea or coffee?"));
+    const url = await serve();
+    const before = snapshot();
+    for (const path of [`/api/asks/${id}-1/answer`, `/api/tasks/${id}/close`]) {
+      for (const method of ["GET", "PUT", "PATCH", "DELETE"]) {
+        const response = await fetch(`${url}${path}`, {
+          method,
+          headers: { "Sec-Fetch-Site": "same-origin", ...(method !== "GET" && { "Content-Type": "application/json" }) },
+          ...(method !== "GET" && { body: "{}" }),
+        });
+        expect(response.status, `${method} ${path}`).toBe(404);
+      }
+    }
+    expect(snapshot()).toEqual(before);
   });
 });
