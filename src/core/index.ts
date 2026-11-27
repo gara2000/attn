@@ -161,6 +161,34 @@ const MIGRATIONS: string[] = [
    INSERT INTO sqlite_sequence (name, seq) SELECT 'tasks', seq FROM tasks_seq;
    DROP TABLE temp.tasks_copy;
    DROP TABLE temp.tasks_seq`,
+  // Docs: titled Markdown texts of a project, attached to one of its tasks or not.
+  // Titles are unique within their place: a project's own docs, or one task's docs.
+  // A task doc's project is always its task's: the first two triggers refuse a doc
+  // that says otherwise, the third carries a task's docs along when it moves. A
+  // later step that rebuilds tasks drops tasks_move_docs and must create it again.
+  `CREATE TABLE docs (
+     id         INTEGER PRIMARY KEY AUTOINCREMENT,
+     project_id INTEGER NOT NULL REFERENCES projects(id),
+     task_id    INTEGER REFERENCES tasks(id),
+     title      TEXT NOT NULL CHECK (length(trim(title)) > 0),
+     body       TEXT NOT NULL CHECK (length(trim(body)) > 0),
+     written_by TEXT NOT NULL CHECK (written_by IN ('developer','agent')),
+     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+   );
+   CREATE UNIQUE INDEX docs_project_title ON docs(project_id, title) WHERE task_id IS NULL;
+   CREATE UNIQUE INDEX docs_task_title ON docs(task_id, title) WHERE task_id IS NOT NULL;
+   CREATE INDEX docs_project ON docs(project_id);
+   CREATE TRIGGER docs_task_project_insert BEFORE INSERT ON docs
+     WHEN NEW.task_id IS NOT NULL
+      AND NEW.project_id IS NOT (SELECT project_id FROM tasks WHERE id = NEW.task_id)
+   BEGIN SELECT RAISE(ABORT, 'a task doc belongs to its task''s project'); END;
+   CREATE TRIGGER docs_task_project_update BEFORE UPDATE OF project_id, task_id ON docs
+     WHEN NEW.task_id IS NOT NULL
+      AND NEW.project_id IS NOT (SELECT project_id FROM tasks WHERE id = NEW.task_id)
+   BEGIN SELECT RAISE(ABORT, 'a task doc belongs to its task''s project'); END;
+   CREATE TRIGGER tasks_move_docs AFTER UPDATE OF project_id ON tasks
+   BEGIN UPDATE docs SET project_id = NEW.project_id WHERE task_id = NEW.id; END`,
 ];
 
 export function switchHome(): string {
@@ -1108,6 +1136,13 @@ export class ProjectHasTasksError extends Error {
   }
 }
 
+export class ProjectHasDocsError extends Error {
+  constructor(name: string) {
+    super(`Project ${name} has docs, so it cannot be removed; remove them (switch doc remove) or archive it instead.`);
+    this.name = "ProjectHasDocsError";
+  }
+}
+
 export class TaskAlreadyInProjectError extends Error {
   constructor(taskId: number, name: string) {
     super(`Task ${taskId} is already in ${name}.`);
@@ -1238,14 +1273,17 @@ export function restoreProject(db: DatabaseSync, name: string): Project {
   });
 }
 
-// Delete a project that has never had a task of any state (or has none left
-// after moves). The default project is never removed.
+// Delete a project that has never had a task of any state or a doc (or has none
+// left after moves and removals). The default project is never removed.
 export function removeProject(db: DatabaseSync, name: string): void {
   inTransaction(db, () => {
     const project = projectNamed(db, name);
     if (project.is_default === 1) throw new DefaultProjectError(name, "removed");
     if (db.prepare("SELECT 1 FROM tasks WHERE project_id = ? LIMIT 1").get(project.id) !== undefined) {
       throw new ProjectHasTasksError(name);
+    }
+    if (db.prepare("SELECT 1 FROM docs WHERE project_id = ? LIMIT 1").get(project.id) !== undefined) {
+      throw new ProjectHasDocsError(name);
     }
     db.prepare("DELETE FROM projects WHERE id = ?").run(project.id);
   });
@@ -1267,5 +1305,299 @@ export function moveTask(db: DatabaseSync, taskId: number, name: string): { task
       .prepare(`UPDATE tasks SET project_id = ? WHERE id = ? RETURNING ${COLUMNS}`)
       .get(target.id, taskId) as unknown as TaskRow;
     return { task: toTask(row), from: current.project };
+  });
+}
+
+/** Who last wrote a doc. */
+export type DocAuthor = "developer" | "agent";
+
+/** A titled Markdown text of a project; a task doc also names its task. */
+export interface Doc {
+  id: number;
+  title: string;
+  body: string;
+  /** The name of the doc's project (for a task doc, its task's). */
+  project: string;
+  /** The task it is attached to; null for a project doc. */
+  taskId: number | null;
+  writtenBy: DocAuthor;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface DocRow {
+  id: number;
+  title: string;
+  body: string;
+  project: string;
+  task_id: number | null;
+  written_by: DocAuthor;
+  created_at: string;
+  updated_at: string;
+}
+
+// As COLUMNS for tasks: the project's name through a subquery, for SELECT and RETURNING.
+const DOC_COLUMNS =
+  "id, title, body, task_id, written_by, created_at, updated_at, " +
+  "(SELECT p.name FROM projects p WHERE p.id = project_id) AS project";
+
+function toDoc(r: DocRow): Doc {
+  return {
+    id: r.id,
+    title: r.title,
+    body: r.body,
+    project: r.project,
+    taskId: r.task_id,
+    writtenBy: r.written_by,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+/** The longest title a doc can have, in characters. */
+export const MAX_DOC_TITLE = 200;
+/** The longest body a doc can have, in characters. */
+export const MAX_DOC_BODY = 200_000;
+
+export class DocTitleError extends Error {
+  constructor(problem: "empty" | "multiline" | "long") {
+    super(
+      problem === "empty"
+        ? "A doc title is required."
+        : problem === "multiline"
+          ? "A doc title is one line; it cannot contain a line break."
+          : `A doc title is at most ${MAX_DOC_TITLE} characters.`,
+    );
+    this.name = "DocTitleError";
+  }
+}
+
+export class DocBodyError extends Error {
+  constructor(length?: number) {
+    super(
+      length === undefined
+        ? "The doc is empty. Write its text."
+        : `The doc is ${length} characters long; a doc is at most ${MAX_DOC_BODY} characters. Shorten it or split it into several docs.`,
+    );
+    this.name = "DocBodyError";
+  }
+}
+
+export class DocTitleTakenError extends Error {
+  constructor(title: string, place: string, existing: number) {
+    super(`${place} already has a doc titled "${title}" (doc ${existing}).`);
+    this.name = "DocTitleTakenError";
+  }
+}
+
+export class UnknownDocError extends Error {
+  constructor(id: number) {
+    super(`Doc ${id} does not exist.`);
+    this.name = "UnknownDocError";
+  }
+}
+
+function checkTitle(title: string): string {
+  const t = title.trim();
+  if (t === "") throw new DocTitleError("empty");
+  if (/[\r\n]/.test(t)) throw new DocTitleError("multiline");
+  if (t.length > MAX_DOC_TITLE) throw new DocTitleError("long");
+  return t;
+}
+
+function checkBody(body: string): string {
+  const b = body.trim();
+  if (b === "") throw new DocBodyError();
+  if (b.length > MAX_DOC_BODY) throw new DocBodyError(b.length);
+  return b;
+}
+
+/** Where a doc goes: a project's own docs, or one task's. */
+interface Place {
+  projectId: number;
+  projectName: string;
+  taskId: number | null;
+}
+
+function placeName(place: Place): string {
+  return place.taskId === null ? `Project ${place.projectName}` : `Task ${place.taskId}`;
+}
+
+// The place for a new doc: the task's, or the project's (default: the default
+// project). A new doc is refused in an archived project.
+function placeFor(db: DatabaseSync, target: { project?: string; task?: number }): Place {
+  let place: Place;
+  if (target.task !== undefined) {
+    const row = db
+      .prepare("SELECT t.project_id, p.name FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?")
+      .get(target.task) as { project_id: number; name: string } | undefined;
+    if (row === undefined) throw new UnknownTaskError(target.task);
+    place = { projectId: row.project_id, projectName: row.name, taskId: target.task };
+  } else {
+    const project = target.project === undefined ? defaultProject(db) : projectNamed(db, target.project);
+    place = { projectId: project.id, projectName: project.name, taskId: null };
+  }
+  const archived = db.prepare("SELECT archived_at FROM projects WHERE id = ?").get(place.projectId) as {
+    archived_at: string | null;
+  };
+  if (archived.archived_at !== null) throw new ProjectArchivedError(place.projectName);
+  return place;
+}
+
+function docIdTitled(db: DatabaseSync, place: Place, title: string): number | undefined {
+  const row = (
+    place.taskId === null
+      ? db.prepare("SELECT id FROM docs WHERE project_id = ? AND task_id IS NULL AND title = ?").get(place.projectId, title)
+      : db.prepare("SELECT id FROM docs WHERE task_id = ? AND title = ?").get(place.taskId, title)
+  ) as { id: number } | undefined;
+  return row?.id;
+}
+
+function insertDoc(db: DatabaseSync, place: Place, title: string, body: string, author: DocAuthor): Doc {
+  const row = db
+    .prepare(
+      `INSERT INTO docs (project_id, task_id, title, body, written_by) VALUES (?, ?, ?, ?, ?)
+       RETURNING ${DOC_COLUMNS}`,
+    )
+    .get(place.projectId, place.taskId, title, body, author) as unknown as DocRow;
+  return toDoc(row);
+}
+
+function replaceBody(db: DatabaseSync, id: number, body: string, author: DocAuthor): Doc {
+  const row = db
+    .prepare(
+      `UPDATE docs SET body = ?, written_by = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+       WHERE id = ? RETURNING ${DOC_COLUMNS}`,
+    )
+    .get(body, author, id) as unknown as DocRow;
+  return toDoc(row);
+}
+
+// The developer adds a doc to a task (`task`) or to a project's own docs
+// (`project`; neither: the default project). A title already taken in that place is refused.
+export function addDoc(
+  db: DatabaseSync,
+  target: { project?: string; task?: number },
+  title: string,
+  body: string,
+): Doc {
+  const t = checkTitle(title);
+  const b = checkBody(body);
+  return inTransaction(db, () => {
+    const place = placeFor(db, target);
+    const existing = docIdTitled(db, place, t);
+    if (existing !== undefined) throw new DocTitleTakenError(t, placeName(place), existing);
+    return insertDoc(db, place, t, b, "developer");
+  });
+}
+
+// An agent writes a doc on its own task (`scope` task) or among its task's
+// project's own docs (`scope` project). The same title in that place replaces the
+// doc's body; `replaced` says which happened.
+export function writeAgentDoc(
+  db: DatabaseSync,
+  taskId: number,
+  scope: "task" | "project",
+  title: string,
+  body: string,
+): { doc: Doc; replaced: boolean } {
+  const t = checkTitle(title);
+  const b = checkBody(body);
+  return inTransaction(db, () => {
+    const place = placeFor(db, { task: taskId });
+    if (scope === "project") place.taskId = null;
+    const existing = docIdTitled(db, place, t);
+    if (existing !== undefined) return { doc: replaceBody(db, existing, b, "agent"), replaced: true };
+    return { doc: insertDoc(db, place, t, b, "agent"), replaced: false };
+  });
+}
+
+// One doc by number.
+export function getDoc(db: DatabaseSync, id: number): Doc {
+  const row = db.prepare(`SELECT ${DOC_COLUMNS} FROM docs WHERE id = ?`).get(id) as DocRow | undefined;
+  if (row === undefined) throw new UnknownDocError(id);
+  return toDoc(row);
+}
+
+// Docs in the order they were made: a task's (`task`), or a project's own and
+// its tasks' (`project`), or, with neither, every doc of the active projects.
+export function listDocs(db: DatabaseSync, options: { project?: string; task?: number } = {}): Doc[] {
+  let where: string;
+  let arg: number | undefined;
+  if (options.task !== undefined) {
+    if (db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(options.task) === undefined) {
+      throw new UnknownTaskError(options.task);
+    }
+    where = "task_id = ?";
+    arg = options.task;
+  } else if (options.project !== undefined) {
+    where = "project_id = ?";
+    arg = projectNamed(db, options.project).id;
+  } else {
+    where = "project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)";
+  }
+  const rows = db
+    .prepare(`SELECT ${DOC_COLUMNS} FROM docs WHERE ${where} ORDER BY id ASC`)
+    .all(...(arg === undefined ? [] : [arg])) as unknown as DocRow[];
+  return rows.map(toDoc);
+}
+
+// What an agent can read: every doc of its task's project, its own task's, the
+// project's own and other tasks' alike.
+export function listAgentDocs(db: DatabaseSync, taskId: number): Doc[] {
+  const rows = db
+    .prepare(
+      `SELECT ${DOC_COLUMNS} FROM docs
+       WHERE project_id = (SELECT project_id FROM tasks WHERE id = ?) ORDER BY id ASC`,
+    )
+    .all(taskId) as unknown as DocRow[];
+  return rows.map(toDoc);
+}
+
+// One doc an agent can read. A doc of another project is refused as unknown, so
+// its existence is not revealed.
+export function readAgentDoc(db: DatabaseSync, taskId: number, id: number): Doc {
+  const row = db
+    .prepare(
+      `SELECT ${DOC_COLUMNS} FROM docs
+       WHERE id = ? AND project_id = (SELECT project_id FROM tasks WHERE id = ?)`,
+    )
+    .get(id, taskId) as DocRow | undefined;
+  if (row === undefined) throw new UnknownDocError(id);
+  return toDoc(row);
+}
+
+// The developer changes a doc's title, its body, or both. A title already taken
+// in the doc's place is refused.
+export function editDoc(db: DatabaseSync, id: number, change: { title?: string; body?: string }): Doc {
+  const t = change.title === undefined ? undefined : checkTitle(change.title);
+  const b = change.body === undefined ? undefined : checkBody(change.body);
+  return inTransaction(db, () => {
+    const current = db
+      .prepare("SELECT d.project_id, d.task_id, p.name FROM docs d JOIN projects p ON p.id = d.project_id WHERE d.id = ?")
+      .get(id) as { project_id: number; task_id: number | null; name: string } | undefined;
+    if (current === undefined) throw new UnknownDocError(id);
+    if (t !== undefined) {
+      const place = { projectId: current.project_id, projectName: current.name, taskId: current.task_id };
+      const existing = docIdTitled(db, place, t);
+      if (existing !== undefined && existing !== id) throw new DocTitleTakenError(t, placeName(place), existing);
+    }
+    const row = db
+      .prepare(
+        `UPDATE docs SET title = COALESCE(?, title), body = COALESCE(?, body), written_by = 'developer',
+                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE id = ? RETURNING ${DOC_COLUMNS}`,
+      )
+      .get(t ?? null, b ?? null, id) as unknown as DocRow;
+    return toDoc(row);
+  });
+}
+
+// Delete a doc for good: there is no history to keep.
+export function removeDoc(db: DatabaseSync, id: number): Doc {
+  return inTransaction(db, () => {
+    const doc = getDoc(db, id);
+    db.prepare("DELETE FROM docs WHERE id = ?").run(id);
+    return doc;
   });
 }

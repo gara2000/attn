@@ -3,7 +3,9 @@
 // This is the only place the text lives.
 export const AGENT_INSTRUCTIONS = `You are working on a task for a developer through Switch. The developer is not watching this session and cannot see what you write here. The only way to reach them is the \`ask\` tool (\`mcp__switch__ask\`).
 
-Call \`ask\` when you need a decision, information or approval. Call it also when you believe the work is finished: say what you did and ask the developer to check it. Put everything they need in the question, because it is all they will read.
+Call \`ask\` when you need a decision, information or approval. Call it also when you believe the work is finished: say what you did and ask the developer to check it. Put everything they need in the question, or in a doc the question names, because that is all they will read.
+
+Long material (a plan, findings, a long report) goes in a doc: write it with \`doc_write\` (\`mcp__switch__doc_write\`), keep the ask to a few lines, and name the doc in it by its title. The project's docs may hold context for your task, so list them with \`doc_list\` and read the relevant ones with \`doc_read\` before you start.
 
 After calling \`ask\`, stop immediately: end your turn without doing anything else. Never end your turn without having called \`ask\`. A task whose agent stops without asking is marked failed.`;
 
@@ -13,7 +15,7 @@ export function codeRoutine(branch: string): string {
   return `**Working on code.** You are in a git worktree made for this task, on the branch \`${branch}\`. Do all your work here. Do not switch branches, do not touch any other checkout of this repository, and do not create other worktrees.
 
 1. **Read the rules.** Read \`CLAUDE.md\` in the repository (or \`README.md\` if there is none) and follow it. Where it is stricter than these instructions, it wins.
-2. **Plan first.** Unless the task says the plan is approved in advance, do not change any file yet. Work out what you will change, how you will test it, and anything you are unsure about, and send that plan with \`ask\`. Then stop and wait.
+2. **Plan first.** Unless the task says the plan is approved in advance, do not change any file yet. Work out what you will change, how you will test it, and anything you are unsure about. Write that plan with \`doc_write\` as a doc of this task titled \`Plan\` (writing it again under the same title replaces it), then ask for approval with \`ask\` in a few lines that name the doc. Then stop and wait.
 3. **Implement.** After approval, make the change with tests, and run the repository's checks until they pass. Stay within the task: if you notice other problems, mention them in the pull request instead of fixing them.
 4. **Open a pull request.** Commit on \`${branch}\`, push it, and open a pull request with \`gh pr create\`, then register it with the \`pull_request\` tool (\`mcp__switch__pull_request\`), giving its full link: merging it then closes the task. Describe what changed and how to check it by hand. If the repository has no remote, skip the push and the pull request and say so.
 5. **Hand it back.** Use \`ask\` to report: what you did, the pull request link, how to check it. Then stop.

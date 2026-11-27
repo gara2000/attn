@@ -5,8 +5,14 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
+  addDoc,
+  addProject,
   claimNextReadyTask,
   createTask,
+  getDoc,
+  listDocs,
+  MAX_DOC_BODY,
+  moveTask,
   listOpenAsks,
   listPullRequests,
   listTasks,
@@ -17,6 +23,9 @@ import {
 import {
   ASK_DESCRIPTION,
   ASK_RECORDED,
+  DOC_LIST_DESCRIPTION,
+  DOC_READ_DESCRIPTION,
+  DOC_WRITE_DESCRIPTION,
   PULL_REQUEST_DESCRIPTION,
   PULL_REQUEST_RECORDED,
   startToolEndpoint,
@@ -102,10 +111,17 @@ describe("tool endpoint", () => {
     }
   });
 
-  it("offers two tools, ask with a question and pull_request with a url, neither with a task id", async () => {
+  it("offers five tools, none with a task id", async () => {
     const client = await connect(endpoint.issueToken(doingTask("x")));
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual(["ask", "pull_request"]);
+    expect(tools.map((t) => t.name)).toEqual(["ask", "pull_request", "doc_write", "doc_read", "doc_list"]);
+    expect(tools[2]!.description).toBe(DOC_WRITE_DESCRIPTION);
+    expect(Object.keys(tools[2]!.inputSchema.properties ?? {})).toEqual(["title", "body", "scope"]);
+    expect(tools[2]!.inputSchema.required).toEqual(["title", "body"]);
+    expect(tools[3]!.description).toBe(DOC_READ_DESCRIPTION);
+    expect(Object.keys(tools[3]!.inputSchema.properties ?? {})).toEqual(["number"]);
+    expect(tools[4]!.description).toBe(DOC_LIST_DESCRIPTION);
+    expect(Object.keys(tools[4]!.inputSchema.properties ?? {})).toEqual([]);
     expect(tools[0]!.description).toBe(ASK_DESCRIPTION);
     expect(Object.keys(tools[0]!.inputSchema.properties ?? {})).toEqual(["question"]);
     expect(tools[1]!.description).toBe(PULL_REQUEST_DESCRIPTION);
@@ -197,5 +213,103 @@ describe("tool endpoint", () => {
     expect((await initialize({ Authorization: `Bearer ${token}` })).status).toBe(200);
     endpoint.revokeToken(token);
     expect((await initialize({ Authorization: `Bearer ${token}` })).status).toBe(401);
+  });
+
+  describe("docs", () => {
+    // Task 1 (the caller) and task 2 in demo; task 3 in default.
+    async function setUp(): Promise<Client> {
+      addProject(db, "demo");
+      createTask(db, "mine", home, undefined, "ready", "demo");
+      createTask(db, "sibling", home, undefined, "ready", "demo");
+      createTask(db, "other", home);
+      const mine = claimNextReadyTask(db)!.id;
+      return connect(endpoint.issueToken(mine));
+    }
+
+    it("writes a task doc by default, replaces it under the same title, and never says to stop", async () => {
+      const client = await setUp();
+      const first = await client.callTool({ name: "doc_write", arguments: { title: "Plan", body: "v1" } });
+      expect(first.isError).toBeFalsy();
+      expect(text(first)).toBe('Saved doc 1, "Plan", on this task. The developer has not been told: name the doc in your ask when they should read it.');
+      const again = await client.callTool({ name: "doc_write", arguments: { title: "Plan", body: "v2" } });
+      expect(text(again)).toMatch(/^Replaced doc 1, "Plan", on this task\./);
+      expect(getDoc(db, 1)).toMatchObject({ taskId: 1, project: "demo", body: "v2", writtenBy: "agent" });
+      for (const r of [first, again]) expect(text(r)).not.toMatch(/end your turn|stop/i);
+      expect(listTasks(db)[0]!.state).toBe("doing");
+      await client.close();
+    });
+
+    it("writes a project doc with scope project", async () => {
+      const client = await setUp();
+      const r = await client.callTool({ name: "doc_write", arguments: { title: "Rules", body: "r", scope: "project" } });
+      expect(text(r)).toMatch(/^Saved doc 1, "Rules", on the project's docs\./);
+      expect(getDoc(db, 1)).toMatchObject({ taskId: null, project: "demo" });
+      await client.close();
+    });
+
+    it("refuses an empty title, an empty body and a body over the limit, as tool errors", async () => {
+      const client = await setUp();
+      const call = (title: string, body: string) => client.callTool({ name: "doc_write", arguments: { title, body } });
+      const noTitle = await call(" ", "b");
+      expect(noTitle.isError).toBe(true);
+      expect(text(noTitle)).toMatch(/title is required/);
+      expect(text(await call("T", ""))).toMatch(/doc is empty/);
+      const big = await call("T", "x".repeat(MAX_DOC_BODY + 1));
+      expect(big.isError).toBe(true);
+      expect(text(big)).toMatch(/at most 200000 characters/);
+      expect(listDocs(db)).toEqual([]);
+      await client.close();
+    });
+
+    it("lists and reads every doc of its project, other tasks' marked read only, and nothing else", async () => {
+      const client = await setUp();
+      addDoc(db, { project: "demo" }, "House rules", "End with END.");
+      addDoc(db, { task: 2 }, "Sibling plan", "s");
+      addDoc(db, {}, "Default rules", "d");
+      addDoc(db, { task: 3 }, "Other plan", "o");
+      await client.callTool({ name: "doc_write", arguments: { title: "Plan", body: "mine" } });
+      const list = text(await client.callTool({ name: "doc_list", arguments: {} }));
+      expect(list.split("\n").map((l) => l.replace(/; updated .*\)$/, ")"))).toEqual([
+        "1. House rules (project)",
+        "2. Sibling plan (task 2 (read only))",
+        "5. Plan (this task)",
+      ]);
+      const read = await client.callTool({ name: "doc_read", arguments: { number: 1 } });
+      expect(text(read)).toMatch(/^Doc 1: House rules \(project; last written by developer, .*\)\n\nEnd with END\.$/);
+      expect(text(await client.callTool({ name: "doc_read", arguments: { number: 2 } }))).toMatch(/Sibling plan/);
+      for (const number of [3, 4, 99]) {
+        const refused = await client.callTool({ name: "doc_read", arguments: { number } });
+        expect(refused.isError).toBe(true);
+        expect(text(refused)).toBe(`Doc ${number} does not exist. Use doc_list to see the docs you can read.`);
+      }
+      await client.close();
+    });
+
+    it("cannot write another task's doc: the same title lands on its own task", async () => {
+      const client = await setUp();
+      addDoc(db, { task: 2 }, "Plan", "sibling's");
+      await client.callTool({ name: "doc_write", arguments: { title: "Plan", body: "mine" } });
+      expect(getDoc(db, 1).body).toBe("sibling's");
+      expect(getDoc(db, 2)).toMatchObject({ taskId: 1, body: "mine" });
+      await client.close();
+    });
+
+    it("follows its task to another project", async () => {
+      const client = await setUp();
+      addDoc(db, { project: "demo" }, "Demo rules", "d");
+      await client.callTool({ name: "doc_write", arguments: { title: "Plan", body: "p" } });
+      moveTask(db, 1, "default");
+      expect(getDoc(db, 2).project).toBe("default");
+      const list = text(await client.callTool({ name: "doc_list", arguments: {} }));
+      expect(list).toMatch(/^2\. Plan \(this task;/);
+      expect(list).not.toMatch(/Demo rules/);
+      await client.close();
+    });
+
+    it("says so when the project has no docs", async () => {
+      const client = await setUp();
+      expect(text(await client.callTool({ name: "doc_list", arguments: {} }))).toBe("The project has no docs yet.");
+      await client.close();
+    });
   });
 });
