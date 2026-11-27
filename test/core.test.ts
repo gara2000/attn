@@ -88,6 +88,11 @@ import {
   removeDoc,
   UnknownDocError,
   writeAgentDoc,
+  countTasksCreatedBy,
+  createTaskForAgent,
+  EmptyDescriptionError,
+  MAX_TASKS_CREATED_BY_TASK,
+  TaskLimitError,
 } from "../src/core/index.js";
 
 let home: string;
@@ -103,20 +108,22 @@ afterEach(() => {
 const version = (db: ReturnType<typeof openDatabase>) =>
   (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
 
-// Every task row with its project column left out, for comparing with a database
-// from before projects (step 11), whose rows all land in the default project, id 1.
+// Every task row with its project and creator columns left out, for comparing with
+// a database from before projects (step 11), whose rows all land in the default
+// project, id 1, and record no creator (step 13).
 const tasksWithoutProject = (db: ReturnType<typeof openDatabase>) =>
   (db.prepare("SELECT * FROM tasks ORDER BY id").all() as Record<string, unknown>[]).map(
-    ({ project_id, ...rest }) => {
+    ({ project_id, created_by, ...rest }) => {
       expect(project_id).toBe(1);
+      expect(created_by).toBeNull();
       return rest;
     },
   );
 
 describe("core", () => {
-  it("creates the tables and sets user_version 12 on a new database", () => {
+  it("creates the tables and sets user_version 13 on a new database", () => {
     const db = openDatabase();
-    expect(version(db)).toBe(12);
+    expect(version(db)).toBe(13);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'tasks'").get()).toBeTruthy();
     db.close();
   });
@@ -124,7 +131,7 @@ describe("core", () => {
   it("does not re-apply steps when opened twice", () => {
     openDatabase().close();
     const db = openDatabase();
-    expect(version(db)).toBe(12);
+    expect(version(db)).toBe(13);
     db.close();
   });
 
@@ -174,7 +181,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 7");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(12);
+    expect(version(db)).toBe(13);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old task", model: null }]);
     db.close();
   });
@@ -227,7 +234,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 5");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(12);
+    expect(version(db)).toBe(13);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", dir: null, worktree: null, branch: null },
     ]);
@@ -290,7 +297,7 @@ describe("core", () => {
     old.exec("PRAGMA user_version = 1");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(12);
+    expect(version(db)).toBe(13);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", state: "ready", sessionId: null, failureReason: null },
     ]);
@@ -383,7 +390,7 @@ describe("asks", () => {
     old.exec("PRAGMA user_version = 2");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(12);
+    expect(version(db)).toBe(13);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", failureReason: "boom" }]);
     expect(asksRows(db)).toEqual([]);
     db.close();
@@ -509,7 +516,7 @@ describe("answers", () => {
     old.exec("PRAGMA user_version = 3");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(12);
+    expect(version(db)).toBe(13);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", state: "attention", sessionId: "s-1" }]);
     expect(asksRows(db)).toMatchObject([
       { id: 1, task_id: 1, question: "old question", answer: null, delivered_at: null },
@@ -727,7 +734,7 @@ describe("closing", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(12);
+    expect(version(db)).toBe(13);
     expect({ ...snapshot(db), tasks: tasksWithoutProject(db) }).toEqual(before);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(db.prepare("PRAGMA foreign_key_list(asks)").all()).toMatchObject([
@@ -1031,7 +1038,7 @@ describe("backup before a schema change", () => {
   it("copies an older database aside before upgrading it", () => {
     makeV1Database();
     const db = openDatabase();
-    expect(version(db)).toBe(12);
+    expect(version(db)).toBe(13);
     db.close();
     const files = backups();
     expect(files).toHaveLength(1);
@@ -1266,7 +1273,7 @@ describe("backlog", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(12);
+    expect(version(db)).toBe(13);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
     expect(db.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before.asks);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -1294,7 +1301,7 @@ describe("pull requests", () => {
     first.exec("INSERT INTO tasks (description) VALUES ('kept'); PRAGMA user_version = 9");
     first.close();
     const db = openDatabase();
-    expect(version(db)).toBe(12);
+    expect(version(db)).toBe(13);
     expect(listTasks(db).map((t) => t.description)).toEqual(["kept"]);
     expect(listPullRequests(db, 1)).toEqual([]);
     db.close();
@@ -1547,7 +1554,7 @@ describe("projects", () => {
     };
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(12);
+    expect(version(db)).toBe(13);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
     expect(db.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before.asks);
     expect(db.prepare("SELECT * FROM pull_requests ORDER BY id").all()).toEqual(before.pullRequests);
@@ -1916,6 +1923,121 @@ describe("docs", () => {
     removeDoc(db, 1);
     removeProject(db, "demo");
     expect(listProjects(db, { all: true }).map((p) => p.name)).toEqual(["default"]);
+    db.close();
+  });
+});
+
+describe("tasks created by agents", () => {
+  // Task 1, the caller, in project demo, working in `home/repo`, with a model of its own; it is Doing.
+  function setUp() {
+    const db = openDatabase();
+    mkdirSync(join(home, "repo"));
+    addProject(db, "demo");
+    createTask(db, "caller", join(home, "repo"), "opus", "ready", "demo");
+    claimNextReadyTask(db);
+    return db;
+  }
+
+  it("records no creator on a task the developer creates", () => {
+    const db = openDatabase();
+    expect(createTask(db, "mine", home).createdBy).toBeNull();
+    db.close();
+  });
+
+  it("takes what is left out from the caller: its project and directory, and no model; always in the backlog", () => {
+    const db = setUp();
+    const task = createTaskForAgent(db, 1, { description: "  follow-up  " });
+    expect(task).toMatchObject({
+      id: 2,
+      description: "follow-up",
+      state: "backlog",
+      project: "demo",
+      dir: join(home, "repo"),
+      model: null,
+      createdBy: 1,
+    });
+    expect(getTask(db, 2)).toEqual(task);
+    db.close();
+  });
+
+  it("takes each optional argument when given", () => {
+    const db = setUp();
+    mkdirSync(join(home, "other"));
+    addProject(db, "elsewhere");
+    expect(createTaskForAgent(db, 1, { description: "p", project: "elsewhere" })).toMatchObject({
+      project: "elsewhere",
+      dir: join(home, "repo"),
+      model: null,
+    });
+    expect(createTaskForAgent(db, 1, { description: "d", dir: join(home, "other") }).dir).toBe(join(home, "other"));
+    expect(createTaskForAgent(db, 1, { description: "m", model: " sonnet " }).model).toBe("sonnet");
+    expect(createTaskForAgent(db, 1, { description: "default", project: "default" }).project).toBe("default");
+    db.close();
+  });
+
+  it("takes a relative directory from the caller's directory, not the process's", () => {
+    const db = setUp();
+    mkdirSync(join(home, "repo", "sub"));
+    expect(createTaskForAgent(db, 1, { description: "x", dir: "sub" }).dir).toBe(join(home, "repo", "sub"));
+    expect(createTaskForAgent(db, 1, { description: "y", dir: ".." }).dir).toBe(home);
+    db.close();
+  });
+
+  it("gives a task created from a worktree task the caller's directory, not its worktree", () => {
+    const db = setUp();
+    mkdirSync(join(home, "worktrees", "task-1"), { recursive: true });
+    recordWorktree(db, 1, join(home, "worktrees", "task-1"), "switch/task-1");
+    expect(createTaskForAgent(db, 1, { description: "x" }).dir).toBe(join(home, "repo"));
+    db.close();
+  });
+
+  it.each([
+    ["a blank description", { description: "  " }, EmptyDescriptionError, /description is required/],
+    ["a blank model", { description: "x", model: " " }, EmptyModelError, /model name is required/],
+    ["an unknown project", { description: "x", project: "nope" }, UnknownProjectError, /no project named nope/],
+    ["a missing directory", { description: "x", dir: "nowhere" }, WorkingDirectoryError, /repo\/nowhere does not exist/],
+  ])("refuses %s and creates nothing", (_, request, error, message) => {
+    const db = setUp();
+    expect(() => createTaskForAgent(db, 1, request)).toThrow(error);
+    expect(() => createTaskForAgent(db, 1, request)).toThrow(message);
+    expect(listTasks(db, { all: true })).toHaveLength(1);
+    db.close();
+  });
+
+  it("refuses an archived project, named or the caller's own", () => {
+    const db = setUp();
+    addProject(db, "old");
+    archiveProject(db, "old");
+    expect(() => createTaskForAgent(db, 1, { description: "x", project: "old" })).toThrow(ProjectArchivedError);
+    // The caller's project archived under it (moved to an archived project is refused, so archive directly).
+    db.exec("UPDATE projects SET archived_at = 'now' WHERE name = 'demo'");
+    expect(() => createTaskForAgent(db, 1, { description: "x" })).toThrow(ProjectArchivedError);
+    expect(listTasks(db, { all: true })).toHaveLength(1);
+    db.close();
+  });
+
+  it(`allows ${MAX_TASKS_CREATED_BY_TASK} tasks per caller, closed ones counted, and refuses the next`, () => {
+    const db = setUp();
+    for (let i = 0; i < MAX_TASKS_CREATED_BY_TASK; i++) createTaskForAgent(db, 1, { description: `t${i}` });
+    closeTask(db, 2, "dropped");
+    expect(countTasksCreatedBy(db, 1)).toBe(MAX_TASKS_CREATED_BY_TASK);
+    expect(() => createTaskForAgent(db, 1, { description: "one more" })).toThrow(TaskLimitError);
+    expect(() => createTaskForAgent(db, 1, { description: "one more" })).toThrow(
+      `Task 1 has already created ${MAX_TASKS_CREATED_BY_TASK} tasks, the most one task may create; no task was created.`,
+    );
+    expect(countTasksCreatedBy(db, 1)).toBe(MAX_TASKS_CREATED_BY_TASK);
+    // The limit is per caller: a task created by the caller can create its own.
+    expect(createTaskForAgent(db, 3, { description: "grandchild" }).createdBy).toBe(3);
+    db.close();
+  });
+
+  it("never claims a created task until it is made ready", () => {
+    const db = setUp();
+    createTaskForAgent(db, 1, { description: "waits" });
+    expect(claimNextReadyTask(db)).toBeUndefined();
+    expect(getTask(db, 2).state).toBe("backlog");
+    readyTask(db, 2);
+    expect(claimNextReadyTask(db)).toMatchObject({ id: 2, state: "doing", createdBy: 1 });
     db.close();
   });
 });

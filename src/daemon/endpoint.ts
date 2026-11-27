@@ -8,6 +8,13 @@ import { z } from "zod";
 import {
   askDeveloper,
   AskAlreadyOpenError,
+  createTaskForAgent,
+  EmptyDescriptionError,
+  EmptyModelError,
+  MAX_TASKS_CREATED_BY_TASK,
+  TaskLimitError,
+  UnknownProjectError,
+  WorkingDirectoryError,
   type Ask,
   type Doc,
   DocBodyError,
@@ -45,6 +52,13 @@ export const DOC_READ_DESCRIPTION =
 
 export const DOC_LIST_DESCRIPTION =
   "List the docs of this task's project: number, title, where each belongs (this task, the project, or another task, which you can read but not write), and when it was last written.";
+
+export const CREATE_TASK_DESCRIPTION = `Create a new task for Switch: the description says what its agent is to do. It is created in the developer's backlog and does not start until the developer makes it ready. project, dir and model are optional: by default the new task is in this task's project, works in this task's directory, and runs on the default model. A relative dir is taken from this task's directory. At most ${MAX_TASKS_CREATED_BY_TASK} tasks per task. It does not reach the developer: report with ask as usual.`;
+
+/** The reply to a task created by `create_task`; `label` is `<project>#<number>`. */
+export function taskCreatedReply(label: string): string {
+  return `Created task ${label}. It waits in the backlog until the developer makes it ready; the developer has not been told, so mention it in your ask when it matters.`;
+}
 
 /** Where a doc belongs, as the agent of task `taskId` sees it. */
 function agentPlace(doc: Doc, taskId: number): string {
@@ -162,6 +176,36 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
         : docs.map((d) => `${d.id}. ${d.title} (${agentPlace(d, taskId)}; updated ${d.updatedAt})`).join("\n");
     return { content: [{ type: "text", text }] };
   });
+  server.registerTool(
+    "create_task",
+    {
+      description: CREATE_TASK_DESCRIPTION,
+      inputSchema: {
+        description: z.string(),
+        project: z.string().optional(),
+        dir: z.string().optional(),
+        model: z.string().optional(),
+      },
+    },
+    async ({ description, project, dir, model }) => {
+      let task: ReturnType<typeof createTaskForAgent>;
+      try {
+        task = createTaskForAgent(db, taskId, { description, project, dir, model });
+      } catch (err) {
+        const refused =
+          err instanceof EmptyDescriptionError ||
+          err instanceof EmptyModelError ||
+          err instanceof WorkingDirectoryError ||
+          err instanceof UnknownProjectError ||
+          err instanceof ProjectArchivedError ||
+          err instanceof TaskLimitError;
+        if (!refused) throw err;
+        const message = err instanceof EmptyModelError ? "The model is blank: give a model name, or leave model out." : err.message;
+        return { content: [{ type: "text", text: message }], isError: true };
+      }
+      return { content: [{ type: "text", text: taskCreatedReply(`${task.project}#${task.id}`) }] };
+    },
+  );
   return server;
 }
 
@@ -169,7 +213,7 @@ function reply(res: ServerResponse, status: number, message: string, headers = {
   res.writeHead(status, { "Content-Type": "text/plain", ...headers }).end(`${message}\n`);
 }
 
-// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
+// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
 export async function startToolEndpoint(
   db: DatabaseSync,
   options: ToolEndpointOptions = {},

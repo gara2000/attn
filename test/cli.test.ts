@@ -5,7 +5,15 @@ import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { askDeveloper, claimNextReadyTask, failTask, listTasks, openDatabase } from "../src/core/index.js";
+import {
+  addProject,
+  askDeveloper,
+  claimNextReadyTask,
+  createTaskForAgent,
+  failTask,
+  listTasks,
+  openDatabase,
+} from "../src/core/index.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let home: string;
@@ -78,7 +86,7 @@ describe("cli", () => {
     const first = run("tasks");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 12; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 13; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("tasks").err).toBe("");
@@ -1038,6 +1046,49 @@ describe("cli", () => {
       const args = (JSON.parse(readFileSync(record, "utf8").split("\n")[0]) as { args: string[] }).args;
       expect(args[args.indexOf("--model") + 1]).toBe("haiku");
       expect(sw({}, "stop").out).toBe("Stopped.\n");
+    });
+  });
+
+  describe("tasks created by agents", () => {
+    // demo#1 by the developer; its agent creates demo#2 and default#3; default#4 by the developer.
+    function setUp(): void {
+      process.env.SWITCH_HOME = home;
+      const db = openDatabase();
+      addProject(db, "demo");
+      db.close();
+      delete process.env.SWITCH_HOME;
+      runIn(home, "create", "--project", "demo", "the caller");
+      process.env.SWITCH_HOME = home;
+      const db2 = openDatabase();
+      claimNextReadyTask(db2);
+      createTaskForAgent(db2, 1, { description: "write a.txt" });
+      createTaskForAgent(db2, 1, { description: "write b.txt", project: "default" });
+      db2.close();
+      delete process.env.SWITCH_HOME;
+      runIn(home, "create", "--backlog", "mine");
+    }
+
+    it("marks them in switch tasks with their creator", () => {
+      setUp();
+      expect(run("tasks")).toMatchObject({
+        out:
+          "demo#1     doing    the caller\n" +
+          "demo#2     backlog  write a.txt  (from demo#1)\n" +
+          "default#3  backlog  write b.txt  (from demo#1)\n" +
+          "default#4  backlog  mine\n",
+        code: 0,
+      });
+      expect(run("tasks", "--project", "default").out).toBe(
+        "default#3  backlog  write b.txt  (from demo#1)\ndefault#4  backlog  mine\n",
+      );
+    });
+
+    it("says who created one in switch show, and nothing for the developer's", () => {
+      setUp();
+      expect(run("show", "2").out).toMatch(
+        new RegExp(`^Task demo#2 · backlog · created .*\nProject: demo\nCreated by: demo#1\nDirectory: ${home}\n`),
+      );
+      expect(run("show", "1").out).not.toContain("Created by:");
     });
   });
 

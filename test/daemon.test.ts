@@ -1507,6 +1507,8 @@ describe("notifications", () => {
     existsSync(notified)
       ? readFileSync(notified, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))
       : [];
+  // Agents run side by side, so the order notifications arrive in is a race: compare them sorted.
+  const sorted = (list: string[][]): string[][] => [...list].sort((a, b) => a.join("\n").localeCompare(b.join("\n")));
   const runs = (...plans: object[]) => {
     process.env.FAKE_AGENT_RUNS = JSON.stringify(plans);
   };
@@ -1537,10 +1539,12 @@ describe("notifications", () => {
     await until(waiting(2), "the ask");
     await until(() => notifications().length > 1, "the notifications");
     await pause();
-    expect(notifications()).toEqual([
-      ["Switch — task 1 failed", "exited without asking"],
-      ["Switch — task 2 needs you (ask 2-1)", "Tea or coffee?"],
-    ]);
+    expect(sorted(notifications())).toEqual(
+      sorted([
+        ["Switch — task 1 failed", "exited without asking"],
+        ["Switch — task 2 needs you (ask 2-1)", "Tea or coffee?"],
+      ]),
+    );
     expect(stateOf(2).state).toBe("attention");
   });
 
@@ -1560,10 +1564,12 @@ describe("notifications", () => {
     await until(() => settled(1)() && settled(2)(), "both tasks to fail");
     await until(() => notifications().length > 1, "the notifications");
     await pause();
-    expect(notifications()).toEqual([
-      ["Switch — task 1 failed", "exited without asking"],
-      ["Switch — task 2 failed", "exited without asking"],
-    ]);
+    expect(sorted(notifications())).toEqual(
+      sorted([
+        ["Switch — task 1 failed", "exited without asking"],
+        ["Switch — task 2 failed", "exited without asking"],
+      ]),
+    );
   });
 
   it("does not notify when a task is interrupted by the daemon stopping", async () => {
