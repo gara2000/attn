@@ -4,7 +4,7 @@
 
 Switch is a task workspace for a developer who runs several Claude Code sessions in parallel. Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue. Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
 
-**Status:** The full loop runs from the command line. You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default). When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch asks` shows the question. `switch answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch close` ends the task as Done; `switch close --drop` ends it as Dropped. A task whose agent opened a pull request closes by itself as Done once you merge it. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
+**Status:** The full loop runs from the command line; a local web page shows the daemon's status. You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default). When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch asks` shows the question. `switch answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch close` ends the task as Done; `switch close --drop` ends it as Dropped. A task whose agent opened a pull request closes by itself as Done once you merge it. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
 
 ## Install
 
@@ -44,6 +44,8 @@ switch status                     # Running (pid 4242) since 2026-11-26 14:02, s
                                   # doing 1 of 10, attention 2   (open tasks in each state)
 switch stop                       # Stopped.
 ```
+
+`start` and `status` also print the page's address (below): `Page: http://127.0.0.1:4747`.
 
 `start` passes your environment (`SWITCH_HOME`, `SWITCH_MODEL`, …) to the daemon and appends its output to `daemon.log` in the data directory. Starting a running daemon says `Already running (pid N).`; if the daemon fails to start, `start` prints the end of its log. There is no service manager: after a reboot, run `switch start` again. `switch daemon` runs the same daemon in the foreground instead, until Ctrl-C.
 
@@ -96,6 +98,14 @@ echo "thanks" | switch answer 1-2 --file -
 ```
 
 `switch create --dir <path> "<description>"` puts the task's agent in `<path>` instead; a relative path is taken from where you run the command. The directory must exist, or `create` refuses. If it has been removed by the time the agent is about to start or resume, the task ends Failed (`working directory not found: <path>`). Tasks created before Switch recorded directories run where the daemon was started.
+
+### The page
+
+The daemon serves a page in your browser at `http://127.0.0.1:4747`; `switch status` prints the address (`Page: …`). It shows what `switch status` shows: the build the daemon runs, since when, and how many open tasks are in each state. It keeps itself up to date: a task created or changed from the command line, or by an agent, shows within a few seconds without reloading. A mark in the header says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back. After an upgrade an open page reloads itself.
+
+- `SWITCH_PORT=<port>` (set where you run `switch start`) serves the page on another port.
+- If the port is taken, the daemon still starts and runs agents without the page, and says why: `Page not available: port 4747 is in use`, in `switch start`, `switch status` and its log.
+- The page is reachable only as `127.0.0.1` or `localhost` on this machine, and refuses requests made by other sites. Other users of the same machine can reach it.
 
 ### Projects
 

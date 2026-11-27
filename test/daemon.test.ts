@@ -260,7 +260,9 @@ describe("daemon", () => {
       startedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
       port: daemon.daemon.port,
       maxAgents: 10, // the default: no limit was given
+      pageUrl: daemon.daemon.pageUrl,
     });
+    expect(daemon.daemon.pageUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     await daemon.daemon.stop();
     expect(existsSync(join(home, "daemon.json"))).toBe(false);
   });
@@ -1522,7 +1524,9 @@ describe("notifications", () => {
 
   it("is off for the test suite unless a test turns it on", async () => {
     const { default: config } = await import("../vitest.config.js");
-    expect((config as { test?: { env?: Record<string, string> } }).test?.env?.SWITCH_NOTIFY).toBe("off");
+    const projects = (config as { test?: { projects?: { test?: { name?: string; env?: Record<string, string> } }[] } })
+      .test?.projects;
+    expect(projects?.find((p) => p.test?.name === "node")?.test?.env?.SWITCH_NOTIFY).toBe("off");
   });
 
   it("notifies once per ask, with the first non-empty line of the question", async () => {
