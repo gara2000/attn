@@ -4,7 +4,7 @@
 
 Switch is a task workspace for a developer who runs several Claude Code sessions in parallel. Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue. Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
 
-**Status:** The full loop runs from the command line. You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default). When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch asks` shows the question. `switch answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch close` ends the task as Done; `switch close --drop` ends it as Dropped. A task whose agent opened a pull request closes by itself as Done once you merge it. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
+**Status:** The full loop runs from the command line. You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default). When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch ask list` shows the question. `switch ask answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch task close` ends the task as Done; `switch task close --drop` ends it as Dropped. A task whose agent opened a pull request closes by itself as Done once you merge it. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch task retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
 
 ## Install
 
@@ -51,69 +51,73 @@ The daemon runs up to 10 agents at the same time. `switch start --max-agents 4` 
 
 Two tasks never run at the same time in the same directory. Tasks in a git repository each get a worktree of their own (below), so they run together. Tasks that share a plain directory (the same path) run one after the other; a task waiting for its directory stays Ready and does not hold up the tasks after it. The order is otherwise unchanged: tasks you have just answered first, then retried or interrupted ones, then new ones.
 
-Then take a task from creation to close (same `SWITCH_HOME`). Each task's agent works in the task's own directory: the one `switch create` is run in, or the one given with `--dir`:
+Then take a task from creation to close (same `SWITCH_HOME`). Each task's agent works in the task's own directory: the one `switch task create` is run in, or the one given with `--dir`:
 
 ```bash
 mkdir /tmp/scratch && cd /tmp/scratch
-switch create "Ask me apples or pears, then write my answer to fruit.txt"
-                          # Created task default#1 (ready) in /tmp/scratch (macOS: /private/tmp/scratch)
-switch tasks              # default#1  doing  …
-switch asks               # Ask 1-1: the agent's question (task 1, its first ask)
-switch answer 1-1 "pears" # the daemon resumes the agent with your answer
-switch show 1             # the task in full: state, directory, description, every ask and answer
-switch asks               # Ask 1-2: the agent says the work is done
-switch close 1            # accept it: Closed task 1 (done).
-switch tasks              # open tasks only: No open tasks.
-switch tasks --all        # closed tasks too: default#1  done  …
+switch task create "Ask me apples or pears, then write my answer to fruit.txt"
+                        # Created task default#1 (ready) in /tmp/scratch (macOS: /private/tmp/scratch)
+switch task list        # default#1  doing  …
+switch ask list         # Ask 1-1: the agent's question (task 1, its first ask)
+switch ask answer 1-1 "pears" # the daemon resumes the agent with your answer
+switch task show 1      # the task in full: state, directory, description, every ask and answer
+switch ask list         # Ask 1-2: the agent says the work is done
+switch task close 1     # accept it: Closed task 1 (done).
+switch task list        # open tasks only: No open tasks.
+switch task list --all  # closed tasks too: default#1  done  …
 ```
 
-To abandon a task instead, `close <task-id> --drop` ends it as Dropped. A task can be closed whenever no agent is working on it (Attention, Ready or Failed); closing a Doing task is refused.
+To abandon a task instead, `task close <task-id> --drop` ends it as Dropped. A task can be closed whenever no agent is working on it (Attention, Ready or Failed); closing a Doing task is refused.
 
-To write a task down without starting it, create it in the backlog; `ready` releases it for the daemon. Only a backlog task can be made ready, and a backlog task can be closed like any other:
+To write a task down without starting it, create it in the backlog; `task ready` releases it for the daemon. Only a backlog task can be made ready, and a backlog task can be closed like any other:
 
 ```bash
-switch create --backlog "Add a --json option"   # Created task default#2 (backlog) in /tmp/scratch
-switch tasks                                    # default#2  backlog  Add a --json option
-switch ready 2                                  # Task 2 is ready.
+switch task create --backlog "Add a --json option"  # Created task default#2 (backlog) in /tmp/scratch
+switch task list                                    # default#2  backlog  Add a --json option
+switch task ready 2                                 # Task 2 is ready.
 ```
 
-A longer description can come from a file, or from standard input with `--file -`; it is stored as written (line breaks kept, trimmed at both ends), and `switch tasks` shows its first non-empty line without a leading `#`. Give either text or `--file`, not both; a missing file or an empty one is refused:
+A longer description can come from a file, or from standard input with `--file -`; it is stored as written (line breaks kept, trimmed at both ends), and `switch task list` shows its first non-empty line without a leading `#`. Give either text or `--file`, not both; a missing file or an empty one is refused:
 
 ```bash
-switch create --file task.md
-cat task.md | switch create --file -
+switch task create --file task.md
+cat task.md | switch task create --file -
 ```
 
-`switch show <task-id>` prints everything about one task: its state and when it was created, its project, its failure reason, directory, the model (the task's own, else `SWITCH_MODEL` as set where you run `show`, else `default`), worktree and branch when it has them, its pull requests with their state (`open`, `merged`, `closed`), the full description, then every ask in order with your answer, an unanswered one marked `(waiting for your answer)`.
+`switch task show <task-id>` prints everything about one task: its state and when it was created, its project, its failure reason, directory, the model (the task's own, else `SWITCH_MODEL` as set where you run `task show`, else `default`), worktree and branch when it has them, its pull requests with their state (`open`, `merged`, `closed`), the full description, then every ask in order with your answer, an unanswered one marked `(waiting for your answer)`.
+
+`switch ask show <ask>` prints one ask: its task with its state, when it was asked, the question, then your answer, `Waiting for your answer.` while the task is in Attention, or `Never answered.`
+
+Task commands are grouped under `switch task` and ask commands under `switch ask`. The old top-level names (`switch create`, `switch tasks`, `switch answer`, …) are refused with the command that replaces them.
 
 A longer answer, too, can come from a file or standard input; line breaks are kept. Give either text or `--file`, not both:
 
 ```bash
-switch answer 1-2 --file answer.txt
-echo "thanks" | switch answer 1-2 --file -
+switch ask answer 1-2 --file answer.txt
+echo "thanks" | switch ask answer 1-2 --file -
 ```
 
-`switch create --dir <path> "<description>"` puts the task's agent in `<path>` instead; a relative path is taken from where you run the command. The directory must exist, or `create` refuses. If it has been removed by the time the agent is about to start or resume, the task ends Failed (`working directory not found: <path>`). Tasks created before Switch recorded directories run where the daemon was started.
+`switch task create --dir <path> "<description>"` puts the task's agent in `<path>` instead; a relative path is taken from where you run the command. The directory must exist, or `task create` refuses. If it has been removed by the time the agent is about to start or resume, the task ends Failed (`working directory not found: <path>`). Tasks created before Switch recorded directories run where the daemon was started.
 
 ### Projects
 
 Every task belongs to one project. Switch starts with one, `default`, and a task created without `--project` goes there. A task keeps its number for life, across projects; lists show it with its project, `switch#4`, and commands take the bare number.
 
 ```bash
-switch project add switch                         # Added project switch.
-switch create --project switch "Add a --json option"
-                                                  # Created task switch#3 (ready) in /tmp/scratch
-switch tasks                                      # every active project's open tasks
-switch tasks --project switch                     # that project's only
-switch move 3 default                             # Moved task 3 to default (was switch).
-switch project list                               # default  2 open
-                                                  # switch   0 open
-switch project rename default inbox               # the default keeps its role under the new name
+switch project add switch            # Added project switch.
+switch task create --project switch "Add a --json option"
+                                     # Created task switch#3 (ready) in /tmp/scratch
+switch task list                     # every active project's open tasks
+switch task list --project switch    # that project's only
+switch task move 3 default           # Moved task 3 to default (was switch).
+switch project list                  # default  2 open
+                                     # switch   0 open
+switch project rename default inbox  # the default keeps its role under the new name
 ```
 
 - A name is 1 to 32 lowercase letters, digits and hyphens, unique among all projects, archived ones included.
-- `move` works in any state, even while an agent runs: only the project changes; number, branch, worktree, log and asks stay. Moving into an archived project is refused.
-- `project archive <name>` hides a project with no open task (only Done and Dropped ones) from `project list` and its tasks from `switch tasks`; `project list --all` and `tasks --all` still show them, and `project restore <name>` brings it back. Creating a task in an archived project is refused.
+- `task move` works in any state, even while an agent runs: only the project changes; number, branch, worktree, log and asks stay. Moving into an archived project is refused.
+- `project archive <name>` hides a project with no open task (only Done and Dropped ones) from `project list` and its tasks from `switch task list`; `project list --all` and `task list --all` still show them, and `project restore <name>` brings it back. Creating a task in an archived project is refused.
 - `project remove <name>` deletes a project that has no task at all; one with history can only be archived.
 - The default project can be renamed, never archived or removed.
 
@@ -123,25 +127,25 @@ The daemon runs Ready tasks from every project the same way; its log still says 
 
 When a task's directory is inside a git repository, its agent never touches your checkout. The daemon gives the task a worktree of its own, `$SWITCH_HOME/worktrees/task-<id>`, on a new branch `switch/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote. The daemon logs `Task 4: worktree <path> on switch/task-4`. A task created in a subdirectory of the repository starts in the same subdirectory of the worktree.
 
-To look at the work, `cd` to the worktree, or from your checkout `git log switch/task-<id>` / `git checkout switch/task-<id>` (once the worktree is gone). When the task is closed, the daemon removes the worktree if it has no uncommitted changes, then deletes the local branch if nothing on it would be lost: every commit is pushed (or already in your checkout's `HEAD`). The pushed branch on the remote is never touched. A worktree with changes, or a branch with unpushed commits, is kept, and the daemon says so. A task whose worktree could not be created ends Failed (`could not create worktree: …`); a task that ran before Switch made worktrees and is resumed in a repository gets one, and if its session is not found there, `switch retry <id> --fresh` starts it over.
+To look at the work, `cd` to the worktree, or from your checkout `git log switch/task-<id>` / `git checkout switch/task-<id>` (once the worktree is gone). When the task is closed, the daemon removes the worktree if it has no uncommitted changes, then deletes the local branch if nothing on it would be lost: every commit is pushed (or already in your checkout's `HEAD`). The pushed branch on the remote is never touched. A worktree with changes, or a branch with unpushed commits, is kept, and the daemon says so. A task whose worktree could not be created ends Failed (`could not create worktree: …`); a task that ran before Switch made worktrees and is resumed in a repository gets one, and if its session is not found there, `switch task retry <id> --fresh` starts it over.
 
 An answered task goes back to Ready and is resumed before any task not yet started, even if you answered while the daemon was stopped.
 
 A Failed task can be put back to work:
 
 ```bash
-switch tasks              # default#1  failed  …  (exit code 1)
-switch retry 1            # Task 1 is ready again; its session will be resumed.
-switch retry 1 --fresh    # … or start over in a new session, from the description
+switch task list             # default#1  failed  …  (exit code 1)
+switch task retry 1          # Task 1 is ready again; its session will be resumed.
+switch task retry 1 --fresh  # … or start over in a new session, from the description
 ```
 
-`retry` resumes the agent's session with a prompt saying its previous run was interrupted, so it continues from what is already done. `--fresh` starts a new session instead, for when the old one cannot be resumed; the agent then does not remember earlier asks and answers. Only a Failed task can be retried. A retried task runs after tasks with a fresh answer and before tasks never started. Switch never retries by itself.
+`task retry` resumes the agent's session with a prompt saying its previous run was interrupted, so it continues from what is already done. `--fresh` starts a new session instead, for when the old one cannot be resumed; the agent then does not remember earlier asks and answers. Only a Failed task can be retried. A retried task runs after tasks with a fresh answer and before tasks never started. Switch never retries by itself.
 
-**Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the task's directory. Create tasks in an empty scratch directory, never in a real project. Each task's agent output is in `$SWITCH_HOME/logs/task-<id>.log` (default `~/.switch/logs`). `switch create --model <name>` picks the model for that task (`opus`, `sonnet`, a full id: passed to Claude Code as written, not checked); without it `SWITCH_MODEL` is used, and without that Claude Code's default. Every run of a task, including resumes and retries, uses the same model; `switch show` prints it (`Model: default` when none is set). A model Claude Code rejects fails the task, and `switch tasks` shows Claude Code's message.
+**Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the task's directory. Create tasks in an empty scratch directory, never in a real project. Each task's agent output is in `$SWITCH_HOME/logs/task-<id>.log` (default `~/.switch/logs`). `switch task create --model <name>` picks the model for that task (`opus`, `sonnet`, a full id: passed to Claude Code as written, not checked); without it `SWITCH_MODEL` is used, and without that Claude Code's default. Every run of a task, including resumes and retries, uses the same model; `switch task show` prints it (`Model: default` when none is set). A model Claude Code rejects fails the task, and `switch task list` shows Claude Code's message.
 
 ### Notifications
 
-You do not have to watch `switch asks`. The daemon shows a system notification when an agent asks, `Switch — task 4 needs you (ask 7)` (the number `switch answer` takes), and when a task fails, `Switch — task 4 failed`, with the first line of the question or the failure reason (cut at 120 characters). On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default. Set these where you run `switch start`:
+You do not have to watch `switch ask list`. The daemon shows a system notification when an agent asks, `Switch — task 4 needs you (ask 7)` (the number `switch ask answer` takes), and when a task fails, `Switch — task 4 failed`, with the first line of the question or the failure reason (cut at 120 characters). On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default. Set these where you run `switch start`:
 
 - `SWITCH_NOTIFY_CMD=<program>` runs your program instead, with two arguments: the title and the message.
 - `SWITCH_NOTIFY=off` sends nothing.
@@ -162,13 +166,13 @@ If your answer asks for changes, it makes them on the same branch and reports ag
 
 ### Merging closes the task
 
-Merge the pull request on GitHub and the task closes as Done, within about a minute: the daemon logs `Task 4: done — pull request merged (<url>)` and removes the worktree as for any closed task. There is no need to run `switch close`, which stays for work without a pull request, and for dropping a task.
+Merge the pull request on GitHub and the task closes as Done, within about a minute: the daemon logs `Task 4: done — pull request merged (<url>)` and removes the worktree as for any closed task. There is no need to run `switch task close`, which stays for work without a pull request, and for dropping a task.
 
 - The daemon asks GitHub about each registered pull request about once a minute, and once when it starts, so a merge made while it was stopped is seen at the next `switch start`.
 - A task closes only when no agent is working on it. If you merge while the agent is still running, the task closes when the agent stops.
 - With several pull requests on one task, it closes when at least one is merged and none is still open. A pull request closed without merging never closes the task by itself.
 - The task closes even if its last question is unanswered: merging is the answer.
-- If `gh` is missing, not logged in, or fails, the daemon says so once (`Pull requests are not being checked: …`) and keeps trying; no task fails because of it. `switch close` still works.
+- If `gh` is missing, not logged in, or fails, the daemon says so once (`Pull requests are not being checked: …`) and keeps trying; no task fails because of it. `switch task close` still works.
 
 Switch only reads the pull request's state. It never merges, closes or comments.
 
