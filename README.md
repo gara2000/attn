@@ -77,6 +77,8 @@ switch tasks                                    # default#2  backlog  Add a --js
 switch ready 2                                  # Task 2 is ready.
 ```
 
+An agent can open tasks too, with its `create_task` tool, when its task asks for follow-up work or a plan split into pieces. Such a task always waits in the backlog until you make it ready; it is in the same project and directory as the task that created it (the directory that task was created with, not its worktree), unless the agent names others, and runs on the default model unless it names one. `switch tasks` marks it `(from demo#1)` and `switch show` says `Created by: demo#1`. One task can create at most 20.
+
 A longer description can come from a file, or from standard input with `--file -`; it is stored as written (line breaks kept, trimmed at both ends), and `switch tasks` shows its first non-empty line without a leading `#`. Give either text or `--file`, not both; a missing file or an empty one is refused:
 
 ```bash
@@ -84,7 +86,7 @@ switch create --file task.md
 cat task.md | switch create --file -
 ```
 
-`switch show <task-id>` prints everything about one task: its state and when it was created, its project, its failure reason, directory, the model (the task's own, else `SWITCH_MODEL` as set where you run `show`, else `default`), worktree and branch when it has them, its pull requests with their state (`open`, `merged`, `closed`), the full description, then every ask in order with your answer, an unanswered one marked `(waiting for your answer)`.
+`switch show <task-id>` prints everything about one task: its state and when it was created, its project, the task that created it if an agent did, its failure reason, directory, the model (the task's own, else `SWITCH_MODEL` as set where you run `show`, else `default`), worktree and branch when it has them, its pull requests with their state (`open`, `merged`, `closed`), the full description, then every ask in order with your answer, an unanswered one marked `(waiting for your answer)`.
 
 A longer answer, too, can come from a file or standard input; line breaks are kept. Give either text or `--file`, not both:
 

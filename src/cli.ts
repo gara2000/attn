@@ -406,9 +406,14 @@ async function main(argv: string[]): Promise<number> {
     const db = openDatabase();
     let tasks;
     let anyClosed;
+    // Each creator's label; a creator may be outside the list (another project, closed).
+    const creators = new Map<number, string>();
     try {
       tasks = listTasks(db, { all, project });
       anyClosed = !all && tasks.length === 0 && listTasks(db, { all: true, project }).length > 0;
+      for (const t of tasks) {
+        if (t.createdBy !== null && !creators.has(t.createdBy)) creators.set(t.createdBy, label(getTask(db, t.createdBy)));
+      }
     } catch (err) {
       if (!(err instanceof UnknownProjectError)) throw err;
       process.stderr.write(`${err.message}\n`);
@@ -425,8 +430,9 @@ async function main(argv: string[]): Promise<number> {
     const stateWidth = Math.max(...tasks.map((t) => t.state.length));
     for (const t of tasks) {
       const reason = t.state === "failed" && t.failureReason ? `  (${t.failureReason})` : "";
+      const from = t.createdBy !== null ? `  (from ${creators.get(t.createdBy)})` : "";
       process.stdout.write(
-        `${label(t).padEnd(labelWidth)}  ${t.state.padEnd(stateWidth)}  ${oneLine(t.description)}${reason}\n`,
+        `${label(t).padEnd(labelWidth)}  ${t.state.padEnd(stateWidth)}  ${oneLine(t.description)}${from}${reason}\n`,
       );
     }
     return 0;
@@ -459,8 +465,10 @@ async function main(argv: string[]): Promise<number> {
     let asks;
     let pullRequests;
     let docs;
+    let creator;
     try {
       task = getTask(db, Number(id));
+      creator = task.createdBy === null ? undefined : getTask(db, task.createdBy);
       asks = listAsksForTask(db, task.id);
       pullRequests = listPullRequests(db, task.id);
       docs = listDocs(db, { task: task.id });
@@ -473,6 +481,7 @@ async function main(argv: string[]): Promise<number> {
     }
     const lines = [`Task ${label(task)} · ${task.state} · created ${localMinute(task.createdAt)}`];
     lines.push(`Project: ${task.project}`);
+    if (creator) lines.push(`Created by: ${label(creator)}`);
     if (task.failureReason) lines.push(`Failed: ${task.failureReason}`);
     if (task.dir) lines.push(`Directory: ${task.dir}`);
     // The task's own model, else the one SWITCH_MODEL gives here (the daemon's may differ), else the default.

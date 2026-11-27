@@ -18,13 +18,13 @@ Every component exists to serve one of these steps.
 |---|---|---|
 | Core | The database file and every operation on it | working |
 | CLI | Argument parsing and output | working |
-| Daemon | Its own description while it runs (`daemon.json`: pid, version, start time, port), the polling loop, the agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`, the agent tool endpoint (MCP over HTTP, five tools: `ask`, `pull_request`, and the docs tools `doc_write`, `doc_read`, `doc_list`), the per-run tokens, each task's git worktree (created, reused, removed) and its branch (deleted after the worktree), the check of registered pull requests that closes a task once its pull request is merged, and the system notifications (an ask recorded, a task failed) | working |
+| Daemon | Its own description while it runs (`daemon.json`: pid, version, start time, port), the polling loop, the agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`, the agent tool endpoint (MCP over HTTP, six tools: `ask`, `pull_request`, the docs tools `doc_write`, `doc_read`, `doc_list`, and `create_task`), the per-run tokens, each task's git worktree (created, reused, removed) and its branch (deleted after the worktree), the check of registered pull requests that closes a task once its pull request is merged, and the system notifications (an ask recorded, a task failed) | working |
 
 Status is one of: planned, skeleton, working.
 
 ## How they connect
 
-`CLI → Core → SQLite file`, `Daemon → Core`, `Daemon → claude process`, `claude process → Daemon (ask, pull_request and docs tools, MCP over HTTP) → Core`, `Daemon → git` (worktrees, through `src/daemon/git.ts`), `Daemon → gh` (pull request state, read only, through `src/daemon/github.ts`), `Daemon → notifier program` (through `src/daemon/notify.ts`), `CLI → daemon process` (`switch start` launches `switch daemon` in the background; `stop` signals it; `status` reads `daemon.json`). Dependencies point one way.
+`CLI → Core → SQLite file`, `Daemon → Core`, `Daemon → claude process`, `claude process → Daemon (ask, pull_request, docs and create_task tools, MCP over HTTP) → Core`, `Daemon → git` (worktrees, through `src/daemon/git.ts`), `Daemon → gh` (pull request state, read only, through `src/daemon/github.ts`), `Daemon → notifier program` (through `src/daemon/notify.ts`), `CLI → daemon process` (`switch start` launches `switch daemon` in the background; `stop` signals it; `status` reads `daemon.json`). Dependencies point one way.
 
 ## Decisions
 
@@ -104,3 +104,8 @@ Dated, one line each, newest last: what was chosen and why.
 - 2026-11-27 — A task doc's project always equals its task's, kept by the database: triggers refuse a doc that disagrees and carry a task's docs along when its project changes, so `move` needs no code for it. A later step that rebuilds `tasks` must recreate the trigger `tasks_move_docs`.
 - 2026-11-27 — Agents reach docs through three tools identified by the run's token, none of which tells the agent to stop: `doc_list` and `doc_read` cover every doc of the task's project (other tasks' docs read only; a doc outside the project reads as nonexistent), and `doc_write` writes on the agent's own task (default) or among the project's own docs.
 - 2026-11-27 — The code routine's plan is a task doc titled `Plan`, and the approval ask is a few lines naming it; the final report stays in the ask. The base instruction says long material goes in a doc named by a short ask, and to list the project's docs before starting.
+- 2026-11-27 — Agents create tasks with one tool, `create_task`, identified by the run's token like `ask`: a description, and optionally a project, a directory and a model. What is left out comes from the calling task: its project, its directory (the one it was created with, never its worktree; a relative directory is taken from it), and no model. The checks are the core's, the same as `switch create`. The reply gives the new task's label and does not tell the agent to stop.
+- 2026-11-27 — A task created by an agent is always in Backlog; only the developer makes it Ready. There are no tools to list, read, change or close tasks.
+- 2026-11-27 — A task records the task whose agent created it (`created_by`, nullable, no table rebuild); `switch show` says `Created by: <project>#<n>` and `switch tasks` ends the line with `(from <project>#<n>)`.
+- 2026-11-27 — One task may create at most 20 tasks, closed ones counted, so a confused agent cannot flood the backlog; the 21st is refused with a message saying so.
+- 2026-11-27 — The agent's instruction text does not mention `create_task`: the tool's own description is enough, and agents use it when their task asks for it.

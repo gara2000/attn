@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -7,10 +7,14 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import {
   addDoc,
   addProject,
+  archiveProject,
   claimNextReadyTask,
   createTask,
   getDoc,
+  getTask,
   listDocs,
+  MAX_TASKS_CREATED_BY_TASK,
+  recordWorktree,
   MAX_DOC_BODY,
   moveTask,
   listOpenAsks,
@@ -23,6 +27,8 @@ import {
 import {
   ASK_DESCRIPTION,
   ASK_RECORDED,
+  CREATE_TASK_DESCRIPTION,
+  taskCreatedReply,
   DOC_LIST_DESCRIPTION,
   DOC_READ_DESCRIPTION,
   DOC_WRITE_DESCRIPTION,
@@ -111,10 +117,13 @@ describe("tool endpoint", () => {
     }
   });
 
-  it("offers five tools, none with a task id", async () => {
+  it("offers six tools, none with a task id", async () => {
     const client = await connect(endpoint.issueToken(doingTask("x")));
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual(["ask", "pull_request", "doc_write", "doc_read", "doc_list"]);
+    expect(tools.map((t) => t.name)).toEqual(["ask", "pull_request", "doc_write", "doc_read", "doc_list", "create_task"]);
+    expect(tools[5]!.description).toBe(CREATE_TASK_DESCRIPTION);
+    expect(Object.keys(tools[5]!.inputSchema.properties ?? {})).toEqual(["description", "project", "dir", "model"]);
+    expect(tools[5]!.inputSchema.required).toEqual(["description"]);
     expect(tools[2]!.description).toBe(DOC_WRITE_DESCRIPTION);
     expect(Object.keys(tools[2]!.inputSchema.properties ?? {})).toEqual(["title", "body", "scope"]);
     expect(tools[2]!.inputSchema.required).toEqual(["title", "body"]);
@@ -309,6 +318,84 @@ describe("tool endpoint", () => {
     it("says so when the project has no docs", async () => {
       const client = await setUp();
       expect(text(await client.callTool({ name: "doc_list", arguments: {} }))).toBe("The project has no docs yet.");
+      await client.close();
+    });
+  });
+
+  describe("create_task", () => {
+    // Task 1, the caller, in demo, working in home/repo, Doing.
+    async function setUp(): Promise<Client> {
+      mkdirSync(join(home, "repo"));
+      addProject(db, "demo");
+      createTask(db, "caller", join(home, "repo"), "opus", "ready", "demo");
+      return connect(endpoint.issueToken(claimNextReadyTask(db)!.id));
+    }
+
+    it("creates a backlog task from the caller's defaults, says where it waits, and never says to stop", async () => {
+      const client = await setUp();
+      const r = await client.callTool({ name: "create_task", arguments: { description: "write a.txt" } });
+      expect(r.isError).toBeFalsy();
+      expect(text(r)).toBe(taskCreatedReply("demo#2"));
+      expect(text(r)).toMatch(/^Created task demo#2\. It waits in the backlog/);
+      expect(text(r)).not.toMatch(/end your turn|stop/i);
+      expect(getTask(db, 2)).toMatchObject({
+        state: "backlog", project: "demo", dir: join(home, "repo"), model: null, createdBy: 1,
+      });
+      expect(getTask(db, 1).state).toBe("doing");
+      expect(claimNextReadyTask(db)).toBeUndefined();
+      await client.close();
+    });
+
+    it("takes project, dir and model when given", async () => {
+      const client = await setUp();
+      mkdirSync(join(home, "repo", "sub"));
+      const r = await client.callTool({
+        name: "create_task",
+        arguments: { description: "x", project: "default", dir: "sub", model: "sonnet" },
+      });
+      expect(text(r)).toBe(taskCreatedReply("default#2"));
+      expect(getTask(db, 2)).toMatchObject({ project: "default", dir: join(home, "repo", "sub"), model: "sonnet" });
+      await client.close();
+    });
+
+    it("gives a task created from a worktree task the original directory", async () => {
+      const client = await setUp();
+      recordWorktree(db, 1, join(home, "worktrees", "task-1"), "switch/task-1");
+      await client.callTool({ name: "create_task", arguments: { description: "x" } });
+      expect(getTask(db, 2).dir).toBe(join(home, "repo"));
+      await client.close();
+    });
+
+    it("returns refusals as tool errors and creates nothing", async () => {
+      const client = await setUp();
+      addProject(db, "old");
+      archiveProject(db, "old");
+      const call = (args: Record<string, string>) => client.callTool({ name: "create_task", arguments: { description: "x", ...args } });
+      const cases: [Record<string, string>, RegExp][] = [
+        [{ description: " " }, /description is required/],
+        [{ project: "nope" }, /no project named nope/],
+        [{ project: "old" }, /Project old is archived/],
+        [{ dir: "nowhere" }, /nowhere does not exist/],
+        [{ model: " " }, /^The model is blank: give a model name, or leave model out\.$/],
+      ];
+      for (const [args, message] of cases) {
+        const r = await call(args);
+        expect(r.isError).toBe(true);
+        expect(text(r)).toMatch(message);
+      }
+      expect(listTasks(db, { all: true })).toHaveLength(1);
+      await client.close();
+    });
+
+    it(`refuses the task after the ${MAX_TASKS_CREATED_BY_TASK}th, saying so`, async () => {
+      const client = await setUp();
+      for (let i = 0; i < MAX_TASKS_CREATED_BY_TASK; i++) {
+        expect((await client.callTool({ name: "create_task", arguments: { description: `t${i}` } })).isError).toBeFalsy();
+      }
+      const r = await client.callTool({ name: "create_task", arguments: { description: "one more" } });
+      expect(r.isError).toBe(true);
+      expect(text(r)).toMatch(`already created ${MAX_TASKS_CREATED_BY_TASK} tasks, the most one task may create`);
+      expect(listTasks(db)).toHaveLength(MAX_TASKS_CREATED_BY_TASK + 1);
       await client.close();
     });
   });
