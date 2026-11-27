@@ -10,13 +10,20 @@ import { streamSSE } from "hono/streaming";
 import { basename } from "node:path";
 import { z } from "zod";
 import {
+  addDoc,
   answerAsk,
   AskAlreadyAnsweredError,
   askLabel,
   closeTask,
   countOpenTasks,
+  DocBodyError,
+  DocChangedError,
+  DocTitleError,
+  DocTitleTakenError,
+  editDoc,
   EmptyAnswerError,
   findAskId,
+  getDoc,
   getTask,
   listAsksForTask,
   listDocs,
@@ -25,13 +32,17 @@ import {
   listPullRequests,
   listTasks,
   parseAskLabel,
+  ProjectArchivedError,
+  removeDoc,
   TaskAlreadyClosedError,
   TaskDoingError,
   TaskNotInAttentionError,
   taskTitle,
   UnknownAskError,
+  UnknownDocError,
   UnknownProjectError,
   UnknownTaskError,
+  type Doc,
   type DocAuthor,
   type PullRequestState,
   type TaskState,
@@ -143,6 +154,44 @@ export interface CloseResponse {
   id: number;
   state: TaskState;
 }
+
+/** One entry of `GET /api/projects/<name>/docs`: a project doc as the Docs screen lists it. */
+export interface DocSummary {
+  id: number;
+  title: string;
+  writtenBy: DocAuthor;
+  /** When it was last written, as an ISO timestamp (UTC); also its version, sent back as `since` to edit it. */
+  updatedAt: string;
+}
+
+/** `GET /api/docs/<number>`, and what each doc route that writes answers: one doc in full. */
+export interface DocDetail {
+  id: number;
+  title: string;
+  /** Markdown as written. */
+  body: string;
+  project: string;
+  /** The task it belongs to; null for a project doc. */
+  taskId: number | null;
+  writtenBy: DocAuthor;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** The body of `POST /api/projects/<name>/docs`: a new project doc. */
+export const NewDocRequest = z.object({ title: z.string(), body: z.string() });
+export type NewDocRequest = z.infer<typeof NewDocRequest>;
+
+/**
+ * The body of `POST /api/docs/<number>/edit`: the new title and text, and `since`,
+ * the `updatedAt` the page read when it opened the doc; a doc written since is refused (409).
+ */
+export const EditDocRequest = z.object({ title: z.string(), body: z.string(), since: z.string() });
+export type EditDocRequest = z.infer<typeof EditDocRequest>;
+
+/** The body of `POST /api/docs/<number>/delete`: nothing to say. */
+export const DeleteDocRequest = z.object({});
+export type DeleteDocRequest = z.infer<typeof DeleteDocRequest>;
 
 /** An unknown /api path or a refused request. */
 export interface ErrorResponse {
@@ -259,18 +308,42 @@ function protection(port: () => number): MiddlewareHandler {
  * at work, already closed). 400: the request itself is wrong.
  */
 function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
-  if (err instanceof UnknownAskError || err instanceof UnknownTaskError) return 404;
+  if (
+    err instanceof UnknownAskError ||
+    err instanceof UnknownTaskError ||
+    err instanceof UnknownDocError ||
+    err instanceof UnknownProjectError
+  ) {
+    return 404;
+  }
   if (
     err instanceof AskAlreadyAnsweredError ||
     err instanceof TaskNotInAttentionError ||
     err instanceof TaskDoingError ||
-    err instanceof TaskAlreadyClosedError
+    err instanceof TaskAlreadyClosedError ||
+    err instanceof DocChangedError ||
+    err instanceof DocTitleTakenError ||
+    err instanceof ProjectArchivedError
   ) {
     return 409;
   }
-  if (err instanceof EmptyAnswerError) return 400;
+  if (err instanceof EmptyAnswerError || err instanceof DocTitleError || err instanceof DocBodyError) return 400;
   return undefined;
 }
+
+const docDetail = (d: Doc): DocDetail => ({
+  id: d.id,
+  title: d.title,
+  body: d.body,
+  project: d.project,
+  taskId: d.taskId,
+  writtenBy: d.writtenBy,
+  createdAt: d.createdAt,
+  updatedAt: d.updatedAt,
+});
+
+/** A number in an address, as the routes take them; undefined for anything else. */
+const numberIn = (text: string): number | undefined => (/^[1-9]\d{0,14}$/.test(text) ? Number(text) : undefined);
 
 export function pageApp(
   db: DatabaseSync,
@@ -421,6 +494,69 @@ export function pageApp(
     try {
       const task = closeTask(db, Number(text), "done");
       return c.json({ id: task.id, state: task.state } satisfies CloseResponse);
+    } catch (err) {
+      return refused(err);
+    }
+  });
+
+  // A project's own docs (its task docs are on their task's page), most recently written first.
+  app.get("/api/projects/:name/docs", (c) => {
+    try {
+      const docs = listDocs(db, { project: c.req.param("name") })
+        .filter((d) => d.taskId === null)
+        .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : b.id - a.id));
+      return c.json(docs.map(({ id, title, writtenBy, updatedAt }) => ({ id, title, writtenBy, updatedAt })) satisfies DocSummary[]);
+    } catch (err) {
+      return refused(err);
+    }
+  });
+
+  // One doc, a project's or a task's.
+  app.get("/api/docs/:id", (c) => {
+    const text = c.req.param("id");
+    const id = numberIn(text);
+    try {
+      if (id === undefined) throw new UnknownDocError(text);
+      return c.json(docDetail(getDoc(db, id)) satisfies DocDetail);
+    } catch (err) {
+      return refused(err);
+    }
+  });
+
+  // Add a project doc, as `switch doc add --project <name>` does.
+  app.post("/api/projects/:name/docs", async (c) => {
+    const parsed = NewDocRequest.safeParse(await body(c));
+    if (!parsed.success) return badBody();
+    try {
+      const doc = addDoc(db, { project: c.req.param("name") }, parsed.data.title, parsed.data.body);
+      return c.json(docDetail(doc) satisfies DocDetail);
+    } catch (err) {
+      return refused(err);
+    }
+  });
+
+  // Change a doc's title and text, as `switch doc edit` does, unless it was written since the page opened it.
+  app.post("/api/docs/:id/edit", async (c) => {
+    const parsed = EditDocRequest.safeParse(await body(c));
+    if (!parsed.success) return badBody();
+    const text = c.req.param("id");
+    const id = numberIn(text);
+    try {
+      if (id === undefined) throw new UnknownDocError(text);
+      return c.json(docDetail(editDoc(db, id, parsed.data)) satisfies DocDetail);
+    } catch (err) {
+      return refused(err);
+    }
+  });
+
+  // Delete a doc for good, as `switch doc remove` does.
+  app.post("/api/docs/:id/delete", async (c) => {
+    if (!DeleteDocRequest.safeParse(await body(c)).success) return badBody();
+    const text = c.req.param("id");
+    const id = numberIn(text);
+    try {
+      if (id === undefined) throw new UnknownDocError(text);
+      return c.json(docDetail(removeDoc(db, id)) satisfies DocDetail);
     } catch (err) {
       return refused(err);
     }

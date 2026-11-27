@@ -5,7 +5,12 @@ import type {
   AnswerResponse,
   CloseRequest,
   CloseResponse,
+  DeleteDocRequest,
+  DocDetail,
+  DocSummary,
+  EditDocRequest,
   ErrorResponse,
+  NewDocRequest,
   OpenAskSummary,
   ProjectSummary,
   StatusResponse,
@@ -13,7 +18,7 @@ import type {
   TaskDetail,
 } from "../../src/daemon/page.js";
 
-export type { OpenAskSummary, ProjectSummary, StatusResponse, TaskCard, TaskDetail, TaskState };
+export type { DocDetail, DocSummary, OpenAskSummary, ProjectSummary, StatusResponse, TaskCard, TaskDetail, TaskState };
 
 /** A request the API refused; `status` is the HTTP status, so a screen can tell "not found" from a failure. */
 export class ApiError extends Error {
@@ -106,3 +111,32 @@ export const answerAsk = (label: string, text: string) =>
 /** Close a task as Done. */
 export const closeTask = (id: number) =>
   postJson<CloseResponse>(`/api/tasks/${id}/close`, {} satisfies CloseRequest);
+
+/** A project's own docs, most recently written first. */
+export function docsQuery(project: string) {
+  return {
+    queryKey: ["docs", project],
+    queryFn: () => getJson<DocSummary[]>(`/api/projects/${encodeURIComponent(project)}/docs`),
+    retry: (failures: number, error: Error) => !isNotFound(error) && failures < 3,
+  };
+}
+
+/** One doc in full, by the number in its address. */
+export function docQuery(id: string) {
+  return {
+    queryKey: ["doc", id],
+    queryFn: () => getJson<DocDetail>(`/api/docs/${encodeURIComponent(id)}`),
+    retry: (failures: number, error: Error) => !isNotFound(error) && failures < 3,
+  };
+}
+
+/** Add a doc to a project's own docs. */
+export const addDoc = (project: string, title: string, body: string) =>
+  postJson<DocDetail>(`/api/projects/${encodeURIComponent(project)}/docs`, { title, body } satisfies NewDocRequest);
+
+/** Change a doc's title and text; refused (409) when it was written after `since`, the `updatedAt` the page opened. */
+export const editDoc = (id: number, title: string, body: string, since: string) =>
+  postJson<DocDetail>(`/api/docs/${id}/edit`, { title, body, since } satisfies EditDocRequest);
+
+/** Delete a doc for good. */
+export const deleteDoc = (id: number) => postJson<DocDetail>(`/api/docs/${id}/delete`, {} satisfies DeleteDocRequest);

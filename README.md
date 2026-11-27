@@ -105,7 +105,7 @@ echo "thanks" | switch ask answer 1-2 --file -
 
 ### The page
 
-The daemon serves a page in your browser at `http://127.0.0.1:4747`; `switch status` prints the address (`Page: …`). It has three screens named in its header: the board (below), which is the first one and leads to each task's own page; Attention (below), where you answer; and Status, which shows what `switch status` shows: the build the daemon runs, since when, and how many open tasks are in each state. It keeps itself up to date: a task created or changed from the command line, or by an agent, shows within a few seconds without reloading. A mark in the header says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back. After an upgrade an open page reloads itself.
+The daemon serves a page in your browser at `http://127.0.0.1:4747`; `switch status` prints the address (`Page: …`). It has four screens named in its header: the board (below), which is the first one and leads to each task's own page; Attention (below), where you answer; Docs (below), where you read and write a project's docs; and Status, which shows what `switch status` shows: the build the daemon runs, since when, and how many open tasks are in each state. It keeps itself up to date: a task created or changed from the command line, or by an agent, shows within a few seconds without reloading. A mark in the header says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back. After an upgrade an open page reloads itself.
 
 - `SWITCH_PORT=<port>` (set where you run `switch start`) serves the page on another port.
 - If the port is taken, the daemon still starts and runs agents without the page, and says why: `Page not available: port 4747 is in use`, in `switch start`, `switch status` and its log.
@@ -123,7 +123,7 @@ The board only shows: answering and closing are done on the Attention screen and
 
 ### The task page
 
-Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`), with everything about it: its name, state and time in that state; its project, directory, worktree, branch, model, creation time, and the reason when it Failed; its description; the conversation, each ask followed by your answer, the open ask marked "Waiting for you"; then its docs, each opening in place under its title, and its pull requests with their state, when it has any. Descriptions, asks, answers and docs are rendered from Markdown (GitHub flavour: tables, code blocks, task lists). HTML written in them is shown as text, never run, and links open in a new tab. Images from other sites do not show: the page loads images only from its own address. The page follows the task like the board does: a new ask, an answer or a change of state shows within a few seconds. "Back to the board" returns to the board with the project you had chosen. A number that is not a task says "No such task". While the task is in Attention, the box to answer is under its open ask, as on the Attention screen (below); otherwise the task page only shows.
+Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`), with everything about it: its name, state and time in that state; its project, directory, worktree, branch, model, creation time, and the reason when it Failed; its description; the conversation, each ask followed by your answer, the open ask marked "Waiting for you"; then its docs, each opening in place under its title with **Edit** and **Delete** (see Docs in the page, below), and its pull requests with their state, when it has any. Descriptions, asks, answers and docs are rendered from Markdown (GitHub flavour: tables, code blocks, task lists). HTML written in them is shown as text, never run, and links open in a new tab. Images from other sites do not show: the page loads images only from its own address. The page follows the task like the board does: a new ask, an answer or a change of state shows within a few seconds. "Back to the board" returns to the board with the project you had chosen. A number that is not a task says "No such task". While the task is in Attention, the box to answer is under its open ask, as on the Attention screen (below); otherwise the task page only shows.
 
 ### Answering from the page
 
@@ -184,6 +184,17 @@ switch doc remove 2
 - `switch task show <task-id>` lists the task's docs. A task's docs move with it to another project. A project that has docs cannot be removed.
 
 Agents use docs too, through three tools: `doc_list` and `doc_read` reach every doc of the task's project (other tasks' docs are read only), and `doc_write` writes on the agent's own task or among the project's own docs, replacing a doc of the same title there. Agents are told to put long material in a doc and keep their asks short, and to look at the project's docs before starting, so a project doc is the place for context every task should know.
+
+### Docs in the page
+
+**Docs** in the header lists a project's own docs (`http://127.0.0.1:4747/docs?project=demo`; without a project, the default project's), most recently written first, each with how long ago and whether you or an agent wrote it last. **Project** chooses another one. A task's docs are on its task page instead. The list follows changes by itself: a doc written by an agent or from the command line appears within a few seconds.
+
+- A doc opens on its own page (`/docs/4`), rendered from Markdown like the task page: code blocks keep their alignment, HTML is shown as text, images from other sites do not show. A task doc names its task, with a link.
+- **New doc** writes a project doc: a title, the text as Markdown in a plain box, and **Preview** to see it rendered before saving (the preview is made in the page; nothing is sent). **Save** opens the new doc.
+- **Edit** opens the same box with the doc's title and text, a doc an agent wrote included; saving makes you its last writer. If the doc was written by anyone else after you opened it (an agent, the command line, another tab), the page says so, and **Save** is refused rather than overwriting it: your text stays in the box to copy.
+- **Delete** asks you to confirm (**Delete doc**, or **Cancel**), then deletes the doc for good.
+
+The page refuses the same things as `switch doc` (an empty title or text, a title already taken in the same place, a project that is archived), in the same words, and keeps what you typed. Docs are added to tasks from the command line or by agents; the page edits and deletes them.
 
 ### Tasks in a git repository
 

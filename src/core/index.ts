@@ -1487,9 +1487,19 @@ export class DocTitleTakenError extends Error {
 }
 
 export class UnknownDocError extends Error {
-  constructor(id: number) {
+  constructor(id: number | string) {
     super(`Doc ${id} does not exist.`);
     this.name = "UnknownDocError";
+  }
+}
+
+export class DocChangedError extends Error {
+  constructor(id: number, writtenBy: DocAuthor) {
+    super(
+      `Doc ${id} changed since you opened it (last written by ${writtenBy === "agent" ? "an agent" : "you, elsewhere"}); ` +
+        "your text was not saved.",
+    );
+    this.name = "DocChangedError";
   }
 }
 
@@ -1559,10 +1569,16 @@ function insertDoc(db: DatabaseSync, place: Place, title: string, body: string, 
   return toDoc(row);
 }
 
+// A doc's new `updated_at` on every write: now, but always later than before, by at
+// least a millisecond, so two writes in the same millisecond still differ and
+// `updated_at` serves as the doc's version (editDoc's `since`).
+const NEXT_DOC_UPDATE =
+  "MAX(strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '+0.001 seconds'))";
+
 function replaceBody(db: DatabaseSync, id: number, body: string, author: DocAuthor): Doc {
   const row = db
     .prepare(
-      `UPDATE docs SET body = ?, written_by = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      `UPDATE docs SET body = ?, written_by = ?, updated_at = ${NEXT_DOC_UPDATE}
        WHERE id = ? RETURNING ${DOC_COLUMNS}`,
     )
     .get(body, author, id) as unknown as DocRow;
@@ -1664,15 +1680,28 @@ export function readAgentDoc(db: DatabaseSync, taskId: number, id: number): Doc 
 }
 
 // The developer changes a doc's title, its body, or both. A title already taken
-// in the doc's place is refused.
-export function editDoc(db: DatabaseSync, id: number, change: { title?: string; body?: string }): Doc {
+// in the doc's place is refused. With `since` (the `updatedAt` read when the doc
+// was opened), a doc written by anyone in between is refused instead of overwritten.
+export function editDoc(
+  db: DatabaseSync,
+  id: number,
+  change: { title?: string; body?: string; since?: string },
+): Doc {
   const t = change.title === undefined ? undefined : checkTitle(change.title);
   const b = change.body === undefined ? undefined : checkBody(change.body);
   return inTransaction(db, () => {
     const current = db
-      .prepare("SELECT d.project_id, d.task_id, p.name FROM docs d JOIN projects p ON p.id = d.project_id WHERE d.id = ?")
-      .get(id) as { project_id: number; task_id: number | null; name: string } | undefined;
+      .prepare(
+        `SELECT d.project_id, d.task_id, d.updated_at, d.written_by, p.name
+         FROM docs d JOIN projects p ON p.id = d.project_id WHERE d.id = ?`,
+      )
+      .get(id) as
+      | { project_id: number; task_id: number | null; updated_at: string; written_by: DocAuthor; name: string }
+      | undefined;
     if (current === undefined) throw new UnknownDocError(id);
+    if (change.since !== undefined && change.since !== current.updated_at) {
+      throw new DocChangedError(id, current.written_by);
+    }
     if (t !== undefined) {
       const place = { projectId: current.project_id, projectName: current.name, taskId: current.task_id };
       const existing = docIdTitled(db, place, t);
@@ -1681,7 +1710,7 @@ export function editDoc(db: DatabaseSync, id: number, change: { title?: string; 
     const row = db
       .prepare(
         `UPDATE docs SET title = COALESCE(?, title), body = COALESCE(?, body), written_by = 'developer',
-                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                updated_at = ${NEXT_DOC_UPDATE}
          WHERE id = ? RETURNING ${DOC_COLUMNS}`,
       )
       .get(t ?? null, b ?? null, id) as unknown as DocRow;

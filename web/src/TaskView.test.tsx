@@ -45,11 +45,13 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
 const bare = (more: Partial<TaskDetail> = {}) =>
   detail({ dir: null, worktree: null, branch: null, model: null, asks: [], docs: [], pullRequests: [], ...more });
 
-/** The task alone. Its answer box sends requests, so it needs a query client like the application gives it. */
+/** The task alone. Its answer box and doc buttons send requests and its docs link to their editor, so it needs a query client and a router like the application gives it. */
 const renderTask = (task: TaskDetail) =>
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <Task task={task} now={NOW} />
+      <MemoryRouter>
+        <Task task={task} now={NOW} />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 
@@ -125,7 +127,9 @@ describe("Task", () => {
     expect(within(box).getByRole("textbox")).toBeTruthy();
     expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Answer", "Approve", "Close task"]);
     expect(within(answered).queryByRole("form")).toBeNull();
-    expect(document.querySelectorAll("form, textarea, button")).toHaveLength(5);
+    // Outside the docs (each has its own Delete), the box is the only thing to act with.
+    expect(section("Conversation").querySelectorAll("form, textarea, button")).toHaveLength(5);
+    expect(document.querySelectorAll("form, textarea, button")).toHaveLength(5 + detail().docs.length);
   });
 
   it("offers nothing to answer once the task left Attention with its ask open: it says never answered", () => {
@@ -134,7 +138,7 @@ describe("Task", () => {
       const open = document.querySelector("[data-ask='12-2']")!;
       expect(open.querySelector("[data-unanswered]")?.textContent, state).toBe("Never answered");
       expect(open.querySelector("[data-waiting]"), state).toBeNull();
-      expect(document.querySelector("button, form, input, textarea, select"), state).toBeNull();
+      expect(section("Conversation").querySelector("button, form, input, textarea, select"), state).toBeNull();
       cleanup();
     }
   });
