@@ -9,11 +9,19 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { basename } from "node:path";
 import {
+  askLabel,
   countOpenTasks,
+  getTask,
+  listAsksForTask,
+  listDocs,
   listProjects,
+  listPullRequests,
   listTasks,
   taskTitle,
   UnknownProjectError,
+  UnknownTaskError,
+  type DocAuthor,
+  type PullRequestState,
   type TaskState,
 } from "../core/index.js";
 
@@ -54,6 +62,39 @@ export interface TaskCard {
   model: string | null;
   /** When the task entered its state, as an ISO timestamp (UTC). */
   stateSince: string;
+}
+
+/** `GET /api/tasks/<number>`: everything the task page shows, what `switch task show` prints and more. */
+export interface TaskDetail {
+  id: number;
+  project: string;
+  state: TaskState;
+  /** When the task entered its state, as an ISO timestamp (UTC). */
+  stateSince: string;
+  createdAt: string;
+  title: string;
+  /** The full description, Markdown as written. */
+  description: string;
+  /** The directory given to `create`, the agent's worktree and its branch; each null when not recorded. */
+  dir: string | null;
+  worktree: string | null;
+  branch: string | null;
+  model: string | null;
+  /** Why the task failed; null unless it is Failed. */
+  failureReason: string | null;
+  /** Every ask, oldest first. `answer` and `answeredAt` are null while it is open. */
+  asks: {
+    /** The name `switch ask answer` takes, e.g. "3-1". */
+    label: string;
+    question: string;
+    createdAt: string;
+    answer: string | null;
+    answeredAt: string | null;
+  }[];
+  /** The task's docs with their Markdown bodies, in the order they were made. */
+  docs: { id: number; title: string; body: string; writtenBy: DocAuthor; updatedAt: string }[];
+  /** Its registered pull requests, in the order they were registered. */
+  pullRequests: { url: string; state: PullRequestState }[];
 }
 
 /** An unknown /api path or a refused request. */
@@ -212,6 +253,52 @@ export function pageApp(
     } catch (err) {
       if (err instanceof UnknownProjectError) return c.json({ error: err.message } satisfies ErrorResponse, 404);
       throw err;
+    }
+  });
+
+  // One task in full. Read in one transaction, so the parts agree with each other.
+  app.get("/api/tasks/:id", (c) => {
+    const text = c.req.param("id");
+    const noSuchTask = () => c.json({ error: `No such task: ${text}` } satisfies ErrorResponse, 404);
+    if (!/^[1-9]\d{0,14}$/.test(text)) return noSuchTask();
+    const id = Number(text);
+    db.exec("BEGIN");
+    try {
+      const t = getTask(db, id);
+      return c.json({
+        id: t.id,
+        project: t.project,
+        state: t.state,
+        stateSince: t.stateSince,
+        createdAt: t.createdAt,
+        title: taskTitle(t.description),
+        description: t.description,
+        dir: t.dir,
+        worktree: t.worktree,
+        branch: t.branch,
+        model: t.model,
+        failureReason: t.state === "failed" ? t.failureReason : null,
+        asks: listAsksForTask(db, id).map((a) => ({
+          label: askLabel(a),
+          question: a.question,
+          createdAt: a.createdAt,
+          answer: a.answer,
+          answeredAt: a.answeredAt,
+        })),
+        docs: listDocs(db, { task: id }).map(({ id, title, body, writtenBy, updatedAt }) => ({
+          id,
+          title,
+          body,
+          writtenBy,
+          updatedAt,
+        })),
+        pullRequests: listPullRequests(db, id).map(({ url, state }) => ({ url, state })),
+      } satisfies TaskDetail);
+    } catch (err) {
+      if (err instanceof UnknownTaskError) return noSuchTask();
+      throw err;
+    } finally {
+      db.exec("COMMIT");
     }
   });
 

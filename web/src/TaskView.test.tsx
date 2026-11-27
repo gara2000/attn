@@ -1,0 +1,262 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { BoardView } from "./BoardView.js";
+import { Task, TaskView } from "./TaskView.js";
+import type { TaskCard, TaskDetail } from "./api.js";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const NOW = Date.parse("2026-11-27T12:00:00.000Z");
+const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+
+const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
+  id: 12,
+  project: "demo",
+  state: "attention",
+  stateSince: ago(5),
+  createdAt: ago(600),
+  title: "Fruit",
+  description: "# Fruit\n\nAsk me **apples or pears**.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nA ──▶ B\n      ▲\n```\n\n<script>alert(1)</script>\n",
+  dir: "/Users/me/work/fruit",
+  worktree: "/Users/me/.switch/worktrees/task-12",
+  branch: "switch/task-12",
+  model: "haiku",
+  failureReason: null,
+  asks: [
+    { label: "12-1", question: "Apples or **pears**?", createdAt: ago(60), answer: "`pears`, please", answeredAt: ago(50) },
+    { label: "12-2", question: "Done. See the *pull request*.", createdAt: ago(5), answer: null, answeredAt: null },
+  ],
+  docs: [
+    { id: 4, title: "Plan", body: "## Steps\n\n1. Write the file", writtenBy: "agent", updatedAt: ago(55) },
+    { id: 6, title: "Notes", body: "Mine.", writtenBy: "developer", updatedAt: ago(20) },
+  ],
+  pullRequests: [
+    { url: "https://github.com/acme/fruit/pull/7", state: "merged" },
+    { url: "https://github.com/acme/fruit/pull/8", state: "open" },
+  ],
+  ...more,
+});
+
+const bare = (more: Partial<TaskDetail> = {}) =>
+  detail({ dir: null, worktree: null, branch: null, model: null, asks: [], docs: [], pullRequests: [], ...more });
+
+const section = (name: string) => screen.getByRole("region", { name });
+/** The facts shown, by name. */
+const facts = () =>
+  Object.fromEntries([...document.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]));
+
+describe("Task", () => {
+  it("heads the page with the task's name, its state and how long it has been there", () => {
+    render(<Task task={detail({ stateSince: ago(180) })} now={NOW} />);
+    expect(document.querySelector("header h1")?.textContent).toBe("demo#12");
+    expect(document.querySelector("[data-field=state]")?.textContent).toBe("Attention");
+    const time = document.querySelector("header time")!;
+    expect(time.textContent).toBe("for 3 h");
+    expect(time.getAttribute("datetime")).toBe(ago(180));
+  });
+
+  it("lists the facts: project, directory, worktree, branch, model, created", () => {
+    render(<Task task={detail()} now={NOW} />);
+    expect(facts()).toEqual({
+      Project: "demo",
+      Directory: "/Users/me/work/fruit",
+      Worktree: "/Users/me/.switch/worktrees/task-12",
+      Branch: "switch/task-12",
+      Model: "haiku",
+      Created: new Date(ago(600)).toLocaleString(),
+    });
+  });
+
+  it("leaves out the facts not recorded, and gives the reason when Failed", () => {
+    render(<Task task={bare()} now={NOW} />);
+    expect(Object.keys(facts())).toEqual(["Project", "Created"]);
+    cleanup();
+    render(<Task task={bare({ state: "failed", failureReason: "exited without asking" })} now={NOW} />);
+    expect(document.querySelector("[data-field=state]")?.textContent).toBe("Failed");
+    expect(facts().Failed).toBe("exited without asking");
+  });
+
+  it("renders the description from Markdown: heading, bold, table, code block, and a script tag as harmless text", () => {
+    render(<Task task={detail()} now={NOW} />);
+    const description = section("Description");
+    expect(within(description).getByRole("heading", { name: "Fruit" })).toBeTruthy();
+    expect(description.querySelector("strong")?.textContent).toBe("apples or pears");
+    expect(within(description).getAllByRole("cell").map((c) => c.textContent)).toEqual(["1", "2"]);
+    expect(description.querySelector("pre > code")?.textContent).toBe("A ──▶ B\n      ▲\n");
+    expect(document.querySelector("script")).toBeNull();
+    expect(description.textContent).toContain("<script>alert(1)</script>");
+  });
+
+  it("shows the conversation in order, each ask with its answer, both rendered, the open one marked as waiting for you", () => {
+    render(<Task task={detail()} now={NOW} />);
+    const asks = within(section("Conversation")).getAllByRole("listitem");
+    expect(asks.map((li) => li.getAttribute("data-ask"))).toEqual(["12-1", "12-2"]);
+
+    const [answered, open] = asks as [HTMLElement, HTMLElement];
+    expect(within(answered).getByText("ask 12-1")).toBeTruthy();
+    expect(answered.querySelector("strong")?.textContent).toBe("pears");
+    const answer = answered.querySelector("[data-answer]")!;
+    expect(answer.querySelector("code")?.textContent).toBe("pears");
+    expect(answer.textContent).toContain("You");
+    expect(answered.querySelector("[data-waiting]")).toBeNull();
+
+    expect(open.querySelector("em")?.textContent).toBe("pull request");
+    expect(open.querySelector("[data-waiting]")?.textContent).toBe("Waiting for you");
+    expect(open.querySelector("[data-answer]")).toBeNull();
+  });
+
+  it("says so when the agent has not asked anything", () => {
+    render(<Task task={bare()} now={NOW} />);
+    expect(within(section("Conversation")).getByText("The agent has not asked anything yet.")).toBeTruthy();
+  });
+
+  it("lists the docs by title, each opening rendered on the same page", () => {
+    render(<Task task={detail()} now={NOW} />);
+    const docs = within(section("Docs")).getAllByRole("listitem").filter((li) => li.hasAttribute("data-doc"));
+    expect(docs.map((li) => li.querySelector("summary span")?.textContent)).toEqual(["Plan", "Notes"]);
+    const plan = docs[0]!.querySelector("details")!;
+    expect(plan.open).toBe(false);
+    expect(plan.querySelector("summary")?.textContent).toContain("doc 4 · last written by the agent");
+    expect(docs[1]!.querySelector("summary")?.textContent).toContain("doc 6 · last written by you");
+    plan.open = true; // what a click on the title does in a browser
+    expect(within(plan).getByRole("heading", { level: 2, name: "Steps" })).toBeTruthy();
+    expect(within(plan).getByText("Write the file")).toBeTruthy();
+  });
+
+  it("lists the pull requests as links that open in a new tab, each with its state", () => {
+    render(<Task task={detail()} now={NOW} />);
+    const rows = within(section("Pull requests")).getAllByRole("listitem");
+    expect(
+      rows.map((li) => [li.querySelector("a")?.getAttribute("href"), li.querySelector("[data-field=pr-state]")?.textContent]),
+    ).toEqual([
+      ["https://github.com/acme/fruit/pull/7", "merged"],
+      ["https://github.com/acme/fruit/pull/8", "open"],
+    ]);
+    for (const a of section("Pull requests").querySelectorAll("a")) {
+      expect(a.target).toBe("_blank");
+      expect(a.rel).toBe("noopener noreferrer");
+    }
+  });
+
+  it("has no Docs or Pull requests section when the task has none", () => {
+    render(<Task task={bare()} now={NOW} />);
+    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Description", "Conversation"]);
+  });
+
+  it("offers no action: no button, no form, no input", () => {
+    render(<Task task={detail()} now={NOW} />);
+    expect(document.querySelector("button, form, input, textarea, select")).toBeNull();
+  });
+});
+
+/** Renders the application's routes at `address`, the API answered by `answer`. */
+function renderAt(address: string, answer: (url: URL) => unknown) {
+  const fetch = vi.fn(async (path: string) => {
+    const body = answer(new URL(path, "http://127.0.0.1"));
+    return body instanceof Response ? body : Response.json(body);
+  });
+  vi.stubGlobal("fetch", fetch);
+  let location = "";
+  function Address() {
+    const { pathname, search } = useLocation();
+    location = pathname + search;
+    return null;
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[address]}>
+        <Routes>
+          <Route path="/" element={<BoardView />} />
+          <Route path="/tasks/:id" element={<TaskView />} />
+        </Routes>
+        <Address />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return { client, requests: () => fetch.mock.calls.map(([path]) => path), address: () => location };
+}
+
+const noSuchTask = (id: string) => Response.json({ error: `No such task: ${id}` }, { status: 404 });
+
+describe("TaskView", () => {
+  it("shows the task its address names", async () => {
+    const view = renderAt("/tasks/12", () => detail());
+    expect(await screen.findByRole("heading", { level: 1, name: "demo#12" })).toBeTruthy();
+    expect(view.requests()).toEqual(["/api/tasks/12"]);
+  });
+
+  it("says clearly that there is no such task, without asking again, and still offers the way back", async () => {
+    const view = renderAt("/tasks/999", () => noSuchTask("999"));
+    expect(await screen.findByRole("heading", { level: 1, name: "No such task" })).toBeTruthy();
+    expect(screen.getByText("999")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Back to the board/ }).getAttribute("href")).toBe("/");
+    expect(view.requests()).toEqual(["/api/tasks/999"]);
+  });
+
+  it("says why when the task cannot be read for another reason", async () => {
+    renderAt("/tasks/12", () => Response.json({ error: "database is locked" }, { status: 500 }));
+    expect(await screen.findByText("Could not read the task: database is locked")).toBeTruthy();
+    expect(screen.queryByText("No such task")).toBeNull();
+  });
+
+  it("follows the task: a new ask, then its answer, show when the daemon says something changed", async () => {
+    let current = bare({ state: "doing" });
+    const view = renderAt("/tasks/12", () => current);
+    await screen.findByText("The agent has not asked anything yet.");
+
+    current = bare({ asks: [{ label: "12-1", question: "Apples or pears?", createdAt: ago(0), answer: null, answeredAt: null }] });
+    void view.client.invalidateQueries(); // what the "changed" event does (events.test.tsx)
+    expect(await screen.findByText("Waiting for you")).toBeTruthy();
+    expect(document.querySelector("[data-field=state]")?.textContent).toBe("Attention");
+
+    current = bare({
+      state: "ready",
+      asks: [{ label: "12-1", question: "Apples or pears?", createdAt: ago(0), answer: "pears", answeredAt: ago(0) }],
+    });
+    void view.client.invalidateQueries();
+    expect(await screen.findByText("pears")).toBeTruthy();
+    expect(screen.queryByText("Waiting for you")).toBeNull();
+    expect(document.querySelector("[data-field=state]")?.textContent).toBe("Ready");
+  });
+
+  it("keeps an opened doc open when the task is read again", async () => {
+    let current = detail();
+    const view = renderAt("/tasks/12", () => current);
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    const plan = () => document.querySelector<HTMLDetailsElement>("[data-doc='4'] details")!;
+    plan().open = true;
+    current = detail({ docs: [{ ...detail().docs[0]!, body: "## Steps\n\n1. Changed" }] });
+    void view.client.invalidateQueries();
+    expect(await screen.findByText("Changed")).toBeTruthy();
+    expect(plan().open).toBe(true);
+  });
+
+  it("is reached by clicking a card, and goes back to the board with the project still chosen", async () => {
+    const cards: TaskCard[] = [
+      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5) },
+    ];
+    const view = renderAt("/?project=demo&closed=1", (url) =>
+      url.pathname === "/api/projects"
+        ? [{ name: "demo", isDefault: false, openTasks: 1 }]
+        : url.pathname === "/api/tasks"
+          ? cards
+          : detail(),
+    );
+    fireEvent.click(await screen.findByRole("link", { name: "Fruit" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "demo#12" })).toBeTruthy();
+    expect(view.address()).toBe("/tasks/12?project=demo&closed=1");
+
+    fireEvent.click(screen.getByRole("link", { name: /Back to the board/ }));
+    await waitFor(() => expect(view.address()).toBe("/?project=demo&closed=1"));
+    await waitFor(() =>
+      expect((screen.getByRole("combobox", { name: "Project" }) as HTMLSelectElement).value).toBe("demo"),
+    );
+    expect((screen.getByRole("checkbox", { name: "Show closed" }) as HTMLInputElement).checked).toBe(true);
+  });
+});

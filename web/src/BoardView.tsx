@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import { projectsQuery, tasksQuery, type ProjectSummary, type TaskCard, type TaskState } from "./api.js";
 
 const OPEN_COLUMNS: { state: TaskState; title: string }[] = [
@@ -25,7 +25,7 @@ export function age(iso: string, now: number): string {
 }
 
 /** The current time, read again every `ms`, so the ages shown keep moving. */
-function useNow(ms = 30_000): number {
+export function useNow(ms = 30_000): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), ms);
@@ -35,8 +35,13 @@ function useNow(ms = 30_000): number {
 }
 
 function Card({ task, now }: { task: TaskCard; now: number }) {
+  // The board's own choices (project, closed) ride along in the task's address, so the way back keeps them.
+  const { search } = useLocation();
   return (
-    <li data-task={task.id} className="rounded border border-slate-200 bg-white p-3 shadow-sm">
+    <li
+      data-task={task.id}
+      className="relative rounded border border-slate-200 bg-white p-3 shadow-sm hover:border-slate-400"
+    >
       <div className="flex items-baseline justify-between gap-2 text-xs text-slate-500">
         <span className="font-mono">
           {task.project}#{task.id}
@@ -45,7 +50,12 @@ function Card({ task, now }: { task: TaskCard; now: number }) {
           {age(task.stateSince, now)}
         </time>
       </div>
-      <p className="mt-1 break-words text-sm">{task.title}</p>
+      <p className="mt-1 break-words text-sm">
+        {/* The link's box is stretched over the whole card, so a click anywhere opens the task. */}
+        <Link to={{ pathname: `/tasks/${task.id}`, search }} className="after:absolute after:inset-0">
+          {task.title}
+        </Link>
+      </p>
       {(task.folder !== null || task.model !== null) && (
         <div className="mt-2 flex flex-wrap gap-1 text-xs text-slate-600">
           {task.folder !== null && (
