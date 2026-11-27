@@ -61,7 +61,16 @@ import {
   UnknownTaskError,
   WorkingDirectoryError,
 } from "./core/index.js";
-import { daemonLogPath, isAlive, maxAgentsFrom, MaxAgentsError, readDaemonInfo } from "./daemon/control.js";
+import {
+  daemonLogPath,
+  type DaemonInfo,
+  isAlive,
+  maxAgentsFrom,
+  MaxAgentsError,
+  pagePortFrom,
+  PagePortError,
+  readDaemonInfo,
+} from "./daemon/control.js";
 import { startDaemon } from "./daemon/index.js";
 import { versionString } from "./version.js";
 
@@ -123,10 +132,12 @@ const USAGE = `Usage:
   switch start [--max-agents <n>] Start the daemon in the background; it runs
                                   agents on Ready tasks, up to <n> at the same
                                   time (default: SWITCH_MAX_AGENTS, else 10;
-                                  output: daemon.log in the data directory)
+                                  output: daemon.log in the data directory;
+                                  web page on port SWITCH_PORT, else 4747)
   switch stop                     Stop the background daemon
-  switch status                   Whether the daemon runs, its version, and how
-                                  many open tasks are in each state
+  switch status                   Whether the daemon runs, its version, the web
+                                  page's address, and how many open tasks are
+                                  in each state
   switch daemon [--max-agents <n>]
                                   Run the daemon in the foreground (until Ctrl-C)
   switch --version                Print the version and the commit it was built from
@@ -245,6 +256,13 @@ function logTail(path: string, from: number): string {
   return lines.slice(-LOG_TAIL_LINES).map((l) => l + "\n").join("");
 }
 
+/** "Page: <url>", or why the running daemon does not serve the page; empty for an older build's daemon.json. */
+function pageLine(info: DaemonInfo): string {
+  if (info.pageUrl !== undefined) return `Page: ${info.pageUrl}\n`;
+  if (info.pageError !== undefined) return `Page not available: ${info.pageError}\n`;
+  return "";
+}
+
 async function startInBackground(maxAgents: number): Promise<number> {
   const running = readDaemonInfo();
   if (running !== undefined) {
@@ -270,8 +288,9 @@ async function startInBackground(maxAgents: number): Promise<number> {
   child.unref();
   const deadline = Date.now() + START_WAIT_MS;
   while (Date.now() < deadline && !exited) {
-    if (readDaemonInfo()?.pid === child.pid) {
-      process.stdout.write(`Started (pid ${child.pid}). Log: ${log}\n`);
+    const info = readDaemonInfo();
+    if (info !== undefined && info.pid === child.pid) {
+      process.stdout.write(`Started (pid ${child.pid}). Log: ${log}\n${pageLine(info)}`);
       return 0;
     }
     await sleep(50);
@@ -318,7 +337,7 @@ function showStatus(): number {
       ? "Not running.\n"
       : `Running (pid ${running.pid}) since ${localMinute(running.startedAt)}, ${running.version}${
           limit === undefined ? "" : `, up to ${limit} agent${limit === 1 ? "" : "s"}`
-        }\n`,
+        }\n${pageLine(running)}`,
   );
   const db = openDatabase();
   const counts = countOpenTasks(db);
@@ -755,8 +774,9 @@ async function main(argv: string[]): Promise<number> {
       let maxAgents: number;
       try {
         maxAgents = maxAgentsFrom(maxAgentsOption);
+        pagePortFrom();
       } catch (err) {
-        if (!(err instanceof MaxAgentsError)) throw err;
+        if (!(err instanceof MaxAgentsError) && !(err instanceof PagePortError)) throw err;
         process.stderr.write(`${err.message}\n`);
         return 1;
       }
@@ -768,10 +788,12 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "daemon") {
     let maxAgents: number;
+    let pagePort: number;
     try {
       maxAgents = maxAgentsFrom(maxAgentsOption);
+      pagePort = pagePortFrom();
     } catch (err) {
-      if (!(err instanceof MaxAgentsError)) throw err;
+      if (!(err instanceof MaxAgentsError) && !(err instanceof PagePortError)) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;
     }
@@ -787,7 +809,7 @@ async function main(argv: string[]): Promise<number> {
     };
     let started: Awaited<ReturnType<typeof startDaemon>>;
     try {
-      started = await startDaemon({ version: versionString(), maxAgents });
+      started = await startDaemon({ version: versionString(), maxAgents, pagePort });
     } catch (err) {
       unlisten();
       throw err;

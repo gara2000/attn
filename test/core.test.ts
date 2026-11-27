@@ -186,13 +186,15 @@ describe("core", () => {
     db.close();
   });
 
-  it("counts open tasks by state in a fixed order, leaving out empty and closed states", () => {
+  it("counts open tasks by state in a fixed order, backlog first, leaving out empty and closed states", () => {
     const db = openDatabase();
     expect(countOpenTasks(db)).toEqual([]);
     for (const d of ["a", "b", "c", "d", "e"]) createTask(db, d, home);
     db.exec("UPDATE tasks SET state = 'failed' WHERE id = 1; UPDATE tasks SET state = 'attention' WHERE id IN (2, 3)");
     db.exec("UPDATE tasks SET state = 'dropped' WHERE id = 4");
+    createTask(db, "f", home, undefined, "backlog");
     expect(countOpenTasks(db)).toEqual([
+      { state: "backlog", count: 1 },
       { state: "ready", count: 1 },
       { state: "attention", count: 2 },
       { state: "failed", count: 1 },

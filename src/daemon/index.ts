@@ -33,7 +33,8 @@ import {
   type ClaimedTask,
   type Task,
 } from "../core/index.js";
-import { DEFAULT_MAX_AGENTS, isAlive, removeDaemonInfo, writeDaemonInfo } from "./control.js";
+import { DEFAULT_MAX_AGENTS, isAlive, pagePortFrom, removeDaemonInfo, writeDaemonInfo } from "./control.js";
+import type { PageListener } from "./page.js";
 import {
   addWorktree,
   baseRef,
@@ -58,11 +59,15 @@ export interface DaemonOptions {
   version?: string;
   /** How many agents may run at the same time. Default 10. */
   maxAgents?: number;
+  /** The web page's port on 127.0.0.1; 0 takes any free port. Default: SWITCH_PORT, else 4747. */
+  pagePort?: number;
 }
 
 export interface Daemon {
   /** The port of the agent tool endpoint on 127.0.0.1. */
   port: number;
+  /** The web page's address, or undefined when it could not be served. */
+  pageUrl?: string;
   /** Stop polling, kill every running agent (its task goes back to Ready unless it asked), remove daemon.json and daemon.pid. */
   stop(): Promise<void>;
 }
@@ -176,6 +181,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const print = options.print ?? ((line: string) => process.stdout.write(`${line}\n`));
   const say = (message: string) => print(`${new Date().toISOString()}  ${message}`);
   const maxAgents = options.maxAgents ?? DEFAULT_MAX_AGENTS;
+  const pagePort = options.pagePort ?? pagePortFrom();
 
   const notify = createNotifier(say);
 
@@ -216,19 +222,33 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const toResume = countTasksToResume(db);
   const left = toResume > 0 ? `, ${toResume} task(s) will resume` : "";
   const version = options.version ?? "switch";
+  const startedAt = new Date().toISOString();
+  // Without the page the daemon still runs agents: it says why the page is missing.
+  let page: PageListener | undefined;
+  let pageError: string | undefined;
+  try {
+    // Loaded here, not at the top: importing @hono/node-server's serve-static makes
+    // standard input non-blocking, which breaks the CLI's `--file -` in every other command.
+    const { startPageListener } = await import("./page.js");
+    page = await startPageListener(db, { port: pagePort, build: version, startedAt, maxAgents, watch: openDatabase() });
+  } catch (err) {
+    pageError = (err as Error).message;
+  }
   // Written once the daemon is up, so `switch start` can wait for it.
   try {
     writeDaemonInfo(
-      { pid: process.pid, version, startedAt: new Date().toISOString(), port: endpoint.port, maxAgents },
+      { pid: process.pid, version, startedAt, port: endpoint.port, maxAgents, pageUrl: page?.url, pageError },
       home,
     );
   } catch (err) {
+    await page?.close();
     await endpoint.close();
     db.close();
     rmSync(pidFile, { force: true });
     throw err;
   }
   say(`${version} started (tool endpoint on port ${endpoint.port}, up to ${maxAgents} agent${maxAgents === 1 ? "" : "s"}${left})`);
+  say(page !== undefined ? `Page: ${page.url}` : `Page not available: ${pageError}`);
   for (const line of leftovers) say(line);
 
   let stopping = false;
@@ -515,6 +535,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   let stopped: Promise<void> | undefined;
   const daemon: Daemon = {
     port: endpoint.port,
+    pageUrl: page?.url,
     stop() {
       stopped ??= (async () => {
         stopping = true;
@@ -531,6 +552,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             clearTimeout(force);
           }),
         );
+        await page?.close();
         await endpoint.close();
         removeDaemonInfo(home);
         rmSync(pidFile, { force: true });
