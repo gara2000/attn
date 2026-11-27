@@ -76,8 +76,8 @@ import { startDaemon } from "./daemon/index.js";
 import { versionString } from "./version.js";
 
 const USAGE = `Usage:
-  switch create [--backlog] [--project <name>] [--dir <path>] [--model <name>] "<description>"
-  switch create [--backlog] [--project <name>] [--dir <path>] [--model <name>] --file <path>
+  switch task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] "<description>"
+  switch task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] --file <path>
                                   Create a task in the project <name> (default:
                                   the default project); its agent works in <path>
                                   (default: the current directory) on the model
@@ -86,13 +86,28 @@ const USAGE = `Usage:
                                   reads the description from a file (--file -:
                                   from standard input) instead of the command line.
                                   --backlog creates it waiting, not Ready
-  switch ready <task-id>          Release a backlog task: set it Ready
-  switch tasks [--all] [--project <name>]
+  switch task list [--all] [--project <name>]
                                   List open tasks of every active project, shown
                                   as <project>#<number> (--all: closed tasks and
                                   archived projects too; --project: that
                                   project's only)
-  switch move <task-id> <project> Move a task, in any state, to another project
+  switch task show <task-id>      Show a task: its details, full description, and
+                                  every ask with its answer
+  switch task ready <task-id>     Release a backlog task: set it Ready
+  switch task move <task-id> <project>
+                                  Move a task, in any state, to another project
+  switch task close <task-id> [--drop]
+                                  Close a task as done (--drop: as dropped)
+  switch task retry <task-id> [--fresh]
+                                  Put a failed task back to work, resuming its
+                                  session (--fresh: start over in a new one)
+  switch ask list                 List the questions agents are waiting on
+  switch ask show <ask>           Show one ask (e.g. 3-1): its task, the question,
+                                  and your answer
+  switch ask answer <ask> "<text>"
+                                  Answer an ask; the agent resumes with it
+  switch ask answer <ask> --file <path>
+                                  Answer from a file (--file -: from standard input)
   switch project add <name>       Create a project (lowercase letters, digits and
                                   hyphens, up to 32)
   switch project list [--all]     List projects and their open tasks (--all:
@@ -115,16 +130,6 @@ const USAGE = `Usage:
   switch doc edit <doc-id> [--title "<title>"] [--file <path>]
                                   Change a doc's title, its text, or both
   switch doc remove <doc-id>      Delete a doc
-  switch asks                     List the questions agents are waiting on
-  switch show <task-id>           Show a task: its details, full description, and
-                                  every ask with its answer
-  switch answer <ask> "<text>"    Answer an ask (e.g. 3-1); the agent resumes with it
-  switch answer <ask> --file <path>
-                                  Answer from a file (--file -: from standard input)
-  switch close <task-id> [--drop] Close a task as done (--drop: as dropped)
-  switch retry <task-id> [--fresh]
-                                  Put a failed task back to work, resuming its
-                                  session (--fresh: start over in a new one)
   switch start [--max-agents <n>] Start the daemon in the background; it runs
                                   agents on Ready tasks, up to <n> at the same
                                   time (default: SWITCH_MAX_AGENTS, else 10;
@@ -139,12 +144,13 @@ const USAGE = `Usage:
   switch --version                Print the version and the commit it was built from
 `;
 
-const ANSWER_USAGE = `Usage: switch answer <ask> "<text>"\n       switch answer <ask> --file <path>\n`;
-const SHOW_USAGE = `Usage: switch show <task-id>\n`;
-const CLOSE_USAGE = `Usage: switch close <task-id> [--drop]\n`;
-const READY_USAGE = `Usage: switch ready <task-id>\n`;
-const RETRY_USAGE = `Usage: switch retry <task-id> [--fresh]\n`;
-const MOVE_USAGE = `Usage: switch move <task-id> <project>\n`;
+const ANSWER_USAGE = `Usage: switch ask answer <ask> "<text>"\n       switch ask answer <ask> --file <path>\n`;
+const SHOW_USAGE = `Usage: switch task show <task-id>\n`;
+const ASK_SHOW_USAGE = `Usage: switch ask show <ask>\n`;
+const CLOSE_USAGE = `Usage: switch task close <task-id> [--drop]\n`;
+const READY_USAGE = `Usage: switch task ready <task-id>\n`;
+const RETRY_USAGE = `Usage: switch task retry <task-id> [--fresh]\n`;
+const MOVE_USAGE = `Usage: switch task move <task-id> <project>\n`;
 const DOC_USAGE = `Usage:
   switch doc add --title "<title>" [--project <name> | --task <task-id>] --file <path>
   switch doc list [--project <name> | --task <task-id>]
@@ -152,6 +158,39 @@ const DOC_USAGE = `Usage:
   switch doc edit <doc-id> [--title "<title>"] [--file <path>]
   switch doc remove <doc-id>
 `;
+const TASK_USAGE = `Usage:
+  switch task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] "<description>" | --file <path>
+  switch task list [--all] [--project <name>]
+  switch task show <task-id>
+  switch task ready <task-id>
+  switch task move <task-id> <project>
+  switch task close <task-id> [--drop]
+  switch task retry <task-id> [--fresh]
+`;
+const ASK_USAGE = `Usage:
+  switch ask list
+  switch ask show <ask>
+  switch ask answer <ask> "<text>" | --file <path>
+`;
+
+// The subcommands of `switch task` and `switch ask`, with the usage printed for a missing or unknown one.
+const GROUPS: Record<string, { subcommands: string[]; usage: string }> = {
+  task: { subcommands: ["create", "list", "show", "ready", "move", "close", "retry"], usage: TASK_USAGE },
+  ask: { subcommands: ["list", "show", "answer"], usage: ASK_USAGE },
+};
+
+// The commands that moved under `task` and `ask`, with the form that replaces each.
+const MOVED: Record<string, string> = {
+  create: "task create",
+  tasks: "task list",
+  show: "task show",
+  ready: "task ready",
+  move: "task move",
+  close: "task close",
+  retry: "task retry",
+  asks: "ask list",
+  answer: "ask answer",
+};
 const PROJECT_USAGE = `Usage:
   switch project add <name>
   switch project list [--all]
@@ -377,13 +416,30 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  const [command, ...rest] = positionals;
+  let [command, ...rest] = positionals;
   if (command === undefined || help) {
     process.stdout.write(USAGE);
     return 0;
   }
 
-  if (command === "create") {
+  if (Object.hasOwn(MOVED, command)) {
+    process.stderr.write(`Unknown command: ${command}. Use "switch ${MOVED[command]}".\n`);
+    return 1;
+  }
+
+  // `task <sub>` and `ask <sub>` become the command "task <sub>" / "ask <sub>".
+  if (Object.hasOwn(GROUPS, command)) {
+    const group = GROUPS[command]!;
+    const [sub, ...args] = rest;
+    if (sub === undefined || !group.subcommands.includes(sub)) {
+      process.stderr.write(group.usage);
+      return 1;
+    }
+    command = `${command} ${sub}`;
+    rest = args;
+  }
+
+  if (command === "task create") {
     let description = rest.join(" ");
     if (file !== undefined) {
       if (rest.length > 0) {
@@ -402,7 +458,7 @@ async function main(argv: string[]): Promise<number> {
       }
     }
     if (description.trim() === "") {
-      process.stderr.write("A task description is required: switch create \"<description>\" or --file <path>\n");
+      process.stderr.write("A task description is required: switch task create \"<description>\" or --file <path>\n");
       return 1;
     }
     const db = openDatabase();
@@ -424,9 +480,9 @@ async function main(argv: string[]): Promise<number> {
     }
   }
 
-  if (command === "tasks") {
+  if (command === "task list") {
     if (rest.length > 0) {
-      process.stderr.write("Usage: switch tasks [--all] [--project <name>]\n");
+      process.stderr.write("Usage: switch task list [--all] [--project <name>]\n");
       return 1;
     }
     const db = openDatabase();
@@ -449,7 +505,7 @@ async function main(argv: string[]): Promise<number> {
     }
     if (tasks.length === 0) {
       process.stdout.write(all ? "No tasks.\n" : "No open tasks.\n");
-      if (anyClosed) process.stdout.write('Use "switch tasks --all" to see closed tasks.\n');
+      if (anyClosed) process.stdout.write('Use "switch task list --all" to see closed tasks.\n');
       return 0;
     }
     const labelWidth = Math.max(...tasks.map((t) => label(t).length));
@@ -464,7 +520,7 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  if (command === "asks") {
+  if (command === "ask list") {
     const db = openDatabase();
     const asks = listOpenAsks(db);
     db.close();
@@ -480,7 +536,42 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  if (command === "show") {
+  if (command === "ask show") {
+    const [id, ...extra] = rest;
+    const wanted = id === undefined ? undefined : parseAskLabel(id);
+    if (id === undefined || wanted === undefined || extra.length > 0) {
+      process.stderr.write(ASK_SHOW_USAGE);
+      return 1;
+    }
+    const db = openDatabase();
+    let task;
+    let ask;
+    try {
+      task = getTask(db, wanted.taskId);
+      ask = listAsksForTask(db, task.id)[wanted.seq - 1];
+    } catch (err) {
+      if (!(err instanceof UnknownTaskError)) throw err;
+    } finally {
+      db.close();
+    }
+    if (task === undefined || ask === undefined) {
+      process.stderr.write(`${new UnknownAskError(id).message}\n`);
+      return 1;
+    }
+    const lines = [
+      `Ask ${askLabel(ask)} · task ${label(task)} · ${task.state} · asked ${localMinute(ask.createdAt)}`,
+      oneLine(task.description),
+      "",
+      ask.question,
+      "",
+    ];
+    if (ask.answer !== null) lines.push("Your answer:", ask.answer);
+    else lines.push(task.state === "attention" ? "Waiting for your answer." : "Never answered.");
+    process.stdout.write(lines.join("\n") + "\n");
+    return 0;
+  }
+
+  if (command === "task show") {
     const [id, ...extra] = rest;
     if (id === undefined || !/^[1-9]\d*$/.test(id) || extra.length > 0) {
       process.stderr.write(SHOW_USAGE);
@@ -532,7 +623,7 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  if (command === "answer") {
+  if (command === "ask answer") {
     const [id, ...words] = rest;
     const label = id === undefined ? undefined : parseAskLabel(id);
     if (id === undefined || label === undefined || (words.length === 0 && file === undefined)) {
@@ -577,7 +668,7 @@ async function main(argv: string[]): Promise<number> {
     }
   }
 
-  if (command === "close") {
+  if (command === "task close") {
     const [id, ...extra] = rest;
     if (id === undefined || !/^[1-9]\d*$/.test(id) || extra.length > 0) {
       process.stderr.write(CLOSE_USAGE);
@@ -601,7 +692,7 @@ async function main(argv: string[]): Promise<number> {
     }
   }
 
-  if (command === "ready") {
+  if (command === "task ready") {
     const [id, ...extra] = rest;
     if (id === undefined || !/^[1-9]\d*$/.test(id) || extra.length > 0) {
       process.stderr.write(READY_USAGE);
@@ -622,7 +713,7 @@ async function main(argv: string[]): Promise<number> {
     }
   }
 
-  if (command === "retry") {
+  if (command === "task retry") {
     const [id, ...extra] = rest;
     if (id === undefined || !/^[1-9]\d*$/.test(id) || extra.length > 0) {
       process.stderr.write(RETRY_USAGE);
@@ -647,7 +738,7 @@ async function main(argv: string[]): Promise<number> {
     }
   }
 
-  if (command === "move") {
+  if (command === "task move") {
     const [id, name, ...extra] = rest;
     if (id === undefined || !/^[1-9]\d*$/.test(id) || name === undefined || extra.length > 0) {
       process.stderr.write(MOVE_USAGE);
