@@ -173,11 +173,18 @@ function oneLine(text: string): string {
   return flat.length > MAX_DESCRIPTION ? flat.slice(0, MAX_DESCRIPTION - 1) + "…" : flat;
 }
 
-/** Reads text from a file, or from standard input for "-"; on failure, the reason to print. */
-function readSource(file: string): { text: string } | { error: string } {
+/**
+ * Reads text from a file, or from standard input for "-"; on failure, the reason to print.
+ * Standard input is read as a stream: a synchronous read of fd 0 fails with EAGAIN when it is
+ * non-blocking and the writer has not caught up.
+ */
+async function readSource(file: string): Promise<{ text: string } | { error: string }> {
   const what = file === "-" ? "standard input" : file;
   try {
-    return { text: readFileSync(file === "-" ? 0 : file, "utf8") };
+    if (file !== "-") return { text: readFileSync(file, "utf8") };
+    const chunks: Buffer[] = [];
+    for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+    return { text: Buffer.concat(chunks).toString("utf8") };
   } catch (err) {
     return { error: `Cannot read ${what}: ${(err as NodeJS.ErrnoException).code ?? (err as Error).message}` };
   }
@@ -383,7 +390,7 @@ async function main(argv: string[]): Promise<number> {
         process.stderr.write("Give the description either as text or with --file, not both.\n");
         return 1;
       }
-      const read = readSource(file);
+      const read = await readSource(file);
       if ("error" in read) {
         process.stderr.write(`${read.error}\n`);
         return 1;
@@ -538,7 +545,7 @@ async function main(argv: string[]): Promise<number> {
         process.stderr.write("Give the answer either as text or with --file, not both.\n");
         return 1;
       }
-      const read = readSource(file);
+      const read = await readSource(file);
       if ("error" in read) {
         process.stderr.write(`${read.error}\n`);
         return 1;
@@ -800,10 +807,10 @@ function docPlace(doc: Doc): string {
 const ID = /^[1-9]\d*$/;
 
 // `switch doc <subcommand> ...`.
-function docCommand(
+async function docCommand(
   args: string[],
   options: { title?: string; file?: string; project?: string; task?: string },
-): number {
+): Promise<number> {
   const [sub, ...ids] = args;
   const fail = (message: string) => {
     process.stderr.write(message);
@@ -829,7 +836,7 @@ function docCommand(
   if (task !== undefined && !ID.test(task)) return fail(`"${task}" is not a task number.\n`);
   let body: string | undefined;
   if (file !== undefined) {
-    const read = readSource(file);
+    const read = await readSource(file);
     if ("error" in read) return fail(`${read.error}\n`);
     if (read.text.trim() === "") return fail(`The doc is empty: ${file === "-" ? "standard input" : file} has no text.\n`);
     body = read.text;

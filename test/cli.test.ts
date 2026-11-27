@@ -1227,6 +1227,27 @@ describe("cli", () => {
       expect(sw("show", "1").out).toContain("Docs:\n  2  Plan v2\n");
     });
 
+    it("reads --file - to the end when standard input is non-blocking and the writer is slow", async () => {
+      // Touching process.stdin on a pipe sets fd 0 non-blocking, as importing the
+      // static-file server does; a synchronous read then fails with EAGAIN.
+      const child = spawn(
+        process.execPath,
+        ["--import", "data:text/javascript,process.stdin", CLI, "doc", "add", "--title", "Big", "--file", "-"],
+        { env: { ...process.env, SWITCH_HOME: home } },
+      );
+      let out = "";
+      let err = "";
+      child.stdout.on("data", (chunk) => (out += chunk));
+      child.stderr.on("data", (chunk) => (err += chunk));
+      const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+      const half = "x".repeat(90_000) + "\n";
+      child.stdin.write(half);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      child.stdin.end(half);
+      expect({ code: await exited, out, err }).toEqual({ code: 0, out: "Added doc 1 to default.\n", err: "" });
+      expect(run("doc", "show", "1").out).toContain(half + half);
+    });
+
     it("leaves Docs out of show for a task with none, and says so when there are no docs", () => {
       run("create", "a");
       expect(run("show", "1").out).not.toContain("Docs:");
