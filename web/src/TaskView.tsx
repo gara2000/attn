@@ -156,7 +156,7 @@ function PullRequests({ pullRequests }: { pullRequests: TaskDetail["pullRequests
   );
 }
 
-/** Everything about one task, top to bottom: heading, facts, description, conversation, docs (each with Edit and Delete), pull requests. */
+/** Everything about one task, top to bottom: heading, facts, description, pull requests, docs (each with Edit and Delete), conversation. */
 export function Task({ task, now }: { task: TaskDetail; now: number }) {
   return (
     <article className="max-w-4xl">
@@ -178,19 +178,19 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
       <Section title="Description">
         <Markdown text={task.description} />
       </Section>
-      <Section title="Conversation">
-        <Conversation task={task} />
-      </Section>
-      {task.docs.length > 0 && (
-        <Section title="Docs">
-          <Docs task={task} />
-        </Section>
-      )}
       {task.pullRequests.length > 0 && (
         <Section title="Pull requests">
           <PullRequests pullRequests={task.pullRequests} />
         </Section>
       )}
+      {task.docs.length > 0 && (
+        <Section title="Docs">
+          <Docs task={task} />
+        </Section>
+      )}
+      <Section title="Conversation">
+        <Conversation task={task} />
+      </Section>
     </article>
   );
 }
