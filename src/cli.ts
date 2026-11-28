@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
@@ -76,6 +77,7 @@ import {
   readDaemonInfo,
 } from "./daemon/control.js";
 import { startDaemon } from "./daemon/index.js";
+import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
 import { versionString } from "./version.js";
 
 const USAGE = `Usage:
@@ -104,6 +106,13 @@ const USAGE = `Usage:
   switch task retry <task-id> [--fresh]
                                   Put a failed task back to work, resuming its
                                   session (--fresh: start over in a new one)
+  switch task watch <task-id> [--all] [--follow]
+                                  Follow what a task's agent does, as it
+                                  happens: its text, its actions, how each run
+                                  ends. Starts at the task's last run (--all:
+                                  the first), exits when the task is not
+                                  working (--follow: stay open and wait for the
+                                  next run). Ctrl-C leaves it; it only reads
   switch ask list                 List the questions agents are waiting on
   switch ask show <ask>           Show one ask (e.g. 3-1): its task, the question,
                                   and your answer
@@ -156,6 +165,7 @@ const SHOW_USAGE = `Usage: switch task show <task-id>\n`;
 const ASK_SHOW_USAGE = `Usage: switch ask show <ask>\n`;
 const CLOSE_USAGE = `Usage: switch task close <task-id> [--drop]\n`;
 const READY_USAGE = `Usage: switch task ready <task-id>\n`;
+const WATCH_USAGE = `Usage: switch task watch <task-id> [--all] [--follow]\n`;
 const RETRY_USAGE = `Usage: switch task retry <task-id> [--fresh]\n`;
 const MOVE_USAGE = `Usage: switch task move <task-id> <project>\n`;
 const DOC_USAGE = `Usage:
@@ -173,6 +183,7 @@ const TASK_USAGE = `Usage:
   switch task move <task-id> <project>
   switch task close <task-id> [--drop]
   switch task retry <task-id> [--fresh]
+  switch task watch <task-id> [--all] [--follow]
 `;
 const ASK_USAGE = `Usage:
   switch ask list
@@ -182,7 +193,7 @@ const ASK_USAGE = `Usage:
 
 // The subcommands of `switch task` and `switch ask`, with the usage printed for a missing or unknown one.
 const GROUPS: Record<string, { subcommands: string[]; usage: string }> = {
-  task: { subcommands: ["create", "list", "show", "ready", "move", "close", "retry"], usage: TASK_USAGE },
+  task: { subcommands: ["create", "list", "show", "ready", "move", "close", "retry", "watch"], usage: TASK_USAGE },
   ask: { subcommands: ["list", "show", "answer"], usage: ASK_USAGE },
 };
 
@@ -365,12 +376,97 @@ function showStatus(): number {
   return 0;
 }
 
+function taskState(id: number): string | undefined {
+  const db = openDatabase();
+  try {
+    return getTask(db, id).state;
+  } catch (err) {
+    if (err instanceof UnknownTaskError) return undefined;
+    throw err;
+  } finally {
+    db.close();
+  }
+}
+
+/** Print a task's log as readable blocks, then follow the file while the task is doing (or with --follow). Only reads. */
+async function watchTask(id: number, opts: { all: boolean; follow: boolean }): Promise<number> {
+  if (taskState(id) === undefined) {
+    process.stderr.write(`${new UnknownTaskError(id).message}\n`);
+    return 1;
+  }
+  const logPath = join(switchHome(), "logs", `task-${id}.log`);
+  const colour = process.stdout.isTTY === true && !process.env.NO_COLOR;
+  process.stdout.on("error", () => process.exit(0)); // the reader of a pipe went away
+  const renderer = createRenderer();
+  let offset = 0;
+  let pending = Buffer.alloc(0);
+  let first = true; // the first chunk decides where to start
+  let announced = false;
+
+  const emit = (lines: string[]) => {
+    for (const line of lines) {
+      for (const block of renderer.render(line)) process.stdout.write(formatBlock(block, colour) + "\n");
+    }
+  };
+  const drain = () => {
+    if (!existsSync(logPath)) return;
+    const size = statSync(logPath).size;
+    if (size < offset) {
+      offset = 0;
+      pending = Buffer.alloc(0);
+    }
+    if (size > offset) {
+      const chunk = Buffer.alloc(size - offset);
+      const fd = openSync(logPath, "r");
+      try {
+        readSync(fd, chunk, 0, chunk.length, offset);
+      } finally {
+        closeSync(fd);
+      }
+      offset = size;
+      pending = Buffer.concat([pending, chunk]);
+    }
+    const end = pending.lastIndexOf(10);
+    if (end < 0) return;
+    let lines = pending.subarray(0, end).toString("utf8").split("\n");
+    pending = pending.subarray(end + 1);
+    if (first) {
+      first = false;
+      if (!opts.all) {
+        const start = lines.findLastIndex(isRunStart);
+        if (start > 0) lines = lines.slice(start);
+      }
+    }
+    emit(lines);
+  };
+
+  for (;;) {
+    const state = taskState(id);
+    if (state === undefined) return 0; // removed while watching
+    drain();
+    if (state !== "doing" && !opts.follow) {
+      if (!existsSync(logPath) && !announced) {
+        process.stdout.write(`Task ${id} has no log yet (it is ${state}).\n`);
+      } else {
+        process.stdout.write(`Task ${id} is ${state}.\n`);
+      }
+      return 0;
+    }
+    if (!existsSync(logPath) && !announced) {
+      announced = true;
+      process.stdout.write(`Task ${id} has no log yet (it is ${state}); waiting for it.\n`);
+    }
+    await sleep(300);
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   let positionals: string[];
   let help: boolean;
   let all: boolean;
   let drop: boolean;
   let fresh: boolean;
+  let follow: boolean;
   let backlog: boolean;
   let version: boolean;
   let dir: string | undefined;
@@ -391,6 +487,7 @@ async function main(argv: string[]): Promise<number> {
         all: { type: "boolean" },
         drop: { type: "boolean" },
         fresh: { type: "boolean" },
+        follow: { type: "boolean" },
         backlog: { type: "boolean" },
         version: { type: "boolean", short: "v" },
         dir: { type: "string" },
@@ -409,6 +506,7 @@ async function main(argv: string[]): Promise<number> {
     all = parsed.values.all === true;
     drop = parsed.values.drop === true;
     fresh = parsed.values.fresh === true;
+    follow = parsed.values.follow === true;
     backlog = parsed.values.backlog === true;
     version = parsed.values.version === true;
     dir = parsed.values.dir;
@@ -725,6 +823,15 @@ async function main(argv: string[]): Promise<number> {
     } finally {
       db.close();
     }
+  }
+
+  if (command === "task watch") {
+    const [id, ...extra] = rest;
+    if (id === undefined || !/^[1-9]\d*$/.test(id) || extra.length > 0) {
+      process.stderr.write(WATCH_USAGE);
+      return 1;
+    }
+    return watchTask(Number(id), { all, follow });
   }
 
   if (command === "task retry") {

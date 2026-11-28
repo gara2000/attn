@@ -237,6 +237,18 @@ To look at the work, `cd` to the worktree, or from your checkout `git log switch
 
 An answered task goes back to Ready and is resumed before any task not yet started, even if you answered while the daemon was stopped.
 
+### Watching an agent
+
+An agent in Doing is quiet until it asks or opens a pull request. To see what it is doing, from a second terminal:
+
+```bash
+switch task watch 1            # what the agent says, each action it takes, how each run ends; stays open while the task is Doing
+switch task watch 1 --all      # from the task's first run, not its last
+switch task watch 1 --follow   # stay open even when the task is not working, waiting for the next run
+```
+
+It reads the task's log (`logs/task-<id>.log` in the data directory) and prints it in a readable form: the agent's text, one line per action (the command, the file, the question), the result of an action only when it failed, and where each run starts and ends, with its duration and cost. Everything else in the log is left out. On a task that is not working it prints what is there and exits, saying the task's state. Ctrl-C leaves it; it never changes the task or the agent. Colours are used only on a terminal.
+
 A Failed task can be put back to work:
 
 ```bash
