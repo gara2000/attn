@@ -100,6 +100,8 @@ export interface TaskCard {
   model: string | null;
   /** When the task entered its state, as an ISO timestamp (UTC). */
   stateSince: string;
+  /** Filed by an agent with `file_triage`. */
+  triage: boolean;
 }
 
 /** `GET /api/tasks/<number>`: everything the task page shows, what `switch task show` prints and more. */
@@ -109,6 +111,8 @@ export interface TaskDetail {
   state: TaskState;
   /** When the task entered its state, as an ISO timestamp (UTC). */
   stateSince: string;
+  /** Filed by an agent with `file_triage`. */
+  triage: boolean;
   createdAt: string;
   title: string;
   /** The full description, Markdown as written. */
@@ -462,6 +466,7 @@ export function pageApp(
           folder: t.dir === null ? null : basename(t.dir),
           model: t.model,
           stateSince: t.stateSince,
+          triage: t.triage,
         })) satisfies TaskCard[],
       );
     } catch (err) {
@@ -484,6 +489,7 @@ export function pageApp(
         project: t.project,
         state: t.state,
         stateSince: t.stateSince,
+        triage: t.triage,
         createdAt: t.createdAt,
         title: taskTitle(t.description),
         description: t.description,

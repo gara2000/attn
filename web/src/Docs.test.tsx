@@ -53,6 +53,7 @@ const task = (): TaskDetail => ({
   project: "demo",
   state: "ready",
   stateSince: minutesAgo(5),
+  triage: false,
   createdAt: minutesAgo(600),
   title: "Fruit",
   description: "Fruit",

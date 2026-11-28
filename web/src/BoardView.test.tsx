@@ -21,6 +21,7 @@ const card = (id: number, state: TaskCard["state"], more: Partial<TaskCard> = {}
   folder: "work",
   model: null,
   stateSince: ago(5),
+  triage: false,
   ...more,
 });
 
@@ -108,6 +109,14 @@ describe("Board", () => {
     const backlog = within(screen.getByRole("region", { name: "Backlog" })).getByRole("listitem");
     expect(within(backlog).getByText("demo#1")).toBeTruthy();
     expect(backlog.querySelector("[data-field=model]")).toBeNull();
+  });
+
+  it("marks a triage task's card, and no other", () => {
+    renderBoard([card(1, "backlog", { triage: true, folder: null }), card(2, "ready")], false);
+    const backlog = within(screen.getByRole("region", { name: "Backlog" })).getByRole("listitem");
+    expect(backlog.querySelector("[data-field=triage]")?.textContent).toBe("triage");
+    const ready = within(screen.getByRole("region", { name: "Ready" })).getByRole("listitem");
+    expect(ready.querySelector("[data-field=triage]")).toBeNull();
   });
 
   it("shows a task's text as text, never as HTML, and a card offers its link and its menu, closed", () => {

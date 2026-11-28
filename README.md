@@ -82,6 +82,8 @@ switch task ready 2                                 # Task 2 is ready.
 
 An agent can open tasks too, with its `create_task` tool, when its task asks for follow-up work or a plan split into pieces. Such a task always waits in the backlog until you make it ready; it is in the same project and directory as the task that created it (the directory that task was created with, not its worktree), unless the agent names others, and runs on the default model unless it names one. `switch task list` marks it `(from demo#1)` and `switch task show` says `Created by: demo#1`. One task can create at most 20.
 
+An agent that notices a problem outside its task (a bug, a wrong doc) files it with its `file_triage` tool, instead of fixing it. The agent gives only the description; Switch does the rest, so nothing is left to the agent: the task is always in the backlog, in the same project and directory as the task that filed it, on the default model, and marked as triage. `switch task list` marks it `(triage from demo#1)`, `switch task show` says `Triage: filed by demo#1`, and the page shows a `triage` badge on its card and its screen. The mark stays when you make the task ready. Triage tasks count towards the same 20.
+
 A longer description can come from a file, or from standard input with `--file -`; it is stored as written (line breaks kept, trimmed at both ends), and `switch task list` shows its first non-empty line without a leading `#`. Give either text or `--file`, not both; a missing file or an empty one is refused:
 
 ```bash

@@ -202,6 +202,11 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
         <span data-field="state" className={`rounded px-2 py-0.5 text-sm font-medium ${STATE_COLOUR[task.state]}`}>
           {STATE_NAME[task.state]}
         </span>
+        {task.triage && (
+          <span data-field="triage" title="Filed by an agent while working" className="rounded bg-amber-100 px-2 py-0.5 text-sm font-medium text-amber-800">
+            triage
+          </span>
+        )}
         <time className="text-sm text-slate-500" dateTime={task.stateSince} title={local(task.stateSince)}>
           for {age(task.stateSince, now)}
         </time>

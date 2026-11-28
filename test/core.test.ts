@@ -97,6 +97,7 @@ import {
   writeAgentDoc,
   countTasksCreatedBy,
   createTaskForAgent,
+  fileTriageTask,
   EmptyDescriptionError,
   MAX_TASKS_CREATED_BY_TASK,
   TaskLimitError,
@@ -118,12 +119,13 @@ const version = (db: ReturnType<typeof openDatabase>) =>
 
 // Every task row with its project and creator columns left out, for comparing with
 // a database from before projects (step 11), whose rows all land in the default
-// project, id 1, record no creator (step 13), and entered their state when they
-// were created, for all the upgrade knows (step 14).
+// project, id 1, record no creator (step 13), entered their state when they
+// were created, for all the upgrade knows (step 14), and are not triage (step 16).
 const tasksWithoutProject = (db: ReturnType<typeof openDatabase>) =>
   (db.prepare("SELECT * FROM tasks ORDER BY id").all() as Record<string, unknown>[]).map(
-    ({ project_id, created_by, state_since, ...rest }) => {
+    ({ project_id, created_by, state_since, triage, ...rest }) => {
       expect(project_id).toBe(1);
+      expect(triage).toBe(0);
       expect(state_since).toBe(rest.created_at);
       expect(created_by).toBeNull();
       return rest;
@@ -131,9 +133,9 @@ const tasksWithoutProject = (db: ReturnType<typeof openDatabase>) =>
   );
 
 describe("core", () => {
-  it("creates the tables and sets user_version 15 on a new database", () => {
+  it("creates the tables and sets user_version 16 on a new database", () => {
     const db = openDatabase();
-    expect(version(db)).toBe(15);
+    expect(version(db)).toBe(16);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'tasks'").get()).toBeTruthy();
     db.close();
   });
@@ -141,7 +143,7 @@ describe("core", () => {
   it("does not re-apply steps when opened twice", () => {
     openDatabase().close();
     const db = openDatabase();
-    expect(version(db)).toBe(15);
+    expect(version(db)).toBe(16);
     db.close();
   });
 
@@ -191,7 +193,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 7");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(15);
+    expect(version(db)).toBe(16);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old task", model: null }]);
     db.close();
   });
@@ -244,7 +246,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 5");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(15);
+    expect(version(db)).toBe(16);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", dir: null, worktree: null, branch: null },
     ]);
@@ -307,7 +309,7 @@ describe("core", () => {
     old.exec("PRAGMA user_version = 1");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(15);
+    expect(version(db)).toBe(16);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", state: "ready", sessionId: null, failureReason: null },
     ]);
@@ -400,7 +402,7 @@ describe("asks", () => {
     old.exec("PRAGMA user_version = 2");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(15);
+    expect(version(db)).toBe(16);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", failureReason: "boom" }]);
     expect(asksRows(db)).toEqual([]);
     db.close();
@@ -526,7 +528,7 @@ describe("answers", () => {
     old.exec("PRAGMA user_version = 3");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(15);
+    expect(version(db)).toBe(16);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", state: "attention", sessionId: "s-1" }]);
     expect(asksRows(db)).toMatchObject([
       { id: 1, task_id: 1, question: "old question", answer: null, delivered_at: null },
@@ -744,7 +746,7 @@ describe("closing", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(15);
+    expect(version(db)).toBe(16);
     expect({ ...snapshot(db), tasks: tasksWithoutProject(db) }).toEqual(before);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(db.prepare("PRAGMA foreign_key_list(asks)").all()).toMatchObject([
@@ -1048,7 +1050,7 @@ describe("backup before a schema change", () => {
   it("copies an older database aside before upgrading it", () => {
     makeV1Database();
     const db = openDatabase();
-    expect(version(db)).toBe(15);
+    expect(version(db)).toBe(16);
     db.close();
     const files = backups();
     expect(files).toHaveLength(1);
@@ -1285,7 +1287,7 @@ describe("backlog", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(15);
+    expect(version(db)).toBe(16);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
     expect(db.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before.asks);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -1313,7 +1315,7 @@ describe("pull requests", () => {
     first.exec("INSERT INTO tasks (description) VALUES ('kept'); PRAGMA user_version = 9");
     first.close();
     const db = openDatabase();
-    expect(version(db)).toBe(15);
+    expect(version(db)).toBe(16);
     expect(listTasks(db).map((t) => t.description)).toEqual(["kept"]);
     expect(listPullRequests(db, 1)).toEqual([]);
     db.close();
@@ -1566,7 +1568,7 @@ describe("projects", () => {
     };
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(15);
+    expect(version(db)).toBe(16);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
     expect(db.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before.asks);
     expect(db.prepare("SELECT * FROM pull_requests ORDER BY id").all()).toEqual(before.pullRequests);
@@ -1956,11 +1958,11 @@ describe("docs", () => {
     addDoc(made, { task: 1 }, "Plan", "p");
     made.close();
     const old = new DatabaseSync(join(home, "switch.db"));
-    old.exec("ALTER TABLE docs DROP COLUMN folder; PRAGMA user_version = 14");
+    old.exec("ALTER TABLE docs DROP COLUMN folder; ALTER TABLE tasks DROP COLUMN triage; PRAGMA user_version = 14");
     const before = old.prepare("SELECT * FROM docs ORDER BY id").all();
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(15);
+    expect(version(db)).toBe(16);
     const after = db.prepare("SELECT * FROM docs ORDER BY id").all() as Record<string, unknown>[];
     expect(after.map(({ folder, ...rest }) => (expect(folder).toBeNull(), rest))).toEqual(before);
     expect(listDocs(db, { project: "demo" }).map((d) => [d.title, d.folder])).toEqual([["Rules", null], ["Plan", null]]);
@@ -2214,6 +2216,82 @@ describe("tasks created by agents", () => {
     expect(getTask(db, 2).state).toBe("backlog");
     readyTask(db, 2);
     expect(claimNextReadyTask(db)).toMatchObject({ id: 2, state: "doing", createdBy: 1 });
+    db.close();
+  });
+
+  it("files a triage task from a description alone: backlog, marked, the caller's project and directory, no model", () => {
+    const db = setUp();
+    recordWorktree(db, 1, join(home, "worktrees", "task-1"), "switch/task-1");
+    const task = fileTriageTask(db, 1, "  README has a typo  ");
+    expect(task).toMatchObject({
+      id: 2,
+      description: "README has a typo",
+      state: "backlog",
+      triage: true,
+      createdBy: 1,
+      project: "demo",
+      dir: join(home, "repo"),
+      model: null,
+    });
+    expect(getTask(db, 2)).toEqual(task);
+    expect(claimNextReadyTask(db)).toBeUndefined();
+    db.close();
+  });
+
+  it("marks no other task as triage: the developer's, and one made with create_task", () => {
+    const db = setUp();
+    expect(getTask(db, 1).triage).toBe(false);
+    expect(createTaskForAgent(db, 1, { description: "follow-up" }).triage).toBe(false);
+    expect(createTask(db, "mine", home, undefined, "backlog").triage).toBe(false);
+    db.close();
+  });
+
+  it("keeps the triage mark when the task is made ready, moved and closed", () => {
+    const db = setUp();
+    fileTriageTask(db, 1, "noticed");
+    readyTask(db, 2);
+    moveTask(db, 2, "default");
+    expect(getTask(db, 2)).toMatchObject({ state: "ready", project: "default", triage: true, createdBy: 1 });
+    closeTask(db, 2, "done");
+    expect(getTask(db, 2).triage).toBe(true);
+    db.close();
+  });
+
+  it("refuses a triage task with a blank description, or from a task of an archived project", () => {
+    const db = setUp();
+    expect(() => fileTriageTask(db, 1, " \n ")).toThrow(EmptyDescriptionError);
+    failTask(db, 1, "stopped");
+    closeTask(db, 1, "dropped");
+    archiveProject(db, "demo");
+    expect(() => fileTriageTask(db, 1, "x")).toThrow(ProjectArchivedError);
+    expect(listTasks(db, { all: true })).toHaveLength(1);
+    db.close();
+  });
+
+  it(`counts triage tasks and created tasks together towards the ${MAX_TASKS_CREATED_BY_TASK} of one caller`, () => {
+    const db = setUp();
+    for (let i = 0; i < MAX_TASKS_CREATED_BY_TASK - 1; i++) createTaskForAgent(db, 1, { description: `t${i}` });
+    fileTriageTask(db, 1, "the last one");
+    expect(() => fileTriageTask(db, 1, "one more")).toThrow(TaskLimitError);
+    expect(() => createTaskForAgent(db, 1, { description: "one more" })).toThrow(TaskLimitError);
+    expect(countTasksCreatedBy(db, 1)).toBe(MAX_TASKS_CREATED_BY_TASK);
+    db.close();
+  });
+
+  it("upgrades a step-15 database: every task is kept and none is triage", () => {
+    const made = setUp();
+    createTaskForAgent(made, 1, { description: "follow-up" });
+    made.close();
+    const old = new DatabaseSync(join(home, "switch.db"));
+    old.exec("ALTER TABLE tasks DROP COLUMN triage; PRAGMA user_version = 15");
+    const before = old.prepare("SELECT * FROM tasks ORDER BY id").all();
+    old.close();
+    const db = openDatabase();
+    expect(version(db)).toBe(16);
+    const after = db.prepare("SELECT * FROM tasks ORDER BY id").all() as Record<string, unknown>[];
+    expect(after.map(({ triage, ...rest }) => (expect(triage).toBe(0), rest))).toEqual(before);
+    expect(listTasks(db).map((t) => t.triage)).toEqual([false, false]);
+    expect(() => db.exec("UPDATE tasks SET triage = 2 WHERE id = 1")).toThrow();
     db.close();
   });
 });
