@@ -172,6 +172,8 @@ export interface DocSummary {
   title: string;
   /** For a task doc, its task's number and first line; null for a project doc. */
   task: { id: number; title: string } | null;
+  /** The folder of a project doc; null when it has none (always for a task doc). */
+  folder: string | null;
   writtenBy: DocAuthor;
   /** When it was last written, as an ISO timestamp (UTC); also its version, sent back as `since` to edit it. */
   updatedAt: string;
@@ -186,6 +188,8 @@ export interface DocDetail {
   project: string;
   /** The task it belongs to; null for a project doc. */
   taskId: number | null;
+  /** The folder of a project doc; null when it has none. */
+  folder: string | null;
   writtenBy: DocAuthor;
   createdAt: string;
   updatedAt: string;
@@ -393,6 +397,7 @@ const docDetail = (d: Doc): DocDetail => ({
   body: d.body,
   project: d.project,
   taskId: d.taskId,
+  folder: d.folder,
   writtenBy: d.writtenBy,
   createdAt: d.createdAt,
   updatedAt: d.updatedAt,
@@ -623,10 +628,11 @@ export function pageApp(
       };
       const docs = listDocs(db, { project: c.req.param("name") })
         .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : b.id - a.id))
-        .map(({ id, title, taskId, writtenBy, updatedAt }) => ({
+        .map(({ id, title, taskId, folder, writtenBy, updatedAt }) => ({
           id,
           title,
           task: taskId === null ? null : taskOf(taskId),
+          folder,
           writtenBy,
           updatedAt,
         }));

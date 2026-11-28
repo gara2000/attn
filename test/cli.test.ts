@@ -90,7 +90,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 14; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 15; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("task", "list").err).toBe("");
@@ -1305,6 +1305,51 @@ describe("cli", () => {
       expect(sw("task", "show", "1").out).toContain("Docs:\n  2  Plan v2\n");
     });
 
+    it("puts project docs in folders, lists them grouped, moves a doc and takes it out", () => {
+      const dir = join(home, "w");
+      mkdirSync(dir);
+      const sw = (...args: string[]) => runIn(dir, ...args);
+      writeFileSync(join(dir, "t.md"), "# Test\n");
+      sw("project", "add", "demo");
+      expect(sw("doc", "add", "--project", "demo", "--folder", "adr", "--title", "0001 Stack", "--file", "t.md")).toMatchObject(
+        ok("Added doc 1 to demo.\n"),
+      );
+      sw("doc", "add", "--project", "demo", "--folder", "roadmap", "--title", "Stages", "--file", "t.md");
+      sw("doc", "add", "--project", "demo", "--title", "No folder", "--file", "t.md");
+      pinTimes();
+      expect(sw("doc", "list", "--project", "demo")).toMatchObject(
+        ok(`3  No folder       demo  ${local}\n1  adr/0001 Stack  demo  ${local}\n2  roadmap/Stages  demo  ${local}\n`),
+      );
+      expect(sw("doc", "list", "--project", "demo", "--folder", "adr")).toMatchObject(ok(`1  adr/0001 Stack  demo  ${local}\n`));
+      expect(sw("doc", "list", "--folder", "none")).toMatchObject(ok("No docs.\n"));
+      expect(sw("doc", "show", "1").out).toMatch(/^adr\/0001 Stack\nDoc 1 · project doc of demo, folder adr · /);
+      expect(sw("doc", "edit", "2", "--folder", "adr")).toMatchObject(ok("Edited doc 2.\n"));
+      expect(sw("doc", "list", "--folder", "adr").out).toContain("adr/Stages");
+      expect(sw("doc", "edit", "2", "--no-folder")).toMatchObject(ok("Edited doc 2.\n"));
+      expect(sw("doc", "show", "2").out).toMatch(/^Stages\nDoc 2 · project doc of demo · /);
+    });
+
+    it("refuses a folder on a task doc, a bad folder name, and --folder with --no-folder", () => {
+      const dir = join(home, "w");
+      mkdirSync(dir);
+      const sw = (...args: string[]) => runIn(dir, ...args);
+      writeFileSync(join(dir, "t.md"), "x\n");
+      sw("task", "create", "--backlog", "Colours");
+      const taskDoc = "A task doc has no folder; folders are for a project's own docs. Give --folder with --project, or no --task.\n";
+      expect(sw("doc", "add", "--task", "1", "--folder", "adr", "--title", "P", "--file", "t.md")).toMatchObject(refused(taskDoc));
+      expect(sw("doc", "list", "--task", "1", "--folder", "adr")).toMatchObject(refused(taskDoc));
+      expect(sw("doc", "add", "--folder", "ADR", "--title", "P", "--file", "t.md")).toMatchObject(
+        refused(`"ADR" is not a folder name: use 1 to 32 lower case letters, digits and dashes.\n`),
+      );
+      sw("doc", "add", "--task", "1", "--title", "Plan", "--file", "t.md");
+      expect(sw("doc", "edit", "1", "--folder", "adr")).toMatchObject(
+        refused("A task doc has no folder; folders are for a project's own docs.\n"),
+      );
+      expect(sw("doc", "edit", "1", "--folder", "adr", "--no-folder")).toMatchObject(refused("Give either --folder or --no-folder, not both.\n"));
+      expect(sw("doc", "show", "1", "--folder", "adr").code).toBe(1);
+      expect(sw("doc", "add", "--no-folder", "--title", "P", "--file", "t.md").code).toBe(1);
+    });
+
     it("reads --file - to the end when standard input is non-blocking and the writer is slow", async () => {
       // Touching process.stdin on a pipe sets fd 0 non-blocking, as importing the
       // static-file server does; a synchronous read then fails with EAGAIN.
@@ -1358,7 +1403,7 @@ describe("cli", () => {
       expect(run("doc", "add", "--title", "T")).toMatchObject(
         refused('A doc needs a title and a text: switch doc add --title "<title>" --file <path>\n'),
       );
-      expect(run("doc", "edit", "1")).toMatchObject(refused("Nothing to change: give --title, --file, or both.\n"));
+      expect(run("doc", "edit", "1")).toMatchObject(refused("Nothing to change: give --title, --file, --folder or --no-folder.\n"));
       expect(run("doc", "edit", "9", "--title", "X")).toMatchObject(refused("Doc 9 does not exist.\n"));
       expect(run("doc", "remove", "9")).toMatchObject(refused("Doc 9 does not exist.\n"));
       expect(run("doc", "list", "--task", "9")).toMatchObject(refused("Task 9 does not exist.\n"));

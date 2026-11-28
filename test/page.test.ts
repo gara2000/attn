@@ -1254,7 +1254,7 @@ describe("the docs' API", () => {
     const listed = await get(`${url}/api/projects/demo/docs`);
     expect(listed.status).toBe(200);
     expect(listed.body.map((d: { id: number }) => d.id)).toEqual([ids.plan, ids.glossary, ids.rules]);
-    expect(Object.keys(listed.body[0]).sort()).toEqual(["id", "task", "title", "updatedAt", "writtenBy"]);
+    expect(Object.keys(listed.body[0]).sort()).toEqual(["folder", "id", "task", "title", "updatedAt", "writtenBy"]);
     expect(listed.body[0]).toMatchObject({ title: "Plan", task: { id: ids.task, title: "A task" }, writtenBy: "agent" });
     expect(listed.body[1]).toMatchObject({ title: "Glossary", task: null, writtenBy: "agent" });
     expect(listed.body[2]).toMatchObject({ title: "House rules", task: null, writtenBy: "developer" });
@@ -1271,6 +1271,19 @@ describe("the docs' API", () => {
     expect(await get(`${url}/api/projects/nope/docs`)).toEqual({ status: 404, body: { error: "There is no project named nope." } });
   });
 
+  it("gives each doc its folder, in the list and in full; an edit from the page keeps the folder", async () => {
+    const ids = fixture();
+    const adr = withDb((db) => addDoc(db, { project: "demo" }, "0001 Stack", "s", "adr")).id;
+    const url = await serve();
+    const listed = (await get(`${url}/api/projects/demo/docs`)).body as { id: number; folder: string | null }[];
+    expect(listed.find((d) => d.id === adr)?.folder).toBe("adr");
+    expect(listed.find((d) => d.id === ids.rules)?.folder).toBeNull();
+    const one = await get(`${url}/api/docs/${adr}`);
+    expect(one.body).toMatchObject({ title: "0001 Stack", folder: "adr" });
+    const edited = await post(`${url}/api/docs/${adr}/edit`, { title: "0001 Stack v2", body: "s2", since: one.body.updatedAt });
+    expect(edited.body).toMatchObject({ title: "0001 Stack v2", folder: "adr" });
+  });
+
   it("reads one doc in full, a project's or a task's; 404 for a number that is no doc", async () => {
     const ids = fixture();
     const url = await serve();
@@ -1283,6 +1296,7 @@ describe("the docs' API", () => {
         body: "1. step",
         project: "demo",
         taskId: ids.task,
+        folder: null,
         writtenBy: "agent",
         createdAt: stored.createdAt,
         updatedAt: stored.updatedAt,
