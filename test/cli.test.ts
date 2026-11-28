@@ -44,6 +44,10 @@ function runWithEnv(cwd: string, input: string | undefined, env: Record<string, 
   return { out: r.stdout, err: r.stderr, code: r.status };
 }
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function storedDirs(): (string | null)[] {
   process.env.SWITCH_HOME = home;
   const db = openDatabase();
@@ -952,8 +956,17 @@ describe("cli", () => {
       }
     }
 
+    it("shows the data directory of the shell it runs in, not the daemon's", async () => {
+      expect(sw({}, "start").code).toBe(0);
+      expect(sw({}, "status").out).toMatch(new RegExp(`^Home: ${escapeRegExp(home)}\nRunning `));
+      // Another SWITCH_HOME: that is where `task create` would go, and no daemon serves it.
+      const other = join(home, "other-home");
+      expect(sw({ SWITCH_HOME: other }, "status").out).toBe(`Home: ${other}\nNot running.\nNo open tasks.\n`);
+      expect(sw({}, "stop").code).toBe(0);
+    });
+
     it("starts in the background, reports its status, and stops", async () => {
-      expect(sw({}, "status")).toEqual({ out: "Not running.\nNo open tasks.\n", err: "", code: 0 });
+      expect(sw({}, "status")).toEqual({ out: `Home: ${home}\nNot running.\nNo open tasks.\n`, err: "", code: 0 });
 
       const started = sw({ FAKE_AGENT_ASK: "Which colour?" }, "start");
       expect(started.code).toBe(0);
@@ -967,7 +980,7 @@ describe("cli", () => {
       const status = sw({}, "status");
       expect(status.code).toBe(0);
       expect(status.out).toMatch(
-        new RegExp(`^Running \\(pid ${pid}\\) since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d, switch \\d+\\.\\d+\\.\\d+ \\(\\S+\\), up to 10 agents\nPage: ${pageUrl}\nNo open tasks\.\n$`),
+        new RegExp(`^Home: ${escapeRegExp(home)}\nRunning \\(pid ${pid}\\) since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d, switch \\d+\\.\\d+\\.\\d+ \\(\\S+\\), up to 10 agents\nPage: ${pageUrl}\nNo open tasks\.\n$`),
       );
 
       // The daemon outlives the command that started it and runs a task.
@@ -978,7 +991,7 @@ describe("cli", () => {
       expect(sw({}, "stop")).toEqual({ out: "Stopped.\n", err: "", code: 0 });
       expect(existsSync(join(home, "daemon.json"))).toBe(false);
       expect(existsSync(join(home, "daemon.pid"))).toBe(false);
-      expect(sw({}, "status").out).toBe("Not running.\nattention 1\n");
+      expect(sw({}, "status").out).toBe(`Home: ${home}\nNot running.\nattention 1\n`);
       expect(readFileSync(join(home, "daemon.log"), "utf8")).toMatch(/Stopped\n$/);
     });
 
@@ -998,7 +1011,7 @@ describe("cli", () => {
         join(home, "daemon.json"),
         JSON.stringify({ pid: 2147483646, version: "switch 0.0.0 (x)", startedAt: new Date().toISOString(), port: 1 }),
       );
-      expect(sw({}, "status").out).toBe("Not running.\nNo open tasks.\n");
+      expect(sw({}, "status").out).toBe(`Home: ${home}\nNot running.\nNo open tasks.\n`);
       expect(sw({}, "stop").out).toBe("Not running.\n");
     });
 
@@ -1006,13 +1019,13 @@ describe("cli", () => {
       for (const d of ["a", "b", "c", "d"]) sw({}, "task", "create", d);
       sql("UPDATE tasks SET state = 'doing' WHERE id = 1; UPDATE tasks SET state = 'failed' WHERE id = 2;");
       sql("UPDATE tasks SET state = 'done' WHERE id = 3;");
-      expect(sw({}, "status").out).toBe("Not running.\nready 1, doing 1, failed 1\n");
+      expect(sw({}, "status").out).toBe(`Home: ${home}\nNot running.\nready 1, doing 1, failed 1\n`);
     });
 
     it("counts Backlog tasks first", () => {
       sw({}, "task", "create", "--backlog", "later");
       sw({}, "task", "create", "now");
-      expect(sw({}, "status").out).toBe("Not running.\nbacklog 1, ready 1\n");
+      expect(sw({}, "status").out).toBe(`Home: ${home}\nNot running.\nbacklog 1, ready 1\n`);
     });
 
     it("starts without the page when its port is taken, and says why in start and status", async () => {
@@ -1090,7 +1103,7 @@ describe("cli", () => {
       expect(sw({}, "status").out).toMatch(/, up to 2 agents\nPage: \S+\nready 1, doing 2 of 2\n$/);
       expect(sw({}, "stop").out).toBe("Stopped.\n");
       // No daemon, no limit to show; the interrupted tasks are Ready again.
-      expect(sw({}, "status").out).toBe("Not running.\nready 3\n");
+      expect(sw({}, "status").out).toBe(`Home: ${home}\nNot running.\nready 3\n`);
     });
 
     it("says `up to 1 agent` for a limit of 1, and shows no limit for a daemon.json without one", () => {

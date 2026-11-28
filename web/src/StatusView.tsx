@@ -8,6 +8,8 @@ const since = (iso: string) =>
 export function Status({ status }: { status: StatusResponse }) {
   return (
     <dl className="grid max-w-xl grid-cols-[auto_1fr] gap-x-6 gap-y-3">
+      <dt className="text-slate-500">Home</dt>
+      <dd className="font-mono break-all">{status.home}</dd>
       <dt className="text-slate-500">Build</dt>
       <dd className="font-mono">{status.build}</dd>
       <dt className="text-slate-500">Running since</dt>

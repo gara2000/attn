@@ -10,6 +10,7 @@ afterEach(() => {
 });
 
 const status: StatusResponse = {
+  home: "/Users/me/.switch",
   build: "switch 0.1.0 (abc1234)",
   startedAt: "2026-11-27T09:30:00.000Z",
   maxAgents: 2,
@@ -21,8 +22,9 @@ const status: StatusResponse = {
 };
 
 describe("Status", () => {
-  it("shows the build, since when the daemon runs, and the open tasks per state", () => {
+  it("shows the home, the build, since when the daemon runs, and the open tasks per state", () => {
     render(<Status status={status} />);
+    expect(screen.getByText("Home").nextElementSibling?.textContent).toBe("/Users/me/.switch");
     expect(screen.getByText("switch 0.1.0 (abc1234)")).toBeTruthy();
     expect(document.querySelector("time")?.getAttribute("datetime")).toBe("2026-11-27T09:30:00.000Z");
     expect(screen.getByText(/up to 2 agents/)).toBeTruthy();

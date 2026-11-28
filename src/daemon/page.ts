@@ -65,6 +65,8 @@ import {
 
 /** `GET /api/status`: what `switch status` shows. The front end imports this type. */
 export interface StatusResponse {
+  /** The daemon's data directory (SWITCH_HOME, else ~/.switch), where its tasks are stored. */
+  home: string;
   /** The version line of the running daemon, e.g. "switch 0.1.0 (0d2c00e)". */
   build: string;
   /** When the daemon started, as an ISO timestamp (UTC). */
@@ -254,6 +256,8 @@ export class PortInUseError extends Error {
 export interface PageListenerOptions {
   /** The port on 127.0.0.1; 0 takes any free port. */
   port: number;
+  /** The daemon's data directory, shown by `GET /api/status`. */
+  home: string;
   build: string;
   startedAt: string;
   maxAgents: number;
@@ -418,6 +422,7 @@ export function pageApp(
 
   app.get("/api/status", (c) =>
     c.json({
+      home: options.home,
       build: options.build,
       startedAt: options.startedAt,
       maxAgents: options.maxAgents,

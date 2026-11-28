@@ -40,12 +40,13 @@ Start the daemon in the background, from any directory; it runs agents on Ready 
 
 ```bash
 SWITCH_MODEL=haiku switch start   # Started (pid 4242). Log: ~/.switch/daemon.log
-switch status                     # Running (pid 4242) since 2026-11-26 14:02, switch 0.1.0 (0d2c00e), up to 10 agents
+switch status                     # Home: /Users/you/.switch   (where this shell's tasks go)
+                                  # Running (pid 4242) since 2026-11-26 14:02, switch 0.1.0 (0d2c00e), up to 10 agents
                                   # doing 1 of 10, attention 2   (open tasks in each state)
 switch stop                       # Stopped.
 ```
 
-`start` and `status` also print the page's address (below): `Page: http://127.0.0.1:4747`.
+`start` and `status` also print the page's address (below): `Page: http://127.0.0.1:4747`. The `Home:` line of `status` is the data directory of the shell you run it in (`SWITCH_HOME`, else `~/.switch`): where `switch task create` there would put a task, and whose daemon the next line is about.
 
 `start` passes your environment (`SWITCH_HOME`, `SWITCH_MODEL`, …) to the daemon and appends its output to `daemon.log` in the data directory. Starting a running daemon says `Already running (pid N).`; if the daemon fails to start, `start` prints the end of its log. There is no service manager: after a reboot, run `switch start` again. `switch daemon` runs the same daemon in the foreground instead, until Ctrl-C.
 
@@ -105,7 +106,7 @@ echo "thanks" | switch ask answer 1-2 --file -
 
 ### The page
 
-The daemon serves a page in your browser at `http://127.0.0.1:4747`; `switch status` prints the address (`Page: …`). It has four screens named in its header: the board (below), which is the first one and leads to each task's own page; Attention (below), where you answer; Docs (below), where you read and write a project's docs; and Status, which shows what `switch status` shows: the build the daemon runs, since when, and how many open tasks are in each state. It keeps itself up to date: a task created or changed from the command line, or by an agent, shows within a few seconds without reloading. A mark in the header says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back. After an upgrade an open page reloads itself.
+The daemon serves a page in your browser at `http://127.0.0.1:4747`; `switch status` prints the address (`Page: …`). It has four screens named in its header: the board (below), which is the first one and leads to each task's own page; Attention (below), where you answer; Docs (below), where you read and write a project's docs; and Status, which shows what `switch status` shows: the daemon's data directory, the build it runs, since when, and how many open tasks are in each state. It keeps itself up to date: a task created or changed from the command line, or by an agent, shows within a few seconds without reloading. A mark in the header says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back. After an upgrade an open page reloads itself.
 
 - `SWITCH_PORT=<port>` (set where you run `switch start`) serves the page on another port.
 - If the port is taken, the daemon still starts and runs agents without the page, and says why: `Page not available: port 4747 is in use`, in `switch start`, `switch status` and its log.
