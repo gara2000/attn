@@ -74,8 +74,13 @@ function Card({ task, now }: { task: TaskCard; now: number }) {
           {task.title}
         </Link>
       </p>
-      {(task.folder !== null || task.model !== null) && (
+      {(task.triage || task.folder !== null || task.model !== null) && (
         <div className="mt-2 flex flex-wrap gap-1 text-xs text-slate-600">
+          {task.triage && (
+            <span data-field="triage" title="Filed by an agent while working" className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">
+              triage
+            </span>
+          )}
           {task.folder !== null && (
             <span data-field="folder" className="rounded bg-slate-100 px-1.5 py-0.5 font-mono">
               {task.folder}

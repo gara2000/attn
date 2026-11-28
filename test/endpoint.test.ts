@@ -28,6 +28,8 @@ import {
   ASK_DESCRIPTION,
   ASK_RECORDED,
   CREATE_TASK_DESCRIPTION,
+  FILE_TRIAGE_DESCRIPTION,
+  triageFiledReply,
   taskCreatedReply,
   DOC_LIST_DESCRIPTION,
   DOC_READ_DESCRIPTION,
@@ -118,10 +120,14 @@ describe("tool endpoint", () => {
     }
   });
 
-  it("offers six tools, none with a task id", async () => {
+  it("offers seven tools, none with a task id", async () => {
     const client = await connect(endpoint.issueToken(doingTask("x")));
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual(["ask", "pull_request", "doc_write", "doc_read", "doc_list", "create_task"]);
+    expect(tools.map((t) => t.name)).toEqual(["ask", "pull_request", "doc_write", "doc_read", "doc_list", "create_task", "file_triage"]);
+    expect(tools[6]!.description).toBe(FILE_TRIAGE_DESCRIPTION);
+    expect(Object.keys(tools[6]!.inputSchema.properties ?? {})).toEqual(["description"]);
+    expect(tools[6]!.inputSchema.required).toEqual(["description"]);
+    expect(tools[6]!.inputSchema.additionalProperties).toBe(false);
     expect(tools[5]!.description).toBe(CREATE_TASK_DESCRIPTION);
     expect(Object.keys(tools[5]!.inputSchema.properties ?? {})).toEqual(["description", "project", "dir", "model"]);
     expect(tools[5]!.inputSchema.required).toEqual(["description"]);
@@ -439,6 +445,71 @@ describe("tool endpoint", () => {
       const r = await client.callTool({ name: "create_task", arguments: { description: "one more" } });
       expect(r.isError).toBe(true);
       expect(text(r)).toMatch(`already created ${MAX_TASKS_CREATED_BY_TASK} tasks, the most one task may create`);
+      expect(listTasks(db)).toHaveLength(MAX_TASKS_CREATED_BY_TASK + 1);
+      await client.close();
+    });
+  });
+
+  describe("file_triage", () => {
+    // Task 1, the caller, in demo, working in home/repo on opus, Doing.
+    async function setUp(): Promise<Client> {
+      mkdirSync(join(home, "repo"));
+      addProject(db, "demo");
+      createTask(db, "caller", join(home, "repo"), "opus", "ready", "demo");
+      return connect(endpoint.issueToken(claimNextReadyTask(db)!.id));
+    }
+
+    it("files a marked backlog task from the description alone, and never says to stop", async () => {
+      const client = await setUp();
+      recordWorktree(db, 1, join(home, "worktrees", "task-1"), "switch/task-1");
+      const r = await client.callTool({ name: "file_triage", arguments: { description: "README has a typo" } });
+      expect(r.isError).toBeFalsy();
+      expect(text(r)).toBe(triageFiledReply("demo#2"));
+      expect(text(r)).toMatch(/^Filed triage task demo#2\. It waits in the backlog/);
+      expect(text(r)).not.toMatch(/end your turn|stop/i);
+      expect(getTask(db, 2)).toMatchObject({
+        description: "README has a typo",
+        state: "backlog", triage: true, createdBy: 1, project: "demo", dir: join(home, "repo"), model: null,
+      });
+      expect(claimNextReadyTask(db)).toBeUndefined();
+      await client.close();
+    });
+
+    it("refuses anything but a description: no state, project, directory, model or mark to choose", async () => {
+      const client = await setUp();
+      const extras: Record<string, unknown>[] = [
+        { state: "ready" }, { project: "default" }, { dir: "." }, { model: "sonnet" }, { triage: false },
+      ];
+      for (const extra of extras) {
+        const r = await client.callTool({ name: "file_triage", arguments: { description: "x", ...extra } });
+        expect(r.isError).toBe(true);
+        expect(text(r)).toContain(Object.keys(extra)[0]);
+      }
+      expect((await client.callTool({ name: "file_triage", arguments: {} })).isError).toBe(true);
+      expect(listTasks(db, { all: true })).toHaveLength(1);
+      await client.close();
+    });
+
+    it("returns refusals as tool errors and files nothing", async () => {
+      const client = await setUp();
+      const blank = await client.callTool({ name: "file_triage", arguments: { description: " " } });
+      expect(blank.isError).toBe(true);
+      expect(text(blank)).toMatch(/description is required/);
+      expect(listTasks(db, { all: true })).toHaveLength(1);
+      await client.close();
+    });
+
+    it(`shares the ${MAX_TASKS_CREATED_BY_TASK} tasks of one task with create_task`, async () => {
+      const client = await setUp();
+      for (let i = 0; i < MAX_TASKS_CREATED_BY_TASK; i++) {
+        const name = i % 2 === 0 ? "create_task" : "file_triage";
+        expect((await client.callTool({ name, arguments: { description: `t${i}` } })).isError).toBeFalsy();
+      }
+      for (const name of ["file_triage", "create_task"]) {
+        const r = await client.callTool({ name, arguments: { description: "one more" } });
+        expect(r.isError).toBe(true);
+        expect(text(r)).toMatch(`already created ${MAX_TASKS_CREATED_BY_TASK} tasks, the most one task may create`);
+      }
       expect(listTasks(db)).toHaveLength(MAX_TASKS_CREATED_BY_TASK + 1);
       await client.close();
     });

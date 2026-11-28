@@ -635,7 +635,7 @@ async function main(argv: string[]): Promise<number> {
     const stateWidth = Math.max(...tasks.map((t) => t.state.length));
     for (const t of tasks) {
       const reason = t.state === "failed" && t.failureReason ? `  (${t.failureReason})` : "";
-      const from = t.createdBy !== null ? `  (from ${creators.get(t.createdBy)})` : "";
+      const from = t.createdBy !== null ? `  (${t.triage ? "triage from" : "from"} ${creators.get(t.createdBy)})` : "";
       process.stdout.write(
         `${label(t).padEnd(labelWidth)}  ${t.state.padEnd(stateWidth)}  ${oneLine(t.description)}${from}${reason}\n`,
       );
@@ -721,7 +721,7 @@ async function main(argv: string[]): Promise<number> {
     }
     const lines = [`Task ${label(task)} · ${task.state} · created ${localMinute(task.createdAt)}`];
     lines.push(`Project: ${task.project}`);
-    if (creator) lines.push(`Created by: ${label(creator)}`);
+    if (creator) lines.push(task.triage ? `Triage: filed by ${label(creator)}` : `Created by: ${label(creator)}`);
     if (task.failureReason) lines.push(`Failed: ${task.failureReason}`);
     if (task.dir) lines.push(`Directory: ${task.dir}`);
     // The task's own model, else the one SWITCH_MODEL gives here (the daemon's may differ), else the default.

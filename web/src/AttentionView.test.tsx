@@ -48,6 +48,7 @@ const detail = (taskId: number): TaskDetail => ({
   project: "demo",
   state: asks.some((a) => a.taskId === taskId) ? "attention" : "ready",
   stateSince: new Date().toISOString(),
+  triage: false,
   createdAt: new Date().toISOString(),
   title: `Task ${taskId}`,
   description: `Task ${taskId}`,
