@@ -136,6 +136,7 @@ Each card's **⋯** menu opens the task's actions in the card, the same as at th
 - **Close as done** and **Drop** (any state no agent works in: Backlog, Ready, Attention, Failed): `switch task close [--drop]`, each after a confirmation.
 - **Retry** and **Retry from scratch** (Failed): `switch task retry [--fresh]`.
 - **Move to project…** (any state, when another active project exists): `switch task move`, choosing the project.
+- **Change model…** (any open state: Backlog, Ready, Doing, Attention, Failed): `switch task edit --model`, typing the model's name; an emptied field goes back to the default.
 
 After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said. Editing a description, dragging cards between columns and managing projects stay out of the page: projects are added, renamed and archived with `switch project`.
 
@@ -259,7 +260,7 @@ switch task retry 1 --fresh  # … or start over in a new session, from the desc
 
 `task retry` resumes the agent's session with a prompt saying its previous run was interrupted, so it continues from what is already done. `--fresh` starts a new session instead, for when the old one cannot be resumed; the agent then does not remember earlier asks and answers. Only a Failed task can be retried. A retried task runs after tasks with a fresh answer and before tasks never started. Switch never retries by itself.
 
-**Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the task's directory. Create tasks in an empty scratch directory, never in a real project. Each task's agent output is in `$SWITCH_HOME/logs/task-<id>.log` (default `~/.switch/logs`). `switch task create --model <name>` picks the model for that task (`opus`, `sonnet`, a full id: passed to Claude Code as written, not checked); without it `SWITCH_MODEL` is used, and without that Claude Code's default. Every run of a task, including resumes and retries, uses the same model; `switch task show` prints it (`Model: default` when none is set). A model Claude Code rejects fails the task, and `switch task list` shows Claude Code's message.
+**Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the task's directory. Create tasks in an empty scratch directory, never in a real project. Each task's agent output is in `$SWITCH_HOME/logs/task-<id>.log` (default `~/.switch/logs`). `switch task create --model <name>` picks the model for that task (`opus`, `sonnet`, a full id: passed to Claude Code as written, not checked); without it `SWITCH_MODEL` is used, and without that Claude Code's default. Every run of a task, including resumes and retries, uses the task's model; `switch task show` prints it (`Model: default` when none is set). `switch task edit <task-id> --model <name>` changes it for an open task (Backlog, Ready, Doing, Attention or Failed), and `--default-model` clears it; the task's next run uses it. An agent already at work is not touched: it finishes its run on the model it started on, and the new one applies when the task resumes or is retried. A model Claude Code rejects fails the task, and `switch task list` shows Claude Code's message.
 
 ### Notifications
 

@@ -63,6 +63,7 @@ import {
   DefaultProjectError,
   getProject,
   listProjects,
+  editTask,
   moveTask,
   ProjectAlreadyArchivedError,
   ProjectArchivedError,
@@ -1752,6 +1753,46 @@ describe("projects", () => {
     // The agent can still ask: the task is still Doing.
     askDeveloper(db, 1, "q?");
     expect(listOpenAsks(db)).toMatchObject([{ taskId: 1, taskProject: "switch" }]);
+    db.close();
+  });
+
+  it("changes the model of a task in every open state, and nothing else", () => {
+    const db = openDatabase();
+    const states = ["backlog", "ready", "doing", "attention", "failed"] as const;
+    for (const state of states) {
+      const { id } = createTask(db, state, home, "sonnet");
+      db.prepare("UPDATE tasks SET state = ?, session_id = ? WHERE id = ?").run(state, `s-${id}`, id);
+      const before = getTask(db, id);
+      const { task, previousModel } = editTask(db, id, { model: "  opus " });
+      expect(previousModel, state).toBe("sonnet");
+      expect(task, state).toEqual({ ...before, model: "opus" });
+      expect(getTask(db, id), state).toEqual({ ...before, model: "opus" });
+    }
+    db.close();
+  });
+
+  it("clears a task's model with null, and leaves it alone when none is given", () => {
+    const db = openDatabase();
+    createTask(db, "a", home, "sonnet");
+    expect(editTask(db, 1, {})).toMatchObject({ task: { model: "sonnet" }, previousModel: "sonnet" });
+    expect(editTask(db, 1, { model: null })).toMatchObject({ task: { model: null }, previousModel: "sonnet" });
+    expect(getTask(db, 1).model).toBeNull();
+    expect(editTask(db, 1, { model: "haiku" })).toMatchObject({ task: { model: "haiku" }, previousModel: null });
+    db.close();
+  });
+
+  it("refuses to change the model of a closed or unknown task, or to a blank name", () => {
+    const db = openDatabase();
+    createTask(db, "a", home, "sonnet");
+    createTask(db, "b", home, "sonnet");
+    createTask(db, "c", home, "sonnet");
+    closeTask(db, 1, "done");
+    closeTask(db, 2, "dropped");
+    expect(() => editTask(db, 1, { model: "opus" })).toThrow(TaskAlreadyClosedError);
+    expect(() => editTask(db, 2, { model: null })).toThrow(TaskAlreadyClosedError);
+    expect(() => editTask(db, 99, { model: "opus" })).toThrow(UnknownTaskError);
+    expect(() => editTask(db, 3, { model: "  " })).toThrow(EmptyModelError);
+    expect([1, 2, 3].map((id) => getTask(db, id).model)).toEqual(["sonnet", "sonnet", "sonnet"]);
     db.close();
   });
 
