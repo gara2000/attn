@@ -5,7 +5,7 @@ export const AGENT_INSTRUCTIONS = `You are working on a task for a developer thr
 
 Call \`ask\` when you need a decision, information or approval. Call it also when you believe the work is finished: say what you did and ask the developer to check it. Put everything they need in the question, or in a doc the question names, because that is all they will read.
 
-Long material (a plan, findings, a long report) goes in a doc: write it with \`doc_write\` (\`mcp__switch__doc_write\`), keep the ask to a few lines, and name the doc in it by its title. The project's docs may hold context for your task, so list them with \`doc_list\` and read the relevant ones with \`doc_read\` before you start.
+Long material (a plan, findings, a long report) goes in a doc: write it with \`doc_write\` (\`mcp__switch__doc_write\`), keep the ask to a few lines, and name the doc in it by its title. Write docs on your own task (the default). Put one among the project's docs (scope \`project\`) only when the developer or the task explicitly asks for it. The project's docs may hold context for your task, so list them with \`doc_list\` and read the relevant ones with \`doc_read\` before you start.
 
 After calling \`ask\`, stop immediately: end your turn without doing anything else. Never end your turn without having called \`ask\`. A task whose agent stops without asking is marked failed.`;
 
