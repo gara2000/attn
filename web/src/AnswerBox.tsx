@@ -48,6 +48,13 @@ export function AnswerBox({ ask }: { ask: { label: string; taskId: number; proje
         value={text}
         disabled={busy}
         onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          // Cmd+Enter (Ctrl+Enter off a Mac) sends, through the form's own rules; Enter alone is a new line.
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            e.currentTarget.form?.requestSubmit();
+          }
+        }}
       />
       {confirming ? (
         <div role="group" aria-label={`Close ${name}`} className="flex flex-wrap items-center gap-2">
@@ -74,6 +81,7 @@ export function AnswerBox({ ask }: { ask: { label: string; taskId: number; proje
             type="submit"
             className={`${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`}
             disabled={busy || text.trim() === ""}
+            title="Answer (⌘↵ or Ctrl+Enter)"
           >
             Answer
           </button>
