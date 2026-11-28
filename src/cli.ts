@@ -136,9 +136,10 @@ const USAGE = `Usage:
                                   output: daemon.log in the data directory;
                                   web page on port SWITCH_PORT, else 4747)
   switch stop                     Stop the background daemon
-  switch status                   Whether the daemon runs, its version, the web
-                                  page's address, and how many open tasks are
-                                  in each state
+  switch status                   The data directory this shell uses (where
+                                  task create puts a task), whether its daemon
+                                  runs, its version, the web page's address,
+                                  and how many open tasks are in each state
   switch daemon [--max-agents <n>]
                                   Run the daemon in the foreground (until Ctrl-C)
   switch --version                Print the version and the commit it was built from
@@ -340,11 +341,12 @@ function showStatus(): number {
   // Unknown when no daemon runs, or when the running one is an older build.
   const limit = running?.maxAgents;
   process.stdout.write(
-    running === undefined
+    `Home: ${switchHome()}\n` +
+    (running === undefined
       ? "Not running.\n"
       : `Running (pid ${running.pid}) since ${localMinute(running.startedAt)}, ${running.version}${
           limit === undefined ? "" : `, up to ${limit} agent${limit === 1 ? "" : "s"}`
-        }\n${pageLine(running)}`,
+        }\n${pageLine(running)}`),
   );
   const db = openDatabase();
   const counts = countOpenTasks(db);

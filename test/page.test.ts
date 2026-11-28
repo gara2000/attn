@@ -227,6 +227,7 @@ async function serve(): Promise<string> {
   const db = openDatabase();
   const page = await startPageListener(db, {
     port: 0,
+    home,
     build: BUILD,
     startedAt: new Date().toISOString(),
     maxAgents: 1,
@@ -246,7 +247,7 @@ describe("page listener", () => {
     const empty = await fetch(`${daemon.pageUrl}/api/status`);
     expect(empty.status).toBe(200);
     const body = await empty.json();
-    expect(body).toEqual({ build: BUILD, startedAt: expect.any(String), maxAgents: 1, counts: [] });
+    expect(body).toEqual({ home, build: BUILD, startedAt: expect.any(String), maxAgents: 1, counts: [] });
     expect(Date.parse(body.startedAt)).not.toBeNaN();
 
     withDb((db) => createTask(db, "later", work, undefined, "backlog"));
@@ -360,6 +361,7 @@ describe("page listener", () => {
     const db = openDatabase();
     const page: PageListener = await startPageListener(db, {
       port: 0,
+      home,
       build: BUILD,
       startedAt: new Date().toISOString(),
       maxAgents: 1,
