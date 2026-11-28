@@ -39,6 +39,7 @@ test("a task created in the page appears on the board, and its menu makes it rea
   expect(daemon.sw("task", "list", "--all")).not.toContain("demo#");
 
   await form.getByLabel("Directory").fill(dir);
+  await form.getByLabel("Backlog").check();
   await form.getByRole("button", { name: "Create task" }).click();
   await expect(form).toHaveCount(0);
   const backlog = page.getByRole("region", { name: "Backlog" });

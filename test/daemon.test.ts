@@ -29,7 +29,6 @@ import {
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const ENV_KEYS = [
-  "SWITCH_HOME",
   "SWITCH_MODEL",
   "SWITCH_CLAUDE_BIN",
   "FAKE_AGENT_RECORD",

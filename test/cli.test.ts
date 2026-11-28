@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,11 +9,13 @@ import {
   addProject,
   askDeveloper,
   claimNextReadyTask,
+  createTask,
   createTaskForAgent,
   failTask,
   listTasks,
   openDatabase,
 } from "../src/core/index.js";
+import { RUN_HOME } from "./run-home.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let home: string;
@@ -53,7 +55,7 @@ function storedDirs(): (string | null)[] {
   const db = openDatabase();
   const dirs = listTasks(db, { all: true }).map((t) => t.dir);
   db.close();
-  delete process.env.SWITCH_HOME;
+  process.env.SWITCH_HOME = RUN_HOME;
   return dirs;
 }
 
@@ -63,7 +65,7 @@ function sql(statement: string): void {
   const db = openDatabase();
   db.exec(statement);
   db.close();
-  delete process.env.SWITCH_HOME;
+  process.env.SWITCH_HOME = RUN_HOME;
 }
 
 function ask(question: string): void {
@@ -72,7 +74,7 @@ function ask(question: string): void {
   const task = claimNextReadyTask(db)!;
   askDeveloper(db, task.id, question);
   db.close();
-  delete process.env.SWITCH_HOME;
+  process.env.SWITCH_HOME = RUN_HOME;
 }
 
 describe("cli", () => {
@@ -146,7 +148,7 @@ describe("cli", () => {
       const db = openDatabase();
       const all = listTasks(db, { all: true }).map((t) => t.description);
       db.close();
-      delete process.env.SWITCH_HOME;
+      process.env.SWITCH_HOME = RUN_HOME;
       return all;
     };
 
@@ -196,7 +198,7 @@ describe("cli", () => {
     const db = openDatabase();
     const models = listTasks(db, { all: true }).map((t) => t.model);
     db.close();
-    delete process.env.SWITCH_HOME;
+    process.env.SWITCH_HOME = RUN_HOME;
     expect(models).toEqual(["sonnet", null]);
   });
 
@@ -268,7 +270,7 @@ describe("cli", () => {
     const db = openDatabase();
     db.exec("UPDATE tasks SET state = 'failed', failure_reason = 'exit code 1'");
     db.close();
-    delete process.env.SWITCH_HOME;
+    process.env.SWITCH_HOME = RUN_HOME;
     expect(run("task", "list").out).toBe("default#1  failed  fix the login bug  (exit code 1)\n");
   });
 
@@ -444,7 +446,7 @@ describe("cli", () => {
       claimNextReadyTask(db);
       askDeveloper(db, 1, "second?");
       db.close();
-      delete process.env.SWITCH_HOME;
+      process.env.SWITCH_HOME = RUN_HOME;
       expect(run("ask", "list").out).toMatch(/^Ask 1-2 · task default#1/);
       expect(run("ask", "answer", "1-2", "apples")).toMatchObject({
         out: "Answered ask 1-2. Task 1 is ready for the agent.\n",
@@ -478,7 +480,7 @@ describe("cli", () => {
       const db = openDatabase();
       db.exec("UPDATE tasks SET state = 'failed'");
       db.close();
-      delete process.env.SWITCH_HOME;
+      process.env.SWITCH_HOME = RUN_HOME;
       expect(run("ask", "answer", "1-1", "pears")).toMatchObject({
         err: "Ask 1-1 cannot be answered: task 1 is failed, not attention.\n",
         code: 1,
@@ -514,7 +516,7 @@ describe("cli", () => {
       const db = openDatabase();
       const row = db.prepare("SELECT answer FROM asks WHERE id = 1").get() as { answer: string | null };
       db.close();
-      delete process.env.SWITCH_HOME;
+      process.env.SWITCH_HOME = RUN_HOME;
       return row.answer;
     };
 
@@ -714,7 +716,7 @@ describe("cli", () => {
       const db = openDatabase();
       db.exec(sql);
       db.close();
-      delete process.env.SWITCH_HOME;
+      process.env.SWITCH_HOME = RUN_HOME;
     };
 
     it("closes a task as done and drops its ask from asks", () => {
@@ -813,7 +815,7 @@ describe("cli", () => {
       const db = openDatabase();
       const rows = db.prepare(statement).all();
       db.close();
-      delete process.env.SWITCH_HOME;
+      process.env.SWITCH_HOME = RUN_HOME;
       return rows;
     };
     // Task 1, started and failed by a stopped daemon.
@@ -824,7 +826,7 @@ describe("cli", () => {
       claimNextReadyTask(db);
       failTask(db, 1, "daemon stopped");
       db.close();
-      delete process.env.SWITCH_HOME;
+      process.env.SWITCH_HOME = RUN_HOME;
     };
 
     it("puts a failed task back to ready, keeping its session", () => {
@@ -1134,7 +1136,7 @@ describe("cli", () => {
       const db = openDatabase();
       addProject(db, "demo");
       db.close();
-      delete process.env.SWITCH_HOME;
+      process.env.SWITCH_HOME = RUN_HOME;
       runIn(home, "task", "create", "--project", "demo", "the caller");
       process.env.SWITCH_HOME = home;
       const db2 = openDatabase();
@@ -1142,7 +1144,7 @@ describe("cli", () => {
       createTaskForAgent(db2, 1, { description: "write a.txt" });
       createTaskForAgent(db2, 1, { description: "write b.txt", project: "default" });
       db2.close();
-      delete process.env.SWITCH_HOME;
+      process.env.SWITCH_HOME = RUN_HOME;
       runIn(home, "task", "create", "--backlog", "mine");
     }
 
@@ -1465,5 +1467,100 @@ describe("cli", () => {
       run("doc", "remove", "1");
       expect(run("project", "remove", "demo")).toMatchObject(ok("Removed project demo.\n"));
     });
+  });
+});
+
+describe("task watch", () => {
+  const init = (n: number) => JSON.stringify({ type: "system", subtype: "init", model: `model-${n}` });
+  const say = (text: string) => JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } });
+  const ended = JSON.stringify({ type: "result", subtype: "success", is_error: false, duration_ms: 2000 });
+  const noise = JSON.stringify({ type: "rate_limit_event" });
+
+  function makeTask(state?: "doing") {
+    process.env.SWITCH_HOME = home;
+    const db = openDatabase();
+    const task = createTask(db, "watch me", home);
+    if (state === "doing") claimNextReadyTask(db);
+    db.close();
+    delete process.env.SWITCH_HOME;
+    mkdirSync(join(home, "logs"), { recursive: true });
+    return task.id;
+  }
+  const logOf = (id: number) => join(home, "logs", `task-${id}.log`);
+
+  it("prints the last run, readable, and exits saying the state", () => {
+    const id = makeTask();
+    writeFileSync(
+      logOf(id),
+      [init(1), say("old story"), ended, init(2), noise, "garbage", say("new story"), ended].join("\n") + "\n",
+    );
+    const r = run("task", "watch", String(id));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("Run started on model-2");
+    expect(r.out).toContain("new story");
+    expect(r.out).not.toContain("old story");
+    expect(r.out).not.toContain("rate_limit");
+    expect(r.out).not.toContain("\u001b[");
+    expect(r.out).toContain(`Task ${id} is ready.`);
+  });
+
+  it("--all starts from the first run", () => {
+    const id = makeTask();
+    writeFileSync(logOf(id), [init(1), say("old story"), ended, init(2), say("new story"), ended].join("\n") + "\n");
+    const r = run("task", "watch", String(id), "--all");
+    expect(r.out).toContain("old story");
+    expect(r.out).toContain("new story");
+  });
+
+  it("says so when there is no log, and refuses an unknown task", () => {
+    const id = makeTask();
+    const r = run("task", "watch", String(id));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("no log yet");
+    const bad = run("task", "watch", "99");
+    expect(bad.code).toBe(1);
+    expect(bad.err).toContain("does not exist");
+    expect(run("task", "watch").code).toBe(1);
+  });
+
+  it("--follow waits for a log and prints what is appended", async () => {
+    const id = makeTask();
+    const child = spawn(process.execPath, [CLI, "task", "watch", String(id), "--follow"], {
+      env: { ...process.env, SWITCH_HOME: home },
+    });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    const until = async (text: string) => {
+      for (let i = 0; i < 100 && !out.includes(text); i++) await new Promise((r) => setTimeout(r, 100));
+      expect(out).toContain(text);
+    };
+    await until("no log yet");
+    writeFileSync(logOf(id), init(1) + "\n" + say("first words") + "\n");
+    await until("first words");
+    appendFileSync(logOf(id), say("later words") + "\n");
+    await until("later words");
+    child.kill();
+  });
+
+  it("a doing task is followed until it stops working", async () => {
+    const id = makeTask("doing");
+    writeFileSync(logOf(id), init(1) + "\n" + say("working") + "\n");
+    const child = spawn(process.execPath, [CLI, "task", "watch", String(id)], {
+      env: { ...process.env, SWITCH_HOME: home },
+    });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
+    await new Promise((r) => setTimeout(r, 800));
+    expect(out).toContain("working");
+    appendFileSync(logOf(id), say("last words") + "\n" + ended + "\n");
+    process.env.SWITCH_HOME = home;
+    const db = openDatabase();
+    failTask(db, id, "boom");
+    db.close();
+    delete process.env.SWITCH_HOME;
+    expect(await exited).toBe(0);
+    expect(out).toContain("last words");
+    expect(out).toContain(`Task ${id} is failed.`);
   });
 });

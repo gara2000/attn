@@ -126,7 +126,7 @@ The page's first screen shows every open task as a card in the column of its sta
 - **Project**, the one the board shows to begin with (the default project when it shows all).
 - **Directory**, an absolute path (`~/` is your home). It suggests the directories the project's tasks already use, most recent first; there is no file browser. A directory that does not exist is refused with the reason, and nothing is created.
 - **Model**, optional.
-- **Starts in** Backlog (the default) or Ready.
+- **Starts in** Ready (the default) or Backlog.
 
 A refusal is shown as the daemon said it and what you typed stays. Once created, the task is on the board.
 
@@ -142,7 +142,7 @@ After an action the board and the page update without reloading; a refusal (the 
 
 ### The task page
 
-Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`), with everything about it: its name, state and time in that state; its project, directory, worktree, branch, model, creation time, and the reason when it Failed; its description; the conversation, each ask followed by your answer, the open ask marked "Waiting for you"; then its docs, each opening in place under its title with **Edit** and **Delete** (see Docs in the page, below), and its pull requests with their state, when it has any. Descriptions, asks, answers and docs are rendered from Markdown (GitHub flavour: tables, code blocks, task lists). HTML written in them is shown as text, never run, and links open in a new tab. Images from other sites do not show: the page loads images only from its own address. The page follows the task like the board does: a new ask, an answer or a change of state shows within a few seconds. "Back to the board" returns to the board with the project you had chosen. A number that is not a task says "No such task". Under its heading are the task's actions, as in a card's menu (above). While the task is in Attention, the box to answer is under its open ask, as on the Attention screen (below).
+Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`), with everything about it: its name, state and time in that state; its project, directory, worktree, branch, model, creation time, and the reason when it Failed; its description; the conversation, each ask followed by your answer, the open ask marked "Waiting for you"; then its docs, each opening in place under its title with **Edit** and **Delete** (see Docs in the page, below), and its pull requests with their state, when it has any, shown as GitHub shows it: a green **Open**, purple **Merged** or red **Closed** badge with GitHub's icon. Descriptions, asks, answers and docs are rendered from Markdown (GitHub flavour: tables, code blocks, task lists). HTML written in them is shown as text, never run, and links open in a new tab. Images from other sites do not show: the page loads images only from its own address. The page follows the task like the board does: a new ask, an answer or a change of state shows within a few seconds. "Back to the board" returns to the board with the project you had chosen. A number that is not a task says "No such task". Under its heading are the task's actions, as in a card's menu (above). While the task is in Attention, the box to answer is under its open ask, as on the Attention screen (below).
 
 ### Answering from the page
 
@@ -237,6 +237,18 @@ When a task's directory is inside a git repository, its agent never touches your
 To look at the work, `cd` to the worktree, or from your checkout `git log switch/task-<id>` / `git checkout switch/task-<id>` (once the worktree is gone). When the task is closed, the daemon removes the worktree if it has no uncommitted changes, then deletes the local branch if nothing on it would be lost: every commit is pushed (or already in your checkout's `HEAD`). The pushed branch on the remote is never touched. A worktree with changes, or a branch with unpushed commits, is kept, and the daemon says so. A task whose worktree could not be created ends Failed (`could not create worktree: …`); a task that ran before Switch made worktrees and is resumed in a repository gets one, and if its session is not found there, `switch task retry <id> --fresh` starts it over.
 
 An answered task goes back to Ready and is resumed before any task not yet started, even if you answered while the daemon was stopped.
+
+### Watching an agent
+
+An agent in Doing is quiet until it asks or opens a pull request. To see what it is doing, from a second terminal:
+
+```bash
+switch task watch 1            # what the agent says, each action it takes, how each run ends; stays open while the task is Doing
+switch task watch 1 --all      # from the task's first run, not its last
+switch task watch 1 --follow   # stay open even when the task is not working, waiting for the next run
+```
+
+It reads the task's log (`logs/task-<id>.log` in the data directory) and prints it in a readable form: the agent's text, one line per action (the command, the file, the question), the result of an action only when it failed, and where each run starts and ends, with its duration and cost. Everything else in the log is left out. On a task that is not working it prints what is there and exits, saying the task's state. Ctrl-C leaves it; it never changes the task or the agent. Colours are used only on a terminal.
 
 A Failed task can be put back to work:
 

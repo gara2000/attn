@@ -33,7 +33,7 @@ import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { CONTENT_SECURITY_POLICY, startPageListener, watchDatabase, type PageListener } from "../src/daemon/page.js";
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
-const ENV_KEYS = ["SWITCH_HOME", "SWITCH_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_SLEEP_MS", "SWITCH_PORT"];
+const ENV_KEYS = ["SWITCH_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_SLEEP_MS", "SWITCH_PORT"];
 const BUILD = "switch 9.9.9 (test)";
 
 let home: string;
