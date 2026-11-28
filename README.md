@@ -197,22 +197,37 @@ switch doc edit 1 --title "Rules" --file rules-v2.md                  # either o
 switch doc remove 2
 ```
 
+A project's own docs can be sorted into folders, so that decisions, a roadmap and notes are not one flat list:
+
+```bash
+switch doc add --project demo --folder adr --title "0001 Stack" --file stack.md
+switch doc list --project demo     # 1  House rules     demo
+                                   # 3  adr/0001 Stack  demo
+switch doc list --project demo --folder adr                           # that folder only
+switch doc edit 3 --folder decisions                                  # move it to another folder
+switch doc edit 3 --no-folder                                         # take it out of its folder
+```
+
+- A folder is one name on a project doc: lower case letters, digits and dashes, up to 32, one level. There is no list of folders to manage: a folder exists while a doc is in it. A task doc has no folder; `--folder` with `--task` is refused.
+- A doc in a folder is shown everywhere as `<folder>/<title>`. Titles stay unique across the whole project, not per folder.
+- `doc list` shows a project's own docs with those in no folder first, then each folder in alphabetical order, then its tasks' docs. `doc show` names the folder with where the doc belongs.
+
 - Without `--project` or `--task`, `doc add` puts the doc in the default project. `doc list` without an option lists the docs of every active project; `--project` includes its tasks' docs; `--task` only that task's.
 - A title is one line of up to 200 characters, unique among a project's own docs and among one task's docs. The text is at most 200,000 characters, stored as written (trimmed at both ends). There is no history of earlier versions.
 - `switch task show <task-id>` lists the task's docs. A task's docs move with it to another project. A project that has docs cannot be removed.
 
-Agents use docs too, through three tools: `doc_list` and `doc_read` reach every doc of the task's project (other tasks' docs are read only), and `doc_write` writes on the agent's own task or among the project's own docs, replacing a doc of the same title there. Agents are told to put long material in a doc and keep their asks short, and to look at the project's docs before starting, so a project doc is the place for context every task should know.
+Agents use docs too, through three tools: `doc_list` and `doc_read` reach every doc of the task's project (other tasks' docs are read only), and `doc_write` writes on the agent's own task or among the project's own docs, replacing a doc of the same title there. `doc_list` gives each doc's folder and can list one folder only (for example a project's decisions), and `doc_write` can put a project doc in a folder (when it replaces a doc and names no folder, the doc keeps its own). Agents are told to put long material in a doc and keep their asks short, and to look at the project's docs before starting, so a project doc is the place for context every task should know.
 
 ### Docs in the page
 
-**Docs** in the header lists a project's docs (`http://127.0.0.1:4747/docs?project=demo`; without a project, the default project's) in two groups: **Project docs**, its own, and **Task docs**, those of its tasks, each beside a link straight to its task (`demo#12` and the task's first line). Both are most recently written first, each with how long ago and whether you or an agent wrote it last. **Project** chooses another one. The list follows changes by itself: a doc written by an agent or from the command line appears within a few seconds.
+**Docs** in the header lists a project's docs (`http://127.0.0.1:4747/docs?project=demo`; without a project, the default project's) in two groups: **Project docs**, its own, grouped by folder as `switch doc list` orders them (those in no folder first, then each folder in alphabetical order, its docs shown as `adr/0001 Stack`), and **Task docs**, those of its tasks, each beside a link straight to its task (`demo#12` and the task's first line). Both are most recently written first, each with how long ago and whether you or an agent wrote it last. **Project** chooses another one. The list follows changes by itself: a doc written by an agent or from the command line appears within a few seconds.
 
 - A doc opens on its own page (`/docs/4`), rendered from Markdown like the task page: code blocks keep their alignment, HTML is shown as text, images from other sites do not show. A task doc names its task, with a link.
 - **New doc** writes a project doc: a title, the text as Markdown in a plain box, and **Preview** to see it rendered before saving (the preview is made in the page; nothing is sent). **Save** opens the new doc.
 - **Edit** opens the same box with the doc's title and text, a doc an agent wrote included; saving makes you its last writer. If the doc was written by anyone else after you opened it (an agent, the command line, another tab), the page says so, and **Save** is refused rather than overwriting it: your text stays in the box to copy.
 - **Delete** asks you to confirm (**Delete doc**, or **Cancel**), then deletes the doc for good.
 
-The page refuses the same things as `switch doc` (an empty title or text, a title already taken in the same place, a project that is archived), in the same words, and keeps what you typed. Docs are added to tasks from the command line or by agents; the page edits and deletes them.
+The page refuses the same things as `switch doc` (an empty title or text, a title already taken in the same place, a project that is archived), in the same words, and keeps what you typed. Docs are added to tasks from the command line or by agents; the page edits and deletes them. Folders are set from the command line or by agents; editing a doc in the page keeps its folder.
 
 ### Tasks in a git repository
 

@@ -199,6 +199,11 @@ const MIGRATIONS: string[] = [
   // from here on every statement that changes `state` sets it (see setState).
   `ALTER TABLE tasks ADD COLUMN state_since TEXT;
    UPDATE tasks SET state_since = created_at`,
+  // A project doc's folder: one optional name, the same form as a project's. A task
+  // doc has none. Existing docs keep NULL: no folder.
+  `ALTER TABLE docs ADD COLUMN folder TEXT
+     CHECK (folder IS NULL OR (task_id IS NULL AND length(folder) BETWEEN 1 AND 32
+                               AND folder NOT GLOB '*[^a-z0-9-]*'))`,
 ];
 
 export function switchHome(): string {
@@ -1429,9 +1434,16 @@ export interface Doc {
   project: string;
   /** The task it is attached to; null for a project doc. */
   taskId: number | null;
+  /** The folder of a project doc; null when it has none (always for a task doc). */
+  folder: string | null;
   writtenBy: DocAuthor;
   createdAt: string;
   updatedAt: string;
+}
+
+/** A doc's name as every surface shows it: `<folder>/<title>`, or the title alone. */
+export function docName(doc: { title: string; folder: string | null }): string {
+  return doc.folder === null ? doc.title : `${doc.folder}/${doc.title}`;
 }
 
 interface DocRow {
@@ -1440,6 +1452,7 @@ interface DocRow {
   body: string;
   project: string;
   task_id: number | null;
+  folder: string | null;
   written_by: DocAuthor;
   created_at: string;
   updated_at: string;
@@ -1447,7 +1460,7 @@ interface DocRow {
 
 // As COLUMNS for tasks: the project's name through a subquery, for SELECT and RETURNING.
 const DOC_COLUMNS =
-  "id, title, body, task_id, written_by, created_at, updated_at, " +
+  "id, title, body, task_id, folder, written_by, created_at, updated_at, " +
   "(SELECT p.name FROM projects p WHERE p.id = project_id) AS project";
 
 function toDoc(r: DocRow): Doc {
@@ -1457,6 +1470,7 @@ function toDoc(r: DocRow): Doc {
     body: r.body,
     project: r.project,
     taskId: r.task_id,
+    folder: r.folder,
     writtenBy: r.written_by,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -1516,6 +1530,32 @@ export class DocChangedError extends Error {
   }
 }
 
+/** The longest folder name, in characters. */
+export const MAX_DOC_FOLDER = 32;
+
+export class DocFolderError extends Error {
+  constructor(folder: string) {
+    super(
+      `"${folder}" is not a folder name: use 1 to ${MAX_DOC_FOLDER} lower case letters, digits and dashes.`,
+    );
+    this.name = "DocFolderError";
+  }
+}
+
+export class TaskDocFolderError extends Error {
+  constructor() {
+    super("A task doc has no folder; folders are for a project's own docs.");
+    this.name = "TaskDocFolderError";
+  }
+}
+
+function checkFolder(folder: string): string {
+  if (folder.length < 1 || folder.length > MAX_DOC_FOLDER || /[^a-z0-9-]/.test(folder)) {
+    throw new DocFolderError(folder);
+  }
+  return folder;
+}
+
 function checkTitle(title: string): string {
   const t = title.trim();
   if (t === "") throw new DocTitleError("empty");
@@ -1572,13 +1612,20 @@ function docIdTitled(db: DatabaseSync, place: Place, title: string): number | un
   return row?.id;
 }
 
-function insertDoc(db: DatabaseSync, place: Place, title: string, body: string, author: DocAuthor): Doc {
+function insertDoc(
+  db: DatabaseSync,
+  place: Place,
+  title: string,
+  body: string,
+  author: DocAuthor,
+  folder: string | null,
+): Doc {
   const row = db
     .prepare(
-      `INSERT INTO docs (project_id, task_id, title, body, written_by) VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO docs (project_id, task_id, title, body, written_by, folder) VALUES (?, ?, ?, ?, ?, ?)
        RETURNING ${DOC_COLUMNS}`,
     )
-    .get(place.projectId, place.taskId, title, body, author) as unknown as DocRow;
+    .get(place.projectId, place.taskId, title, body, author, folder) as unknown as DocRow;
   return toDoc(row);
 }
 
@@ -1588,52 +1635,61 @@ function insertDoc(db: DatabaseSync, place: Place, title: string, body: string, 
 const NEXT_DOC_UPDATE =
   "MAX(strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '+0.001 seconds'))";
 
-function replaceBody(db: DatabaseSync, id: number, body: string, author: DocAuthor): Doc {
+// A folder of undefined keeps the doc's own.
+function replaceBody(db: DatabaseSync, id: number, body: string, author: DocAuthor, folder?: string): Doc {
   const row = db
     .prepare(
-      `UPDATE docs SET body = ?, written_by = ?, updated_at = ${NEXT_DOC_UPDATE}
+      `UPDATE docs SET body = ?, written_by = ?, folder = COALESCE(?, folder), updated_at = ${NEXT_DOC_UPDATE}
        WHERE id = ? RETURNING ${DOC_COLUMNS}`,
     )
-    .get(body, author, id) as unknown as DocRow;
+    .get(body, author, folder ?? null, id) as unknown as DocRow;
   return toDoc(row);
 }
 
 // The developer adds a doc to a task (`task`) or to a project's own docs
-// (`project`; neither: the default project). A title already taken in that place is refused.
+// (`project`; neither: the default project), a project doc in `folder` if given.
+// A title already taken in that place is refused.
 export function addDoc(
   db: DatabaseSync,
   target: { project?: string; task?: number },
   title: string,
   body: string,
+  folder?: string,
 ): Doc {
   const t = checkTitle(title);
   const b = checkBody(body);
+  const f = folder === undefined ? null : checkFolder(folder);
+  if (f !== null && target.task !== undefined) throw new TaskDocFolderError();
   return inTransaction(db, () => {
     const place = placeFor(db, target);
     const existing = docIdTitled(db, place, t);
     if (existing !== undefined) throw new DocTitleTakenError(t, placeName(place), existing);
-    return insertDoc(db, place, t, b, "developer");
+    return insertDoc(db, place, t, b, "developer", f);
   });
 }
 
 // An agent writes a doc on its own task (`scope` task) or among its task's
 // project's own docs (`scope` project). The same title in that place replaces the
-// doc's body; `replaced` says which happened.
+// doc's body; `replaced` says which happened. A project doc goes in `folder` if
+// given; a replaced doc without one keeps its folder.
 export function writeAgentDoc(
   db: DatabaseSync,
   taskId: number,
   scope: "task" | "project",
   title: string,
   body: string,
+  folder?: string,
 ): { doc: Doc; replaced: boolean } {
   const t = checkTitle(title);
   const b = checkBody(body);
+  const f = folder === undefined ? undefined : checkFolder(folder);
+  if (f !== undefined && scope === "task") throw new TaskDocFolderError();
   return inTransaction(db, () => {
     const place = placeFor(db, { task: taskId });
     if (scope === "project") place.taskId = null;
     const existing = docIdTitled(db, place, t);
-    if (existing !== undefined) return { doc: replaceBody(db, existing, b, "agent"), replaced: true };
-    return { doc: insertDoc(db, place, t, b, "agent"), replaced: false };
+    if (existing !== undefined) return { doc: replaceBody(db, existing, b, "agent", f), replaced: true };
+    return { doc: insertDoc(db, place, t, b, "agent", f ?? null), replaced: false };
   });
 }
 
@@ -1644,9 +1700,16 @@ export function getDoc(db: DatabaseSync, id: number): Doc {
   return toDoc(row);
 }
 
-// Docs in the order they were made: a task's (`task`), or a project's own and
-// its tasks' (`project`), or, with neither, every doc of the active projects.
-export function listDocs(db: DatabaseSync, options: { project?: string; task?: number } = {}): Doc[] {
+// Docs of a task (`task`), or of a project, its own and its tasks' (`project`), or,
+// with neither, of every active project. `folder` keeps only the project docs in
+// that folder. Ordered by project, then its own docs grouped by folder (none
+// first, then folders A to Z), then its tasks' docs; in the order made within each.
+export function listDocs(
+  db: DatabaseSync,
+  options: { project?: string; task?: number; folder?: string } = {},
+): Doc[] {
+  if (options.folder !== undefined && options.task !== undefined) throw new TaskDocFolderError();
+  const folder = options.folder === undefined ? undefined : checkFolder(options.folder);
   let where: string;
   let arg: number | undefined;
   if (options.task !== undefined) {
@@ -1661,21 +1724,32 @@ export function listDocs(db: DatabaseSync, options: { project?: string; task?: n
   } else {
     where = "project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)";
   }
+  const args: (number | string)[] = arg === undefined ? [] : [arg];
+  if (folder !== undefined) {
+    where = `(${where}) AND folder = ?`;
+    args.push(folder);
+  }
   const rows = db
-    .prepare(`SELECT ${DOC_COLUMNS} FROM docs WHERE ${where} ORDER BY id ASC`)
-    .all(...(arg === undefined ? [] : [arg])) as unknown as DocRow[];
+    .prepare(`SELECT ${DOC_COLUMNS} FROM docs WHERE ${where} ORDER BY ${DOC_ORDER}`)
+    .all(...args) as unknown as DocRow[];
   return rows.map(toDoc);
 }
 
+// Project, then its own docs (no folder first, then by folder), then its tasks'; by number within.
+const DOC_ORDER = "project, task_id IS NOT NULL, folder IS NOT NULL, folder, id";
+
 // What an agent can read: every doc of its task's project, its own task's, the
 // project's own and other tasks' alike.
-export function listAgentDocs(db: DatabaseSync, taskId: number): Doc[] {
+// `folder` keeps only the project docs in that folder.
+export function listAgentDocs(db: DatabaseSync, taskId: number, folder?: string): Doc[] {
+  const f = folder === undefined ? undefined : checkFolder(folder);
   const rows = db
     .prepare(
       `SELECT ${DOC_COLUMNS} FROM docs
-       WHERE project_id = (SELECT project_id FROM tasks WHERE id = ?) ORDER BY id ASC`,
+       WHERE project_id = (SELECT project_id FROM tasks WHERE id = ?)
+       ${f === undefined ? "" : "AND folder = ?"} ORDER BY ${DOC_ORDER}`,
     )
-    .all(taskId) as unknown as DocRow[];
+    .all(...(f === undefined ? [taskId] : [taskId, f])) as unknown as DocRow[];
   return rows.map(toDoc);
 }
 
@@ -1692,16 +1766,18 @@ export function readAgentDoc(db: DatabaseSync, taskId: number, id: number): Doc 
   return toDoc(row);
 }
 
-// The developer changes a doc's title, its body, or both. A title already taken
-// in the doc's place is refused. With `since` (the `updatedAt` read when the doc
+// The developer changes a doc's title, its body, its folder, or any of them. A
+// `folder` of undefined keeps the doc's, null takes it out of its folder; a task doc
+// has none. A title already taken in the doc's place is refused. With `since` (the `updatedAt` read when the doc
 // was opened), a doc written by anyone in between is refused instead of overwritten.
 export function editDoc(
   db: DatabaseSync,
   id: number,
-  change: { title?: string; body?: string; since?: string },
+  change: { title?: string; body?: string; folder?: string | null; since?: string },
 ): Doc {
   const t = change.title === undefined ? undefined : checkTitle(change.title);
   const b = change.body === undefined ? undefined : checkBody(change.body);
+  const f = change.folder === undefined || change.folder === null ? change.folder : checkFolder(change.folder);
   return inTransaction(db, () => {
     const current = db
       .prepare(
@@ -1715,6 +1791,7 @@ export function editDoc(
     if (change.since !== undefined && change.since !== current.updated_at) {
       throw new DocChangedError(id, current.written_by);
     }
+    if (typeof f === "string" && current.task_id !== null) throw new TaskDocFolderError();
     if (t !== undefined) {
       const place = { projectId: current.project_id, projectName: current.name, taskId: current.task_id };
       const existing = docIdTitled(db, place, t);
@@ -1723,10 +1800,10 @@ export function editDoc(
     const row = db
       .prepare(
         `UPDATE docs SET title = COALESCE(?, title), body = COALESCE(?, body), written_by = 'developer',
-                updated_at = ${NEXT_DOC_UPDATE}
+                folder = CASE WHEN ? THEN ? ELSE folder END, updated_at = ${NEXT_DOC_UPDATE}
          WHERE id = ? RETURNING ${DOC_COLUMNS}`,
       )
-      .get(t ?? null, b ?? null, id) as unknown as DocRow;
+      .get(t ?? null, b ?? null, f === undefined ? 0 : 1, f ?? null, id) as unknown as DocRow;
     return toDoc(row);
   });
 }

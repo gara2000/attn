@@ -125,12 +125,12 @@ describe("tool endpoint", () => {
     expect(Object.keys(tools[5]!.inputSchema.properties ?? {})).toEqual(["description", "project", "dir", "model"]);
     expect(tools[5]!.inputSchema.required).toEqual(["description"]);
     expect(tools[2]!.description).toBe(DOC_WRITE_DESCRIPTION);
-    expect(Object.keys(tools[2]!.inputSchema.properties ?? {})).toEqual(["title", "body", "scope"]);
+    expect(Object.keys(tools[2]!.inputSchema.properties ?? {})).toEqual(["title", "body", "scope", "folder"]);
     expect(tools[2]!.inputSchema.required).toEqual(["title", "body"]);
     expect(tools[3]!.description).toBe(DOC_READ_DESCRIPTION);
     expect(Object.keys(tools[3]!.inputSchema.properties ?? {})).toEqual(["number"]);
     expect(tools[4]!.description).toBe(DOC_LIST_DESCRIPTION);
-    expect(Object.keys(tools[4]!.inputSchema.properties ?? {})).toEqual([]);
+    expect(Object.keys(tools[4]!.inputSchema.properties ?? {})).toEqual(["folder"]);
     expect(tools[0]!.description).toBe(ASK_DESCRIPTION);
     expect(Object.keys(tools[0]!.inputSchema.properties ?? {})).toEqual(["question"]);
     expect(tools[1]!.description).toBe(PULL_REQUEST_DESCRIPTION);
@@ -312,6 +312,49 @@ describe("tool endpoint", () => {
       const list = text(await client.callTool({ name: "doc_list", arguments: {} }));
       expect(list).toMatch(/^2\. Plan \(this task;/);
       expect(list).not.toMatch(/Demo rules/);
+      await client.close();
+    });
+
+    it("puts a project doc in a folder; doc_list shows each folder and lists one folder only", async () => {
+      const client = await setUp();
+      const r = await client.callTool({ name: "doc_write", arguments: { title: "0001 Stack", body: "s", scope: "project", folder: "adr" } });
+      expect(text(r)).toMatch(/^Saved doc 1, "adr\/0001 Stack", on the project's docs\./);
+      expect(getDoc(db, 1)).toMatchObject({ taskId: null, folder: "adr" });
+      const kept = await client.callTool({ name: "doc_write", arguments: { title: "0001 Stack", body: "v2", scope: "project" } });
+      expect(text(kept)).toMatch(/^Replaced doc 1, "adr\/0001 Stack"/);
+      addDoc(db, { project: "demo" }, "House rules", "h");
+      addDoc(db, { project: "demo" }, "Stages", "s", "roadmap");
+      await client.callTool({ name: "doc_write", arguments: { title: "Plan", body: "mine" } });
+      const strip = (t: string) => t.split("\n").map((l) => l.replace(/; updated .*\)$/, ")"));
+      expect(strip(text(await client.callTool({ name: "doc_list", arguments: {} })))).toEqual([
+        "2. House rules (project)",
+        "1. adr/0001 Stack (project, folder adr)",
+        "3. roadmap/Stages (project, folder roadmap)",
+        "4. Plan (this task)",
+      ]);
+      expect(strip(text(await client.callTool({ name: "doc_list", arguments: { folder: "adr" } })))).toEqual([
+        "1. adr/0001 Stack (project, folder adr)",
+      ]);
+      expect(text(await client.callTool({ name: "doc_list", arguments: { folder: "nothing" } }))).toBe(
+        "The project has no docs in folder nothing.",
+      );
+      expect(text(await client.callTool({ name: "doc_read", arguments: { number: 1 } }))).toMatch(
+        /^Doc 1: adr\/0001 Stack \(project, folder adr; /,
+      );
+      await client.close();
+    });
+
+    it("refuses a folder on its task's doc and a bad folder name, as tool errors", async () => {
+      const client = await setUp();
+      const onTask = await client.callTool({ name: "doc_write", arguments: { title: "Plan", body: "p", folder: "adr" } });
+      expect(onTask.isError).toBe(true);
+      expect(text(onTask)).toBe("A task doc has no folder; folders are for a project's own docs.");
+      const bad = await client.callTool({ name: "doc_write", arguments: { title: "R", body: "r", scope: "project", folder: "A B" } });
+      expect(bad.isError).toBe(true);
+      expect(text(bad)).toMatch(/is not a folder name/);
+      const badList = await client.callTool({ name: "doc_list", arguments: { folder: "A B" } });
+      expect(badList.isError).toBe(true);
+      expect(listDocs(db)).toEqual([]);
       await client.close();
     });
 

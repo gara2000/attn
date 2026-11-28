@@ -41,6 +41,7 @@ const doc = (more: Partial<DocDetail> & { id: number }): DocDetail => ({
   body: `Text of doc ${more.id}.`,
   project: "demo",
   taskId: null,
+  folder: null,
   writtenBy: "developer",
   createdAt: minutesAgo(600),
   updatedAt: minutesAgo(60),
@@ -121,10 +122,11 @@ beforeEach(() => {
           docs
             .filter((d) => d.project === name)
             .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-            .map(({ id, title, taskId, writtenBy, updatedAt }) => ({
+            .map(({ id, title, taskId, folder, writtenBy, updatedAt }) => ({
               id,
               title,
               task: taskId === null ? null : { id: taskId, title: "Fruit" },
+              folder,
               writtenBy,
               updatedAt,
             })),
@@ -215,6 +217,21 @@ describe("the Docs screen", () => {
     expect(address()).toBe("/docs?project=default");
   });
 
+  it("groups a project's own docs by folder: no folder first, then folders in alphabetical order, each shown as folder/title", async () => {
+    docs.push(
+      doc({ id: 5, title: "Stages", folder: "roadmap", updatedAt: minutesAgo(1) }),
+      doc({ id: 6, title: "0001 Stack", folder: "adr", updatedAt: minutesAgo(30) }),
+      doc({ id: 8, title: "0002 Data", folder: "adr", updatedAt: minutesAgo(2) }),
+    );
+    open("/docs?project=demo");
+    await waitFor(() =>
+      expect(listed()).toEqual(["Glossary", "House rules", "adr/0002 Data", "adr/0001 Stack", "roadmap/Stages"]),
+    );
+    expect([...document.querySelectorAll("[data-folder]")].map((f) => f.querySelector("h3")?.textContent)).toEqual(["adr/", "roadmap/"]);
+    expect(listed("Folder adr")).toEqual(["adr/0002 Data", "adr/0001 Stack"]);
+    expect(listed("Task docs")).toEqual(["Plan"]);
+  });
+
   it("follows the docs without a reload: a doc an agent writes appears after a changed event", async () => {
     open("/docs?project=demo");
     await waitFor(() => expect(listed()).toEqual(["Glossary", "House rules"]));
@@ -234,6 +251,13 @@ describe("a doc's page", () => {
     expect(document.querySelector(".markdown")?.textContent).toContain("<script>alert(1)</script>");
     expect(document.querySelector("article header")?.textContent).toContain("project doc of demo");
     expect(document.querySelector("[data-field=written-by]")?.textContent).toBe("you");
+  });
+
+  it("shows a doc in a folder as folder/title and names its folder", async () => {
+    docs.push(doc({ id: 6, title: "0001 Stack", folder: "adr" }));
+    open("/docs/6");
+    expect(await screen.findByRole("heading", { level: 1, name: "adr/0001 Stack" })).toBeTruthy();
+    expect(document.querySelector("article header")?.textContent).toContain("project doc of demo, folder adr");
   });
 
   it("names a task doc's task, with a link to it", async () => {

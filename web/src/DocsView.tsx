@@ -7,6 +7,10 @@ import { age, useNow } from "./BoardView.js";
 /** Who last wrote a doc, as the page says it. */
 export const writer = (writtenBy: DocSummary["writtenBy"]) => (writtenBy === "agent" ? "an agent" : "you");
 
+/** A doc's name as every surface shows it: `<folder>/<title>`, or the title alone (as the core's `docName`). */
+export const docName = (doc: { title: string; folder: string | null }) =>
+  doc.folder === null ? doc.title : `${doc.folder}/${doc.title}`;
+
 /** Docs, most recently written first, each a link to its page; a task doc also links to its task. */
 export function DocList({ docs, project, now, label }: { docs: DocSummary[]; project: string; now: number; label: string }) {
   return (
@@ -14,7 +18,7 @@ export function DocList({ docs, project, now, label }: { docs: DocSummary[]; pro
       {docs.map((doc) => (
         <li key={doc.id} data-doc={doc.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2">
           <Link className="min-w-0 break-words font-medium text-sky-700 underline" to={`/docs/${doc.id}`}>
-            {doc.title}
+            {docName(doc)}
           </Link>
           {doc.task !== null && (
             <Link data-field="task" className="min-w-0 break-words text-sm text-slate-600 hover:underline" to={`/tasks/${doc.task.id}`}>
@@ -37,20 +41,55 @@ export function DocList({ docs, project, now, label }: { docs: DocSummary[]; pro
   );
 }
 
-/** A project's docs in two groups: its own, then its tasks', each most recently written first. */
+/**
+ * A project's own docs grouped by folder, as `switch doc list` orders them: those
+ * with no folder first, then each folder in alphabetical order; each group keeps
+ * the order it is given (most recently written first).
+ */
+export function byFolder(docs: DocSummary[]): { folder: string | null; docs: DocSummary[] }[] {
+  const groups = new Map<string | null, DocSummary[]>();
+  for (const doc of docs) groups.set(doc.folder, [...(groups.get(doc.folder) ?? []), doc]);
+  return [...groups.keys()]
+    .sort((a, b) => (a === null ? -1 : b === null ? 1 : a < b ? -1 : a > b ? 1 : 0))
+    .map((folder) => ({ folder, docs: groups.get(folder)! }));
+}
+
+/** A project's docs in two groups: its own, grouped by folder, then its tasks', each most recently written first. */
 export function ProjectDocs({ docs, project, now }: { docs: DocSummary[]; project: string; now: number }) {
   const own = docs.filter((d) => d.task === null);
   const tasks = docs.filter((d) => d.task !== null);
-  const group = (title: string, list: DocSummary[], none: string) => (
-    <section aria-label={title} className="mb-8">
-      <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-600">{title}</h2>
-      {list.length === 0 ? <p className="text-sm text-slate-500">{none}</p> : <DocList docs={list} project={project} now={now} label={title} />}
-    </section>
+  const heading = (title: string) => (
+    <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-600">{title}</h2>
   );
   return (
     <>
-      {group("Project docs", own, "No project docs yet.")}
-      {group("Task docs", tasks, "No task docs yet.")}
+      <section aria-label="Project docs" className="mb-8">
+        {heading("Project docs")}
+        {own.length === 0 ? (
+          <p className="text-sm text-slate-500">No project docs yet.</p>
+        ) : (
+          byFolder(own).map(({ folder, docs: list }) =>
+            folder === null ? (
+              <div key="" className="mb-4">
+                <DocList docs={list} project={project} now={now} label="Project docs" />
+              </div>
+            ) : (
+              <section key={folder} aria-label={`Folder ${folder}`} data-folder={folder} className="mb-4">
+                <h3 className="mb-2 font-mono text-sm text-slate-600">{folder}/</h3>
+                <DocList docs={list} project={project} now={now} label={`Folder ${folder}`} />
+              </section>
+            ),
+          )
+        )}
+      </section>
+      <section aria-label="Task docs" className="mb-8">
+        {heading("Task docs")}
+        {tasks.length === 0 ? (
+          <p className="text-sm text-slate-500">No task docs yet.</p>
+        ) : (
+          <DocList docs={tasks} project={project} now={now} label="Task docs" />
+        )}
+      </section>
     </>
   );
 }
