@@ -37,6 +37,7 @@ beforeEach(() => {
         folder: null,
         model: null,
         stateSince: new Date().toISOString(),
+        triage: false,
       };
       tasks.push(task);
       return Response.json({ id: task.id, project: task.project, state: task.state });

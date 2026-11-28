@@ -154,6 +154,7 @@ describe("a card's menu", () => {
     folder: null,
     model: null,
     stateSince: new Date().toISOString(),
+    triage: false,
   });
   function renderBoard(tasks: TaskCard[]) {
     let location = "";

@@ -15,6 +15,7 @@ import {
   closeTask,
   createTask,
   failTask,
+  fileTriageTask,
   recordWorktree,
   registerPullRequest,
   writeAgentDoc,
@@ -483,6 +484,15 @@ describe("the board's API", () => {
     });
   });
 
+  it("says on its card and in full that a task is triage", async () => {
+    const daemon = await start();
+    const made = fixture();
+    const id = withDb((db) => fileTriageTask(db, made.backlog, "README has a typo").id);
+    const cards = (await get(`${daemon.pageUrl}/api/tasks?project=demo`)).body as { id: number; triage: boolean }[];
+    expect(cards.map((c) => [c.id, c.triage])).toEqual([[made.backlog, false], [id, true]]);
+    expect((await get(`${daemon.pageUrl}/api/tasks/${id}`)).body).toMatchObject({ id, state: "backlog", triage: true });
+  });
+
   it("answers GET /api/tasks with every active project's open tasks, each as its card", async () => {
     const daemon = await start();
     const made = fixture();
@@ -498,6 +508,7 @@ describe("the board's API", () => {
         folder: "my-repo",
         model: "haiku",
         stateSince: since,
+        triage: false,
       },
       {
         id: made.other,
@@ -507,6 +518,7 @@ describe("the board's API", () => {
         folder: "work",
         model: null,
         stateSince: expect.any(String),
+        triage: false,
       },
     ]);
   });
@@ -603,6 +615,7 @@ describe("the task's API", () => {
       project: "demo",
       state: "attention",
       stateSince: expect.any(String),
+      triage: false,
       createdAt: expect.any(String),
       title: "Fruit",
       description: DESCRIPTION,

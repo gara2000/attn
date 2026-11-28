@@ -1039,6 +1039,13 @@ describe("agent instructions", () => {
     expect(codeRoutine("b")).toMatch(/with `doc_write` as a doc of this task titled `Plan`.*ask for approval with `ask` in a few lines that name the doc/);
   });
 
+  it("has a worktree agent file the problems it notices with file_triage, and still not fix them", () => {
+    expect(codeRoutine("b")).toContain(
+      "if you notice other problems, file each with the `file_triage` tool (`mcp__switch__file_triage`) and mention them in the pull request, instead of fixing them.",
+    );
+    expect(AGENT_INSTRUCTIONS).not.toContain("file_triage");
+  });
+
   it("has docs written on the agent's own task, and project docs only when explicitly asked", () => {
     expect(AGENT_INSTRUCTIONS).toContain("Write docs on your own task (the default).");
     expect(AGENT_INSTRUCTIONS).toMatch(/project's docs \(scope `project`\) only when the developer or the task explicitly asks/);

@@ -10,6 +10,7 @@ import {
   askDeveloper,
   claimNextReadyTask,
   createTaskForAgent,
+  fileTriageTask,
   failTask,
   listTasks,
   openDatabase,
@@ -91,7 +92,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 15; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 16; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("task", "list").err).toBe("");
@@ -1168,6 +1169,24 @@ describe("cli", () => {
         new RegExp(`^Task demo#2 · backlog · created .*\nProject: demo\nCreated by: demo#1\nDirectory: ${home}\n`),
       );
       expect(run("task", "show", "1").out).not.toContain("Created by:");
+    });
+
+    it("marks a triage task as such in switch tasks and switch show", () => {
+      setUp();
+      process.env.SWITCH_HOME = home;
+      const db2 = openDatabase();
+      fileTriageTask(db2, 1, "README has a typo");
+      db2.close();
+      process.env.SWITCH_HOME = RUN_HOME;
+      expect(run("task", "list", "--project", "demo").out).toBe(
+        "demo#1  doing    the caller\n" +
+          "demo#2  backlog  write a.txt  (from demo#1)\n" +
+          "demo#5  backlog  README has a typo  (triage from demo#1)\n",
+      );
+      const shown = run("task", "show", "5").out;
+      expect(shown).toMatch(/^Task demo#5 · backlog · created .*\nProject: demo\nTriage: filed by demo#1\n/);
+      expect(shown).not.toContain("Created by:");
+      expect(run("task", "show", "2").out).not.toContain("Triage:");
     });
   });
 

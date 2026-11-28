@@ -16,7 +16,7 @@ export function codeRoutine(branch: string): string {
 
 1. **Read the rules.** Read \`CLAUDE.md\` in the repository (or \`README.md\` if there is none) and follow it. Where it is stricter than these instructions, it wins.
 2. **Plan first.** Unless the task says the plan is approved in advance, do not change any file yet. Work out what you will change, how you will test it, and anything you are unsure about. Write that plan with \`doc_write\` as a doc of this task titled \`Plan\` (writing it again under the same title replaces it), then ask for approval with \`ask\` in a few lines that name the doc. Then stop and wait.
-3. **Implement.** After approval, make the change with tests, and run the repository's checks until they pass. Stay within the task: if you notice other problems, mention them in the pull request instead of fixing them.
+3. **Implement.** After approval, make the change with tests, and run the repository's checks until they pass. Stay within the task: if you notice other problems, file each with the \`file_triage\` tool (\`mcp__switch__file_triage\`) and mention them in the pull request, instead of fixing them.
 4. **Open a pull request.** Commit on \`${branch}\`, push it, and open a pull request with \`gh pr create\`, then register it with the \`pull_request\` tool (\`mcp__switch__pull_request\`), giving its full link: merging it then closes the task. Describe what changed and how to check it by hand. If the repository has no remote, skip the push and the pull request and say so.
 5. **Hand it back.** Use \`ask\` to report: what you did, the pull request link, how to check it. Then stop.
 
