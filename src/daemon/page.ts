@@ -164,10 +164,12 @@ export interface TaskChanged {
   state: TaskState;
 }
 
-/** One entry of `GET /api/projects/<name>/docs`: a project doc as the Docs screen lists it. */
+/** One entry of `GET /api/projects/<name>/docs`: a doc of the project (its own, or one of its tasks') as the Docs screen lists it. */
 export interface DocSummary {
   id: number;
   title: string;
+  /** For a task doc, its task's number and first line; null for a project doc. */
+  task: { id: number; title: string } | null;
   writtenBy: DocAuthor;
   /** When it was last written, as an ISO timestamp (UTC); also its version, sent back as `since` to edit it. */
   updatedAt: string;
@@ -604,15 +606,30 @@ export function pageApp(
   taskAction("retry", RetryRequest, (id, { fresh }) => retryTask(db, id, { fresh: fresh === true }));
   // Move a task to another active project, as `switch task move` does.
   taskAction("move", MoveRequest, (id, { project }) => moveTask(db, id, project).task);
-  // A project's own docs (its task docs are on their task's page), most recently written first.
+  // A project's docs, its own and its tasks', most recently written first, each task doc with its task.
+  // Read in one transaction, so a task named by a doc is there to be read.
   app.get("/api/projects/:name/docs", (c) => {
+    db.exec("BEGIN");
     try {
+      const titles = new Map<number, string>();
+      const taskOf = (id: number) => {
+        if (!titles.has(id)) titles.set(id, taskTitle(getTask(db, id).description));
+        return { id, title: titles.get(id)! };
+      };
       const docs = listDocs(db, { project: c.req.param("name") })
-        .filter((d) => d.taskId === null)
-        .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : b.id - a.id));
-      return c.json(docs.map(({ id, title, writtenBy, updatedAt }) => ({ id, title, writtenBy, updatedAt })) satisfies DocSummary[]);
+        .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : b.id - a.id))
+        .map(({ id, title, taskId, writtenBy, updatedAt }) => ({
+          id,
+          title,
+          task: taskId === null ? null : taskOf(taskId),
+          writtenBy,
+          updatedAt,
+        }));
+      return c.json(docs satisfies DocSummary[]);
     } catch (err) {
       return refused(err);
+    } finally {
+      db.exec("COMMIT");
     }
   });
 

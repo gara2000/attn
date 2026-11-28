@@ -1246,19 +1246,24 @@ describe("the docs' API", () => {
     });
   }
 
-  it("lists a project's own docs, most recently written first, without its task docs or their bodies", async () => {
+  it("lists a project's docs, its own and its tasks' (each with its task), most recently written first, without bodies", async () => {
     const ids = fixture();
     const url = await serve();
     const listed = await get(`${url}/api/projects/demo/docs`);
     expect(listed.status).toBe(200);
-    expect(listed.body.map((d: { id: number }) => d.id)).toEqual([ids.glossary, ids.rules]);
-    expect(Object.keys(listed.body[0]).sort()).toEqual(["id", "title", "updatedAt", "writtenBy"]);
-    expect(listed.body[0]).toMatchObject({ title: "Glossary", writtenBy: "agent" });
-    expect(listed.body[1]).toMatchObject({ title: "House rules", writtenBy: "developer" });
+    expect(listed.body.map((d: { id: number }) => d.id)).toEqual([ids.plan, ids.glossary, ids.rules]);
+    expect(Object.keys(listed.body[0]).sort()).toEqual(["id", "task", "title", "updatedAt", "writtenBy"]);
+    expect(listed.body[0]).toMatchObject({ title: "Plan", task: { id: ids.task, title: "A task" }, writtenBy: "agent" });
+    expect(listed.body[1]).toMatchObject({ title: "Glossary", task: null, writtenBy: "agent" });
+    expect(listed.body[2]).toMatchObject({ title: "House rules", task: null, writtenBy: "developer" });
 
     // Written again, it comes first.
     withDb((db) => editDoc(db, ids.rules, { body: "Be very kind." }));
-    expect((await get(`${url}/api/projects/demo/docs`)).body.map((d: { id: number }) => d.id)).toEqual([ids.rules, ids.glossary]);
+    expect((await get(`${url}/api/projects/demo/docs`)).body.map((d: { id: number }) => d.id)).toEqual([
+      ids.rules,
+      ids.plan,
+      ids.glossary,
+    ]);
 
     expect((await get(`${url}/api/projects/default/docs`)).body.map((d: { id: number }) => d.id)).toEqual([ids.elsewhere]);
     expect(await get(`${url}/api/projects/nope/docs`)).toEqual({ status: 404, body: { error: "There is no project named nope." } });

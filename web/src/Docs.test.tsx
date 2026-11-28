@@ -119,9 +119,15 @@ beforeEach(() => {
         if (!PROJECTS.some((p) => p.name === name)) return Response.json({ error: `There is no project named ${name}.` }, { status: 404 });
         return Response.json(
           docs
-            .filter((d) => d.project === name && d.taskId === null)
+            .filter((d) => d.project === name)
             .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-            .map(({ id, title, writtenBy, updatedAt }) => ({ id, title, writtenBy, updatedAt })),
+            .map(({ id, title, taskId, writtenBy, updatedAt }) => ({
+              id,
+              title,
+              task: taskId === null ? null : { id: taskId, title: "Fruit" },
+              writtenBy,
+              updatedAt,
+            })),
         );
       }
       const one = /^\/api\/docs\/(\d+)$/.exec(pathname);
@@ -159,7 +165,9 @@ function open(at: string) {
   );
 }
 
-const listed = () => [...document.querySelectorAll("[data-doc]")].map((li) => li.querySelector("a")?.textContent);
+/** The doc titles listed in a group, in order. */
+const listed = (group = "Project docs") =>
+  [...(screen.queryByRole("region", { name: group })?.querySelectorAll("[data-doc]") ?? [])].map((li) => li.querySelector("a")?.textContent);
 const requested = () => (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length;
 const titleBox = () => screen.getByRole("textbox", { name: "Title" });
 const textBox = () => screen.getByRole("textbox", { name: "Text (Markdown)" });
@@ -176,13 +184,25 @@ describe("the Docs screen", () => {
   it("lists a project's own docs, most recently written first, each marked by who wrote it last and linking to its page", async () => {
     open("/docs?project=demo");
     await waitFor(() => expect(listed()).toEqual(["Glossary", "House rules"]));
-    const [glossary, rules] = [...document.querySelectorAll<HTMLElement>("[data-doc]")] as [HTMLElement, HTMLElement];
+    const own = screen.getByRole("region", { name: "Project docs" });
+    const [glossary, rules] = [...own.querySelectorAll<HTMLElement>("[data-doc]")] as [HTMLElement, HTMLElement];
     expect(glossary.querySelector("[data-field=written-by]")?.textContent).toBe("by an agent");
     expect(rules.querySelector("[data-field=written-by]")?.textContent).toBe("by you");
     expect(glossary.querySelector("time")?.textContent).toBe("5 min ago");
     expect(within(glossary).getByRole("link").getAttribute("href")).toBe("/docs/2");
-    // The task doc is on its task's page, not here.
-    expect(listed()).not.toContain("Plan");
+    expect(glossary.querySelector("[data-field=task]")).toBeNull();
+  });
+
+  it("lists the project's task docs as a group of their own, each linking to its doc and directly to its task", async () => {
+    open("/docs?project=demo");
+    await waitFor(() => expect(listed("Task docs")).toEqual(["Plan"]));
+    const plan = screen.getByRole("region", { name: "Task docs" }).querySelector<HTMLElement>("[data-doc]")!;
+    expect(within(plan).getByRole("link", { name: "Plan" }).getAttribute("href")).toBe("/docs/3");
+    const task = within(plan).getByRole("link", { name: "demo#12 Fruit" });
+    expect(task.getAttribute("href")).toBe("/tasks/12");
+    expect(plan.querySelector("[data-field=written-by]")?.textContent).toBe("by an agent");
+    fireEvent.click(task);
+    await waitFor(() => expect(address()).toBe("/tasks/12"));
   });
 
   it("changes project from the picker, keeping it in the address; says so when a project has no docs", async () => {
@@ -190,7 +210,8 @@ describe("the Docs screen", () => {
     open("/docs?project=demo");
     await waitFor(() => expect(listed()).toHaveLength(2));
     fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "default" } });
-    await screen.findByText("No docs yet.");
+    await screen.findByText("No project docs yet.");
+    expect(screen.getByText("No task docs yet.")).toBeTruthy();
     expect(address()).toBe("/docs?project=default");
   });
 

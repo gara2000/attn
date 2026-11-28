@@ -204,7 +204,7 @@ Agents use docs too, through three tools: `doc_list` and `doc_read` reach every 
 
 ### Docs in the page
 
-**Docs** in the header lists a project's own docs (`http://127.0.0.1:4747/docs?project=demo`; without a project, the default project's), most recently written first, each with how long ago and whether you or an agent wrote it last. **Project** chooses another one. A task's docs are on its task page instead. The list follows changes by itself: a doc written by an agent or from the command line appears within a few seconds.
+**Docs** in the header lists a project's docs (`http://127.0.0.1:4747/docs?project=demo`; without a project, the default project's) in two groups: **Project docs**, its own, and **Task docs**, those of its tasks, each beside a link straight to its task (`demo#12` and the task's first line). Both are most recently written first, each with how long ago and whether you or an agent wrote it last. **Project** chooses another one. The list follows changes by itself: a doc written by an agent or from the command line appears within a few seconds.
 
 - A doc opens on its own page (`/docs/4`), rendered from Markdown like the task page: code blocks keep their alignment, HTML is shown as text, images from other sites do not show. A task doc names its task, with a link.
 - **New doc** writes a project doc: a title, the text as Markdown in a plain box, and **Preview** to see it rendered before saving (the preview is made in the page; nothing is sent). **Save** opens the new doc.

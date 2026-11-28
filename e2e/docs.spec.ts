@@ -18,7 +18,7 @@ test("a doc written in the page is a doc for the CLI, and the page follows a doc
   sw("project", "add", "demo");
 
   await page.goto(`${url}/docs?project=demo`);
-  await expect(page.getByText("No docs yet.")).toBeVisible();
+  await expect(page.getByText("No project docs yet.")).toBeVisible();
 
   // Write one in the page, through New doc, with a look at the preview first.
   await page.getByRole("link", { name: "New doc" }).click();
