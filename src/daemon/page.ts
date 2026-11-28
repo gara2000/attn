@@ -7,7 +7,8 @@ import { createAdaptorServer } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
-import { basename } from "node:path";
+import { homedir } from "node:os";
+import { basename, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import {
   addDoc,
@@ -21,7 +22,10 @@ import {
   DocTitleError,
   DocTitleTakenError,
   editDoc,
+  createTask,
   EmptyAnswerError,
+  EmptyDescriptionError,
+  EmptyModelError,
   findAskId,
   getDoc,
   getTask,
@@ -30,19 +34,27 @@ import {
   listOpenAsks,
   listProjects,
   listPullRequests,
+  listTaskDirs,
   listTasks,
+  moveTask,
   parseAskLabel,
   ProjectArchivedError,
   removeDoc,
+  readyTask,
+  retryTask,
   TaskAlreadyClosedError,
+  TaskAlreadyInProjectError,
   TaskDoingError,
+  TaskNotFailedError,
   TaskNotInAttentionError,
+  TaskNotInBacklogError,
   taskTitle,
   UnknownAskError,
   UnknownDocError,
   UnknownProjectError,
   UnknownTaskError,
   type Doc,
+  WorkingDirectoryError,
   type DocAuthor,
   type PullRequestState,
   type TaskState,
@@ -145,13 +157,10 @@ export interface AnswerResponse {
   answeredAt: string;
 }
 
-/** The body of `POST /api/tasks/<number>/close`: nothing to say, the page closes only as Done. */
-export const CloseRequest = z.object({});
-export type CloseRequest = z.infer<typeof CloseRequest>;
-
-/** What `POST /api/tasks/<number>/close` answers. */
-export interface CloseResponse {
+/** What every route that changes a task answers: the task as it is now. */
+export interface TaskChanged {
   id: number;
+  project: string;
   state: TaskState;
 }
 
@@ -192,6 +201,35 @@ export type EditDocRequest = z.infer<typeof EditDocRequest>;
 /** The body of `POST /api/docs/<number>/delete`: nothing to say. */
 export const DeleteDocRequest = z.object({});
 export type DeleteDocRequest = z.infer<typeof DeleteDocRequest>;
+/**
+ * The body of `POST /api/tasks`, as `switch task create` takes it. `dir` is an
+ * absolute path (a leading `~/` is the developer's home); `project` left out is
+ * the default project, `model` left out is no choice, `state` left out is Backlog.
+ */
+export const CreateRequest = z.object({
+  description: z.string(),
+  dir: z.string(),
+  project: z.string().optional(),
+  model: z.string().optional(),
+  state: z.enum(["backlog", "ready"]).optional(),
+});
+export type CreateRequest = z.infer<typeof CreateRequest>;
+
+/** The body of `POST /api/tasks/<number>/ready`: nothing to say. */
+export const ReadyRequest = z.object({});
+export type ReadyRequest = z.infer<typeof ReadyRequest>;
+
+/** The body of `POST /api/tasks/<number>/close`: Done, or Dropped with `drop`, as `switch task close [--drop]`. */
+export const CloseRequest = z.object({ drop: z.boolean().optional() });
+export type CloseRequest = z.infer<typeof CloseRequest>;
+
+/** The body of `POST /api/tasks/<number>/retry`: `fresh` starts over in a new session, as `switch task retry --fresh`. */
+export const RetryRequest = z.object({ fresh: z.boolean().optional() });
+export type RetryRequest = z.infer<typeof RetryRequest>;
+
+/** The body of `POST /api/tasks/<number>/move`: the project to move the task to, as `switch task move`. */
+export const MoveRequest = z.object({ project: z.string() });
+export type MoveRequest = z.infer<typeof MoveRequest>;
 
 /** An unknown /api path or a refused request. */
 export interface ErrorResponse {
@@ -323,11 +361,23 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof TaskAlreadyClosedError ||
     err instanceof DocChangedError ||
     err instanceof DocTitleTakenError ||
+    err instanceof TaskNotInBacklogError ||
+    err instanceof TaskNotFailedError ||
+    err instanceof TaskAlreadyInProjectError ||
     err instanceof ProjectArchivedError
   ) {
     return 409;
   }
-  if (err instanceof EmptyAnswerError || err instanceof DocTitleError || err instanceof DocBodyError) return 400;
+  if (
+    err instanceof EmptyAnswerError ||
+    err instanceof EmptyDescriptionError ||
+    err instanceof EmptyModelError ||
+    err instanceof WorkingDirectoryError ||
+    err instanceof DocTitleError ||
+    err instanceof DocBodyError
+  ) {
+    return 400;
+  }
   return undefined;
 }
 
@@ -342,8 +392,15 @@ const docDetail = (d: Doc): DocDetail => ({
   updatedAt: d.updatedAt,
 });
 
-/** A number in an address, as the routes take them; undefined for anything else. */
-const numberIn = (text: string): number | undefined => (/^[1-9]\d{0,14}$/.test(text) ? Number(text) : undefined);
+/** A number in an address (a task's or a doc's); undefined when the text is not one. */
+const taskNumber = (text: string): number | undefined => (/^[1-9]\d{0,14}$/.test(text) ? Number(text) : undefined);
+
+/** A directory typed in the page as an absolute path: `~` and `~/…` are the developer's home. Undefined when it is relative. */
+function absoluteDir(text: string): string | undefined {
+  const typed = text.trim();
+  const expanded = typed === "~" ? homedir() : typed.startsWith("~/") ? join(homedir(), typed.slice(2)) : typed;
+  return isAbsolute(expanded) ? expanded : undefined;
+}
 
 export function pageApp(
   db: DatabaseSync,
@@ -400,8 +457,8 @@ export function pageApp(
   app.get("/api/tasks/:id", (c) => {
     const text = c.req.param("id");
     const noSuchTask = () => c.json({ error: `No such task: ${text}` } satisfies ErrorResponse, 404);
-    if (!/^[1-9]\d{0,14}$/.test(text)) return noSuchTask();
-    const id = Number(text);
+    const id = taskNumber(text);
+    if (id === undefined) return noSuchTask();
     db.exec("BEGIN");
     try {
       const t = getTask(db, id);
@@ -439,6 +496,18 @@ export function pageApp(
       throw err;
     } finally {
       db.exec("COMMIT");
+    }
+  });
+
+  // The directories a project's tasks were created with, most recently used first: what the new task form suggests.
+  app.get("/api/dirs", (c) => {
+    const project = c.req.query("project");
+    if (project === undefined) return c.json({ error: "Name the project: /api/dirs?project=<name>." } satisfies ErrorResponse, 400);
+    try {
+      return c.json(listTaskDirs(db, project) satisfies string[]);
+    } catch (err) {
+      if (err instanceof UnknownProjectError) return c.json({ error: err.message } satisfies ErrorResponse, 404);
+      throw err;
     }
   });
 
@@ -486,19 +555,55 @@ export function pageApp(
     }
   });
 
-  // Close a task as Done, as `switch task close` does.
-  app.post("/api/tasks/:id/close", async (c) => {
-    if (!CloseRequest.safeParse(await body(c)).success) return badBody();
-    const text = c.req.param("id");
-    if (!/^[1-9]\d{0,14}$/.test(text)) return c.json({ error: `No such task: ${text}` } satisfies ErrorResponse, 404);
+  const changed = (task: { id: number; project: string; state: TaskState }) =>
+    Response.json({ id: task.id, project: task.project, state: task.state } satisfies TaskChanged);
+
+  // Create a task, as `switch task create` does: Backlog unless the body says Ready.
+  app.post("/api/tasks", async (c) => {
+    const parsed = CreateRequest.safeParse(await body(c));
+    if (!parsed.success) return badBody();
+    const { description, dir, project, model, state = "backlog" } = parsed.data;
+    const absolute = absoluteDir(dir);
+    if (absolute === undefined) {
+      return c.json({ error: `${dir.trim() || "The directory"}: give the directory as an absolute path, starting with / or ~/.` } satisfies ErrorResponse, 400);
+    }
     try {
-      const task = closeTask(db, Number(text), "done");
-      return c.json({ id: task.id, state: task.state } satisfies CloseResponse);
+      return changed(createTask(db, description, absolute, model, state, project));
     } catch (err) {
       return refused(err);
     }
   });
 
+  /**
+   * A route that changes one task: its body checked by `schema`, then `change`
+   * called with the task's number and the body, the core's refusals answered as such.
+   */
+  const taskAction = <S extends z.ZodType>(
+    action: string,
+    schema: S,
+    change: (id: number, request: z.infer<S>) => { id: number; project: string; state: TaskState },
+  ) =>
+    app.post(`/api/tasks/:id/${action}`, async (c) => {
+      const parsed = schema.safeParse(await body(c));
+      if (!parsed.success) return badBody();
+      const text = c.req.param("id");
+      const id = taskNumber(text);
+      if (id === undefined) return c.json({ error: `No such task: ${text}` } satisfies ErrorResponse, 404);
+      try {
+        return changed(change(id, parsed.data));
+      } catch (err) {
+        return refused(err);
+      }
+    });
+
+  // Release a Backlog task, as `switch task ready` does.
+  taskAction("ready", ReadyRequest, (id) => readyTask(db, id));
+  // Close a task as Done, or Dropped with `drop`, as `switch task close [--drop]` does.
+  taskAction("close", CloseRequest, (id, { drop }) => closeTask(db, id, drop === true ? "dropped" : "done"));
+  // Put a Failed task back to work, as `switch task retry [--fresh]` does.
+  taskAction("retry", RetryRequest, (id, { fresh }) => retryTask(db, id, { fresh: fresh === true }));
+  // Move a task to another active project, as `switch task move` does.
+  taskAction("move", MoveRequest, (id, { project }) => moveTask(db, id, project).task);
   // A project's own docs (its task docs are on their task's page), most recently written first.
   app.get("/api/projects/:name/docs", (c) => {
     try {
@@ -514,7 +619,7 @@ export function pageApp(
   // One doc, a project's or a task's.
   app.get("/api/docs/:id", (c) => {
     const text = c.req.param("id");
-    const id = numberIn(text);
+    const id = taskNumber(text);
     try {
       if (id === undefined) throw new UnknownDocError(text);
       return c.json(docDetail(getDoc(db, id)) satisfies DocDetail);
@@ -540,7 +645,7 @@ export function pageApp(
     const parsed = EditDocRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
     const text = c.req.param("id");
-    const id = numberIn(text);
+    const id = taskNumber(text);
     try {
       if (id === undefined) throw new UnknownDocError(text);
       return c.json(docDetail(editDoc(db, id, parsed.data)) satisfies DocDetail);
@@ -553,7 +658,7 @@ export function pageApp(
   app.post("/api/docs/:id/delete", async (c) => {
     if (!DeleteDocRequest.safeParse(await body(c)).success) return badBody();
     const text = c.req.param("id");
-    const id = numberIn(text);
+    const id = taskNumber(text);
     try {
       if (id === undefined) throw new UnknownDocError(text);
       return c.json(docDetail(removeDoc(db, id)) satisfies DocDetail);

@@ -45,15 +45,22 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
 const bare = (more: Partial<TaskDetail> = {}) =>
   detail({ dir: null, worktree: null, branch: null, model: null, asks: [], docs: [], pullRequests: [], ...more });
 
-/** The task alone. Its answer box and doc buttons send requests and its docs link to their editor, so it needs a query client and a router like the application gives it. */
-const renderTask = (task: TaskDetail) =>
-  render(
+const PROJECTS = [
+  { name: "default", isDefault: true, openTasks: 0 },
+  { name: "demo", isDefault: false, openTasks: 1 },
+];
+
+/** The task alone. Its answer box, its actions and its doc buttons send requests, so it needs a query client like the application gives it. */
+const renderTask = (task: TaskDetail) => {
+  vi.stubGlobal("fetch", async () => Response.json(PROJECTS));
+  return render(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
         <Task task={task} now={NOW} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
+};
 
 const section = (name: string) => screen.getByRole("region", { name });
 /** The facts shown, by name. */
@@ -127,9 +134,7 @@ describe("Task", () => {
     expect(within(box).getByRole("textbox")).toBeTruthy();
     expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Answer", "Approve", "Close task"]);
     expect(within(answered).queryByRole("form")).toBeNull();
-    // Outside the docs (each has its own Delete), the box is the only thing to act with.
     expect(section("Conversation").querySelectorAll("form, textarea, button")).toHaveLength(5);
-    expect(document.querySelectorAll("form, textarea, button")).toHaveLength(5 + detail().docs.length);
   });
 
   it("offers nothing to answer once the task left Attention with its ask open: it says never answered", () => {
@@ -181,16 +186,20 @@ describe("Task", () => {
     expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Description", "Conversation"]);
   });
 
-  it("offers no action on a task that waits for nothing: no button, no form, no input", () => {
-    renderTask(bare());
-    expect(document.querySelector("button, form, input, textarea, select")).toBeNull();
+  it("offers nothing to answer when no ask is open: the only buttons are the task's actions", async () => {
+    renderTask(bare({ state: "doing" }));
+    await screen.findByRole("button", { name: "Move to project…" });
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Move to project…"]);
+    expect(document.querySelector("form, input, textarea, select")).toBeNull();
   });
 });
 
 /** Renders the application's routes at `address`, the API answered by `answer`. */
 function renderAt(address: string, answer: (url: URL) => unknown) {
   const fetch = vi.fn(async (path: string) => {
-    const body = answer(new URL(path, "http://127.0.0.1"));
+    const url = new URL(path, "http://127.0.0.1");
+    if (url.pathname === "/api/projects") return Response.json(PROJECTS);
+    const body = answer(url);
     return body instanceof Response ? body : Response.json(body);
   });
   vi.stubGlobal("fetch", fetch);
@@ -221,7 +230,7 @@ describe("TaskView", () => {
   it("shows the task its address names", async () => {
     const view = renderAt("/tasks/12", () => detail());
     expect(await screen.findByRole("heading", { level: 1, name: "demo#12" })).toBeTruthy();
-    expect(view.requests()).toEqual(["/api/tasks/12"]);
+    expect(view.requests().filter((p) => p !== "/api/projects")).toEqual(["/api/tasks/12"]);
   });
 
   it("says clearly that there is no such task, without asking again, and still offers the way back", async () => {

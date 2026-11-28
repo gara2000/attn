@@ -491,6 +491,19 @@ export function listTasks(
   return rows.map(toTask);
 }
 
+// The directories a project's tasks were created with, each once, the one used most
+// recently first (by its newest task), in any state. An unknown project is refused.
+// The page offers them when a task is created.
+export function listTaskDirs(db: DatabaseSync, project: string): string[] {
+  const rows = db
+    .prepare(
+      `SELECT dir FROM tasks WHERE project_id = ? AND dir IS NOT NULL
+       GROUP BY dir ORDER BY max(id) DESC`,
+    )
+    .all(projectNamed(db, project).id) as { dir: string }[];
+  return rows.map((r) => r.dir);
+}
+
 /** How many open tasks are in each open state, in the order backlog, ready, doing, attention, failed; states with none are left out. */
 export function countOpenTasks(db: DatabaseSync): { state: TaskState; count: number }[] {
   const rows = db

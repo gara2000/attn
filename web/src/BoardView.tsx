@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { projectsQuery, tasksQuery, type ProjectSummary, type TaskCard, type TaskState } from "./api.js";
+import { NewTaskForm } from "./NewTaskForm.js";
+import { TaskActions, useDismiss } from "./TaskActions.js";
 
 const OPEN_COLUMNS: { state: TaskState; title: string }[] = [
   { state: "backlog", title: "Backlog" },
@@ -37,18 +39,34 @@ export function useNow(ms = 30_000): number {
 function Card({ task, now }: { task: TaskCard; now: number }) {
   // The board's own choices (project, closed) ride along in the task's address, so the way back keeps them.
   const { search } = useLocation();
+  // The card's menu opens inside the card, above its stretched link, and closes on Escape or a click elsewhere.
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const root = useRef<HTMLLIElement>(null);
+  useDismiss(open, close, root);
+  const name = `${task.project}#${task.id}`;
   return (
     <li
+      ref={root}
       data-task={task.id}
       className="relative rounded border border-slate-200 bg-white p-3 shadow-sm hover:border-slate-400"
     >
       <div className="flex items-baseline justify-between gap-2 text-xs text-slate-500">
-        <span className="font-mono">
-          {task.project}#{task.id}
+        <span className="font-mono">{name}</span>
+        <span className="flex items-baseline gap-1">
+          <time dateTime={task.stateSince} title={new Date(task.stateSince).toLocaleString()}>
+            {age(task.stateSince, now)}
+          </time>
+          <button
+            type="button"
+            aria-label={`Menu of ${name}`}
+            aria-expanded={open}
+            className="relative z-10 rounded px-1 leading-none text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            onClick={() => setOpen((o) => !o)}
+          >
+            ⋯
+          </button>
         </span>
-        <time dateTime={task.stateSince} title={new Date(task.stateSince).toLocaleString()}>
-          {age(task.stateSince, now)}
-        </time>
       </div>
       <p className="mt-1 break-words text-sm">
         {/* The link's box is stretched over the whole card, so a click anywhere opens the task. */}
@@ -68,6 +86,11 @@ function Card({ task, now }: { task: TaskCard; now: number }) {
               {task.model}
             </span>
           )}
+        </div>
+      )}
+      {open && (
+        <div data-menu className="relative z-10 mt-2 border-t border-slate-200 pt-2">
+          <TaskActions task={task} layout="menu" onDone={close} />
         </div>
       )}
     </li>
@@ -152,10 +175,32 @@ export function BoardView() {
   const projects = useQuery(projectsQuery);
   const tasks = useQuery({ ...tasksQuery({ project, closed: showClosed }), placeholderData: keepPreviousData });
   const now = useNow();
+  const [creating, setCreating] = useState(false);
+  // The form starts on the project the board shows, else the default project.
+  const formProject = project ?? projects.data?.find((p) => p.isDefault)?.name ?? "default";
 
   return (
     <section>
-      <h1 className="mb-4 text-xl font-semibold">Board</h1>
+      <div className="mb-4 flex items-center gap-4">
+        <h1 className="text-xl font-semibold">Board</h1>
+        {!creating && (
+          <button
+            type="button"
+            className="rounded border border-sky-700 bg-sky-700 px-3 py-1 text-sm font-medium text-white hover:bg-sky-800"
+            onClick={() => setCreating(true)}
+          >
+            New task
+          </button>
+        )}
+      </div>
+      {creating && (
+        <NewTaskForm
+          projects={projects.data ?? []}
+          project={formProject}
+          onCreated={() => setCreating(false)}
+          onCancel={() => setCreating(false)}
+        />
+      )}
       <Controls
         projects={projects.data ?? []}
         project={project}

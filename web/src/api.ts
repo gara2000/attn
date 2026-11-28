@@ -4,21 +4,36 @@ import type {
   AnswerRequest,
   AnswerResponse,
   CloseRequest,
-  CloseResponse,
+  CreateRequest,
   DeleteDocRequest,
   DocDetail,
   DocSummary,
   EditDocRequest,
   ErrorResponse,
+  MoveRequest,
   NewDocRequest,
+  OpenAskSummary,
+  ProjectSummary,
+  ReadyRequest,
+  RetryRequest,
+  StatusResponse,
+  TaskCard,
+  TaskChanged,
+  TaskDetail,
+} from "../../src/daemon/page.js";
+
+export type {
+  CreateRequest,
+  DocDetail,
+  DocSummary,
   OpenAskSummary,
   ProjectSummary,
   StatusResponse,
   TaskCard,
+  TaskChanged,
   TaskDetail,
-} from "../../src/daemon/page.js";
-
-export type { DocDetail, DocSummary, OpenAskSummary, ProjectSummary, StatusResponse, TaskCard, TaskDetail, TaskState };
+  TaskState,
+};
 
 /** A request the API refused; `status` is the HTTP status, so a screen can tell "not found" from a failure. */
 export class ApiError extends Error {
@@ -108,9 +123,31 @@ export const asksQuery = {
 export const answerAsk = (label: string, text: string) =>
   postJson<AnswerResponse>(`/api/asks/${encodeURIComponent(label)}/answer`, { text } satisfies AnswerRequest);
 
-/** Close a task as Done. */
-export const closeTask = (id: number) =>
-  postJson<CloseResponse>(`/api/tasks/${id}/close`, {} satisfies CloseRequest);
+/** The directories a project's tasks were created with, most recently used first: the new task form's suggestions. */
+export function dirsQuery(project: string) {
+  return {
+    queryKey: ["dirs", project],
+    queryFn: () => getJson<string[]>(`/api/dirs?project=${encodeURIComponent(project)}`),
+  };
+}
+
+/** Create a task, as `switch task create` does. */
+export const createTask = (request: CreateRequest) => postJson<TaskChanged>("/api/tasks", request);
+
+/** Release a Backlog task: it goes to Ready. */
+export const readyTask = (id: number) => postJson<TaskChanged>(`/api/tasks/${id}/ready`, {} satisfies ReadyRequest);
+
+/** Close a task as Done, or as Dropped with `drop`. */
+export const closeTask = (id: number, drop = false) =>
+  postJson<TaskChanged>(`/api/tasks/${id}/close`, (drop ? { drop } : {}) satisfies CloseRequest);
+
+/** Put a Failed task back to work, continuing its session, or starting over with `fresh`. */
+export const retryTask = (id: number, fresh = false) =>
+  postJson<TaskChanged>(`/api/tasks/${id}/retry`, (fresh ? { fresh } : {}) satisfies RetryRequest);
+
+/** Move a task to another active project. */
+export const moveTask = (id: number, project: string) =>
+  postJson<TaskChanged>(`/api/tasks/${id}/move`, { project } satisfies MoveRequest);
 
 /** A project's own docs, most recently written first. */
 export function docsQuery(project: string) {
