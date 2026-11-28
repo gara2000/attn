@@ -179,6 +179,26 @@ describe("the Attention screen", () => {
     expect((within(item("7-1")).getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
   });
 
+  it("sends the typed answer with Cmd+Enter or Ctrl+Enter; Enter alone and an empty box send nothing", async () => {
+    asks = [ask(3), ask(7)];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1", "7-1"]));
+    const box = () => within(item("3-1")).getByRole("textbox");
+    fireEvent.keyDown(box(), { key: "Enter", metaKey: true });
+    type("3-1", "tea");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(posts).toEqual([]);
+    fireEvent.keyDown(box(), { key: "Enter", metaKey: true });
+    await waitFor(() => expect(shown()).toEqual(["7-1"]));
+    type("7-1", "coffee");
+    fireEvent.keyDown(within(item("7-1")).getByRole("textbox"), { key: "Enter", ctrlKey: true });
+    expect(await screen.findByText("Nothing is waiting for you.")).toBeTruthy();
+    expect(posts).toEqual([
+      { path: "/api/asks/3-1/answer", contentType: "application/json", body: { text: "tea" } },
+      { path: "/api/asks/7-1/answer", contentType: "application/json", body: { text: "coffee" } },
+    ]);
+  });
+
   it("sends the answer Approved. when Approve is pressed, whatever is typed", async () => {
     asks = [ask(3)];
     open();
