@@ -4,6 +4,8 @@ import { Link, useLocation, useParams } from "react-router";
 import { AnswerBox } from "./AnswerBox.js";
 import { isNotFound, taskQuery, type TaskDetail, type TaskState } from "./api.js";
 import { age, useNow } from "./BoardView.js";
+import { PLAIN } from "./AnswerBox.js";
+import { DeleteDoc } from "./DocView.js";
 import { Markdown } from "./Markdown.js";
 import { TaskActions } from "./TaskActions.js";
 
@@ -105,7 +107,8 @@ function Conversation({ task }: { task: TaskDetail }) {
   );
 }
 
-function Docs({ docs }: { docs: TaskDetail["docs"] }) {
+function Docs({ task }: { task: TaskDetail }) {
+  const { docs } = task;
   return (
     <ul className="flex flex-col gap-2">
       {docs.map((doc) => (
@@ -121,6 +124,13 @@ function Docs({ docs }: { docs: TaskDetail["docs"] }) {
             </summary>
             <div className="border-t border-slate-200 p-3">
               <Markdown text={doc.body} />
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {/* Editing returns here: the task page goes along with the link. */}
+                <Link className={PLAIN} to={`/docs/${doc.id}/edit`} state={{ back: `/tasks/${task.id}` }}>
+                  Edit
+                </Link>
+                <DeleteDoc doc={doc} />
+              </div>
             </div>
           </details>
         </li>
@@ -146,7 +156,7 @@ function PullRequests({ pullRequests }: { pullRequests: TaskDetail["pullRequests
   );
 }
 
-/** Everything about one task, top to bottom: heading, facts, description, conversation, docs, pull requests. */
+/** Everything about one task, top to bottom: heading, facts, description, conversation, docs (each with Edit and Delete), pull requests. */
 export function Task({ task, now }: { task: TaskDetail; now: number }) {
   return (
     <article className="max-w-4xl">
@@ -173,7 +183,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
       </Section>
       {task.docs.length > 0 && (
         <Section title="Docs">
-          <Docs docs={task.docs} />
+          <Docs task={task} />
         </Section>
       )}
       {task.pullRequests.length > 0 && (

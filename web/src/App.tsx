@@ -5,6 +5,9 @@ import { asksQuery } from "./api.js";
 import { AttentionView } from "./AttentionView.js";
 import { BoardView } from "./BoardView.js";
 import { ConnectionMark } from "./ConnectionMark.js";
+import { EditDocView, NewDocView } from "./DocEditor.js";
+import { DocsView } from "./DocsView.js";
+import { DocView } from "./DocView.js";
 import { useEvents } from "./events.js";
 import { StatusView } from "./StatusView.js";
 import { TaskView } from "./TaskView.js";
@@ -21,6 +24,7 @@ function NotFound() {
 const SCREENS = [
   { to: "/", name: "Board" },
   { to: "/attention", name: "Attention" },
+  { to: "/docs", name: "Docs" },
   { to: "/status", name: "Status" },
 ];
 
@@ -37,7 +41,7 @@ export function App() {
         <span className="text-lg font-bold">Switch</span>
         <nav className="flex flex-1 gap-4">
           {SCREENS.map(({ to, name }) => (
-            <NavLink key={to} to={to} end className={({ isActive }) => (isActive ? "font-semibold" : "text-slate-600")}>
+            <NavLink key={to} to={to} end={to !== "/docs"} className={({ isActive }) => (isActive ? "font-semibold" : "text-slate-600")}>
               {name}
               {to === "/attention" && waiting > 0 && <span data-field="waiting"> ({waiting})</span>}
             </NavLink>
@@ -51,6 +55,10 @@ export function App() {
           <Route path="/attention" element={<AttentionView />} />
           <Route path="/status" element={<StatusView />} />
           <Route path="/tasks/:id" element={<TaskView />} />
+          <Route path="/docs" element={<DocsView />} />
+          <Route path="/docs/new" element={<NewDocView />} />
+          <Route path="/docs/:id" element={<DocView />} />
+          <Route path="/docs/:id/edit" element={<EditDocView />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>

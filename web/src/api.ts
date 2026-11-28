@@ -5,8 +5,13 @@ import type {
   AnswerResponse,
   CloseRequest,
   CreateRequest,
+  DeleteDocRequest,
+  DocDetail,
+  DocSummary,
+  EditDocRequest,
   ErrorResponse,
   MoveRequest,
+  NewDocRequest,
   OpenAskSummary,
   ProjectSummary,
   ReadyRequest,
@@ -17,7 +22,18 @@ import type {
   TaskDetail,
 } from "../../src/daemon/page.js";
 
-export type { CreateRequest, OpenAskSummary, ProjectSummary, StatusResponse, TaskCard, TaskChanged, TaskDetail, TaskState };
+export type {
+  CreateRequest,
+  DocDetail,
+  DocSummary,
+  OpenAskSummary,
+  ProjectSummary,
+  StatusResponse,
+  TaskCard,
+  TaskChanged,
+  TaskDetail,
+  TaskState,
+};
 
 /** A request the API refused; `status` is the HTTP status, so a screen can tell "not found" from a failure. */
 export class ApiError extends Error {
@@ -132,3 +148,32 @@ export const retryTask = (id: number, fresh = false) =>
 /** Move a task to another active project. */
 export const moveTask = (id: number, project: string) =>
   postJson<TaskChanged>(`/api/tasks/${id}/move`, { project } satisfies MoveRequest);
+
+/** A project's own docs, most recently written first. */
+export function docsQuery(project: string) {
+  return {
+    queryKey: ["docs", project],
+    queryFn: () => getJson<DocSummary[]>(`/api/projects/${encodeURIComponent(project)}/docs`),
+    retry: (failures: number, error: Error) => !isNotFound(error) && failures < 3,
+  };
+}
+
+/** One doc in full, by the number in its address. */
+export function docQuery(id: string) {
+  return {
+    queryKey: ["doc", id],
+    queryFn: () => getJson<DocDetail>(`/api/docs/${encodeURIComponent(id)}`),
+    retry: (failures: number, error: Error) => !isNotFound(error) && failures < 3,
+  };
+}
+
+/** Add a doc to a project's own docs. */
+export const addDoc = (project: string, title: string, body: string) =>
+  postJson<DocDetail>(`/api/projects/${encodeURIComponent(project)}/docs`, { title, body } satisfies NewDocRequest);
+
+/** Change a doc's title and text; refused (409) when it was written after `since`, the `updatedAt` the page opened. */
+export const editDoc = (id: number, title: string, body: string, since: string) =>
+  postJson<DocDetail>(`/api/docs/${id}/edit`, { title, body, since } satisfies EditDocRequest);
+
+/** Delete a doc for good. */
+export const deleteDoc = (id: number) => postJson<DocDetail>(`/api/docs/${id}/delete`, {} satisfies DeleteDocRequest);

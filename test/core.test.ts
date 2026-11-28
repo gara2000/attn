@@ -78,6 +78,7 @@ import {
   UnknownProjectError,
   addDoc,
   DocBodyError,
+  DocChangedError,
   DocTitleError,
   DocTitleTakenError,
   editDoc,
@@ -1857,6 +1858,39 @@ describe("docs", () => {
     expect(() => editDoc(db, 1, { title: "Two" })).toThrow(DocTitleTakenError);
     expect(() => editDoc(db, 1, { body: "" })).toThrow(DocBodyError);
     expect(() => editDoc(db, 9, { body: "x" })).toThrow(UnknownDocError);
+    db.close();
+  });
+
+  it("edits only the doc that was opened when `since` is given: a write in between refuses, changing nothing", () => {
+    const db = openDatabase();
+    createTask(db, "a", home);
+    const opened = addDoc(db, {}, "One", "1");
+    const saved = editDoc(db, 1, { title: "Uno", body: "mine", since: opened.updatedAt });
+    expect(saved).toMatchObject({ title: "Uno", body: "mine" });
+    // Opened again, then written by an agent before saving.
+    writeAgentDoc(db, 1, "project", "Uno", "the agent's");
+    expect(() => editDoc(db, 1, { body: "stale", since: saved.updatedAt })).toThrow(
+      new DocChangedError(1, "agent"),
+    );
+    expect(getDoc(db, 1)).toMatchObject({ body: "the agent's", writtenBy: "agent" });
+    // Written from the command line (no `since`) between opening and saving.
+    const reopened = getDoc(db, 1);
+    editDoc(db, 1, { body: "from the CLI" });
+    expect(() => editDoc(db, 1, { body: "stale", since: reopened.updatedAt })).toThrow(/Doc 1 changed since you opened it/);
+    expect(getDoc(db, 1).body).toBe("from the CLI");
+    expect(() => editDoc(db, 9, { body: "x", since: reopened.updatedAt })).toThrow(UnknownDocError);
+    db.close();
+  });
+
+  it("moves a doc's updatedAt forward on every write, even several in one millisecond", () => {
+    const db = openDatabase();
+    createTask(db, "a", home);
+    const times = [addDoc(db, {}, "One", "0").updatedAt];
+    for (let i = 1; i <= 5; i++) {
+      times.push((i % 2 === 0 ? editDoc(db, 1, { body: String(i) }) : writeAgentDoc(db, 1, "project", "One", String(i)).doc).updatedAt);
+    }
+    expect(new Set(times).size).toBe(times.length);
+    expect([...times].sort()).toEqual(times);
     db.close();
   });
 

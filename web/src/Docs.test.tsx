@@ -1,0 +1,363 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, useLocation } from "react-router";
+import { App } from "./App.js";
+import type { DocDetail, ProjectSummary, TaskDetail } from "./api.js";
+
+/** Stands in for the browser's EventSource, which jsdom lacks; `changed()` is the daemon saying something changed. */
+class FakeEventSource {
+  static all: FakeEventSource[] = [];
+  onerror: (() => void) | null = null;
+  private listeners = new Map<string, ((e: MessageEvent) => void)[]>();
+  constructor() {
+    FakeEventSource.all.push(this);
+  }
+  addEventListener(name: string, listener: (e: MessageEvent) => void) {
+    this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]);
+  }
+  close() {}
+  emit(name: string, data = "") {
+    act(() => this.listeners.get(name)?.forEach((l) => l(new MessageEvent(name, { data }))));
+  }
+}
+const changed = () => FakeEventSource.all.at(-1)!.emit("changed");
+
+const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+const PROJECTS: ProjectSummary[] = [
+  { name: "default", isDefault: true, openTasks: 0 },
+  { name: "demo", isDefault: false, openTasks: 1 },
+];
+
+/** The daemon, as far as these screens know it: every doc, a project's or task 12's. */
+let docs: DocDetail[];
+/** Every request that changed something: its address and its body. */
+let posts: { path: string; body: Record<string, unknown> }[];
+/** A refusal to answer the next POST with, once. */
+let refuseNext: { status: number; error: string } | undefined;
+
+const doc = (more: Partial<DocDetail> & { id: number }): DocDetail => ({
+  title: `Doc ${more.id}`,
+  body: `Text of doc ${more.id}.`,
+  project: "demo",
+  taskId: null,
+  writtenBy: "developer",
+  createdAt: minutesAgo(600),
+  updatedAt: minutesAgo(60),
+  ...more,
+});
+
+const task = (): TaskDetail => ({
+  id: 12,
+  project: "demo",
+  state: "ready",
+  stateSince: minutesAgo(5),
+  createdAt: minutesAgo(600),
+  title: "Fruit",
+  description: "Fruit",
+  dir: null,
+  worktree: null,
+  branch: null,
+  model: null,
+  failureReason: null,
+  asks: [],
+  docs: docs.filter((d) => d.taskId === 12).map(({ id, title, body, writtenBy, updatedAt }) => ({ id, title, body, writtenBy, updatedAt })),
+  pullRequests: [],
+});
+
+let clock = 0;
+const stamp = () => new Date(Date.now() + ++clock).toISOString();
+
+beforeEach(() => {
+  docs = [
+    doc({ id: 1, title: "House rules", body: "# Rules\n\nBe **kind**.\n\n<script>alert(1)</script>", updatedAt: minutesAgo(120) }),
+    doc({ id: 2, title: "Glossary", writtenBy: "agent", updatedAt: minutesAgo(5) }),
+    doc({ id: 3, title: "Plan", taskId: 12, writtenBy: "agent" }),
+    doc({ id: 4, title: "Elsewhere", project: "default" }),
+  ];
+  posts = [];
+  refuseNext = undefined;
+  FakeEventSource.all = [];
+  vi.stubGlobal("EventSource", FakeEventSource);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init: RequestInit = {}) => {
+      const { pathname } = new URL(path, "http://127.0.0.1");
+      if (init.method === "POST") {
+        const body = JSON.parse(init.body as string) as Record<string, unknown>;
+        posts.push({ path: pathname, body });
+        if (refuseNext !== undefined) {
+          const { status, error } = refuseNext;
+          refuseNext = undefined;
+          return Response.json({ error }, { status });
+        }
+        const added = /^\/api\/projects\/([^/]+)\/docs$/.exec(pathname);
+        const edited = /^\/api\/docs\/(\d+)\/edit$/.exec(pathname);
+        const deleted = /^\/api\/docs\/(\d+)\/delete$/.exec(pathname);
+        if (added) {
+          const made = doc({ id: 9, project: added[1]!, title: String(body.title), body: String(body.body), updatedAt: stamp() });
+          docs.push(made);
+          return Response.json(made);
+        }
+        if (edited) {
+          const d = docs.find((x) => x.id === Number(edited[1]))!;
+          Object.assign(d, { title: body.title, body: body.body, writtenBy: "developer", updatedAt: stamp() });
+          return Response.json(d);
+        }
+        if (deleted) {
+          const d = docs.find((x) => x.id === Number(deleted[1]))!;
+          docs = docs.filter((x) => x !== d);
+          return Response.json(d);
+        }
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      if (pathname === "/api/asks") return Response.json([]);
+      if (pathname === "/api/projects") return Response.json(PROJECTS);
+      const list = /^\/api\/projects\/([^/]+)\/docs$/.exec(pathname);
+      if (list) {
+        const name = decodeURIComponent(list[1]!);
+        if (!PROJECTS.some((p) => p.name === name)) return Response.json({ error: `There is no project named ${name}.` }, { status: 404 });
+        return Response.json(
+          docs
+            .filter((d) => d.project === name)
+            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+            .map(({ id, title, taskId, writtenBy, updatedAt }) => ({
+              id,
+              title,
+              task: taskId === null ? null : { id: taskId, title: "Fruit" },
+              writtenBy,
+              updatedAt,
+            })),
+        );
+      }
+      const one = /^\/api\/docs\/(\d+)$/.exec(pathname);
+      if (one) {
+        const d = docs.find((x) => x.id === Number(one[1]));
+        return d === undefined ? Response.json({ error: `Doc ${one[1]} does not exist.` }, { status: 404 }) : Response.json({ ...d });
+      }
+      if (pathname === "/api/tasks/12") return Response.json(task());
+      return Response.json({ error: "Not found" }, { status: 404 });
+    }),
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+/** Where the page is, shown so tests can follow navigation. */
+function Address() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="address">{pathname + search}</output>;
+}
+const address = () => screen.getByTestId("address").textContent;
+
+/** The whole application at `address`, as main.tsx sets it up. */
+function open(at: string) {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retryDelay: 1 } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[at]}>
+        <App />
+        <Address />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+/** The doc titles listed in a group, in order. */
+const listed = (group = "Project docs") =>
+  [...(screen.queryByRole("region", { name: group })?.querySelectorAll("[data-doc]") ?? [])].map((li) => li.querySelector("a")?.textContent);
+const requested = () => (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length;
+const titleBox = () => screen.getByRole("textbox", { name: "Title" });
+const textBox = () => screen.getByRole("textbox", { name: "Text (Markdown)" });
+const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+describe("the Docs screen", () => {
+  it("is in the header, and lists the default project's own docs when no project is chosen", async () => {
+    open("/");
+    fireEvent.click(await screen.findByRole("link", { name: "Docs" }));
+    await waitFor(() => expect(listed()).toEqual(["Elsewhere"]));
+    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Project" }).value).toBe("default");
+  });
+
+  it("lists a project's own docs, most recently written first, each marked by who wrote it last and linking to its page", async () => {
+    open("/docs?project=demo");
+    await waitFor(() => expect(listed()).toEqual(["Glossary", "House rules"]));
+    const own = screen.getByRole("region", { name: "Project docs" });
+    const [glossary, rules] = [...own.querySelectorAll<HTMLElement>("[data-doc]")] as [HTMLElement, HTMLElement];
+    expect(glossary.querySelector("[data-field=written-by]")?.textContent).toBe("by an agent");
+    expect(rules.querySelector("[data-field=written-by]")?.textContent).toBe("by you");
+    expect(glossary.querySelector("time")?.textContent).toBe("5 min ago");
+    expect(within(glossary).getByRole("link").getAttribute("href")).toBe("/docs/2");
+    expect(glossary.querySelector("[data-field=task]")).toBeNull();
+  });
+
+  it("lists the project's task docs as a group of their own, each linking to its doc and directly to its task", async () => {
+    open("/docs?project=demo");
+    await waitFor(() => expect(listed("Task docs")).toEqual(["Plan"]));
+    const plan = screen.getByRole("region", { name: "Task docs" }).querySelector<HTMLElement>("[data-doc]")!;
+    expect(within(plan).getByRole("link", { name: "Plan" }).getAttribute("href")).toBe("/docs/3");
+    const task = within(plan).getByRole("link", { name: "demo#12 Fruit" });
+    expect(task.getAttribute("href")).toBe("/tasks/12");
+    expect(plan.querySelector("[data-field=written-by]")?.textContent).toBe("by an agent");
+    fireEvent.click(task);
+    await waitFor(() => expect(address()).toBe("/tasks/12"));
+  });
+
+  it("changes project from the picker, keeping it in the address; says so when a project has no docs", async () => {
+    docs = docs.filter((d) => d.project !== "default");
+    open("/docs?project=demo");
+    await waitFor(() => expect(listed()).toHaveLength(2));
+    fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "default" } });
+    await screen.findByText("No project docs yet.");
+    expect(screen.getByText("No task docs yet.")).toBeTruthy();
+    expect(address()).toBe("/docs?project=default");
+  });
+
+  it("follows the docs without a reload: a doc an agent writes appears after a changed event", async () => {
+    open("/docs?project=demo");
+    await waitFor(() => expect(listed()).toEqual(["Glossary", "House rules"]));
+    docs.push(doc({ id: 7, title: "Written meanwhile", writtenBy: "agent", updatedAt: stamp() }));
+    changed();
+    await waitFor(() => expect(listed()).toEqual(["Written meanwhile", "Glossary", "House rules"]));
+  });
+});
+
+describe("a doc's page", () => {
+  it("renders the doc from Markdown, a script tag as harmless text, with who wrote it last and where it belongs", async () => {
+    open("/docs/1");
+    expect(await screen.findByRole("heading", { level: 1, name: "House rules" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "Rules" })).toBeTruthy();
+    expect(document.querySelector(".markdown strong")?.textContent).toBe("kind");
+    expect(document.querySelector("script")).toBeNull();
+    expect(document.querySelector(".markdown")?.textContent).toContain("<script>alert(1)</script>");
+    expect(document.querySelector("article header")?.textContent).toContain("project doc of demo");
+    expect(document.querySelector("[data-field=written-by]")?.textContent).toBe("you");
+  });
+
+  it("names a task doc's task, with a link to it", async () => {
+    open("/docs/3");
+    const link = await screen.findByRole("link", { name: "demo#12" });
+    expect(link.getAttribute("href")).toBe("/tasks/12");
+    expect(document.querySelector("[data-field=written-by]")?.textContent).toBe("an agent");
+  });
+
+  it("says No such doc for a number that is no doc", async () => {
+    open("/docs/99");
+    expect(await screen.findByRole("heading", { name: "No such doc" })).toBeTruthy();
+  });
+
+  it("deletes only after confirming, then goes back to the project's docs", async () => {
+    open("/docs/1");
+    await screen.findByRole("heading", { level: 1, name: "House rules" });
+    press("Delete");
+    const confirm = screen.getByRole("group", { name: "Delete House rules" });
+    expect(posts).toEqual([]);
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    expect(posts).toEqual([]);
+    press("Delete");
+    fireEvent.click(within(screen.getByRole("group", { name: "Delete House rules" })).getByRole("button", { name: "Delete doc" }));
+    await waitFor(() => expect(address()).toBe("/docs?project=demo"));
+    expect(posts).toEqual([{ path: "/api/docs/1/delete", body: {} }]);
+    await waitFor(() => expect(listed()).toEqual(["Glossary"]));
+  });
+});
+
+describe("writing a doc", () => {
+  it("writes a new project doc: title, Markdown, Preview without a request, Save opens it", async () => {
+    open("/docs?project=demo");
+    fireEvent.click(await screen.findByRole("link", { name: "New doc" }));
+    expect(address()).toBe("/docs/new?project=demo");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+    fireEvent.change(titleBox(), { target: { value: "Notes" } });
+    fireEvent.change(textBox(), { target: { value: "Some **notes**.\n\n```\nA ──▶ B\n```" } });
+
+    const before = requested();
+    press("Preview");
+    const preview = document.querySelector("[data-preview]")!;
+    expect(preview.querySelector("strong")?.textContent).toBe("notes");
+    expect(preview.querySelector("pre code")?.textContent).toBe("A ──▶ B\n");
+    expect(requested()).toBe(before);
+    // Back to writing, the text is as it was.
+    press("Write");
+    expect(textBox()).toHaveProperty("value", "Some **notes**.\n\n```\nA ──▶ B\n```");
+
+    press("Save");
+    await waitFor(() => expect(address()).toBe("/docs/9"));
+    expect(posts).toEqual([{ path: "/api/projects/demo/docs", body: { title: "Notes", body: "Some **notes**.\n\n```\nA ──▶ B\n```" } }]);
+    expect(await screen.findByRole("heading", { level: 1, name: "Notes" })).toBeTruthy();
+  });
+
+  it("shows a refusal as said and keeps the text in the box", async () => {
+    open("/docs/new?project=demo");
+    fireEvent.change(await screen.findByRole("textbox", { name: "Title" }), { target: { value: "House rules" } });
+    fireEvent.change(textBox(), { target: { value: "mine" } });
+    refuseNext = { status: 409, error: 'Project demo already has a doc titled "House rules" (doc 1).' };
+    press("Save");
+    expect((await screen.findByRole("alert")).textContent).toBe('Project demo already has a doc titled "House rules" (doc 1).');
+    expect(address()).toBe("/docs/new?project=demo");
+    expect(titleBox()).toHaveProperty("value", "House rules");
+    expect(textBox()).toHaveProperty("value", "mine");
+  });
+
+  it("edits a doc an agent wrote, sending the version it opened, then shows it", async () => {
+    open("/docs/2");
+    await screen.findByRole("heading", { level: 1, name: "Glossary" });
+    fireEvent.click(screen.getByRole("link", { name: "Edit" }));
+    expect(address()).toBe("/docs/2/edit");
+    expect(await screen.findByRole("textbox", { name: "Title" })).toHaveProperty("value", "Glossary");
+    expect(textBox()).toHaveProperty("value", "Text of doc 2.");
+    const since = docs[1]!.updatedAt;
+    fireEvent.change(textBox(), { target: { value: "- term" } });
+    press("Save");
+    await waitFor(() => expect(address()).toBe("/docs/2"));
+    expect(posts).toEqual([{ path: "/api/docs/2/edit", body: { title: "Glossary", body: "- term", since } }]);
+    await waitFor(() => expect(document.querySelector("[data-field=written-by]")?.textContent).toBe("you"));
+  });
+
+  it("keeps what is being typed when the doc changes meanwhile, says so, and keeps the text when the save is refused", async () => {
+    open("/docs/2/edit");
+    await screen.findByRole("textbox", { name: "Title" });
+    const since = docs[1]!.updatedAt;
+    fireEvent.change(textBox(), { target: { value: "my version" } });
+    // An agent writes the doc; the page hears it and reads the doc again.
+    Object.assign(docs[1]!, { body: "the agent's", updatedAt: stamp() });
+    changed();
+    await waitFor(() => expect(document.querySelector("[data-notice]")?.textContent).toMatch(/written by an agent since you opened it/));
+    expect(textBox()).toHaveProperty("value", "my version");
+
+    refuseNext = { status: 409, error: "Doc 2 changed since you opened it (last written by an agent); your text was not saved." };
+    press("Save");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Doc 2 changed since you opened it (last written by an agent); your text was not saved.",
+    );
+    expect(posts).toEqual([{ path: "/api/docs/2/edit", body: { title: "Glossary", body: "my version", since } }]);
+    expect(address()).toBe("/docs/2/edit");
+    expect(textBox()).toHaveProperty("value", "my version");
+  });
+});
+
+describe("task docs on the task page", () => {
+  it("edits a task doc and comes back to the task", async () => {
+    open("/tasks/12");
+    const docsSection = await screen.findByRole("region", { name: "Docs" });
+    const edit = within(docsSection).getByRole("link", { name: "Edit" });
+    expect(edit.getAttribute("href")).toBe("/docs/3/edit");
+    fireEvent.click(edit);
+    fireEvent.change(await screen.findByRole("textbox", { name: "Text (Markdown)" }), { target: { value: "1. better step" } });
+    press("Save");
+    await waitFor(() => expect(address()).toBe("/tasks/12"));
+    expect(posts.map((p) => p.path)).toEqual(["/api/docs/3/edit"]);
+  });
+
+  it("deletes a task doc after confirming, staying on the task page", async () => {
+    open("/tasks/12");
+    const docsSection = await screen.findByRole("region", { name: "Docs" });
+    fireEvent.click(within(docsSection).getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Delete Plan" })).getByRole("button", { name: "Delete doc" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Docs" })).toBeNull());
+    expect(posts).toEqual([{ path: "/api/docs/3/delete", body: {} }]);
+    expect(address()).toBe("/tasks/12");
+  });
+});

@@ -50,12 +50,14 @@ const PROJECTS = [
   { name: "demo", isDefault: false, openTasks: 1 },
 ];
 
-/** The task alone. Its answer box and its actions send requests, so it needs a query client like the application gives it. */
+/** The task alone. Its answer box, its actions and its doc buttons send requests, so it needs a query client like the application gives it. */
 const renderTask = (task: TaskDetail) => {
   vi.stubGlobal("fetch", async () => Response.json(PROJECTS));
   return render(
     <QueryClientProvider client={new QueryClient()}>
-      <Task task={task} now={NOW} />
+      <MemoryRouter>
+        <Task task={task} now={NOW} />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 };

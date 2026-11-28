@@ -18,8 +18,11 @@ import {
   recordWorktree,
   registerPullRequest,
   writeAgentDoc,
+  editDoc,
+  getDoc,
   getTask,
   listAsksForTask,
+  listDocs,
   listOpenAsks,
   listTasks,
   openDatabase,
@@ -164,6 +167,59 @@ async function listen(url: string) {
   };
   closers.push(stream.close);
   return stream;
+}
+
+/**
+ * Requests every write route must refuse, changing nothing: from another site,
+ * without proof of where they come from, not JSON, or for another host.
+ */
+function protectionRefusals(url: string): { why: string; headers: Record<string, string>; status: number; error: string }[] {
+  const json = { "Content-Type": "application/json" };
+  return [
+    {
+      why: "Sec-Fetch-Site: cross-site",
+      headers: { ...json, "Sec-Fetch-Site": "cross-site", Origin: url },
+      status: 403,
+      error: "Cross-site requests are refused.",
+    },
+    {
+      why: "Sec-Fetch-Site: same-site (another port of this machine)",
+      headers: { ...json, "Sec-Fetch-Site": "same-site", Origin: url },
+      status: 403,
+      error: "Cross-site requests are refused.",
+    },
+    {
+      why: "a foreign Origin without Sec-Fetch-Site",
+      headers: { ...json, Origin: "http://evil.example" },
+      status: 403,
+      error: "Cross-site requests are refused.",
+    },
+    { why: "neither header", headers: json, status: 403, error: "Cross-site requests are refused." },
+    {
+      why: "a body not declared as JSON",
+      headers: { "Content-Type": "text/plain", "Sec-Fetch-Site": "same-origin" },
+      status: 415,
+      error: "The body must be JSON (Content-Type: application/json).",
+    },
+    {
+      why: "a form, as a page of another site can send without asking",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": "same-origin" },
+      status: 415,
+      error: "The body must be JSON (Content-Type: application/json).",
+    },
+    {
+      why: "no Content-Type",
+      headers: { "Sec-Fetch-Site": "same-origin" },
+      status: 415,
+      error: "The body must be JSON (Content-Type: application/json).",
+    },
+    {
+      why: "a wrong Host",
+      headers: { ...json, "Sec-Fetch-Site": "same-origin", Host: `evil.example:${new URL(url).port}` },
+      status: 403,
+      error: "This address is not served here.",
+    },
+  ];
 }
 
 /** The page listener alone: for tests that need no agent, and no daemon asking GitHub about a pull request. */
@@ -843,51 +899,7 @@ describe("the attention queue's API", () => {
       { path: `/api/tasks/${id}/close`, body: "{}" },
     ];
     const json = { "Content-Type": "application/json" };
-    const refusals: { why: string; headers: Record<string, string>; status: number; error: string }[] = [
-      {
-        why: "Sec-Fetch-Site: cross-site",
-        headers: { ...json, "Sec-Fetch-Site": "cross-site", Origin: url },
-        status: 403,
-        error: "Cross-site requests are refused.",
-      },
-      {
-        why: "Sec-Fetch-Site: same-site (another port of this machine)",
-        headers: { ...json, "Sec-Fetch-Site": "same-site", Origin: url },
-        status: 403,
-        error: "Cross-site requests are refused.",
-      },
-      {
-        why: "a foreign Origin without Sec-Fetch-Site",
-        headers: { ...json, Origin: "http://evil.example" },
-        status: 403,
-        error: "Cross-site requests are refused.",
-      },
-      { why: "neither header", headers: json, status: 403, error: "Cross-site requests are refused." },
-      {
-        why: "a body not declared as JSON",
-        headers: { "Content-Type": "text/plain", "Sec-Fetch-Site": "same-origin" },
-        status: 415,
-        error: "The body must be JSON (Content-Type: application/json).",
-      },
-      {
-        why: "a form, as a page of another site can send without asking",
-        headers: { "Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": "same-origin" },
-        status: 415,
-        error: "The body must be JSON (Content-Type: application/json).",
-      },
-      {
-        why: "no Content-Type",
-        headers: { "Sec-Fetch-Site": "same-origin" },
-        status: 415,
-        error: "The body must be JSON (Content-Type: application/json).",
-      },
-      {
-        why: "a wrong Host",
-        headers: { ...json, "Sec-Fetch-Site": "same-origin", Host: `evil.example:${new URL(url).port}` },
-        status: 403,
-        error: "This address is not served here.",
-      },
-    ];
+    const refusals = protectionRefusals(url);
     for (const route of routes) {
       for (const { why, headers, status, error } of refusals) {
         const reply = await send(`${url}${route.path}`, { method: "POST", headers, body: route.body });
@@ -1194,6 +1206,242 @@ describe("the actions' API", () => {
         });
         expect(response.status, `${method} ${action}`).toBe(404);
       }
+    }
+    expect(snapshot()).toEqual(before);
+  });
+});
+
+describe("the docs' API", () => {
+  const get = async (url: string) => {
+    const response = await fetch(url);
+    expect(response.headers.get("content-type")).toMatch(/^application\/json/);
+    return { status: response.status, body: await response.json() };
+  };
+  /** A request as the page itself sends it: same origin, a JSON body. */
+  const post = async (url: string, body: unknown) => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+    expect(response.headers.get("content-type")).toMatch(/^application\/json/);
+    return { status: response.status, body: await response.json() };
+  };
+  /** Every doc as stored, for proving a refused request changed nothing. */
+  const snapshot = () => withDb((db) => listDocs(db).concat(listDocs(db, { project: "old" })));
+
+  /** demo: two project docs (one by an agent) and a task doc; default: one doc; old (archived): one doc. */
+  function fixture() {
+    return withDb((db) => {
+      addProject(db, "demo");
+      addProject(db, "old");
+      const task = createTask(db, "A task", work, undefined, "backlog", "demo").id;
+      const rules = addDoc(db, { project: "demo" }, "House rules", "# Rules\n\nBe kind.").id;
+      const glossary = writeAgentDoc(db, task, "project", "Glossary", "- term").doc.id;
+      const plan = writeAgentDoc(db, task, "task", "Plan", "1. step").doc.id;
+      const elsewhere = addDoc(db, {}, "Elsewhere", "e").id;
+      const archived = addDoc(db, { project: "old" }, "Old", "o").id;
+      archiveProject(db, "old");
+      return { task, rules, glossary, plan, elsewhere, archived };
+    });
+  }
+
+  it("lists a project's docs, its own and its tasks' (each with its task), most recently written first, without bodies", async () => {
+    const ids = fixture();
+    const url = await serve();
+    const listed = await get(`${url}/api/projects/demo/docs`);
+    expect(listed.status).toBe(200);
+    expect(listed.body.map((d: { id: number }) => d.id)).toEqual([ids.plan, ids.glossary, ids.rules]);
+    expect(Object.keys(listed.body[0]).sort()).toEqual(["id", "task", "title", "updatedAt", "writtenBy"]);
+    expect(listed.body[0]).toMatchObject({ title: "Plan", task: { id: ids.task, title: "A task" }, writtenBy: "agent" });
+    expect(listed.body[1]).toMatchObject({ title: "Glossary", task: null, writtenBy: "agent" });
+    expect(listed.body[2]).toMatchObject({ title: "House rules", task: null, writtenBy: "developer" });
+
+    // Written again, it comes first.
+    withDb((db) => editDoc(db, ids.rules, { body: "Be very kind." }));
+    expect((await get(`${url}/api/projects/demo/docs`)).body.map((d: { id: number }) => d.id)).toEqual([
+      ids.rules,
+      ids.plan,
+      ids.glossary,
+    ]);
+
+    expect((await get(`${url}/api/projects/default/docs`)).body.map((d: { id: number }) => d.id)).toEqual([ids.elsewhere]);
+    expect(await get(`${url}/api/projects/nope/docs`)).toEqual({ status: 404, body: { error: "There is no project named nope." } });
+  });
+
+  it("reads one doc in full, a project's or a task's; 404 for a number that is no doc", async () => {
+    const ids = fixture();
+    const url = await serve();
+    const stored = withDb((db) => getDoc(db, ids.plan));
+    expect(await get(`${url}/api/docs/${ids.plan}`)).toEqual({
+      status: 200,
+      body: {
+        id: ids.plan,
+        title: "Plan",
+        body: "1. step",
+        project: "demo",
+        taskId: ids.task,
+        writtenBy: "agent",
+        createdAt: stored.createdAt,
+        updatedAt: stored.updatedAt,
+      },
+    });
+    expect((await get(`${url}/api/docs/${ids.rules}`)).body).toMatchObject({ taskId: null, project: "demo", body: "# Rules\n\nBe kind." });
+    expect(await get(`${url}/api/docs/999`)).toEqual({ status: 404, body: { error: "Doc 999 does not exist." } });
+    for (const text of ["abc", "0", "1x", "-1"]) expect((await get(`${url}/api/docs/${text}`)).status, text).toBe(404);
+  });
+
+  it("adds a project doc, written by the developer, as switch doc add does", async () => {
+    fixture();
+    const url = await serve();
+    const added = await post(`${url}/api/projects/demo/docs`, { title: "  Notes ", body: "\nSome *notes*.\n" });
+    expect(added.status).toBe(200);
+    expect(added.body).toMatchObject({ title: "Notes", body: "Some *notes*.", project: "demo", taskId: null, writtenBy: "developer" });
+    expect(withDb((db) => getDoc(db, added.body.id))).toMatchObject({ title: "Notes", project: "demo" });
+  });
+
+  it("refuses a new doc with the core's own message: no such project, archived, title taken, empty title or text", async () => {
+    fixture();
+    const url = await serve();
+    const before = snapshot();
+    const add = (project: string, body: unknown) => post(`${url}/api/projects/${project}/docs`, body);
+    expect(await add("nope", { title: "T", body: "b" })).toEqual({ status: 404, body: { error: "There is no project named nope." } });
+    expect((await add("old", { title: "T", body: "b" })).status).toBe(409);
+    expect(await add("demo", { title: "House rules", body: "again" })).toEqual({
+      status: 409,
+      body: { error: expect.stringMatching(/^Project demo already has a doc titled "House rules" \(doc \d+\)\.$/) },
+    });
+    expect(await add("demo", { title: " ", body: "b" })).toEqual({ status: 400, body: { error: "A doc title is required." } });
+    expect(await add("demo", { title: "a\nb", body: "b" })).toEqual({
+      status: 400,
+      body: { error: "A doc title is one line; it cannot contain a line break." },
+    });
+    expect(await add("demo", { title: "T", body: " \n" })).toEqual({ status: 400, body: { error: "The doc is empty. Write its text." } });
+    for (const body of [{}, { title: "T" }, { title: 1, body: "b" }, [], "null", "{not json"]) {
+      expect((await add("demo", body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("edits a doc an agent wrote, given the version the page opened; the doc is then the developer's", async () => {
+    const ids = fixture();
+    const url = await serve();
+    const opened = (await get(`${url}/api/docs/${ids.glossary}`)).body;
+    const edited = await post(`${url}/api/docs/${ids.glossary}/edit`, { title: "Terms", body: "- term\n- more", since: opened.updatedAt });
+    expect(edited.status).toBe(200);
+    expect(edited.body).toMatchObject({ id: ids.glossary, title: "Terms", body: "- term\n- more", writtenBy: "developer" });
+    expect(edited.body.updatedAt > opened.updatedAt).toBe(true);
+    expect(withDb((db) => getDoc(db, ids.glossary))).toMatchObject({ title: "Terms", writtenBy: "developer" });
+  });
+
+  it("refuses to save a doc written since the page opened it, by an agent or the CLI, keeping what they wrote", async () => {
+    const ids = fixture();
+    const url = await serve();
+    const opened = (await get(`${url}/api/docs/${ids.glossary}`)).body;
+    withDb((db) => writeAgentDoc(db, ids.task, "project", "Glossary", "the agent's"));
+    const edit = { title: "Glossary", body: "mine", since: opened.updatedAt };
+    expect(await post(`${url}/api/docs/${ids.glossary}/edit`, edit)).toEqual({
+      status: 409,
+      body: { error: `Doc ${ids.glossary} changed since you opened it (last written by an agent); your text was not saved.` },
+    });
+    const reopened = (await get(`${url}/api/docs/${ids.glossary}`)).body;
+    withDb((db) => editDoc(db, ids.glossary, { body: "from the CLI" }));
+    expect(await post(`${url}/api/docs/${ids.glossary}/edit`, { ...edit, since: reopened.updatedAt })).toEqual({
+      status: 409,
+      body: { error: `Doc ${ids.glossary} changed since you opened it (last written by you, elsewhere); your text was not saved.` },
+    });
+    expect(withDb((db) => getDoc(db, ids.glossary).body)).toBe("from the CLI");
+  });
+
+  it("refuses other edits with the core's own message: no such doc, title taken, empty, a body it does not take", async () => {
+    const ids = fixture();
+    const url = await serve();
+    const before = snapshot();
+    const since = before.find((d) => d.id === ids.rules)!.updatedAt;
+    const edit = (id: number | string, body: unknown) => post(`${url}/api/docs/${id}/edit`, body);
+    expect(await edit(999, { title: "T", body: "b", since })).toEqual({ status: 404, body: { error: "Doc 999 does not exist." } });
+    expect((await edit("abc", { title: "T", body: "b", since })).status).toBe(404);
+    expect(await edit(ids.rules, { title: "Glossary", body: "b", since })).toEqual({
+      status: 409,
+      body: { error: `Project demo already has a doc titled "Glossary" (doc ${ids.glossary}).` },
+    });
+    expect((await edit(ids.rules, { title: "", body: "b", since })).status).toBe(400);
+    expect((await edit(ids.rules, { title: "T", body: "", since })).status).toBe(400);
+    for (const body of [{ title: "T", body: "b" }, { title: "T", since }, {}, "{not json"]) {
+      expect((await edit(ids.rules, body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("deletes a doc, a project's or a task's; 404 once it is gone", async () => {
+    const ids = fixture();
+    const url = await serve();
+    expect(await post(`${url}/api/docs/${ids.rules}/delete`, {})).toMatchObject({ status: 200, body: { id: ids.rules, title: "House rules" } });
+    expect(await post(`${url}/api/docs/${ids.plan}/delete`, {})).toMatchObject({ status: 200, body: { id: ids.plan, taskId: ids.task } });
+    expect(withDb((db) => listDocs(db, { project: "demo" }).map((d) => d.id))).toEqual([ids.glossary]);
+    expect(await post(`${url}/api/docs/${ids.rules}/delete`, {})).toEqual({ status: 404, body: { error: `Doc ${ids.rules} does not exist.` } });
+    expect((await post(`${url}/api/docs/${ids.glossary}/delete`, "{not json")).status).toBe(400);
+  });
+
+  it("follows the docs: a doc an agent writes shows on the next read, after a changed event", async () => {
+    const ids = fixture();
+    const url = await serve();
+    const stream = await listen(url);
+    await stream.next("build");
+    withDb((db) => writeAgentDoc(db, ids.task, "project", "Written meanwhile", "w"));
+    await stream.next("changed");
+    expect((await get(`${url}/api/projects/demo/docs`)).body[0]).toMatchObject({ title: "Written meanwhile", writtenBy: "agent" });
+  });
+
+  it("protects the three write routes: a request from another site, without proof, not JSON, or for another host changes nothing", async () => {
+    const ids = fixture();
+    const url = await serve();
+    const since = snapshot().find((d) => d.id === ids.rules)!.updatedAt;
+    const routes = [
+      { path: "/api/projects/demo/docs", body: JSON.stringify({ title: "New", body: "n" }) },
+      { path: `/api/docs/${ids.rules}/edit`, body: JSON.stringify({ title: "House rules", body: "changed", since }) },
+      { path: `/api/docs/${ids.rules}/delete`, body: "{}" },
+    ];
+    const before = snapshot();
+    for (const route of routes) {
+      for (const { why, headers, status, error } of protectionRefusals(url)) {
+        const reply = await send(`${url}${route.path}`, { method: "POST", headers, body: route.body });
+        expect({ status: reply.status, body: JSON.parse(reply.body) }, `${route.path}: ${why}`).toEqual({ status, body: { error } });
+        expect(snapshot(), `${route.path}: ${why}`).toEqual(before);
+      }
+    }
+    // With the proof, each passes.
+    for (const route of routes) {
+      const reply = await send(`${url}${route.path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
+        body: route.body,
+      });
+      expect(reply.status, route.path).toBe(200);
+    }
+  });
+
+  it("changes nothing on other methods: the write addresses answer only to POST", async () => {
+    const ids = fixture();
+    const url = await serve();
+    const before = snapshot();
+    for (const path of [`/api/docs/${ids.rules}/edit`, `/api/docs/${ids.rules}/delete`]) {
+      for (const method of ["GET", "PUT", "PATCH", "DELETE"]) {
+        const response = await fetch(`${url}${path}`, {
+          method,
+          headers: { "Sec-Fetch-Site": "same-origin", ...(method !== "GET" && { "Content-Type": "application/json" }) },
+          ...(method !== "GET" && { body: "{}" }),
+        });
+        expect(response.status, `${method} ${path}`).toBe(404);
+      }
+    }
+    for (const method of ["PUT", "PATCH", "DELETE"]) {
+      const response = await fetch(`${url}/api/docs/${ids.rules}`, {
+        method,
+        headers: { "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" },
+        body: "{}",
+      });
+      expect(response.status, `${method} /api/docs/${ids.rules}`).toBe(404);
     }
     expect(snapshot()).toEqual(before);
   });
