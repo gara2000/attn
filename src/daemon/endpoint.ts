@@ -45,7 +45,7 @@ export const PULL_REQUEST_DESCRIPTION =
 export const PULL_REQUEST_RECORDED =
   "Recorded: this pull request is now watched, and merging it will close the task. Carry on: the developer has not been told, so report with ask as usual.";
 
-export const DOC_WRITE_DESCRIPTION = `Write a doc: a titled Markdown text kept by Switch, for anything too long for an ask (a plan, findings, a report). scope "task" (the default) attaches it to this task; scope "project" puts it among the project's own docs, for every task of the project. A doc with the same title in that place is replaced. At most ${MAX_DOC_BODY} characters. It does not reach the developer: name the doc in your ask when they should read it.`;
+export const DOC_WRITE_DESCRIPTION = `Write a doc: a titled Markdown text kept by Switch, for anything too long for an ask (a plan, findings, a report). scope "task" (the default) attaches it to this task; scope "project" puts it among the project's own docs, for every task of the project; use it only when the developer or the task explicitly asks. A doc with the same title in that place is replaced. At most ${MAX_DOC_BODY} characters. It does not reach the developer: name the doc in your ask when they should read it.`;
 
 export const DOC_READ_DESCRIPTION =
   "Read a doc of this task's project by its number (from doc_list): this task's docs, the project's own docs, and other tasks' docs of the project.";

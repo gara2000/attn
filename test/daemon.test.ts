@@ -1039,6 +1039,11 @@ describe("agent instructions", () => {
     expect(AGENT_INSTRUCTIONS).toContain("`mcp__switch__doc_write`");
     expect(codeRoutine("b")).toMatch(/with `doc_write` as a doc of this task titled `Plan`.*ask for approval with `ask` in a few lines that name the doc/);
   });
+
+  it("has docs written on the agent's own task, and project docs only when explicitly asked", () => {
+    expect(AGENT_INSTRUCTIONS).toContain("Write docs on your own task (the default).");
+    expect(AGENT_INSTRUCTIONS).toMatch(/project's docs \(scope `project`\) only when the developer or the task explicitly asks/);
+  });
 });
 
 describe("daemon restart", () => {
