@@ -5,6 +5,7 @@ Rules and commands for agents. What Switch is: [README.md](README.md). How it is
 ## Read before working
 
 - [ARCHITECTURE.md](ARCHITECTURE.md), including the loop at its top. Every change serves one step of that loop.
+- The decisions are named ADR 0001 to ADR 0006 in ARCHITECTURE.md. The full text of each ADR is a project doc in the folder `adr` of the default project: read it with `switch doc list --folder adr` and `switch doc show`, or, as an agent, with `doc_list` and `doc_read`.
 
 ## How work is done
 
