@@ -209,6 +209,10 @@ const MIGRATIONS: string[] = [
   // The mark of a triage task: filed by an agent with the file_triage tool. Only
   // fileTriageTask writes 1, and nothing changes it afterwards.
   `ALTER TABLE tasks ADD COLUMN triage INTEGER NOT NULL DEFAULT 0 CHECK (triage IN (0, 1))`,
+  // CI nudges: the head commit the task's agent was last nudged about because a
+  // check failed on it, and how many nudges this pull request has had.
+  `ALTER TABLE pull_requests ADD COLUMN nudged_head TEXT;
+   ALTER TABLE pull_requests ADD COLUMN nudges INTEGER NOT NULL DEFAULT 0`,
 ];
 
 export function switchHome(): string {
@@ -1084,19 +1088,30 @@ export function answerAsk(db: DatabaseSync, askId: number, text: string): Answer
     if (ask.state !== "attention") throw new TaskNotInAttentionError(label, ask.task_id, ask.state);
     const answer = text.trim();
     if (answer === "") throw new EmptyAnswerError();
-    const row = db
-      .prepare(
-        `UPDATE asks SET answer = ?, answered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-         WHERE id = ? RETURNING id, task_id, ${ask.seq} AS seq, question, created_at, answer, answered_at`,
-      )
-      .get(answer, askId) as unknown as AskRow & { answer: string; answered_at: string };
-    db.prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ?`).run(ask.task_id);
+    const answered = storeAnswer(db, ask, answer);
     db.exec("COMMIT");
-    return { ...toAsk(row), answer: row.answer, answeredAt: row.answered_at };
+    return answered;
   } catch (err) {
     db.exec("ROLLBACK");
     throw err;
   }
+}
+
+// Write an answer on an open ask and set its task to Ready. Inside the caller's
+// transaction, which has checked that the ask is open and its task in Attention.
+function storeAnswer(
+  db: DatabaseSync,
+  ask: { id: number; task_id: number; seq: number },
+  answer: string,
+): AnsweredAsk {
+  const row = db
+    .prepare(
+      `UPDATE asks SET answer = ?, answered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+       WHERE id = ? RETURNING id, task_id, ${ask.seq} AS seq, question, created_at, answer, answered_at`,
+    )
+    .get(answer, ask.id) as unknown as AskRow & { answer: string; answered_at: string };
+  db.prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ?`).run(ask.task_id);
+  return { ...toAsk(row), answer: row.answer, answeredAt: row.answered_at };
 }
 
 export type PullRequestState = "open" | "merged" | "closed";
@@ -1200,6 +1215,62 @@ export function openPullRequestsOfOpenTasks(db: DatabaseSync): PullRequest[] {
 // Record what GitHub says of a pull request.
 export function recordPullRequestState(db: DatabaseSync, id: number, state: PullRequestState): void {
   db.prepare("UPDATE pull_requests SET state = ? WHERE id = ?").run(state, id);
+}
+
+/** How many times one pull request's failed checks may nudge its task's agent. */
+export const MAX_CI_NUDGES = 3;
+
+export type CiNudge =
+  | { nudged: true; taskId: number; label: string; nudge: number }
+  | { nudged: false; reason: "already-nudged" | "limit-reached" | "not-waiting" };
+
+// Nudge a task's agent because a check failed on `head`, the head commit of one of
+// its open pull requests: answer the task's open ask with `answer(n)`, n being this
+// nudge's number for the pull request, and set the task to Ready, so the answer is
+// carried to the agent like the developer's. Together or not at all. Nothing is
+// done when this commit was already nudged about, when the pull request has had
+// MAX_CI_NUDGES, or when the task is not in Attention with an open ask (its agent
+// is at work, or it failed): the caller tries again later.
+export function nudgeForFailedChecks(
+  db: DatabaseSync,
+  pullRequestId: number,
+  head: string,
+  answer: (nudge: number) => string,
+): CiNudge {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = ((): CiNudge => {
+      const pr = db
+        .prepare(
+          `SELECT p.task_id, p.nudged_head, p.nudges, t.state AS task_state
+           FROM pull_requests p JOIN tasks t ON t.id = p.task_id WHERE p.id = ? AND p.state = 'open'`,
+        )
+        .get(pullRequestId) as
+        | { task_id: number; nudged_head: string | null; nudges: number; task_state: TaskState }
+        | undefined;
+      if (pr === undefined) return { nudged: false, reason: "not-waiting" };
+      if (pr.nudged_head === head) return { nudged: false, reason: "already-nudged" };
+      if (pr.nudges >= MAX_CI_NUDGES) return { nudged: false, reason: "limit-reached" };
+      const ask =
+        pr.task_state === "attention"
+          ? (db
+              .prepare(`SELECT a.id, a.task_id, ${SEQ_A} FROM asks a WHERE a.task_id = ? AND a.answer IS NULL`)
+              .get(pr.task_id) as { id: number; task_id: number; seq: number } | undefined)
+          : undefined;
+      if (ask === undefined) return { nudged: false, reason: "not-waiting" };
+      const nudge = pr.nudges + 1;
+      const text = answer(nudge).trim();
+      if (text === "") throw new EmptyAnswerError();
+      storeAnswer(db, ask, text);
+      db.prepare("UPDATE pull_requests SET nudged_head = ?, nudges = ? WHERE id = ?").run(head, nudge, pullRequestId);
+      return { nudged: true, taskId: pr.task_id, label: `${ask.task_id}-${ask.seq}`, nudge };
+    })();
+    db.exec("COMMIT");
+    return result;
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
 }
 
 // Open tasks a merge can close now: no agent is running on them (not Doing), at

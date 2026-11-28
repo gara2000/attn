@@ -52,6 +52,8 @@ import {
   TaskNotFailedError,
   WorkingDirectoryError,
   listPullRequests,
+  MAX_CI_NUDGES,
+  nudgeForFailedChecks,
   openPullRequestsOfOpenTasks,
   PullRequestUrlError,
   recordPullRequestState,
@@ -133,9 +135,9 @@ const tasksWithoutProject = (db: ReturnType<typeof openDatabase>) =>
   );
 
 describe("core", () => {
-  it("creates the tables and sets user_version 16 on a new database", () => {
+  it("creates the tables and sets user_version 17 on a new database", () => {
     const db = openDatabase();
-    expect(version(db)).toBe(16);
+    expect(version(db)).toBe(17);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'tasks'").get()).toBeTruthy();
     db.close();
   });
@@ -143,7 +145,7 @@ describe("core", () => {
   it("does not re-apply steps when opened twice", () => {
     openDatabase().close();
     const db = openDatabase();
-    expect(version(db)).toBe(16);
+    expect(version(db)).toBe(17);
     db.close();
   });
 
@@ -193,7 +195,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 7");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(16);
+    expect(version(db)).toBe(17);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old task", model: null }]);
     db.close();
   });
@@ -246,7 +248,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 5");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(16);
+    expect(version(db)).toBe(17);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", dir: null, worktree: null, branch: null },
     ]);
@@ -309,7 +311,7 @@ describe("core", () => {
     old.exec("PRAGMA user_version = 1");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(16);
+    expect(version(db)).toBe(17);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", state: "ready", sessionId: null, failureReason: null },
     ]);
@@ -402,7 +404,7 @@ describe("asks", () => {
     old.exec("PRAGMA user_version = 2");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(16);
+    expect(version(db)).toBe(17);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", failureReason: "boom" }]);
     expect(asksRows(db)).toEqual([]);
     db.close();
@@ -528,7 +530,7 @@ describe("answers", () => {
     old.exec("PRAGMA user_version = 3");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(16);
+    expect(version(db)).toBe(17);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", state: "attention", sessionId: "s-1" }]);
     expect(asksRows(db)).toMatchObject([
       { id: 1, task_id: 1, question: "old question", answer: null, delivered_at: null },
@@ -746,7 +748,7 @@ describe("closing", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(16);
+    expect(version(db)).toBe(17);
     expect({ ...snapshot(db), tasks: tasksWithoutProject(db) }).toEqual(before);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(db.prepare("PRAGMA foreign_key_list(asks)").all()).toMatchObject([
@@ -1050,7 +1052,7 @@ describe("backup before a schema change", () => {
   it("copies an older database aside before upgrading it", () => {
     makeV1Database();
     const db = openDatabase();
-    expect(version(db)).toBe(16);
+    expect(version(db)).toBe(17);
     db.close();
     const files = backups();
     expect(files).toHaveLength(1);
@@ -1287,7 +1289,7 @@ describe("backlog", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(16);
+    expect(version(db)).toBe(17);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
     expect(db.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before.asks);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -1315,7 +1317,7 @@ describe("pull requests", () => {
     first.exec("INSERT INTO tasks (description) VALUES ('kept'); PRAGMA user_version = 9");
     first.close();
     const db = openDatabase();
-    expect(version(db)).toBe(16);
+    expect(version(db)).toBe(17);
     expect(listTasks(db).map((t) => t.description)).toEqual(["kept"]);
     expect(listPullRequests(db, 1)).toEqual([]);
     db.close();
@@ -1423,6 +1425,108 @@ describe("pull requests", () => {
     closeTask(db, 1, "done");
     expect(tasksClosableByMerge(db)).toEqual([]);
     db.close();
+  });
+
+  it("adds the nudge columns to a step-16 database, leaving its pull requests as they were", () => {
+    const made = openDatabase();
+    createTask(made, "a", home);
+    registerPullRequest(made, 1, ONE);
+    made.close();
+    const old = new DatabaseSync(join(home, "switch.db"));
+    old.exec("ALTER TABLE pull_requests DROP COLUMN nudged_head; ALTER TABLE pull_requests DROP COLUMN nudges; PRAGMA user_version = 16");
+    const before = old.prepare("SELECT * FROM pull_requests").all();
+    old.close();
+    const db = openDatabase();
+    expect(version(db)).toBe(17);
+    expect(db.prepare("SELECT * FROM pull_requests").all()).toEqual(
+      before.map((row) => ({ ...row, nudged_head: null, nudges: 0 })),
+    );
+    db.close();
+  });
+
+  describe("nudging for failed checks", () => {
+    const text = (n: number) => `nudge ${n}`;
+    // Task 1 in Attention with an open ask and one open pull request; returns the pull request's id.
+    const waitingWithPullRequest = (db: ReturnType<typeof openDatabase>): number => {
+      createTask(db, "a", home);
+      claimNextReadyTask(db);
+      const id = registerPullRequest(db, 1, ONE).pullRequest.id;
+      askDeveloper(db, 1, "ready to check");
+      return id;
+    };
+    // The agent takes the answer and hands back again.
+    const handBackAgain = (db: ReturnType<typeof openDatabase>) => {
+      claimNextReadyTask(db);
+      askDeveloper(db, 1, "again");
+    };
+
+    it("answers the open ask, makes the task ready, and the claim carries the answer", () => {
+      const db = openDatabase();
+      const pr = waitingWithPullRequest(db);
+      expect(nudgeForFailedChecks(db, pr, "aaa", text)).toEqual({ nudged: true, taskId: 1, label: "1-1", nudge: 1 });
+      expect(getTask(db, 1).state).toBe("ready");
+      expect(openAskFor(db, 1)).toBeUndefined();
+      expect(listAsksForTask(db, 1)[0]).toMatchObject({ answer: "nudge 1" });
+      expect(claimNextReadyTask(db)).toMatchObject({
+        id: 1,
+        resume: { label: "1-1", question: "ready to check", answer: "nudge 1" },
+      });
+      db.close();
+    });
+
+    it("nudges once for a commit, again for a new one, and never more than the limit", () => {
+      const db = openDatabase();
+      const pr = waitingWithPullRequest(db);
+      expect(nudgeForFailedChecks(db, pr, "aaa", text)).toMatchObject({ nudged: true, nudge: 1 });
+      handBackAgain(db);
+      expect(nudgeForFailedChecks(db, pr, "aaa", text)).toEqual({ nudged: false, reason: "already-nudged" });
+      expect(getTask(db, 1).state).toBe("attention");
+      expect(nudgeForFailedChecks(db, pr, "bbb", text)).toMatchObject({ nudged: true, label: "1-2", nudge: 2 });
+      handBackAgain(db);
+      expect(nudgeForFailedChecks(db, pr, "ccc", text)).toMatchObject({ nudged: true, nudge: MAX_CI_NUDGES });
+      handBackAgain(db);
+      expect(nudgeForFailedChecks(db, pr, "ccc", text)).toEqual({ nudged: false, reason: "already-nudged" });
+      expect(nudgeForFailedChecks(db, pr, "ddd", text)).toEqual({ nudged: false, reason: "limit-reached" });
+      expect(getTask(db, 1).state).toBe("attention");
+      expect(openAskFor(db, 1)).toMatchObject({ seq: 4 });
+      db.close();
+    });
+
+    it("counts each pull request of a task on its own", () => {
+      const db = openDatabase();
+      const one = waitingWithPullRequest(db);
+      const two = registerPullRequest(db, 1, TWO).pullRequest.id;
+      expect(nudgeForFailedChecks(db, one, "aaa", text)).toMatchObject({ nudged: true, nudge: 1 });
+      handBackAgain(db);
+      expect(nudgeForFailedChecks(db, two, "aaa", text)).toMatchObject({ nudged: true, nudge: 1 });
+      db.close();
+    });
+
+    it("does nothing unless the task waits in attention with an open ask, and records nothing", () => {
+      const db = openDatabase();
+      createTask(db, "a", home);
+      const pr = registerPullRequest(db, 1, ONE).pullRequest.id;
+      const untouched = { nudged: false, reason: "not-waiting" };
+      for (const state of ["backlog", "ready", "doing", "failed"]) {
+        db.exec(`UPDATE tasks SET state = '${state}'`);
+        expect(nudgeForFailedChecks(db, pr, "aaa", text), state).toEqual(untouched);
+        expect(getTask(db, 1).state).toBe(state);
+      }
+      // In Attention, its only ask already answered by hand in the database: nothing to answer.
+      db.exec("UPDATE tasks SET state = 'doing'");
+      askDeveloper(db, 1, "q");
+      db.exec("UPDATE asks SET answer = 'x'");
+      expect(nudgeForFailedChecks(db, pr, "aaa", text)).toEqual(untouched);
+      expect(nudgeForFailedChecks(db, 99, "aaa", text)).toEqual(untouched);
+      // Not counted: the same commit nudges once the task waits.
+      db.exec("UPDATE asks SET answer = NULL");
+      expect(nudgeForFailedChecks(db, pr, "aaa", text)).toMatchObject({ nudged: true, nudge: 1 });
+      // A pull request no longer open is left alone.
+      handBackAgain(db);
+      recordPullRequestState(db, pr, "closed");
+      expect(nudgeForFailedChecks(db, pr, "bbb", text)).toEqual(untouched);
+      db.close();
+    });
   });
 });
 
@@ -1568,10 +1672,12 @@ describe("projects", () => {
     };
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(16);
+    expect(version(db)).toBe(17);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
     expect(db.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before.asks);
-    expect(db.prepare("SELECT * FROM pull_requests ORDER BY id").all()).toEqual(before.pullRequests);
+    expect(db.prepare("SELECT * FROM pull_requests ORDER BY id").all()).toEqual(
+      before.pullRequests.map((row) => ({ ...row, nudged_head: null, nudges: 0 })),
+    );
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(listTasks(db, { all: true }).map((t) => t.project)).toEqual(Array(6).fill("default"));
     expect(listProjects(db)).toMatchObject([{ name: "default", isDefault: true, archivedAt: null, openTasks: 4 }]);
@@ -1958,11 +2064,14 @@ describe("docs", () => {
     addDoc(made, { task: 1 }, "Plan", "p");
     made.close();
     const old = new DatabaseSync(join(home, "switch.db"));
-    old.exec("ALTER TABLE docs DROP COLUMN folder; ALTER TABLE tasks DROP COLUMN triage; PRAGMA user_version = 14");
+    old.exec(
+      "ALTER TABLE pull_requests DROP COLUMN nudged_head; ALTER TABLE pull_requests DROP COLUMN nudges; " +
+        "ALTER TABLE docs DROP COLUMN folder; ALTER TABLE tasks DROP COLUMN triage; PRAGMA user_version = 14",
+    );
     const before = old.prepare("SELECT * FROM docs ORDER BY id").all();
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(16);
+    expect(version(db)).toBe(17);
     const after = db.prepare("SELECT * FROM docs ORDER BY id").all() as Record<string, unknown>[];
     expect(after.map(({ folder, ...rest }) => (expect(folder).toBeNull(), rest))).toEqual(before);
     expect(listDocs(db, { project: "demo" }).map((d) => [d.title, d.folder])).toEqual([["Rules", null], ["Plan", null]]);
@@ -2283,11 +2392,14 @@ describe("tasks created by agents", () => {
     createTaskForAgent(made, 1, { description: "follow-up" });
     made.close();
     const old = new DatabaseSync(join(home, "switch.db"));
-    old.exec("ALTER TABLE tasks DROP COLUMN triage; PRAGMA user_version = 15");
+    old.exec(
+      "ALTER TABLE pull_requests DROP COLUMN nudged_head; ALTER TABLE pull_requests DROP COLUMN nudges; " +
+        "ALTER TABLE tasks DROP COLUMN triage; PRAGMA user_version = 15",
+    );
     const before = old.prepare("SELECT * FROM tasks ORDER BY id").all();
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(16);
+    expect(version(db)).toBe(17);
     const after = db.prepare("SELECT * FROM tasks ORDER BY id").all() as Record<string, unknown>[];
     expect(after.map(({ triage, ...rest }) => (expect(triage).toBe(0), rest))).toEqual(before);
     expect(listTasks(db).map((t) => t.triage)).toEqual([false, false]);

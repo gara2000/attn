@@ -4,11 +4,11 @@
 
 Switch is a task workspace for a developer who runs several Claude Code sessions in parallel. Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue. Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
 
-**Status:** The full loop runs from the command line; a local web page shows the tasks on a board, each task in full on a page of its own, the asks waiting for you with a box to answer them (Cmd+Enter or Ctrl+Enter sends), and the daemon's status, and does from the board and the task page what the CLI does to a task: create, make ready, close, drop, retry, move. You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default). When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch ask list` shows the question. `switch ask answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch task close` ends the task as Done; `switch task close --drop` ends it as Dropped. A task whose agent opened a pull request closes by itself as Done once you merge it. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch task retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
+**Status:** The full loop runs from the command line; a local web page shows the tasks on a board, each task in full on a page of its own, the asks waiting for you with a box to answer them (Cmd+Enter or Ctrl+Enter sends), and the daemon's status, and does from the board and the task page what the CLI does to a task: create, make ready, close, drop, retry, move. You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default). When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch ask list` shows the question. `switch ask answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch task close` ends the task as Done; `switch task close --drop` ends it as Dropped. A task whose agent opened a pull request closes by itself as Done once you merge it, and when CI fails on that pull request the agent is sent back to fix it without you. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch task retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
 
 ## Install
 
-Needs Node 24 or newer, and the `claude` command for the daemon. The daemon uses `gh` (logged in) to see merged pull requests; without it everything else works. From a checkout:
+Needs Node 24 or newer, and the `claude` command for the daemon. The daemon uses `gh` (logged in) to see merged pull requests and failed checks; without it everything else works. From a checkout:
 
 ```bash
 npm install
@@ -295,7 +295,21 @@ Merge the pull request on GitHub and the task closes as Done, within about a min
 - The task closes even if its last question is unanswered: merging is the answer.
 - If `gh` is missing, not logged in, or fails, the daemon says so once (`Pull requests are not being checked: …`) and keeps trying; no task fails because of it. `switch task close` still works.
 
-Switch only reads the pull request's state. It never merges, closes or comments.
+When a check fails on a registered pull request (a failed or timed-out GitHub Actions job, or a failed commit status), the daemon sends the agent back to work, within about a minute and without you: it answers the agent's open ask itself, and the agent resumes with that answer. The daemon logs `Task 4: CI failed on <url> (ci, e2e), agent nudged (1 of 3, ask 4-2)`, and the answer shows wherever answers show (`switch ask show`, `switch task show`, the task's page). Its first line says who wrote it:
+
+```
+Automatic (Switch), not written by the developer: CI failed on <url> at commit 1a2b3c4.
+
+Failed checks:
+- ci: <link to the job>
+```
+
+- One failed check is enough, even while others still run; cancelled and skipped checks do not count.
+- Only a task waiting in Attention is nudged. If CI fails while the agent is still working, the nudge comes once it has handed back. The ask it answered leaves the Attention queue; the agent asks again when it has pushed a fix.
+- A commit is nudged about once, and a pull request three times at most. After that the daemon says `CI still failing on <url> …, not nudged again (3 of 3)` and the agent's last ask waits for you. Re-running a failed job on the same commit nudges nobody.
+- If you were answering the same ask at that moment, your answer is refused as already answered; the next ask is yours.
+
+Switch only reads the pull request's state and checks. It never merges, closes, comments or re-runs anything.
 
 ## More
 
