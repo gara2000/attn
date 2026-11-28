@@ -22,6 +22,7 @@ import {
   AGENT_INSTRUCTIONS,
   RETRY_PROMPT,
   agentInstructions,
+  ciFailureAnswer,
   codeRoutine,
   resumePrompt,
 } from "../src/daemon/instructions.js";
@@ -1222,7 +1223,7 @@ describe("daemon and pull requests", () => {
     process.env.FAKE_GH_RECORD = ghRecord;
   });
 
-  const github = (answers: Record<string, string>) => writeFileSync(states, JSON.stringify(answers));
+  const github = (answers: Record<string, unknown>) => writeFileSync(states, JSON.stringify(answers));
   const runs = (...plans: object[]) => {
     process.env.FAKE_AGENT_RUNS = JSON.stringify(plans);
   };
@@ -1257,7 +1258,7 @@ describe("daemon and pull requests", () => {
     expect(call.result!.isError).toBeFalsy();
     await until(() => ghCalls().length > 1, "gh to be asked twice");
     expect(stateOf(1).state).toBe("attention");
-    expect(ghCalls()[0]).toEqual(["pr", "view", ONE, "--json", "state"]);
+    expect(ghCalls()[0]).toEqual(["pr", "view", ONE, "--json", "state,headRefOid,statusCheckRollup"]);
   });
 
   it("takes a duplicate without an error and refuses a bad link, failing nothing", async () => {
@@ -1384,6 +1385,130 @@ describe("daemon and pull requests", () => {
     expect(stateOf(1).state).toBe("dropped");
     expect(ghCalls()).toHaveLength(asked);
     expect(said("Task 1: done")).toEqual([]);
+  });
+
+  describe("failed checks", () => {
+    const A = "a".repeat(40);
+    const check = (name: string, conclusion: string | null) => ({
+      __typename: "CheckRun",
+      name,
+      status: conclusion === null ? "IN_PROGRESS" : "COMPLETED",
+      conclusion: conclusion ?? "",
+      detailsUrl: `https://github.com/acme/widgets/actions/runs/1/job/${name}`,
+    });
+    const open = (head: string, ...rollup: object[]) => ({ state: "OPEN", headRefOid: head, statusCheckRollup: rollup });
+    const starts = () => records().filter((r) => r.event === "start");
+    const waitingOn = (ask: string) => () =>
+      lines.some((l) => l.includes(`Task 1: waiting for the developer (ask ${ask})`)) && runsOver();
+    const answers = () => {
+      const db = openDatabase();
+      const all = db.prepare("SELECT answer FROM asks WHERE task_id = 1 ORDER BY id").all().map((r) => r.answer);
+      db.close();
+      return all;
+    };
+
+    it("answers the open ask itself when a check fails, and the agent resumes with the failed checks", async () => {
+      github({ [ONE]: open(A, check("ci", "FAILURE"), check("e2e", "SUCCESS")) });
+      runs({ pullRequests: [ONE], ask: "ready to check" }, { ask: "fixed" });
+      addTask("x");
+      await start();
+      await until(waitingOn("1-2"), "the nudged agent to ask again");
+      const nudge = ciFailureAnswer(ONE, A, [{ name: "ci", link: "https://github.com/acme/widgets/actions/runs/1/job/ci" }], 1, 3);
+      expect(said(`Task 1: CI failed on ${ONE} (ci), agent nudged (1 of 3, ask 1-1)`)).toHaveLength(1);
+      expect(answers()).toEqual([nudge, null]);
+      expect(nudge).toMatch(/^Automatic \(Switch\), not written by the developer: CI failed on .*pull\/1 at commit aaaaaaa\./);
+      expect(starts()[1]!.args.slice(0, 2)).toEqual(["-p", resumePrompt("ready to check", nudge)]);
+      expect(said("Task 1: doing (resumed with the answer to ask 1-1)")).toHaveLength(1);
+      // The same commit still failing nudges nobody again.
+      await rounds(8);
+      expect(said("agent nudged")).toHaveLength(1);
+      expect(starts()).toHaveLength(2);
+      expect(stateOf(1).state).toBe("attention");
+    });
+
+    it("nudges as soon as one check failed while another still runs, naming every failed one", async () => {
+      github({
+        [ONE]: open(
+          A,
+          check("ci", "TIMED_OUT"),
+          check("e2e", null),
+          { __typename: "StatusContext", context: "deploy/preview", state: "ERROR", targetUrl: "" },
+        ),
+      });
+      runs({ pullRequests: [ONE], ask: "ready to check" }, { ask: "fixed" });
+      addTask("x");
+      await start();
+      await until(waitingOn("1-2"), "the nudged agent to ask again");
+      expect(said(`Task 1: CI failed on ${ONE} (ci, deploy/preview), agent nudged (1 of 3, ask 1-1)`)).toHaveLength(1);
+      expect(answers()[0]).toContain("- ci: https://github.com/acme/widgets/actions/runs/1/job/ci\n- deploy/preview\n");
+    });
+
+    it("does not nudge for checks that pass, run, or were cancelled or skipped", async () => {
+      github({
+        [ONE]: open(
+          A,
+          check("ci", "SUCCESS"),
+          check("e2e", null),
+          check("lint", "CANCELLED"),
+          check("docs", "SKIPPED"),
+          check("extra", "NEUTRAL"),
+          { __typename: "StatusContext", context: "deploy", state: "PENDING" },
+        ),
+      });
+      await handedBack(ONE);
+      await rounds(8);
+      expect(said("CI failed")).toEqual([]);
+      expect(stateOf(1).state).toBe("attention");
+      expect(answers()).toEqual([null]);
+    });
+
+    it("nudges again for a new commit, three times at most, then leaves the ask to the developer", async () => {
+      const failing = (head: string) => github({ [ONE]: open(head.repeat(40), check("ci", "FAILURE")) });
+      failing("a");
+      runs({ pullRequests: [ONE], ask: "ready to check" }, { ask: "second" }, { ask: "third" }, { ask: "fourth" });
+      addTask("x");
+      await start();
+      await until(waitingOn("1-2"), "ask 1-2");
+      failing("b");
+      await until(waitingOn("1-3"), "ask 1-3");
+      failing("c");
+      await until(waitingOn("1-4"), "ask 1-4");
+      expect(said("agent nudged").map((l) => l.replace(/^.*agent nudged /, ""))).toEqual([
+        "(1 of 3, ask 1-1)",
+        "(2 of 3, ask 1-2)",
+        "(3 of 3, ask 1-3)",
+      ]);
+      expect(answers()[2]).toMatch(/nudge 3 of 3 for this pull request: there will be no other/);
+      failing("d");
+      await until(says(`Task 1: CI still failing on ${ONE} (ci), not nudged again (3 of 3)`), "the limit to be said");
+      await rounds(8);
+      expect(said("not nudged again")).toHaveLength(1);
+      expect(starts()).toHaveLength(4);
+      expect(stateOf(1).state).toBe("attention");
+      expect(answers()[3]).toBeNull();
+    });
+
+    it("waits for an agent that asked but still runs, and nudges once it is gone", async () => {
+      github({ [ONE]: open(A, check("ci", "FAILURE")) });
+      runs({ pullRequests: [ONE], ask: "ready to check", sleepMs: 600 }, { ask: "fixed" });
+      addTask("x");
+      await start(5);
+      await until(() => records().some((r) => r.event === "ask"), "the agent to ask");
+      await rounds(8);
+      expect(said("agent nudged")).toEqual([]);
+      expect(starts()).toHaveLength(1);
+      await until(waitingOn("1-2"), "the nudged agent to ask again");
+      expect(said("agent nudged (1 of 3, ask 1-1)")).toHaveLength(1);
+      expect(said("failed —")).toEqual([]);
+    });
+
+    it("still closes the task when a pull request with a failed check is merged", async () => {
+      github({ [ONE]: { state: "MERGED", headRefOid: A, statusCheckRollup: [check("ci", "FAILURE")] } });
+      await handedBack(ONE);
+      await until(() => stateOf(1).state === "done", "task 1 to be done");
+      expect(said("CI failed")).toEqual([]);
+      expect(answers()).toEqual([null]);
+    });
   });
 });
 

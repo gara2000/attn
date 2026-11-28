@@ -44,3 +44,21 @@ Continue the task with this answer. The same rules apply: the \`ask\` tool is th
 
 // The prompt of a retried run, which resumes the session of a run that failed.
 export const RETRY_PROMPT = `Your previous run on this task was interrupted before you handed it back. Look at what is already done, then continue the task. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
+
+// The answer Switch itself gives to a task's open ask when a check failed on its
+// pull request (the CI nudge). Its first line says the developer did not write it.
+export function ciFailureAnswer(
+  url: string,
+  head: string,
+  checks: { name: string; link?: string }[],
+  nudge: number,
+  max: number,
+): string {
+  const list = checks.map((c) => `- ${c.name}${c.link ? `: ${c.link}` : ""}`).join("\n");
+  return `Automatic (Switch), not written by the developer: CI failed on ${url} at commit ${head.slice(0, 7)}.
+
+Failed checks:
+${list}
+
+Read the failing logs (\`gh pr checks ${url}\`, then \`gh run view <run id> --log-failed\`), fix the cause on the same branch and push. Other checks may still have been running when this was sent, and you will not be told again about this commit, so wait for all of them to finish and fix every failure. Then report again with \`ask\`. This is automatic nudge ${nudge} of ${max} for this pull request${nudge >= max ? ": there will be no other, so if CI still fails, say so in your ask" : ""}.`;
+}

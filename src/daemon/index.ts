@@ -27,6 +27,8 @@ import {
   interruptTask,
   isDirectory,
   markDelivered,
+  MAX_CI_NUDGES,
+  nudgeForFailedChecks,
   openDatabase,
   recordWorktree,
   switchHome,
@@ -44,8 +46,8 @@ import {
   repositoryOf,
 } from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
-import { pullRequestState } from "./github.js";
-import { RETRY_PROMPT, agentInstructions, resumePrompt } from "./instructions.js";
+import { pullRequestStatus } from "./github.js";
+import { RETRY_PROMPT, agentInstructions, ciFailureAnswer, resumePrompt } from "./instructions.js";
 import { askTitle, createNotifier, failureTitle } from "./notify.js";
 
 export interface DaemonOptions {
@@ -458,18 +460,25 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     }
   }
 
+  // Pull requests whose checks still fail after their last nudge, told once per run.
+  const leftFailing = new Set<number>();
+
   // Ask GitHub about every pull request still to watch and record what changed.
   // A gh that is missing or fails never fails a task: it is said once, the round
   // goes on with the other pull requests, and the next round tries again.
+  // An open pull request with a failed check nudges its task's agent: Switch answers
+  // the task's open ask itself, once per head commit and MAX_CI_NUDGES times at most.
+  // A task whose agent is at work, or still running after asking, is passed over and
+  // seen again on a later round.
   let ghFailing = false;
   const ghCalls = new AbortController();
   async function checkPullRequests(): Promise<void> {
     let failure: string | undefined;
     let answered = false;
     for (const pr of openPullRequestsOfOpenTasks(db)) {
-      let state;
+      let status;
       try {
-        state = await pullRequestState(pr.url, ghCalls.signal);
+        status = await pullRequestStatus(pr.url, ghCalls.signal);
       } catch (err) {
         if (stopping) return;
         failure ??= (err as Error).message;
@@ -477,11 +486,32 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       }
       if (stopping) return;
       answered = true;
-      if (state === "open") continue;
-      recordPullRequestState(db, pr.id, state);
-      say(
-        `Task ${pr.taskId}: pull request ${state === "merged" ? "merged" : "closed without merging"} (${pr.url})`,
+      const { state, head, failedChecks } = status;
+      if (state !== "open") {
+        recordPullRequestState(db, pr.id, state);
+        say(
+          `Task ${pr.taskId}: pull request ${state === "merged" ? "merged" : "closed without merging"} (${pr.url})`,
+        );
+        continue;
+      }
+      if (head === undefined || failedChecks.length === 0) continue;
+      // An agent that has just asked may still be running: answering now would start
+      // a second run on its session before the first is gone. The next round nudges.
+      if (agents.has(pr.taskId)) continue;
+      const result = nudgeForFailedChecks(db, pr.id, head, (n) =>
+        ciFailureAnswer(pr.url, head, failedChecks, n, MAX_CI_NUDGES),
       );
+      const names = failedChecks.map((c) => c.name).join(", ");
+      if (result.nudged) {
+        say(
+          `Task ${pr.taskId}: CI failed on ${pr.url} (${names}), agent nudged (${result.nudge} of ${MAX_CI_NUDGES}, ask ${result.label})`,
+        );
+      } else if (result.reason === "limit-reached" && !leftFailing.has(pr.id)) {
+        leftFailing.add(pr.id);
+        say(
+          `Task ${pr.taskId}: CI still failing on ${pr.url} (${names}), not nudged again (${MAX_CI_NUDGES} of ${MAX_CI_NUDGES})`,
+        );
+      }
     }
     if (failure !== undefined && !ghFailing) {
       ghFailing = true;
