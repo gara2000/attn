@@ -38,7 +38,7 @@ describe("Markdown", () => {
     }
   });
 
-  // ADR 3 took these three from knowledge of react-markdown; here they are proved.
+  // ADR 0005 took these three from knowledge of react-markdown; here they are proved.
   describe("untrusted text", () => {
     it("shows a script tag as harmless text: no script element", () => {
       const page = show("before\n\n<script>alert(1)</script>\n\nafter <script>alert(2)</script> end");
