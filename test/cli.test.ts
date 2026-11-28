@@ -14,6 +14,7 @@ import {
   listTasks,
   openDatabase,
 } from "../src/core/index.js";
+import { RUN_HOME } from "./run-home.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let home: string;
@@ -53,7 +54,7 @@ function storedDirs(): (string | null)[] {
   const db = openDatabase();
   const dirs = listTasks(db, { all: true }).map((t) => t.dir);
   db.close();
-  delete process.env.SWITCH_HOME;
+  process.env.SWITCH_HOME = RUN_HOME;
   return dirs;
 }
 
@@ -63,7 +64,7 @@ function sql(statement: string): void {
   const db = openDatabase();
   db.exec(statement);
   db.close();
-  delete process.env.SWITCH_HOME;
+  process.env.SWITCH_HOME = RUN_HOME;
 }
 
 function ask(question: string): void {
@@ -72,7 +73,7 @@ function ask(question: string): void {
   const task = claimNextReadyTask(db)!;
   askDeveloper(db, task.id, question);
   db.close();
-  delete process.env.SWITCH_HOME;
+  process.env.SWITCH_HOME = RUN_HOME;
 }
 
 describe("cli", () => {
@@ -146,7 +147,7 @@ describe("cli", () => {
       const db = openDatabase();
       const all = listTasks(db, { all: true }).map((t) => t.description);
       db.close();
-      delete process.env.SWITCH_HOME;
+      process.env.SWITCH_HOME = RUN_HOME;
       return all;
     };
 
@@ -196,7 +197,7 @@ describe("cli", () => {
     const db = openDatabase();
     const models = listTasks(db, { all: true }).map((t) => t.model);
     db.close();
-    delete process.env.SWITCH_HOME;
+    process.env.SWITCH_HOME = RUN_HOME;
     expect(models).toEqual(["sonnet", null]);
   });
 
@@ -268,7 +269,7 @@ describe("cli", () => {
     const db = openDatabase();
     db.exec("UPDATE tasks SET state = 'failed', failure_reason = 'exit code 1'");
     db.close();
-    delete process.env.SWITCH_HOME;
+    process.env.SWITCH_HOME = RUN_HOME;
     expect(run("task", "list").out).toBe("default#1  failed  fix the login bug  (exit code 1)\n");
   });
 
@@ -444,7 +445,7 @@ describe("cli", () => {
       claimNextReadyTask(db);
       askDeveloper(db, 1, "second?");
       db.close();
-      delete process.env.SWITCH_HOME;
+      process.env.SWITCH_HOME = RUN_HOME;
       expect(run("ask", "list").out).toMatch(/^Ask 1-2 · task default#1/);
       expect(run("ask", "answer", "1-2", "apples")).toMatchObject({
         out: "Answered ask 1-2. Task 1 is ready for the agent.\n",
@@ -478,7 +479,7 @@ describe("cli", () => {
       const db = openDatabase();
       db.exec("UPDATE tasks SET state = 'failed'");
       db.close();
-      delete process.env.SWITCH_HOME;
+      process.env.SWITCH_HOME = RUN_HOME;
       expect(run("ask", "answer", "1-1", "pears")).toMatchObject({
         err: "Ask 1-1 cannot be answered: task 1 is failed, not attention.\n",
         code: 1,
@@ -514,7 +515,7 @@ describe("cli", () => {
       const db = openDatabase();
       const row = db.prepare("SELECT answer FROM asks WHERE id = 1").get() as { answer: string | null };
       db.close();
-      delete process.env.SWITCH_HOME;
+      process.env.SWITCH_HOME = RUN_HOME;
       return row.answer;
     };
 
@@ -714,7 +715,7 @@ describe("cli", () => {
       const db = openDatabase();
       db.exec(sql);
       db.close();
-      delete process.env.SWITCH_HOME;
+      process.env.SWITCH_HOME = RUN_HOME;
     };
 
     it("closes a task as done and drops its ask from asks", () => {
@@ -813,7 +814,7 @@ describe("cli", () => {
       const db = openDatabase();
       const rows = db.prepare(statement).all();
       db.close();
-      delete process.env.SWITCH_HOME;
+      process.env.SWITCH_HOME = RUN_HOME;
       return rows;
     };
     // Task 1, started and failed by a stopped daemon.
@@ -824,7 +825,7 @@ describe("cli", () => {
       claimNextReadyTask(db);
       failTask(db, 1, "daemon stopped");
       db.close();
-      delete process.env.SWITCH_HOME;
+      process.env.SWITCH_HOME = RUN_HOME;
     };
 
     it("puts a failed task back to ready, keeping its session", () => {
@@ -1134,7 +1135,7 @@ describe("cli", () => {
       const db = openDatabase();
       addProject(db, "demo");
       db.close();
-      delete process.env.SWITCH_HOME;
+      process.env.SWITCH_HOME = RUN_HOME;
       runIn(home, "task", "create", "--project", "demo", "the caller");
       process.env.SWITCH_HOME = home;
       const db2 = openDatabase();
@@ -1142,7 +1143,7 @@ describe("cli", () => {
       createTaskForAgent(db2, 1, { description: "write a.txt" });
       createTaskForAgent(db2, 1, { description: "write b.txt", project: "default" });
       db2.close();
-      delete process.env.SWITCH_HOME;
+      process.env.SWITCH_HOME = RUN_HOME;
       runIn(home, "task", "create", "--backlog", "mine");
     }
 

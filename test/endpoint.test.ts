@@ -37,6 +37,7 @@ import {
   startToolEndpoint,
   type ToolEndpoint,
 } from "../src/daemon/endpoint.js";
+import { RUN_HOME } from "./run-home.js";
 
 let home: string;
 let db: ReturnType<typeof openDatabase>;
@@ -58,7 +59,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await endpoint.close();
   db.close();
-  delete process.env.SWITCH_HOME;
+  process.env.SWITCH_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 

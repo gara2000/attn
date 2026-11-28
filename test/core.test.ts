@@ -100,6 +100,7 @@ import {
   MAX_TASKS_CREATED_BY_TASK,
   TaskLimitError,
 } from "../src/core/index.js";
+import { RUN_HOME } from "./run-home.js";
 
 let home: string;
 beforeEach(() => {
@@ -107,7 +108,7 @@ beforeEach(() => {
   process.env.SWITCH_HOME = home;
 });
 afterEach(() => {
-  delete process.env.SWITCH_HOME;
+  process.env.SWITCH_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
