@@ -18,11 +18,14 @@ import {
   type Ask,
   type Doc,
   DocBodyError,
+  DocFolderError,
+  docName,
   DocTitleError,
   listAgentDocs,
   MAX_DOC_BODY,
   ProjectArchivedError,
   readAgentDoc,
+  TaskDocFolderError,
   UnknownDocError,
   writeAgentDoc,
   EmptyQuestionError,
@@ -45,13 +48,13 @@ export const PULL_REQUEST_DESCRIPTION =
 export const PULL_REQUEST_RECORDED =
   "Recorded: this pull request is now watched, and merging it will close the task. Carry on: the developer has not been told, so report with ask as usual.";
 
-export const DOC_WRITE_DESCRIPTION = `Write a doc: a titled Markdown text kept by Switch, for anything too long for an ask (a plan, findings, a report). scope "task" (the default) attaches it to this task; scope "project" puts it among the project's own docs, for every task of the project; use it only when the developer or the task explicitly asks. A doc with the same title in that place is replaced. At most ${MAX_DOC_BODY} characters. It does not reach the developer: name the doc in your ask when they should read it.`;
+export const DOC_WRITE_DESCRIPTION = `Write a doc: a titled Markdown text kept by Switch, for anything too long for an ask (a plan, findings, a report). scope "task" (the default) attaches it to this task; scope "project" puts it among the project's own docs, for every task of the project; use it only when the developer or the task explicitly asks. A project doc can be put in a folder (folder: one name of lower case letters, digits and dashes, such as "adr" for decisions; a task doc has none); omitted when replacing, the doc keeps its folder. A doc with the same title in that place is replaced, titles being unique across the project's folders. At most ${MAX_DOC_BODY} characters. It does not reach the developer: name the doc in your ask when they should read it.`;
 
 export const DOC_READ_DESCRIPTION =
   "Read a doc of this task's project by its number (from doc_list): this task's docs, the project's own docs, and other tasks' docs of the project.";
 
 export const DOC_LIST_DESCRIPTION =
-  "List the docs of this task's project: number, title, where each belongs (this task, the project, or another task, which you can read but not write), and when it was last written.";
+  "List the docs of this task's project: number, folder/title, where each belongs (this task, the project, or another task, which you can read but not write), and when it was last written. A project's own docs can be sorted into folders (for example adr for decisions); give folder to list only that folder's docs, without reading every doc.";
 
 export const CREATE_TASK_DESCRIPTION = `Create a new task for Switch: the description says what its agent is to do. It is created in the developer's backlog and does not start until the developer makes it ready. project, dir and model are optional: by default the new task is in this task's project, works in this task's directory, and runs on the default model. A relative dir is taken from this task's directory. At most ${MAX_TASKS_CREATED_BY_TASK} tasks per task. It does not reach the developer: report with ask as usual.`;
 
@@ -62,7 +65,7 @@ export function taskCreatedReply(label: string): string {
 
 /** Where a doc belongs, as the agent of task `taskId` sees it. */
 function agentPlace(doc: Doc, taskId: number): string {
-  if (doc.taskId === null) return "project";
+  if (doc.taskId === null) return doc.folder === null ? "project" : `project, folder ${doc.folder}`;
   if (doc.taskId === taskId) return "this task";
   return `task ${doc.taskId} (read only)`;
 }
@@ -129,15 +132,20 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
         title: z.string(),
         body: z.string(),
         scope: z.enum(["task", "project"]).optional(),
+        folder: z.string().optional(),
       },
     },
-    async ({ title, body, scope }) => {
+    async ({ title, body, scope, folder }) => {
       let written: ReturnType<typeof writeAgentDoc>;
       try {
-        written = writeAgentDoc(db, taskId, scope ?? "task", title, body);
+        written = writeAgentDoc(db, taskId, scope ?? "task", title, body, folder);
       } catch (err) {
         const refused =
-          err instanceof DocTitleError || err instanceof DocBodyError || err instanceof ProjectArchivedError;
+          err instanceof DocTitleError ||
+          err instanceof DocBodyError ||
+          err instanceof DocFolderError ||
+          err instanceof TaskDocFolderError ||
+          err instanceof ProjectArchivedError;
         if (!refused) throw err;
         return { content: [{ type: "text", text: err.message }], isError: true };
       }
@@ -147,7 +155,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
         content: [
           {
             type: "text",
-            text: `${replaced ? "Replaced" : "Saved"} doc ${doc.id}, "${doc.title}", on ${where}. The developer has not been told: name the doc in your ask when they should read it.`,
+            text: `${replaced ? "Replaced" : "Saved"} doc ${doc.id}, "${docName(doc)}", on ${where}. The developer has not been told: name the doc in your ask when they should read it.`,
           },
         ],
       };
@@ -164,18 +172,30 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
         if (!(err instanceof UnknownDocError)) throw err;
         return { content: [{ type: "text", text: `${err.message} Use doc_list to see the docs you can read.` }], isError: true };
       }
-      const head = `Doc ${doc.id}: ${doc.title} (${agentPlace(doc, taskId)}; last written by ${doc.writtenBy}, ${doc.updatedAt})`;
+      const head = `Doc ${doc.id}: ${docName(doc)} (${agentPlace(doc, taskId)}; last written by ${doc.writtenBy}, ${doc.updatedAt})`;
       return { content: [{ type: "text", text: `${head}\n\n${doc.body}` }] };
     },
   );
-  server.registerTool("doc_list", { description: DOC_LIST_DESCRIPTION }, async () => {
-    const docs = listAgentDocs(db, taskId);
-    const text =
-      docs.length === 0
-        ? "The project has no docs yet."
-        : docs.map((d) => `${d.id}. ${d.title} (${agentPlace(d, taskId)}; updated ${d.updatedAt})`).join("\n");
-    return { content: [{ type: "text", text }] };
-  });
+  server.registerTool(
+    "doc_list",
+    { description: DOC_LIST_DESCRIPTION, inputSchema: { folder: z.string().optional() } },
+    async ({ folder }) => {
+      let docs: Doc[];
+      try {
+        docs = listAgentDocs(db, taskId, folder);
+      } catch (err) {
+        if (!(err instanceof DocFolderError)) throw err;
+        return { content: [{ type: "text", text: err.message }], isError: true };
+      }
+      const text =
+        docs.length > 0
+          ? docs.map((d) => `${d.id}. ${docName(d)} (${agentPlace(d, taskId)}; updated ${d.updatedAt})`).join("\n")
+          : folder === undefined
+            ? "The project has no docs yet."
+            : `The project has no docs in folder ${folder}.`;
+      return { content: [{ type: "text", text }] };
+    },
+  );
   server.registerTool(
     "create_task",
     {

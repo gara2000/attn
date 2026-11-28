@@ -82,6 +82,9 @@ import {
   DocChangedError,
   DocTitleError,
   DocTitleTakenError,
+  DocFolderError,
+  docName,
+  TaskDocFolderError,
   editDoc,
   getDoc,
   listAgentDocs,
@@ -127,9 +130,9 @@ const tasksWithoutProject = (db: ReturnType<typeof openDatabase>) =>
   );
 
 describe("core", () => {
-  it("creates the tables and sets user_version 14 on a new database", () => {
+  it("creates the tables and sets user_version 15 on a new database", () => {
     const db = openDatabase();
-    expect(version(db)).toBe(14);
+    expect(version(db)).toBe(15);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'tasks'").get()).toBeTruthy();
     db.close();
   });
@@ -137,7 +140,7 @@ describe("core", () => {
   it("does not re-apply steps when opened twice", () => {
     openDatabase().close();
     const db = openDatabase();
-    expect(version(db)).toBe(14);
+    expect(version(db)).toBe(15);
     db.close();
   });
 
@@ -187,7 +190,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 7");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(14);
+    expect(version(db)).toBe(15);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old task", model: null }]);
     db.close();
   });
@@ -240,7 +243,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 5");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(14);
+    expect(version(db)).toBe(15);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", dir: null, worktree: null, branch: null },
     ]);
@@ -303,7 +306,7 @@ describe("core", () => {
     old.exec("PRAGMA user_version = 1");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(14);
+    expect(version(db)).toBe(15);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", state: "ready", sessionId: null, failureReason: null },
     ]);
@@ -396,7 +399,7 @@ describe("asks", () => {
     old.exec("PRAGMA user_version = 2");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(14);
+    expect(version(db)).toBe(15);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", failureReason: "boom" }]);
     expect(asksRows(db)).toEqual([]);
     db.close();
@@ -522,7 +525,7 @@ describe("answers", () => {
     old.exec("PRAGMA user_version = 3");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(14);
+    expect(version(db)).toBe(15);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", state: "attention", sessionId: "s-1" }]);
     expect(asksRows(db)).toMatchObject([
       { id: 1, task_id: 1, question: "old question", answer: null, delivered_at: null },
@@ -740,7 +743,7 @@ describe("closing", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(14);
+    expect(version(db)).toBe(15);
     expect({ ...snapshot(db), tasks: tasksWithoutProject(db) }).toEqual(before);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(db.prepare("PRAGMA foreign_key_list(asks)").all()).toMatchObject([
@@ -1044,7 +1047,7 @@ describe("backup before a schema change", () => {
   it("copies an older database aside before upgrading it", () => {
     makeV1Database();
     const db = openDatabase();
-    expect(version(db)).toBe(14);
+    expect(version(db)).toBe(15);
     db.close();
     const files = backups();
     expect(files).toHaveLength(1);
@@ -1281,7 +1284,7 @@ describe("backlog", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(14);
+    expect(version(db)).toBe(15);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
     expect(db.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before.asks);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -1309,7 +1312,7 @@ describe("pull requests", () => {
     first.exec("INSERT INTO tasks (description) VALUES ('kept'); PRAGMA user_version = 9");
     first.close();
     const db = openDatabase();
-    expect(version(db)).toBe(14);
+    expect(version(db)).toBe(15);
     expect(listTasks(db).map((t) => t.description)).toEqual(["kept"]);
     expect(listPullRequests(db, 1)).toEqual([]);
     db.close();
@@ -1562,7 +1565,7 @@ describe("projects", () => {
     };
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(14);
+    expect(version(db)).toBe(15);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
     expect(db.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before.asks);
     expect(db.prepare("SELECT * FROM pull_requests ORDER BY id").all()).toEqual(before.pullRequests);
@@ -1882,7 +1885,7 @@ describe("docs", () => {
     archiveProject(db, "old");
     expect(listDocs(db, { task: 1 }).map((d) => d.id)).toEqual([2]);
     expect(listDocs(db, { project: "demo" }).map((d) => d.id)).toEqual([1, 2]);
-    expect(listDocs(db).map((d) => d.id)).toEqual([1, 2, 3]);
+    expect(listDocs(db).map((d) => d.id)).toEqual([3, 1, 2]); // by project name: default, then demo
     expect(listDocs(db, { project: "old" }).map((d) => d.id)).toEqual([4]);
     db.close();
   });
@@ -1944,6 +1947,97 @@ describe("docs", () => {
     db.close();
   });
 
+  it("upgrades a step-14 database: its docs are unchanged and have no folder", () => {
+    const made = openDatabase();
+    addProject(made, "demo");
+    createTask(made, "a", home, undefined, "ready", "demo");
+    addDoc(made, { project: "demo" }, "Rules", "r");
+    addDoc(made, { task: 1 }, "Plan", "p");
+    made.close();
+    const old = new DatabaseSync(join(home, "switch.db"));
+    old.exec("ALTER TABLE docs DROP COLUMN folder; PRAGMA user_version = 14");
+    const before = old.prepare("SELECT * FROM docs ORDER BY id").all();
+    old.close();
+    const db = openDatabase();
+    expect(version(db)).toBe(15);
+    const after = db.prepare("SELECT * FROM docs ORDER BY id").all() as Record<string, unknown>[];
+    expect(after.map(({ folder, ...rest }) => (expect(folder).toBeNull(), rest))).toEqual(before);
+    expect(listDocs(db, { project: "demo" }).map((d) => [d.title, d.folder])).toEqual([["Rules", null], ["Plan", null]]);
+    db.close();
+  });
+
+  it("puts a project doc in a folder, moves it, takes it out; shows it as folder/title", () => {
+    const db = openDatabase();
+    const doc = addDoc(db, {}, "0001 Stack", "s", "adr");
+    expect(doc).toMatchObject({ folder: "adr", title: "0001 Stack" });
+    expect(docName(doc)).toBe("adr/0001 Stack");
+    expect(editDoc(db, doc.id, { folder: "roadmap" })).toMatchObject({ folder: "roadmap", body: "s" });
+    expect(editDoc(db, doc.id, { title: "Stack" })).toMatchObject({ folder: "roadmap", title: "Stack" });
+    expect(editDoc(db, doc.id, { folder: null })).toMatchObject({ folder: null });
+    expect(docName(getDoc(db, doc.id))).toBe("Stack");
+    db.close();
+  });
+
+  it("refuses a bad folder name and a folder on a task doc, in the core and in the database", () => {
+    const db = openDatabase();
+    createTask(db, "a", home);
+    for (const bad of ["", "ADR", "a/b", "a b", "x".repeat(33)]) {
+      expect(() => addDoc(db, {}, "T", "b", bad), bad).toThrow(DocFolderError);
+    }
+    expect(addDoc(db, {}, "Long", "b", "x".repeat(32)).folder).toHaveLength(32);
+    expect(() => addDoc(db, { task: 1 }, "T", "b", "adr")).toThrow(TaskDocFolderError);
+    const plan = addDoc(db, { task: 1 }, "Plan", "p");
+    expect(() => editDoc(db, plan.id, { folder: "adr" })).toThrow(TaskDocFolderError);
+    expect(editDoc(db, plan.id, { folder: null }).folder).toBeNull();
+    expect(() => db.prepare("UPDATE docs SET folder = 'adr' WHERE id = ?").run(plan.id)).toThrow(/CHECK/);
+    expect(() => db.prepare("UPDATE docs SET folder = 'A' WHERE task_id IS NULL").run()).toThrow(/CHECK/);
+    expect(() => writeAgentDoc(db, 1, "task", "T", "b", "adr")).toThrow(TaskDocFolderError);
+    expect(() => listDocs(db, { task: 1, folder: "adr" })).toThrow(TaskDocFolderError);
+    db.close();
+  });
+
+  it("keeps titles unique per project, not per folder", () => {
+    const db = openDatabase();
+    addDoc(db, {}, "Notes", "n", "adr");
+    expect(() => addDoc(db, {}, "Notes", "n", "roadmap")).toThrow(DocTitleTakenError);
+    expect(() => addDoc(db, {}, "Notes", "n")).toThrow(DocTitleTakenError);
+    db.close();
+  });
+
+  it("lists a project's own docs with no folder first, then by folder A to Z, then its tasks'; --folder keeps one", () => {
+    const db = openDatabase();
+    addProject(db, "demo");
+    createTask(db, "a", home, undefined, "ready", "demo");
+    addDoc(db, { project: "demo" }, "Stages", "s", "roadmap"); // 1
+    addDoc(db, { task: 1 }, "Plan", "p"); // 2
+    addDoc(db, { project: "demo" }, "0001 Stack", "s", "adr"); // 3
+    addDoc(db, { project: "demo" }, "No folder", "n"); // 4
+    addDoc(db, { project: "demo" }, "0002 Data", "d", "adr"); // 5
+    expect(listDocs(db, { project: "demo" }).map(docName)).toEqual([
+      "No folder",
+      "adr/0001 Stack",
+      "adr/0002 Data",
+      "roadmap/Stages",
+      "Plan",
+    ]);
+    expect(listDocs(db, { project: "demo", folder: "adr" }).map((d) => d.id)).toEqual([3, 5]);
+    expect(listDocs(db, { folder: "roadmap" }).map((d) => d.id)).toEqual([1]);
+    expect(listDocs(db, { project: "demo", folder: "none-here" })).toEqual([]);
+    expect(listAgentDocs(db, 1).map((d) => d.id)).toEqual([4, 3, 5, 1, 2]);
+    expect(listAgentDocs(db, 1, "adr").map((d) => d.id)).toEqual([3, 5]);
+    db.close();
+  });
+
+  it("lets an agent put a project doc in a folder; replacing without a folder keeps it, with one moves it", () => {
+    const db = openDatabase();
+    createTask(db, "a", home);
+    expect(writeAgentDoc(db, 1, "project", "0001 Stack", "v1", "adr").doc.folder).toBe("adr");
+    expect(writeAgentDoc(db, 1, "project", "0001 Stack", "v2")).toMatchObject({ replaced: true, doc: { folder: "adr", body: "v2" } });
+    expect(writeAgentDoc(db, 1, "project", "0001 Stack", "v3", "old")).toMatchObject({ replaced: true, doc: { folder: "old" } });
+    expect(() => writeAgentDoc(db, 1, "project", "X", "b", "Bad")).toThrow(DocFolderError);
+    db.close();
+  });
+
   it("lets an agent write on its task or its project, replacing the same title", () => {
     const db = openDatabase();
     addProject(db, "demo");
@@ -1957,7 +2051,7 @@ describe("docs", () => {
       replaced: false,
       doc: { id: 2, taskId: null, project: "demo" },
     });
-    expect(listDocs(db).map((d) => [d.id, d.body])).toEqual([[1, "v2"], [2, "shared"]]);
+    expect(listDocs(db).map((d) => [d.id, d.body])).toEqual([[2, "shared"], [1, "v2"]]); // project docs before task docs
     db.close();
   });
 

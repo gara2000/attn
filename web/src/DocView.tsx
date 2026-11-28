@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
 import { BUTTON, PLAIN } from "./AnswerBox.js";
 import { deleteDoc, docQuery, isNotFound, type DocDetail } from "./api.js";
-import { writer } from "./DocsView.js";
+import { docName, writer } from "./DocsView.js";
 import { Markdown } from "./Markdown.js";
 
 /** Where a doc lives in the page: its task's page, or its project's docs. */
@@ -63,11 +63,14 @@ export function Doc({ doc, onDeleted }: { doc: DocDetail; onDeleted?: () => void
   return (
     <article className="max-w-4xl">
       <header className="mb-4">
-        <h1 className="break-words text-xl font-semibold">{doc.title}</h1>
+        <h1 className="break-words text-xl font-semibold">{docName(doc)}</h1>
         <p className="mt-1 text-sm text-slate-500">
           doc {doc.id} ·{" "}
           {doc.taskId === null ? (
-            <>project doc of {doc.project}</>
+            <>
+              project doc of {doc.project}
+              {doc.folder !== null && <>, folder {doc.folder}</>}
+            </>
           ) : (
             <>
               task doc of{" "}
