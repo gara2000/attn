@@ -9,7 +9,7 @@ const FIELD = "rounded border border-slate-300 bg-white px-2 py-1 text-sm";
  * The form behind the board's New task button, what `switch task create` takes:
  * the description (Markdown), the project (`project`, the board's, to begin with),
  * the directory (suggested from the project's earlier tasks), a model (optional),
- * and whether it starts in Backlog (the default) or Ready. A refusal by the daemon
+ * and whether it starts in Ready (the default) or Backlog. A refusal by the daemon
  * is shown as it was said, and what was typed stays.
  */
 export function NewTaskForm(props: {
@@ -23,7 +23,7 @@ export function NewTaskForm(props: {
   const [project, setProject] = useState(props.project);
   const [dir, setDir] = useState("");
   const [model, setModel] = useState("");
-  const [state, setState] = useState<"backlog" | "ready">("backlog");
+  const [state, setState] = useState<"backlog" | "ready">("ready");
   const suggestions = useQuery(dirsQuery(project)).data ?? [];
   const listId = useId();
   const create = useMutation({

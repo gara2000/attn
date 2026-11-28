@@ -128,7 +128,7 @@ The page's first screen shows every open task as a card in the column of its sta
 - **Project**, the one the board shows to begin with (the default project when it shows all).
 - **Directory**, an absolute path (`~/` is your home). It suggests the directories the project's tasks already use, most recent first; there is no file browser. A directory that does not exist is refused with the reason, and nothing is created.
 - **Model**, optional.
-- **Starts in** Backlog (the default) or Ready.
+- **Starts in** Ready (the default) or Backlog.
 
 A refusal is shown as the daemon said it and what you typed stays. Once created, the task is on the board.
 
@@ -138,12 +138,13 @@ Each card's **⋯** menu opens the task's actions in the card, the same as at th
 - **Close as done** and **Drop** (any state no agent works in: Backlog, Ready, Attention, Failed): `switch task close [--drop]`, each after a confirmation.
 - **Retry** and **Retry from scratch** (Failed): `switch task retry [--fresh]`.
 - **Move to project…** (any state, when another active project exists): `switch task move`, choosing the project.
+- **Change model…** (any open state: Backlog, Ready, Doing, Attention, Failed): `switch task edit --model`, typing the model's name; an emptied field goes back to the default.
 
 After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said. Editing a description, dragging cards between columns and managing projects stay out of the page: projects are added, renamed and archived with `switch project`.
 
 ### The task page
 
-Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`), with everything about it: its name, state and time in that state; its project, directory, worktree, branch, model, creation time, and the reason when it Failed; its description; the conversation, each ask followed by your answer, the open ask marked "Waiting for you"; then its docs, each opening in place under its title with **Edit** and **Delete** (see Docs in the page, below), and its pull requests with their state, when it has any. Descriptions, asks, answers and docs are rendered from Markdown (GitHub flavour: tables, code blocks, task lists). HTML written in them is shown as text, never run, and links open in a new tab. Images from other sites do not show: the page loads images only from its own address. The page follows the task like the board does: a new ask, an answer or a change of state shows within a few seconds. "Back to the board" returns to the board with the project you had chosen. A number that is not a task says "No such task". Under its heading are the task's actions, as in a card's menu (above). While the task is in Attention, the box to answer is under its open ask, as on the Attention screen (below).
+Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`), with everything about it: its name, state and time in that state; its project, directory, worktree, branch, model, creation time, and the reason when it Failed; its description; the conversation, each ask followed by your answer, the open ask marked "Waiting for you"; then its docs, each opening in place under its title with **Edit** and **Delete** (see Docs in the page, below), and its pull requests with their state, when it has any, shown as GitHub shows it: a green **Open**, purple **Merged** or red **Closed** badge with GitHub's icon. Descriptions, asks, answers and docs are rendered from Markdown (GitHub flavour: tables, code blocks, task lists). HTML written in them is shown as text, never run, and links open in a new tab. Images from other sites do not show: the page loads images only from its own address. The page follows the task like the board does: a new ask, an answer or a change of state shows within a few seconds. "Back to the board" returns to the board with the project you had chosen. A number that is not a task says "No such task". Under its heading are the task's actions, as in a card's menu (above). While the task is in Attention, the box to answer is under its open ask, as on the Attention screen (below).
 
 ### Answering from the page
 
@@ -239,6 +240,18 @@ To look at the work, `cd` to the worktree, or from your checkout `git log switch
 
 An answered task goes back to Ready and is resumed before any task not yet started, even if you answered while the daemon was stopped.
 
+### Watching an agent
+
+An agent in Doing is quiet until it asks or opens a pull request. To see what it is doing, from a second terminal:
+
+```bash
+switch task watch 1            # what the agent says, each action it takes, how each run ends; stays open while the task is Doing
+switch task watch 1 --all      # from the task's first run, not its last
+switch task watch 1 --follow   # stay open even when the task is not working, waiting for the next run
+```
+
+It reads the task's log (`logs/task-<id>.log` in the data directory) and prints it in a readable form: the agent's text, one line per action (the command, the file, the question), the result of an action only when it failed, and where each run starts and ends, with its duration and cost. Everything else in the log is left out. On a task that is not working it prints what is there and exits, saying the task's state. Ctrl-C leaves it; it never changes the task or the agent. Colours are used only on a terminal.
+
 A Failed task can be put back to work:
 
 ```bash
@@ -249,7 +262,7 @@ switch task retry 1 --fresh  # … or start over in a new session, from the desc
 
 `task retry` resumes the agent's session with a prompt saying its previous run was interrupted, so it continues from what is already done. `--fresh` starts a new session instead, for when the old one cannot be resumed; the agent then does not remember earlier asks and answers. Only a Failed task can be retried. A retried task runs after tasks with a fresh answer and before tasks never started. Switch never retries by itself.
 
-**Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the task's directory. Create tasks in an empty scratch directory, never in a real project. Each task's agent output is in `$SWITCH_HOME/logs/task-<id>.log` (default `~/.switch/logs`). `switch task create --model <name>` picks the model for that task (`opus`, `sonnet`, a full id: passed to Claude Code as written, not checked); without it `SWITCH_MODEL` is used, and without that Claude Code's default. Every run of a task, including resumes and retries, uses the same model; `switch task show` prints it (`Model: default` when none is set). A model Claude Code rejects fails the task, and `switch task list` shows Claude Code's message.
+**Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the task's directory. Create tasks in an empty scratch directory, never in a real project. Each task's agent output is in `$SWITCH_HOME/logs/task-<id>.log` (default `~/.switch/logs`). `switch task create --model <name>` picks the model for that task (`opus`, `sonnet`, a full id: passed to Claude Code as written, not checked); without it `SWITCH_MODEL` is used, and without that Claude Code's default. Every run of a task, including resumes and retries, uses the task's model; `switch task show` prints it (`Model: default` when none is set). `switch task edit <task-id> --model <name>` changes it for an open task (Backlog, Ready, Doing, Attention or Failed), and `--default-model` clears it; the task's next run uses it. An agent already at work is not touched: it finishes its run on the model it started on, and the new one applies when the task resumes or is retried. A model Claude Code rejects fails the task, and `switch task list` shows Claude Code's message.
 
 ### Notifications
 

@@ -606,6 +606,35 @@ export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome): 
   }
 }
 
+// Change what an open task (Backlog, Ready, Doing, Attention or Failed) is set to run
+// with; today its model only. `model` is trimmed (a blank one is refused); null
+// clears the choice: SWITCH_MODEL, else Claude Code's default. Nothing else changes:
+// state, session and a running agent stay as they are, and the daemon reads the model
+// when it starts a run, so a Doing task keeps its run's model until its next run.
+// Returns the task as changed and the model it had.
+export function editTask(
+  db: DatabaseSync,
+  id: number,
+  changes: { model?: string | null },
+): { task: Task; previousModel: string | null } {
+  const model = typeof changes.model === "string" ? changes.model.trim() : changes.model;
+  if (model === "") throw new EmptyModelError();
+  return inTransaction(db, () => {
+    const current = db.prepare(`SELECT ${COLUMNS} FROM tasks WHERE id = ?`).get(id) as
+      | TaskRow
+      | undefined;
+    if (current === undefined) throw new UnknownTaskError(id);
+    if (current.state === "done" || current.state === "dropped") {
+      throw new TaskAlreadyClosedError(id, current.state);
+    }
+    if (model === undefined) return { task: toTask(current), previousModel: current.model };
+    const row = db
+      .prepare(`UPDATE tasks SET model = ? WHERE id = ? RETURNING ${COLUMNS}`)
+      .get(model, id) as unknown as TaskRow;
+    return { task: toTask(row), previousModel: current.model };
+  });
+}
+
 export class TaskNotInBacklogError extends Error {
   constructor(taskId: number, state: string) {
     super(`Task ${taskId} is ${state}, not in the backlog; only a backlog task can be made ready.`);

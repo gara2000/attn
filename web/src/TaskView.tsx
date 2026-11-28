@@ -139,6 +139,43 @@ function Docs({ task }: { task: TaskDetail }) {
   );
 }
 
+/**
+ * A pull request's state as GitHub shows it: a pill in GitHub's colour, with
+ * GitHub's Octicon (16px paths from github.com/primer/octicons, MIT licence).
+ */
+const PR_STATE: Record<TaskDetail["pullRequests"][number]["state"], { label: string; colour: string; icon: string }> = {
+  open: {
+    label: "Open",
+    colour: "bg-[#1f883d]",
+    icon: "M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z",
+  },
+  merged: {
+    label: "Merged",
+    colour: "bg-[#8250df]",
+    icon: "M5.45 5.154A4.25 4.25 0 0 0 9.25 7.5h1.378a2.251 2.251 0 1 1 0 1.5H9.25A5.734 5.734 0 0 1 5 7.123v3.505a2.25 2.25 0 1 1-1.5 0V5.372a2.25 2.25 0 1 1 1.95-.218ZM4.25 13.5a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5Zm8.5-4.5a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5ZM5 3.25a.75.75 0 1 0 0 .005V3.25Z",
+  },
+  closed: {
+    label: "Closed",
+    colour: "bg-[#cf222e]",
+    icon: "M3.25 1A2.25 2.25 0 0 1 4 5.372v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.251 2.251 0 0 1 3.25 1Zm9.5 5.5a.75.75 0 0 1 .75.75v3.378a2.251 2.251 0 1 1-1.5 0V7.25a.75.75 0 0 1 .75-.75Zm-2.03-5.273a.75.75 0 0 1 1.06 0l.97.97.97-.97a.748.748 0 0 1 1.265.332.75.75 0 0 1-.205.729l-.97.97.97.97a.751.751 0 0 1-.018 1.042.751.751 0 0 1-1.042.018l-.97-.97-.97.97a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734l.97-.97-.97-.97a.75.75 0 0 1 0-1.06ZM2.5 12.25a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Zm0-9a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Zm9.5 9a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z",
+  },
+};
+
+function PullRequestState({ state }: { state: TaskDetail["pullRequests"][number]["state"] }) {
+  const { label, colour, icon } = PR_STATE[state];
+  return (
+    <span
+      data-field="pr-state"
+      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium text-white ${colour}`}
+    >
+      <svg aria-hidden="true" viewBox="0 0 16 16" width="12" height="12" fill="currentColor">
+        <path d={icon} />
+      </svg>
+      {label}
+    </span>
+  );
+}
+
 function PullRequests({ pullRequests }: { pullRequests: TaskDetail["pullRequests"] }) {
   return (
     <ul className="flex flex-col gap-1 text-sm">
@@ -147,9 +184,7 @@ function PullRequests({ pullRequests }: { pullRequests: TaskDetail["pullRequests
           <a className="break-all text-sky-700 underline" href={pr.url} target="_blank" rel="noopener noreferrer">
             {pr.url}
           </a>
-          <span data-field="pr-state" className="text-xs text-slate-600">
-            {pr.state}
-          </span>
+          <PullRequestState state={pr.state} />
         </li>
       ))}
     </ul>

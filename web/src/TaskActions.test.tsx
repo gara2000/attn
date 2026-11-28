@@ -43,10 +43,10 @@ afterEach(() => {
 
 const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
-function renderActions(state: TaskState, project = "demo") {
+function renderActions(state: TaskState, project = "demo", model: string | null = null) {
   return render(
     <QueryClientProvider client={client()}>
-      <TaskActions task={{ id: 7, project, state }} />
+      <TaskActions task={{ id: 7, project, state, model }} />
     </QueryClientProvider>,
   );
 }
@@ -56,22 +56,24 @@ const click = (name: string) => fireEvent.click(screen.getByRole("button", { nam
 
 describe("actionsFor", () => {
   it("offers only what the core allows in each state", () => {
-    expect(actionsFor("backlog")).toEqual(["ready", "done", "drop", "move"]);
-    expect(actionsFor("ready")).toEqual(["done", "drop", "move"]);
-    expect(actionsFor("attention")).toEqual(["done", "drop", "move"]);
-    expect(actionsFor("failed")).toEqual(["retry", "fresh", "done", "drop", "move"]);
-    // An agent at work: it cannot be closed; a closed task cannot be closed again.
-    for (const state of ["doing", "done", "dropped"] as const) expect(actionsFor(state), state).toEqual(["move"]);
+    expect(actionsFor("backlog")).toEqual(["ready", "done", "drop", "move", "model"]);
+    expect(actionsFor("ready")).toEqual(["done", "drop", "move", "model"]);
+    expect(actionsFor("attention")).toEqual(["done", "drop", "move", "model"]);
+    expect(actionsFor("failed")).toEqual(["retry", "fresh", "done", "drop", "move", "model"]);
+    // An agent at work: it cannot be closed, its model can change for the next run.
+    expect(actionsFor("doing")).toEqual(["move", "model"]);
+    // A closed task cannot be closed again, and runs no more.
+    for (const state of ["done", "dropped"] as const) expect(actionsFor(state), state).toEqual(["move"]);
   });
 });
 
 describe("TaskActions", () => {
   it.each([
-    ["backlog", ["Make ready", "Close as done", "Drop", "Move to project…"]],
-    ["ready", ["Close as done", "Drop", "Move to project…"]],
-    ["doing", ["Move to project…"]],
-    ["attention", ["Close as done", "Drop", "Move to project…"]],
-    ["failed", ["Retry", "Retry from scratch", "Close as done", "Drop", "Move to project…"]],
+    ["backlog", ["Make ready", "Close as done", "Drop", "Move to project…", "Change model…"]],
+    ["ready", ["Close as done", "Drop", "Move to project…", "Change model…"]],
+    ["doing", ["Move to project…", "Change model…"]],
+    ["attention", ["Close as done", "Drop", "Move to project…", "Change model…"]],
+    ["failed", ["Retry", "Retry from scratch", "Close as done", "Drop", "Move to project…", "Change model…"]],
     ["done", ["Move to project…"]],
     ["dropped", ["Move to project…"]],
   ] as const)("in %s offers %j", async (state, offered) => {
@@ -85,7 +87,7 @@ describe("TaskActions", () => {
     renderActions("backlog", "default");
     await screen.findByRole("button", { name: "Make ready" });
     await new Promise((r) => setTimeout(r, 20)); // the projects have been read
-    expect(buttons()).toEqual(["Make ready", "Close as done", "Drop"]);
+    expect(buttons()).toEqual(["Make ready", "Close as done", "Drop", "Change model…"]);
   });
 
   it("makes ready, retries and retries from scratch at once, each a JSON POST to its address", async () => {
@@ -133,6 +135,31 @@ describe("TaskActions", () => {
     fireEvent.change(select, { target: { value: "other" } });
     click("Move");
     await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/7/move", contentType: "application/json", body: { project: "other" } }]));
+  });
+
+  it("changes the model to the name typed, starting from the current one; emptied, to the default", async () => {
+    renderActions("attention", "demo", "sonnet");
+    click("Change model…");
+    const field = screen.getByRole("textbox", { name: "Model" }) as HTMLInputElement;
+    expect(field.value).toBe("sonnet");
+    expect(screen.getByText("Used from the next run. Empty: the default model.")).toBeTruthy();
+    click("Cancel");
+    expect(posts).toEqual([]);
+    click("Change model…");
+    fireEvent.change(screen.getByRole("textbox", { name: "Model" }), { target: { value: " opus " } });
+    click("Save");
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/7/edit", contentType: "application/json", body: { model: "opus" } }]));
+    await screen.findByRole("button", { name: "Change model…" });
+    click("Change model…");
+    fireEvent.change(screen.getByRole("textbox", { name: "Model" }), { target: { value: "" } });
+    click("Save");
+    await waitFor(() => expect(posts.map((p) => p.body)).toEqual([{ model: "opus" }, { model: null }]));
+  });
+
+  it("says, for a task an agent works on, that the model changes from the next run", () => {
+    renderActions("doing");
+    click("Change model…");
+    expect(screen.getByText("The agent at work keeps its model; the new one applies from the next run.")).toBeTruthy();
   });
 
   it("shows a refusal as the daemon said it", async () => {
@@ -188,6 +215,7 @@ describe("a card's menu", () => {
       "Close as done",
       "Drop",
       "Move to project…",
+      "Change model…",
     ]);
     expect(document.querySelector("[data-task='1'] [data-menu]")).toBeNull();
   });
