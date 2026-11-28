@@ -1255,6 +1255,40 @@ describe("cli", () => {
       expect(run("task", "list")).toMatchObject(ok("switch#1  doing  a\n"));
     });
 
+    it("changes an open task's model, and clears it with --default-model", () => {
+      run("task", "create", "--backlog", "--model", "sonnet", "a");
+      expect(run("task", "edit", "1", "--model", "opus")).toMatchObject(ok("Task 1 runs on model opus (was sonnet).\n"));
+      expect(run("task", "show", "1").out).toContain("Model: opus\n");
+      expect(run("task", "edit", "1", "--default-model")).toMatchObject(ok("Task 1 runs on the default model (was opus).\n"));
+      // Without SWITCH_MODEL, whatever the shell running the tests has.
+      expect(runWithEnv(home, undefined, { SWITCH_MODEL: "" }, "task", "show", "1").out).toContain("Model: default\n");
+      expect(run("task", "edit", "1", "--model", "haiku")).toMatchObject(ok("Task 1 runs on model haiku (was the default).\n"));
+    });
+
+    it("changes the model of a task an agent works on, for its next run", () => {
+      run("task", "create", "a");
+      sql("UPDATE tasks SET state = 'doing', session_id = 's-1'");
+      expect(run("task", "edit", "1", "--model", "opus")).toMatchObject(
+        ok("Task 1 runs on model opus (was the default). The agent at work keeps its model; the new one applies from the next run.\n"),
+      );
+      expect(run("task", "list")).toMatchObject(ok("default#1  doing  a\n"));
+    });
+
+    it("refuses to edit a closed or unknown task, a blank model, and a malformed edit command", () => {
+      run("task", "create", "a");
+      expect(run("task", "edit", "1", "--model", " ")).toMatchObject(
+        refused("A model name is required: pass --model <name>, or --default-model.\n"),
+      );
+      expect(run("task", "edit", "99", "--model", "opus")).toMatchObject(refused("Task 99 does not exist.\n"));
+      for (const args of [["1"], ["--model", "opus"], ["x", "--model", "opus"], ["1", "2", "--model", "opus"], ["1", "--model", "opus", "--default-model"]]) {
+        expect(run("task", "edit", ...args), args.join(" ")).toMatchObject(
+          refused("Usage: switch task edit <task-id> --model <name> | --default-model\n"),
+        );
+      }
+      run("task", "close", "1");
+      expect(run("task", "edit", "1", "--model", "opus")).toMatchObject(refused("Task 1 is already closed (done).\n"));
+    });
+
     it("prints usage for a malformed project or move command", () => {
       for (const args of [["project"], ["project", "nope"], ["project", "add"], ["project", "rename", "a"], ["project", "list", "x"]]) {
         expect(run(...args)).toMatchObject({ out: "", err: expect.stringMatching(/^Usage:\n  switch project add <name>\n/), code: 1 });

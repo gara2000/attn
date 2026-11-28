@@ -28,6 +28,7 @@ import {
   createTask,
   DefaultProjectError,
   EmptyAnswerError,
+  editTask,
   EmptyModelError,
   getTask,
   listAsksForTask,
@@ -96,6 +97,11 @@ const USAGE = `Usage:
   switch task ready <task-id>     Release a backlog task: set it Ready
   switch task move <task-id> <project>
                                   Move a task, in any state, to another project
+  switch task edit <task-id> --model <name> | --default-model
+                                  Change the model of an open task (--default-model:
+                                  back to SWITCH_MODEL, else Claude Code's own);
+                                  it is used from the task's next run, a running
+                                  agent keeps the one it started on
   switch task close <task-id> [--drop]
                                   Close a task as done (--drop: as dropped)
   switch task retry <task-id> [--fresh]
@@ -152,6 +158,7 @@ const CLOSE_USAGE = `Usage: switch task close <task-id> [--drop]\n`;
 const READY_USAGE = `Usage: switch task ready <task-id>\n`;
 const RETRY_USAGE = `Usage: switch task retry <task-id> [--fresh]\n`;
 const MOVE_USAGE = `Usage: switch task move <task-id> <project>\n`;
+const EDIT_USAGE = `Usage: switch task edit <task-id> --model <name> | --default-model\n`;
 const DOC_USAGE = `Usage:
   switch doc add --title "<title>" [--project <name> | --task <task-id>] --file <path>
   switch doc list [--project <name> | --task <task-id>]
@@ -165,6 +172,7 @@ const TASK_USAGE = `Usage:
   switch task show <task-id>
   switch task ready <task-id>
   switch task move <task-id> <project>
+  switch task edit <task-id> --model <name> | --default-model
   switch task close <task-id> [--drop]
   switch task retry <task-id> [--fresh]
 `;
@@ -176,7 +184,7 @@ const ASK_USAGE = `Usage:
 
 // The subcommands of `switch task` and `switch ask`, with the usage printed for a missing or unknown one.
 const GROUPS: Record<string, { subcommands: string[]; usage: string }> = {
-  task: { subcommands: ["create", "list", "show", "ready", "move", "close", "retry"], usage: TASK_USAGE },
+  task: { subcommands: ["create", "list", "show", "ready", "move", "edit", "close", "retry"], usage: TASK_USAGE },
   ask: { subcommands: ["list", "show", "answer"], usage: ASK_USAGE },
 };
 
@@ -366,6 +374,7 @@ async function main(argv: string[]): Promise<number> {
   let drop: boolean;
   let fresh: boolean;
   let backlog: boolean;
+  let defaultModel: boolean;
   let version: boolean;
   let dir: string | undefined;
   let file: string | undefined;
@@ -384,6 +393,7 @@ async function main(argv: string[]): Promise<number> {
         drop: { type: "boolean" },
         fresh: { type: "boolean" },
         backlog: { type: "boolean" },
+        "default-model": { type: "boolean" },
         version: { type: "boolean", short: "v" },
         dir: { type: "string" },
         file: { type: "string" },
@@ -400,6 +410,7 @@ async function main(argv: string[]): Promise<number> {
     drop = parsed.values.drop === true;
     fresh = parsed.values.fresh === true;
     backlog = parsed.values.backlog === true;
+    defaultModel = parsed.values["default-model"] === true;
     version = parsed.values.version === true;
     dir = parsed.values.dir;
     file = parsed.values.file;
@@ -757,6 +768,37 @@ async function main(argv: string[]): Promise<number> {
         err instanceof UnknownProjectError ||
         err instanceof ProjectArchivedError ||
         err instanceof TaskAlreadyInProjectError;
+      if (!refused) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    } finally {
+      db.close();
+    }
+  }
+
+  if (command === "task edit") {
+    const [id, ...extra] = rest;
+    // Exactly one of --model and --default-model.
+    if (id === undefined || !/^[1-9]\d*$/.test(id) || extra.length > 0 || (model === undefined) === !defaultModel) {
+      process.stderr.write(EDIT_USAGE);
+      return 1;
+    }
+    const db = openDatabase();
+    try {
+      const { task, previousModel } = editTask(db, Number(id), { model: defaultModel ? null : model });
+      const shown = (m: string | null) => m ?? "the default";
+      process.stdout.write(
+        `Task ${task.id} runs on ${task.model === null ? "the default model" : `model ${task.model}`} (was ${shown(previousModel)}).` +
+          (task.state === "doing" ? " The agent at work keeps its model; the new one applies from the next run." : "") +
+          "\n",
+      );
+      return 0;
+    } catch (err) {
+      if (err instanceof EmptyModelError) {
+        process.stderr.write("A model name is required: pass --model <name>, or --default-model.\n");
+        return 1;
+      }
+      const refused = err instanceof UnknownTaskError || err instanceof TaskAlreadyClosedError;
       if (!refused) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;
