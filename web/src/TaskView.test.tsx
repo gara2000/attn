@@ -38,6 +38,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   pullRequests: [
     { url: "https://github.com/acme/fruit/pull/7", state: "merged" },
     { url: "https://github.com/acme/fruit/pull/8", state: "open" },
+    { url: "https://github.com/acme/fruit/pull/9", state: "closed" },
   ],
   ...more,
 });
@@ -166,14 +167,23 @@ describe("Task", () => {
     expect(within(plan).getByText("Write the file")).toBeTruthy();
   });
 
-  it("lists the pull requests as links that open in a new tab, each with its state", () => {
+  it("lists the pull requests as links that open in a new tab, each with its state as GitHub shows it", () => {
     renderTask(detail());
     const rows = within(section("Pull requests")).getAllByRole("listitem");
     expect(
-      rows.map((li) => [li.querySelector("a")?.getAttribute("href"), li.querySelector("[data-field=pr-state]")?.textContent]),
+      rows.map((li) => {
+        const badge = li.querySelector("[data-field=pr-state]")!;
+        return [
+          li.querySelector("a")?.getAttribute("href"),
+          badge.textContent,
+          badge.className.match(/bg-\[#[0-9a-f]+\]/)?.[0],
+          badge.querySelector("svg path") !== null,
+        ];
+      }),
     ).toEqual([
-      ["https://github.com/acme/fruit/pull/7", "merged"],
-      ["https://github.com/acme/fruit/pull/8", "open"],
+      ["https://github.com/acme/fruit/pull/7", "Merged", "bg-[#8250df]", true],
+      ["https://github.com/acme/fruit/pull/8", "Open", "bg-[#1f883d]", true],
+      ["https://github.com/acme/fruit/pull/9", "Closed", "bg-[#cf222e]", true],
     ]);
     for (const a of section("Pull requests").querySelectorAll("a")) {
       expect(a.target).toBe("_blank");
