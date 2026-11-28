@@ -8,6 +8,7 @@ import {
   claimNextReadyTask,
   closeTask,
   createTask,
+  editTask,
   listOpenAsks,
   listPullRequests,
   listTasks,
@@ -536,6 +537,24 @@ describe("daemon and models", () => {
     expect(lines.some((l) => l.includes(`Task 1: doing (retry, session resumed) in ${work} on model sonnet`))).toBe(true);
   });
 
+  it("runs on a model changed before the start, while the agent works, and while it waits: each from the next run", async () => {
+    runs({ ask: "q1", sleepMs: 600 }, { ask: "q2" }, {});
+    addTask("x", work, "sonnet");
+    withDb((db) => editTask(db, 1, { model: "opus" }));
+    await start();
+    // The first run's agent is still alive when the model changes: it is not touched.
+    await until(() => starts().length === 1, "the first run to start");
+    withDb((db) => editTask(db, 1, { model: "haiku" }));
+    expect(runsOver()).toBe(false);
+    await until(waitingOn(1, 1), "task 1 to wait");
+    withDb((db) => answerAsk(db, 1, "a1"));
+    await until(waitingOn(1, 2), "task 1 to wait again");
+    withDb((db) => editTask(db, 1, { model: null }));
+    withDb((db) => answerAsk(db, 2, "a2"));
+    await until(() => starts().length === 3 && runsOver(), "the third run to end");
+    expect(starts().map(modelOf)).toEqual(["opus", "haiku", undefined]);
+  });
+
   it("prefers the task's model to SWITCH_MODEL, and falls back to it", async () => {
     process.env.SWITCH_MODEL = "haiku";
     addTask("one", work, "opus");
@@ -1038,6 +1057,13 @@ describe("agent instructions", () => {
     }
     expect(AGENT_INSTRUCTIONS).toContain("`mcp__switch__doc_write`");
     expect(codeRoutine("b")).toMatch(/with `doc_write` as a doc of this task titled `Plan`.*ask for approval with `ask` in a few lines that name the doc/);
+  });
+
+  it("has a worktree agent file the problems it notices with file_triage, and still not fix them", () => {
+    expect(codeRoutine("b")).toContain(
+      "if you notice other problems, file each with the `file_triage` tool (`mcp__switch__file_triage`) and mention them in the pull request, instead of fixing them.",
+    );
+    expect(AGENT_INSTRUCTIONS).not.toContain("file_triage");
   });
 
   it("has docs written on the agent's own task, and project docs only when explicitly asked", () => {

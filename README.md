@@ -82,6 +82,8 @@ switch task ready 2                                 # Task 2 is ready.
 
 An agent can open tasks too, with its `create_task` tool, when its task asks for follow-up work or a plan split into pieces. Such a task always waits in the backlog until you make it ready; it is in the same project and directory as the task that created it (the directory that task was created with, not its worktree), unless the agent names others, and runs on the default model unless it names one. `switch task list` marks it `(from demo#1)` and `switch task show` says `Created by: demo#1`. One task can create at most 20.
 
+An agent that notices a problem outside its task (a bug, a wrong doc) files it with its `file_triage` tool, instead of fixing it. The agent gives only the description; Switch does the rest, so nothing is left to the agent: the task is always in the backlog, in the same project and directory as the task that filed it, on the default model, and marked as triage. `switch task list` marks it `(triage from demo#1)`, `switch task show` says `Triage: filed by demo#1`, and the page shows a `triage` badge on its card and its screen. The mark stays when you make the task ready. Triage tasks count towards the same 20.
+
 A longer description can come from a file, or from standard input with `--file -`; it is stored as written (line breaks kept, trimmed at both ends), and `switch task list` shows its first non-empty line without a leading `#`. Give either text or `--file`, not both; a missing file or an empty one is refused:
 
 ```bash
@@ -126,7 +128,7 @@ The page's first screen shows every open task as a card in the column of its sta
 - **Project**, the one the board shows to begin with (the default project when it shows all).
 - **Directory**, an absolute path (`~/` is your home). It suggests the directories the project's tasks already use, most recent first; there is no file browser. A directory that does not exist is refused with the reason, and nothing is created.
 - **Model**, optional.
-- **Starts in** Backlog (the default) or Ready.
+- **Starts in** Ready (the default) or Backlog.
 
 A refusal is shown as the daemon said it and what you typed stays. Once created, the task is on the board.
 
@@ -136,6 +138,7 @@ Each card's **⋯** menu opens the task's actions in the card, the same as at th
 - **Close as done** and **Drop** (any state no agent works in: Backlog, Ready, Attention, Failed): `switch task close [--drop]`, each after a confirmation.
 - **Retry** and **Retry from scratch** (Failed): `switch task retry [--fresh]`.
 - **Move to project…** (any state, when another active project exists): `switch task move`, choosing the project.
+- **Change model…** (any open state: Backlog, Ready, Doing, Attention, Failed): `switch task edit --model`, typing the model's name; an emptied field goes back to the default.
 
 After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said. Editing a description, dragging cards between columns and managing projects stay out of the page: projects are added, renamed and archived with `switch project`.
 
@@ -259,7 +262,7 @@ switch task retry 1 --fresh  # … or start over in a new session, from the desc
 
 `task retry` resumes the agent's session with a prompt saying its previous run was interrupted, so it continues from what is already done. `--fresh` starts a new session instead, for when the old one cannot be resumed; the agent then does not remember earlier asks and answers. Only a Failed task can be retried. A retried task runs after tasks with a fresh answer and before tasks never started. Switch never retries by itself.
 
-**Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the task's directory. Create tasks in an empty scratch directory, never in a real project. Each task's agent output is in `$SWITCH_HOME/logs/task-<id>.log` (default `~/.switch/logs`). `switch task create --model <name>` picks the model for that task (`opus`, `sonnet`, a full id: passed to Claude Code as written, not checked); without it `SWITCH_MODEL` is used, and without that Claude Code's default. Every run of a task, including resumes and retries, uses the same model; `switch task show` prints it (`Model: default` when none is set). A model Claude Code rejects fails the task, and `switch task list` shows Claude Code's message.
+**Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the task's directory. Create tasks in an empty scratch directory, never in a real project. Each task's agent output is in `$SWITCH_HOME/logs/task-<id>.log` (default `~/.switch/logs`). `switch task create --model <name>` picks the model for that task (`opus`, `sonnet`, a full id: passed to Claude Code as written, not checked); without it `SWITCH_MODEL` is used, and without that Claude Code's default. Every run of a task, including resumes and retries, uses the task's model; `switch task show` prints it (`Model: default` when none is set). `switch task edit <task-id> --model <name>` changes it for an open task (Backlog, Ready, Doing, Attention or Failed), and `--default-model` clears it; the task's next run uses it. An agent already at work is not touched: it finishes its run on the model it started on, and the new one applies when the task resumes or is retried. A model Claude Code rejects fails the task, and `switch task list` shows Claude Code's message.
 
 ### Notifications
 

@@ -9,6 +9,7 @@ import {
   askDeveloper,
   AskAlreadyOpenError,
   createTaskForAgent,
+  fileTriageTask,
   EmptyDescriptionError,
   EmptyModelError,
   MAX_TASKS_CREATED_BY_TASK,
@@ -61,6 +62,13 @@ export const CREATE_TASK_DESCRIPTION = `Create a new task for Switch: the descri
 /** The reply to a task created by `create_task`; `label` is `<project>#<number>`. */
 export function taskCreatedReply(label: string): string {
   return `Created task ${label}. It waits in the backlog until the developer makes it ready; the developer has not been told, so mention it in your ask when it matters.`;
+}
+
+export const FILE_TRIAGE_DESCRIPTION = `File a problem you noticed that is outside your task (a bug, a wrong doc, something worth a look), for the developer to triage, instead of fixing it yourself. Give only the description: what is wrong, where, and how you saw it, written for someone without your context. Switch does the rest: the task is created in the developer's backlog, marked as triage filed by this task, in this task's project and directory, and does not start until the developer makes it ready. Counts towards the ${MAX_TASKS_CREATED_BY_TASK} tasks one task may create. It does not reach the developer: report with ask as usual.`;
+
+/** The reply to a task filed by `file_triage`; `label` is `<project>#<number>`. */
+export function triageFiledReply(label: string): string {
+  return `Filed triage task ${label}. It waits in the backlog; the developer has not been told, so mention it in your ask or pull request when it matters.`;
 }
 
 /** Where a doc belongs, as the agent of task `taskId` sees it. */
@@ -226,6 +234,27 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
       return { content: [{ type: "text", text: taskCreatedReply(`${task.project}#${task.id}`) }] };
     },
   );
+  server.registerTool(
+    "file_triage",
+    // Strict: the description is all the agent gives, so a state, a project, a
+    // directory or a model is refused rather than ignored.
+    { description: FILE_TRIAGE_DESCRIPTION, inputSchema: z.object({ description: z.string() }).strict() },
+    async ({ description }) => {
+      let task: ReturnType<typeof fileTriageTask>;
+      try {
+        task = fileTriageTask(db, taskId, description);
+      } catch (err) {
+        const refused =
+          err instanceof EmptyDescriptionError ||
+          err instanceof WorkingDirectoryError ||
+          err instanceof ProjectArchivedError ||
+          err instanceof TaskLimitError;
+        if (!refused) throw err;
+        return { content: [{ type: "text", text: err.message }], isError: true };
+      }
+      return { content: [{ type: "text", text: triageFiledReply(`${task.project}#${task.id}`) }] };
+    },
+  );
   return server;
 }
 
@@ -233,7 +262,7 @@ function reply(res: ServerResponse, status: number, message: string, headers = {
   res.writeHead(status, { "Content-Type": "text/plain", ...headers }).end(`${message}\n`);
 }
 
-// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
+// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
 export async function startToolEndpoint(
   db: DatabaseSync,
   options: ToolEndpointOptions = {},

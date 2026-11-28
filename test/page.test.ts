@@ -15,6 +15,7 @@ import {
   closeTask,
   createTask,
   failTask,
+  fileTriageTask,
   recordWorktree,
   registerPullRequest,
   writeAgentDoc,
@@ -483,6 +484,15 @@ describe("the board's API", () => {
     });
   });
 
+  it("says on its card and in full that a task is triage", async () => {
+    const daemon = await start();
+    const made = fixture();
+    const id = withDb((db) => fileTriageTask(db, made.backlog, "README has a typo").id);
+    const cards = (await get(`${daemon.pageUrl}/api/tasks?project=demo`)).body as { id: number; triage: boolean }[];
+    expect(cards.map((c) => [c.id, c.triage])).toEqual([[made.backlog, false], [id, true]]);
+    expect((await get(`${daemon.pageUrl}/api/tasks/${id}`)).body).toMatchObject({ id, state: "backlog", triage: true });
+  });
+
   it("answers GET /api/tasks with every active project's open tasks, each as its card", async () => {
     const daemon = await start();
     const made = fixture();
@@ -498,6 +508,7 @@ describe("the board's API", () => {
         folder: "my-repo",
         model: "haiku",
         stateSince: since,
+        triage: false,
       },
       {
         id: made.other,
@@ -507,6 +518,7 @@ describe("the board's API", () => {
         folder: "work",
         model: null,
         stateSince: expect.any(String),
+        triage: false,
       },
     ]);
   });
@@ -603,6 +615,7 @@ describe("the task's API", () => {
       project: "demo",
       state: "attention",
       stateSince: expect.any(String),
+      triage: false,
       createdAt: expect.any(String),
       title: "Fruit",
       description: DESCRIPTION,
@@ -1102,6 +1115,23 @@ describe("the actions' API", () => {
       });
     });
 
+    it("changes a task's model, and clears it with null", async () => {
+      const id = withDb((db) => createTask(db, "Thinking", work, "sonnet", "backlog").id);
+      const url = await serve();
+      expect(await post(`${url}/api/tasks/${id}/edit`, { model: " opus " })).toEqual({
+        status: 200,
+        body: { id, project: "default", state: "backlog" },
+      });
+      expect(withDb((db) => getTask(db, id).model)).toBe("opus");
+      expect((await post(`${url}/api/tasks/${id}/edit`, { model: null })).status).toBe(200);
+      expect(withDb((db) => getTask(db, id).model)).toBeNull();
+      withDb((db) => closeTask(db, id, "done"));
+      expect(await post(`${url}/api/tasks/${id}/edit`, { model: "opus" })).toEqual({
+        status: 409,
+        body: { error: `Task ${id} is already closed (done).` },
+      });
+    });
+
     it("refuses each action with the core's own message, and changes nothing", async () => {
       const ids = withDb((db) => {
         addProject(db, "old");
@@ -1134,8 +1164,12 @@ describe("the actions' API", () => {
         status: 404,
         body: { error: "There is no project named nope." },
       });
-      for (const action of ["ready", "retry", "move"]) {
-        const body = action === "move" ? { project: "default" } : {};
+      expect(await act(ids.backlog, "edit", { model: "  " })).toEqual({
+        status: 400,
+        body: { error: "A model name is required: pass --model <name>, or leave --model out." },
+      });
+      for (const action of ["ready", "retry", "move", "edit"]) {
+        const body = action === "move" ? { project: "default" } : action === "edit" ? { model: "opus" } : {};
         expect(await act(999, action, body), action).toEqual({ status: 404, body: { error: "Task 999 does not exist." } });
         for (const text of ["0", "-1", "abc"]) expect((await act(text, action, body)).status, `${action} ${text}`).toBe(404);
       }
@@ -1145,6 +1179,8 @@ describe("the actions' API", () => {
         ["move", {}],
         ["move", { project: 5 }],
         ["move", "{not json"],
+        ["edit", {}],
+        ["edit", { model: 5 }],
       ] as const) {
         expect((await act(ids.backlog, action, body)).status, `${action} ${JSON.stringify(body)}`).toBe(400);
       }
@@ -1166,6 +1202,7 @@ describe("the actions' API", () => {
       { path: `/api/tasks/${id}/close`, body: JSON.stringify({ drop: true }) },
       { path: `/api/tasks/${id}/retry`, body: "{}" },
       { path: `/api/tasks/${id}/move`, body: JSON.stringify({ project: "demo" }) },
+      { path: `/api/tasks/${id}/edit`, body: JSON.stringify({ model: "opus" }) },
     ];
     const json = { "Content-Type": "application/json" };
     const refusals: { why: string; headers: Record<string, string>; status: number }[] = [
@@ -1199,7 +1236,7 @@ describe("the actions' API", () => {
     const id = withDb((db) => createTask(db, "Waiting", work, undefined, "backlog").id);
     const url = await serve();
     const before = snapshot();
-    for (const action of ["ready", "retry", "move"]) {
+    for (const action of ["ready", "retry", "move", "edit"]) {
       for (const method of ["GET", "PUT", "PATCH", "DELETE"]) {
         const response = await fetch(`${url}/api/tasks/${id}/${action}`, {
           method,

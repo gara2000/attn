@@ -25,6 +25,7 @@ import {
   createTask,
   EmptyAnswerError,
   EmptyDescriptionError,
+  editTask,
   EmptyModelError,
   findAskId,
   getDoc,
@@ -95,10 +96,12 @@ export interface TaskCard {
   title: string;
   /** The last folder name of the directory the agent works in; null when none is recorded. */
   folder: string | null;
-  /** The model given to `create`; null when none was. */
+  /** The model chosen for the task (`create`, `edit`); null when none is. */
   model: string | null;
   /** When the task entered its state, as an ISO timestamp (UTC). */
   stateSince: string;
+  /** Filed by an agent with `file_triage`. */
+  triage: boolean;
 }
 
 /** `GET /api/tasks/<number>`: everything the task page shows, what `switch task show` prints and more. */
@@ -108,6 +111,8 @@ export interface TaskDetail {
   state: TaskState;
   /** When the task entered its state, as an ISO timestamp (UTC). */
   stateSince: string;
+  /** Filed by an agent with `file_triage`. */
+  triage: boolean;
   createdAt: string;
   title: string;
   /** The full description, Markdown as written. */
@@ -238,6 +243,10 @@ export type RetryRequest = z.infer<typeof RetryRequest>;
 /** The body of `POST /api/tasks/<number>/move`: the project to move the task to, as `switch task move`. */
 export const MoveRequest = z.object({ project: z.string() });
 export type MoveRequest = z.infer<typeof MoveRequest>;
+
+/** The body of `POST /api/tasks/<number>/edit`: the model to run on from the next run, null for the default, as `switch task edit`. */
+export const EditTaskRequest = z.object({ model: z.string().nullable() });
+export type EditTaskRequest = z.infer<typeof EditTaskRequest>;
 
 /** An unknown /api path or a refused request. */
 export interface ErrorResponse {
@@ -457,6 +466,7 @@ export function pageApp(
           folder: t.dir === null ? null : basename(t.dir),
           model: t.model,
           stateSince: t.stateSince,
+          triage: t.triage,
         })) satisfies TaskCard[],
       );
     } catch (err) {
@@ -479,6 +489,7 @@ export function pageApp(
         project: t.project,
         state: t.state,
         stateSince: t.stateSince,
+        triage: t.triage,
         createdAt: t.createdAt,
         title: taskTitle(t.description),
         description: t.description,
@@ -616,6 +627,8 @@ export function pageApp(
   taskAction("retry", RetryRequest, (id, { fresh }) => retryTask(db, id, { fresh: fresh === true }));
   // Move a task to another active project, as `switch task move` does.
   taskAction("move", MoveRequest, (id, { project }) => moveTask(db, id, project).task);
+  // Change an open task's model, as `switch task edit` does.
+  taskAction("edit", EditTaskRequest, (id, { model }) => editTask(db, id, { model }).task);
   // A project's docs, its own and its tasks', most recently written first, each task doc with its task.
   // Read in one transaction, so a task named by a doc is there to be read.
   app.get("/api/projects/:name/docs", (c) => {

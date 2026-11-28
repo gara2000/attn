@@ -26,10 +26,12 @@ export interface Task {
   model: string | null;
   /** The name of the project the task belongs to. */
   project: string;
-  /** The task whose agent created this one with `create_task`; null when the developer did. */
   /** When the task entered its current state, as an ISO timestamp (UTC). */
   stateSince: string;
+  /** The task whose agent created this one (`create_task`, `file_triage`); null when the developer did. */
   createdBy: number | null;
+  /** Filed by an agent with `file_triage`: a problem it noticed outside its task. Set at creation, never changed. */
+  triage: boolean;
 }
 
 // Ordered schema steps. PRAGMA user_version records how many have been applied.
@@ -204,6 +206,9 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE docs ADD COLUMN folder TEXT
      CHECK (folder IS NULL OR (task_id IS NULL AND length(folder) BETWEEN 1 AND 32
                                AND folder NOT GLOB '*[^a-z0-9-]*'))`,
+  // The mark of a triage task: filed by an agent with the file_triage tool. Only
+  // fileTriageTask writes 1, and nothing changes it afterwards.
+  `ALTER TABLE tasks ADD COLUMN triage INTEGER NOT NULL DEFAULT 0 CHECK (triage IN (0, 1))`,
   // CI nudges: the head commit the task's agent was last nudged about because a
   // check failed on it, and how many nudges this pull request has had.
   `ALTER TABLE pull_requests ADD COLUMN nudged_head TEXT;
@@ -309,6 +314,7 @@ interface TaskRow {
   project: string;
   state_since: string;
   created_by: number | null;
+  triage: number;
 }
 
 // The current time as SQL, in the form every timestamp column uses.
@@ -322,7 +328,7 @@ const setState = (value: string): string => `state = ${value}, state_since = ${N
 // RETURNING. `project_id` is unqualified: projects has no such column, so it
 // names the outer task's.
 const COLUMNS =
-  "id, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, created_by, state_since, " +
+  "id, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, created_by, triage, state_since, " +
   "(SELECT p.name FROM projects p WHERE p.id = project_id) AS project";
 
 function toTask(r: TaskRow): Task {
@@ -339,6 +345,7 @@ function toTask(r: TaskRow): Task {
     model: r.model,
     project: r.project,
     createdBy: r.created_by,
+    triage: r.triage === 1,
     stateSince: r.state_since,
   };
 }
@@ -384,6 +391,7 @@ interface NewTask {
   /** undefined: the default project. */
   project: string | undefined;
   createdBy: number | null;
+  triage: boolean;
 }
 
 // Check a new task's fields: the description and model are trimmed (a blank one is
@@ -407,11 +415,11 @@ function insertTask(db: DatabaseSync, t: NewTask): Task {
   if (target.archived_at !== null) throw new ProjectArchivedError(target.name);
   const row = db
     .prepare(
-      `INSERT INTO tasks (description, dir, model, state, project_id, created_by, state_since)
-       VALUES (?, ?, ?, ?, ?, ?, ${NOW})
+      `INSERT INTO tasks (description, dir, model, state, project_id, created_by, triage, state_since)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ${NOW})
        RETURNING ${COLUMNS}`,
     )
-    .get(t.description, t.dir, t.model, t.state, target.id, t.createdBy) as unknown as TaskRow;
+    .get(t.description, t.dir, t.model, t.state, target.id, t.createdBy, t.triage ? 1 : 0) as unknown as TaskRow;
   return toTask(row);
 }
 
@@ -430,7 +438,7 @@ export function createTask(
   project?: string,
 ): Task {
   const checked = checkNewTask(description, dir, model);
-  return inTransaction(db, () => insertTask(db, { ...checked, state, project, createdBy: null }));
+  return inTransaction(db, () => insertTask(db, { ...checked, state, project, createdBy: null, triage: false }));
 }
 
 /** How many tasks one task's agent may create. */
@@ -472,6 +480,29 @@ export function createTaskForAgent(
       state: "backlog",
       project: request.project ?? caller.project,
       createdBy: callerId,
+      triage: false,
+    });
+  });
+}
+
+// The agent of task `callerId` files a triage task (the file_triage tool): a problem
+// it noticed outside its own task. The agent gives the description and nothing
+// else: the task is always in Backlog, marked triage, records its creator, is in
+// the caller's project and directory (the one it was created with, never its
+// worktree) and has no model. A blank description and an archived project are
+// refused, and the tasks count towards MAX_TASKS_CREATED_BY_TASK with those of
+// createTaskForAgent.
+export function fileTriageTask(db: DatabaseSync, callerId: number, description: string): Task {
+  return inTransaction(db, () => {
+    const caller = getTask(db, callerId);
+    if (countTasksCreatedBy(db, callerId) >= MAX_TASKS_CREATED_BY_TASK) throw new TaskLimitError(callerId);
+    const checked = checkNewTask(description, caller.dir ?? process.cwd(), undefined);
+    return insertTask(db, {
+      ...checked,
+      state: "backlog",
+      project: caller.project,
+      createdBy: callerId,
+      triage: true,
     });
   });
 }
@@ -577,6 +608,35 @@ export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome): 
     db.exec("ROLLBACK");
     throw err;
   }
+}
+
+// Change what an open task (Backlog, Ready, Doing, Attention or Failed) is set to run
+// with; today its model only. `model` is trimmed (a blank one is refused); null
+// clears the choice: SWITCH_MODEL, else Claude Code's default. Nothing else changes:
+// state, session and a running agent stay as they are, and the daemon reads the model
+// when it starts a run, so a Doing task keeps its run's model until its next run.
+// Returns the task as changed and the model it had.
+export function editTask(
+  db: DatabaseSync,
+  id: number,
+  changes: { model?: string | null },
+): { task: Task; previousModel: string | null } {
+  const model = typeof changes.model === "string" ? changes.model.trim() : changes.model;
+  if (model === "") throw new EmptyModelError();
+  return inTransaction(db, () => {
+    const current = db.prepare(`SELECT ${COLUMNS} FROM tasks WHERE id = ?`).get(id) as
+      | TaskRow
+      | undefined;
+    if (current === undefined) throw new UnknownTaskError(id);
+    if (current.state === "done" || current.state === "dropped") {
+      throw new TaskAlreadyClosedError(id, current.state);
+    }
+    if (model === undefined) return { task: toTask(current), previousModel: current.model };
+    const row = db
+      .prepare(`UPDATE tasks SET model = ? WHERE id = ? RETURNING ${COLUMNS}`)
+      .get(model, id) as unknown as TaskRow;
+    return { task: toTask(row), previousModel: current.model };
+  });
 }
 
 export class TaskNotInBacklogError extends Error {

@@ -11,6 +11,7 @@ import {
   claimNextReadyTask,
   createTask,
   createTaskForAgent,
+  fileTriageTask,
   failTask,
   listTasks,
   openDatabase,
@@ -92,7 +93,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 16; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 17; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("task", "list").err).toBe("");
@@ -1170,6 +1171,24 @@ describe("cli", () => {
       );
       expect(run("task", "show", "1").out).not.toContain("Created by:");
     });
+
+    it("marks a triage task as such in switch tasks and switch show", () => {
+      setUp();
+      process.env.SWITCH_HOME = home;
+      const db2 = openDatabase();
+      fileTriageTask(db2, 1, "README has a typo");
+      db2.close();
+      process.env.SWITCH_HOME = RUN_HOME;
+      expect(run("task", "list", "--project", "demo").out).toBe(
+        "demo#1  doing    the caller\n" +
+          "demo#2  backlog  write a.txt  (from demo#1)\n" +
+          "demo#5  backlog  README has a typo  (triage from demo#1)\n",
+      );
+      const shown = run("task", "show", "5").out;
+      expect(shown).toMatch(/^Task demo#5 · backlog · created .*\nProject: demo\nTriage: filed by demo#1\n/);
+      expect(shown).not.toContain("Created by:");
+      expect(run("task", "show", "2").out).not.toContain("Triage:");
+    });
   });
 
   describe("projects", () => {
@@ -1255,6 +1274,40 @@ describe("cli", () => {
       sql("UPDATE tasks SET state = 'doing', session_id = 's-1'");
       expect(run("task", "move", "1", "switch")).toMatchObject(ok("Moved task 1 to switch (was default).\n"));
       expect(run("task", "list")).toMatchObject(ok("switch#1  doing  a\n"));
+    });
+
+    it("changes an open task's model, and clears it with --default-model", () => {
+      run("task", "create", "--backlog", "--model", "sonnet", "a");
+      expect(run("task", "edit", "1", "--model", "opus")).toMatchObject(ok("Task 1 runs on model opus (was sonnet).\n"));
+      expect(run("task", "show", "1").out).toContain("Model: opus\n");
+      expect(run("task", "edit", "1", "--default-model")).toMatchObject(ok("Task 1 runs on the default model (was opus).\n"));
+      // Without SWITCH_MODEL, whatever the shell running the tests has.
+      expect(runWithEnv(home, undefined, { SWITCH_MODEL: "" }, "task", "show", "1").out).toContain("Model: default\n");
+      expect(run("task", "edit", "1", "--model", "haiku")).toMatchObject(ok("Task 1 runs on model haiku (was the default).\n"));
+    });
+
+    it("changes the model of a task an agent works on, for its next run", () => {
+      run("task", "create", "a");
+      sql("UPDATE tasks SET state = 'doing', session_id = 's-1'");
+      expect(run("task", "edit", "1", "--model", "opus")).toMatchObject(
+        ok("Task 1 runs on model opus (was the default). The agent at work keeps its model; the new one applies from the next run.\n"),
+      );
+      expect(run("task", "list")).toMatchObject(ok("default#1  doing  a\n"));
+    });
+
+    it("refuses to edit a closed or unknown task, a blank model, and a malformed edit command", () => {
+      run("task", "create", "a");
+      expect(run("task", "edit", "1", "--model", " ")).toMatchObject(
+        refused("A model name is required: pass --model <name>, or --default-model.\n"),
+      );
+      expect(run("task", "edit", "99", "--model", "opus")).toMatchObject(refused("Task 99 does not exist.\n"));
+      for (const args of [["1"], ["--model", "opus"], ["x", "--model", "opus"], ["1", "2", "--model", "opus"], ["1", "--model", "opus", "--default-model"]]) {
+        expect(run("task", "edit", ...args), args.join(" ")).toMatchObject(
+          refused("Usage: switch task edit <task-id> --model <name> | --default-model\n"),
+        );
+      }
+      run("task", "close", "1");
+      expect(run("task", "edit", "1", "--model", "opus")).toMatchObject(refused("Task 1 is already closed (done).\n"));
     });
 
     it("prints usage for a malformed project or move command", () => {

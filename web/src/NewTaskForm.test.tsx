@@ -37,6 +37,7 @@ beforeEach(() => {
         folder: null,
         model: null,
         stateSince: new Date().toISOString(),
+        triage: false,
       };
       tasks.push(task);
       return Response.json({ id: task.id, project: task.project, state: task.state });
@@ -68,12 +69,13 @@ const suggestions = () => [...form().querySelectorAll("[data-field=dir-suggestio
 const type = (name: string | RegExp, value: string) => fireEvent.change(field(name), { target: { value } });
 
 describe("the New task form", () => {
-  it("opens from the board on the project it shows, in Backlog, with the project's directories suggested", async () => {
+  it("opens from the board on the project it shows, in Ready, with the project's directories suggested", async () => {
     renderBoard("/?project=demo");
     expect(screen.queryByRole("form", { name: "New task" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     expect(field("Project").value).toBe("demo");
-    expect((within(form()).getByLabelText("Backlog") as HTMLInputElement).checked).toBe(true);
+    expect((within(form()).getByLabelText(/^Ready/) as HTMLInputElement).checked).toBe(true);
+    expect((within(form()).getByLabelText("Backlog") as HTMLInputElement).checked).toBe(false);
     expect(field("Model (optional)").value).toBe("");
     await waitFor(() => expect(suggestions()).toEqual(["/tmp/C6", "/work/demo"]));
     expect(field("Directory").getAttribute("list")).toBe(form().querySelector("datalist")!.id);
@@ -109,23 +111,23 @@ describe("the New task form", () => {
     expect(posts).toEqual([
       {
         path: "/api/tasks",
-        body: { description: "# Ask me a colour\n\nThen tell me which I chose", dir: "/tmp/C6", project: "demo", state: "backlog" },
+        body: { description: "# Ask me a colour\n\nThen tell me which I chose", dir: "/tmp/C6", project: "demo", state: "ready" },
       },
     ]);
-    const backlog = await screen.findByRole("region", { name: "Backlog" });
-    expect(within(backlog).getByText("demo#1")).toBeTruthy();
+    const ready = await screen.findByRole("region", { name: "Ready" });
+    expect(within(ready).getByText("demo#1")).toBeTruthy();
   });
 
-  it("sends the model and Ready when chosen", async () => {
+  it("sends the model and Backlog when chosen", async () => {
     renderBoard("/?project=demo");
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     type("Description (Markdown)", "Go");
     type("Directory", "/tmp/C6");
     type("Model (optional)", " haiku ");
-    fireEvent.click(within(form()).getByLabelText(/^Ready/));
+    fireEvent.click(within(form()).getByLabelText("Backlog"));
     fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
     await waitFor(() => expect(posts).toHaveLength(1));
-    expect(posts[0]!.body).toEqual({ description: "Go", dir: "/tmp/C6", project: "demo", model: "haiku", state: "ready" });
+    expect(posts[0]!.body).toEqual({ description: "Go", dir: "/tmp/C6", project: "demo", model: "haiku", state: "backlog" });
   });
 
   it("shows a refusal as the daemon said it and keeps what was typed", async () => {
