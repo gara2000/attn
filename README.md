@@ -126,7 +126,7 @@ The page's first screen shows every open task as a card in the column of its sta
 - **Project**, the one the board shows to begin with (the default project when it shows all).
 - **Directory**, an absolute path (`~/` is your home). It suggests the directories the project's tasks already use, most recent first; there is no file browser. A directory that does not exist is refused with the reason, and nothing is created.
 - **Model**, optional.
-- **Starts in** Backlog (the default) or Ready.
+- **Starts in** Ready (the default) or Backlog.
 
 A refusal is shown as the daemon said it and what you typed stays. Once created, the task is on the board.
 
