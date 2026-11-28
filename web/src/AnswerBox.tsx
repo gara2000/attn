@@ -5,8 +5,8 @@ import { answerAsk, closeTask } from "./api.js";
 /** The answer the Approve button sends. */
 export const APPROVED = "Approved.";
 
-const BUTTON = "rounded border px-3 py-1 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50";
-const PLAIN = `${BUTTON} border-slate-300 bg-white text-slate-800 hover:bg-slate-50`;
+export const BUTTON = "rounded border px-3 py-1 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50";
+export const PLAIN = `${BUTTON} border-slate-300 bg-white text-slate-800 hover:bg-slate-50`;
 
 /**
  * What the developer can do about an open ask, the same in the attention queue and

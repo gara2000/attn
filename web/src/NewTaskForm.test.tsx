@@ -1,0 +1,153 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router";
+import { BoardView } from "./BoardView.js";
+import type { ProjectSummary, TaskCard } from "./api.js";
+
+const projects: ProjectSummary[] = [
+  { name: "default", isDefault: true, openTasks: 0 },
+  { name: "demo", isDefault: false, openTasks: 0 },
+];
+const DIRS: Record<string, string[]> = { demo: ["/tmp/C6", "/work/demo"], default: ["/work/default"] };
+
+let tasks: TaskCard[];
+let posts: { path: string; body: unknown }[];
+let refuseNext: string | undefined;
+
+beforeEach(() => {
+  tasks = [];
+  posts = [];
+  refuseNext = undefined;
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, "http://127.0.0.1");
+    if (init?.method === "POST") {
+      const body = JSON.parse(String(init.body)) as { description: string; project: string; state: TaskCard["state"] };
+      posts.push({ path, body });
+      if (refuseNext !== undefined) {
+        const error = refuseNext;
+        refuseNext = undefined;
+        return Response.json({ error }, { status: 400 });
+      }
+      const task: TaskCard = {
+        id: tasks.length + 1,
+        project: body.project,
+        state: body.state,
+        title: body.description,
+        folder: null,
+        model: null,
+        stateSince: new Date().toISOString(),
+      };
+      tasks.push(task);
+      return Response.json({ id: task.id, project: task.project, state: task.state });
+    }
+    if (url.pathname === "/api/projects") return Response.json(projects);
+    if (url.pathname === "/api/dirs") return Response.json(DIRS[url.searchParams.get("project")!] ?? []);
+    const project = url.searchParams.get("project");
+    return Response.json(tasks.filter((t) => project === null || t.project === project));
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function renderBoard(address = "/") {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={[address]}>
+        <BoardView />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+const form = () => screen.getByRole("form", { name: "New task" });
+const field = (name: string | RegExp) => within(form()).getByLabelText(name) as HTMLInputElement;
+const suggestions = () => [...form().querySelectorAll("[data-field=dir-suggestions] option")].map((o) => o.getAttribute("value"));
+const type = (name: string | RegExp, value: string) => fireEvent.change(field(name), { target: { value } });
+
+describe("the New task form", () => {
+  it("opens from the board on the project it shows, in Backlog, with the project's directories suggested", async () => {
+    renderBoard("/?project=demo");
+    expect(screen.queryByRole("form", { name: "New task" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    expect(field("Project").value).toBe("demo");
+    expect((within(form()).getByLabelText("Backlog") as HTMLInputElement).checked).toBe(true);
+    expect(field("Model (optional)").value).toBe("");
+    await waitFor(() => expect(suggestions()).toEqual(["/tmp/C6", "/work/demo"]));
+    expect(field("Directory").getAttribute("list")).toBe(form().querySelector("datalist")!.id);
+  });
+
+  it("starts on the default project when the board shows them all, and suggests again when the project changes", async () => {
+    renderBoard("/");
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    await waitFor(() => expect(field("Project").value).toBe("default"));
+    await waitFor(() => expect(suggestions()).toEqual(["/work/default"]));
+    type("Project", "demo");
+    await waitFor(() => expect(suggestions()).toEqual(["/tmp/C6", "/work/demo"]));
+  });
+
+  it("cannot be sent without a description and a directory", () => {
+    renderBoard("/?project=demo");
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    const create = within(form()).getByRole("button", { name: "Create task" }) as HTMLButtonElement;
+    expect(create.disabled).toBe(true);
+    type("Description (Markdown)", "Do it");
+    expect(create.disabled).toBe(true);
+    type("Directory", "/tmp/C6");
+    expect(create.disabled).toBe(false);
+  });
+
+  it("sends what was typed as JSON, model left out when blank; the form closes and the task is on the board", async () => {
+    renderBoard("/?project=demo");
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    type("Description (Markdown)", "# Ask me a colour\n\nThen tell me which I chose");
+    type("Directory", "/tmp/C6");
+    fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
+    await waitFor(() => expect(screen.queryByRole("form", { name: "New task" })).toBeNull());
+    expect(posts).toEqual([
+      {
+        path: "/api/tasks",
+        body: { description: "# Ask me a colour\n\nThen tell me which I chose", dir: "/tmp/C6", project: "demo", state: "backlog" },
+      },
+    ]);
+    const backlog = await screen.findByRole("region", { name: "Backlog" });
+    expect(within(backlog).getByText("demo#1")).toBeTruthy();
+  });
+
+  it("sends the model and Ready when chosen", async () => {
+    renderBoard("/?project=demo");
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    type("Description (Markdown)", "Go");
+    type("Directory", "/tmp/C6");
+    type("Model (optional)", " haiku ");
+    fireEvent.click(within(form()).getByLabelText(/^Ready/));
+    fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.body).toEqual({ description: "Go", dir: "/tmp/C6", project: "demo", model: "haiku", state: "ready" });
+  });
+
+  it("shows a refusal as the daemon said it and keeps what was typed", async () => {
+    refuseNext = "/nope does not exist; a task's directory must be an existing directory.";
+    renderBoard("/?project=demo");
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    type("Description (Markdown)", "Keep me");
+    type("Directory", "/nope");
+    fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
+    expect((await within(form()).findByRole("alert")).textContent).toBe(
+      "/nope does not exist; a task's directory must be an existing directory.",
+    );
+    expect(field("Description (Markdown)").value).toBe("Keep me");
+    expect(field("Directory").value).toBe("/nope");
+    expect(tasks).toEqual([]);
+  });
+
+  it("closes on Cancel, sending nothing", () => {
+    renderBoard();
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    fireEvent.click(within(form()).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("form", { name: "New task" })).toBeNull();
+    expect(posts).toEqual([]);
+  });
+});

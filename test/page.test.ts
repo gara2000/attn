@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer, type AddressInfo, type Server } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -496,10 +496,10 @@ describe("the board's API", () => {
     expect(Date.parse(closed.stateSince)).toBeGreaterThan(Date.parse(first.stateSince));
   });
 
-  it("has no route that changes anything: every other method on the board's routes is refused", async () => {
+  it("has no other route that changes anything: every method but GET on the board's routes is refused, POST /api/tasks aside", async () => {
     const daemon = await start();
-    for (const path of ["/api/tasks", "/api/projects"]) {
-      for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+    for (const path of ["/api/tasks", "/api/projects", "/api/dirs"]) {
+      for (const method of path === "/api/tasks" ? ["PUT", "PATCH", "DELETE"] : ["POST", "PUT", "PATCH", "DELETE"]) {
         const response = await fetch(`${daemon.pageUrl}${path}`, {
           method,
           headers: { "Content-Type": "application/json", Origin: daemon.pageUrl!, "Sec-Fetch-Site": "same-origin" },
@@ -796,7 +796,7 @@ describe("the attention queue's API", () => {
     const url = await serve();
     expect(await post(`${url}/api/tasks/${ids.asking}/close`, {})).toEqual({
       status: 200,
-      body: { id: ids.asking, state: "done" },
+      body: { id: ids.asking, project: "default", state: "done" },
     });
     expect((await post(`${url}/api/tasks/${ids.backlog}/close`, {})).status).toBe(200);
     expect(snapshot().map((t) => t.state)).toEqual(["done", "done"]);
@@ -827,7 +827,7 @@ describe("the attention queue's API", () => {
       status: 409,
       body: { error: `Task ${ids.closed} is already closed (dropped).` },
     });
-    for (const body of [[], "null", "5", "{not json"]) {
+    for (const body of [[], "null", "5", "{not json", { drop: "yes" }]) {
       expect((await close(ids.doing, body)).status, JSON.stringify(body)).toBe(400);
     }
     expect(snapshot()).toEqual(before);
@@ -926,6 +926,273 @@ describe("the attention queue's API", () => {
           ...(method !== "GET" && { body: "{}" }),
         });
         expect(response.status, `${method} ${path}`).toBe(404);
+      }
+    }
+    expect(snapshot()).toEqual(before);
+  });
+});
+
+describe("the actions' API", () => {
+  const post = async (url: string, body: unknown) => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+    expect(response.headers.get("content-type")).toMatch(/^application\/json/);
+    return { status: response.status, body: await response.json() };
+  };
+  const get = async (url: string) => {
+    const response = await fetch(url);
+    return { status: response.status, body: await response.json() };
+  };
+  /** Every task as a write could change it: number, project, state, directory, model, description, session. */
+  const snapshot = () =>
+    withDb((db) =>
+      listTasks(db, { all: true }).map((t) => ({
+        id: t.id,
+        project: t.project,
+        state: t.state,
+        dir: t.dir,
+        model: t.model,
+        description: t.description,
+        sessionId: t.sessionId,
+      })),
+    );
+
+  describe("POST /api/tasks", () => {
+    it("creates a task as switch task create does: in Backlog unless asked for Ready, in the project named", async () => {
+      withDb((db) => addProject(db, "demo"));
+      const url = await serve();
+      expect(await post(`${url}/api/tasks`, { description: "  # First\n\nDo it.  ", dir: work, project: "demo" })).toEqual({
+        status: 200,
+        body: { id: 1, project: "demo", state: "backlog" },
+      });
+      expect(
+        (await post(`${url}/api/tasks`, { description: "Second", dir: work, model: "haiku", state: "ready" })).body,
+      ).toEqual({ id: 2, project: "default", state: "ready" });
+      expect(snapshot()).toEqual([
+        { id: 1, project: "demo", state: "backlog", dir: work, model: null, description: "# First\n\nDo it.", sessionId: null },
+        { id: 2, project: "default", state: "ready", dir: work, model: "haiku", description: "Second", sessionId: null },
+      ]);
+    });
+
+    it("takes ~/ as the developer's home", async () => {
+      const url = await serve();
+      const { status, body } = await post(`${url}/api/tasks`, { description: "At home", dir: "~/" });
+      expect(status).toBe(200);
+      expect(withDb((db) => getTask(db, body.id).dir)).toBe(homedir());
+    });
+
+    it("refuses with the core's own message and creates nothing: no description, no such directory, a file, empty model, unknown or archived project", async () => {
+      withDb((db) => {
+        addProject(db, "old");
+        archiveProject(db, "old");
+      });
+      writeFileSync(join(work, "file.txt"), "");
+      const url = await serve();
+      const create = (body: unknown) => post(`${url}/api/tasks`, body);
+      const missing = join(work, "missing");
+
+      expect(await create({ description: "  \n", dir: work })).toEqual({
+        status: 400,
+        body: { error: "A task description is required" },
+      });
+      expect(await create({ description: "x", dir: missing })).toEqual({
+        status: 400,
+        body: { error: `${missing} does not exist; a task's directory must be an existing directory.` },
+      });
+      expect((await create({ description: "x", dir: join(work, "file.txt") })).body.error).toMatch(/is not a directory/);
+      expect(await create({ description: "x", dir: "relative/path" })).toEqual({
+        status: 400,
+        body: { error: "relative/path: give the directory as an absolute path, starting with / or ~/." },
+      });
+      expect((await create({ description: "x", dir: "" })).status).toBe(400);
+      expect((await create({ description: "x", dir: work, model: " " })).status).toBe(400);
+      expect(await create({ description: "x", dir: work, project: "nope" })).toEqual({
+        status: 404,
+        body: { error: "There is no project named nope." },
+      });
+      expect(await create({ description: "x", dir: work, project: "old" })).toEqual({
+        status: 409,
+        body: { error: "Project old is archived; restore it first (switch project restore old)." },
+      });
+      for (const body of [{}, { description: "x" }, { dir: work }, { description: 5, dir: work }, { description: "x", dir: work, state: "doing" }, [], "{not json"]) {
+        expect((await create(body)).status, JSON.stringify(body)).toBe(400);
+      }
+      expect(snapshot()).toEqual([]);
+    });
+  });
+
+  describe("GET /api/dirs", () => {
+    it("offers a project's directories, the most recently used first, and refuses an unknown or missing project", async () => {
+      const other = join(home, "other");
+      mkdirSync(other);
+      withDb((db) => {
+        addProject(db, "demo");
+        createTask(db, "a", work, undefined, "backlog", "demo");
+        createTask(db, "b", other, undefined, "backlog", "demo");
+        createTask(db, "c", home, undefined, "backlog");
+      });
+      const url = await serve();
+      expect(await get(`${url}/api/dirs?project=demo`)).toEqual({ status: 200, body: [other, work] });
+      expect(await get(`${url}/api/dirs?project=default`)).toEqual({ status: 200, body: [home] });
+      expect(await get(`${url}/api/dirs?project=nope`)).toEqual({ status: 404, body: { error: "There is no project named nope." } });
+      expect((await get(`${url}/api/dirs`)).status).toBe(400);
+    });
+  });
+
+  describe("the task actions", () => {
+    it("makes a Backlog task ready", async () => {
+      const id = withDb((db) => createTask(db, "Waiting", work, undefined, "backlog").id);
+      const url = await serve();
+      expect(await post(`${url}/api/tasks/${id}/ready`, {})).toEqual({
+        status: 200,
+        body: { id, project: "default", state: "ready" },
+      });
+    });
+
+    it("drops a task with drop: true", async () => {
+      const id = withDb((db) => createTask(db, "Abandoned", work, undefined, "backlog").id);
+      const url = await serve();
+      expect((await post(`${url}/api/tasks/${id}/close`, { drop: true })).body).toEqual({ id, project: "default", state: "dropped" });
+    });
+
+    it("retries a Failed task, keeping its session, or from scratch with fresh: true", async () => {
+      const ids = withDb((db) => {
+        const ids = [createTask(db, "One", work).id, createTask(db, "Two", work).id];
+        for (const id of ids) {
+          claimNextReadyTask(db);
+          db.prepare("UPDATE tasks SET session_id = ? WHERE id = ?").run(`session-${id}`, id);
+          failTask(db, id, "exited without asking");
+        }
+        return ids;
+      });
+      const url = await serve();
+      expect((await post(`${url}/api/tasks/${ids[0]}/retry`, {})).body).toEqual({ id: ids[0], project: "default", state: "ready" });
+      expect((await post(`${url}/api/tasks/${ids[1]}/retry`, { fresh: true })).body).toMatchObject({ state: "ready" });
+      expect(snapshot().map((t) => t.sessionId)).toEqual([`session-${ids[0]}`, null]);
+      expect(withDb((db) => getTask(db, ids[0]!).failureReason)).toBeNull();
+    });
+
+    it("moves a task to another project", async () => {
+      const id = withDb((db) => {
+        addProject(db, "demo");
+        return createTask(db, "Moving", work, undefined, "backlog", "demo").id;
+      });
+      const url = await serve();
+      expect((await post(`${url}/api/tasks/${id}/move`, { project: "default" })).body).toEqual({
+        id,
+        project: "default",
+        state: "backlog",
+      });
+    });
+
+    it("refuses each action with the core's own message, and changes nothing", async () => {
+      const ids = withDb((db) => {
+        addProject(db, "old");
+        archiveProject(db, "old");
+        const ready = createTask(db, "Ready", work).id;
+        const backlog = createTask(db, "Waiting", work, undefined, "backlog").id;
+        return { ready, backlog };
+      });
+      const url = await serve();
+      const before = snapshot();
+      const act = (id: number | string, action: string, body: unknown = {}) => post(`${url}/api/tasks/${id}/${action}`, body);
+
+      expect(await act(ids.ready, "ready")).toEqual({
+        status: 409,
+        body: { error: `Task ${ids.ready} is ready, not in the backlog; only a backlog task can be made ready.` },
+      });
+      expect(await act(ids.backlog, "retry")).toEqual({
+        status: 409,
+        body: { error: `Task ${ids.backlog} is backlog, not failed; only a failed task can be retried.` },
+      });
+      expect(await act(ids.backlog, "move", { project: "default" })).toEqual({
+        status: 409,
+        body: { error: `Task ${ids.backlog} is already in default.` },
+      });
+      expect(await act(ids.backlog, "move", { project: "old" })).toEqual({
+        status: 409,
+        body: { error: "Project old is archived; restore it first (switch project restore old)." },
+      });
+      expect(await act(ids.backlog, "move", { project: "nope" })).toEqual({
+        status: 404,
+        body: { error: "There is no project named nope." },
+      });
+      for (const action of ["ready", "retry", "move"]) {
+        const body = action === "move" ? { project: "default" } : {};
+        expect(await act(999, action, body), action).toEqual({ status: 404, body: { error: "Task 999 does not exist." } });
+        for (const text of ["0", "-1", "abc"]) expect((await act(text, action, body)).status, `${action} ${text}`).toBe(404);
+      }
+      for (const [action, body] of [
+        ["ready", []],
+        ["retry", { fresh: "yes" }],
+        ["move", {}],
+        ["move", { project: 5 }],
+        ["move", "{not json"],
+      ] as const) {
+        expect((await act(ids.backlog, action, body)).status, `${action} ${JSON.stringify(body)}`).toBe(400);
+      }
+      expect(snapshot()).toEqual(before);
+    });
+  });
+
+  it("protects every new route: a request from another site, without proof, not JSON, or for another host changes nothing", async () => {
+    const id = withDb((db) => {
+      addProject(db, "demo");
+      return createTask(db, "Waiting", work, undefined, "backlog").id;
+    });
+    const url = await serve();
+    const { host, port } = new URL(url);
+    const before = snapshot();
+    const routes = [
+      { path: "/api/tasks", body: JSON.stringify({ description: "From elsewhere", dir: work }) },
+      { path: `/api/tasks/${id}/ready`, body: "{}" },
+      { path: `/api/tasks/${id}/close`, body: JSON.stringify({ drop: true }) },
+      { path: `/api/tasks/${id}/retry`, body: "{}" },
+      { path: `/api/tasks/${id}/move`, body: JSON.stringify({ project: "demo" }) },
+    ];
+    const json = { "Content-Type": "application/json" };
+    const refusals: { why: string; headers: Record<string, string>; status: number }[] = [
+      { why: "Sec-Fetch-Site: cross-site", headers: { ...json, "Sec-Fetch-Site": "cross-site", Origin: url }, status: 403 },
+      { why: "Sec-Fetch-Site: same-site", headers: { ...json, "Sec-Fetch-Site": "same-site", Origin: url }, status: 403 },
+      { why: "a foreign Origin", headers: { ...json, Origin: "http://evil.example" }, status: 403 },
+      { why: "neither header", headers: json, status: 403 },
+      { why: "a form", headers: { "Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": "same-origin" }, status: 415 },
+      { why: "text", headers: { "Content-Type": "text/plain", "Sec-Fetch-Site": "same-origin" }, status: 415 },
+      { why: "a wrong Host", headers: { ...json, "Sec-Fetch-Site": "same-origin", Host: `evil.example:${port}` }, status: 403 },
+    ];
+    for (const route of routes) {
+      for (const { why, headers, status } of refusals) {
+        const reply = await send(`${url}${route.path}`, { method: "POST", headers, body: route.body });
+        expect(reply.status, `${route.path}: ${why}`).toBe(status);
+        expect(snapshot(), `${route.path}: ${why}`).toEqual(before);
+      }
+    }
+    // With the proof, the page's own Origin: create, then move the new task, then drop it.
+    const proof = { "Content-Type": "application/json", Origin: `http://${host}` };
+    expect((await send(`${url}${routes[0]!.path}`, { method: "POST", headers: proof, body: routes[0]!.body })).status).toBe(200);
+    expect((await send(`${url}/api/tasks/2/move`, { method: "POST", headers: proof, body: routes[4]!.body })).status).toBe(200);
+    expect((await send(`${url}/api/tasks/2/close`, { method: "POST", headers: proof, body: routes[2]!.body })).status).toBe(200);
+    expect(snapshot().map((t) => [t.id, t.project, t.state])).toEqual([
+      [id, "default", "backlog"],
+      [2, "demo", "dropped"],
+    ]);
+  });
+
+  it("changes nothing on GET: the action addresses answer only to POST", async () => {
+    const id = withDb((db) => createTask(db, "Waiting", work, undefined, "backlog").id);
+    const url = await serve();
+    const before = snapshot();
+    for (const action of ["ready", "retry", "move"]) {
+      for (const method of ["GET", "PUT", "PATCH", "DELETE"]) {
+        const response = await fetch(`${url}/api/tasks/${id}/${action}`, {
+          method,
+          headers: { "Sec-Fetch-Site": "same-origin", ...(method !== "GET" && { "Content-Type": "application/json" }) },
+          ...(method !== "GET" && { body: "{}" }),
+        });
+        expect(response.status, `${method} ${action}`).toBe(404);
       }
     }
     expect(snapshot()).toEqual(before);

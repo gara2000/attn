@@ -4,7 +4,7 @@
 
 Switch is a task workspace for a developer who runs several Claude Code sessions in parallel. Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue. Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
 
-**Status:** The full loop runs from the command line; a local web page shows the tasks on a board, each task in full on a page of its own, the asks waiting for you with a box to answer them, and the daemon's status. You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default). When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch ask list` shows the question. `switch ask answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch task close` ends the task as Done; `switch task close --drop` ends it as Dropped. A task whose agent opened a pull request closes by itself as Done once you merge it. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch task retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
+**Status:** The full loop runs from the command line; a local web page shows the tasks on a board, each task in full on a page of its own, the asks waiting for you with a box to answer them, and the daemon's status, and does from the board and the task page what the CLI does to a task: create, make ready, close, drop, retry, move. You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default). When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch ask list` shows the question. `switch ask answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch task close` ends the task as Done; `switch task close --drop` ends it as Dropped. A task whose agent opened a pull request closes by itself as Done once you merge it. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch task retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
 
 ## Install
 
@@ -119,11 +119,28 @@ The page's first screen shows every open task as a card in the column of its sta
 - **Show closed** adds two columns, Done and Dropped.
 - Both choices are part of the address (`http://127.0.0.1:4747/?project=demo&closed=1`), so a view can be bookmarked.
 
-The board only shows: answering and closing are done on the Attention screen and the task page (below), creating stays on the command line.
+**New task** opens a form above the board, what `switch task create` takes:
+
+- **Description**, Markdown, in a large box.
+- **Project**, the one the board shows to begin with (the default project when it shows all).
+- **Directory**, an absolute path (`~/` is your home). It suggests the directories the project's tasks already use, most recent first; there is no file browser. A directory that does not exist is refused with the reason, and nothing is created.
+- **Model**, optional.
+- **Starts in** Backlog (the default) or Ready.
+
+A refusal is shown as the daemon said it and what you typed stays. Once created, the task is on the board.
+
+Each card's **⋯** menu opens the task's actions in the card, the same as at the top of the task page (below), only those that apply to its state:
+
+- **Make ready** (Backlog): `switch task ready`.
+- **Close as done** and **Drop** (any state no agent works in: Backlog, Ready, Attention, Failed): `switch task close [--drop]`, each after a confirmation.
+- **Retry** and **Retry from scratch** (Failed): `switch task retry [--fresh]`.
+- **Move to project…** (any state, when another active project exists): `switch task move`, choosing the project.
+
+After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said. Editing a description, dragging cards between columns and managing projects stay out of the page: projects are added, renamed and archived with `switch project`.
 
 ### The task page
 
-Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`), with everything about it: its name, state and time in that state; its project, directory, worktree, branch, model, creation time, and the reason when it Failed; its description; the conversation, each ask followed by your answer, the open ask marked "Waiting for you"; then its docs, each opening in place under its title, and its pull requests with their state, when it has any. Descriptions, asks, answers and docs are rendered from Markdown (GitHub flavour: tables, code blocks, task lists). HTML written in them is shown as text, never run, and links open in a new tab. Images from other sites do not show: the page loads images only from its own address. The page follows the task like the board does: a new ask, an answer or a change of state shows within a few seconds. "Back to the board" returns to the board with the project you had chosen. A number that is not a task says "No such task". While the task is in Attention, the box to answer is under its open ask, as on the Attention screen (below); otherwise the task page only shows.
+Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`), with everything about it: its name, state and time in that state; its project, directory, worktree, branch, model, creation time, and the reason when it Failed; its description; the conversation, each ask followed by your answer, the open ask marked "Waiting for you"; then its docs, each opening in place under its title, and its pull requests with their state, when it has any. Descriptions, asks, answers and docs are rendered from Markdown (GitHub flavour: tables, code blocks, task lists). HTML written in them is shown as text, never run, and links open in a new tab. Images from other sites do not show: the page loads images only from its own address. The page follows the task like the board does: a new ask, an answer or a change of state shows within a few seconds. "Back to the board" returns to the board with the project you had chosen. A number that is not a task says "No such task". Under its heading are the task's actions, as in a card's menu (above). While the task is in Attention, the box to answer is under its open ask, as on the Attention screen (below).
 
 ### Answering from the page
 
