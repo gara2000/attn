@@ -181,6 +181,16 @@ describe("Task", () => {
     }
   });
 
+  it("puts the pull requests right after the description, before the conversation and docs", () => {
+    renderTask(detail({ docs: [{ id: 4, title: "Plan", body: "x", writtenBy: "agent", updatedAt: ago(3) }] as TaskDetail["docs"] }));
+    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual([
+      "Description",
+      "Pull requests",
+      "Conversation",
+      "Docs",
+    ]);
+  });
+
   it("has no Docs or Pull requests section when the task has none", () => {
     renderTask(bare());
     expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Description", "Conversation"]);
