@@ -26,6 +26,7 @@ import {
   type PullRequest,
 } from "../src/core/index.js";
 import {
+  ASK_DECISIONS_DESCRIPTION,
   ASK_DESCRIPTION,
   ASK_KIND_DESCRIPTION,
   ASK_RECORDED,
@@ -44,6 +45,7 @@ import {
   type ToolEndpoint,
 } from "../src/daemon/endpoint.js";
 import { RUN_HOME } from "./run-home.js";
+import { TWO_DECISIONS } from "./asks.js";
 
 let home: string;
 let db: ReturnType<typeof openDatabase>;
@@ -148,7 +150,8 @@ describe("tool endpoint", () => {
     expect(tools[4]!.description).toBe(DOC_LIST_DESCRIPTION);
     expect(Object.keys(tools[4]!.inputSchema.properties ?? {})).toEqual(["folder"]);
     expect(tools[0]!.description).toBe(ASK_DESCRIPTION);
-    expect(Object.keys(tools[0]!.inputSchema.properties ?? {})).toEqual(["question", "kind"]);
+    expect(Object.keys(tools[0]!.inputSchema.properties ?? {})).toEqual(["question", "kind", "decisions"]);
+    expect(tools[0]!.inputSchema.properties?.decisions).toMatchObject({ type: "array", description: ASK_DECISIONS_DESCRIPTION });
     expect(tools[0]!.inputSchema.required).toEqual(["question"]);
     expect(tools[0]!.inputSchema.properties?.kind).toMatchObject({
       enum: ["question", "plan", "handback"],
@@ -156,6 +159,31 @@ describe("tool endpoint", () => {
     });
     expect(tools[1]!.description).toBe(PULL_REQUEST_DESCRIPTION);
     expect(Object.keys(tools[1]!.inputSchema.properties ?? {})).toEqual(["url"]);
+    await client.close();
+  });
+
+  it("records the decisions attached to an ask", async () => {
+    const client = await connect(endpoint.issueToken(doingTask("x")));
+    const result = await client.callTool({ name: "ask", arguments: { question: "two choices", kind: "plan", decisions: TWO_DECISIONS } });
+    expect(text(result)).toBe(ASK_RECORDED);
+    expect(listOpenAsks(db)).toMatchObject([{ question: "two choices", kind: "plan", decisions: TWO_DECISIONS }]);
+    await client.close();
+  });
+
+  it.each([
+    ["outside the limits", [{ title: "Fruit", options: [{ label: "Apples" }] }], /^Decision 1 has 1 option: give 2 to 4\.$/],
+    ["with a misspelt field", [{ title: "Fruit", options: [{ label: "a", details: "x" }, { label: "b" }] }], /details/],
+    ["without a title", [{ options: [{ label: "a" }, { label: "b" }] }], /title/],
+  ])("refuses decisions %s as a tool error, records nothing, and lets the agent ask again", async (_, decisions, message) => {
+    const id = doingTask("x");
+    const client = await connect(endpoint.issueToken(id));
+    const bad = await client.callTool({ name: "ask", arguments: { question: "q", decisions } });
+    expect(bad.isError).toBe(true);
+    expect(text(bad)).toMatch(message);
+    expect(asked).toEqual([]);
+    expect(getTask(db, id).state).toBe("doing");
+    expect(text(await client.callTool({ name: "ask", arguments: { question: "q" } }))).toBe(ASK_RECORDED);
+    expect(listOpenAsks(db)).toMatchObject([{ decisions: [] }]);
     await client.close();
   });
 

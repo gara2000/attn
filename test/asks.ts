@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { openAskFor, tellTask, type TellResult } from "../src/core/index.js";
+import { openAskFor, tellTask, type Decision, type TellResult } from "../src/core/index.js";
 
 // Schema step 18 copied the asks table into messages and dropped it. A test that
 // builds a database at an older version creates the asks table of steps 3 and 4
@@ -55,3 +55,20 @@ export function answerQuestion(db: DatabaseSync, askId: number, text: string): T
   }
   return told;
 }
+
+/** Two decisions, the second recommending its second option. */
+export const TWO_DECISIONS: Decision[] = [
+  {
+    title: "How the agent is nudged",
+    options: [
+      { label: "Switch answers the open ask itself", detail: "No schema change.\nReuses the answer path." },
+      { label: "A new nudge concept" },
+    ],
+    recommended: 1,
+  },
+  {
+    title: "When CI counts as failed",
+    options: [{ label: "As soon as any one check fails" }, { label: "When all are done" }, { label: "Never" }],
+    recommended: 2,
+  },
+];
