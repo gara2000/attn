@@ -30,7 +30,7 @@ import {
   findAskId,
   getDoc,
   getTask,
-  listAsksForTask,
+  listConversation,
   listDocs,
   listOpenAsks,
   listProjects,
@@ -57,6 +57,7 @@ import {
   type Doc,
   WorkingDirectoryError,
   type DocAuthor,
+  type Message,
   type PullRequestState,
   type TaskState,
 } from "../core/index.js";
@@ -105,6 +106,20 @@ export interface TaskCard {
 }
 
 /** `GET /api/tasks/<number>`: everything the task page shows, what `switch task show` prints and more. */
+/** A conversation's questions, each with its answer: what the task page shows until it reads the conversation itself. */
+function asksOf(conversation: Message[]): TaskDetail["asks"] {
+  const answers = new Map(conversation.filter((m) => m.answers !== null).map((m) => [m.answers, m]));
+  return conversation
+    .filter((m) => m.kind === "question")
+    .map((q) => ({
+      label: q.label!,
+      question: q.body,
+      createdAt: q.createdAt,
+      answer: answers.get(q.id)?.body ?? null,
+      answeredAt: answers.get(q.id)?.createdAt ?? null,
+    }));
+}
+
 export interface TaskDetail {
   id: number;
   project: string;
@@ -498,13 +513,7 @@ export function pageApp(
         branch: t.branch,
         model: t.model,
         failureReason: t.state === "failed" ? t.failureReason : null,
-        asks: listAsksForTask(db, id).map((a) => ({
-          label: askLabel(a),
-          question: a.question,
-          createdAt: a.createdAt,
-          answer: a.answer,
-          answeredAt: a.answeredAt,
-        })),
+        asks: asksOf(listConversation(db, id)),
         docs: listDocs(db, { task: id }).map(({ id, title, body, writtenBy, updatedAt }) => ({
           id,
           title,

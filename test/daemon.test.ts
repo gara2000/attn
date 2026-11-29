@@ -12,6 +12,7 @@ import {
   listOpenAsks,
   listPullRequests,
   listTasks,
+  openAskFor,
   openDatabase,
   retryTask,
   type Task,
@@ -19,6 +20,7 @@ import {
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { ASK_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
 import { firstLine } from "../src/daemon/notify.js";
+import { askRows } from "./asks.js";
 import {
   AGENT_INSTRUCTIONS,
   RETRY_PROMPT,
@@ -402,7 +404,7 @@ describe("daemon resume", () => {
     expect(second!.args[1]).toContain("pears");
     expect(arg(second!, "--append-system-prompt")).toBe(AGENT_INSTRUCTIONS);
     expect(stateOf(1)).toMatchObject({ state: "attention", sessionId: session, failureReason: null });
-    expect(openAsks()).toMatchObject([{ id: 2, taskId: 1, question: "done, check fruit.txt" }]);
+    expect(openAsks()).toMatchObject([{ seq: 2, taskId: 1, question: "done, check fruit.txt" }]);
     expect(lines.some((l) => l.includes(`Task 1: doing (resumed with the answer to ask 1-1) in ${work}`))).toBe(true);
     expect(starts().map((r) => r.cwd)).toEqual([work, work]);
   });
@@ -550,7 +552,7 @@ describe("daemon and models", () => {
     withDb((db) => answerAsk(db, 1, "a1"));
     await until(waitingOn(1, 2), "task 1 to wait again");
     withDb((db) => editTask(db, 1, { model: null }));
-    withDb((db) => answerAsk(db, 2, "a2"));
+    withDb((db) => answerAsk(db, openAskFor(db, 1)!.id, "a2"));
     await until(() => starts().length === 3 && runsOver(), "the third run to end");
     expect(starts().map(modelOf)).toEqual(["opus", "haiku", undefined]);
   });
@@ -643,7 +645,7 @@ describe("daemon and closed tasks", () => {
     await polls(10);
     expect(stateOf(1)).toMatchObject({ state: "done", failureReason: null });
     expect(starts()).toHaveLength(1);
-    expect(withDb((db) => db.prepare("SELECT answer FROM asks").all())).toEqual([{ answer: null }]);
+    expect(withDb((db) => askRows(db).map(({ answer }) => ({ answer })))).toEqual([{ answer: null }]);
     expect(lines.filter((l) => l.includes("Task 1:"))).toHaveLength(2);
   });
 
@@ -666,7 +668,7 @@ describe("daemon and closed tasks", () => {
     await polls(10);
     expect(starts()).toHaveLength(2);
     expect(tasks().map((t) => t.state)).toEqual(["done", "failed", "dropped"]);
-    expect(withDb((db) => db.prepare("SELECT delivered_at FROM asks").all())).toEqual([
+    expect(withDb((db) => askRows(db).map(({ delivered_at }) => ({ delivered_at })))).toEqual([
       { delivered_at: null },
     ]);
   });
@@ -753,7 +755,7 @@ describe("daemon retry", () => {
     expect(third.args[1]).toBe(RETRY_PROMPT);
     expect(arg(third, "--resume")).toBe(arg(starts()[1]!, "--resume"));
     const db2 = openDatabase();
-    const asks = db2.prepare("SELECT question, answer FROM asks ORDER BY id").all();
+    const asks = askRows(db2).map(({ question, answer }) => ({ question, answer }));
     db2.close();
     expect(asks).toEqual([
       { question: "q1", answer: "a1" },
@@ -1179,10 +1181,10 @@ describe("daemon restart", () => {
     expect(third.args.slice(0, 2)).toEqual(["-p", resumePrompt("apples or pears?", "pears")]);
     expect(lines.some((l) => l.includes("Task 1: doing (resumed with the answer to ask 1-1)"))).toBe(true);
     // Asking again stamped the answer delivered.
-    const delivered = withDb((db) => db.prepare("SELECT id, delivered_at FROM asks").all());
+    const delivered = withDb((db) => askRows(db).map(({ question, delivered_at }) => ({ question, delivered_at })));
     expect(delivered).toEqual([
-      { id: 1, delivered_at: expect.stringMatching(/^\d{4}-/) },
-      { id: 2, delivered_at: null },
+      { question: "apples or pears?", delivered_at: expect.stringMatching(/^\d{4}-/) },
+      { question: expect.any(String), delivered_at: null },
     ]);
   });
 
@@ -1194,7 +1196,7 @@ describe("daemon restart", () => {
     withDb((db) => answerAsk(db, 1, "pears"));
     await until(settled(1), "task 1 to fail");
     expect(stateOf(1).failureReason).toBe("exit code 1");
-    expect(withDb((db) => db.prepare("SELECT delivered_at FROM asks").get())).toEqual({
+    expect(withDb((db) => askRows(db)[0])).toMatchObject({
       delivered_at: expect.stringMatching(/^\d{4}-/),
     });
   });
@@ -1325,7 +1327,7 @@ describe("daemon and pull requests", () => {
     expect(said(`Task 1: done — pull request merged (${ONE})`)).toHaveLength(1);
     expect(pullRequests(1)).toEqual([[ONE, "merged"]]);
     const db = openDatabase();
-    expect(db.prepare("SELECT answer FROM asks WHERE task_id = 1").all()).toEqual([{ answer: null }]);
+    expect(askRows(db, "q.task_id = 1").map(({ answer }) => ({ answer }))).toEqual([{ answer: null }]);
     db.close();
     // A merged pull request is not asked about again.
     const asked = ghCalls().length;
@@ -1442,7 +1444,7 @@ describe("daemon and pull requests", () => {
       lines.some((l) => l.includes(`Task 1: waiting for the developer (ask ${ask})`)) && runsOver();
     const answers = () => {
       const db = openDatabase();
-      const all = db.prepare("SELECT answer FROM asks WHERE task_id = 1 ORDER BY id").all().map((r) => r.answer);
+      const all = askRows(db, "q.task_id = 1").map((r) => r.answer);
       db.close();
       return all;
     };

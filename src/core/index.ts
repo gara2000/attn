@@ -213,6 +213,47 @@ const MIGRATIONS: string[] = [
   // check failed on it, and how many nudges this pull request has had.
   `ALTER TABLE pull_requests ADD COLUMN nudged_head TEXT;
    ALTER TABLE pull_requests ADD COLUMN nudges INTEGER NOT NULL DEFAULT 0`,
+  // A task's conversation (ADR 0006): one ordered list of messages, in id order.
+  // Kinds: the agent's questions (ask) and notes, the developer's messages, Switch's
+  // own lines. A developer message records the question it answers (NULL: context)
+  // and when it was handed to the agent. A question is open while no message answers
+  // it; the first trigger keeps one open question per task, as the unique index on
+  // asks did; the second lets a message answer only a question of its own task; the
+  // third keeps both true by refusing to change what they depend on.
+  // asks is copied in, then dropped. Each ask becomes its question (id 2·ask − 1,
+  // same time) and, if answered, the answer (id 2·ask, at the answer's time, its
+  // delivery mark kept), so a task's conversation reads Q1, A1, Q2… in the order
+  // labels count. Nothing references asks and it has no trigger, so no table is
+  // rebuilt and no foreign key is deferred.
+  `CREATE TABLE messages (
+     id           INTEGER PRIMARY KEY AUTOINCREMENT,
+     task_id      INTEGER NOT NULL REFERENCES tasks(id),
+     kind         TEXT NOT NULL CHECK (kind IN ('question','note','developer','system')),
+     body         TEXT NOT NULL CHECK (length(trim(body)) > 0),
+     created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+     answers      INTEGER REFERENCES messages(id),
+     delivered_at TEXT,
+     CHECK (kind = 'developer' OR (answers IS NULL AND delivered_at IS NULL))
+   );
+   CREATE INDEX messages_task ON messages(task_id, id);
+   CREATE UNIQUE INDEX messages_one_answer ON messages(answers) WHERE answers IS NOT NULL;
+   INSERT INTO messages (id, task_id, kind, body, created_at)
+     SELECT 2 * id - 1, task_id, 'question', question, created_at FROM asks;
+   INSERT INTO messages (id, task_id, kind, body, created_at, answers, delivered_at)
+     SELECT 2 * id, task_id, 'developer', answer, COALESCE(answered_at, created_at), 2 * id - 1, delivered_at
+     FROM asks WHERE answer IS NOT NULL;
+   DROP TABLE asks;
+   CREATE TRIGGER messages_one_open_question BEFORE INSERT ON messages
+     WHEN NEW.kind = 'question' AND EXISTS (
+       SELECT 1 FROM messages q WHERE q.task_id = NEW.task_id AND q.kind = 'question'
+         AND NOT EXISTS (SELECT 1 FROM messages d WHERE d.answers = q.id))
+   BEGIN SELECT RAISE(ABORT, 'a task has at most one open question'); END;
+   CREATE TRIGGER messages_answer_own_question BEFORE INSERT ON messages
+     WHEN NEW.answers IS NOT NULL AND NOT EXISTS (
+       SELECT 1 FROM messages q WHERE q.id = NEW.answers AND q.kind = 'question' AND q.task_id = NEW.task_id)
+   BEGIN SELECT RAISE(ABORT, 'a message answers only a question of its own task'); END;
+   CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers ON messages
+   BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END`,
 ];
 
 export function switchHome(): string {
@@ -713,11 +754,11 @@ export function claimNextReadyTask(
     let claimed: ClaimedTask | undefined;
     const answered = db
       .prepare(
-        `SELECT a.id, a.task_id, ${SEQ_A}, a.question, a.answer
-         FROM asks a JOIN tasks t ON t.id = a.task_id
-         WHERE t.state = 'ready' AND a.answer IS NOT NULL AND a.delivered_at IS NULL
+        `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, d.body AS answer
+         FROM messages d JOIN messages q ON q.id = d.answers JOIN tasks t ON t.id = d.task_id
+         WHERE t.state = 'ready' AND d.delivered_at IS NULL
            AND ${free}
-         ORDER BY a.answered_at ASC, a.id ASC LIMIT 1`,
+         ORDER BY d.created_at ASC, d.id ASC LIMIT 1`,
       )
       .get(...busyArgs) as
       | { id: number; task_id: number; seq: number; question: string; answer: string }
@@ -736,8 +777,8 @@ export function claimNextReadyTask(
         .prepare(
           `UPDATE tasks SET ${setState("'doing'")}
            WHERE id = (SELECT id FROM tasks t WHERE state = 'ready' AND session_id IS NOT NULL
-                       AND NOT EXISTS (SELECT 1 FROM asks a WHERE a.task_id = t.id
-                                       AND a.answer IS NOT NULL AND a.delivered_at IS NULL)
+                       AND NOT EXISTS (SELECT 1 FROM messages d WHERE d.task_id = t.id
+                                       AND d.answers IS NOT NULL AND d.delivered_at IS NULL)
                        AND ${free}
                        ORDER BY id ASC LIMIT 1)
            RETURNING ${COLUMNS}`,
@@ -874,8 +915,8 @@ export function countTasksToResume(db: DatabaseSync): number {
 // Already stamped stays as it was.
 export function markDelivered(db: DatabaseSync, askId: number): void {
   db.prepare(
-    `UPDATE asks SET delivered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-     WHERE id = ? AND answer IS NOT NULL AND delivered_at IS NULL`,
+    `UPDATE messages SET delivered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+     WHERE answers = ? AND delivered_at IS NULL`,
   ).run(askId);
 }
 
@@ -921,8 +962,12 @@ export class AskAlreadyOpenError extends Error {
   }
 }
 
-// An ask's count among its task's asks, selected as `seq` from `asks a`.
-const SEQ_A = "(SELECT count(*) FROM asks s WHERE s.task_id = a.task_id AND s.id <= a.id) AS seq";
+// An ask is a `question` message; its id is the message's. Its count among its
+// task's questions, selected as `seq` from `messages q`.
+const SEQ_Q =
+  "(SELECT count(*) FROM messages s WHERE s.task_id = q.task_id AND s.kind = 'question' AND s.id <= q.id) AS seq";
+// A question `q` with no message answering it.
+const OPEN_Q = "q.kind = 'question' AND NOT EXISTS (SELECT 1 FROM messages d WHERE d.answers = q.id)";
 
 interface AskRow {
   id: number;
@@ -952,12 +997,17 @@ export function askDeveloper(db: DatabaseSync, taskId: number, question: string)
     try {
       row = db
         .prepare(
-          "INSERT INTO asks (task_id, question) VALUES (?, ?) RETURNING id, task_id, question, created_at, 0 AS seq",
+          `INSERT INTO messages (task_id, kind, body) VALUES (?, 'question', ?)
+           RETURNING id, task_id, body AS question, created_at, 0 AS seq`,
         )
         .get(taskId, question.trim()) as unknown as AskRow;
-      row.seq = (db.prepare("SELECT count(*) AS n FROM asks WHERE task_id = ?").get(taskId) as { n: number }).n;
+      row.seq = (
+        db.prepare("SELECT count(*) AS n FROM messages WHERE task_id = ? AND kind = 'question'").get(taskId) as {
+          n: number;
+        }
+      ).n;
     } catch (err) {
-      if (/UNIQUE constraint failed/.test((err as Error).message)) {
+      if (/at most one open question/.test((err as Error).message)) {
         throw new AskAlreadyOpenError(taskId);
       }
       throw err;
@@ -965,8 +1015,8 @@ export function askDeveloper(db: DatabaseSync, taskId: number, question: string)
     // Asking again shows the agent read the answer its run carried. While the task
     // is Doing no new answer can arrive, so any undelivered one is that answer.
     db.prepare(
-      `UPDATE asks SET delivered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-       WHERE task_id = ? AND answer IS NOT NULL AND delivered_at IS NULL`,
+      `UPDATE messages SET delivered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+       WHERE task_id = ? AND answers IS NOT NULL AND delivered_at IS NULL`,
     ).run(taskId);
     db.prepare(`UPDATE tasks SET ${setState("'attention'")} WHERE id = ?`).run(taskId);
     db.exec("COMMIT");
@@ -981,7 +1031,7 @@ export function askDeveloper(db: DatabaseSync, taskId: number, question: string)
 export function openAskFor(db: DatabaseSync, taskId: number): Ask | undefined {
   const row = db
     .prepare(
-      `SELECT a.id, a.task_id, ${SEQ_A}, a.question, a.created_at FROM asks a WHERE a.task_id = ? AND a.answer IS NULL`,
+      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, q.created_at FROM messages q WHERE q.task_id = ? AND ${OPEN_Q}`,
     )
     .get(taskId) as unknown as AskRow | undefined;
   return row === undefined ? undefined : toAsk(row);
@@ -992,9 +1042,9 @@ export function openAskFor(db: DatabaseSync, taskId: number): Ask | undefined {
 export function listOpenAsks(db: DatabaseSync): OpenAsk[] {
   const rows = db
     .prepare(
-      `SELECT a.id, a.task_id, ${SEQ_A}, a.question, a.created_at, t.description, p.name AS project
-       FROM asks a JOIN tasks t ON t.id = a.task_id JOIN projects p ON p.id = t.project_id
-       WHERE a.answer IS NULL AND t.state = 'attention' ORDER BY a.id ASC`,
+      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, q.created_at, t.description, p.name AS project
+       FROM messages q JOIN tasks t ON t.id = q.task_id JOIN projects p ON p.id = t.project_id
+       WHERE ${OPEN_Q} AND t.state = 'attention' ORDER BY q.id ASC`,
     )
     .all() as unknown as (AskRow & { description: string; project: string })[];
   return rows.map((r) => ({ ...toAsk(r), taskDescription: r.description, taskProject: r.project }));
@@ -1018,11 +1068,66 @@ export function listAsksForTask(db: DatabaseSync, taskId: number): TaskAsk[] {
   }
   const rows = db
     .prepare(
-      `SELECT a.id, a.task_id, ${SEQ_A}, a.question, a.created_at, a.answer, a.answered_at
-       FROM asks a WHERE a.task_id = ? ORDER BY a.id ASC`,
+      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, q.created_at, d.body AS answer, d.created_at AS answered_at
+       FROM messages q LEFT JOIN messages d ON d.answers = q.id
+       WHERE q.task_id = ? AND q.kind = 'question' ORDER BY q.id ASC`,
     )
     .all(taskId) as unknown as (AskRow & { answer: string | null; answered_at: string | null })[];
   return rows.map((r) => ({ ...toAsk(r), answer: r.answer, answeredAt: r.answered_at }));
+}
+
+/**
+ * Who wrote a message of a task's conversation: the agent (`question` through ask,
+ * `note`), the developer (`developer`), or Switch itself (`system`).
+ */
+export type MessageKind = "question" | "note" | "developer" | "system";
+
+/** One message of a task's conversation. */
+export interface Message {
+  id: number;
+  taskId: number;
+  kind: MessageKind;
+  body: string;
+  createdAt: string;
+  /** A question's label, `3-1`; null for every other kind. */
+  label: string | null;
+  /** A developer message's question (its id); null when it is context, and for every other kind. */
+  answers: number | null;
+  /** When a developer message was handed to the agent; null until then, and for every other kind. */
+  deliveredAt: string | null;
+}
+
+// A task's conversation: every message, in order.
+export function listConversation(db: DatabaseSync, taskId: number): Message[] {
+  if (db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(taskId) === undefined) {
+    throw new UnknownTaskError(taskId);
+  }
+  const rows = db
+    .prepare(
+      `SELECT q.id, q.task_id, q.kind, q.body, q.created_at, q.answers, q.delivered_at,
+              CASE q.kind WHEN 'question' THEN ${SEQ_Q.replace(/ AS seq$/, "")} END AS seq
+       FROM messages q WHERE q.task_id = ? ORDER BY q.id ASC`,
+    )
+    .all(taskId) as unknown as {
+    id: number;
+    task_id: number;
+    kind: MessageKind;
+    body: string;
+    created_at: string;
+    answers: number | null;
+    delivered_at: string | null;
+    seq: number | null;
+  }[];
+  return rows.map((r) => ({
+    id: r.id,
+    taskId: r.task_id,
+    kind: r.kind,
+    body: r.body,
+    createdAt: r.created_at,
+    label: r.seq === null ? null : askLabel({ taskId: r.task_id, seq: r.seq }),
+    answers: r.answers,
+    deliveredAt: r.delivered_at,
+  }));
 }
 
 export class EmptyAnswerError extends Error {
@@ -1046,7 +1151,7 @@ export function parseAskLabel(text: string): { taskId: number; seq: number } | u
 /** The row id of the ask with this label, or undefined when there is none. */
 export function findAskId(db: DatabaseSync, label: { taskId: number; seq: number }): number | undefined {
   const row = db
-    .prepare("SELECT id FROM asks WHERE task_id = ? ORDER BY id ASC LIMIT 1 OFFSET ?")
+    .prepare("SELECT id FROM messages WHERE task_id = ? AND kind = 'question' ORDER BY id ASC LIMIT 1 OFFSET ?")
     .get(label.taskId, label.seq - 1) as { id: number } | undefined;
   return row?.id;
 }
@@ -1078,8 +1183,9 @@ export function answerAsk(db: DatabaseSync, askId: number, text: string): Answer
   try {
     const ask = db
       .prepare(
-        `SELECT a.id, a.task_id, ${SEQ_A}, a.answer, t.state
-         FROM asks a JOIN tasks t ON t.id = a.task_id WHERE a.id = ?`,
+        `SELECT q.id, q.task_id, ${SEQ_Q},
+                (SELECT d.body FROM messages d WHERE d.answers = q.id) AS answer, t.state
+         FROM messages q JOIN tasks t ON t.id = q.task_id WHERE q.id = ? AND q.kind = 'question'`,
       )
       .get(askId) as { id: number; task_id: number; seq: number; answer: string | null; state: TaskState } | undefined;
     if (ask === undefined) throw new UnknownAskError(askId);
@@ -1104,14 +1210,17 @@ function storeAnswer(
   ask: { id: number; task_id: number; seq: number },
   answer: string,
 ): AnsweredAsk {
-  const row = db
+  const stored = db
     .prepare(
-      `UPDATE asks SET answer = ?, answered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-       WHERE id = ? RETURNING id, task_id, ${ask.seq} AS seq, question, created_at, answer, answered_at`,
+      `INSERT INTO messages (task_id, kind, body, answers) VALUES (?, 'developer', ?, ?)
+       RETURNING body, created_at`,
     )
-    .get(answer, ask.id) as unknown as AskRow & { answer: string; answered_at: string };
+    .get(ask.task_id, answer, ask.id) as { body: string; created_at: string };
+  const question = db
+    .prepare(`SELECT id, task_id, ${ask.seq} AS seq, body AS question, created_at FROM messages WHERE id = ?`)
+    .get(ask.id) as unknown as AskRow;
   db.prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ?`).run(ask.task_id);
-  return { ...toAsk(row), answer: row.answer, answeredAt: row.answered_at };
+  return { ...toAsk(question), answer: stored.body, answeredAt: stored.created_at };
 }
 
 export type PullRequestState = "open" | "merged" | "closed";
@@ -1254,7 +1363,7 @@ export function nudgeForFailedChecks(
       const ask =
         pr.task_state === "attention"
           ? (db
-              .prepare(`SELECT a.id, a.task_id, ${SEQ_A} FROM asks a WHERE a.task_id = ? AND a.answer IS NULL`)
+              .prepare(`SELECT q.id, q.task_id, ${SEQ_Q} FROM messages q WHERE q.task_id = ? AND ${OPEN_Q}`)
               .get(pr.task_id) as { id: number; task_id: number; seq: number } | undefined)
           : undefined;
       if (ask === undefined) return { nudged: false, reason: "not-waiting" };

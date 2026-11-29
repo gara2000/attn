@@ -16,6 +16,9 @@ import {
   AskAlreadyOpenError,
   BackupFailedError,
   answerAsk,
+  listConversation,
+  findAskId,
+  askLabel,
   EmptyAnswerError,
   EmptyModelError,
   TaskNotInAttentionError,
@@ -105,6 +108,7 @@ import {
   TaskLimitError,
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
+import { askRows, ASKS_TABLE, BACK_TO_ASKS } from "./asks.js";
 
 let home: string;
 beforeEach(() => {
@@ -135,9 +139,9 @@ const tasksWithoutProject = (db: ReturnType<typeof openDatabase>) =>
   );
 
 describe("core", () => {
-  it("creates the tables and sets user_version 17 on a new database", () => {
+  it("creates the tables and sets user_version 18 on a new database", () => {
     const db = openDatabase();
-    expect(version(db)).toBe(17);
+    expect(version(db)).toBe(18);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'tasks'").get()).toBeTruthy();
     db.close();
   });
@@ -145,7 +149,7 @@ describe("core", () => {
   it("does not re-apply steps when opened twice", () => {
     openDatabase().close();
     const db = openDatabase();
-    expect(version(db)).toBe(17);
+    expect(version(db)).toBe(18);
     db.close();
   });
 
@@ -192,10 +196,11 @@ describe("core", () => {
       worktree TEXT,
       branch TEXT
     )`);
+    old.exec(ASKS_TABLE);
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 7");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(17);
+    expect(version(db)).toBe(18);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old task", model: null }]);
     db.close();
   });
@@ -245,10 +250,11 @@ describe("core", () => {
       session_id TEXT,
       failure_reason TEXT
     )`);
+    old.exec(ASKS_TABLE);
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 5");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(17);
+    expect(version(db)).toBe(18);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", dir: null, worktree: null, branch: null },
     ]);
@@ -311,7 +317,7 @@ describe("core", () => {
     old.exec("PRAGMA user_version = 1");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(17);
+    expect(version(db)).toBe(18);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", state: "ready", sessionId: null, failureReason: null },
     ]);
@@ -383,7 +389,7 @@ describe("core", () => {
 });
 
 describe("asks", () => {
-  const asksRows = (db: DatabaseSync) => db.prepare("SELECT * FROM asks").all();
+  const asksRows = (db: DatabaseSync) => askRows(db);
   const doingTask = (db: DatabaseSync, description = "x") => {
     createTask(db, description, home);
     return claimNextReadyTask(db)!.id;
@@ -404,7 +410,7 @@ describe("asks", () => {
     old.exec("PRAGMA user_version = 2");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(17);
+    expect(version(db)).toBe(18);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", failureReason: "boom" }]);
     expect(asksRows(db)).toEqual([]);
     db.close();
@@ -453,16 +459,22 @@ describe("asks", () => {
     db.close();
   });
 
-  it("has a unique index that rejects a second open ask inserted directly", () => {
+  it("has a schema that rejects a second open question inserted directly", () => {
     const db = openDatabase();
     const id = doingTask(db);
-    db.prepare("INSERT INTO asks (task_id, question) VALUES (?, 'a')").run(id);
-    expect(() => db.prepare("INSERT INTO asks (task_id, question) VALUES (?, 'b')").run(id)).toThrow(
-      /UNIQUE/,
-    );
-    db.exec("UPDATE asks SET answer = 'done', answered_at = 'now'");
-    db.prepare("INSERT INTO asks (task_id, question) VALUES (?, 'c')").run(id);
-    expect(asksRows(db)).toHaveLength(2);
+    const other = doingTask(db, "other");
+    const q = (task: number, body: string) =>
+      db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'question', ?)").run(task, body);
+    q(id, "a");
+    expect(() => q(id, "b")).toThrow(/at most one open question/);
+    q(other, "of another task"); // one open question per task, not in all
+    db.prepare("INSERT INTO messages (task_id, kind, body, answers) VALUES (?, 'developer', 'done', 1)").run(id);
+    q(id, "c");
+    expect(asksRows(db).map((a) => [a.task_id, a.question, a.answer])).toEqual([
+      [id, "a", "done"],
+      [other, "of another task", null],
+      [id, "c", null],
+    ]);
     db.close();
   });
 
@@ -474,7 +486,7 @@ describe("asks", () => {
     askDeveloper(db, b, "qb");
     const c = doingTask(db, "task c");
     askDeveloper(db, c, "qc");
-    db.prepare("UPDATE asks SET answer = 'x' WHERE task_id = ?").run(b);
+    db.prepare("INSERT INTO messages (task_id, kind, body, answers) VALUES (?, 'developer', 'x', 2)").run(b);
     expect(listOpenAsks(db)).toMatchObject([
       { id: 1, taskId: a, question: "qa", taskDescription: "task a" },
       { id: 3, taskId: c, seq: 1, question: "qc", taskDescription: "task c" },
@@ -496,7 +508,7 @@ describe("asks", () => {
 });
 
 describe("answers", () => {
-  const asksRows = (db: DatabaseSync) => db.prepare("SELECT * FROM asks ORDER BY id").all();
+  const asksRows = (db: DatabaseSync) => askRows(db);
   const stateOf = (db: DatabaseSync, id: number) => listTasks(db).find((t) => t.id === id)!;
   // A task that has asked: Attention with one open ask. Returns the task and ask ids.
   const askedTask = (db: DatabaseSync, description = "x", question = "q?") => {
@@ -530,7 +542,7 @@ describe("answers", () => {
     old.exec("PRAGMA user_version = 3");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(17);
+    expect(version(db)).toBe(18);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", state: "attention", sessionId: "s-1" }]);
     expect(asksRows(db)).toMatchObject([
       { id: 1, task_id: 1, question: "old question", answer: null, delivered_at: null },
@@ -599,8 +611,8 @@ describe("answers", () => {
     answerAsk(db, b.askId, "for b");
     answerAsk(db, a.askId, "for a");
     // Give the answers distinct times, b answered first.
-    db.prepare("UPDATE asks SET answered_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(b.askId);
-    db.prepare("UPDATE asks SET answered_at = '2026-01-02T00:00:00.000Z' WHERE id = ?").run(a.askId);
+    db.prepare("UPDATE messages SET created_at = '2026-01-01T00:00:00.000Z' WHERE answers = ?").run(b.askId);
+    db.prepare("UPDATE messages SET created_at = '2026-01-02T00:00:00.000Z' WHERE answers = ?").run(a.askId);
     createTask(db, "new d", home);
     const order = [claimNextReadyTask(db), claimNextReadyTask(db), claimNextReadyTask(db), claimNextReadyTask(db)];
     expect(order.map((t) => t?.description)).toEqual(["b", "a", "new c", "new d"]);
@@ -683,7 +695,7 @@ describe("answers", () => {
 
 describe("closing", () => {
   type Db = ReturnType<typeof openDatabase>;
-  const asksRows = (db: Db) => db.prepare("SELECT * FROM asks ORDER BY id").all();
+  const asksRows = (db: Db) => askRows(db);
   const tasksRows = (db: Db) => db.prepare("SELECT * FROM tasks ORDER BY id").all();
   const snapshot = (db: Db) => ({ tasks: tasksRows(db), asks: asksRows(db) });
   const stateOf = (db: Db, id: number) => listTasks(db, { all: true }).find((t) => t.id === id)!;
@@ -748,16 +760,19 @@ describe("closing", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(17);
-    expect({ ...snapshot(db), tasks: tasksWithoutProject(db) }).toEqual(before);
+    expect(version(db)).toBe(18);
+    // Step 18 moved the asks into messages, each question taking id 2·ask − 1.
+    const moved = before.asks.map((a) => ({ ...a, id: 2 * (a.id as number) - 1 }));
+    expect({ ...snapshot(db), tasks: tasksWithoutProject(db) }).toEqual({ ...before, asks: moved });
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
-    expect(db.prepare("PRAGMA foreign_key_list(asks)").all()).toMatchObject([
-      { table: "tasks", from: "task_id", to: "id" },
-    ]);
+    expect(db.prepare("PRAGMA foreign_key_list(messages)").all()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ table: "tasks", from: "task_id", to: "id" })]),
+    );
     expect(createTask(db, "next", home).id).toBe(9);
-    // The rebuilt table still enforces the foreign key and the unique open ask.
-    expect(() => db.exec("INSERT INTO asks (task_id, question) VALUES (99, 'q')")).toThrow(/FOREIGN KEY/);
-    expect(() => db.exec("INSERT INTO asks (task_id, question) VALUES (4, 'q')")).toThrow(/UNIQUE/);
+    // The rebuilt tasks table still enforces the foreign key, and the open question stays unique.
+    const question = (task: number) => `INSERT INTO messages (task_id, kind, body) VALUES (${task}, 'question', 'q')`;
+    expect(() => db.exec(question(99))).toThrow(/FOREIGN KEY/);
+    expect(() => db.exec(question(4))).toThrow(/at most one open question/);
     db.close();
   });
 
@@ -801,9 +816,9 @@ describe("closing", () => {
   it("leaves the open ask's row exactly as it was", () => {
     const db = openDatabase();
     const { taskId, askId } = askedTask(db);
-    const before = db.prepare("SELECT * FROM asks WHERE id = ?").get(askId);
+    const before = db.prepare("SELECT * FROM messages WHERE id = ?").get(askId);
     closeTask(db, taskId, "done");
-    expect(db.prepare("SELECT * FROM asks WHERE id = ?").get(askId)).toEqual(before);
+    expect(db.prepare("SELECT * FROM messages WHERE id = ?").get(askId)).toEqual(before);
     db.close();
   });
 
@@ -903,7 +918,7 @@ describe("retrying", () => {
     failTask(db, task.id, reason);
     return { taskId: task.id, session: task.sessionId! };
   };
-  const askRows = (db: Db) => db.prepare("SELECT * FROM asks ORDER BY id").all();
+  
 
   it("sets a failed task ready, clears its reason and keeps its session id", () => {
     const db = openDatabase();
@@ -1052,7 +1067,7 @@ describe("backup before a schema change", () => {
   it("copies an older database aside before upgrading it", () => {
     makeV1Database();
     const db = openDatabase();
-    expect(version(db)).toBe(17);
+    expect(version(db)).toBe(18);
     db.close();
     const files = backups();
     expect(files).toHaveLength(1);
@@ -1155,19 +1170,19 @@ describe("one task and its asks", () => {
     createTask(db, "mine", home);
     createTask(db, "other", home);
     let claimed = claimNextReadyTask(db)!;
-    askDeveloper(db, claimed.id, "first?\nline two");
-    answerAsk(db, 1, "yes\nand more");
+    const first = askDeveloper(db, claimed.id, "first?\nline two");
+    answerAsk(db, first.id, "yes\nand more");
     claimed = claimNextReadyTask(db)!; // resumes task 1
-    askDeveloper(db, claimed.id, "second?");
+    const second = askDeveloper(db, claimed.id, "second?");
     claimed = claimNextReadyTask(db)!; // task 2
-    askDeveloper(db, claimed.id, "other's?");
+    const others = askDeveloper(db, claimed.id, "other's?");
     const asks = listAsksForTask(db, 1);
     expect(asks).toMatchObject([
-      { id: 1, taskId: 1, seq: 1, question: "first?\nline two", answer: "yes\nand more" },
-      { id: 2, taskId: 1, seq: 2, question: "second?", answer: null, answeredAt: null },
+      { id: first.id, taskId: 1, seq: 1, question: "first?\nline two", answer: "yes\nand more" },
+      { id: second.id, taskId: 1, seq: 2, question: "second?", answer: null, answeredAt: null },
     ]);
     expect(asks[0]!.answeredAt).toMatch(/^\d{4}-/);
-    expect(listAsksForTask(db, 2).map((a) => a.id)).toEqual([3]);
+    expect(listAsksForTask(db, 2)).toMatchObject([{ id: others.id, seq: 1 }]);
     db.close();
   });
 });
@@ -1289,14 +1304,15 @@ describe("backlog", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(17);
+    expect(version(db)).toBe(18);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
-    expect(db.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before.asks);
+    expect(askRows(db)).toEqual(before.asks); // one ask, id 1: its question keeps id 1
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(createTask(db, "next", home, undefined, "backlog")).toMatchObject({ id: 9, state: "backlog" });
     expect(() => db.exec("UPDATE tasks SET state = 'closed'")).toThrow(/CHECK constraint failed/);
-    expect(() => db.exec("INSERT INTO asks (task_id, question) VALUES (99, 'q')")).toThrow(/FOREIGN KEY/);
-    expect(() => db.exec("INSERT INTO asks (task_id, question) VALUES (3, 'q')")).toThrow(/UNIQUE/);
+    const question = (task: number) => `INSERT INTO messages (task_id, kind, body) VALUES (${task}, 'question', 'q')`;
+    expect(() => db.exec(question(99))).toThrow(/FOREIGN KEY/);
+    expect(() => db.exec(question(3))).toThrow(/at most one open question/);
     db.close();
   });
 });
@@ -1314,10 +1330,11 @@ describe("pull requests", () => {
       created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
       session_id TEXT, failure_reason TEXT, dir TEXT, worktree TEXT, branch TEXT, model TEXT
     )`);
+    first.exec(ASKS_TABLE);
     first.exec("INSERT INTO tasks (description) VALUES ('kept'); PRAGMA user_version = 9");
     first.close();
     const db = openDatabase();
-    expect(version(db)).toBe(17);
+    expect(version(db)).toBe(18);
     expect(listTasks(db).map((t) => t.description)).toEqual(["kept"]);
     expect(listPullRequests(db, 1)).toEqual([]);
     db.close();
@@ -1433,11 +1450,12 @@ describe("pull requests", () => {
     registerPullRequest(made, 1, ONE);
     made.close();
     const old = new DatabaseSync(join(home, "switch.db"));
+    old.exec(BACK_TO_ASKS);
     old.exec("ALTER TABLE pull_requests DROP COLUMN nudged_head; ALTER TABLE pull_requests DROP COLUMN nudges; PRAGMA user_version = 16");
     const before = old.prepare("SELECT * FROM pull_requests").all();
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(17);
+    expect(version(db)).toBe(18);
     expect(db.prepare("SELECT * FROM pull_requests").all()).toEqual(
       before.map((row) => ({ ...row, nudged_head: null, nudges: 0 })),
     );
@@ -1515,11 +1533,11 @@ describe("pull requests", () => {
       // In Attention, its only ask already answered by hand in the database: nothing to answer.
       db.exec("UPDATE tasks SET state = 'doing'");
       askDeveloper(db, 1, "q");
-      db.exec("UPDATE asks SET answer = 'x'");
+      db.exec("INSERT INTO messages (task_id, kind, body, answers) VALUES (1, 'developer', 'x', 1)");
       expect(nudgeForFailedChecks(db, pr, "aaa", text)).toEqual(untouched);
       expect(nudgeForFailedChecks(db, 99, "aaa", text)).toEqual(untouched);
       // Not counted: the same commit nudges once the task waits.
-      db.exec("UPDATE asks SET answer = NULL");
+      db.exec("DELETE FROM messages WHERE kind = 'developer'");
       expect(nudgeForFailedChecks(db, pr, "aaa", text)).toMatchObject({ nudged: true, nudge: 1 });
       // A pull request no longer open is left alone.
       handBackAgain(db);
@@ -1672,9 +1690,9 @@ describe("projects", () => {
     };
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(17);
+    expect(version(db)).toBe(18);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
-    expect(db.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before.asks);
+    expect(askRows(db)).toEqual(before.asks); // one ask, id 1: its question keeps id 1
     expect(db.prepare("SELECT * FROM pull_requests ORDER BY id").all()).toEqual(
       before.pullRequests.map((row) => ({ ...row, nudged_head: null, nudges: 0 })),
     );
@@ -1851,12 +1869,12 @@ describe("projects", () => {
     registerPullRequest(db, 1, "https://github.com/a/b/pull/1");
     const before = getTask(db, 1);
     expect(before.state).toBe("doing");
-    const asksBefore = db.prepare("SELECT * FROM asks").all();
+    const asksBefore = askRows(db);
     const { task, from } = moveTask(db, 1, "switch");
     expect(from).toBe("default");
     expect(task).toEqual({ ...before, project: "switch" });
     expect(getTask(db, 1)).toEqual({ ...before, project: "switch" });
-    expect(db.prepare("SELECT * FROM asks").all()).toEqual(asksBefore);
+    expect(askRows(db)).toEqual(asksBefore);
     expect(listPullRequests(db, 1)).toHaveLength(1);
     // The agent can still ask: the task is still Doing.
     askDeveloper(db, 1, "q?");
@@ -2064,6 +2082,7 @@ describe("docs", () => {
     addDoc(made, { task: 1 }, "Plan", "p");
     made.close();
     const old = new DatabaseSync(join(home, "switch.db"));
+    old.exec(BACK_TO_ASKS);
     old.exec(
       "ALTER TABLE pull_requests DROP COLUMN nudged_head; ALTER TABLE pull_requests DROP COLUMN nudges; " +
         "ALTER TABLE docs DROP COLUMN folder; ALTER TABLE tasks DROP COLUMN triage; PRAGMA user_version = 14",
@@ -2071,7 +2090,7 @@ describe("docs", () => {
     const before = old.prepare("SELECT * FROM docs ORDER BY id").all();
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(17);
+    expect(version(db)).toBe(18);
     const after = db.prepare("SELECT * FROM docs ORDER BY id").all() as Record<string, unknown>[];
     expect(after.map(({ folder, ...rest }) => (expect(folder).toBeNull(), rest))).toEqual(before);
     expect(listDocs(db, { project: "demo" }).map((d) => [d.title, d.folder])).toEqual([["Rules", null], ["Plan", null]]);
@@ -2392,6 +2411,7 @@ describe("tasks created by agents", () => {
     createTaskForAgent(made, 1, { description: "follow-up" });
     made.close();
     const old = new DatabaseSync(join(home, "switch.db"));
+    old.exec(BACK_TO_ASKS);
     old.exec(
       "ALTER TABLE pull_requests DROP COLUMN nudged_head; ALTER TABLE pull_requests DROP COLUMN nudges; " +
         "ALTER TABLE tasks DROP COLUMN triage; PRAGMA user_version = 15",
@@ -2399,7 +2419,7 @@ describe("tasks created by agents", () => {
     const before = old.prepare("SELECT * FROM tasks ORDER BY id").all();
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(17);
+    expect(version(db)).toBe(18);
     const after = db.prepare("SELECT * FROM tasks ORDER BY id").all() as Record<string, unknown>[];
     expect(after.map(({ triage, ...rest }) => (expect(triage).toBe(0), rest))).toEqual(before);
     expect(listTasks(db).map((t) => t.triage)).toEqual([false, false]);
@@ -2515,5 +2535,182 @@ describe("taskTitle", () => {
     expect(taskTitle("Fix the build")).toBe("Fix the build");
     expect(taskTitle("\n\n  ## Fix   the\tbuild  \nmore\n")).toBe("Fix the build");
     expect(taskTitle("C# is a language")).toBe("C# is a language");
+  });
+});
+
+describe("the conversation", () => {
+  type Db = ReturnType<typeof openDatabase>;
+  const T = (n: number) => `2026-11-2${n}T10:00:00.000Z`;
+
+  // A database at step 17 with asks interleaved across tasks:
+  // 1 Done, two asks answered and delivered; 2 Ready, its answer not yet delivered;
+  // 3 Attention, an answered ask then an open one; 4 Done with an open ask; 5 no ask.
+  function makeV17Database(): void {
+    const made = openDatabase();
+    for (const d of ["delivered twice", "waiting to resume", "asking again", "closed while asking", "silent"]) {
+      createTask(made, d, home);
+    }
+    made.close();
+    const old = new DatabaseSync(join(home, "switch.db"));
+    old.exec(BACK_TO_ASKS);
+    old.exec(`UPDATE tasks SET state = 'done' WHERE id IN (1, 4);
+      UPDATE tasks SET state = 'attention' WHERE id = 3;
+      UPDATE tasks SET session_id = 's-' || id WHERE id < 5`);
+    const ask = old.prepare(
+      "INSERT INTO asks (task_id, question, created_at, answer, answered_at, delivered_at) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    ask.run(1, "first of 1?", T(0), "yes, 1", T(1), T(2)); //   ask 1
+    ask.run(3, "first of 3?", T(0), "go on, 3", T(1), T(3)); // ask 2
+    ask.run(1, "second of 1?\nwith a second line", T(3), "no, 1", T(4), T(5)); // ask 3
+    ask.run(2, "only of 2?", T(4), "later, 2", T(5), null); // ask 4: answered, not delivered
+    ask.run(4, "open of 4?", T(5), null, null, null); //       ask 5: its task closed
+    ask.run(3, "open of 3?", T(6), null, null, null); //       ask 6
+    old.exec("PRAGMA user_version = 17");
+    old.close();
+  }
+
+  it("upgrades a step-17 database: every question, answer, time and delivery kept in order, labels unchanged, a backup taken", () => {
+    makeV17Database();
+    const old = new DatabaseSync(join(home, "switch.db"), { readOnly: true });
+    const before = old.prepare("SELECT * FROM asks ORDER BY id").all() as Record<string, unknown>[];
+    old.close();
+    const db = openDatabase();
+    expect(version(db)).toBe(18);
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'asks'").get()).toBeUndefined();
+    // Every ask is there, as its question and its answer, the question's id 2·ask − 1.
+    expect(askRows(db)).toEqual(before.map((a) => ({ ...a, id: 2 * (a.id as number) - 1 })));
+    // Each task's conversation, in order: question, answer, question…
+    const said = (task: number) =>
+      listConversation(db, task).map((m) => [m.kind, m.label, m.body, m.createdAt, m.deliveredAt]);
+    expect(said(1)).toEqual([
+      ["question", "1-1", "first of 1?", T(0), null],
+      ["developer", null, "yes, 1", T(1), T(2)],
+      ["question", "1-2", "second of 1?\nwith a second line", T(3), null],
+      ["developer", null, "no, 1", T(4), T(5)],
+    ]);
+    expect(said(2)).toEqual([
+      ["question", "2-1", "only of 2?", T(4), null],
+      ["developer", null, "later, 2", T(5), null],
+    ]);
+    expect(said(3)).toEqual([
+      ["question", "3-1", "first of 3?", T(0), null],
+      ["developer", null, "go on, 3", T(1), T(3)],
+      ["question", "3-2", "open of 3?", T(6), null],
+    ]);
+    expect(said(4)).toEqual([["question", "4-1", "open of 4?", T(5), null]]);
+    expect(said(5)).toEqual([]);
+    // Each answer answers its own question.
+    for (const task of [1, 2, 3]) {
+      const c = listConversation(db, task);
+      for (let i = 1; i < c.length; i += 2) expect(c[i]!.answers).toBe(c[i - 1]!.id);
+    }
+    // The reads mean what the asks meant.
+    expect(listAsksForTask(db, 1).map((a) => [askLabel(a), a.question, a.answer, a.answeredAt])).toEqual([
+      ["1-1", "first of 1?", "yes, 1", T(1)],
+      ["1-2", "second of 1?\nwith a second line", "no, 1", T(4)],
+    ]);
+    expect(listOpenAsks(db).map(askLabel)).toEqual(["3-2"]); // 4-1's task is closed
+    expect(openAskFor(db, 4)).toMatchObject({ seq: 1, question: "open of 4?" });
+    expect(findAskId(db, { taskId: 3, seq: 2 })).toBe(openAskFor(db, 3)!.id);
+    db.exec("UPDATE tasks SET state = 'ready' WHERE id = 2"); // already Ready: the answer waits
+    expect(claimNextReadyTask(db)).toMatchObject({
+      id: 2,
+      sessionId: "s-2",
+      resume: { label: "2-1", question: "only of 2?", answer: "later, 2" },
+    });
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    db.close();
+    const files = readdirSync(join(home, "backups"));
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatch(/^switch-v17-\d{8}T\d{9}Z\.db$/);
+    const copy = new DatabaseSync(join(home, "backups", files[0]!), { readOnly: true });
+    expect(copy.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before);
+    copy.close();
+  });
+
+  it("answers a migrated open question and asks again, labels counting on", () => {
+    makeV17Database();
+    const db = openDatabase();
+    answerAsk(db, openAskFor(db, 3)!.id, "done, 3");
+    expect(claimNextReadyTask(db)!.id).toBe(2); // the older answer first
+    expect(claimNextReadyTask(db)!.resume?.label).toBe("3-2");
+    expect(askLabel(askDeveloper(db, 3, "third of 3?"))).toBe("3-3");
+    expect(listConversation(db, 3).map((m) => m.body)).toEqual([
+      "first of 3?",
+      "go on, 3",
+      "open of 3?",
+      "done, 3",
+      "third of 3?",
+    ]);
+    db.close();
+  });
+
+  describe("the schema", () => {
+    let db: Db;
+    beforeEach(() => {
+      db = openDatabase();
+      createTask(db, "one", home);
+      createTask(db, "two", home);
+    });
+    afterEach(() => db.close());
+    const insert = (cols: string, values: string) => () => db.exec(`INSERT INTO messages (${cols}) VALUES (${values})`);
+
+    it("refuses a second open question of one task, and allows one once the first is answered", () => {
+      insert("task_id, kind, body", "1, 'question', 'a'")();
+      expect(insert("task_id, kind, body", "1, 'question', 'b'")).toThrow(/at most one open question/);
+      insert("task_id, kind, body", "1, 'note', 'notes do not count'")();
+      insert("task_id, kind, body", "1, 'developer', 'neither does context'")();
+      expect(insert("task_id, kind, body", "1, 'question', 'b'")).toThrow(/at most one open question/);
+      insert("task_id, kind, body, answers", "1, 'developer', 'answer', 1")();
+      insert("task_id, kind, body", "1, 'question', 'b'")();
+    });
+
+    it("refuses an answer to a question of another task, to no question, or a second answer", () => {
+      insert("task_id, kind, body", "1, 'question', 'a'")();
+      insert("task_id, kind, body", "1, 'note', 'n'")();
+      expect(insert("task_id, kind, body, answers", "2, 'developer', 'x', 1")).toThrow(/its own task/);
+      expect(insert("task_id, kind, body, answers", "1, 'developer', 'x', 2")).toThrow(/its own task/);
+      expect(insert("task_id, kind, body, answers", "1, 'developer', 'x', 99")).toThrow(/its own task/);
+      insert("task_id, kind, body, answers", "1, 'developer', 'x', 1")();
+      expect(insert("task_id, kind, body, answers", "1, 'developer', 'y', 1")).toThrow(/UNIQUE/);
+    });
+
+    it("refuses an unknown kind, an empty body, an unknown task, and an answer or delivery on anything but a developer message", () => {
+      expect(insert("task_id, kind, body", "1, 'shout', 'x'")).toThrow(/CHECK/);
+      expect(insert("task_id, kind, body", "1, 'note', '  '")).toThrow(/CHECK/);
+      expect(insert("task_id, kind, body", "99, 'note', 'x'")).toThrow(/FOREIGN KEY/);
+      insert("task_id, kind, body", "1, 'question', 'a'")();
+      expect(insert("task_id, kind, body, answers", "1, 'note', 'x', 1")).toThrow(/CHECK/);
+      expect(insert("task_id, kind, body, delivered_at", "1, 'system', 'x', 'now'")).toThrow(/CHECK/);
+      insert("task_id, kind, body, delivered_at", "1, 'developer', 'context, handed over', 'now'")();
+    });
+
+    it("refuses to change a message's task, kind or question, which would undo the rules", () => {
+      insert("task_id, kind, body", "1, 'question', 'a'")();
+      insert("task_id, kind, body, answers", "1, 'developer', 'x', 1")();
+      expect(() => db.exec("UPDATE messages SET answers = NULL WHERE id = 2")).toThrow(/keeps its task/);
+      expect(() => db.exec("UPDATE messages SET kind = 'question' WHERE id = 2")).toThrow(/keeps its task/);
+      expect(() => db.exec("UPDATE messages SET task_id = 2 WHERE id = 1")).toThrow(/keeps its task/);
+      db.exec("UPDATE messages SET delivered_at = 'now' WHERE id = 2");
+    });
+  });
+
+  it("lists every message of a task in order, each kind as stored, and refuses an unknown task", () => {
+    const db = openDatabase();
+    createTask(db, "x", home);
+    claimNextReadyTask(db);
+    db.exec(`INSERT INTO messages (task_id, kind, body) VALUES (1, 'note', 'started'), (1, 'system', 'Paused by you')`);
+    db.exec("INSERT INTO messages (task_id, kind, body) VALUES (1, 'developer', 'some context')");
+    const q = askDeveloper(db, 1, "which?");
+    answerAsk(db, q.id, "that one");
+    expect(listConversation(db, 1)).toMatchObject([
+      { kind: "note", body: "started", label: null, answers: null, deliveredAt: null },
+      { kind: "system", body: "Paused by you", label: null },
+      { kind: "developer", body: "some context", answers: null, deliveredAt: null }, // asking stamps answers only
+      { id: q.id, kind: "question", body: "which?", label: "1-1" },
+      { kind: "developer", body: "that one", answers: q.id, deliveredAt: null },
+    ]);
+    expect(() => listConversation(db, 99)).toThrow(UnknownTaskError);
+    db.close();
   });
 });
