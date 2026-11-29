@@ -12,6 +12,19 @@ import { basename, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import {
   addDoc,
+  addProject,
+  archiveProject,
+  DefaultProjectError,
+  ProjectAlreadyArchivedError,
+  ProjectExistsError,
+  ProjectHasDocsError,
+  ProjectHasOpenTasksError,
+  ProjectHasTasksError,
+  ProjectNameError,
+  ProjectNotArchivedError,
+  removeProject,
+  renameProject,
+  restoreProject,
   answerAsk,
   AskAlreadyAnsweredError,
   askLabel,
@@ -59,6 +72,7 @@ import {
   type DocAuthor,
   type AskKind,
   type Message,
+  type Project,
   type PullRequestState,
   type TaskState,
 } from "../core/index.js";
@@ -86,6 +100,29 @@ export interface ProjectSummary {
   isDefault: boolean;
   /** Its tasks that are not Done or Dropped. */
   openTasks: number;
+}
+
+/** One entry of `GET /api/projects?all=1`, and what each project route that writes answers: a project, archived or not. */
+export interface ProjectDetail extends ProjectSummary {
+  /** When it was archived, as an ISO timestamp (UTC); null while it is active. */
+  archivedAt: string | null;
+}
+
+/** The body of `POST /api/projects`: the new project's name, as `switch project add` takes it. */
+export const NewProjectRequest = z.object({ name: z.string() });
+export type NewProjectRequest = z.infer<typeof NewProjectRequest>;
+
+/** The body of `POST /api/projects/<name>/rename`: the new name, as `switch project rename` takes it. */
+export const RenameProjectRequest = z.object({ name: z.string() });
+export type RenameProjectRequest = z.infer<typeof RenameProjectRequest>;
+
+/** The body of `POST /api/projects/<name>/archive`, `/restore` and `/remove`: nothing to say. */
+export const ProjectActionRequest = z.object({});
+export type ProjectActionRequest = z.infer<typeof ProjectActionRequest>;
+
+/** What `POST /api/projects/<name>/remove` answers: the name of the project that is gone. */
+export interface ProjectRemoved {
+  name: string;
 }
 
 /** One entry of `GET /api/tasks`: a task as the board shows it on a card. */
@@ -404,7 +441,14 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof TaskNotInBacklogError ||
     err instanceof TaskNotFailedError ||
     err instanceof TaskAlreadyInProjectError ||
-    err instanceof ProjectArchivedError
+    err instanceof ProjectArchivedError ||
+    err instanceof ProjectExistsError ||
+    err instanceof DefaultProjectError ||
+    err instanceof ProjectAlreadyArchivedError ||
+    err instanceof ProjectNotArchivedError ||
+    err instanceof ProjectHasOpenTasksError ||
+    err instanceof ProjectHasTasksError ||
+    err instanceof ProjectHasDocsError
   ) {
     return 409;
   }
@@ -414,7 +458,8 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof EmptyModelError ||
     err instanceof WorkingDirectoryError ||
     err instanceof DocTitleError ||
-    err instanceof DocBodyError
+    err instanceof DocBodyError ||
+    err instanceof ProjectNameError
   ) {
     return 400;
   }
@@ -431,6 +476,13 @@ const docDetail = (d: Doc): DocDetail => ({
   writtenBy: d.writtenBy,
   createdAt: d.createdAt,
   updatedAt: d.updatedAt,
+});
+
+const projectDetail = ({ name, isDefault, openTasks, archivedAt }: Project): ProjectDetail => ({
+  name,
+  isDefault,
+  openTasks,
+  archivedAt,
 });
 
 /** A number in an address (a task's or a doc's); undefined when the text is not one. */
@@ -465,11 +517,13 @@ export function pageApp(
     } satisfies StatusResponse),
   );
 
-  // Active projects, in the order they were created.
+  // Active projects, in the order they were created; `?all=1` adds the archived ones, each with when it was archived.
   app.get("/api/projects", (c) =>
-    c.json(
-      listProjects(db).map(({ name, isDefault, openTasks }) => ({ name, isDefault, openTasks })) satisfies ProjectSummary[],
-    ),
+    c.req.query("all") === "1"
+      ? c.json(listProjects(db, { all: true }).map(projectDetail) satisfies ProjectDetail[])
+      : c.json(
+          listProjects(db).map(({ name, isDefault, openTasks }) => ({ name, isDefault, openTasks })) satisfies ProjectSummary[],
+        ),
   );
 
   // The board's tasks, oldest first: `?project=<name>` for one project, else every
@@ -645,6 +699,42 @@ export function pageApp(
   taskAction("move", MoveRequest, (id, { project }) => moveTask(db, id, project).task);
   // Change an open task's model, as `switch task edit` does.
   taskAction("edit", EditTaskRequest, (id, { model }) => editTask(db, id, { model }).task);
+
+  // Add an empty project, as `switch project add` does.
+  app.post("/api/projects", async (c) => {
+    const parsed = NewProjectRequest.safeParse(await body(c));
+    if (!parsed.success) return badBody();
+    try {
+      return c.json(projectDetail(addProject(db, parsed.data.name)) satisfies ProjectDetail);
+    } catch (err) {
+      return refused(err);
+    }
+  });
+
+  /** A route that changes one project, named in the address: its body checked by `schema`, the core's refusals answered as such. */
+  const projectAction = <S extends z.ZodType, R>(action: string, schema: S, change: (name: string, request: z.infer<S>) => R) =>
+    app.post(`/api/projects/:name/${action}`, async (c) => {
+      const parsed = schema.safeParse(await body(c));
+      if (!parsed.success) return badBody();
+      try {
+        return Response.json(change(c.req.param("name"), parsed.data));
+      } catch (err) {
+        return refused(err);
+      }
+    });
+
+  // Give a project a new name, as `switch project rename` does.
+  projectAction("rename", RenameProjectRequest, (name, request): ProjectDetail => projectDetail(renameProject(db, name, request.name)));
+  // Hide a project with no open task, as `switch project archive` does.
+  projectAction("archive", ProjectActionRequest, (name): ProjectDetail => projectDetail(archiveProject(db, name)));
+  // Make an archived project active again, as `switch project restore` does.
+  projectAction("restore", ProjectActionRequest, (name): ProjectDetail => projectDetail(restoreProject(db, name)));
+  // Delete a project that has no task and no doc, as `switch project remove` does.
+  projectAction("remove", ProjectActionRequest, (name): ProjectRemoved => {
+    removeProject(db, name);
+    return { name };
+  });
+
   // A project's docs, its own and its tasks', most recently written first, each task doc with its task.
   // Read in one transaction, so a task named by a doc is there to be read.
   app.get("/api/projects/:name/docs", (c) => {
