@@ -1056,7 +1056,35 @@ describe("agent instructions", () => {
       expect(AGENT_INSTRUCTIONS).toContain(`\`${tool}\``);
     }
     expect(AGENT_INSTRUCTIONS).toContain("`mcp__switch__doc_write`");
-    expect(codeRoutine("b")).toMatch(/with `doc_write` as a doc of this task titled `Plan`.*ask for approval with `ask` in a few lines that name the doc/);
+    expect(codeRoutine("b")).toMatch(/with `doc_write` as a doc of this task titled `Plan`[^]*ask for approval with `ask` in a few lines that name the doc/);
+  });
+
+  it("has the plan always written, and approval asked only when the plan calls for it", () => {
+    const routine = codeRoutine("b");
+    // The plan is written in every case: no "unless" before it.
+    expect(routine).toContain("2. **Plan first.** Before changing any file, work out what you will change");
+    expect(routine).not.toMatch(/Unless the task says/);
+    expect(routine).toContain("Write it for every task, however small the change: a one-line plan is still a plan.");
+    for (const condition of [
+      "the plan has an open question, or a choice between options (a library, a storage format, a boundary, a name);",
+      "it adds a schema step or changes stored data;",
+      "it adds a dependency, a component or a tool;",
+      "it changes the map in `ARCHITECTURE.md` (a component, what one owns, how two connect) or reverses a recorded decision;",
+      "it adds, renames or removes something the user types or sees by name (a command, an option, a route, a tool);",
+      "it deletes or migrates anything;",
+      "the repository's own rules ask for approval;",
+      "you are not confident the plan fits the task as written.",
+    ]) {
+      expect(routine).toContain(`\n   - ${condition}`);
+    }
+    expect(routine).toContain(
+      "If it does, ask for approval with `ask` in a few lines that name the doc, then stop and wait. Otherwise go on to step 3 without asking.",
+    );
+    // The task description forces either way.
+    expect(routine).toContain('"the plan needs approval" means always ask, "the plan is approved in advance" means never ask.');
+    expect(routine).toContain("3. **Implement.** Once the plan is approved, or needs no approval, make the change with tests");
+    // The hand-back says the plan was not reviewed, and names the doc.
+    expect(routine).toMatch(/5\. \*\*Hand it back\.\*\*.*If you went ahead without approval of the plan, say so in one line that names the `Plan` doc\. Then stop\./);
   });
 
   it("has a worktree agent file the problems it notices with file_triage, and still not fix them", () => {
