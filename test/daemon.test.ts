@@ -27,7 +27,7 @@ import {
   AGENT_INSTRUCTIONS,
   RETRY_PROMPT,
   agentInstructions,
-  ciFailureAnswer, conflictAnswer,
+  ciFailureAnswer, conflictAnswer, isAutomaticAnswer,
   codeRoutine,
   KEPT_MESSAGE_HEADING,
   resumePrompt,
@@ -1517,6 +1517,9 @@ describe("daemon and pull requests", () => {
       expect(said(`Task 1: CI failed on ${ONE} (ci), agent nudged (1 of 3, ask 1-1)`)).toHaveLength(1);
       expect(answers()).toEqual([nudge, null]);
       expect(nudge).toMatch(/^Automatic \(Switch\), not written by the developer: CI failed on .*pull\/1 at commit aaaaaaa\./);
+      // The stored answer is recognised as Switch's by the line that wrote it; a developer's is not.
+      expect(isAutomaticAnswer(answers()[0]!)).toBe(true);
+      expect(isAutomaticAnswer("Approved. Automatic (Switch), not written by the developer: no")).toBe(false);
       expect(starts()[1]!.args.slice(0, 2)).toEqual(["-p", resumePrompt("ready to check", nudge)]);
       expect(said("Task 1: doing (resumed with the answer to ask 1-1)")).toHaveLength(1);
       // The same commit still failing nudges nobody again.
@@ -1626,6 +1629,7 @@ describe("daemon and pull requests", () => {
         await until(waitingOn("1-2"), "the nudged agent to ask again");
         const nudge = conflictAnswer(ONE, A, [], 1, 3);
         expect(nudge).toMatch(/^Automatic \(Switch\), not written by the developer: .*pull\/1 has merge conflicts/);
+        expect(isAutomaticAnswer(nudge)).toBe(true);
         expect(said(`Task 1: merge conflicts on ${ONE}, agent nudged (1 of 3, ask 1-1)`)).toHaveLength(1);
         expect(answers()).toEqual([nudge, null]);
         expect(starts()[1]!.args.slice(0, 2)).toEqual(["-p", resumePrompt("ready to check", nudge)]);

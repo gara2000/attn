@@ -32,6 +32,8 @@ import {
   DefaultProjectError,
   EmptyMessageError,
   editTask,
+  flowStats,
+  type FlowStats,
   EmptyDescriptionError,
   EmptyModelError,
   getTask,
@@ -79,6 +81,7 @@ import {
   readDaemonInfo,
 } from "./daemon/control.js";
 import { startDaemon } from "./daemon/index.js";
+import { isAutomaticAnswer } from "./daemon/instructions.js";
 import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
 import { versionString } from "./version.js";
 
@@ -169,6 +172,11 @@ const USAGE = `Usage:
                                   task create puts a task), whether its daemon
                                   runs, its version, the web page's address,
                                   and how many open tasks are in each state
+  switch stats [--days <n>] [--project <name>]
+                                  Where the time of tasks closed as done in the
+                                  last <n> days (default 7) went: not started,
+                                  the agent, waiting on you (by kind of ask),
+                                  for every project or one. It only reads
   switch daemon [--max-agents <n>]
                                   Run the daemon in the foreground (until Ctrl-C)
   switch --version                Print the version and the commit it was built from
@@ -233,6 +241,73 @@ const PROJECT_USAGE = `Usage:
   switch project restore <name>
   switch project remove <name>
 `;
+
+const STATS_USAGE = `Usage: switch stats [--days <n>] [--project <name>]\n`;
+
+/** A length of time in its two largest units, down to seconds: `3 h 12 min`, `4 min`, `42 s`. */
+function duration(ms: number): string {
+  let left = Math.round(ms / 1000);
+  const parts: string[] = [];
+  for (const [unit, size] of [["d", 86400], ["h", 3600], ["min", 60], ["s", 1]] as const) {
+    const n = Math.floor(left / size);
+    left -= n * size;
+    if (parts.length === 1 || n > 0) parts.push(n > 0 ? `${n} ${unit}` : "");
+    if (parts.length === 2) break;
+  }
+  return parts.filter((p) => p !== "").join(" ") || "0 s";
+}
+
+/** Rows as a table: columns padded to their widest cell, two spaces apart, no trailing spaces. */
+function table(rows: string[][]): string {
+  const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
+  return rows.map((r) => r.map((cell, i) => cell.padEnd(widths[i])).join("  ").trimEnd() + "\n").join("");
+}
+
+const KIND_NAMES = { plan: "plan approval", handback: "hand-back", question: "question" } as const;
+
+/** What `switch stats` prints. */
+function statsText(stats: FlowStats): string {
+  const { total } = stats;
+  const where = stats.project === null ? "all projects" : `project ${stats.project}`;
+  const period = `the last ${stats.days === 1 ? "day" : `${stats.days} days`}`;
+  const left =
+    stats.dropped === 0 ? "" : ` (${stats.dropped} dropped task${stats.dropped === 1 ? "" : "s"} not counted)`;
+  if (stats.tasks.length === 0) return `No task closed as done in ${period}, ${where}${left}.\n`;
+  const share = (ms: number): string => (total.leadMs === 0 ? "0%" : `${Math.round((100 * ms) / total.leadMs)}%`);
+  let text = `Done in ${period}, ${where}: ${stats.tasks.length} task${stats.tasks.length === 1 ? "" : "s"}${left}\n\n`;
+  text += table([
+    ["Task", "Lead", "Not started", "Agent", "Waiting on you", "Asks", ""],
+    ...stats.tasks.map((t) => [
+      label(t),
+      duration(t.leadMs),
+      duration(t.notStartedMs),
+      duration(t.agentMs),
+      duration(t.waitingMs),
+      String(t.asks),
+      oneLine(t.title),
+    ]),
+    ["Total", duration(total.leadMs), duration(total.notStartedMs), duration(total.agentMs), duration(total.waitingMs), String(total.asks), ""],
+    ["Share", "", share(total.notStartedMs), share(total.agentMs), share(total.waitingMs), "", ""],
+  ]);
+  if (stats.byKind.length > 0) {
+    text += "\n";
+    text += table([
+      ["Waiting on you, by ask", "Asks", "Total", "Share", "Median"],
+      ...stats.byKind.map((k) => [
+        k.kind === null ? "before kinds" : KIND_NAMES[k.kind],
+        String(k.asks),
+        duration(k.waitMs),
+        share(k.waitMs),
+        duration(k.medianMs),
+      ]),
+    ]);
+  }
+  const perTask = (total.asks / stats.tasks.length).toFixed(1);
+  const medianWait = stats.medianWaitMs === null ? "" : `Median wait per ask: ${duration(stats.medianWaitMs)}. `;
+  text += `\n${medianWait}Asks per task: ${perTask}. Answered by Switch, not counted: ${stats.automatic}.\n`;
+  text += "Agent time includes queueing between runs, waiting for CI and time spent Failed.\n";
+  return text;
+}
 
 /** How a task is shown: its project and its global number, `switch#4`. */
 function label(task: { id: number; project: string }): string {
@@ -497,6 +572,7 @@ async function main(argv: string[]): Promise<number> {
   let noFolder: true | undefined;
   let taskOption: string | undefined;
   let maxAgentsOption: string | undefined;
+  let daysOption: string | undefined;
   try {
     const parsed = parseArgs({
       args: argv,
@@ -521,6 +597,7 @@ async function main(argv: string[]): Promise<number> {
         "no-folder": { type: "boolean" },
         task: { type: "string" },
         "max-agents": { type: "string" },
+        days: { type: "string" },
       },
     });
     positionals = parsed.positionals;
@@ -543,6 +620,7 @@ async function main(argv: string[]): Promise<number> {
     noFolder = parsed.values["no-folder"] === true ? true : undefined;
     taskOption = parsed.values.task;
     maxAgentsOption = parsed.values["max-agents"];
+    daysOption = parsed.values.days;
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n${USAGE}`);
     return 1;
@@ -1007,6 +1085,31 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "doc") {
     return docCommand(rest, { title, file, project, task: taskOption, folder, noFolder });
+  }
+
+  if (command === "stats") {
+    if (rest.length > 0) {
+      process.stderr.write(STATS_USAGE);
+      return 1;
+    }
+    if (daysOption !== undefined && !/^[1-9]\d{0,4}$/.test(daysOption)) {
+      process.stderr.write(`--days must be a whole number of 1 or more, not "${daysOption}".\n`);
+      return 1;
+    }
+    const db = openDatabase();
+    try {
+      const days = daysOption === undefined ? undefined : Number(daysOption);
+      process.stdout.write(statsText(flowStats(db, { days, project, isAutomatic: isAutomaticAnswer })));
+      return 0;
+    } catch (err) {
+      if (err instanceof UnknownProjectError) {
+        process.stderr.write(`${err.message}\n`);
+        return 1;
+      }
+      throw err;
+    } finally {
+      db.close();
+    }
   }
 
   if (command === "start" || command === "stop" || command === "status") {

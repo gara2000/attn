@@ -21,6 +21,7 @@ import {
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
 import { askRows } from "./asks.js";
+import { AUTOMATIC_ANSWER_START } from "../src/daemon/instructions.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let home: string;
@@ -97,7 +98,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 19; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 20; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("task", "list").err).toBe("");
@@ -1737,5 +1738,115 @@ describe("task watch", () => {
     expect(await exited).toBe(0);
     expect(out).toContain("last words");
     expect(out).toContain(`Task ${id} is failed.`);
+  });
+});
+
+describe("stats", () => {
+  // A time `minutes` from now, as SQL, in the form the store writes.
+  const t = (minutes: number) => `strftime('%Y-%m-%dT%H:%M:%fZ','now','${minutes} minutes')`;
+  const closeAs = (id: number, state: string, created: number, started: number, closed: number) =>
+    sql(
+      `UPDATE tasks SET state = '${state}', session_id = 's', created_at = ${t(created)}, started_at = ${t(started)},
+       state_since = ${t(closed)} WHERE id = ${id}`,
+    );
+  const question = (id: number, taskId: number, kind: string | null, asked: number) =>
+    sql(
+      `INSERT INTO messages (id, task_id, kind, body, ask_kind, created_at)
+       VALUES (${id}, ${taskId}, 'question', 'q', ${kind === null ? "NULL" : `'${kind}'`}, ${t(asked)})`,
+    );
+  const answer = (questionId: number, taskId: number, text: string, answered: number) =>
+    sql(
+      `INSERT INTO messages (task_id, kind, body, answers, created_at)
+       VALUES (${taskId}, 'developer', '${text}', ${questionId}, ${t(answered)})`,
+    );
+
+  // default#1: lead 100 min, 20 not started, a plan ask of 30 min and a hand-back
+  // left open 20 min before the close. demo#2: lead 1 day, one ask from before kinds
+  // answered after 2 h and one answered by Switch. default#3 was dropped.
+  function prepare(): void {
+    run("project", "add", "demo");
+    run("task", "create", "first task");
+    run("task", "create", "--project", "demo", "second task");
+    run("task", "create", "given up");
+    closeAs(1, "done", -200, -180, -100);
+    question(1, 1, "plan", -170);
+    answer(1, 1, "Approved.", -140);
+    question(3, 1, "handback", -120);
+    closeAs(2, "done", -3 * 1440, -3 * 1440, -2 * 1440);
+    question(5, 2, null, -3 * 1440 + 60);
+    answer(5, 2, "go on", -3 * 1440 + 180);
+    question(7, 2, "handback", -3 * 1440 + 200);
+    answer(7, 2, `${AUTOMATIC_ANSWER_START} CI failed`, -3 * 1440 + 230);
+    closeAs(3, "dropped", -50, -50, -10);
+  }
+
+  it("prints each closed task's time, the totals and shares, and the waiting by ask kind", () => {
+    prepare();
+    expect(run("stats")).toEqual({
+      code: 0,
+      err: "",
+      out: `Done in the last 7 days, all projects: 2 tasks (1 dropped task not counted)
+
+Task       Lead        Not started  Agent        Waiting on you  Asks
+demo#2     1 d         0 s          22 h         2 h             1     second task
+default#1  1 h 40 min  20 min       30 min       50 min          2     first task
+Total      1 d 1 h     20 min       22 h 30 min  2 h 50 min      3
+Share                  1%           88%          11%
+
+Waiting on you, by ask  Asks  Total   Share  Median
+plan approval           1     30 min  2%     30 min
+hand-back               1     20 min  1%     20 min
+before kinds            1     2 h     8%     2 h
+
+Median wait per ask: 30 min. Asks per task: 1.5. Answered by Switch, not counted: 1.
+Agent time includes queueing between runs, waiting for CI and time spent Failed.
+`,
+    });
+  });
+
+  it("takes a period and a project", () => {
+    prepare();
+    const day = run("stats", "--days", "1");
+    expect(day.out).toMatch(/^Done in the last day, all projects: 1 task \(1 dropped task not counted\)\n/);
+    expect(day.out).toContain("default#1");
+    expect(day.out).not.toContain("demo#2");
+    const demo = run("stats", "--project", "demo");
+    expect(demo.out).toMatch(/^Done in the last 7 days, project demo: 1 task\n/);
+    expect(demo.out).not.toContain("default#1");
+    expect(run("stats", "--days", "1", "--project", "demo")).toEqual({
+      code: 0,
+      err: "",
+      out: "No task closed as done in the last day, project demo.\n",
+    });
+  });
+
+  it("says so when no task was closed", () => {
+    expect(run("stats")).toEqual({ code: 0, err: "", out: "No task closed as done in the last 7 days, all projects.\n" });
+  });
+
+  it.each(["0", "-1", "1.5", "week", ""])("refuses --days %j", (days) => {
+    expect(run("stats", `--days=${days}`)).toEqual({
+      code: 1,
+      out: "",
+      err: `--days must be a whole number of 1 or more, not "${days}".\n`,
+    });
+  });
+
+  it("refuses an unknown project and an argument", () => {
+    expect(run("stats", "--project", "nope")).toMatchObject({ code: 1, out: "", err: "There is no project named nope.\n" });
+    expect(run("stats", "extra")).toEqual({ code: 1, out: "", err: "Usage: switch stats [--days <n>] [--project <name>]\n" });
+  });
+
+  it("only reads: the store is the same after it", () => {
+    prepare();
+    const dump = () => {
+      const db = new DatabaseSync(join(home, "switch.db"));
+      const rows = JSON.stringify([db.prepare("SELECT * FROM tasks").all(), db.prepare("SELECT * FROM messages").all()]);
+      db.close();
+      return rows;
+    };
+    const before = dump();
+    run("stats");
+    expect(dump()).toBe(before);
   });
 });
