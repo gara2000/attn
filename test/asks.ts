@@ -1,0 +1,40 @@
+import type { DatabaseSync } from "node:sqlite";
+
+// Schema step 18 copied the asks table into messages and dropped it. A test that
+// builds a database at an older version creates the asks table of steps 3 and 4
+// (ASKS_TABLE), or, on a database just made at the current version, puts it back
+// in place of messages (BACK_TO_ASKS).
+export const ASKS_TABLE = `CREATE TABLE asks (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id     INTEGER NOT NULL REFERENCES tasks(id),
+    question    TEXT NOT NULL CHECK (length(trim(question)) > 0),
+    answer      TEXT,
+    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    answered_at TEXT,
+    delivered_at TEXT
+  );
+  CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
+export const BACK_TO_ASKS = `DROP TABLE messages; ${ASKS_TABLE}`;
+
+/** One question of the messages table with its answer, in the shape an asks row had; `id` is the question's. */
+export interface AskRow {
+  id: number;
+  task_id: number;
+  question: string;
+  answer: string | null;
+  created_at: string;
+  answered_at: string | null;
+  delivered_at: string | null;
+}
+
+/** Every question with its answer, oldest first, as asks rows read; `where` filters on the question `q`. */
+export function askRows(db: DatabaseSync, where = "1"): AskRow[] {
+  return db
+    .prepare(
+      `SELECT q.id, q.task_id, q.body AS question, d.body AS answer, q.created_at,
+              d.created_at AS answered_at, d.delivered_at
+       FROM messages q LEFT JOIN messages d ON d.answers = q.id
+       WHERE q.kind = 'question' AND (${where}) ORDER BY q.id`,
+    )
+    .all() as unknown as AskRow[];
+}
