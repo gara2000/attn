@@ -99,7 +99,7 @@ test("an ask answered from the CLI disappears from the page by itself", async ({
   await mark(page);
   await first.getByRole("textbox").fill("about to answer here");
 
-  sw("ask", "answer", `${id}-1`, "dogs");
+  sw("task", "tell", String(id), "dogs");
   await expect(first).toHaveCount(0, { timeout: 5_000 });
   await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 10_000 });
   await expect(ask(page, `${id}-2`).getByRole("textbox")).toHaveValue("");

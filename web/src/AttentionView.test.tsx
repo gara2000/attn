@@ -95,9 +95,9 @@ beforeEach(() => {
           refuseNext = undefined;
           return Response.json({ error }, { status });
         }
-        const answered = /^\/api\/asks\/(\d+-\d+)\/answer$/.exec(pathname);
+        const told = /^\/api\/tasks\/(\d+)\/messages$/.exec(pathname);
         const closed = /^\/api\/tasks\/(\d+)\/close$/.exec(pathname);
-        if (answered) asks = asks.filter((a) => a.label !== answered[1]);
+        if (told) asks = asks.filter((a) => a.taskId !== Number(told[1]));
         else if (closed) asks = asks.filter((a) => a.taskId !== Number(closed[1]));
         else return Response.json({ error: "Not found" }, { status: 404 });
         return Response.json({});
@@ -187,7 +187,7 @@ describe("the Attention screen", () => {
     type("3-1", "tea");
     press("3-1", "Answer");
     await waitFor(() => expect(shown()).toEqual(["7-1"]));
-    expect(posts).toEqual([{ path: "/api/asks/3-1/answer", contentType: "application/json", body: { text: "tea" } }]);
+    expect(posts).toEqual([{ path: "/api/tasks/3/messages", contentType: "application/json", body: { text: "tea" } }]);
     // The box of the next ask starts empty.
     expect((within(item("7-1")).getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
   });
@@ -207,8 +207,8 @@ describe("the Attention screen", () => {
     fireEvent.keyDown(within(item("7-1")).getByRole("textbox"), { key: "Enter", ctrlKey: true });
     expect(await screen.findByText("Nothing is waiting for you.")).toBeTruthy();
     expect(posts).toEqual([
-      { path: "/api/asks/3-1/answer", contentType: "application/json", body: { text: "tea" } },
-      { path: "/api/asks/7-1/answer", contentType: "application/json", body: { text: "coffee" } },
+      { path: "/api/tasks/3/messages", contentType: "application/json", body: { text: "tea" } },
+      { path: "/api/tasks/7/messages", contentType: "application/json", body: { text: "coffee" } },
     ]);
   });
 
@@ -219,7 +219,7 @@ describe("the Attention screen", () => {
     type("3-1", "half a thought");
     press("3-1", "Approve");
     expect(await screen.findByText("Nothing is waiting for you.")).toBeTruthy();
-    expect(posts).toEqual([{ path: "/api/asks/3-1/answer", contentType: "application/json", body: { text: "Approved." } }]);
+    expect(posts).toEqual([{ path: "/api/tasks/3/messages", contentType: "application/json", body: { text: "Approved." } }]);
   });
 
   it("closes the task as Done only after a confirmation, which can be cancelled", async () => {
@@ -249,10 +249,10 @@ describe("the Attention screen", () => {
     asks = [ask(3)];
     open();
     await waitFor(() => expect(shown()).toEqual(["3-1"]));
-    refuseNext = { status: 409, error: "Ask 3-1 is already answered." };
+    refuseNext = { status: 409, error: "default#3 is closed." };
     type("3-1", "tea, I think");
     press("3-1", "Answer");
-    expect((await within(item("3-1")).findByRole("alert")).textContent).toBe("Ask 3-1 is already answered.");
+    expect((await within(item("3-1")).findByRole("alert")).textContent).toBe("default#3 is closed.");
     expect((within(item("3-1")).getByRole("textbox") as HTMLTextAreaElement).value).toBe("tea, I think");
 
     refuseNext = { status: 409, error: "An agent is working on task 3; it can be closed once the agent hands it back." };
@@ -345,7 +345,7 @@ describe("the task page's answer box", () => {
     fireEvent.change(within(box).getByRole("textbox"), { target: { value: "tea" } });
     fireEvent.click(within(box).getByRole("button", { name: "Answer" }));
     await waitFor(() => expect(item("3-1").querySelector("[data-answer]")?.textContent).toContain("tea"));
-    expect(posts).toEqual([{ path: "/api/asks/3-1/answer", contentType: "application/json", body: { text: "tea" } }]);
+    expect(posts).toEqual([{ path: "/api/tasks/3/messages", contentType: "application/json", body: { text: "tea" } }]);
     expect(screen.queryByRole("form")).toBeNull();
     expect(document.title).toBe("Switch");
   });
@@ -361,7 +361,7 @@ describe("the task page's answer box", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close as Done" }));
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts.map((p) => [p.path, p.body])).toEqual([
-      ["/api/asks/3-1/answer", { text: "Approved." }],
+      ["/api/tasks/3/messages", { text: "Approved." }],
       ["/api/tasks/7/close", {}],
     ]);
   });

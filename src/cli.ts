@@ -21,9 +21,8 @@ import {
   removeDoc,
   UnknownDocError,
   TaskDocFolderError,
-  AskAlreadyAnsweredError,
   BackupFailedError,
-  answerAsk,
+  tellTask,
   askLabel,
   findAskId,
   parseAskLabel,
@@ -31,7 +30,7 @@ import {
   countOpenTasks,
   createTask,
   DefaultProjectError,
-  EmptyAnswerError,
+  EmptyMessageError,
   editTask,
   flowStats,
   type FlowStats,
@@ -65,7 +64,7 @@ import {
   TaskDoingError,
   TaskNotFailedError,
   TaskNotInBacklogError,
-  TaskNotInAttentionError,
+  TaskIsClosedError,
   UnknownAskError,
   UnknownProjectError,
   UnknownTaskError,
@@ -103,7 +102,15 @@ const USAGE = `Usage:
                                   archived projects too; --project: that
                                   project's only)
   switch task show <task-id>      Show a task: its details, full description, and
-                                  every ask with its answer
+                                  its conversation: every ask with its answer,
+                                  and your messages
+  switch task tell <task-id> "<text>"
+  switch task tell <task-id> --file <path>
+                                  Tell a task something (--file -: from standard
+                                  input). Waiting on a question, it is the answer
+                                  and the agent resumes; otherwise it is kept and
+                                  given to the agent at its next run, starting
+                                  nothing by itself. A closed task refuses it
   switch task ready <task-id>     Release a backlog task: set it Ready
   switch task move <task-id> <project>
                                   Move a task, in any state, to another project
@@ -130,10 +137,6 @@ const USAGE = `Usage:
   switch ask list                 List the questions agents are waiting on
   switch ask show <ask>           Show one ask (e.g. 3-1): its task, the question,
                                   and your answer
-  switch ask answer <ask> "<text>"
-                                  Answer an ask; the agent resumes with it
-  switch ask answer <ask> --file <path>
-                                  Answer from a file (--file -: from standard input)
   switch project add <name>       Create a project (lowercase letters, digits and
                                   hyphens, up to 32)
   switch project list [--all]     List projects and their open tasks (--all:
@@ -179,7 +182,7 @@ const USAGE = `Usage:
   switch --version                Print the version and the commit it was built from
 `;
 
-const ANSWER_USAGE = `Usage: switch ask answer <ask> "<text>"\n       switch ask answer <ask> --file <path>\n`;
+const TELL_USAGE = `Usage: switch task tell <task-id> "<text>"\n       switch task tell <task-id> --file <path>\n`;
 const SHOW_USAGE = `Usage: switch task show <task-id>\n`;
 const ASK_SHOW_USAGE = `Usage: switch ask show <ask>\n`;
 const CLOSE_USAGE = `Usage: switch task close <task-id> [--drop]\n`;
@@ -199,6 +202,7 @@ const TASK_USAGE = `Usage:
   switch task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] "<description>" | --file <path>
   switch task list [--all] [--project <name>]
   switch task show <task-id>
+  switch task tell <task-id> "<text>" | --file <path>
   switch task ready <task-id>
   switch task move <task-id> <project>
   switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]
@@ -209,13 +213,12 @@ const TASK_USAGE = `Usage:
 const ASK_USAGE = `Usage:
   switch ask list
   switch ask show <ask>
-  switch ask answer <ask> "<text>" | --file <path>
 `;
 
 // The subcommands of `switch task` and `switch ask`, with the usage printed for a missing or unknown one.
 const GROUPS: Record<string, { subcommands: string[]; usage: string }> = {
-  task: { subcommands: ["create", "list", "show", "ready", "move", "edit", "close", "retry", "watch"], usage: TASK_USAGE },
-  ask: { subcommands: ["list", "show", "answer"], usage: ASK_USAGE },
+  task: { subcommands: ["create", "list", "show", "tell", "ready", "move", "edit", "close", "retry", "watch"], usage: TASK_USAGE },
+  ask: { subcommands: ["list", "show"], usage: ASK_USAGE },
 };
 
 // The commands that moved under `task` and `ask`, with the form that replaces each.
@@ -228,7 +231,7 @@ const MOVED: Record<string, string> = {
   close: "task close",
   retry: "task retry",
   asks: "ask list",
-  answer: "ask answer",
+  answer: "task tell",
 };
 const PROJECT_USAGE = `Usage:
   switch project add <name>
@@ -639,6 +642,12 @@ async function main(argv: string[]): Promise<number> {
     return 1;
   }
 
+  // One path to talk to a task (ADR 0006): answering an ask became telling its task.
+  if (command === "ask" && rest[0] === "answer") {
+    process.stderr.write(`switch ask answer was removed: use switch task tell <task-id> "<text>". A message to a task waiting on a question is its answer.\n`);
+    return 1;
+  }
+
   // `task <sub>` and `ask <sub>` become the command "task <sub>" / "ask <sub>".
   if (Object.hasOwn(GROUPS, command)) {
     const group = GROUPS[command]!;
@@ -831,27 +840,31 @@ async function main(argv: string[]): Promise<number> {
         const status = answered.has(m.id) ? "" : task.state === "attention" ? " (waiting for your answer)" : " (never answered)";
         lines.push("", rule(`Ask ${m.label} · ${m.askKind}${status}`), m.body);
       } else if (m.kind === "developer" && m.answers !== null) {
-        lines.push("", "Your answer:", m.body);
+        // An answer is stamped when the run carrying it asks again or ends: during that run it is with the agent.
+        const waiting = m.deliveredAt === null && task.state !== "doing" ? " (not handed over yet)" : "";
+        lines.push("", `Your answer${waiting}:`, m.body);
+      } else if (m.kind === "developer") {
+        // Context you sent, kept for the agent's next run and stamped when that run is launched.
+        lines.push("", rule(`Your message${m.deliveredAt === null ? " (not handed over yet)" : ""}`), m.body);
       } else {
-        // Kinds with no writer yet (ADR 0006): the agent's notes, your context, Switch's lines.
-        lines.push("", rule(m.kind === "note" ? "Note" : m.kind === "developer" ? "You" : "Switch"), m.body);
+        // Kinds with no writer yet (ADR 0006): the agent's notes, Switch's lines.
+        lines.push("", rule(m.kind === "note" ? "Note" : "Switch"), m.body);
       }
     }
     process.stdout.write(lines.join("\n") + "\n");
     return 0;
   }
 
-  if (command === "ask answer") {
+  if (command === "task tell") {
     const [id, ...words] = rest;
-    const label = id === undefined ? undefined : parseAskLabel(id);
-    if (id === undefined || label === undefined || (words.length === 0 && file === undefined)) {
-      process.stderr.write(ANSWER_USAGE);
+    if (id === undefined || !/^[1-9]\d*$/.test(id) || (words.length === 0 && file === undefined)) {
+      process.stderr.write(TELL_USAGE);
       return 1;
     }
     let text = words.join(" ");
     if (file !== undefined) {
       if (words.length > 0) {
-        process.stderr.write("Give the answer either as text or with --file, not both.\n");
+        process.stderr.write("Give the message either as text or with --file, not both.\n");
         return 1;
       }
       const read = await readSource(file);
@@ -860,24 +873,26 @@ async function main(argv: string[]): Promise<number> {
         return 1;
       }
       if (read.text.trim() === "") {
-        process.stderr.write(`The answer is empty: ${file === "-" ? "standard input" : file} has no text.\n`);
+        process.stderr.write(`The message is empty: ${file === "-" ? "standard input" : file} has no text.\n`);
         return 1;
       }
       text = read.text;
     }
     const db = openDatabase();
     try {
-      const askId = findAskId(db, label);
-      if (askId === undefined) throw new UnknownAskError(id);
-      const ask = answerAsk(db, askId, text);
-      process.stdout.write(`Answered ask ${askLabel(ask)}. Task ${ask.taskId} is ready for the agent.\n`);
+      const told = tellTask(db, Number(id), text);
+      const name = label(told.task);
+      process.stdout.write(
+        told.outcome === "answered"
+          ? `Answered ${name} (question ${told.label}). Its agent resumes.\n`
+          : told.running
+            ? `Kept for ${name}. Its agent gets it at its next run.\n`
+            : `Kept for ${name}. Its agent gets it when it next runs.\n`,
+      );
       return 0;
     } catch (err) {
       const refused =
-        err instanceof UnknownAskError ||
-        err instanceof AskAlreadyAnsweredError ||
-        err instanceof TaskNotInAttentionError ||
-        err instanceof EmptyAnswerError;
+        err instanceof UnknownTaskError || err instanceof TaskIsClosedError || err instanceof EmptyMessageError;
       if (!refused) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;
@@ -885,6 +900,7 @@ async function main(argv: string[]): Promise<number> {
       db.close();
     }
   }
+
 
   if (command === "task close") {
     const [id, ...extra] = rest;

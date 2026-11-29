@@ -777,11 +777,19 @@ export interface Resume {
   answer: string;
 }
 
+/** A message the developer sent a task as context, not yet handed to its agent. */
+export interface KeptMessage {
+  id: number;
+  body: string;
+  createdAt: string;
+}
+
 /**
  * A task just set to Doing. `resume` is present when it resumes with an answer;
- * `retry` is true when it continues a session after a failed run.
+ * `retry` is true when it continues a session after a failed run. `kept` holds the
+ * developer's messages waiting for this run, oldest first (often none).
  */
-export type ClaimedTask = Task & { resume?: Resume; retry?: boolean };
+export type ClaimedTask = Task & { resume?: Resume; retry?: boolean; kept: KeptMessage[] };
 
 /** The directories agents are running in, for the claim to keep clear of. */
 export interface BusyDirectories {
@@ -831,6 +839,7 @@ export function claimNextReadyTask(
       claimed = {
         ...toTask(row),
         resume: { askId: answered.id, label: `${answered.task_id}-${answered.seq}`, question: answered.question, answer: answered.answer },
+        kept: [],
       };
     }
     if (claimed === undefined) {
@@ -845,7 +854,7 @@ export function claimNextReadyTask(
            RETURNING ${COLUMNS}`,
         )
         .get(...busyArgs) as unknown as TaskRow | undefined;
-      if (row !== undefined) claimed = { ...toTask(row), retry: true };
+      if (row !== undefined) claimed = { ...toTask(row), retry: true, kept: [] };
     }
     if (claimed === undefined) {
       const row = db
@@ -857,7 +866,16 @@ export function claimNextReadyTask(
            RETURNING ${COLUMNS}`,
         )
         .get(randomUUID(), ...busyArgs) as unknown as TaskRow | undefined;
-      if (row !== undefined) claimed = toTask(row);
+      if (row !== undefined) claimed = { ...toTask(row), kept: [] };
+    }
+    if (claimed !== undefined) {
+      claimed.kept = db
+        .prepare(
+          `SELECT id, body, created_at AS createdAt FROM messages
+           WHERE task_id = ? AND kind = 'developer' AND answers IS NULL AND delivered_at IS NULL
+           ORDER BY id ASC`,
+        )
+        .all(claimed.id) as unknown as KeptMessage[];
     }
     db.exec("COMMIT");
     return claimed;
@@ -979,6 +997,16 @@ export function markDelivered(db: DatabaseSync, askId: number): void {
     `UPDATE messages SET delivered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
      WHERE answers = ? AND delivered_at IS NULL`,
   ).run(askId);
+}
+
+// Stamp the developer's kept messages handed over: the run carrying them was
+// launched. Only these ids, so a message sent during the run waits for the next.
+export function markHandedOver(db: DatabaseSync, ids: readonly number[]): void {
+  const stamp = db.prepare(
+    `UPDATE messages SET delivered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+     WHERE id = ? AND kind = 'developer' AND answers IS NULL AND delivered_at IS NULL`,
+  );
+  for (const id of ids) stamp.run(id);
 }
 
 /**
@@ -1252,40 +1280,51 @@ export class UnknownAskError extends Error {
   }
 }
 
-export class AskAlreadyAnsweredError extends Error {
-  constructor(askId: number | string) {
-    super(`Ask ${askId} is already answered.`);
-    this.name = "AskAlreadyAnsweredError";
+export class EmptyMessageError extends Error {
+  constructor() {
+    super("The message is empty. Write what the agent should know.");
+    this.name = "EmptyMessageError";
   }
 }
 
-export class TaskNotInAttentionError extends Error {
-  constructor(askId: number | string, taskId: number, state: string) {
-    super(`Ask ${askId} cannot be answered: task ${taskId} is ${state}, not attention.`);
-    this.name = "TaskNotInAttentionError";
+export class TaskIsClosedError extends Error {
+  constructor(task: { id: number; project: string }) {
+    super(`${task.project}#${task.id} is closed.`);
+    this.name = "TaskIsClosedError";
   }
 }
 
-// Store the developer's answer and set the task back to Ready, together or not at all.
-export function answerAsk(db: DatabaseSync, askId: number, text: string): AnsweredAsk {
+/**
+ * What a message to a task turned out to be (ADR 0006): the answer to its open
+ * question (`answered`, the task back in Ready), or context kept for its next run
+ * (`kept`; `running` when an agent is at work on it now).
+ */
+export type TellResult =
+  | { outcome: "answered"; task: Task; label: string }
+  | { outcome: "kept"; task: Task; running: boolean };
+
+// Tell a task something. In one transaction, the task's situation decides what the
+// message is: the answer when it waits in Attention on an open question (stored as
+// before: the task goes back to Ready and is resumed first), context otherwise,
+// kept for its next run and starting nothing. A closed task refuses it.
+export function tellTask(db: DatabaseSync, taskId: number, text: string): TellResult {
+  const body = text.trim();
   db.exec("BEGIN IMMEDIATE");
   try {
-    const ask = db
-      .prepare(
-        `SELECT q.id, q.task_id, ${SEQ_Q},
-                (SELECT d.body FROM messages d WHERE d.answers = q.id) AS answer, t.state
-         FROM messages q JOIN tasks t ON t.id = q.task_id WHERE q.id = ? AND q.kind = 'question'`,
-      )
-      .get(askId) as { id: number; task_id: number; seq: number; answer: string | null; state: TaskState } | undefined;
-    if (ask === undefined) throw new UnknownAskError(askId);
-    const label = `${ask.task_id}-${ask.seq}`;
-    if (ask.answer !== null) throw new AskAlreadyAnsweredError(label);
-    if (ask.state !== "attention") throw new TaskNotInAttentionError(label, ask.task_id, ask.state);
-    const answer = text.trim();
-    if (answer === "") throw new EmptyAnswerError();
-    const answered = storeAnswer(db, ask, answer);
+    const task = getTask(db, taskId);
+    if (task.state === "done" || task.state === "dropped") throw new TaskIsClosedError(task);
+    if (body === "") throw new EmptyMessageError();
+    let result: TellResult;
+    const ask = task.state === "attention" ? openAskFor(db, taskId) : undefined;
+    if (ask !== undefined) {
+      storeAnswer(db, { id: ask.id, task_id: ask.taskId, seq: ask.seq }, body);
+      result = { outcome: "answered", task: getTask(db, taskId), label: askLabel(ask) };
+    } else {
+      db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'developer', ?)").run(taskId, body);
+      result = { outcome: "kept", task, running: task.state === "doing" };
+    }
     db.exec("COMMIT");
-    return answered;
+    return result;
   } catch (err) {
     db.exec("ROLLBACK");
     throw err;

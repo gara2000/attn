@@ -25,8 +25,6 @@ import {
   removeProject,
   renameProject,
   restoreProject,
-  answerAsk,
-  AskAlreadyAnsweredError,
   askLabel,
   closeTask,
   countOpenTasks,
@@ -36,11 +34,10 @@ import {
   DocTitleTakenError,
   editDoc,
   createTask,
-  EmptyAnswerError,
+  EmptyMessageError,
   EmptyDescriptionError,
   editTask,
   EmptyModelError,
-  findAskId,
   getDoc,
   getTask,
   listConversation,
@@ -51,7 +48,6 @@ import {
   listTaskDirs,
   listTasks,
   moveTask,
-  parseAskLabel,
   ProjectArchivedError,
   removeDoc,
   readyTask,
@@ -60,10 +56,10 @@ import {
   TaskAlreadyInProjectError,
   TaskDoingError,
   TaskNotFailedError,
-  TaskNotInAttentionError,
+  TaskIsClosedError,
+  tellTask,
   TaskNotInBacklogError,
   taskTitle,
-  UnknownAskError,
   UnknownDocError,
   UnknownProjectError,
   UnknownTaskError,
@@ -180,7 +176,7 @@ export interface TaskDetail {
   failureReason: string | null;
   /** Every ask, oldest first. `answer` and `answeredAt` are null while it is open. */
   asks: {
-    /** The name `switch ask answer` takes, e.g. "3-1". */
+    /** The name `switch ask show` takes, e.g. "3-1". */
     label: string;
     /** What the ask wants from the developer, fixed when asked. */
     kind: AskKind;
@@ -197,7 +193,7 @@ export interface TaskDetail {
 
 /** One entry of `GET /api/asks`: an ask waiting for the developer, as `switch ask list` shows it. */
 export interface OpenAskSummary {
-  /** The name the answer route and `switch ask answer` take, e.g. "3-1". */
+  /** The name `switch ask show` takes, e.g. "3-1". */
   label: string;
   /** Its task's number, project and first line. */
   taskId: number;
@@ -210,17 +206,18 @@ export interface OpenAskSummary {
   createdAt: string;
 }
 
-/** The body of `POST /api/asks/<label>/answer`. */
-export const AnswerRequest = z.object({ text: z.string() });
-export type AnswerRequest = z.infer<typeof AnswerRequest>;
+/** The body of `POST /api/tasks/<number>/messages`: a message to the task. */
+export const MessageRequest = z.object({ text: z.string() });
+export type MessageRequest = z.infer<typeof MessageRequest>;
 
-/** What `POST /api/asks/<label>/answer` answers: the ask, now answered, and its task back in Ready. */
-export interface AnswerResponse {
-  label: string;
-  taskId: number;
-  answer: string;
-  answeredAt: string;
-}
+/**
+ * What `POST /api/tasks/<number>/messages` answers: what the message turned out to
+ * be (`answered`: the answer to the question `label`, the task back in Ready; `kept`:
+ * context for the agent's next run) and the task as it is now.
+ */
+export type MessageResponse =
+  | { outcome: "answered"; label: string; id: number; project: string; state: TaskState }
+  | { outcome: "kept"; id: number; project: string; state: TaskState };
 
 /** What every route that changes a task answers: the task as it is now. */
 export interface TaskChanged {
@@ -424,12 +421,10 @@ function protection(port: () => number): MiddlewareHandler {
 /**
  * The status a refusal by the core answers with; its message goes along as it is.
  * 404: the thing named does not exist. 409: it exists but is not in a state that
- * allows this (answered from the CLI meanwhile, no longer in Attention, an agent
- * at work, already closed). 400: the request itself is wrong.
+ * allows this (an agent at work, already closed). 400: the request itself is wrong.
  */
 function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
   if (
-    err instanceof UnknownAskError ||
     err instanceof UnknownTaskError ||
     err instanceof UnknownDocError ||
     err instanceof UnknownProjectError
@@ -437,8 +432,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     return 404;
   }
   if (
-    err instanceof AskAlreadyAnsweredError ||
-    err instanceof TaskNotInAttentionError ||
+    err instanceof TaskIsClosedError ||
     err instanceof TaskDoingError ||
     err instanceof TaskAlreadyClosedError ||
     err instanceof DocChangedError ||
@@ -458,7 +452,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     return 409;
   }
   if (
-    err instanceof EmptyAnswerError ||
+    err instanceof EmptyMessageError ||
     err instanceof EmptyDescriptionError ||
     err instanceof EmptyModelError ||
     err instanceof WorkingDirectoryError ||
@@ -632,22 +626,22 @@ export function pageApp(
   /** The request's body as JSON; undefined when it is not JSON at all, which no schema accepts. */
   const body = (c: { req: { json(): Promise<unknown> } }) => c.req.json().catch(() => undefined);
 
-  // Answer an ask, as `switch ask answer` does: the task goes back to Ready and the daemon resumes its agent.
-  app.post("/api/asks/:label/answer", async (c) => {
-    const parsed = AnswerRequest.safeParse(await body(c));
+  // Tell a task something, as `switch task tell` does: the answer to its open
+  // question (the daemon resumes its agent), else context kept for its next run.
+  app.post("/api/tasks/:number/messages", async (c) => {
+    const parsed = MessageRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
-    const name = c.req.param("label");
-    const label = parseAskLabel(name);
+    const text = c.req.param("number");
+    const number = taskNumber(text);
+    if (number === undefined) return c.json({ error: `No such task: ${text}` } satisfies ErrorResponse, 404);
     try {
-      const askId = label === undefined ? undefined : findAskId(db, label);
-      if (askId === undefined) throw new UnknownAskError(name);
-      const ask = answerAsk(db, askId, parsed.data.text);
-      return c.json({
-        label: askLabel(ask),
-        taskId: ask.taskId,
-        answer: ask.answer,
-        answeredAt: ask.answeredAt,
-      } satisfies AnswerResponse);
+      const told = tellTask(db, number, parsed.data.text);
+      const { id, project, state } = told.task;
+      return c.json(
+        (told.outcome === "answered"
+          ? { outcome: "answered", label: told.label, id, project, state }
+          : { outcome: "kept", id, project, state }) satisfies MessageResponse,
+      );
     } catch (err) {
       return refused(err);
     }

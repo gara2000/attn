@@ -106,3 +106,14 @@ export function conflictAnswer(
 ${failed}
 Merge the base branch into your branch (\`git fetch\`, then \`git merge origin/<base>\`), resolve the conflicts keeping both sides' intent, run the repository's checks, and push. Then report again with \`ask\`. You will not be told again about this commit. This is automatic nudge ${nudge} of ${max} for this pull request${nudge >= max ? ": there will be no other, so if the conflicts remain, say so in your ask" : ""}.`;
 }
+
+// The heading over each message the developer sent as context (not an answer),
+// kept until this run: it says who wrote it and that no question waits on it.
+export const KEPT_MESSAGE_HEADING =
+  "A message from the developer. It is not an answer to a question: take it into account as you continue.";
+
+// A run's prompt with the developer's kept messages after it, oldest first, each
+// under its heading. Without messages the prompt is unchanged.
+export function withKeptMessages(prompt: string, messages: readonly string[]): string {
+  return [prompt, ...messages.map((m) => `---\n\n${KEPT_MESSAGE_HEADING}\n\n${m}`)].join("\n\n");
+}

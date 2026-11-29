@@ -27,6 +27,7 @@ import {
   interruptTask,
   isDirectory,
   markDelivered,
+  markHandedOver,
   MAX_CI_NUDGES,
   nudgeForFailedChecks,
   openDatabase,
@@ -47,7 +48,7 @@ import {
 } from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { pullRequestStatus } from "./github.js";
-import { RETRY_PROMPT, agentInstructions, ciFailureAnswer, conflictAnswer, resumePrompt } from "./instructions.js";
+import { RETRY_PROMPT, agentInstructions, ciFailureAnswer, conflictAnswer, resumePrompt, withKeptMessages } from "./instructions.js";
 import { askTitle, createNotifier, failureTitle } from "./notify.js";
 
 export interface DaemonOptions {
@@ -309,7 +310,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
 
   // Start the task's agent. When the task fails before an agent runs, none is added to `agents`.
   async function launch(task: ClaimedTask): Promise<void> {
-    const { resume, retry } = task;
+    const { resume, retry, kept } = task;
     // Tasks created before directories were recorded run where the daemon runs.
     const dir = task.dir ?? process.cwd();
     const how =
@@ -320,7 +321,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           : `session ${task.sessionId}`;
     // The task's own model, else SWITCH_MODEL, else Claude Code's default.
     const model = task.model ?? (process.env.SWITCH_MODEL || null);
-    say(`Task ${task.id}: doing (${how}) in ${dir}${model ? ` on model ${model}` : ""}`);
+    const messages = kept.length > 0 ? `, with ${kept.length} message(s)` : "";
+    say(`Task ${task.id}: doing (${how}${messages}) in ${dir}${model ? ` on model ${model}` : ""}`);
     if (!isDirectory(dir)) {
       fail(task.id, `working directory not found: ${dir}`);
       return;
@@ -350,12 +352,14 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // The prompt stays right after -p: --mcp-config takes a list and would swallow it.
     // A resumed or retried run continues the existing session: Claude Code refuses
     // --session-id for it.
+    // The developer's kept messages go after the prompt, whichever kind of run this is.
+    const prompt = (base: string) => withKeptMessages(base, kept.map((m) => m.body));
     const args =
       resume !== undefined
-        ? ["-p", resumePrompt(resume.question, resume.answer), "--resume", task.sessionId!]
+        ? ["-p", prompt(resumePrompt(resume.question, resume.answer)), "--resume", task.sessionId!]
         : retry
-          ? ["-p", RETRY_PROMPT, "--resume", task.sessionId!]
-          : ["-p", task.description, "--session-id", task.sessionId!];
+          ? ["-p", prompt(RETRY_PROMPT), "--resume", task.sessionId!]
+          : ["-p", prompt(task.description), "--session-id", task.sessionId!];
     args.push(
       "--output-format",
       "stream-json",
@@ -373,6 +377,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // Recorded so the next daemon can stop this agent if this one dies without doing so.
     const runPidFile = join(home, "runs", `task-${task.id}.pid`);
     if (child.pid !== undefined) writeFileSync(runPidFile, `${child.pid}\n${task.sessionId}\n`);
+    // Launched: the kept messages are in its prompt, handed over once and for all.
+    if (child.pid !== undefined) markHandedOver(db, kept.map((m) => m.id));
     const finished = new Promise<void>((resolve) => {
       let settled = false;
       const end = (reason: string) => {

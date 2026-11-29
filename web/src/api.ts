@@ -1,13 +1,13 @@
 // The API's shapes are written once, in the server code, and imported here type-only.
 import type { AskKind, TaskState } from "../../src/core/index.js";
 import type {
-  AnswerRequest,
-  AnswerResponse,
   CloseRequest,
   CreateRequest,
   DeleteDocRequest,
   DocDetail,
   DocSummary,
+  MessageRequest,
+  MessageResponse,
   EditDocRequest,
   EditTaskRequest,
   ErrorResponse,
@@ -154,9 +154,9 @@ export const asksQuery = {
   queryFn: () => getJson<OpenAskSummary[]>("/api/asks"),
 };
 
-/** Answer the ask named `label` ("3-1"); its task goes back to Ready and its agent resumes. */
-export const answerAsk = (label: string, text: string) =>
-  postJson<AnswerResponse>(`/api/asks/${encodeURIComponent(label)}/answer`, { text } satisfies AnswerRequest);
+/** Tell task `id` something: waiting on a question, it is the answer and the agent resumes; otherwise it is kept for its next run. */
+export const tellTask = (id: number, text: string) =>
+  postJson<MessageResponse>(`/api/tasks/${id}/messages`, { text } satisfies MessageRequest);
 
 /** The directories a project's tasks were created with, most recently used first: the new task form's suggestions. */
 export function dirsQuery(project: string) {
