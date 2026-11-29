@@ -1084,7 +1084,7 @@ describe("agent instructions", () => {
     expect(routine).toContain('"the plan needs approval" means always ask, "the plan is approved in advance" means never ask.');
     expect(routine).toContain("3. **Implement.** Once the plan is approved, or needs no approval, make the change with tests");
     // The hand-back says the plan was not reviewed, and names the doc.
-    expect(routine).toMatch(/5\. \*\*Hand it back\.\*\*.*If you went ahead without approval of the plan, say so in one line that names the `Plan` doc\. Then stop\./);
+    expect(routine).toMatch(/6\. \*\*Hand it back\.\*\*.*If you went ahead without approval of the plan, say so in one line that names the `Plan` doc\. Then stop\./);
   });
 
   it("has a worktree agent file the problems it notices with file_triage, and still not fix them", () => {
@@ -1092,6 +1092,20 @@ describe("agent instructions", () => {
       "if you notice other problems, file each with the `file_triage` tool (`mcp__switch__file_triage`) and mention them in the pull request, instead of fixing them.",
     );
     expect(AGENT_INSTRUCTIONS).not.toContain("file_triage");
+  });
+
+  it("has the agent make the pull request green and mergeable before it hands back", () => {
+    const text = codeRoutine("b");
+    expect(text).toMatch(/\*\*Make it green and mergeable\.\*\* After opening the pull request, and again after every later push, do this before you call `ask`/);
+    expect(text).toContain("timeout 1800 gh pr checks <url> --watch");
+    expect(text).toContain("30 minutes at most per wait");
+    expect(text).toContain("gh run view <run id> --log-failed");
+    expect(text).toMatch(/`CONFLICTING`\): merge the base branch in, resolve the conflicts, run the repository's checks, push, and wait again/);
+    expect(text).toMatch(/Give up after 3 rounds.*say so in the first line of the ask, with what is failing/);
+    expect(text).toContain("no remote, or the pull request has no checks, skip it");
+    expect(text).toContain("State the result in one line: checks green and mergeable");
+    expect(text).toContain("push, do step 5 again, and report again with `ask`");
+    expect(text.indexOf("Make it green")).toBeLessThan(text.indexOf("Hand it back"));
   });
 
   it("has docs written on the agent's own task, and project docs only when explicitly asked", () => {

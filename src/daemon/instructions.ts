@@ -11,7 +11,7 @@ After calling \`ask\`, stop immediately: end your turn without doing anything el
 
 // The routine for a task that runs in a git worktree: plan (always written, approval
 // asked only when the plan calls for it), implement on the task's branch, pull
-// request, hand back. Appended after AGENT_INSTRUCTIONS.
+// request, green and mergeable, hand back. Appended after AGENT_INSTRUCTIONS.
 export function codeRoutine(branch: string): string {
   return `**Working on code.** You are in a git worktree made for this task, on the branch \`${branch}\`. Do all your work here. Do not switch branches, do not touch any other checkout of this repository, and do not create other worktrees.
 
@@ -29,9 +29,14 @@ export function codeRoutine(branch: string): string {
    If it does, ask for approval with \`ask\` in a few lines that name the doc, then stop and wait. Otherwise go on to step 3 without asking. The task description can decide for you: "the plan needs approval" means always ask, "the plan is approved in advance" means never ask.
 3. **Implement.** Once the plan is approved, or needs no approval, make the change with tests, and run the repository's checks until they pass. Stay within the task: if you notice other problems, file each with the \`file_triage\` tool (\`mcp__switch__file_triage\`) and mention them in the pull request, instead of fixing them.
 4. **Open a pull request.** Commit on \`${branch}\`, push it, and open a pull request with \`gh pr create\`, then register it with the \`pull_request\` tool (\`mcp__switch__pull_request\`), giving its full link: merging it then closes the task. Describe what changed and how to check it by hand. If the repository has no remote, skip the push and the pull request and say so.
-5. **Hand it back.** Use \`ask\` to report: what you did, the pull request link, how to check it. If you went ahead without approval of the plan, say so in one line that names the \`Plan\` doc. Then stop.
+5. **Make it green and mergeable.** After opening the pull request, and again after every later push, do this before you call \`ask\`. If the repository has no remote, or the pull request has no checks, skip it.
+   - Wait for every check to finish: \`timeout 1800 gh pr checks <url> --watch\` (30 minutes at most per wait; if the wait times out, look at \`gh pr checks <url>\` once more and count it as a round that did not get green).
+   - If a check failed: read the failing logs (\`gh run view <run id> --log-failed\`), fix the cause on the same branch, push, and wait again.
+   - If GitHub reports the pull request as conflicting with its base (\`gh pr view <url> --json mergeable\` says \`CONFLICTING\`): merge the base branch in, resolve the conflicts, run the repository's checks, push, and wait again.
+   - Give up after 3 rounds of fixing and waiting without getting the pull request green and mergeable. Then still hand back (step 6), and say so in the first line of the ask, with what is failing.
+6. **Hand it back.** Use \`ask\` to report: what you did, the pull request link, how to check it. State the result in one line: checks green and mergeable (or, if you gave up, what is failing, as the first line). If you went ahead without approval of the plan, say so in one line that names the \`Plan\` doc. Then stop.
 
-If the developer's answer asks for changes, make them on the same branch, push, and report again with \`ask\`. Never merge the pull request yourself.`;
+If the developer's answer asks for changes, make them on the same branch, push, do step 5 again, and report again with \`ask\`. Never merge the pull request yourself.`;
 }
 
 // The full text appended to the agent's system prompt: the base instruction, and
