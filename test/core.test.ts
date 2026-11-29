@@ -130,11 +130,13 @@ const version = (db: ReturnType<typeof openDatabase>) =>
 // Every task row with its project and creator columns left out, for comparing with
 // a database from before projects (step 11), whose rows all land in the default
 // project, id 1, record no creator (step 13), entered their state when they
-// were created, for all the upgrade knows (step 14), and are not triage (step 16).
+// were created, for all the upgrade knows (step 14), are not triage (step 16), and
+// have no first start recorded (step 20).
 const tasksWithoutProject = (db: ReturnType<typeof openDatabase>) =>
   (db.prepare("SELECT * FROM tasks ORDER BY id").all() as Record<string, unknown>[]).map(
-    ({ project_id, created_by, state_since, triage, ...rest }) => {
+    ({ project_id, created_by, state_since, triage, started_at, ...rest }) => {
       expect(project_id).toBe(1);
+      expect(started_at).toBeNull();
       expect(triage).toBe(0);
       expect(state_since).toBe(rest.created_at);
       expect(created_by).toBeNull();
@@ -1525,6 +1527,7 @@ describe("pull requests", () => {
     made.close();
     const old = new DatabaseSync(join(home, "switch.db"));
     old.exec(BACK_TO_ASKS);
+    old.exec("ALTER TABLE tasks DROP COLUMN started_at"); // step 20
     old.exec("ALTER TABLE pull_requests DROP COLUMN nudged_head; ALTER TABLE pull_requests DROP COLUMN nudges; PRAGMA user_version = 16");
     const before = old.prepare("SELECT * FROM pull_requests").all();
     old.close();
@@ -2200,6 +2203,7 @@ describe("docs", () => {
     made.close();
     const old = new DatabaseSync(join(home, "switch.db"));
     old.exec(BACK_TO_ASKS);
+    old.exec("ALTER TABLE tasks DROP COLUMN started_at"); // step 20
     old.exec(
       "ALTER TABLE pull_requests DROP COLUMN nudged_head; ALTER TABLE pull_requests DROP COLUMN nudges; " +
         "ALTER TABLE docs DROP COLUMN folder; ALTER TABLE tasks DROP COLUMN triage; PRAGMA user_version = 14",
@@ -2529,6 +2533,7 @@ describe("tasks created by agents", () => {
     made.close();
     const old = new DatabaseSync(join(home, "switch.db"));
     old.exec(BACK_TO_ASKS);
+    old.exec("ALTER TABLE tasks DROP COLUMN started_at"); // step 20
     old.exec(
       "ALTER TABLE pull_requests DROP COLUMN nudged_head; ALTER TABLE pull_requests DROP COLUMN nudges; " +
         "ALTER TABLE tasks DROP COLUMN triage; PRAGMA user_version = 15",
@@ -2538,7 +2543,7 @@ describe("tasks created by agents", () => {
     const db = openDatabase();
     expect(version(db)).toBe(20);
     const after = db.prepare("SELECT * FROM tasks ORDER BY id").all() as Record<string, unknown>[];
-    expect(after.map(({ triage, ...rest }) => (expect(triage).toBe(0), rest))).toEqual(before);
+    expect(after.map(({ triage, started_at, ...rest }) => (expect(triage).toBe(0), expect(started_at).toBeNull(), rest))).toEqual(before);
     expect(listTasks(db).map((t) => t.triage)).toEqual([false, false]);
     expect(() => db.exec("UPDATE tasks SET triage = 2 WHERE id = 1")).toThrow();
     db.close();
@@ -2670,6 +2675,7 @@ describe("the conversation", () => {
     made.close();
     const old = new DatabaseSync(join(home, "switch.db"));
     old.exec(BACK_TO_ASKS);
+    old.exec("ALTER TABLE tasks DROP COLUMN started_at"); // step 20
     old.exec(`UPDATE tasks SET state = 'done' WHERE id IN (1, 4);
       UPDATE tasks SET state = 'attention' WHERE id = 3;
       UPDATE tasks SET session_id = 's-' || id WHERE id < 5`);
