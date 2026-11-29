@@ -48,6 +48,8 @@ test("an answer typed in the page resumes the agent, and its next ask arrives", 
   await expect(first.getByRole("link", { name: `default#${id}` })).toHaveAttribute("href", `/tasks/${id}`);
   await expect(first).toContainText("Drinks");
   await expect(first.locator("strong")).toHaveText("coffee");
+  // The fake agent asks without a kind: a question.
+  await expect(first.locator("[data-field=ask-kind]")).toHaveText("question");
   await expect(page).toHaveTitle("(1) Switch");
   await expect(page.getByRole("link", { name: "Attention (1)" })).toBeVisible();
 

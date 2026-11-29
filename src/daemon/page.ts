@@ -66,6 +66,7 @@ import {
   type Doc,
   WorkingDirectoryError,
   type DocAuthor,
+  type AskKind,
   type Message,
   type Project,
   type PullRequestState,
@@ -146,6 +147,7 @@ function asksOf(conversation: Message[]): TaskDetail["asks"] {
     .filter((m) => m.kind === "question")
     .map((q) => ({
       label: q.label!,
+      kind: q.askKind!,
       question: q.body,
       createdAt: q.createdAt,
       answer: answers.get(q.id)?.body ?? null,
@@ -176,6 +178,8 @@ export interface TaskDetail {
   asks: {
     /** The name `switch ask show` takes, e.g. "3-1". */
     label: string;
+    /** What the ask wants from the developer, fixed when asked. */
+    kind: AskKind;
     question: string;
     createdAt: string;
     answer: string | null;
@@ -195,6 +199,8 @@ export interface OpenAskSummary {
   taskId: number;
   project: string;
   title: string;
+  /** What the ask wants from the developer, fixed when asked. */
+  kind: AskKind;
   /** The question, Markdown as the agent wrote it. */
   question: string;
   createdAt: string;
@@ -604,6 +610,7 @@ export function pageApp(
         taskId: a.taskId,
         project: a.taskProject,
         title: taskTitle(a.taskDescription),
+        kind: a.kind,
         question: a.question,
         createdAt: a.createdAt,
       })) satisfies OpenAskSummary[],

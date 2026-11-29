@@ -8,6 +8,7 @@ import { z } from "zod";
 import {
   askDeveloper,
   AskAlreadyOpenError,
+  ASK_KINDS,
   createTaskForAgent,
   editTaskForAgent,
   TaskAlreadyClosedError,
@@ -21,6 +22,7 @@ import {
   UnknownProjectError,
   WorkingDirectoryError,
   type Ask,
+  type AskKind,
   type Doc,
   DocBodyError,
   DocFolderError,
@@ -42,7 +44,11 @@ import {
 } from "../core/index.js";
 
 export const ASK_DESCRIPTION =
-  "Ask the developer a question, or tell them the work is finished and ready to check. This is the only way to reach the developer. Your turn must end right after calling it.";
+  "Ask the developer a question, or tell them the work is finished and ready to check. This is the only way to reach the developer. Your turn must end right after calling it. kind says what you want from them: question (a decision or information; the default), plan (a plan waits for their approval) or handback (the work is finished, please check it).";
+
+/** What the agent is told about the `kind` argument of `ask`. */
+export const ASK_KIND_DESCRIPTION =
+  "question: you need a decision or information (the default, so a plain question needs no kind). plan: a plan waits for the developer's approval. handback: the work is finished, please check it.";
 
 export const ASK_RECORDED =
   "Recorded: the developer has been asked. End your turn now. Do not continue working and do not call ask again.";
@@ -111,11 +117,17 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
   const server = new McpServer({ name: "switch", version: "0.0.0" });
   server.registerTool(
     "ask",
-    { description: ASK_DESCRIPTION, inputSchema: { question: z.string() } },
-    async ({ question }) => {
+    {
+      description: ASK_DESCRIPTION,
+      inputSchema: {
+        question: z.string(),
+        kind: z.enum(ASK_KINDS as [AskKind, ...AskKind[]]).optional().describe(ASK_KIND_DESCRIPTION),
+      },
+    },
+    async ({ question, kind }) => {
       let ask: Ask;
       try {
-        ask = askDeveloper(db, taskId, question);
+        ask = askDeveloper(db, taskId, question, kind);
       } catch (err) {
         const refused =
           err instanceof AskAlreadyOpenError ||

@@ -29,8 +29,8 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   model: "haiku",
   failureReason: null,
   asks: [
-    { label: "12-1", question: "Apples or **pears**?", createdAt: ago(60), answer: "`pears`, please", answeredAt: ago(50) },
-    { label: "12-2", question: "Done. See the *pull request*.", createdAt: ago(5), answer: null, answeredAt: null },
+    { label: "12-1", kind: "question", question: "Apples or **pears**?", createdAt: ago(60), answer: "`pears`, please", answeredAt: ago(50) },
+    { label: "12-2", kind: "handback", question: "Done. See the *pull request*.", createdAt: ago(5), answer: null, answeredAt: null },
   ],
   docs: [
     { id: 4, title: "Plan", body: "## Steps\n\n1. Write the file", writtenBy: "agent", updatedAt: ago(55) },
@@ -156,6 +156,14 @@ describe("Task", () => {
       expect(section("Conversation").querySelector("ol :is(button, form, input, textarea, select)"), state).toBeNull();
       cleanup();
     }
+  });
+
+  it("labels each ask with its kind", () => {
+    renderTask(detail());
+    expect([...document.querySelectorAll("[data-ask] [data-field=ask-kind]")].map((b) => b.textContent)).toEqual([
+      "handback", // newest first
+      "question",
+    ]);
   });
 
   it("reverses the conversation with its button, and back again", () => {
@@ -347,14 +355,14 @@ describe("TaskView", () => {
     const view = renderAt("/tasks/12", () => current);
     await screen.findByText("The agent has not asked anything yet.");
 
-    current = bare({ asks: [{ label: "12-1", question: "Apples or pears?", createdAt: ago(0), answer: null, answeredAt: null }] });
+    current = bare({ asks: [{ label: "12-1", kind: "question", question: "Apples or pears?", createdAt: ago(0), answer: null, answeredAt: null }] });
     void view.client.invalidateQueries(); // what the "changed" event does (events.test.tsx)
     expect(await screen.findByText("Waiting for you")).toBeTruthy();
     expect(document.querySelector("[data-field=state]")?.textContent).toBe("Attention");
 
     current = bare({
       state: "ready",
-      asks: [{ label: "12-1", question: "Apples or pears?", createdAt: ago(0), answer: "pears", answeredAt: ago(0) }],
+      asks: [{ label: "12-1", kind: "question", question: "Apples or pears?", createdAt: ago(0), answer: "pears", answeredAt: ago(0) }],
     });
     void view.client.invalidateQueries();
     expect(await screen.findByText("pears")).toBeTruthy();

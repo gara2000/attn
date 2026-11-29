@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   addProject,
   askDeveloper,
+  type AskKind,
   claimNextReadyTask,
   createTask,
   createTaskForAgent,
@@ -72,11 +73,11 @@ function sql(statement: string): void {
   process.env.SWITCH_HOME = RUN_HOME;
 }
 
-function ask(question: string): void {
+function ask(question: string, kind?: AskKind): void {
   process.env.SWITCH_HOME = home;
   const db = openDatabase();
   const task = claimNextReadyTask(db)!;
-  askDeveloper(db, task.id, question);
+  askDeveloper(db, task.id, question, kind);
   db.close();
   process.env.SWITCH_HOME = RUN_HOME;
 }
@@ -96,7 +97,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 18; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 19; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("task", "list").err).toBe("");
@@ -384,12 +385,12 @@ describe("cli", () => {
       const utc = () => runWithEnv(home, undefined, { TZ: "UTC" }, "ask", "show", "1-1");
       expect(utc()).toMatchObject({
         out:
-          "Ask 1-1 · task default#1 · attention · asked 2026-11-25 14:02\nPick a fruit\n\nApples or pears?\n\nWaiting for your answer.\n",
+          "Ask 1-1 · question · task default#1 · attention · asked 2026-11-25 14:02\nPick a fruit\n\nApples or pears?\n\nWaiting for your answer.\n",
         code: 0,
       });
       run("task", "tell", "1", "pears");
       expect(utc()).toMatchObject({
-        out: "Ask 1-1 · task default#1 · ready · asked 2026-11-25 14:02\nPick a fruit\n\nApples or pears?\n\nYour answer:\npears\n",
+        out: "Ask 1-1 · question · task default#1 · ready · asked 2026-11-25 14:02\nPick a fruit\n\nApples or pears?\n\nYour answer:\npears\n",
         code: 0,
       });
     });
@@ -421,7 +422,7 @@ describe("cli", () => {
     ask("Apples or pears?\n\nI need one before I go on.");
     expect(run("ask", "list")).toMatchObject({
       out:
-        "Ask 1-1 · task default#1 · pick a fruit\n" +
+        "Ask 1-1 · question · task default#1 · pick a fruit\n" +
         "    Apples or pears?\n" +
         "\n" +
         "    I need one before I go on.\n",
@@ -436,9 +437,25 @@ describe("cli", () => {
     ask("two?");
     const out = run("ask", "list").out;
     expect(out).toBe(
-      "Ask 1-1 · task default#1 · first task\n    one?\n\n" +
-        `Ask 2-1 · task default#2 · ${"x".repeat(59)}…\n    two?\n`,
+      "Ask 1-1 · question · task default#1 · first task\n    one?\n\n" +
+        `Ask 2-1 · question · task default#2 · ${"x".repeat(59)}…\n    two?\n`,
     );
+  });
+
+  it("shows each ask's kind in ask list, ask show and task show", () => {
+    run("task", "create", "one");
+    run("task", "create", "two");
+    run("task", "create", "three");
+    ask("which?");
+    ask("see the Plan", "plan");
+    ask("done, see the PR", "handback");
+    expect(run("ask", "list").out.split("\n").filter((l) => l.startsWith("Ask"))).toEqual([
+      "Ask 1-1 · question · task default#1 · one",
+      "Ask 2-1 · plan · task default#2 · two",
+      "Ask 3-1 · handback · task default#3 · three",
+    ]);
+    expect(run("ask", "show", "2-1").out).toMatch(/^Ask 2-1 · plan · task default#2 · attention · asked /);
+    expect(run("task", "show", "3").out).toMatch(/── Ask 3-1 · handback \(waiting for your answer\) ─/);
   });
 
   describe("task tell", () => {
@@ -473,6 +490,7 @@ describe("cli", () => {
       askDeveloper(db, 1, "second?");
       db.close();
       process.env.SWITCH_HOME = RUN_HOME;
+      expect(run("ask", "list").out).toMatch(/^Ask 1-2 · question · task default#1/);
       expect(run("task", "tell", "1", "apples")).toMatchObject({
         out: "Answered default#1 (question 1-2). Its agent resumes.\n",
         code: 0,
@@ -659,13 +677,13 @@ describe("cli", () => {
           "\n" +
           "shopping\n" +
           "\n" +
-          "── Ask 1-1 ─────────────────────────────\n" +
+          "── Ask 1-1 · question ──────────────────\n" +
           "What should I buy?\n\nOne item per line.\n" +
           "\n" +
           "Your answer:\n" +
           "milk\neggs\nbread\n" +
           "\n" +
-          "── Ask 1-2 (waiting for your answer) ───\n" +
+          "── Ask 1-2 · question (waiting for your answer) ──\n" +
           "Done. Anything else?\n",
         code: 0,
       });
@@ -694,7 +712,7 @@ describe("cli", () => {
           "── Switch ──────────────────────────────\n" +
           "Paused by you\n" +
           "\n" +
-          "── Ask 1-1 (waiting for your answer) ───\n" +
+          "── Ask 1-1 · question (waiting for your answer) ──\n" +
           "Which size?\n",
       );
     });
@@ -708,7 +726,7 @@ describe("cli", () => {
       const body = () => utc("task", "show", "1").out.split("\nx\n")[1];
       expect(body()).toBe(
         "\n" +
-          "── Ask 1-1 ─────────────────────────────\n" +
+          "── Ask 1-1 · question ──────────────────\n" +
           "Which size?\n" +
           "\n" +
           "Your answer (not handed over yet):\n" +
@@ -726,7 +744,7 @@ describe("cli", () => {
       process.env.SWITCH_HOME = RUN_HOME;
       expect(body()).toBe(
         "\n" +
-          "── Ask 1-1 ─────────────────────────────\n" +
+          "── Ask 1-1 · question ──────────────────\n" +
           "Which size?\n" +
           "\n" +
           "Your answer:\n" +
@@ -789,7 +807,7 @@ describe("cli", () => {
           "\n" +
           "x\n" +
           "\n" +
-          "── Ask 1-1 (never answered) ────────────\n" +
+          "── Ask 1-1 · question (never answered) ──\n" +
           "q?\n",
       );
     });
@@ -800,7 +818,7 @@ describe("cli", () => {
       ask("for one?");
       ask("for two?");
       const out = utc("task", "show", "2").out;
-      expect(out).toMatch(/── Ask 2-1 \(waiting for your answer\)/);
+      expect(out).toMatch(/── Ask 2-1 · question \(waiting for your answer\)/);
       expect(out).not.toMatch(/Ask 1-1|for one/);
     });
 

@@ -673,7 +673,7 @@ async function main(argv: string[]): Promise<number> {
     }
     const entries = asks.map((a) => {
       const question = a.question.replace(/^(?=.)/gm, "    ");
-      return `Ask ${askLabel(a)} · task ${label({ id: a.taskId, project: a.taskProject })} · ${oneLine(a.taskDescription)}\n${question}\n`;
+      return `Ask ${askLabel(a)} · ${a.kind} · task ${label({ id: a.taskId, project: a.taskProject })} · ${oneLine(a.taskDescription)}\n${question}\n`;
     });
     process.stdout.write(entries.join("\n"));
     return 0;
@@ -702,7 +702,7 @@ async function main(argv: string[]): Promise<number> {
       return 1;
     }
     const lines = [
-      `Ask ${askLabel(ask)} · task ${label(task)} · ${task.state} · asked ${localMinute(ask.createdAt)}`,
+      `Ask ${askLabel(ask)} · ${ask.kind} · task ${label(task)} · ${task.state} · asked ${localMinute(ask.createdAt)}`,
       oneLine(task.description),
       "",
       ask.question,
@@ -760,7 +760,7 @@ async function main(argv: string[]): Promise<number> {
     for (const m of conversation) {
       if (m.kind === "question") {
         const status = answered.has(m.id) ? "" : task.state === "attention" ? " (waiting for your answer)" : " (never answered)";
-        lines.push("", rule(`Ask ${m.label}${status}`), m.body);
+        lines.push("", rule(`Ask ${m.label} · ${m.askKind}${status}`), m.body);
       } else if (m.kind === "developer" && m.answers !== null) {
         // An answer is stamped when the run carrying it asks again or ends: during that run it is with the agent.
         const waiting = m.deliveredAt === null && task.state !== "doing" ? " (not handed over yet)" : "";

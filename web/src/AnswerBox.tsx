@@ -1,6 +1,28 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { closeTask, tellTask } from "./api.js";
+import { closeTask, tellTask, type AskKind } from "./api.js";
+
+/** The colours of each ask kind's badge: a question, a plan to approve, finished work to check. */
+const KIND_COLOUR: Record<AskKind, string> = {
+  question: "bg-slate-100 text-slate-700",
+  plan: "bg-violet-100 text-violet-800",
+  handback: "bg-emerald-100 text-emerald-800",
+};
+
+const KIND_TITLE: Record<AskKind, string> = {
+  question: "The agent needs a decision or information",
+  plan: "A plan waits for your approval",
+  handback: "The work is finished: please check it",
+};
+
+/** What an ask wants from the developer, as a small label next to it, like the triage badge. */
+export function AskKindBadge({ kind }: { kind: AskKind }) {
+  return (
+    <span data-field="ask-kind" title={KIND_TITLE[kind]} className={`rounded px-1.5 py-0.5 text-xs font-medium ${KIND_COLOUR[kind]}`}>
+      {kind}
+    </span>
+  );
+}
 
 /** The answer the Approve button sends. */
 export const APPROVED = "Approved.";
