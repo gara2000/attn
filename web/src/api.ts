@@ -184,9 +184,9 @@ export const retryTask = (id: number, fresh = false) =>
 export const moveTask = (id: number, project: string) =>
   postJson<TaskChanged>(`/api/tasks/${id}/move`, { project } satisfies MoveRequest);
 
-/** Change an open task's model (null: the default), as `switch task edit` does. */
-export const editTask = (id: number, model: string | null) =>
-  postJson<TaskChanged>(`/api/tasks/${id}/edit`, { model } satisfies EditTaskRequest);
+/** Change an open task's model (null: the default), its description, or both, as `switch task edit` does. */
+export const editTask = (id: number, changes: EditTaskRequest) =>
+  postJson<TaskChanged>(`/api/tasks/${id}/edit`, changes satisfies EditTaskRequest);
 
 /** A project's own docs, most recently written first. */
 export function docsQuery(project: string) {

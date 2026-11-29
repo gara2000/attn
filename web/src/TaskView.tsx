@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
 import { AnswerBox, AskKindBadge } from "./AnswerBox.js";
-import { isNotFound, taskQuery, type TaskDetail, type TaskState } from "./api.js";
+import { editTask, isNotFound, taskQuery, type TaskDetail, type TaskState } from "./api.js";
 import { age, useNow } from "./BoardView.js";
-import { PLAIN } from "./AnswerBox.js";
+import { BUTTON, PLAIN } from "./AnswerBox.js";
 import { DeleteDoc } from "./DocView.js";
 import { Markdown } from "./Markdown.js";
 import { TaskActions } from "./TaskActions.js";
@@ -193,6 +193,84 @@ function PullRequestState({ state }: { state: TaskDetail["pullRequests"][number]
   );
 }
 
+/**
+ * The task's description, with Edit while the task is open: a text box holding it,
+ * saved as `switch task edit --description` does. A refusal is shown as the daemon
+ * said it, and what was typed is kept.
+ */
+function Description({ task }: { task: TaskDetail }) {
+  const queryClient = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState("");
+  const save = useMutation({
+    mutationFn: (description: string) => editTask(task.id, { description }),
+    onSuccess: () => {
+      setEditing(false);
+      return queryClient.invalidateQueries();
+    },
+  });
+  const open = task.state !== "done" && task.state !== "dropped";
+  const started = task.state !== "backlog" && task.state !== "ready";
+  if (!editing) {
+    return (
+      <>
+        <Markdown text={task.description} />
+        {open && (
+          <div className="mt-3">
+            <button
+              type="button"
+              className={PLAIN}
+              onClick={() => {
+                save.reset();
+                setText(task.description);
+                setEditing(true);
+              }}
+            >
+              Edit description
+            </button>
+          </div>
+        )}
+      </>
+    );
+  }
+  const busy = save.isPending;
+  return (
+    <form
+      aria-label={`Edit the description of ${task.project}#${task.id}`}
+      className="flex flex-col gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate(text);
+      }}
+    >
+      <textarea
+        aria-label="Description"
+        className="min-h-60 w-full rounded border border-slate-300 bg-white p-2 font-mono text-sm"
+        value={text}
+        disabled={busy}
+        autoFocus
+        onChange={(e) => setText(e.target.value)}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="submit" className={`${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`} disabled={busy}>
+          Save
+        </button>
+        <button type="button" className={PLAIN} disabled={busy} onClick={() => setEditing(false)}>
+          Cancel
+        </button>
+        {started && (
+          <span className="text-xs text-slate-500">Its agent has started and keeps the description it started with.</span>
+        )}
+      </div>
+      {save.error !== null && (
+        <p role="alert" className="text-sm text-red-700">
+          {save.error.message}
+        </p>
+      )}
+    </form>
+  );
+}
+
 function PullRequests({ pullRequests }: { pullRequests: TaskDetail["pullRequests"] }) {
   return (
     <ul className="flex flex-col gap-1 text-sm">
@@ -233,7 +311,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
       </div>
       <Facts task={task} />
       <Section title="Description">
-        <Markdown text={task.description} />
+        <Description task={task} />
       </Section>
       {task.pullRequests.length > 0 && (
         <Section title="Pull requests">

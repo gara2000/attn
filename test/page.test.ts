@@ -1136,6 +1136,24 @@ describe("the actions' API", () => {
       });
     });
 
+    it("changes a task's description, alone or with its model", async () => {
+      const id = withDb((db) => createTask(db, "Old", work, "sonnet", "backlog").id);
+      const url = await serve();
+      expect(await post(`${url}/api/tasks/${id}/edit`, { description: " New \n" })).toEqual({
+        status: 200,
+        body: { id, project: "default", state: "backlog" },
+      });
+      expect(withDb((db) => getTask(db, id))).toMatchObject({ description: "New", model: "sonnet" });
+      expect((await post(`${url}/api/tasks/${id}/edit`, { description: "Newer", model: null })).status).toBe(200);
+      expect(withDb((db) => getTask(db, id))).toMatchObject({ description: "Newer", model: null });
+      expect(await post(`${url}/api/tasks/${id}/edit`, { description: " " })).toEqual({
+        status: 400,
+        body: { error: "A task description is required" },
+      });
+      expect((await post(`${url}/api/tasks/${id}/edit`, { description: 5 })).status).toBe(400);
+      expect(withDb((db) => getTask(db, id).description)).toBe("Newer");
+    });
+
     it("refuses each action with the core's own message, and changes nothing", async () => {
       const ids = withDb((db) => {
         addProject(db, "old");

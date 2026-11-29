@@ -239,8 +239,61 @@ describe("Task", () => {
   it("offers nothing to answer when no ask is open: the only buttons are the task's actions", async () => {
     renderTask(bare({ state: "doing" }));
     await screen.findByRole("button", { name: "Move to project…" });
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Move to project…", "Change model…"]);
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Move to project…", "Change model…", "Edit description"]);
     expect(document.querySelector("form, input, textarea, select")).toBeNull();
+  });
+});
+
+describe("Edit description", () => {
+  /** The task, its POSTs recorded and answered with `answer`. */
+  function renderEditable(task: TaskDetail, answer: () => Response = () => Response.json({ id: task.id, project: task.project, state: task.state })) {
+    const posts: { path: string; body: unknown }[] = [];
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return Response.json(PROJECTS);
+      posts.push({ path, body: JSON.parse(String(init.body)) });
+      return answer();
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <Task task={task} now={NOW} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    return posts;
+  }
+
+  it("edits the description from its current text, and sends what was typed", async () => {
+    const posts = renderEditable(bare({ state: "backlog", description: "Old text" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit description" }));
+    const box = screen.getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement;
+    expect(box.value).toBe("Old text");
+    expect(screen.queryByText(/keeps the description it started with/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(posts).toEqual([]);
+    expect(screen.queryByRole("textbox", { name: "Description" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Edit description" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Description" }), { target: { value: "New text" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/edit", body: { description: "New text" } }]));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Description" })).toBeNull());
+  });
+
+  it("shows a refusal and keeps what was typed", async () => {
+    renderEditable(bare({ state: "doing" }), () =>
+      Response.json({ error: "A task description is required" }, { status: 400 }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit description" }));
+    expect(screen.getByText("Its agent has started and keeps the description it started with.")).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox", { name: "Description" }), { target: { value: "  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("A task description is required");
+    expect((screen.getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement).value).toBe("  ");
+  });
+
+  it("is not offered for a closed task", () => {
+    renderEditable(bare({ state: "done" }));
+    expect(screen.queryByRole("button", { name: "Edit description" })).toBeNull();
   });
 });
 
