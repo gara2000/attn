@@ -1066,6 +1066,20 @@ describe("agent instructions", () => {
     expect(AGENT_INSTRUCTIONS).not.toContain("file_triage");
   });
 
+  it("has the agent make the pull request green and mergeable before it hands back", () => {
+    const text = codeRoutine("b");
+    expect(text).toMatch(/\*\*Make it green and mergeable\.\*\* After opening the pull request, and again after every later push, do this before you call `ask`/);
+    expect(text).toContain("timeout 1800 gh pr checks <url> --watch");
+    expect(text).toContain("30 minutes at most per wait");
+    expect(text).toContain("gh run view <run id> --log-failed");
+    expect(text).toMatch(/`CONFLICTING`\): merge the base branch in, resolve the conflicts, run the repository's checks, push, and wait again/);
+    expect(text).toMatch(/Give up after 3 rounds.*say so in the first line of the ask, with what is failing/);
+    expect(text).toContain("no remote, or the pull request has no checks, skip it");
+    expect(text).toContain("State the result in one line: checks green and mergeable");
+    expect(text).toContain("push, do step 5 again, and report again with `ask`");
+    expect(text.indexOf("Make it green")).toBeLessThan(text.indexOf("Hand it back"));
+  });
+
   it("has docs written on the agent's own task, and project docs only when explicitly asked", () => {
     expect(AGENT_INSTRUCTIONS).toContain("Write docs on your own task (the default).");
     expect(AGENT_INSTRUCTIONS).toMatch(/project's docs \(scope `project`\) only when the developer or the task explicitly asks/);
