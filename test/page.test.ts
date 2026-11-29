@@ -604,7 +604,7 @@ describe("the task's API", () => {
       expect(claimNextReadyTask(db)?.id).toBe(id);
       writeAgentDoc(db, id, "task", "Plan", "## Steps\n\n1. Write the file");
       registerPullRequest(db, id, "https://github.com/acme/fruit/pull/7");
-      askDeveloper(db, id, "Done: see the pull request.");
+      askDeveloper(db, id, "Done: see the pull request.", "handback");
       return id;
     });
     const url = await serve();
@@ -627,6 +627,7 @@ describe("the task's API", () => {
       asks: [
         {
           label: `${id}-1`,
+          kind: "question",
           question: "Apples or **pears**?",
           createdAt: expect.any(String),
           answer: "pears",
@@ -634,6 +635,7 @@ describe("the task's API", () => {
         },
         {
           label: `${id}-2`,
+          kind: "handback",
           question: "Done: see the pull request.",
           createdAt: expect.any(String),
           answer: null,
@@ -778,8 +780,8 @@ describe("the attention queue's API", () => {
     const { status, body } = await get(`${url}/api/asks`);
     expect(status).toBe(200);
     expect(body).toEqual([
-      { label: `${ids.first}-1`, taskId: ids.first, project: "demo", title: "Drinks", question: "Tea or **coffee**?", createdAt: expect.any(String) },
-      { label: `${ids.second}-1`, taskId: ids.second, project: "default", title: "Pets", question: "Cats or dogs?", createdAt: expect.any(String) },
+      { label: `${ids.first}-1`, taskId: ids.first, project: "demo", title: "Drinks", kind: "question", question: "Tea or **coffee**?", createdAt: expect.any(String) },
+      { label: `${ids.second}-1`, taskId: ids.second, project: "default", title: "Pets", kind: "question", question: "Cats or dogs?", createdAt: expect.any(String) },
     ]);
   });
 

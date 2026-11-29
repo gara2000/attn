@@ -1058,7 +1058,11 @@ describe("agent instructions", () => {
       expect(AGENT_INSTRUCTIONS).toContain(`\`${tool}\``);
     }
     expect(AGENT_INSTRUCTIONS).toContain("`mcp__switch__doc_write`");
-    expect(codeRoutine("b")).toMatch(/with `doc_write` as a doc of this task titled `Plan`.*ask for approval with `ask` in a few lines that name the doc/);
+    expect(codeRoutine("b")).toMatch(/with `doc_write` as a doc of this task titled `Plan`.*ask for approval with `ask`, `kind` `plan`, in a few lines that name the doc/);
+    expect(codeRoutine("b")).toMatch(/Hand it back.\*\* Use `ask`, `kind` `handback`, to report/);
+    expect(codeRoutine("b")).toMatch(/report again with `ask`, `kind` `handback`/);
+    expect(AGENT_INSTRUCTIONS).toMatch(/a plain question needs no `kind`/);
+    expect(AGENT_INSTRUCTIONS).toMatch(/with `kind` `handback`/);
   });
 
   it("has a worktree agent file the problems it notices with file_triage, and still not fix them", () => {

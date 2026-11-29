@@ -26,6 +26,7 @@ import {
 } from "../src/core/index.js";
 import {
   ASK_DESCRIPTION,
+  ASK_KIND_DESCRIPTION,
   ASK_RECORDED,
   CREATE_TASK_DESCRIPTION,
   FILE_TRIAGE_DESCRIPTION,
@@ -139,7 +140,12 @@ describe("tool endpoint", () => {
     expect(tools[4]!.description).toBe(DOC_LIST_DESCRIPTION);
     expect(Object.keys(tools[4]!.inputSchema.properties ?? {})).toEqual(["folder"]);
     expect(tools[0]!.description).toBe(ASK_DESCRIPTION);
-    expect(Object.keys(tools[0]!.inputSchema.properties ?? {})).toEqual(["question"]);
+    expect(Object.keys(tools[0]!.inputSchema.properties ?? {})).toEqual(["question", "kind"]);
+    expect(tools[0]!.inputSchema.required).toEqual(["question"]);
+    expect(tools[0]!.inputSchema.properties?.kind).toMatchObject({
+      enum: ["question", "plan", "handback"],
+      description: ASK_KIND_DESCRIPTION,
+    });
     expect(tools[1]!.description).toBe(PULL_REQUEST_DESCRIPTION);
     expect(Object.keys(tools[1]!.inputSchema.properties ?? {})).toEqual(["url"]);
     await client.close();
@@ -197,6 +203,28 @@ describe("tool endpoint", () => {
     expect(text(result)).toBe(ASK_RECORDED);
     expect(listOpenAsks(db)).toMatchObject([{ taskId: two, question: "apples?" }]);
     expect(listTasks(db).map((t) => t.state)).toEqual(["doing", "attention"]);
+    await client.close();
+  });
+
+  it("records the kind given, question when none is", async () => {
+    for (const kind of [undefined, "question", "plan", "handback"] as const) {
+      const client = await connect(endpoint.issueToken(doingTask(`asks ${kind}`)));
+      const result = await client.callTool({ name: "ask", arguments: kind ? { question: "q", kind } : { question: "q" } });
+      expect(result.isError).toBeFalsy();
+      await client.close();
+    }
+    expect(listOpenAsks(db).map((a) => a.kind)).toEqual(["question", "question", "plan", "handback"]);
+  });
+
+  it("refuses an unknown kind as a tool error, records nothing and leaves the task doing", async () => {
+    const id = doingTask("x");
+    const client = await connect(endpoint.issueToken(id));
+    const result = await client.callTool({ name: "ask", arguments: { question: "q", kind: "review" } });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toMatch(/kind/);
+    expect(listOpenAsks(db)).toEqual([]);
+    expect(asked).toEqual([]);
+    expect(listTasks(db).map((t) => t.state)).toEqual(["doing"]);
     await client.close();
   });
 

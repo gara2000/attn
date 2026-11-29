@@ -254,6 +254,15 @@ const MIGRATIONS: string[] = [
    BEGIN SELECT RAISE(ABORT, 'a message answers only a question of its own task'); END;
    CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers ON messages
    BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END`,
+  // An ask's kind: what the agent wants from the developer (a decision or information,
+  // a plan approved, finished work checked). Only a question has one. askDeveloper
+  // writes it on every new question; questions asked before keep NULL, read as
+  // 'question'. Fixed once written: messages_fixed now covers it too.
+  `ALTER TABLE messages ADD COLUMN ask_kind TEXT
+     CHECK (ask_kind IS NULL OR (kind = 'question' AND ask_kind IN ('question','plan','handback')));
+   DROP TRIGGER messages_fixed;
+   CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind ON messages
+   BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END`,
 ];
 
 export function switchHome(): string {
@@ -920,12 +929,23 @@ export function markDelivered(db: DatabaseSync, askId: number): void {
   ).run(askId);
 }
 
+/**
+ * What an ask wants from the developer: a decision or information (`question`), a
+ * plan approved (`plan`), finished work checked (`handback`).
+ */
+export type AskKind = "question" | "plan" | "handback";
+
+/** Every ask kind, in the order they are told to the agent. */
+export const ASK_KINDS: readonly AskKind[] = ["question", "plan", "handback"];
+
 export interface Ask {
   id: number;
   taskId: number;
   /** This ask's count among its task's asks, 1 for the first. */
   seq: number;
   question: string;
+  /** Fixed when asked; an ask recorded before kinds existed reads as `question`. */
+  kind: AskKind;
   createdAt: string;
 }
 
@@ -953,6 +973,13 @@ export class TaskNotDoingError extends Error {
   }
 }
 
+export class UnknownAskKindError extends Error {
+  constructor(kind: string) {
+    super(`"${kind}" is not a kind of ask. Use one of: ${ASK_KINDS.join(", ")}.`);
+    this.name = "UnknownAskKindError";
+  }
+}
+
 export class AskAlreadyOpenError extends Error {
   constructor(taskId: number) {
     super(
@@ -969,21 +996,26 @@ const SEQ_Q =
 // A question `q` with no message answering it.
 const OPEN_Q = "q.kind = 'question' AND NOT EXISTS (SELECT 1 FROM messages d WHERE d.answers = q.id)";
 
+// An ask's kind as selected from `messages q`: NULL, written before kinds existed, reads as 'question'.
+const KIND_Q = "COALESCE(q.ask_kind, 'question') AS ask_kind";
+
 interface AskRow {
   id: number;
   task_id: number;
   seq: number;
   question: string;
+  ask_kind: AskKind;
   created_at: string;
 }
 
 function toAsk(r: AskRow): Ask {
-  return { id: r.id, taskId: r.task_id, seq: r.seq, question: r.question, createdAt: r.created_at };
+  return { id: r.id, taskId: r.task_id, seq: r.seq, question: r.question, kind: r.ask_kind, createdAt: r.created_at };
 }
 
 // Record a question for the developer and set the task to Attention, together or not at all.
-export function askDeveloper(db: DatabaseSync, taskId: number, question: string): Ask {
+export function askDeveloper(db: DatabaseSync, taskId: number, question: string, kind: AskKind = "question"): Ask {
   if (question.trim() === "") throw new EmptyQuestionError();
+  if (!ASK_KINDS.includes(kind)) throw new UnknownAskKindError(kind);
   db.exec("BEGIN IMMEDIATE");
   try {
     const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(taskId) as
@@ -997,10 +1029,10 @@ export function askDeveloper(db: DatabaseSync, taskId: number, question: string)
     try {
       row = db
         .prepare(
-          `INSERT INTO messages (task_id, kind, body) VALUES (?, 'question', ?)
-           RETURNING id, task_id, body AS question, created_at, 0 AS seq`,
+          `INSERT INTO messages (task_id, kind, body, ask_kind) VALUES (?, 'question', ?, ?)
+           RETURNING id, task_id, body AS question, ask_kind, created_at, 0 AS seq`,
         )
-        .get(taskId, question.trim()) as unknown as AskRow;
+        .get(taskId, question.trim(), kind) as unknown as AskRow;
       row.seq = (
         db.prepare("SELECT count(*) AS n FROM messages WHERE task_id = ? AND kind = 'question'").get(taskId) as {
           n: number;
@@ -1031,7 +1063,7 @@ export function askDeveloper(db: DatabaseSync, taskId: number, question: string)
 export function openAskFor(db: DatabaseSync, taskId: number): Ask | undefined {
   const row = db
     .prepare(
-      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, q.created_at FROM messages q WHERE q.task_id = ? AND ${OPEN_Q}`,
+      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.created_at FROM messages q WHERE q.task_id = ? AND ${OPEN_Q}`,
     )
     .get(taskId) as unknown as AskRow | undefined;
   return row === undefined ? undefined : toAsk(row);
@@ -1042,7 +1074,7 @@ export function openAskFor(db: DatabaseSync, taskId: number): Ask | undefined {
 export function listOpenAsks(db: DatabaseSync): OpenAsk[] {
   const rows = db
     .prepare(
-      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, q.created_at, t.description, p.name AS project
+      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.created_at, t.description, p.name AS project
        FROM messages q JOIN tasks t ON t.id = q.task_id JOIN projects p ON p.id = t.project_id
        WHERE ${OPEN_Q} AND t.state = 'attention' ORDER BY q.id ASC`,
     )
@@ -1068,7 +1100,7 @@ export function listAsksForTask(db: DatabaseSync, taskId: number): TaskAsk[] {
   }
   const rows = db
     .prepare(
-      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, q.created_at, d.body AS answer, d.created_at AS answered_at
+      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.created_at, d.body AS answer, d.created_at AS answered_at
        FROM messages q LEFT JOIN messages d ON d.answers = q.id
        WHERE q.task_id = ? AND q.kind = 'question' ORDER BY q.id ASC`,
     )
@@ -1091,6 +1123,8 @@ export interface Message {
   createdAt: string;
   /** A question's label, `3-1`; null for every other kind. */
   label: string | null;
+  /** A question's ask kind (`question` for one asked before kinds existed); null for every other kind. */
+  askKind: AskKind | null;
   /** A developer message's question (its id); null when it is context, and for every other kind. */
   answers: number | null;
   /** When a developer message was handed to the agent; null until then, and for every other kind. */
@@ -1105,7 +1139,8 @@ export function listConversation(db: DatabaseSync, taskId: number): Message[] {
   const rows = db
     .prepare(
       `SELECT q.id, q.task_id, q.kind, q.body, q.created_at, q.answers, q.delivered_at,
-              CASE q.kind WHEN 'question' THEN ${SEQ_Q.replace(/ AS seq$/, "")} END AS seq
+              CASE q.kind WHEN 'question' THEN ${SEQ_Q.replace(/ AS seq$/, "")} END AS seq,
+              CASE q.kind WHEN 'question' THEN COALESCE(q.ask_kind, 'question') END AS ask_kind
        FROM messages q WHERE q.task_id = ? ORDER BY q.id ASC`,
     )
     .all(taskId) as unknown as {
@@ -1117,6 +1152,7 @@ export function listConversation(db: DatabaseSync, taskId: number): Message[] {
     answers: number | null;
     delivered_at: string | null;
     seq: number | null;
+    ask_kind: AskKind | null;
   }[];
   return rows.map((r) => ({
     id: r.id,
@@ -1125,6 +1161,7 @@ export function listConversation(db: DatabaseSync, taskId: number): Message[] {
     body: r.body,
     createdAt: r.created_at,
     label: r.seq === null ? null : askLabel({ taskId: r.task_id, seq: r.seq }),
+    askKind: r.ask_kind,
     answers: r.answers,
     deliveredAt: r.delivered_at,
   }));
@@ -1217,7 +1254,9 @@ function storeAnswer(
     )
     .get(ask.task_id, answer, ask.id) as { body: string; created_at: string };
   const question = db
-    .prepare(`SELECT id, task_id, ${ask.seq} AS seq, body AS question, created_at FROM messages WHERE id = ?`)
+    .prepare(
+      `SELECT q.id, q.task_id, ${ask.seq} AS seq, q.body AS question, ${KIND_Q}, q.created_at FROM messages q WHERE q.id = ?`,
+    )
     .get(ask.id) as unknown as AskRow;
   db.prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ?`).run(ask.task_id);
   return { ...toAsk(question), answer: stored.body, answeredAt: stored.created_at };

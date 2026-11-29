@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { AnswerBox } from "./AnswerBox.js";
+import { AnswerBox, AskKindBadge } from "./AnswerBox.js";
 import { asksQuery, type OpenAskSummary } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { Markdown } from "./Markdown.js";
@@ -16,6 +16,7 @@ export function Attention({ asks, now }: { asks: OpenAskSummary[]; now: number }
             <Link className="font-mono font-semibold text-sky-700 underline" to={`/tasks/${ask.taskId}`}>
               {ask.project}#{ask.taskId}
             </Link>
+            <AskKindBadge kind={ask.kind} />
             <span data-field="title" className="min-w-0 flex-1 break-words">
               {ask.title}
             </span>
