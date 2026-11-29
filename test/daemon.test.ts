@@ -1124,6 +1124,18 @@ describe("agent instructions", () => {
     expect(text.indexOf("Make it green")).toBeLessThan(text.indexOf("Hand it back"));
   });
 
+  it("has the plan set acceptance criteria, and the pull request and the hand-back answer each with evidence", () => {
+    const text = codeRoutine("b");
+    const step = (n: number) => text.slice(text.indexOf(`\n${n}. `), text.indexOf(`\n${n + 1}. `) === -1 ? undefined : text.indexOf(`\n${n + 1}. `));
+    expect(step(2)).toMatch(/Open the plan with a section "Acceptance criteria": a short list of checkable statements .* behaviour a person can run and see/);
+    expect(step(2)).toContain("Take them from the task description where it gives them; otherwise propose them.");
+    expect(step(4)).toMatch(/list the acceptance criteria from the plan, each with its evidence: the test that proves it, or the command you ran and what it printed, or, for the web page, what you saw and where/);
+    expect(step(4)).toContain("Say plainly of a criterion that is not met, or that you did not check; never leave one out.");
+    expect(step(4)).toContain("A criterion that changed during the work is shown as changed, with the reason.");
+    expect(step(6)).toMatch(/each acceptance criterion with its evidence, in a line each \(unmet, unchecked and changed ones included\)/);
+    expect(step(6)).toContain("If that list is long, keep the ask short and name where the list is: the pull request description, or a task doc when there is no pull request.");
+  });
+
   it("has docs written on the agent's own task, and project docs only when explicitly asked", () => {
     expect(AGENT_INSTRUCTIONS).toContain("Write docs on your own task (the default).");
     expect(AGENT_INSTRUCTIONS).toMatch(/project's docs \(scope `project`\) only when the developer or the task explicitly asks/);
