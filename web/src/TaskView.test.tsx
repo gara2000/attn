@@ -119,12 +119,12 @@ describe("Task", () => {
     expect(description.textContent).toContain("<script>alert(1)</script>");
   });
 
-  it("shows the conversation in order, each ask with its answer, both rendered, the open one marked as waiting for you", () => {
+  it("shows the conversation newest first, each ask with its answer, both rendered, the open one marked as waiting for you", () => {
     renderTask(detail());
     const asks = within(section("Conversation")).getAllByRole("listitem");
-    expect(asks.map((li) => li.getAttribute("data-ask"))).toEqual(["12-1", "12-2"]);
+    expect(asks.map((li) => li.getAttribute("data-ask"))).toEqual(["12-2", "12-1"]);
 
-    const [answered, open] = asks as [HTMLElement, HTMLElement];
+    const [open, answered] = asks as [HTMLElement, HTMLElement];
     expect(within(answered).getByText("ask 12-1")).toBeTruthy();
     expect(answered.querySelector("strong")?.textContent).toBe("pears");
     const answer = answered.querySelector("[data-answer]")!;
@@ -139,12 +139,12 @@ describe("Task", () => {
 
   it("puts the answer box under the open ask while the task is in Attention, and nowhere else", () => {
     renderTask(detail());
-    const [answered, open] = within(section("Conversation")).getAllByRole("listitem") as [HTMLElement, HTMLElement];
+    const [open, answered] = within(section("Conversation")).getAllByRole("listitem") as [HTMLElement, HTMLElement];
     const box = within(open).getByRole("form", { name: "Answer ask 12-2" });
     expect(within(box).getByRole("textbox")).toBeTruthy();
     expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Answer", "Approve", "Close task"]);
     expect(within(answered).queryByRole("form")).toBeNull();
-    expect(section("Conversation").querySelectorAll("form, textarea, button")).toHaveLength(5);
+    expect(section("Conversation").querySelectorAll("ol form, ol textarea, ol button")).toHaveLength(5);
   });
 
   it("offers nothing to answer once the task left Attention with its ask open: it says never answered", () => {
@@ -153,7 +153,7 @@ describe("Task", () => {
       const open = document.querySelector("[data-ask='12-2']")!;
       expect(open.querySelector("[data-unanswered]")?.textContent, state).toBe("Never answered");
       expect(open.querySelector("[data-waiting]"), state).toBeNull();
-      expect(section("Conversation").querySelector("button, form, input, textarea, select"), state).toBeNull();
+      expect(section("Conversation").querySelector("ol :is(button, form, input, textarea, select)"), state).toBeNull();
       cleanup();
     }
   });
@@ -161,14 +161,27 @@ describe("Task", () => {
   it("labels each ask with its kind", () => {
     renderTask(detail());
     expect([...document.querySelectorAll("[data-ask] [data-field=ask-kind]")].map((b) => b.textContent)).toEqual([
+      "handback", // newest first
       "question",
-      "handback",
     ]);
   });
 
-  it("says so when the agent has not asked anything", () => {
+  it("reverses the conversation with its button, and back again", () => {
+    renderTask(detail());
+    const order = () => within(section("Conversation")).getAllByRole("listitem").map((li) => li.getAttribute("data-ask"));
+    const button = within(section("Conversation")).getByRole("button", { name: "Newest first ↓" });
+    fireEvent.click(button);
+    expect(order()).toEqual(["12-1", "12-2"]);
+    expect(button.textContent).toBe("Oldest first ↑");
+    fireEvent.click(button);
+    expect(order()).toEqual(["12-2", "12-1"]);
+    expect(button.textContent).toBe("Newest first ↓");
+  });
+
+  it("says so when the agent has not asked anything, with nothing to reverse", () => {
     renderTask(bare());
     expect(within(section("Conversation")).getByText("The agent has not asked anything yet.")).toBeTruthy();
+    expect(section("Conversation").querySelector("button")).toBeNull();
   });
 
   it("lists the docs by title, each opening rendered on the same page", () => {
