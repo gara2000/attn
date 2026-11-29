@@ -110,9 +110,13 @@ import {
   TaskLimitError,
   type AskKind,
   UnknownAskKindError,
+  composeAnswer,
+  type Decision,
+  DecisionsError,
+  PicksError,
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
-import { answerQuestion, askRows, ASKS_TABLE, BACK_TO_ASKS } from "./asks.js";
+import { answerQuestion, askRows, ASKS_TABLE, BACK_TO_ASKS, TWO_DECISIONS } from "./asks.js";
 
 let home: string;
 beforeEach(() => {
@@ -143,9 +147,9 @@ const tasksWithoutProject = (db: ReturnType<typeof openDatabase>) =>
   );
 
 describe("core", () => {
-  it("creates the tables and sets user_version 18 on a new database", () => {
+  it("creates the tables and sets user_version 20 on a new database", () => {
     const db = openDatabase();
-    expect(version(db)).toBe(19);
+    expect(version(db)).toBe(20);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'tasks'").get()).toBeTruthy();
     db.close();
   });
@@ -153,7 +157,7 @@ describe("core", () => {
   it("does not re-apply steps when opened twice", () => {
     openDatabase().close();
     const db = openDatabase();
-    expect(version(db)).toBe(19);
+    expect(version(db)).toBe(20);
     db.close();
   });
 
@@ -204,7 +208,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 7");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(19);
+    expect(version(db)).toBe(20);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old task", model: null }]);
     db.close();
   });
@@ -258,7 +262,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 5");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(19);
+    expect(version(db)).toBe(20);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", dir: null, worktree: null, branch: null },
     ]);
@@ -321,7 +325,7 @@ describe("core", () => {
     old.exec("PRAGMA user_version = 1");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(19);
+    expect(version(db)).toBe(20);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", state: "ready", sessionId: null, failureReason: null },
     ]);
@@ -414,7 +418,7 @@ describe("asks", () => {
     old.exec("PRAGMA user_version = 2");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(19);
+    expect(version(db)).toBe(20);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", failureReason: "boom" }]);
     expect(asksRows(db)).toEqual([]);
     db.close();
@@ -546,7 +550,7 @@ describe("answers", () => {
     old.exec("PRAGMA user_version = 3");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(19);
+    expect(version(db)).toBe(20);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", state: "attention", sessionId: "s-1" }]);
     expect(asksRows(db)).toMatchObject([
       { id: 1, task_id: 1, question: "old question", answer: null, delivered_at: null },
@@ -834,7 +838,7 @@ describe("closing", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(19);
+    expect(version(db)).toBe(20);
     // Step 18 moved the asks into messages, each question taking id 2·ask − 1.
     const moved = before.asks.map((a) => ({ ...a, id: 2 * (a.id as number) - 1 }));
     expect({ ...snapshot(db), tasks: tasksWithoutProject(db) }).toEqual({ ...before, asks: moved });
@@ -1141,7 +1145,7 @@ describe("backup before a schema change", () => {
   it("copies an older database aside before upgrading it", () => {
     makeV1Database();
     const db = openDatabase();
-    expect(version(db)).toBe(19);
+    expect(version(db)).toBe(20);
     db.close();
     const files = backups();
     expect(files).toHaveLength(1);
@@ -1378,7 +1382,7 @@ describe("backlog", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(19);
+    expect(version(db)).toBe(20);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
     expect(askRows(db)).toEqual(before.asks); // one ask, id 1: its question keeps id 1
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -1408,7 +1412,7 @@ describe("pull requests", () => {
     first.exec("INSERT INTO tasks (description) VALUES ('kept'); PRAGMA user_version = 9");
     first.close();
     const db = openDatabase();
-    expect(version(db)).toBe(19);
+    expect(version(db)).toBe(20);
     expect(listTasks(db).map((t) => t.description)).toEqual(["kept"]);
     expect(listPullRequests(db, 1)).toEqual([]);
     db.close();
@@ -1529,7 +1533,7 @@ describe("pull requests", () => {
     const before = old.prepare("SELECT * FROM pull_requests").all();
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(19);
+    expect(version(db)).toBe(20);
     expect(db.prepare("SELECT * FROM pull_requests").all()).toEqual(
       before.map((row) => ({ ...row, nudged_head: null, nudges: 0 })),
     );
@@ -1764,7 +1768,7 @@ describe("projects", () => {
     };
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(19);
+    expect(version(db)).toBe(20);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
     expect(askRows(db)).toEqual(before.asks); // one ask, id 1: its question keeps id 1
     expect(db.prepare("SELECT * FROM pull_requests ORDER BY id").all()).toEqual(
@@ -2207,7 +2211,7 @@ describe("docs", () => {
     const before = old.prepare("SELECT * FROM docs ORDER BY id").all();
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(19);
+    expect(version(db)).toBe(20);
     const after = db.prepare("SELECT * FROM docs ORDER BY id").all() as Record<string, unknown>[];
     expect(after.map(({ folder, ...rest }) => (expect(folder).toBeNull(), rest))).toEqual(before);
     expect(listDocs(db, { project: "demo" }).map((d) => [d.title, d.folder])).toEqual([["Rules", null], ["Plan", null]]);
@@ -2536,7 +2540,7 @@ describe("tasks created by agents", () => {
     const before = old.prepare("SELECT * FROM tasks ORDER BY id").all();
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(19);
+    expect(version(db)).toBe(20);
     const after = db.prepare("SELECT * FROM tasks ORDER BY id").all() as Record<string, unknown>[];
     expect(after.map(({ triage, ...rest }) => (expect(triage).toBe(0), rest))).toEqual(before);
     expect(listTasks(db).map((t) => t.triage)).toEqual([false, false]);
@@ -2692,7 +2696,7 @@ describe("the conversation", () => {
     const before = old.prepare("SELECT * FROM asks ORDER BY id").all() as Record<string, unknown>[];
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(19);
+    expect(version(db)).toBe(20);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'asks'").get()).toBeUndefined();
     // Every ask is there, as its question and its answer, the question's id 2·ask − 1.
     expect(askRows(db)).toEqual(before.map((a) => ({ ...a, id: 2 * (a.id as number) - 1 })));
@@ -2892,6 +2896,188 @@ describe("ask kinds", () => {
     expect(() =>
       db.exec(`INSERT INTO messages (task_id, kind, body, ask_kind) VALUES (${doingTask(db)}, 'question', 'q', 'review')`),
     ).toThrow(/CHECK/);
+    db.close();
+  });
+});
+
+describe("decisions on an ask", () => {
+  const doingTask = (db: DatabaseSync) => {
+    createTask(db, "x", home);
+    return claimNextReadyTask(db)!.id;
+  };
+  const decision = (over: Partial<Decision> = {}): Decision => ({
+    title: "Fruit",
+    options: [{ label: "Apples" }, { label: "Pears" }],
+    ...over,
+  });
+
+  it("stores them with the ask, and every read carries them", () => {
+    const db = openDatabase();
+    const id = doingTask(db);
+    expect(askDeveloper(db, id, "two choices", "plan", TWO_DECISIONS).decisions).toEqual(TWO_DECISIONS);
+    expect(openAskFor(db, id)?.decisions).toEqual(TWO_DECISIONS);
+    expect(listOpenAsks(db)[0]!.decisions).toEqual(TWO_DECISIONS);
+    tellTask(db, id, "in words");
+    expect(listAsksForTask(db, id)[0]!.decisions).toEqual(TWO_DECISIONS);
+    expect(listConversation(db, id).map((m) => m.decisions)).toEqual([TWO_DECISIONS, []]);
+    db.close();
+  });
+
+  it("stores none for an ask without them, or with an empty list", () => {
+    const db = openDatabase();
+    for (const given of [undefined, []]) {
+      expect(askDeveloper(db, doingTask(db), "q", "question", given).decisions).toEqual([]);
+    }
+    expect(db.prepare("SELECT DISTINCT decisions FROM messages").all()).toEqual([{ decisions: null }]);
+    db.close();
+  });
+
+  it("accepts exactly the limits, and trims", () => {
+    const db = openDatabase();
+    const four = ["a", "b", "c", "d"].map((label) => ({ label, detail: "1\n2\n3\n4\n5" }));
+    const most = Array.from({ length: 5 }, () => decision({ options: four, recommended: 4 }));
+    expect(askDeveloper(db, doingTask(db), "q", "question", most).decisions).toEqual(most);
+    const spaced = decision({ title: " Fruit ", options: [{ label: " Apples\n", detail: "  " }, { label: "Pears", detail: " ripe " }] });
+    expect(askDeveloper(db, doingTask(db), "q", "question", [spaced]).decisions).toEqual([
+      decision({ options: [{ label: "Apples" }, { label: "Pears", detail: "ripe" }] }),
+    ]);
+    db.close();
+  });
+
+  it.each<[string, Decision[], RegExp]>([
+    ["six decisions", Array.from({ length: 6 }, () => decision()), /^6 decisions: an ask takes at most 5/],
+    ["a blank title", [decision(), decision({ title: " " })], /^Decision 2: the title is empty/],
+    ["a title of two lines", [decision({ title: "a\nb" })], /^Decision 1: the title has several lines/],
+    ["one option", [decision({ options: [{ label: "a" }] })], /^Decision 1 has 1 option: give 2 to 4/],
+    ["no option", [decision({ options: [] })], /^Decision 1 has 0 options: give 2 to 4/],
+    ["five options", [decision({ options: ["a", "b", "c", "d", "e"].map((label) => ({ label })) })], /has 5 options/],
+    ["a blank label", [decision({ options: [{ label: "a" }, { label: "" }] })], /^Decision 1, option 2: the label is empty/],
+    ["a label of two lines", [decision({ options: [{ label: "a\r\nb" }, { label: "c" }] })], /option 1: the label has several lines/],
+    ["the same label twice", [decision({ options: [{ label: "a" }, { label: " a " }] })], /option 2: the label is the same/],
+    ["a detail of six lines", [decision({ options: [{ label: "a", detail: "1\n2\n3\n4\n5\n6" }, { label: "b" }] })], /6 lines, at most 5/],
+    ["recommended 0", [decision({ recommended: 0 })], /recommended is 0, but it is an option's number, 1 to 2/],
+    ["recommended 3 of 2", [decision({ recommended: 3 })], /recommended is 3/],
+    ["recommended 1.5", [decision({ recommended: 1.5 })], /recommended is 1.5/],
+  ])("refuses %s and records nothing", (_, decisions, message) => {
+    const db = openDatabase();
+    const id = doingTask(db);
+    const call = () => askDeveloper(db, id, "q", "question", decisions);
+    expect(call).toThrow(DecisionsError);
+    expect(call).toThrow(message);
+    expect(listConversation(db, id)).toEqual([]);
+    expect(getTask(db, id).state).toBe("doing");
+    db.close();
+  });
+
+  it("keeps decisions fixed, and gives them only to a question", () => {
+    const db = openDatabase();
+    const id = doingTask(db);
+    askDeveloper(db, id, "q", "question", TWO_DECISIONS);
+    expect(() => db.exec("UPDATE messages SET decisions = NULL")).toThrow(/keeps its task/);
+    expect(() => db.exec("UPDATE messages SET ask_kind = 'plan'")).toThrow(/keeps its task/);
+    expect(() =>
+      db.exec(`INSERT INTO messages (task_id, kind, body, decisions) VALUES (${id}, 'note', 'n', '[]')`),
+    ).toThrow(/CHECK/);
+    expect(() =>
+      db.exec(`INSERT INTO messages (task_id, kind, body, decisions) VALUES (${doingTask(db)}, 'question', 'q', 'not json')`),
+    ).toThrow(/CHECK/);
+    db.close();
+  });
+
+  it("upgrades a database from just before, keeping its asks, with no decisions", () => {
+    let db = openDatabase();
+    const id = doingTask(db);
+    askDeveloper(db, id, "see the Plan", "plan");
+    tellTask(db, id, "Approved.");
+    claimNextReadyTask(db);
+    askDeveloper(db, id, "done", "handback");
+    db.exec(`DROP TRIGGER messages_fixed;
+      ALTER TABLE messages DROP COLUMN decisions;
+      CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind ON messages
+      BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END;
+      PRAGMA user_version = 19`);
+    const before = db.prepare("SELECT * FROM messages ORDER BY id").all();
+    db.close();
+    db = openDatabase();
+    expect(version(db)).toBe(20);
+    expect(db.prepare("SELECT * FROM messages ORDER BY id").all()).toEqual(before.map((r) => ({ ...r, decisions: null })));
+    expect(listAsksForTask(db, id)).toMatchObject([
+      { kind: "plan", question: "see the Plan", answer: "Approved.", decisions: [] },
+      { kind: "handback", question: "done", answer: null, decisions: [] },
+    ]);
+    expect(() => db.exec("UPDATE messages SET decisions = '[]' WHERE kind = 'question'")).toThrow(/keeps its task/);
+    expect(readdirSync(join(home, "backups"))).toHaveLength(1);
+    db.close();
+  });
+
+  describe("composeAnswer", () => {
+    it("writes a sentence per decision, then the comment if there is one", () => {
+      const sentences =
+        "1. How the agent is nudged: A new nudge concept\n2. When CI counts as failed: As soon as any one check fails";
+      expect(composeAnswer(TWO_DECISIONS, [2, 1])).toBe(sentences);
+      expect(composeAnswer(TWO_DECISIONS, [2, 1], " \n")).toBe(sentences);
+      expect(composeAnswer(TWO_DECISIONS, [2, 1], " and\nalso ")).toBe(`${sentences}\n\nComment: and\nalso`);
+    });
+
+    it("takes every recommended option, when every decision has one", () => {
+      expect(composeAnswer(TWO_DECISIONS, "recommended")).toBe(
+        "1. How the agent is nudged: Switch answers the open ask itself\n2. When CI counts as failed: When all are done",
+      );
+      expect(() => composeAnswer([TWO_DECISIONS[0]!, decision()], "recommended")).toThrow(
+        "Decision 2 (Fruit) has no recommended option.",
+      );
+    });
+  });
+
+  it("answers the open question with the picked options, and the task is ready", () => {
+    const db = openDatabase();
+    const id = doingTask(db);
+    const ask = askDeveloper(db, id, "q", "question", TWO_DECISIONS);
+    const answer = "1. How the agent is nudged: Switch answers the open ask itself\n2. When CI counts as failed: Never\n\nComment: go";
+    expect(tellTask(db, id, { picks: [1, 3], comment: "go" })).toMatchObject({
+      outcome: "answered",
+      label: `${id}-1`,
+      answer,
+      task: { state: "ready" },
+    });
+    expect(listConversation(db, id).at(-1)).toMatchObject({ kind: "developer", body: answer, answers: ask.id });
+    db.close();
+  });
+
+  it("still takes any text as the answer, the options trapping nobody", () => {
+    const db = openDatabase();
+    const id = doingTask(db);
+    askDeveloper(db, id, "q", "question", TWO_DECISIONS);
+    expect(tellTask(db, id, "none of these")).toMatchObject({ outcome: "answered", answer: "none of these" });
+    db.close();
+  });
+
+  it.each([
+    ["too few picks", [1], /2 decisions, but 1 was picked/],
+    ["too many picks", [1, 1, 1], /2 decisions, but 3 were picked/],
+    ["an option that does not exist", [1, 4], /Decision 2 \(When CI counts as failed\) has no option 4: its options are 1 to 3/],
+    ["option 0", [0, 1], /has no option 0/],
+  ])("refuses %s and leaves the question open", (_, picks, message) => {
+    const db = openDatabase();
+    const id = doingTask(db);
+    askDeveloper(db, id, "q", "question", TWO_DECISIONS);
+    expect(() => tellTask(db, id, { picks, comment: "c" })).toThrow(message);
+    expect(listConversation(db, id)).toHaveLength(1);
+    expect(getTask(db, id).state).toBe("attention");
+    db.close();
+  });
+
+  it("refuses picks on an ask without decisions and on a task that is not waiting, keeping nothing", () => {
+    const db = openDatabase();
+    const asking = doingTask(db);
+    askDeveloper(db, asking, "q");
+    expect(() => tellTask(db, asking, { picks: "recommended" })).toThrow(/no options to pick from/);
+    expect(listConversation(db, asking)).toHaveLength(1);
+    const working = doingTask(db);
+    const call = () => tellTask(db, working, { picks: [1], comment: "c" });
+    expect(call).toThrow(PicksError);
+    expect(call).toThrow(`default#${working} is not waiting on a question`);
+    expect(listConversation(db, working)).toEqual([]);
     db.close();
   });
 });

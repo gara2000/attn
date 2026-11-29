@@ -9,6 +9,7 @@ import {
   addProject,
   askDeveloper,
   type AskKind,
+  type Decision,
   claimNextReadyTask,
   createTask,
   createTaskForAgent,
@@ -20,7 +21,7 @@ import {
   openDatabase,
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
-import { askRows } from "./asks.js";
+import { askRows, TWO_DECISIONS } from "./asks.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let home: string;
@@ -73,11 +74,11 @@ function sql(statement: string): void {
   process.env.SWITCH_HOME = RUN_HOME;
 }
 
-function ask(question: string, kind?: AskKind): void {
+function ask(question: string, kind?: AskKind, decisions?: Decision[]): void {
   process.env.SWITCH_HOME = home;
   const db = openDatabase();
   const task = claimNextReadyTask(db)!;
-  askDeveloper(db, task.id, question, kind);
+  askDeveloper(db, task.id, question, kind, decisions);
   db.close();
   process.env.SWITCH_HOME = RUN_HOME;
 }
@@ -97,7 +98,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 19; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 20; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("task", "list").err).toBe("");
@@ -557,11 +558,100 @@ describe("cli", () => {
       (args) => {
         expect(run("task", "tell", ...args)).toMatchObject({
           out: "",
-          err: 'Usage: switch task tell <task-id> "<text>"\n       switch task tell <task-id> --file <path>\n',
+          err: 'Usage: switch task tell <task-id> "<text>"\n       switch task tell <task-id> --file <path>\n       switch task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]\n',
           code: 1,
         });
       },
     );
+  });
+
+  describe("decisions", () => {
+    const PRINTED = `
+1. How the agent is nudged
+   1) Switch answers the open ask itself (recommended)
+      No schema change.
+      Reuses the answer path.
+   2) A new nudge concept
+
+2. When CI counts as failed
+   1) As soon as any one check fails
+   2) When all are done (recommended)
+   3) Never
+`;
+    const waiting = (decisions: Decision[] = TWO_DECISIONS) => {
+      run("task", "create", "x");
+      ask("two choices", "question", decisions);
+    };
+    const NOT_RECOMMENDED: Decision[] = [{ title: "Fruit", options: [{ label: "Apples" }, { label: "Pears" }] }];
+
+    it("prints them numbered in ask show and task show, and counts them in ask list", () => {
+      waiting();
+      const shown = run("ask", "show", "1-1").out;
+      expect(shown).toContain(`two choices\n${PRINTED}\nWaiting for your answer: switch task tell 1 --pick <n> (one number per decision, as in 1,2), --recommended, or your own words.\n`);
+      expect(run("task", "show", "1").out).toContain(`two choices\n${PRINTED}`);
+      expect(run("ask", "list").out).toMatch(/\n    two choices\n    \(2 decisions: switch ask show 1-1\)\n$/);
+    });
+
+    it("does not offer --recommended when a decision has none", () => {
+      waiting(NOT_RECOMMENDED);
+      expect(run("ask", "show", "1-1").out).toContain("as in 1,2), or your own words.");
+      expect(run("ask", "list").out).toContain("(1 decision: switch ask show 1-1)");
+    });
+
+    it.each([
+      [["--pick", "2,1"], "1. How the agent is nudged: A new nudge concept\n2. When CI counts as failed: As soon as any one check fails\n"],
+      [["--pick", "1, 3", "and", "also"], "1. How the agent is nudged: Switch answers the open ask itself\n2. When CI counts as failed: Never\n\nComment: and also\n"],
+      [["--recommended"], "1. How the agent is nudged: Switch answers the open ask itself\n2. When CI counts as failed: When all are done\n"],
+      [["--recommended", "--file", "c.txt"], "1. How the agent is nudged: Switch answers the open ask itself\n2. When CI counts as failed: When all are done\n\nComment: from\na file\n"],
+    ])("answers with %j, and prints what was sent", (args, sent) => {
+      waiting();
+      writeFileSync(join(home, "c.txt"), "from\na file\n");
+      expect(runIn(home, "task", "tell", "1", ...args)).toMatchObject({
+        out: `Answered default#1 (question 1-1). Its agent resumes.\n\n${sent}`,
+        err: "",
+        code: 0,
+      });
+      expect(run("ask", "show", "1-1").out).toContain(`${PRINTED}\nYour answer:\n${sent}`);
+      expect(run("ask", "list").out).toBe("No open asks.\n");
+    });
+
+    it("takes free text as ever", () => {
+      waiting();
+      expect(run("task", "tell", "1", "neither").out).toBe("Answered default#1 (question 1-1). Its agent resumes.\n");
+    });
+
+    it.each([
+      ["both options", ["--pick", "1,1", "--recommended"], /^Give either --pick or --recommended, not both/],
+      ["a letter", ["--pick", "1A"], /^--pick takes one option number per decision.*Got "1A"/],
+      ["a zero", ["--pick", "0,1"], /^--pick takes/],
+      ["an empty list", ["--pick", ""], /^--pick takes/],
+      ["too few", ["--pick", "1"], /2 decisions, but 1 was picked/],
+      ["an unknown option", ["--pick", "3,1"], /has no option 3: its options are 1 to 2/],
+      ["text and --file", ["--pick", "1,1", "text", "--file", "c.txt"], /not both/],
+    ])("refuses %s and leaves the question open", (_, args, message) => {
+      waiting();
+      const r = run("task", "tell", "1", ...args);
+      expect(r).toMatchObject({ out: "", code: 1 });
+      expect(r.err).toMatch(message);
+      expect(run("ask", "list").out).toMatch(/^Ask 1-1/);
+    });
+
+    it("refuses --recommended when a decision has none, and picks when nothing waits", () => {
+      waiting(NOT_RECOMMENDED);
+      expect(run("task", "tell", "1", "--recommended").err).toMatch(/^Decision 1 \(Fruit\) has no recommended option/);
+      run("task", "tell", "1", "--pick", "2");
+      expect(run("task", "tell", "1", "--pick", "2")).toMatchObject({
+        out: "",
+        err: "default#1 is not waiting on a question, so there is nothing to pick.\n",
+        code: 1,
+      });
+    });
+
+    it("refuses picks on an ask without decisions", () => {
+      run("task", "create", "x");
+      ask("q");
+      expect(run("task", "tell", "1", "--pick", "1").err).toBe("The question has no options to pick from. Answer it in words.\n");
+    });
   });
 
   describe("task tell --file", () => {

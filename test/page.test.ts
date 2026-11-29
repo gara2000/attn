@@ -30,7 +30,7 @@ import {
   openDatabase,
   readyTask,
 } from "../src/core/index.js";
-import { answerQuestion } from "./asks.js";
+import { answerQuestion, TWO_DECISIONS } from "./asks.js";
 import { DEFAULT_PAGE_PORT, PagePortError, pagePortFrom } from "../src/daemon/control.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { CONTENT_SECURITY_POLICY, startPageListener, watchDatabase, type PageListener } from "../src/daemon/page.js";
@@ -791,6 +791,19 @@ describe("the attention queue's API", () => {
   it("answers an empty list when nothing is waiting", async () => {
     const url = await serve();
     expect(await get(`${url}/api/asks`)).toEqual({ status: 200, body: [] });
+  });
+
+  it("lists and answers an ask with decisions as a plain question", async () => {
+    const id = withDb((db) => {
+      createTask(db, "x", work);
+      const task = claimNextReadyTask(db)!;
+      askDeveloper(db, task.id, "two choices", "question", TWO_DECISIONS);
+      return task.id;
+    });
+    const url = await serve();
+    expect((await get(`${url}/api/asks`)).body).toMatchObject([{ label: `${id}-1`, question: "two choices" }]);
+    expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({ asks: [{ question: "two choices", answer: null }] });
+    expect((await post(`${url}/api/tasks/${id}/messages`, { text: "in words" })).body).toMatchObject({ outcome: "answered" });
   });
 
   it("answers a task waiting on a question with POST /api/tasks/<number>/messages, as switch task tell does", async () => {

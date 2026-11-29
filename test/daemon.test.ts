@@ -22,7 +22,7 @@ import {
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { ASK_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
 import { firstLine } from "../src/daemon/notify.js";
-import { answerQuestion, askRows } from "./asks.js";
+import { answerQuestion, askRows, TWO_DECISIONS } from "./asks.js";
 import {
   AGENT_INSTRUCTIONS,
   RETRY_PROMPT,
@@ -43,6 +43,7 @@ const ENV_KEYS = [
   "FAKE_AGENT_EXIT",
   "FAKE_AGENT_ASK",
   "FAKE_AGENT_ASK_TIMES",
+  "FAKE_AGENT_ASK_DECISIONS",
   "FAKE_AGENT_RUNS",
   "SWITCH_GH_BIN",
   "FAKE_GH_STATES",
@@ -399,6 +400,23 @@ describe("daemon resume", () => {
     });
     return res.status;
   };
+
+  it("resumes with the composed sentences when the ask's decisions are answered by picks", async () => {
+    runs({ ask: "two choices", decisions: TWO_DECISIONS }, { ask: "done" });
+    addTask("ask two decisions");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait on ask 1");
+    const db = openDatabase();
+    tellTask(db, 1, { picks: [1, 3], comment: "and also this" });
+    db.close();
+    await until(waitingOn(1, 2), "task 1 to wait on ask 2");
+    expect(starts()[1]!.args[1]).toBe(
+      resumePrompt(
+        "two choices",
+        "1. How the agent is nudged: Switch answers the open ask itself\n2. When CI counts as failed: Never\n\nComment: and also this",
+      ),
+    );
+  });
 
   it("resumes the same session with the question and answer as the prompt", async () => {
     runs({ ask: "apples or pears?" }, { ask: "done, check fruit.txt" });
@@ -1065,6 +1083,11 @@ describe("agent instructions", () => {
     expect(text.match(/`switch\/task-7`/g)).toHaveLength(2);
     expect(text).toMatch(/gh pr create`, then register it with the `pull_request` tool \(`mcp__switch__pull_request`\)/);
     expect(text).not.toMatch(/\{branch\}|undefined|null/);
+  });
+
+  it("says when to attach decisions to an ask", () => {
+    expect(AGENT_INSTRUCTIONS).toContain("When you need a choice between named alternatives, attach them as `decisions`");
+    expect(AGENT_INSTRUCTIONS).toContain("never for the approval of a plan or a hand-back itself");
   });
 
   it("names the doc tools by their real names, and has the plan written as a doc titled Plan", () => {

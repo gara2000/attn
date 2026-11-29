@@ -23,6 +23,9 @@ import {
   TaskDocFolderError,
   BackupFailedError,
   tellTask,
+  type Decision,
+  type Picks,
+  PicksError,
   askLabel,
   findAskId,
   parseAskLabel,
@@ -103,11 +106,16 @@ const USAGE = `Usage:
                                   and your messages
   switch task tell <task-id> "<text>"
   switch task tell <task-id> --file <path>
+  switch task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
                                   Tell a task something (--file -: from standard
                                   input). Waiting on a question, it is the answer
                                   and the agent resumes; otherwise it is kept and
                                   given to the agent at its next run, starting
-                                  nothing by itself. A closed task refuses it
+                                  nothing by itself. A closed task refuses it.
+                                  When the question has decisions (see ask show),
+                                  --pick answers with one option number per
+                                  decision, in order, and --recommended with
+                                  every recommended option
   switch task ready <task-id>     Release a backlog task: set it Ready
   switch task move <task-id> <project>
                                   Move a task, in any state, to another project
@@ -174,7 +182,7 @@ const USAGE = `Usage:
   switch --version                Print the version and the commit it was built from
 `;
 
-const TELL_USAGE = `Usage: switch task tell <task-id> "<text>"\n       switch task tell <task-id> --file <path>\n`;
+const TELL_USAGE = `Usage: switch task tell <task-id> "<text>"\n       switch task tell <task-id> --file <path>\n       switch task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]\n`;
 const SHOW_USAGE = `Usage: switch task show <task-id>\n`;
 const ASK_SHOW_USAGE = `Usage: switch ask show <ask>\n`;
 const CLOSE_USAGE = `Usage: switch task close <task-id> [--drop]\n`;
@@ -195,6 +203,7 @@ const TASK_USAGE = `Usage:
   switch task list [--all] [--project <name>]
   switch task show <task-id>
   switch task tell <task-id> "<text>" | --file <path>
+  switch task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
   switch task ready <task-id>
   switch task move <task-id> <project>
   switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]
@@ -476,6 +485,19 @@ async function watchTask(id: number, opts: { all: boolean; follow: boolean }): P
   }
 }
 
+// An ask's decisions as `ask show` and `task show` print them: numbered, with their
+// options numbered as `task tell --pick` takes them. Nothing when there are none.
+function decisionLines(decisions: readonly Decision[]): string[] {
+  return decisions.flatMap((d, i) => [
+    "",
+    `${i + 1}. ${d.title}`,
+    ...d.options.flatMap((o, j) => [
+      `   ${j + 1}) ${o.label}${d.recommended === j + 1 ? " (recommended)" : ""}`,
+      ...(o.detail === undefined ? [] : [o.detail.replace(/^(?=.)/gm, "      ")]),
+    ]),
+  ]);
+}
+
 async function main(argv: string[]): Promise<number> {
   let positionals: string[];
   let help: boolean;
@@ -488,6 +510,8 @@ async function main(argv: string[]): Promise<number> {
   let version: boolean;
   let dir: string | undefined;
   let file: string | undefined;
+  let pick: string | undefined;
+  let recommended: boolean;
   let model: string | undefined;
   let descriptionOption: string | undefined;
   let descriptionFile: string | undefined;
@@ -512,6 +536,8 @@ async function main(argv: string[]): Promise<number> {
         version: { type: "boolean", short: "v" },
         dir: { type: "string" },
         file: { type: "string" },
+        pick: { type: "string" },
+        recommended: { type: "boolean" },
         model: { type: "string" },
         description: { type: "string" },
         "description-file": { type: "string" },
@@ -534,6 +560,8 @@ async function main(argv: string[]): Promise<number> {
     version = parsed.values.version === true;
     dir = parsed.values.dir;
     file = parsed.values.file;
+    pick = parsed.values.pick;
+    recommended = parsed.values.recommended === true;
     model = parsed.values.model;
     descriptionOption = parsed.values.description;
     descriptionFile = parsed.values["description-file"];
@@ -673,7 +701,9 @@ async function main(argv: string[]): Promise<number> {
     }
     const entries = asks.map((a) => {
       const question = a.question.replace(/^(?=.)/gm, "    ");
-      return `Ask ${askLabel(a)} · ${a.kind} · task ${label({ id: a.taskId, project: a.taskProject })} · ${oneLine(a.taskDescription)}\n${question}\n`;
+      const n = a.decisions.length;
+      const more = n === 0 ? "" : `    (${n} decision${n === 1 ? "" : "s"}: switch ask show ${askLabel(a)})\n`;
+      return `Ask ${askLabel(a)} · ${a.kind} · task ${label({ id: a.taskId, project: a.taskProject })} · ${oneLine(a.taskDescription)}\n${question}\n${more}`;
     });
     process.stdout.write(entries.join("\n"));
     return 0;
@@ -706,10 +736,14 @@ async function main(argv: string[]): Promise<number> {
       oneLine(task.description),
       "",
       ask.question,
+      ...decisionLines(ask.decisions),
       "",
     ];
     if (ask.answer !== null) lines.push("Your answer:", ask.answer);
-    else lines.push(task.state === "attention" ? "Waiting for your answer." : "Never answered.");
+    else if (task.state === "attention" && ask.decisions.length > 0) {
+      const all = ask.decisions.every((d) => d.recommended !== undefined) ? ", --recommended" : "";
+      lines.push(`Waiting for your answer: switch task tell ${task.id} --pick <n> (one number per decision, as in 1,2)${all}, or your own words.`);
+    } else lines.push(task.state === "attention" ? "Waiting for your answer." : "Never answered.");
     process.stdout.write(lines.join("\n") + "\n");
     return 0;
   }
@@ -760,7 +794,7 @@ async function main(argv: string[]): Promise<number> {
     for (const m of conversation) {
       if (m.kind === "question") {
         const status = answered.has(m.id) ? "" : task.state === "attention" ? " (waiting for your answer)" : " (never answered)";
-        lines.push("", rule(`Ask ${m.label} · ${m.askKind}${status}`), m.body);
+        lines.push("", rule(`Ask ${m.label} · ${m.askKind}${status}`), m.body, ...decisionLines(m.decisions));
       } else if (m.kind === "developer" && m.answers !== null) {
         // An answer is stamped when the run carrying it asks again or ends: during that run it is with the agent.
         const waiting = m.deliveredAt === null && task.state !== "doing" ? " (not handed over yet)" : "";
@@ -779,9 +813,22 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "task tell") {
     const [id, ...words] = rest;
-    if (id === undefined || !/^[1-9]\d*$/.test(id) || (words.length === 0 && file === undefined)) {
+    if (id === undefined || !/^[1-9]\d*$/.test(id) || (words.length === 0 && file === undefined && pick === undefined && !recommended)) {
       process.stderr.write(TELL_USAGE);
       return 1;
+    }
+    let picks: Picks | undefined;
+    if (pick !== undefined && recommended) {
+      process.stderr.write("Give either --pick or --recommended, not both.\n");
+      return 1;
+    }
+    if (recommended) picks = "recommended";
+    if (pick !== undefined) {
+      if (!/^\s*[1-9]\d*(\s*,\s*[1-9]\d*)*\s*$/.test(pick)) {
+        process.stderr.write(`--pick takes one option number per decision, separated by commas, as in --pick 1,2. Got "${pick}".\n`);
+        return 1;
+      }
+      picks = pick.split(",").map(Number);
     }
     let text = words.join(" ");
     if (file !== undefined) {
@@ -802,7 +849,7 @@ async function main(argv: string[]): Promise<number> {
     }
     const db = openDatabase();
     try {
-      const told = tellTask(db, Number(id), text);
+      const told = tellTask(db, Number(id), picks === undefined ? text : { picks, comment: text });
       const name = label(told.task);
       process.stdout.write(
         told.outcome === "answered"
@@ -811,10 +858,15 @@ async function main(argv: string[]): Promise<number> {
             ? `Kept for ${name}. Its agent gets it at its next run.\n`
             : `Kept for ${name}. Its agent gets it when it next runs.\n`,
       );
+      // What the numbers turned out to mean, so that a wrong one is seen at once.
+      if (picks !== undefined && told.outcome === "answered") process.stdout.write(`\n${told.answer}\n`);
       return 0;
     } catch (err) {
       const refused =
-        err instanceof UnknownTaskError || err instanceof TaskIsClosedError || err instanceof EmptyMessageError;
+        err instanceof UnknownTaskError ||
+        err instanceof TaskIsClosedError ||
+        err instanceof EmptyMessageError ||
+        err instanceof PicksError;
       if (!refused) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;
