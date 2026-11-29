@@ -378,6 +378,43 @@ When a registered pull request has merge conflicts with its base (GitHub says `C
 
 Switch only reads the pull request's state, checks and mergeability. It never merges, closes, comments or re-runs anything.
 
+### Where the time went
+
+`switch stats` shows where the time of the tasks you closed went, so you can see how much of it was spent waiting on you. It only reads, and works with the daemon stopped.
+
+```
+switch stats                     # tasks closed as done in the last 7 days, every project
+switch stats --days 30           # another period
+switch stats --project demo      # one project
+```
+
+```
+Done in the last 7 days, all projects: 2 tasks (1 dropped task not counted)
+
+Task       Lead        Not started  Agent        Waiting on you  Asks
+demo#2     1 d         0 s          22 h         2 h             1     second task
+default#1  1 h 40 min  20 min       30 min       50 min          2     first task
+Total      1 d 1 h     20 min       22 h 30 min  2 h 50 min      3
+Share                  1%           88%          11%
+
+Waiting on you, by ask  Asks  Total   Share  Median
+plan approval           1     30 min  2%     30 min
+hand-back               1     20 min  1%     20 min
+before kinds            1     2 h     8%     2 h
+
+Median wait per ask: 30 min. Asks per task: 1.5. Answered by Switch, not counted: 1.
+Agent time includes queueing between runs, waiting for CI and time spent Failed.
+```
+
+- **Which tasks:** those closed as Done in the period, by the time they were closed. Dropped tasks are not counted; the first line says how many there were.
+- **Lead:** from the task's creation to its close. The next three columns add up to it.
+- **Not started:** from creation to the agent's first start: time in the Backlog and in the queue. A task started before this was recorded counts as started when it was created.
+- **Waiting on you:** for each ask, from the question to your answer, or to the task's close when you never answered it (a hand-back you accepted by merging).
+- **Agent:** the rest. It includes the queue between runs, the agent waiting for CI, and time a task spent Failed before a retry.
+- **Share:** each part in percent of the total lead time; the shares in the second table are of the same total.
+- **By ask:** the waiting by the kind the agent gave the ask. "before kinds" are asks made before asks had a kind.
+- **Answered by Switch:** an ask Switch answered itself (CI failed, merge conflicts) was not waiting on you: it is in no count, and its time is in the agent's.
+
 ## More
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): the parts of the system and how they fit.

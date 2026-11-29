@@ -266,6 +266,10 @@ const MIGRATIONS: string[] = [
    DROP TRIGGER messages_fixed;
    CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind ON messages
    BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END`,
+  // When a task's agent first started: set once, by the first claim, and never moved.
+  // NULL for a task never claimed, and for tasks started before this step. Read by
+  // flowStats only, to tell time not started (Backlog, queue) from the agent's.
+  `ALTER TABLE tasks ADD COLUMN started_at TEXT`,
   // The decisions attached to an ask (src/core/decisions.ts), as JSON; NULL: none.
   // Only a question has any. Fixed once written: messages_fixed now covers them too.
   `ALTER TABLE messages ADD COLUMN decisions TEXT
@@ -383,6 +387,9 @@ const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 // The SET clause that puts a task in a state (a quoted state or `?`): the state and
 // when it was entered, always together, so no statement changes one without the other.
 const setState = (value: string): string => `state = ${value}, state_since = ${NOW}`;
+
+// The SET clause of a claim: Doing, and the first start stamped if this is it.
+const CLAIM = `${setState("'doing'")}, started_at = COALESCE(started_at, ${NOW})`;
 
 // The project's name comes through a subquery, so the same list serves SELECT and
 // RETURNING. `project_id` is unqualified: projects has no such column, so it
@@ -837,7 +844,7 @@ export function claimNextReadyTask(
       | undefined;
     if (answered !== undefined) {
       const row = db
-        .prepare(`UPDATE tasks SET ${setState("'doing'")} WHERE id = ? RETURNING ${COLUMNS}`)
+        .prepare(`UPDATE tasks SET ${CLAIM} WHERE id = ? RETURNING ${COLUMNS}`)
         .get(answered.task_id) as unknown as TaskRow;
       claimed = {
         ...toTask(row),
@@ -848,7 +855,7 @@ export function claimNextReadyTask(
     if (claimed === undefined) {
       const row = db
         .prepare(
-          `UPDATE tasks SET ${setState("'doing'")}
+          `UPDATE tasks SET ${CLAIM}
            WHERE id = (SELECT id FROM tasks t WHERE state = 'ready' AND session_id IS NOT NULL
                        AND NOT EXISTS (SELECT 1 FROM messages d WHERE d.task_id = t.id
                                        AND d.answers IS NOT NULL AND d.delivered_at IS NULL)
@@ -862,7 +869,7 @@ export function claimNextReadyTask(
     if (claimed === undefined) {
       const row = db
         .prepare(
-          `UPDATE tasks SET ${setState("'doing'")}, session_id = ?
+          `UPDATE tasks SET ${CLAIM}, session_id = ?
            WHERE id = (SELECT id FROM tasks t WHERE state = 'ready' AND session_id IS NULL
                        AND ${free}
                        ORDER BY id ASC LIMIT 1)
@@ -1568,6 +1575,166 @@ export function tasksClosableByMerge(db: DatabaseSync): { taskId: number; url: s
        ORDER BY t.id ASC`,
     )
     .all() as unknown as { taskId: number; url: string }[];
+}
+
+/** One closed task's time, in milliseconds; `notStartedMs + agentMs + waitingMs` is `leadMs`. */
+export interface TaskTimes {
+  id: number;
+  project: string;
+  title: string;
+  /** Creation to close. */
+  leadMs: number;
+  /** Creation to the first start: Backlog and queue. Zero when the start was not recorded. */
+  notStartedMs: number;
+  /** What is left: the agent at work, queueing between runs, waiting for CI, time spent Failed. */
+  agentMs: number;
+  /** The sum of the waits of the asks counted. */
+  waitingMs: number;
+  /** Asks left to the developer: those Switch answered itself are not counted. */
+  asks: number;
+}
+
+/** The waits of the asks of one kind; `kind` is null for asks from before kinds existed. */
+export interface KindWait {
+  kind: AskKind | null;
+  asks: number;
+  waitMs: number;
+  medianMs: number;
+}
+
+export interface FlowStats {
+  days: number;
+  /** The one project counted; null for all of them. */
+  project: string | null;
+  /** Tasks closed as Done in the period, oldest close first. */
+  tasks: TaskTimes[];
+  /** Tasks closed as Dropped in the period: not counted. */
+  dropped: number;
+  total: { leadMs: number; notStartedMs: number; agentMs: number; waitingMs: number; asks: number };
+  /** Kinds that have an ask, in the order plan, handback, question, none. */
+  byKind: KindWait[];
+  /** The median wait of the asks counted; null when there is none. */
+  medianWaitMs: number | null;
+  /** Asks Switch answered itself (`isAutomatic`): in no count, their time left to the agent. */
+  automatic: number;
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+// Where the time of closed tasks went. Reads only. Counts the tasks closed as Done
+// in the last `days` days before `now` (by closing time), of one project or all.
+// An ask's wait runs from its question to its answer, or to the task's close when
+// it was never answered. An ask whose answer `isAutomatic` says Switch wrote (the
+// caller knows the text; the core does not) is not the developer's: it is left out
+// of the asks, the waits and the medians. Kinds are read as stored, so an ask from
+// before kinds existed is its own group, not a `question`.
+export function flowStats(
+  db: DatabaseSync,
+  options: { days?: number; project?: string; isAutomatic?: (answer: string) => boolean; now?: Date } = {},
+): FlowStats {
+  const days = options.days ?? 7;
+  const isAutomatic = options.isAutomatic ?? (() => false);
+  const projectId = options.project === undefined ? null : projectNamed(db, options.project).id;
+  const since = new Date((options.now ?? new Date()).getTime() - days * 86_400_000).toISOString();
+  const closed = "t.state_since >= ? AND (? IS NULL OR t.project_id = ?)";
+  const args = [since, projectId, projectId];
+  const rows = db
+    .prepare(
+      `SELECT t.id, t.description, t.created_at, t.state_since, t.started_at, t.session_id, p.name AS project
+       FROM tasks t JOIN projects p ON p.id = t.project_id
+       WHERE t.state = 'done' AND ${closed} ORDER BY t.state_since ASC, t.id ASC`,
+    )
+    .all(...args) as unknown as {
+    id: number;
+    description: string;
+    created_at: string;
+    state_since: string;
+    started_at: string | null;
+    session_id: string | null;
+    project: string;
+  }[];
+  const questions = db
+    .prepare(
+      `SELECT q.task_id, q.ask_kind, q.created_at, d.created_at AS answered_at, d.body AS answer
+       FROM messages q JOIN tasks t ON t.id = q.task_id LEFT JOIN messages d ON d.answers = q.id
+       WHERE q.kind = 'question' AND t.state = 'done' AND ${closed} ORDER BY q.id ASC`,
+    )
+    .all(...args) as unknown as {
+    task_id: number;
+    ask_kind: AskKind | null;
+    created_at: string;
+    answered_at: string | null;
+    answer: string | null;
+  }[];
+  const dropped = (
+    db.prepare(`SELECT count(*) AS n FROM tasks t WHERE t.state = 'dropped' AND ${closed}`).get(...args) as {
+      n: number;
+    }
+  ).n;
+
+  const closedAt = new Map(rows.map((r) => [r.id, Date.parse(r.state_since)]));
+  const waitsOfTask = new Map<number, number[]>();
+  const waitsOfKind = new Map<AskKind | null, number[]>();
+  let automatic = 0;
+  for (const q of questions) {
+    if (q.answer !== null && isAutomatic(q.answer)) {
+      automatic++;
+      continue;
+    }
+    const end = q.answered_at !== null ? Date.parse(q.answered_at) : closedAt.get(q.task_id)!;
+    const wait = Math.max(0, end - Date.parse(q.created_at));
+    waitsOfTask.set(q.task_id, [...(waitsOfTask.get(q.task_id) ?? []), wait]);
+    waitsOfKind.set(q.ask_kind, [...(waitsOfKind.get(q.ask_kind) ?? []), wait]);
+  }
+
+  const sum = (values: number[]): number => values.reduce((a, b) => a + b, 0);
+  const tasks = rows.map((r): TaskTimes => {
+    const created = Date.parse(r.created_at);
+    const leadMs = Math.max(0, Date.parse(r.state_since) - created);
+    const waits = waitsOfTask.get(r.id) ?? [];
+    const waitingMs = Math.min(leadMs, sum(waits));
+    // No start recorded: a task never claimed (no session either) was not started
+    // at all; one started before the column existed counts as started at creation.
+    const start = r.started_at !== null ? Date.parse(r.started_at) - created : r.session_id === null ? leadMs : 0;
+    const notStartedMs = Math.min(Math.max(0, start), leadMs - waitingMs);
+    return {
+      id: r.id,
+      project: r.project,
+      title: taskTitle(r.description),
+      leadMs,
+      notStartedMs,
+      agentMs: leadMs - notStartedMs - waitingMs,
+      waitingMs,
+      asks: waits.length,
+    };
+  });
+  const kinds: (AskKind | null)[] = ["plan", "handback", "question", null];
+  const allWaits = [...waitsOfTask.values()].flat();
+  return {
+    days,
+    project: options.project ?? null,
+    tasks,
+    dropped,
+    total: {
+      leadMs: sum(tasks.map((t) => t.leadMs)),
+      notStartedMs: sum(tasks.map((t) => t.notStartedMs)),
+      agentMs: sum(tasks.map((t) => t.agentMs)),
+      waitingMs: sum(tasks.map((t) => t.waitingMs)),
+      asks: allWaits.length,
+    },
+    byKind: kinds
+      .filter((kind) => waitsOfKind.has(kind))
+      .map((kind) => {
+        const waits = waitsOfKind.get(kind)!;
+        return { kind, asks: waits.length, waitMs: sum(waits), medianMs: median(waits) };
+      }),
+    medianWaitMs: allWaits.length === 0 ? null : median(allWaits),
+    automatic,
+  };
 }
 
 /** A named group of tasks. Exactly one project is the default; it is never archived. */

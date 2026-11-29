@@ -1,0 +1,227 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  addProject,
+  type AskKind,
+  claimNextReadyTask,
+  createTask,
+  failTask,
+  flowStats,
+  openDatabase,
+  retryTask,
+  UnknownProjectError,
+} from "../src/core/index.js";
+import { RUN_HOME } from "./run-home.js";
+
+let home: string;
+let db: ReturnType<typeof openDatabase>;
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "switch-stats-"));
+  process.env.SWITCH_HOME = home;
+  db = openDatabase();
+});
+afterEach(() => {
+  db.close();
+  process.env.SWITCH_HOME = RUN_HOME;
+  rmSync(home, { recursive: true, force: true });
+});
+
+const NOW = new Date("2026-11-29T12:00:00.000Z");
+const MIN = 60_000;
+/** The time `minutes` after NOW (before it when negative), as the store writes times. */
+const at = (minutes: number): string => new Date(NOW.getTime() + minutes * MIN).toISOString();
+
+/** A closed task with its times written directly, in minutes around NOW. `started: null` records no start. */
+function closed(t: {
+  created: number;
+  started?: number | null;
+  closed: number;
+  state?: "done" | "dropped";
+  project?: string;
+  session?: string | null;
+}): number {
+  const task = createTask(db, `task created at ${t.created}`, home, undefined, "ready", t.project);
+  db.prepare(
+    "UPDATE tasks SET state = ?, created_at = ?, state_since = ?, started_at = ?, session_id = ? WHERE id = ?",
+  ).run(
+    t.state ?? "done",
+    at(t.created),
+    at(t.closed),
+    t.started === null ? null : at(t.started ?? t.created),
+    t.session === undefined ? "a-session" : t.session,
+    task.id,
+  );
+  return task.id;
+}
+
+/** A question asked at `asked`, answered at `answered` with `answer` (never, when left out). */
+function ask(taskId: number, kind: AskKind | null, asked: number, answered?: number, answer = "Approved."): void {
+  const q = db
+    .prepare("INSERT INTO messages (task_id, kind, body, ask_kind, created_at) VALUES (?, 'question', 'q', ?, ?) RETURNING id")
+    .get(taskId, kind, at(asked)) as { id: number };
+  if (answered !== undefined) {
+    db.prepare("INSERT INTO messages (task_id, kind, body, answers, created_at) VALUES (?, 'developer', ?, ?, ?)").run(
+      taskId,
+      answer,
+      q.id,
+      at(answered),
+    );
+  }
+}
+
+const stats = (options: Parameters<typeof flowStats>[1] = {}) => flowStats(db, { now: NOW, ...options });
+
+describe("flowStats", () => {
+  it("splits a task's lead time into not started, the agent and waiting on the developer", () => {
+    // Created 200 min ago, started 20 min later, closed 100 min ago: lead 100.
+    const id = closed({ created: -200, started: -180, closed: -100 });
+    ask(id, "plan", -170, -140); // 30 min until the answer
+    ask(id, "handback", -120); // never answered: 20 min until the close
+    const s = stats();
+    expect(s.tasks).toEqual([
+      {
+        id,
+        project: "default",
+        title: "task created at -200",
+        leadMs: 100 * MIN,
+        notStartedMs: 20 * MIN,
+        agentMs: 30 * MIN,
+        waitingMs: 50 * MIN,
+        asks: 2,
+      },
+    ]);
+    const t = s.tasks[0]!;
+    expect(t.notStartedMs + t.agentMs + t.waitingMs).toBe(t.leadMs);
+    expect(s.total).toEqual({ leadMs: 100 * MIN, notStartedMs: 20 * MIN, agentMs: 30 * MIN, waitingMs: 50 * MIN, asks: 2 });
+  });
+
+  it("measures each wait to the millisecond from the stored times", () => {
+    const id = closed({ created: -60, closed: -10 });
+    db.prepare("INSERT INTO messages (id, task_id, kind, body, ask_kind, created_at) VALUES (100, ?, 'question', 'q', 'question', '2026-11-29T11:20:00.250Z')").run(id);
+    db.prepare("INSERT INTO messages (task_id, kind, body, answers, created_at) VALUES (?, 'developer', 'yes', 100, '2026-11-29T11:20:42.750Z')").run(id);
+    expect(stats().tasks[0]!.waitingMs).toBe(42_500);
+  });
+
+  it("gives the waiting by ask kind as stored, asks without a kind apart, with medians", () => {
+    const a = closed({ created: -300, closed: -10 });
+    ask(a, "plan", -290, -280); // 10
+    ask(a, "question", -270, -265); // 5
+    ask(a, null, -260, -240); // 20
+    ask(a, "handback", -200, -150); // 50
+    ask(a, "handback", -100); // 90, until the close
+    const b = closed({ created: -300, closed: -20 });
+    ask(b, "plan", -290, -260); // 30
+    ask(b, "handback", -100, -90); // 10
+    ask(b, "plan", -80, -30); // 50
+    const s = stats();
+    expect(s.byKind).toEqual([
+      { kind: "plan", asks: 3, waitMs: 90 * MIN, medianMs: 30 * MIN },
+      { kind: "handback", asks: 3, waitMs: 150 * MIN, medianMs: 50 * MIN },
+      { kind: "question", asks: 1, waitMs: 5 * MIN, medianMs: 5 * MIN },
+      { kind: null, asks: 1, waitMs: 20 * MIN, medianMs: 20 * MIN },
+    ]);
+    // Eight waits: 5 10 10 20 | 30 50 50 90, so the median is between 20 and 30.
+    expect(s.medianWaitMs).toBe(25 * MIN);
+    expect(s.total.asks).toBe(8);
+    expect(s.total.waitingMs).toBe(265 * MIN);
+  });
+
+  it("does not count an ask Switch answered: not in the asks, the waits or the medians", () => {
+    const id = closed({ created: -100, closed: -10 });
+    ask(id, "handback", -90, -60, "Automatic: CI failed"); // 30 min, Switch's
+    ask(id, "handback", -50, -40); // 10 min, the developer's
+    const s = stats({ isAutomatic: (answer) => answer.startsWith("Automatic:") });
+    expect(s.automatic).toBe(1);
+    expect(s.tasks[0]).toMatchObject({ asks: 1, waitingMs: 10 * MIN, agentMs: 80 * MIN });
+    expect(s.byKind).toEqual([{ kind: "handback", asks: 1, waitMs: 10 * MIN, medianMs: 10 * MIN }]);
+    expect(s.medianWaitMs).toBe(10 * MIN);
+    // Without a recogniser every answer is the developer's.
+    expect(stats()).toMatchObject({ automatic: 0, total: { asks: 2, waitingMs: 40 * MIN } });
+  });
+
+  it("counts a task with no start recorded as started at creation, and one never claimed as not started", () => {
+    const old = closed({ created: -100, started: null, closed: -10 });
+    const never = closed({ created: -100, started: null, session: null, closed: -40 });
+    const s = stats();
+    expect(s.tasks.find((t) => t.id === old)).toMatchObject({ notStartedMs: 0, agentMs: 90 * MIN });
+    expect(s.tasks.find((t) => t.id === never)).toMatchObject({ notStartedMs: 60 * MIN, agentMs: 0 });
+  });
+
+  it("counts only tasks closed as Done inside the period, and says how many were dropped", () => {
+    const DAY = 24 * 60;
+    const inside = closed({ created: -8 * DAY, closed: -7 * DAY + 1 });
+    closed({ created: -8 * DAY, closed: -7 * DAY - 1 }); // closed just before the period
+    closed({ created: -60, closed: -30, state: "dropped" });
+    closed({ created: -9 * DAY, closed: -8 * DAY, state: "dropped" }); // dropped before the period
+    createTask(db, "still open", home);
+    const s = stats();
+    expect(s.days).toBe(7);
+    expect(s.tasks.map((t) => t.id)).toEqual([inside]);
+    expect(s.dropped).toBe(1);
+    expect(stats({ days: 1 })).toMatchObject({ days: 1, tasks: [], dropped: 1, medianWaitMs: null, byKind: [] });
+    expect(stats({ days: 30 }).tasks).toHaveLength(2);
+  });
+
+  it("limits the numbers to one project, and refuses a project that does not exist", () => {
+    addProject(db, "demo");
+    const mine = closed({ created: -100, closed: -10, project: "demo" });
+    ask(mine, "plan", -90, -80);
+    const other = closed({ created: -50, closed: -5 });
+    ask(other, "plan", -40, -20);
+    closed({ created: -50, closed: -5, state: "dropped" });
+    expect(stats().tasks.map((t) => t.id)).toEqual([mine, other]);
+    const s = stats({ project: "demo" });
+    expect(s).toMatchObject({ project: "demo", dropped: 0, total: { asks: 1, waitingMs: 10 * MIN } });
+    expect(s.tasks.map((t) => `${t.project}#${t.id}`)).toEqual([`demo#${mine}`]);
+    expect(() => stats({ project: "nope" })).toThrow(UnknownProjectError);
+  });
+
+  it("changes nothing in the store", () => {
+    const id = closed({ created: -100, closed: -10 });
+    ask(id, "plan", -90, -80);
+    const before = (db.prepare("PRAGMA data_version").get() as { data_version: number }).data_version;
+    const changes = () => (db.prepare("SELECT total_changes() AS n").get() as { n: number }).n;
+    const written = changes();
+    stats();
+    expect(changes()).toBe(written);
+    expect((db.prepare("PRAGMA data_version").get() as { data_version: number }).data_version).toBe(before);
+  });
+});
+
+describe("when a task first started", () => {
+  const startedAt = (id: number) =>
+    (db.prepare("SELECT started_at FROM tasks WHERE id = ?").get(id) as { started_at: string | null }).started_at;
+
+  it("is empty until the first claim, set by it, and kept by a retry and a fresh retry", () => {
+    const task = createTask(db, "x", home);
+    expect(startedAt(task.id)).toBeNull();
+    const claimed = claimNextReadyTask(db)!;
+    expect(startedAt(task.id)).toBe(claimed.stateSince);
+    db.prepare("UPDATE tasks SET started_at = '2026-11-01T00:00:00.000Z' WHERE id = ?").run(task.id);
+    failTask(db, task.id, "boom");
+    retryTask(db, task.id);
+    expect(claimNextReadyTask(db)!.retry).toBe(true);
+    failTask(db, task.id, "boom");
+    retryTask(db, task.id, { fresh: true });
+    expect(claimNextReadyTask(db)!.id).toBe(task.id);
+    expect(startedAt(task.id)).toBe("2026-11-01T00:00:00.000Z");
+  });
+
+  it("is added empty to the tasks of a database from before it (step 20)", () => {
+    createTask(db, "old task", home);
+    claimNextReadyTask(db);
+    // Step 21's column is in a trigger: the trigger goes first, and the upgrade drops and creates it again.
+    db.exec(`DROP TRIGGER messages_fixed;
+      ALTER TABLE messages DROP COLUMN decisions;
+      CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind ON messages
+      BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END;
+      ALTER TABLE tasks DROP COLUMN started_at; PRAGMA user_version = 19`);
+    db.close();
+    db = openDatabase();
+    expect((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(21);
+    expect(startedAt(1)).toBeNull();
+    expect(db.prepare("SELECT state FROM tasks WHERE id = 1").get()).toEqual({ state: "doing" });
+  });
+});

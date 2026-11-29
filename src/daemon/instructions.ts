@@ -61,6 +61,15 @@ Continue the task with this answer. The same rules apply: the \`ask\` tool is th
 // The prompt of a retried run, which resumes the session of a run that failed.
 export const RETRY_PROMPT = `Your previous run on this task was interrupted before you handed it back. Look at what is already done, then continue the task. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
 
+// How every answer Switch writes itself begins (the CI and conflict nudges). The
+// store marks such an answer only by this text, so it is also how one is recognised.
+export const AUTOMATIC_ANSWER_START = "Automatic (Switch), not written by the developer:";
+
+/** Whether an ask's answer was written by Switch itself, not by the developer. */
+export function isAutomaticAnswer(answer: string): boolean {
+  return answer.startsWith(AUTOMATIC_ANSWER_START);
+}
+
 // The answer Switch itself gives to a task's open ask when a check failed on its
 // pull request (the CI nudge). Its first line says the developer did not write it.
 export function ciFailureAnswer(
@@ -71,7 +80,7 @@ export function ciFailureAnswer(
   max: number,
 ): string {
   const list = checks.map((c) => `- ${c.name}${c.link ? `: ${c.link}` : ""}`).join("\n");
-  return `Automatic (Switch), not written by the developer: CI failed on ${url} at commit ${head.slice(0, 7)}.
+  return `${AUTOMATIC_ANSWER_START} CI failed on ${url} at commit ${head.slice(0, 7)}.
 
 Failed checks:
 ${list}
@@ -93,7 +102,7 @@ export function conflictAnswer(
     checks.length === 0
       ? ""
       : `\nChecks also failed on this commit:\n${checks.map((c) => `- ${c.name}${c.link ? `: ${c.link}` : ""}`).join("\n")}\nFix them too (\`gh pr checks ${url}\`, then \`gh run view <run id> --log-failed\`).\n`;
-  return `Automatic (Switch), not written by the developer: ${url} has merge conflicts with its base branch, at commit ${head.slice(0, 7)}.
+  return `${AUTOMATIC_ANSWER_START} ${url} has merge conflicts with its base branch, at commit ${head.slice(0, 7)}.
 ${failed}
 Merge the base branch into your branch (\`git fetch\`, then \`git merge origin/<base>\`), resolve the conflicts keeping both sides' intent, run the repository's checks, and push. Then report again with \`ask\`. You will not be told again about this commit. This is automatic nudge ${nudge} of ${max} for this pull request${nudge >= max ? ": there will be no other, so if the conflicts remain, say so in your ask" : ""}.`;
 }
