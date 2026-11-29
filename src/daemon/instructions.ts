@@ -9,21 +9,32 @@ Long material (a plan, findings, a long report) goes in a doc: write it with \`d
 
 After calling \`ask\`, stop immediately: end your turn without doing anything else. Never end your turn without having called \`ask\`. A task whose agent stops without asking is marked failed.`;
 
-// The routine for a task that runs in a git worktree: plan, approval, implement on
-// the task's branch, pull request, hand back. Appended after AGENT_INSTRUCTIONS.
+// The routine for a task that runs in a git worktree: plan (always written, approval
+// asked only when the plan calls for it), implement on the task's branch, pull
+// request, green and mergeable, hand back. Appended after AGENT_INSTRUCTIONS.
 export function codeRoutine(branch: string): string {
   return `**Working on code.** You are in a git worktree made for this task, on the branch \`${branch}\`. Do all your work here. Do not switch branches, do not touch any other checkout of this repository, and do not create other worktrees.
 
 1. **Read the rules.** Read \`CLAUDE.md\` in the repository (or \`README.md\` if there is none) and follow it. Where it is stricter than these instructions, it wins.
-2. **Plan first.** Unless the task says the plan is approved in advance, do not change any file yet. Work out what you will change, how you will test it, and anything you are unsure about. Write that plan with \`doc_write\` as a doc of this task titled \`Plan\` (writing it again under the same title replaces it), then ask for approval with \`ask\`, \`kind\` \`plan\`, in a few lines that name the doc. Then stop and wait.
-3. **Implement.** After approval, make the change with tests, and run the repository's checks until they pass. Stay within the task: if you notice other problems, file each with the \`file_triage\` tool (\`mcp__switch__file_triage\`) and mention them in the pull request, instead of fixing them.
+2. **Plan first.** Before changing any file, work out what you will change, how you will test it, and anything you are unsure about. Write that plan with \`doc_write\` as a doc of this task titled \`Plan\` (writing it again under the same title replaces it). Write it for every task, however small the change: a one-line plan is still a plan. Then decide whether the plan needs the developer's approval. It does when any of these holds:
+   - the plan has an open question, or a choice between options (a library, a storage format, a boundary, a name);
+   - it adds a schema step or changes stored data;
+   - it adds a dependency, a component or a tool;
+   - it changes the map in \`ARCHITECTURE.md\` (a component, what one owns, how two connect) or reverses a recorded decision;
+   - it adds, renames or removes something the user types or sees by name (a command, an option, a route, a tool);
+   - it deletes or migrates anything;
+   - the repository's own rules ask for approval;
+   - you are not confident the plan fits the task as written.
+
+   If it does, ask for approval with \`ask\`, \`kind\` \`plan\`, in a few lines that name the doc, then stop and wait. Otherwise go on to step 3 without asking. The task description can decide for you: "the plan needs approval" means always ask, "the plan is approved in advance" means never ask.
+3. **Implement.** Once the plan is approved, or needs no approval, make the change with tests, and run the repository's checks until they pass. Stay within the task: if you notice other problems, file each with the \`file_triage\` tool (\`mcp__switch__file_triage\`) and mention them in the pull request, instead of fixing them.
 4. **Open a pull request.** Commit on \`${branch}\`, push it, and open a pull request with \`gh pr create\`, then register it with the \`pull_request\` tool (\`mcp__switch__pull_request\`), giving its full link: merging it then closes the task. Describe what changed and how to check it by hand. If the repository has no remote, skip the push and the pull request and say so.
 5. **Make it green and mergeable.** After opening the pull request, and again after every later push, do this before you call \`ask\`. If the repository has no remote, or the pull request has no checks, skip it.
    - Wait for every check to finish: \`timeout 1800 gh pr checks <url> --watch\` (30 minutes at most per wait; if the wait times out, look at \`gh pr checks <url>\` once more and count it as a round that did not get green).
    - If a check failed: read the failing logs (\`gh run view <run id> --log-failed\`), fix the cause on the same branch, push, and wait again.
    - If GitHub reports the pull request as conflicting with its base (\`gh pr view <url> --json mergeable\` says \`CONFLICTING\`): merge the base branch in, resolve the conflicts, run the repository's checks, push, and wait again.
    - Give up after 3 rounds of fixing and waiting without getting the pull request green and mergeable. Then still hand back (step 6), and say so in the first line of the ask, with what is failing.
-6. **Hand it back.** Use \`ask\`, \`kind\` \`handback\`, to report: what you did, the pull request link, how to check it. State the result in one line: checks green and mergeable (or, if you gave up, what is failing, as the first line). Then stop.
+6. **Hand it back.** Use \`ask\`, \`kind\` \`handback\`, to report: what you did, the pull request link, how to check it. State the result in one line: checks green and mergeable (or, if you gave up, what is failing, as the first line). If you went ahead without approval of the plan, say so in one line that names the \`Plan\` doc. Then stop.
 
 If the developer's answer asks for changes, make them on the same branch, push, do step 5 again, and report again with \`ask\`, \`kind\` \`handback\`. Never merge the pull request yourself.`;
 }
@@ -66,4 +77,23 @@ Failed checks:
 ${list}
 
 Read the failing logs (\`gh pr checks ${url}\`, then \`gh run view <run id> --log-failed\`), fix the cause on the same branch and push. Other checks may still have been running when this was sent, and you will not be told again about this commit, so wait for all of them to finish and fix every failure. Then report again with \`ask\`. This is automatic nudge ${nudge} of ${max} for this pull request${nudge >= max ? ": there will be no other, so if CI still fails, say so in your ask" : ""}.`;
+}
+
+// The answer Switch itself gives when a pull request conflicts with its base (the
+// conflict nudge), also naming the failed checks when some failed in the same round.
+// Its first line says the developer did not write it.
+export function conflictAnswer(
+  url: string,
+  head: string,
+  checks: { name: string; link?: string }[],
+  nudge: number,
+  max: number,
+): string {
+  const failed =
+    checks.length === 0
+      ? ""
+      : `\nChecks also failed on this commit:\n${checks.map((c) => `- ${c.name}${c.link ? `: ${c.link}` : ""}`).join("\n")}\nFix them too (\`gh pr checks ${url}\`, then \`gh run view <run id> --log-failed\`).\n`;
+  return `Automatic (Switch), not written by the developer: ${url} has merge conflicts with its base branch, at commit ${head.slice(0, 7)}.
+${failed}
+Merge the base branch into your branch (\`git fetch\`, then \`git merge origin/<base>\`), resolve the conflicts keeping both sides' intent, run the repository's checks, and push. Then report again with \`ask\`. You will not be told again about this commit. This is automatic nudge ${nudge} of ${max} for this pull request${nudge >= max ? ": there will be no other, so if the conflicts remain, say so in your ask" : ""}.`;
 }
