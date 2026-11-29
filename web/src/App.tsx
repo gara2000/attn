@@ -9,6 +9,7 @@ import { EditDocView, NewDocView } from "./DocEditor.js";
 import { DocsView } from "./DocsView.js";
 import { DocView } from "./DocView.js";
 import { useEvents } from "./events.js";
+import { ProjectsView } from "./ProjectsView.js";
 import { StatusView } from "./StatusView.js";
 import { TaskView } from "./TaskView.js";
 
@@ -25,6 +26,7 @@ const SCREENS = [
   { to: "/", name: "Board" },
   { to: "/attention", name: "Attention" },
   { to: "/docs", name: "Docs" },
+  { to: "/projects", name: "Projects" },
   { to: "/status", name: "Status" },
 ];
 
@@ -53,6 +55,7 @@ export function App() {
         <Routes>
           <Route path="/" element={<BoardView />} />
           <Route path="/attention" element={<AttentionView />} />
+          <Route path="/projects" element={<ProjectsView />} />
           <Route path="/status" element={<StatusView />} />
           <Route path="/tasks/:id" element={<TaskView />} />
           <Route path="/docs" element={<DocsView />} />
