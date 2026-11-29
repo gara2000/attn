@@ -17,6 +17,7 @@ import {
   openDatabase,
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
+import { askRows } from "./asks.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let home: string;
@@ -93,7 +94,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 17; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 18; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("task", "list").err).toBe("");
@@ -364,7 +365,7 @@ describe("cli", () => {
     it("shows an open ask, then its answer", () => {
       run("task", "create", "# Pick a fruit\n\nThen write it down.");
       ask("Apples or pears?");
-      sql("UPDATE asks SET created_at = '2026-11-25T14:02:00.000Z'");
+      sql("UPDATE messages SET created_at = '2026-11-25T14:02:00.000Z' WHERE kind = 'question'");
       const utc = () => runWithEnv(home, undefined, { TZ: "UTC" }, "ask", "show", "1-1");
       expect(utc()).toMatchObject({
         out:
@@ -515,7 +516,7 @@ describe("cli", () => {
     const storedAnswer = () => {
       process.env.SWITCH_HOME = home;
       const db = openDatabase();
-      const row = db.prepare("SELECT answer FROM asks WHERE id = 1").get() as { answer: string | null };
+      const row = askRows(db, "q.id = 1")[0]!;
       db.close();
       process.env.SWITCH_HOME = RUN_HOME;
       return row.answer;
@@ -633,6 +634,34 @@ describe("cli", () => {
           "Done. Anything else?\n",
         code: 0,
       });
+    });
+
+    it("shows the whole conversation in order, kinds with no writer yet under a rule of their own", () => {
+      runIn(home, "task", "create", "x");
+      sql(created);
+      sql(`INSERT INTO messages (task_id, kind, body) VALUES
+        (1, 'note', 'Started on it.'), (1, 'developer', 'Use the blue one.'), (1, 'system', 'Paused by you')`);
+      ask("Which size?");
+      expect(utc("task", "show", "1").out).toBe(
+        "Task default#1 · attention · created 2026-11-25 14:02\n" +
+          "Project: default\n" +
+          `Directory: ${home}\n` +
+          "Model: default\n" +
+          "\n" +
+          "x\n" +
+          "\n" +
+          "── Note ────────────────────────────────\n" +
+          "Started on it.\n" +
+          "\n" +
+          "── You ─────────────────────────────────\n" +
+          "Use the blue one.\n" +
+          "\n" +
+          "── Switch ──────────────────────────────\n" +
+          "Paused by you\n" +
+          "\n" +
+          "── Ask 1-1 (waiting for your answer) ───\n" +
+          "Which size?\n",
+      );
     });
 
     it("shows a failed task's reason, and its worktree and branch when recorded", () => {

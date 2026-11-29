@@ -18,9 +18,14 @@ export function codeRoutine(branch: string): string {
 2. **Plan first.** Unless the task says the plan is approved in advance, do not change any file yet. Work out what you will change, how you will test it, and anything you are unsure about. Write that plan with \`doc_write\` as a doc of this task titled \`Plan\` (writing it again under the same title replaces it), then ask for approval with \`ask\` in a few lines that name the doc. Then stop and wait.
 3. **Implement.** After approval, make the change with tests, and run the repository's checks until they pass. Stay within the task: if you notice other problems, file each with the \`file_triage\` tool (\`mcp__switch__file_triage\`) and mention them in the pull request, instead of fixing them.
 4. **Open a pull request.** Commit on \`${branch}\`, push it, and open a pull request with \`gh pr create\`, then register it with the \`pull_request\` tool (\`mcp__switch__pull_request\`), giving its full link: merging it then closes the task. Describe what changed and how to check it by hand. If the repository has no remote, skip the push and the pull request and say so.
-5. **Hand it back.** Use \`ask\` to report: what you did, the pull request link, how to check it. Then stop.
+5. **Make it green and mergeable.** After opening the pull request, and again after every later push, do this before you call \`ask\`. If the repository has no remote, or the pull request has no checks, skip it.
+   - Wait for every check to finish: \`timeout 1800 gh pr checks <url> --watch\` (30 minutes at most per wait; if the wait times out, look at \`gh pr checks <url>\` once more and count it as a round that did not get green).
+   - If a check failed: read the failing logs (\`gh run view <run id> --log-failed\`), fix the cause on the same branch, push, and wait again.
+   - If GitHub reports the pull request as conflicting with its base (\`gh pr view <url> --json mergeable\` says \`CONFLICTING\`): merge the base branch in, resolve the conflicts, run the repository's checks, push, and wait again.
+   - Give up after 3 rounds of fixing and waiting without getting the pull request green and mergeable. Then still hand back (step 6), and say so in the first line of the ask, with what is failing.
+6. **Hand it back.** Use \`ask\` to report: what you did, the pull request link, how to check it. State the result in one line: checks green and mergeable (or, if you gave up, what is failing, as the first line). Then stop.
 
-If the developer's answer asks for changes, make them on the same branch, push, and report again with \`ask\`. Never merge the pull request yourself.`;
+If the developer's answer asks for changes, make them on the same branch, push, do step 5 again, and report again with \`ask\`. Never merge the pull request yourself.`;
 }
 
 // The full text appended to the agent's system prompt: the base instruction, and

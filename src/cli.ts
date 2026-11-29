@@ -36,6 +36,7 @@ import {
   EmptyModelError,
   getTask,
   listAsksForTask,
+  listConversation,
   listPullRequests,
   listOpenAsks,
   listProjects,
@@ -702,14 +703,14 @@ async function main(argv: string[]): Promise<number> {
     }
     const db = openDatabase();
     let task;
-    let asks;
+    let conversation;
     let pullRequests;
     let docs;
     let creator;
     try {
       task = getTask(db, Number(id));
       creator = task.createdBy === null ? undefined : getTask(db, task.createdBy);
-      asks = listAsksForTask(db, task.id);
+      conversation = listConversation(db, task.id);
       pullRequests = listPullRequests(db, task.id);
       docs = listDocs(db, { task: task.id });
     } catch (err) {
@@ -736,11 +737,17 @@ async function main(argv: string[]): Promise<number> {
       lines.push("Docs:", ...docs.map((d) => `  ${String(d.id).padStart(width)}  ${d.title}`));
     }
     lines.push("", task.description);
-    for (const a of asks) {
-      const open = a.answer === null;
-      const status = !open ? "" : task.state === "attention" ? " (waiting for your answer)" : " (never answered)";
-      lines.push("", rule(`Ask ${askLabel(a)}${status}`), a.question);
-      if (!open) lines.push("", "Your answer:", a.answer!);
+    const answered = new Set(conversation.map((m) => m.answers).filter((id) => id !== null));
+    for (const m of conversation) {
+      if (m.kind === "question") {
+        const status = answered.has(m.id) ? "" : task.state === "attention" ? " (waiting for your answer)" : " (never answered)";
+        lines.push("", rule(`Ask ${m.label}${status}`), m.body);
+      } else if (m.kind === "developer" && m.answers !== null) {
+        lines.push("", "Your answer:", m.body);
+      } else {
+        // Kinds with no writer yet (ADR 0006): the agent's notes, your context, Switch's lines.
+        lines.push("", rule(m.kind === "note" ? "Note" : m.kind === "developer" ? "You" : "Switch"), m.body);
+      }
     }
     process.stdout.write(lines.join("\n") + "\n");
     return 0;
