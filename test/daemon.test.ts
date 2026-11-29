@@ -115,7 +115,17 @@ interface AgentRecord {
 }
 const records = (): AgentRecord[] =>
   existsSync(record)
-    ? readFileSync(record, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))
+    ? // A line the agent is still writing is not there yet: the next read has it.
+      readFileSync(record, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .flatMap((l) => {
+          try {
+            return [JSON.parse(l) as AgentRecord];
+          } catch {
+            return [];
+          }
+        })
     : [];
 
 const stateOf = (id: number) => tasks().find((t) => t.id === id)!;
