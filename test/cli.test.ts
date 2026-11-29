@@ -1405,11 +1405,47 @@ describe("cli", () => {
       expect(run("task", "edit", "99", "--model", "opus")).toMatchObject(refused("Task 99 does not exist.\n"));
       for (const args of [["1"], ["--model", "opus"], ["x", "--model", "opus"], ["1", "2", "--model", "opus"], ["1", "--model", "opus", "--default-model"]]) {
         expect(run("task", "edit", ...args), args.join(" ")).toMatchObject(
-          refused("Usage: switch task edit <task-id> --model <name> | --default-model\n"),
+          refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]\n'),
         );
       }
       run("task", "close", "1");
       expect(run("task", "edit", "1", "--model", "opus")).toMatchObject(refused("Task 1 is already closed (done).\n"));
+    });
+
+    it("changes an open task's description, from the command line or a file, with its model or alone", () => {
+      run("task", "create", "--backlog", "old text");
+      expect(run("task", "edit", "1", "--description", "  # New\n\nBetter. ")).toMatchObject(ok("Task 1's description changed.\n"));
+      expect(run("task", "show", "1").out).toContain("# New\n\nBetter.");
+      expect(run("task", "list")).toMatchObject(ok("default#1  backlog  New\n"));
+      const path = join(home, "description.md");
+      writeFileSync(path, "From a file\n");
+      expect(run("task", "edit", "1", "--description-file", path, "--model", "opus")).toMatchObject(
+        ok("Task 1 runs on model opus (was the default).\nTask 1's description changed.\n"),
+      );
+      expect(run("task", "show", "1").out).toContain("From a file");
+      sql("UPDATE tasks SET state = 'doing', session_id = 's-1'");
+      expect(run("task", "edit", "1", "--description", "Later")).toMatchObject(
+        ok("Task 1's description changed. Its agent has started and keeps the description it started with.\n"),
+      );
+    });
+
+    it("refuses a blank description, an empty or missing file, and both description options", () => {
+      run("task", "create", "a");
+      expect(run("task", "edit", "1", "--description", " ")).toMatchObject(
+        refused('A task description is required: pass --description "<text>" or --description-file <path>.\n'),
+      );
+      const empty = join(home, "empty.md");
+      writeFileSync(empty, " \n");
+      expect(run("task", "edit", "1", "--description-file", empty)).toMatchObject(refused(`The description is empty: ${empty} has no text.\n`));
+      expect(run("task", "edit", "1", "--description-file", join(home, "nope.md"))).toMatchObject(
+        refused(`Cannot read ${join(home, "nope.md")}: ENOENT\n`),
+      );
+      expect(run("task", "edit", "1", "--description", "x", "--description-file", empty)).toMatchObject(
+        refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]\n'),
+      );
+      expect(run("task", "show", "1").out).toContain("a");
+      run("task", "close", "1");
+      expect(run("task", "edit", "1", "--description", "b")).toMatchObject(refused("Task 1 is already closed (done).\n"));
     });
 
     it("prints usage for a malformed project or move command", () => {

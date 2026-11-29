@@ -84,6 +84,13 @@ An agent can open tasks too, with its `create_task` tool, when its task asks for
 
 An agent that notices a problem outside its task (a bug, a wrong doc) files it with its `file_triage` tool, instead of fixing it. The agent gives only the description; Switch does the rest, so nothing is left to the agent: the task is always in the backlog, in the same project and directory as the task that filed it, on the default model, and marked as triage. `switch task list` marks it `(triage from demo#1)`, `switch task show` says `Triage: filed by demo#1`, and the page shows a `triage` badge on its card and its screen. The mark stays when you make the task ready. Triage tasks count towards the same 20.
 
+A task's description can be changed while it is open (not Done or Dropped), from the command line, from the page (**Edit description** on the task page) or by an agent with its `edit_task` tool (only for tasks of its own project). An agent reads the description when its task first starts, so change it before the task is made ready: a task that has started keeps the description it started with, and Switch says so.
+
+```bash
+switch task edit 2 --description "Add a --json option to task list"   # Task 2's description changed.
+switch task edit 2 --description-file task.md                          # or from a file (--description-file -: standard input)
+```
+
 A longer description can come from a file, or from standard input with `--file -`; it is stored as written (line breaks kept, trimmed at both ends), and `switch task list` shows its first non-empty line without a leading `#`. Give either text or `--file`, not both; a missing file or an empty one is refused:
 
 ```bash
@@ -119,7 +126,7 @@ echo "thanks" | switch task tell 1 --file -
 
 ### The page
 
-The daemon serves a page in your browser at `http://127.0.0.1:4747`; `switch status` prints the address (`Page: …`). It has four screens named in its header: the board (below), which is the first one and leads to each task's own page; Attention (below), where you answer; Docs (below), where you read and write a project's docs; and Status, which shows what `switch status` shows: the daemon's data directory, the build it runs, since when, and how many open tasks are in each state. It keeps itself up to date: a task created or changed from the command line, or by an agent, shows within a few seconds without reloading. A mark in the header says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back. After an upgrade an open page reloads itself.
+The daemon serves a page in your browser at `http://127.0.0.1:4747`; `switch status` prints the address (`Page: …`). It has five screens named in its header: the board (below), which is the first one and leads to each task's own page; Attention (below), where you answer; Docs (below), where you read and write a project's docs; Projects (below), where you add, rename, archive and delete projects; and Status, which shows what `switch status` shows: the daemon's data directory, the build it runs, since when, and how many open tasks are in each state. It keeps itself up to date: a task created or changed from the command line, or by an agent, shows within a few seconds without reloading. A mark in the header says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back. After an upgrade an open page reloads itself.
 
 - `SWITCH_PORT=<port>` (set where you run `switch start`) serves the page on another port.
 - If the port is taken, the daemon still starts and runs agents without the page, and says why: `Page not available: port 4747 is in use`, in `switch start`, `switch status` and its log.
@@ -151,11 +158,11 @@ Each card's **⋯** menu opens the task's actions in the card, the same as at th
 - **Move to project…** (any state, when another active project exists): `switch task move`, choosing the project.
 - **Change model…** (any open state: Backlog, Ready, Doing, Attention, Failed): `switch task edit --model`, typing the model's name; an emptied field goes back to the default.
 
-After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said. Editing a description, dragging cards between columns and managing projects stay out of the page: projects are added, renamed and archived with `switch project`.
+After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said. Dragging cards between columns stays out of the page.
 
 ### The task page
 
-Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`), with everything about it: its name, state and time in that state; its project, directory, worktree, branch, model, creation time, and the reason when it Failed; its description; the conversation, each ask followed by your answer, the open ask marked "Waiting for you"; then its docs, each opening in place under its title with **Edit** and **Delete** (see Docs in the page, below), and its pull requests with their state, when it has any, shown as GitHub shows it: a green **Open**, purple **Merged** or red **Closed** badge with GitHub's icon. Descriptions, asks, answers and docs are rendered from Markdown (GitHub flavour: tables, code blocks, task lists). HTML written in them is shown as text, never run, and links open in a new tab. Images from other sites do not show: the page loads images only from its own address. The page follows the task like the board does: a new ask, an answer or a change of state shows within a few seconds. "Back to the board" returns to the board with the project you had chosen. A number that is not a task says "No such task". Under its heading are the task's actions, as in a card's menu (above). While the task is in Attention, the box to answer is under its open ask, as on the Attention screen (below).
+Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`), with everything about it: its name, state and time in that state; its project, directory, worktree, branch, model, creation time, and the reason when it Failed; its description; the conversation, newest first (a button above it, **Newest first ↓**, reverses it to oldest first and back; each task page opens newest first), each ask followed by your answer, the open ask marked "Waiting for you"; then its docs, each opening in place under its title with **Edit** and **Delete** (see Docs in the page, below), and its pull requests with their state, when it has any, shown as GitHub shows it: a green **Open**, purple **Merged** or red **Closed** badge with GitHub's icon. Descriptions, asks, answers and docs are rendered from Markdown (GitHub flavour: tables, code blocks, task lists). HTML written in them is shown as text, never run, and links open in a new tab. Images from other sites do not show: the page loads images only from its own address. The page follows the task like the board does: a new ask, an answer or a change of state shows within a few seconds. "Back to the board" returns to the board with the project you had chosen. A number that is not a task says "No such task". Under its heading are the task's actions, as in a card's menu (above). While the task is open, **Edit description** under its description opens it in a box, saved as `switch task edit --description` does; a blank one is refused and what you typed stays. While the task is in Attention, the box to answer is under its open ask, as on the Attention screen (below).
 
 ### Answering from the page
 
@@ -196,6 +203,18 @@ switch project rename default inbox  # the default keeps its role under the new 
 - The default project can be renamed, never archived or removed.
 
 The daemon runs Ready tasks from every project the same way; its log still says `Task 4`.
+
+### Projects in the page
+
+**Projects** in the header opens `http://127.0.0.1:4747/projects`: every project, the active ones first (each with its number of open tasks and links to its board and its docs), then the archived ones. Each action is the `switch project` command of the same name, with the same rules and the same refusals, shown as said:
+
+- **Add project**, with a name typed in the box above the list: `switch project add`.
+- **Rename…**: `switch project rename`, also for the default project and for an archived one.
+- **Archive** (asks you to confirm): `switch project archive`; refused while the project has an open task. Close its tasks or move them first, with **Move to project…** on a card's menu or on the task page.
+- **Restore**, on an archived project: `switch project restore`.
+- **Delete** (asks you to confirm): `switch project remove`; only a project with no task and no doc can be deleted, any other is refused and can be archived instead.
+
+The default project offers only **Rename…**. A board or docs address that names a renamed or deleted project (`/?project=old-name`) no longer finds it.
 
 ### Docs
 
@@ -289,10 +308,20 @@ A notifier that fails never affects a task; the daemon's log says so once.
 An agent working in a worktree follows one routine:
 
 1. It reads the repository's `CLAUDE.md` (or `README.md`) and follows it; where that is stricter than the routine, it wins.
-2. Before changing any file, it writes a plan as a doc of the task titled `Plan` (what it will change, how it will test it, what it is unsure about) and asks for your approval in a few lines naming it: `switch task show <task-id>` lists the doc, `switch doc show <doc-id>` prints it. Write "the plan is approved in advance" in the task description to skip this step.
-3. After your approval, it makes the change with tests on the task's branch and runs the repository's checks.
+2. Before changing any file, it writes a plan as a doc of the task titled `Plan` (what it will change, how it will test it, what it is unsure about): `switch task show <task-id>` lists the doc, `switch doc show <doc-id>` prints it. It asks for your approval, in a few lines naming the doc, only when the plan calls for it:
+   - it has an open question, or a choice between options (a library, a storage format, a boundary, a name);
+   - it adds a schema step or changes stored data;
+   - it adds a dependency, a component or a tool;
+   - it changes the map in `ARCHITECTURE.md` or reverses a recorded decision;
+   - it adds, renames or removes something you type or see by name (a command, an option, a route, a tool);
+   - it deletes or migrates anything;
+   - the repository's own rules ask for approval;
+   - the agent is not confident the plan fits the task as written.
+
+   Otherwise it goes ahead without asking. The task description decides for it when you want: write "the plan needs approval" to always be asked, or "the plan is approved in advance" to never be asked. The plan is written either way.
+3. Once the plan is approved, or needs no approval, it makes the change with tests on the task's branch and runs the repository's checks.
 4. It commits, pushes the branch, opens a pull request with `gh pr create` and registers it on the task. With no remote, it skips the push and the pull request and says so.
-5. It reports through `ask`: what it did, the pull request link, how to check it by hand.
+5. It reports through `ask`: what it did, the pull request link, how to check it by hand. When it went ahead without your approval of the plan, one line says so and names the `Plan` doc.
 
 If your answer asks for changes, it makes them on the same branch and reports again. It never merges the pull request; that is yours.
 
@@ -320,7 +349,9 @@ Failed checks:
 - A commit is nudged about once, and a pull request three times at most. After that the daemon says `CI still failing on <url> …, not nudged again (3 of 3)` and the agent's last ask waits for you. Re-running a failed job on the same commit nudges nobody.
 - If you were answering the same ask at that moment, your answer is refused as already answered; the next ask is yours.
 
-Switch only reads the pull request's state and checks. It never merges, closes, comments or re-runs anything.
+When a registered pull request has merge conflicts with its base (GitHub says `CONFLICTING`; `UNKNOWN` is looked at again a minute later), the daemon nudges the agent the same way, with the same conditions, one nudge per commit and the same limit of 3 per pull request, shared with the CI nudges. It logs `Task 4: merge conflicts on <url>, agent nudged (1 of 3, ask 4-2)`, and the answer starts `Automatic (Switch), not written by the developer: <url> has merge conflicts with its base branch` and tells the agent to merge the base branch in, resolve, run the checks, push and report again with `ask`. If a check also failed in the same round, one answer covers both.
+
+Switch only reads the pull request's state, checks and mergeability. It never merges, closes, comments or re-runs anything.
 
 ## More
 

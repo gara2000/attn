@@ -13,8 +13,13 @@ import type {
   ErrorResponse,
   MoveRequest,
   NewDocRequest,
+  NewProjectRequest,
   OpenAskSummary,
+  ProjectActionRequest,
+  ProjectDetail,
+  ProjectRemoved,
   ProjectSummary,
+  RenameProjectRequest,
   ReadyRequest,
   RetryRequest,
   StatusResponse,
@@ -28,6 +33,7 @@ export type {
   DocDetail,
   DocSummary,
   OpenAskSummary,
+  ProjectDetail,
   ProjectSummary,
   StatusResponse,
   TaskCard,
@@ -90,6 +96,33 @@ export const projectsQuery = {
   queryFn: () => getJson<ProjectSummary[]>("/api/projects"),
 };
 
+/** Every project, archived ones too, in the order they were created: what the Projects screen lists. */
+export const allProjectsQuery = {
+  queryKey: ["projects", "all"],
+  queryFn: () => getJson<ProjectDetail[]>("/api/projects?all=1"),
+};
+
+const projectPath = (name: string, action: string) => `/api/projects/${encodeURIComponent(name)}/${action}`;
+
+/** Add an empty project, as `switch project add` does. */
+export const addProject = (name: string) => postJson<ProjectDetail>("/api/projects", { name } satisfies NewProjectRequest);
+
+/** Give a project a new name; its tasks and docs stay with it. */
+export const renameProject = (name: string, newName: string) =>
+  postJson<ProjectDetail>(projectPath(name, "rename"), { name: newName } satisfies RenameProjectRequest);
+
+/** Hide a project that has no open task. */
+export const archiveProject = (name: string) =>
+  postJson<ProjectDetail>(projectPath(name, "archive"), {} satisfies ProjectActionRequest);
+
+/** Make an archived project active again. */
+export const restoreProject = (name: string) =>
+  postJson<ProjectDetail>(projectPath(name, "restore"), {} satisfies ProjectActionRequest);
+
+/** Delete a project that has no task and no doc. */
+export const removeProject = (name: string) =>
+  postJson<ProjectRemoved>(projectPath(name, "remove"), {} satisfies ProjectActionRequest);
+
 /** The board's tasks: of one project or of every active one, open ones or closed ones too. */
 export function tasksQuery(options: { project?: string; closed?: boolean } = {}) {
   const params = new URLSearchParams();
@@ -150,9 +183,9 @@ export const retryTask = (id: number, fresh = false) =>
 export const moveTask = (id: number, project: string) =>
   postJson<TaskChanged>(`/api/tasks/${id}/move`, { project } satisfies MoveRequest);
 
-/** Change an open task's model (null: the default), as `switch task edit` does. */
-export const editTask = (id: number, model: string | null) =>
-  postJson<TaskChanged>(`/api/tasks/${id}/edit`, { model } satisfies EditTaskRequest);
+/** Change an open task's model (null: the default), its description, or both, as `switch task edit` does. */
+export const editTask = (id: number, changes: EditTaskRequest) =>
+  postJson<TaskChanged>(`/api/tasks/${id}/edit`, changes satisfies EditTaskRequest);
 
 /** A project's own docs, most recently written first. */
 export function docsQuery(project: string) {

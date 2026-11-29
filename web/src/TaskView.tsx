@@ -1,10 +1,10 @@
-import type { ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useState, type ReactNode } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
 import { AnswerBox } from "./AnswerBox.js";
-import { isNotFound, taskQuery, type TaskDetail, type TaskState } from "./api.js";
+import { editTask, isNotFound, taskQuery, type TaskDetail, type TaskState } from "./api.js";
 import { age, useNow } from "./BoardView.js";
-import { PLAIN } from "./AnswerBox.js";
+import { BUTTON, PLAIN } from "./AnswerBox.js";
 import { DeleteDoc } from "./DocView.js";
 import { Markdown } from "./Markdown.js";
 import { TaskActions } from "./TaskActions.js";
@@ -66,44 +66,60 @@ function Facts({ task }: { task: TaskDetail }) {
   );
 }
 
+/** The conversation, newest first unless the button reverses it; the order is not remembered. */
 function Conversation({ task }: { task: TaskDetail }) {
+  const [newestFirst, setNewestFirst] = useState(true);
   const { asks } = task;
   if (asks.length === 0) return <p className="text-sm text-slate-500">The agent has not asked anything yet.</p>;
+  const shown = newestFirst ? [...asks].reverse() : asks;
   return (
-    <ol className="flex flex-col gap-4">
-      {asks.map((ask) => (
-        <li key={ask.label} data-ask={ask.label} className="rounded border border-slate-200">
-          <div className="p-3">
-            <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
-              <span className="font-semibold text-slate-700">Agent</span>
-              <span className="font-mono">ask {ask.label}</span>
-              <time dateTime={ask.createdAt}>{local(ask.createdAt)}</time>
-            </div>
-            <Markdown text={ask.question} />
-          </div>
-          {ask.answer !== null ? null : task.state === "attention" ? (
-            <div data-waiting className="rounded-b border-t border-amber-200 bg-amber-50 p-3">
-              <p className="mb-2 text-sm font-medium text-amber-900">Waiting for you</p>
-              <AnswerBox ask={{ label: ask.label, taskId: task.id, project: task.project }} />
-            </div>
-          ) : (
-            // The task left Attention with this ask open (closed, or failed): nothing to answer any more.
-            <p data-unanswered className="rounded-b border-t border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
-              Never answered
-            </p>
-          )}
-          {ask.answer !== null && (
-            <div data-answer className="rounded-b border-t border-slate-200 bg-slate-50 p-3">
+    <>
+      <div className="mb-3">
+        <button
+          type="button"
+          data-order={newestFirst ? "newest" : "oldest"}
+          className={PLAIN}
+          title="Reverse the order"
+          onClick={() => setNewestFirst(!newestFirst)}
+        >
+          {newestFirst ? "Newest first ↓" : "Oldest first ↑"}
+        </button>
+      </div>
+      <ol className="flex flex-col gap-4">
+        {shown.map((ask) => (
+          <li key={ask.label} data-ask={ask.label} className="rounded border border-slate-200">
+            <div className="p-3">
               <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
-                <span className="font-semibold text-slate-700">You</span>
-                {ask.answeredAt !== null && <time dateTime={ask.answeredAt}>{local(ask.answeredAt)}</time>}
+                <span className="font-semibold text-slate-700">Agent</span>
+                <span className="font-mono">ask {ask.label}</span>
+                <time dateTime={ask.createdAt}>{local(ask.createdAt)}</time>
               </div>
-              <Markdown text={ask.answer} />
+              <Markdown text={ask.question} />
             </div>
-          )}
-        </li>
-      ))}
-    </ol>
+            {ask.answer !== null ? null : task.state === "attention" ? (
+              <div data-waiting className="rounded-b border-t border-amber-200 bg-amber-50 p-3">
+                <p className="mb-2 text-sm font-medium text-amber-900">Waiting for you</p>
+                <AnswerBox ask={{ label: ask.label, taskId: task.id, project: task.project }} />
+              </div>
+            ) : (
+              // The task left Attention with this ask open (closed, or failed): nothing to answer any more.
+              <p data-unanswered className="rounded-b border-t border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+                Never answered
+              </p>
+            )}
+            {ask.answer !== null && (
+              <div data-answer className="rounded-b border-t border-slate-200 bg-slate-50 p-3">
+                <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
+                  <span className="font-semibold text-slate-700">You</span>
+                  {ask.answeredAt !== null && <time dateTime={ask.answeredAt}>{local(ask.answeredAt)}</time>}
+                </div>
+                <Markdown text={ask.answer} />
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+    </>
   );
 }
 
@@ -176,6 +192,84 @@ function PullRequestState({ state }: { state: TaskDetail["pullRequests"][number]
   );
 }
 
+/**
+ * The task's description, with Edit while the task is open: a text box holding it,
+ * saved as `switch task edit --description` does. A refusal is shown as the daemon
+ * said it, and what was typed is kept.
+ */
+function Description({ task }: { task: TaskDetail }) {
+  const queryClient = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState("");
+  const save = useMutation({
+    mutationFn: (description: string) => editTask(task.id, { description }),
+    onSuccess: () => {
+      setEditing(false);
+      return queryClient.invalidateQueries();
+    },
+  });
+  const open = task.state !== "done" && task.state !== "dropped";
+  const started = task.state !== "backlog" && task.state !== "ready";
+  if (!editing) {
+    return (
+      <>
+        <Markdown text={task.description} />
+        {open && (
+          <div className="mt-3">
+            <button
+              type="button"
+              className={PLAIN}
+              onClick={() => {
+                save.reset();
+                setText(task.description);
+                setEditing(true);
+              }}
+            >
+              Edit description
+            </button>
+          </div>
+        )}
+      </>
+    );
+  }
+  const busy = save.isPending;
+  return (
+    <form
+      aria-label={`Edit the description of ${task.project}#${task.id}`}
+      className="flex flex-col gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate(text);
+      }}
+    >
+      <textarea
+        aria-label="Description"
+        className="min-h-60 w-full rounded border border-slate-300 bg-white p-2 font-mono text-sm"
+        value={text}
+        disabled={busy}
+        autoFocus
+        onChange={(e) => setText(e.target.value)}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="submit" className={`${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`} disabled={busy}>
+          Save
+        </button>
+        <button type="button" className={PLAIN} disabled={busy} onClick={() => setEditing(false)}>
+          Cancel
+        </button>
+        {started && (
+          <span className="text-xs text-slate-500">Its agent has started and keeps the description it started with.</span>
+        )}
+      </div>
+      {save.error !== null && (
+        <p role="alert" className="text-sm text-red-700">
+          {save.error.message}
+        </p>
+      )}
+    </form>
+  );
+}
+
 function PullRequests({ pullRequests }: { pullRequests: TaskDetail["pullRequests"] }) {
   return (
     <ul className="flex flex-col gap-1 text-sm">
@@ -216,7 +310,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
       </div>
       <Facts task={task} />
       <Section title="Description">
-        <Markdown text={task.description} />
+        <Description task={task} />
       </Section>
       {task.pullRequests.length > 0 && (
         <Section title="Pull requests">

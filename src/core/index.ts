@@ -651,32 +651,77 @@ export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome): 
   }
 }
 
-// Change what an open task (Backlog, Ready, Doing, Attention or Failed) is set to run
-// with; today its model only. `model` is trimmed (a blank one is refused); null
-// clears the choice: SWITCH_MODEL, else Claude Code's default. Nothing else changes:
-// state, session and a running agent stay as they are, and the daemon reads the model
-// when it starts a run, so a Doing task keeps its run's model until its next run.
-// Returns the task as changed and the model it had.
+// Change an open task (Backlog, Ready, Doing, Attention or Failed): what it runs
+// with, its model, and what it is to do, its description. `model` is trimmed (a
+// blank one is refused); null clears the choice: SWITCH_MODEL, else Claude Code's
+// default. `description` is trimmed (a blank one is refused). Nothing else changes:
+// state, session and a running agent stay as they are. The daemon reads the model
+// when it starts a run, so a Doing task keeps its run's model until its next run;
+// the description is the prompt of a task's first run only, so a task that has
+// started keeps the one it started with (a fresh retry starts from the new one).
+// Returns the task as changed, and the model and description it had.
 export function editTask(
   db: DatabaseSync,
   id: number,
-  changes: { model?: string | null },
-): { task: Task; previousModel: string | null } {
-  const model = typeof changes.model === "string" ? changes.model.trim() : changes.model;
-  if (model === "") throw new EmptyModelError();
+  changes: { model?: string | null; description?: string },
+): { task: Task; previousModel: string | null; previousDescription: string } {
   return inTransaction(db, () => {
     const current = db.prepare(`SELECT ${COLUMNS} FROM tasks WHERE id = ?`).get(id) as
       | TaskRow
       | undefined;
     if (current === undefined) throw new UnknownTaskError(id);
-    if (current.state === "done" || current.state === "dropped") {
-      throw new TaskAlreadyClosedError(id, current.state);
-    }
-    if (model === undefined) return { task: toTask(current), previousModel: current.model };
-    const row = db
-      .prepare(`UPDATE tasks SET model = ? WHERE id = ? RETURNING ${COLUMNS}`)
-      .get(model, id) as unknown as TaskRow;
-    return { task: toTask(row), previousModel: current.model };
+    return changeTask(db, current, changes);
+  });
+}
+
+// The body of editTask, inside its transaction, for the task as read.
+function changeTask(
+  db: DatabaseSync,
+  current: TaskRow,
+  changes: { model?: string | null; description?: string },
+): { task: Task; previousModel: string | null; previousDescription: string } {
+  const model = typeof changes.model === "string" ? changes.model.trim() : changes.model;
+  if (model === "") throw new EmptyModelError();
+  const description = changes.description?.trim();
+  if (description === "") throw new EmptyDescriptionError();
+  if (current.state === "done" || current.state === "dropped") {
+    throw new TaskAlreadyClosedError(current.id, current.state);
+  }
+  const previous = { previousModel: current.model, previousDescription: current.description };
+  if (model === undefined && description === undefined) return { task: toTask(current), ...previous };
+  const row = db
+    .prepare(
+      `UPDATE tasks SET model = ?, description = ? WHERE id = ? RETURNING ${COLUMNS}`,
+    )
+    .get(model === undefined ? current.model : model, description ?? current.description, current.id) as unknown as TaskRow;
+  return { task: toTask(row), ...previous };
+}
+
+export class TaskNotInProjectError extends Error {
+  constructor(taskId: number) {
+    super(`Task ${taskId} is not in this task's project; an agent can only edit tasks of its own project.`);
+    this.name = "TaskNotInProjectError";
+  }
+}
+
+// The agent of task `callerId` changes the description of task `id` (the edit_task
+// tool), as editTask does. Only a task of the caller's own project (the caller
+// itself included): any other is refused.
+export function editTaskForAgent(
+  db: DatabaseSync,
+  callerId: number,
+  id: number,
+  description: string,
+): { task: Task; previousDescription: string } {
+  return inTransaction(db, () => {
+    const caller = getTask(db, callerId);
+    const current = db.prepare(`SELECT ${COLUMNS} FROM tasks WHERE id = ?`).get(id) as
+      | TaskRow
+      | undefined;
+    if (current === undefined) throw new UnknownTaskError(id);
+    if (current.project !== caller.project) throw new TaskNotInProjectError(id);
+    const { task, previousDescription } = changeTask(db, current, { description });
+    return { task, previousDescription };
   });
 }
 

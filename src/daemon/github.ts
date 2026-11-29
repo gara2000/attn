@@ -27,6 +27,8 @@ export interface PullRequestStatus {
   /** The head commit, or undefined when gh did not say. */
   head?: string;
   failedChecks: FailedCheck[];
+  /** True only when GitHub says the pull request conflicts with its base; "unknown" is false and is asked again next round. */
+  conflicting: boolean;
 }
 
 // How a finished check run, or a commit status, says it failed. Cancelled, skipped
@@ -56,8 +58,8 @@ function failedChecksOf(rollup: unknown): FailedCheck[] {
 
 /**
  * What GitHub says of a pull request, by
- * `gh pr view <url> --json state,headRefOid,statusCheckRollup`: one call for the
- * state and the checks. Throws GhError with gh's first line when gh is missing,
+ * `gh pr view <url> --json state,headRefOid,statusCheckRollup,mergeable`: one call for the
+ * state, the checks and whether it conflicts. Throws GhError with gh's first line when gh is missing,
  * fails, or answers something else. `signal` abandons the call.
  */
 export function pullRequestStatus(url: string, signal?: AbortSignal): Promise<PullRequestStatus> {
@@ -65,7 +67,7 @@ export function pullRequestStatus(url: string, signal?: AbortSignal): Promise<Pu
   return new Promise((resolve, reject) => {
     execFile(
       program,
-      ["pr", "view", url, "--json", "state,headRefOid,statusCheckRollup"],
+      ["pr", "view", url, "--json", "state,headRefOid,statusCheckRollup,mergeable"],
       // Never wait on a prompt: there is nobody to answer it.
       { env: { ...process.env, GH_PROMPT_DISABLED: "1" }, timeout: GH_TIMEOUT_MS, signal },
       (err, stdout, stderr) => {
@@ -76,7 +78,7 @@ export function pullRequestStatus(url: string, signal?: AbortSignal): Promise<Pu
           const message = stderr.trim() || err.message;
           return reject(new GhError(message.split("\n")[0]!));
         }
-        let answer: { state?: unknown; headRefOid?: unknown; statusCheckRollup?: unknown } = {};
+        let answer: { state?: unknown; headRefOid?: unknown; statusCheckRollup?: unknown; mergeable?: unknown } = {};
         try {
           const parsed: unknown = JSON.parse(stdout);
           if (parsed !== null && typeof parsed === "object") answer = parsed;
@@ -92,6 +94,7 @@ export function pullRequestStatus(url: string, signal?: AbortSignal): Promise<Pu
           state,
           head: typeof answer.headRefOid === "string" && answer.headRefOid !== "" ? answer.headRefOid : undefined,
           failedChecks: failedChecksOf(answer.statusCheckRollup),
+          conflicting: answer.mergeable === "CONFLICTING",
         });
       },
     );

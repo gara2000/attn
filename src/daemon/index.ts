@@ -48,7 +48,7 @@ import {
 } from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { pullRequestStatus } from "./github.js";
-import { RETRY_PROMPT, agentInstructions, ciFailureAnswer, resumePrompt, withKeptMessages } from "./instructions.js";
+import { RETRY_PROMPT, agentInstructions, ciFailureAnswer, conflictAnswer, resumePrompt, withKeptMessages } from "./instructions.js";
 import { askTitle, createNotifier, failureTitle } from "./notify.js";
 
 export interface DaemonOptions {
@@ -492,7 +492,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       }
       if (stopping) return;
       answered = true;
-      const { state, head, failedChecks } = status;
+      const { state, head, failedChecks, conflicting } = status;
       if (state !== "open") {
         recordPullRequestState(db, pr.id, state);
         say(
@@ -500,22 +500,30 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         );
         continue;
       }
-      if (head === undefined || failedChecks.length === 0) continue;
+      if (head === undefined || (failedChecks.length === 0 && !conflicting)) continue;
       // An agent that has just asked may still be running: answering now would start
       // a second run on its session before the first is gone. The next round nudges.
       if (agents.has(pr.taskId)) continue;
+      // One nudge covers both problems when a pull request has them in the same round.
       const result = nudgeForFailedChecks(db, pr.id, head, (n) =>
-        ciFailureAnswer(pr.url, head, failedChecks, n, MAX_CI_NUDGES),
+        conflicting
+          ? conflictAnswer(pr.url, head, failedChecks, n, MAX_CI_NUDGES)
+          : ciFailureAnswer(pr.url, head, failedChecks, n, MAX_CI_NUDGES),
       );
       const names = failedChecks.map((c) => c.name).join(", ");
+      const problem = conflicting
+        ? `merge conflicts${failedChecks.length > 0 ? ` and CI failed (${names})` : ""} on ${pr.url}`
+        : `CI failed on ${pr.url} (${names})`;
       if (result.nudged) {
         say(
-          `Task ${pr.taskId}: CI failed on ${pr.url} (${names}), agent nudged (${result.nudge} of ${MAX_CI_NUDGES}, ask ${result.label})`,
+          `Task ${pr.taskId}: ${problem}, agent nudged (${result.nudge} of ${MAX_CI_NUDGES}, ask ${result.label})`,
         );
       } else if (result.reason === "limit-reached" && !leftFailing.has(pr.id)) {
         leftFailing.add(pr.id);
         say(
-          `Task ${pr.taskId}: CI still failing on ${pr.url} (${names}), not nudged again (${MAX_CI_NUDGES} of ${MAX_CI_NUDGES})`,
+          conflicting
+            ? `Task ${pr.taskId}: still conflicting on ${pr.url}${failedChecks.length > 0 ? ` (CI failing: ${names})` : ""}, not nudged again (${MAX_CI_NUDGES} of ${MAX_CI_NUDGES})`
+            : `Task ${pr.taskId}: CI still failing on ${pr.url} (${names}), not nudged again (${MAX_CI_NUDGES} of ${MAX_CI_NUDGES})`,
         );
       }
     }

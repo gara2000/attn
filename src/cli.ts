@@ -32,6 +32,7 @@ import {
   DefaultProjectError,
   EmptyMessageError,
   editTask,
+  EmptyDescriptionError,
   EmptyModelError,
   getTask,
   listAsksForTask,
@@ -110,11 +111,14 @@ const USAGE = `Usage:
   switch task ready <task-id>     Release a backlog task: set it Ready
   switch task move <task-id> <project>
                                   Move a task, in any state, to another project
-  switch task edit <task-id> --model <name> | --default-model
+  switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]
                                   Change the model of an open task (--default-model:
                                   back to SWITCH_MODEL, else Claude Code's own);
                                   it is used from the task's next run, a running
-                                  agent keeps the one it started on
+                                  agent keeps the one it started on. Change its
+                                  description (--description-file -: from
+                                  standard input); an agent reads it when the
+                                  task first starts, a started one keeps its own
   switch task close <task-id> [--drop]
                                   Close a task as done (--drop: as dropped)
   switch task retry <task-id> [--fresh]
@@ -178,7 +182,7 @@ const READY_USAGE = `Usage: switch task ready <task-id>\n`;
 const WATCH_USAGE = `Usage: switch task watch <task-id> [--all] [--follow]\n`;
 const RETRY_USAGE = `Usage: switch task retry <task-id> [--fresh]\n`;
 const MOVE_USAGE = `Usage: switch task move <task-id> <project>\n`;
-const EDIT_USAGE = `Usage: switch task edit <task-id> --model <name> | --default-model\n`;
+const EDIT_USAGE = `Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]\n`;
 const DOC_USAGE = `Usage:
   switch doc add --title "<title>" [--project <name> [--folder <name>] | --task <task-id>] --file <path>
   switch doc list [--project <name> | --task <task-id>] [--folder <name>]
@@ -193,7 +197,7 @@ const TASK_USAGE = `Usage:
   switch task tell <task-id> "<text>" | --file <path>
   switch task ready <task-id>
   switch task move <task-id> <project>
-  switch task edit <task-id> --model <name> | --default-model
+  switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]
   switch task close <task-id> [--drop]
   switch task retry <task-id> [--fresh]
   switch task watch <task-id> [--all] [--follow]
@@ -485,6 +489,8 @@ async function main(argv: string[]): Promise<number> {
   let dir: string | undefined;
   let file: string | undefined;
   let model: string | undefined;
+  let descriptionOption: string | undefined;
+  let descriptionFile: string | undefined;
   let project: string | undefined;
   let title: string | undefined;
   let folder: string | undefined;
@@ -507,6 +513,8 @@ async function main(argv: string[]): Promise<number> {
         dir: { type: "string" },
         file: { type: "string" },
         model: { type: "string" },
+        description: { type: "string" },
+        "description-file": { type: "string" },
         project: { type: "string" },
         title: { type: "string" },
         folder: { type: "string" },
@@ -527,6 +535,8 @@ async function main(argv: string[]): Promise<number> {
     dir = parsed.values.dir;
     file = parsed.values.file;
     model = parsed.values.model;
+    descriptionOption = parsed.values.description;
+    descriptionFile = parsed.values["description-file"];
     project = parsed.values.project;
     title = parsed.values.title;
     folder = parsed.values.folder;
@@ -920,24 +930,66 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "task edit") {
     const [id, ...extra] = rest;
-    // Exactly one of --model and --default-model.
-    if (id === undefined || !/^[1-9]\d*$/.test(id) || extra.length > 0 || (model === undefined) === !defaultModel) {
+    const changesModel = model !== undefined || defaultModel;
+    const changesDescription = descriptionOption !== undefined || descriptionFile !== undefined;
+    // At most one of --model and --default-model, at most one of --description and
+    // --description-file, and at least one change.
+    if (
+      id === undefined ||
+      !/^[1-9]\d*$/.test(id) ||
+      extra.length > 0 ||
+      (model !== undefined && defaultModel) ||
+      (descriptionOption !== undefined && descriptionFile !== undefined) ||
+      (!changesModel && !changesDescription)
+    ) {
       process.stderr.write(EDIT_USAGE);
       return 1;
     }
+    let description = descriptionOption;
+    if (descriptionFile !== undefined) {
+      const read = await readSource(descriptionFile);
+      if ("error" in read) {
+        process.stderr.write(`${read.error}\n`);
+        return 1;
+      }
+      if (read.text.trim() === "") {
+        process.stderr.write(
+          `The description is empty: ${descriptionFile === "-" ? "standard input" : descriptionFile} has no text.\n`,
+        );
+        return 1;
+      }
+      description = read.text;
+    }
     const db = openDatabase();
     try {
-      const { task, previousModel } = editTask(db, Number(id), { model: defaultModel ? null : model });
+      const { task, previousModel } = editTask(db, Number(id), {
+        ...(changesModel ? { model: defaultModel ? null : model } : {}),
+        ...(description !== undefined ? { description } : {}),
+      });
       const shown = (m: string | null) => m ?? "the default";
-      process.stdout.write(
-        `Task ${task.id} runs on ${task.model === null ? "the default model" : `model ${task.model}`} (was ${shown(previousModel)}).` +
-          (task.state === "doing" ? " The agent at work keeps its model; the new one applies from the next run." : "") +
-          "\n",
-      );
+      if (changesModel) {
+        process.stdout.write(
+          `Task ${task.id} runs on ${task.model === null ? "the default model" : `model ${task.model}`} (was ${shown(previousModel)}).` +
+            (task.state === "doing" ? " The agent at work keeps its model; the new one applies from the next run." : "") +
+            "\n",
+        );
+      }
+      if (changesDescription) {
+        const started = task.state !== "backlog" && task.state !== "ready";
+        process.stdout.write(
+          `Task ${task.id}'s description changed.` +
+            (started ? " Its agent has started and keeps the description it started with." : "") +
+            "\n",
+        );
+      }
       return 0;
     } catch (err) {
       if (err instanceof EmptyModelError) {
         process.stderr.write("A model name is required: pass --model <name>, or --default-model.\n");
+        return 1;
+      }
+      if (err instanceof EmptyDescriptionError) {
+        process.stderr.write("A task description is required: pass --description \"<text>\" or --description-file <path>.\n");
         return 1;
       }
       const refused = err instanceof UnknownTaskError || err instanceof TaskAlreadyClosedError;

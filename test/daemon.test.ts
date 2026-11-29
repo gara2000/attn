@@ -27,7 +27,7 @@ import {
   AGENT_INSTRUCTIONS,
   RETRY_PROMPT,
   agentInstructions,
-  ciFailureAnswer,
+  ciFailureAnswer, conflictAnswer,
   codeRoutine,
   KEPT_MESSAGE_HEADING,
   resumePrompt,
@@ -119,7 +119,17 @@ interface AgentRecord {
 }
 const records = (): AgentRecord[] =>
   existsSync(record)
-    ? readFileSync(record, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))
+    ? // A line the agent is still writing is not there yet: the next read has it.
+      readFileSync(record, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .flatMap((l) => {
+          try {
+            return [JSON.parse(l) as AgentRecord];
+          } catch {
+            return [];
+          }
+        })
     : [];
 
 const stateOf = (id: number) => tasks().find((t) => t.id === id)!;
@@ -1062,7 +1072,35 @@ describe("agent instructions", () => {
       expect(AGENT_INSTRUCTIONS).toContain(`\`${tool}\``);
     }
     expect(AGENT_INSTRUCTIONS).toContain("`mcp__switch__doc_write`");
-    expect(codeRoutine("b")).toMatch(/with `doc_write` as a doc of this task titled `Plan`.*ask for approval with `ask` in a few lines that name the doc/);
+    expect(codeRoutine("b")).toMatch(/with `doc_write` as a doc of this task titled `Plan`[^]*ask for approval with `ask` in a few lines that name the doc/);
+  });
+
+  it("has the plan always written, and approval asked only when the plan calls for it", () => {
+    const routine = codeRoutine("b");
+    // The plan is written in every case: no "unless" before it.
+    expect(routine).toContain("2. **Plan first.** Before changing any file, work out what you will change");
+    expect(routine).not.toMatch(/Unless the task says/);
+    expect(routine).toContain("Write it for every task, however small the change: a one-line plan is still a plan.");
+    for (const condition of [
+      "the plan has an open question, or a choice between options (a library, a storage format, a boundary, a name);",
+      "it adds a schema step or changes stored data;",
+      "it adds a dependency, a component or a tool;",
+      "it changes the map in `ARCHITECTURE.md` (a component, what one owns, how two connect) or reverses a recorded decision;",
+      "it adds, renames or removes something the user types or sees by name (a command, an option, a route, a tool);",
+      "it deletes or migrates anything;",
+      "the repository's own rules ask for approval;",
+      "you are not confident the plan fits the task as written.",
+    ]) {
+      expect(routine).toContain(`\n   - ${condition}`);
+    }
+    expect(routine).toContain(
+      "If it does, ask for approval with `ask` in a few lines that name the doc, then stop and wait. Otherwise go on to step 3 without asking.",
+    );
+    // The task description forces either way.
+    expect(routine).toContain('"the plan needs approval" means always ask, "the plan is approved in advance" means never ask.');
+    expect(routine).toContain("3. **Implement.** Once the plan is approved, or needs no approval, make the change with tests");
+    // The hand-back says the plan was not reviewed, and names the doc.
+    expect(routine).toMatch(/6\. \*\*Hand it back\.\*\*.*If you went ahead without approval of the plan, say so in one line that names the `Plan` doc\. Then stop\./);
   });
 
   it("has a worktree agent file the problems it notices with file_triage, and still not fix them", () => {
@@ -1084,6 +1122,18 @@ describe("agent instructions", () => {
     expect(text).toContain("State the result in one line: checks green and mergeable");
     expect(text).toContain("push, do step 5 again, and report again with `ask`");
     expect(text.indexOf("Make it green")).toBeLessThan(text.indexOf("Hand it back"));
+  });
+
+  it("has the plan set acceptance criteria, and the pull request and the hand-back answer each with evidence", () => {
+    const text = codeRoutine("b");
+    const step = (n: number) => text.slice(text.indexOf(`\n${n}. `), text.indexOf(`\n${n + 1}. `) === -1 ? undefined : text.indexOf(`\n${n + 1}. `));
+    expect(step(2)).toMatch(/Open the plan with a section "Acceptance criteria": a short list of checkable statements .* behaviour a person can run and see/);
+    expect(step(2)).toContain("Take them from the task description where it gives them; otherwise propose them.");
+    expect(step(4)).toMatch(/list the acceptance criteria from the plan, each with its evidence: the test that proves it, or the command you ran and what it printed, or, for the web page, what you saw and where/);
+    expect(step(4)).toContain("Say plainly of a criterion that is not met, or that you did not check; never leave one out.");
+    expect(step(4)).toContain("A criterion that changed during the work is shown as changed, with the reason.");
+    expect(step(6)).toMatch(/each acceptance criterion with its evidence, in a line each \(unmet, unchecked and changed ones included\)/);
+    expect(step(6)).toContain("If that list is long, keep the ask short and name where the list is: the pull request description, or a task doc when there is no pull request.");
   });
 
   it("has docs written on the agent's own task, and project docs only when explicitly asked", () => {
@@ -1304,7 +1354,7 @@ describe("daemon and pull requests", () => {
     expect(call.result!.isError).toBeFalsy();
     await until(() => ghCalls().length > 1, "gh to be asked twice");
     expect(stateOf(1).state).toBe("attention");
-    expect(ghCalls()[0]).toEqual(["pr", "view", ONE, "--json", "state,headRefOid,statusCheckRollup"]);
+    expect(ghCalls()[0]).toEqual(["pr", "view", ONE, "--json", "state,headRefOid,statusCheckRollup,mergeable"]);
   });
 
   it("takes a duplicate without an error and refuses a bad link, failing nothing", async () => {
@@ -1554,6 +1604,59 @@ describe("daemon and pull requests", () => {
       await until(() => stateOf(1).state === "done", "task 1 to be done");
       expect(said("CI failed")).toEqual([]);
       expect(answers()).toEqual([null]);
+    });
+
+    describe("merge conflicts", () => {
+      const conflicting = (head: string, mergeable: string, ...rollup: object[]) => ({
+        state: "OPEN",
+        headRefOid: head,
+        statusCheckRollup: rollup,
+        mergeable,
+      });
+
+      it("answers the open ask itself when the pull request conflicts, once per commit", async () => {
+        github({ [ONE]: conflicting(A, "CONFLICTING") });
+        runs({ pullRequests: [ONE], ask: "ready to check" }, { ask: "merged" });
+        addTask("x");
+        await start();
+        await until(waitingOn("1-2"), "the nudged agent to ask again");
+        const nudge = conflictAnswer(ONE, A, [], 1, 3);
+        expect(nudge).toMatch(/^Automatic \(Switch\), not written by the developer: .*pull\/1 has merge conflicts/);
+        expect(said(`Task 1: merge conflicts on ${ONE}, agent nudged (1 of 3, ask 1-1)`)).toHaveLength(1);
+        expect(answers()).toEqual([nudge, null]);
+        expect(starts()[1]!.args.slice(0, 2)).toEqual(["-p", resumePrompt("ready to check", nudge)]);
+        await rounds(8);
+        expect(said("agent nudged")).toHaveLength(1);
+        expect(starts()).toHaveLength(2);
+      });
+
+      it("does not nudge for an unknown or mergeable state, and nudges when it turns conflicting", async () => {
+        github({ [ONE]: conflicting(A, "UNKNOWN") });
+        runs({ pullRequests: [ONE], ask: "ready to check" }, { ask: "merged" });
+        addTask("x");
+        await start();
+        await until(() => records().some((r) => r.event === "ask"), "the agent to ask");
+        await rounds(8);
+        expect(said("agent nudged")).toEqual([]);
+        github({ [ONE]: conflicting(A, "CONFLICTING") });
+        await until(waitingOn("1-2"), "the nudged agent to ask again");
+        expect(said("agent nudged")).toHaveLength(1);
+      });
+
+      it("sends one nudge naming the failed checks when the pull request also fails one", async () => {
+        github({ [ONE]: conflicting(A, "CONFLICTING", check("ci", "FAILURE")) });
+        runs({ pullRequests: [ONE], ask: "ready to check" }, { ask: "fixed" });
+        addTask("x");
+        await start();
+        await until(waitingOn("1-2"), "the nudged agent to ask again");
+        expect(said(`Task 1: merge conflicts and CI failed (ci) on ${ONE}, agent nudged (1 of 3, ask 1-1)`)).toHaveLength(1);
+        expect(answers()[0]).toBe(
+          conflictAnswer(ONE, A, [{ name: "ci", link: "https://github.com/acme/widgets/actions/runs/1/job/ci" }], 1, 3),
+        );
+        expect(answers()[0]).toContain("- ci: https://github.com/acme/widgets/actions/runs/1/job/ci");
+        await rounds(8);
+        expect(starts()).toHaveLength(2);
+      });
     });
   });
 });
