@@ -296,8 +296,13 @@ export type RetryRequest = z.infer<typeof RetryRequest>;
 export const MoveRequest = z.object({ project: z.string() });
 export type MoveRequest = z.infer<typeof MoveRequest>;
 
-/** The body of `POST /api/tasks/<number>/edit`: the model to run on from the next run, null for the default, as `switch task edit`. */
-export const EditTaskRequest = z.object({ model: z.string().nullable() });
+/**
+ * The body of `POST /api/tasks/<number>/edit`, as `switch task edit`: the model to run on
+ * from the next run (null for the default), the new description, or both; left out, unchanged.
+ */
+export const EditTaskRequest = z
+  .object({ model: z.string().nullable().optional(), description: z.string().optional() })
+  .refine((r) => r.model !== undefined || r.description !== undefined);
 export type EditTaskRequest = z.infer<typeof EditTaskRequest>;
 
 /** An unknown /api path or a refused request. */
@@ -690,8 +695,8 @@ export function pageApp(
   taskAction("retry", RetryRequest, (id, { fresh }) => retryTask(db, id, { fresh: fresh === true }));
   // Move a task to another active project, as `switch task move` does.
   taskAction("move", MoveRequest, (id, { project }) => moveTask(db, id, project).task);
-  // Change an open task's model, as `switch task edit` does.
-  taskAction("edit", EditTaskRequest, (id, { model }) => editTask(db, id, { model }).task);
+  // Change an open task's model or description, as `switch task edit` does.
+  taskAction("edit", EditTaskRequest, (id, { model, description }) => editTask(db, id, { model, description }).task);
 
   // Add an empty project, as `switch project add` does.
   app.post("/api/projects", async (c) => {

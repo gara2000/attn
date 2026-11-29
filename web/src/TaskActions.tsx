@@ -56,7 +56,7 @@ function perform(id: number, request: Request) {
     case "move":
       return moveTask(id, request.project);
     case "model":
-      return editTask(id, request.model);
+      return editTask(id, { model: request.model });
   }
 }
 
