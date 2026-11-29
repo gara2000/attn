@@ -69,6 +69,8 @@ import {
   getProject,
   listProjects,
   editTask,
+  editTaskForAgent,
+  TaskNotInProjectError,
   moveTask,
   ProjectAlreadyArchivedError,
   ProjectArchivedError,
@@ -1919,6 +1921,49 @@ describe("projects", () => {
     expect(() => editTask(db, 99, { model: "opus" })).toThrow(UnknownTaskError);
     expect(() => editTask(db, 3, { model: "  " })).toThrow(EmptyModelError);
     expect([1, 2, 3].map((id) => getTask(db, id).model)).toEqual(["sonnet", "sonnet", "sonnet"]);
+    db.close();
+  });
+
+  it("changes the description of a task in every open state, trimmed, alone or with its model", () => {
+    const db = openDatabase();
+    const states = ["backlog", "ready", "doing", "attention", "failed"] as const;
+    for (const state of states) {
+      const { id } = createTask(db, `old ${state}`, home, "sonnet");
+      db.prepare("UPDATE tasks SET state = ?, session_id = ? WHERE id = ?").run(state, `s-${id}`, id);
+      const before = getTask(db, id);
+      const { task, previousDescription } = editTask(db, id, { description: "  new\n" });
+      expect(previousDescription, state).toBe(`old ${state}`);
+      expect(task, state).toEqual({ ...before, description: "new" });
+      expect(getTask(db, id), state).toEqual({ ...before, description: "new" });
+    }
+    expect(editTask(db, 1, { description: "both", model: "opus" }).task).toMatchObject({ description: "both", model: "opus" });
+    db.close();
+  });
+
+  it("refuses a blank description, and a closed task's", () => {
+    const db = openDatabase();
+    createTask(db, "a", home);
+    createTask(db, "b", home);
+    closeTask(db, 2, "dropped");
+    expect(() => editTask(db, 1, { description: " \n " })).toThrow(EmptyDescriptionError);
+    expect(() => editTask(db, 1, { description: " ", model: "opus" })).toThrow(EmptyDescriptionError);
+    expect(() => editTask(db, 2, { description: "c" })).toThrow(TaskAlreadyClosedError);
+    expect(getTask(db, 1)).toMatchObject({ description: "a", model: null });
+    expect(getTask(db, 2).description).toBe("b");
+    db.close();
+  });
+
+  it("lets an agent change the description of a task of its own project only", () => {
+    const db = openDatabase();
+    addProject(db, "demo");
+    createTask(db, "caller", home, undefined, "ready", "demo");
+    createTask(db, "sibling", home, undefined, "backlog", "demo");
+    createTask(db, "elsewhere", home, undefined, "backlog");
+    expect(editTaskForAgent(db, 1, 2, " clearer ")).toMatchObject({ task: { description: "clearer" }, previousDescription: "sibling" });
+    expect(editTaskForAgent(db, 1, 1, "me").task.description).toBe("me");
+    expect(() => editTaskForAgent(db, 1, 3, "x")).toThrow(TaskNotInProjectError);
+    expect(() => editTaskForAgent(db, 1, 99, "x")).toThrow(UnknownTaskError);
+    expect(getTask(db, 3).description).toBe("elsewhere");
     db.close();
   });
 

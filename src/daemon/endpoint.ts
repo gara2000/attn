@@ -9,6 +9,10 @@ import {
   askDeveloper,
   AskAlreadyOpenError,
   createTaskForAgent,
+  editTaskForAgent,
+  TaskAlreadyClosedError,
+  TaskNotInProjectError,
+  UnknownTaskError,
   fileTriageTask,
   EmptyDescriptionError,
   EmptyModelError,
@@ -65,6 +69,14 @@ export function taskCreatedReply(label: string): string {
 }
 
 export const FILE_TRIAGE_DESCRIPTION = `File a problem you noticed that is outside your task (a bug, a wrong doc, something worth a look), for the developer to triage, instead of fixing it yourself. Give only the description: what is wrong, where, and how you saw it, written for someone without your context. Switch does the rest: the task is created in the developer's backlog, marked as triage filed by this task, in this task's project and directory, and does not start until the developer makes it ready. Counts towards the ${MAX_TASKS_CREATED_BY_TASK} tasks one task may create. It does not reach the developer: report with ask as usual.`;
+
+export const EDIT_TASK_DESCRIPTION =
+  "Change the description of a task of this task's project, this one included, by its number: the new description replaces the old one whole. Only an open task (not Done or Dropped). Its agent reads the description when the task first starts: a task that has started keeps the one it started with. It does not reach the developer: report with ask as usual.";
+
+/** The reply to a description changed by `edit_task`; `label` is `<project>#<number>`. */
+export function taskEditedReply(label: string, started: boolean): string {
+  return `Changed the description of task ${label}.${started ? " Its agent has started and keeps the description it started with." : ""} The developer has not been told, so mention it in your ask when it matters.`;
+}
 
 /** The reply to a task filed by `file_triage`; `label` is `<project>#<number>`. */
 export function triageFiledReply(label: string): string {
@@ -255,6 +267,29 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
       return { content: [{ type: "text", text: triageFiledReply(`${task.project}#${task.id}`) }] };
     },
   );
+  server.registerTool(
+    "edit_task",
+    {
+      description: EDIT_TASK_DESCRIPTION,
+      inputSchema: z.object({ task: z.number().int(), description: z.string() }).strict(),
+    },
+    async ({ task: id, description }) => {
+      let task: ReturnType<typeof editTaskForAgent>["task"];
+      try {
+        task = editTaskForAgent(db, taskId, id, description).task;
+      } catch (err) {
+        const refused =
+          err instanceof EmptyDescriptionError ||
+          err instanceof UnknownTaskError ||
+          err instanceof TaskNotInProjectError ||
+          err instanceof TaskAlreadyClosedError;
+        if (!refused) throw err;
+        return { content: [{ type: "text", text: err.message }], isError: true };
+      }
+      const started = task.state !== "backlog" && task.state !== "ready";
+      return { content: [{ type: "text", text: taskEditedReply(`${task.project}#${task.id}`, started) }] };
+    },
+  );
   return server;
 }
 
@@ -262,7 +297,7 @@ function reply(res: ServerResponse, status: number, message: string, headers = {
   res.writeHead(status, { "Content-Type": "text/plain", ...headers }).end(`${message}\n`);
 }
 
-// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
+// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`, `edit_task`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
 export async function startToolEndpoint(
   db: DatabaseSync,
   options: ToolEndpointOptions = {},

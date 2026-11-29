@@ -9,6 +9,7 @@ import {
   addProject,
   archiveProject,
   claimNextReadyTask,
+  closeTask,
   createTask,
   getDoc,
   getTask,
@@ -28,7 +29,9 @@ import {
   ASK_DESCRIPTION,
   ASK_RECORDED,
   CREATE_TASK_DESCRIPTION,
+  EDIT_TASK_DESCRIPTION,
   FILE_TRIAGE_DESCRIPTION,
+  taskEditedReply,
   triageFiledReply,
   taskCreatedReply,
   DOC_LIST_DESCRIPTION,
@@ -120,10 +123,15 @@ describe("tool endpoint", () => {
     }
   });
 
-  it("offers seven tools, none with a task id", async () => {
+  it("offers eight tools, none taking the calling task's id", async () => {
     const client = await connect(endpoint.issueToken(doingTask("x")));
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual(["ask", "pull_request", "doc_write", "doc_read", "doc_list", "create_task", "file_triage"]);
+    expect(tools.map((t) => t.name)).toEqual(["ask", "pull_request", "doc_write", "doc_read", "doc_list", "create_task", "file_triage", "edit_task"]);
+    // edit_task's task is the task to change, not the caller, which the token says.
+    expect(tools[7]!.description).toBe(EDIT_TASK_DESCRIPTION);
+    expect(Object.keys(tools[7]!.inputSchema.properties ?? {})).toEqual(["task", "description"]);
+    expect(tools[7]!.inputSchema.required).toEqual(["task", "description"]);
+    expect(tools[7]!.inputSchema.additionalProperties).toBe(false);
     expect(tools[6]!.description).toBe(FILE_TRIAGE_DESCRIPTION);
     expect(Object.keys(tools[6]!.inputSchema.properties ?? {})).toEqual(["description"]);
     expect(tools[6]!.inputSchema.required).toEqual(["description"]);
@@ -511,6 +519,54 @@ describe("tool endpoint", () => {
         expect(text(r)).toMatch(`already created ${MAX_TASKS_CREATED_BY_TASK} tasks, the most one task may create`);
       }
       expect(listTasks(db)).toHaveLength(MAX_TASKS_CREATED_BY_TASK + 1);
+      await client.close();
+    });
+  });
+
+  describe("edit_task", () => {
+    // Task 1, the caller, in demo, Doing; task 2 in demo, Backlog; task 3 in default, Backlog.
+    async function setUp(): Promise<Client> {
+      addProject(db, "demo");
+      createTask(db, "caller", home, undefined, "ready", "demo");
+      const caller = claimNextReadyTask(db)!.id;
+      createTask(db, "sibling", home, undefined, "backlog", "demo");
+      createTask(db, "elsewhere", home, undefined, "backlog");
+      return connect(endpoint.issueToken(caller));
+    }
+
+    it("changes the description of a task of its project, and of its own, and never says to stop", async () => {
+      const client = await setUp();
+      const r = await client.callTool({ name: "edit_task", arguments: { task: 2, description: "  sibling, clearer \n" } });
+      expect(r.isError).toBeFalsy();
+      expect(text(r)).toBe(taskEditedReply("demo#2", false));
+      expect(text(r)).not.toMatch(/end your turn|stop/i);
+      expect(getTask(db, 2)).toMatchObject({ description: "sibling, clearer", state: "backlog" });
+      const own = await client.callTool({ name: "edit_task", arguments: { task: 1, description: "caller, clearer" } });
+      expect(text(own)).toBe(taskEditedReply("demo#1", true));
+      expect(text(own)).toMatch(/keeps the description it started with/);
+      expect(getTask(db, 1)).toMatchObject({ description: "caller, clearer", state: "doing" });
+      await client.close();
+    });
+
+    it("returns refusals as tool errors and changes nothing", async () => {
+      const client = await setUp();
+      createTask(db, "closed", home, undefined, "backlog", "demo");
+      closeTask(db, 4, "done");
+      const cases: [Record<string, unknown>, RegExp][] = [
+        [{ task: 3, description: "x" }, /Task 3 is not in this task's project/],
+        [{ task: 99, description: "x" }, /Task 99 does not exist/],
+        [{ task: 4, description: "x" }, /Task 4 is already closed \(done\)/],
+        [{ task: 2, description: " " }, /description is required/],
+      ];
+      for (const [args, message] of cases) {
+        const r = await client.callTool({ name: "edit_task", arguments: args });
+        expect(r.isError, JSON.stringify(args)).toBe(true);
+        expect(text(r)).toMatch(message);
+      }
+      for (const args of [{ task: 2 }, { description: "x" }, { task: 2, description: "x", model: "opus" }]) {
+        expect((await client.callTool({ name: "edit_task", arguments: args })).isError, JSON.stringify(args)).toBe(true);
+      }
+      expect(listTasks(db, { all: true }).map((t) => t.description)).toEqual(["caller", "sibling", "elsewhere", "closed"]);
       await client.close();
     });
   });
