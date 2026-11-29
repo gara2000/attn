@@ -15,6 +15,8 @@ import {
   fileTriageTask,
   failTask,
   listTasks,
+  listConversation,
+  markHandedOver,
   openDatabase,
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
@@ -315,8 +317,10 @@ describe("cli", () => {
     expect(r.out).toMatch(/switch task list/);
     expect(r.out).toMatch(/switch daemon/);
     expect(r.out).toMatch(/switch ask list/);
-    expect(r.out).toMatch(/switch ask answer <ask>/);
-    expect(r.out).toMatch(/switch ask answer <ask> --file <path>/);
+    expect(r.out).toMatch(/switch ask show <ask>/);
+    expect(r.out).not.toMatch(/ask answer/);
+    expect(r.out).toMatch(/switch task tell <task-id> "<text>"/);
+    expect(r.out).toMatch(/switch task tell <task-id> --file <path>/);
     expect(r.out).toMatch(/switch task show <task-id>/);
     expect(r.out).toMatch(/switch task close <task-id> \[--drop\]/);
     expect(r.out).toMatch(/switch task retry <task-id> \[--fresh\]/);
@@ -342,13 +346,24 @@ describe("cli", () => {
     ["close", "task close"],
     ["retry", "task retry"],
     ["asks", "ask list"],
-    ["answer", "ask answer"],
+    ["answer", "task tell"],
   ])("refuses the old command %s and names %s", (old, replacement) => {
     expect(run(old, "1")).toMatchObject({
       out: "",
       err: `Unknown command: ${old}. Use "switch ${replacement}".\n`,
       code: 1,
     });
+  });
+
+  it("refuses the removed ask answer, pointing to task tell, and changes nothing", () => {
+    run("task", "create", "x");
+    ask("q");
+    expect(run("ask", "answer", "1-1", "x")).toMatchObject({
+      out: "",
+      err: 'switch ask answer was removed: use switch task tell <task-id> "<text>". A message to a task waiting on a question is its answer.\n',
+      code: 1,
+    });
+    expect(run("ask", "list").out).toMatch(/^Ask 1-1/);
   });
 
   it.each([
@@ -373,7 +388,7 @@ describe("cli", () => {
           "Ask 1-1 · question · task default#1 · attention · asked 2026-11-25 14:02\nPick a fruit\n\nApples or pears?\n\nWaiting for your answer.\n",
         code: 0,
       });
-      run("ask", "answer", "1-1", "pears");
+      run("task", "tell", "1", "pears");
       expect(utc()).toMatchObject({
         out: "Ask 1-1 · question · task default#1 · ready · asked 2026-11-25 14:02\nPick a fruit\n\nApples or pears?\n\nYour answer:\npears\n",
         code: 0,
@@ -443,12 +458,21 @@ describe("cli", () => {
     expect(run("task", "show", "3").out).toMatch(/── Ask 3-1 · handback \(waiting for your answer\) ─/);
   });
 
-  describe("answer", () => {
-    it("answers an open ask, sets the task ready and drops it from asks", () => {
+  describe("task tell", () => {
+    const conversation = () => {
+      process.env.SWITCH_HOME = home;
+      const db = openDatabase();
+      const rows = listConversation(db, 1).map((m) => ({ kind: m.kind, body: m.body, answers: m.answers }));
+      db.close();
+      process.env.SWITCH_HOME = RUN_HOME;
+      return rows;
+    };
+
+    it("answers a task waiting on a question: the task is ready and leaves the asks", () => {
       run("task", "create", "pick a fruit");
       ask("apples or pears?");
-      expect(run("ask", "answer", "1-1", "pears")).toMatchObject({
-        out: "Answered ask 1-1. Task 1 is ready for the agent.\n",
+      expect(run("task", "tell", "1", "pears")).toMatchObject({
+        out: "Answered default#1 (question 1-1). Its agent resumes.\n",
         err: "",
         code: 0,
       });
@@ -456,10 +480,10 @@ describe("cli", () => {
       expect(run("ask", "list").out).toBe("No open asks.\n");
     });
 
-    it("names a task's second ask 1-2 and answers it by that label", () => {
+    it("answers a task's second question by its label 1-2, and keeps the message after an answer", () => {
       run("task", "create", "pick a fruit");
       ask("first?");
-      run("ask", "answer", "1-1", "pears");
+      run("task", "tell", "1", "pears");
       process.env.SWITCH_HOME = home;
       const db = openDatabase();
       claimNextReadyTask(db);
@@ -467,68 +491,80 @@ describe("cli", () => {
       db.close();
       process.env.SWITCH_HOME = RUN_HOME;
       expect(run("ask", "list").out).toMatch(/^Ask 1-2 · question · task default#1/);
-      expect(run("ask", "answer", "1-2", "apples")).toMatchObject({
-        out: "Answered ask 1-2. Task 1 is ready for the agent.\n",
+      expect(run("task", "tell", "1", "apples")).toMatchObject({
+        out: "Answered default#1 (question 1-2). Its agent resumes.\n",
         code: 0,
       });
-    });
-
-    it("refuses an ask already answered", () => {
-      run("task", "create", "x");
-      ask("q");
-      run("ask", "answer", "1-1", "pears");
-      expect(run("ask", "answer", "1-1", "apples")).toMatchObject({
-        out: "",
-        err: "Ask 1-1 is already answered.\n",
-        code: 1,
+      expect(run("task", "tell", "1", "red", "ones")).toMatchObject({
+        out: "Kept for default#1. Its agent gets it when it next runs.\n",
+        code: 0,
       });
+      expect(conversation().slice(2)).toEqual([
+        { kind: "question", body: "second?", answers: null },
+        { kind: "developer", body: "apples", answers: 3 },
+        { kind: "developer", body: "red ones", answers: null },
+      ]);
     });
 
-    it("refuses an unknown ask", () => {
-      expect(run("ask", "answer", "7-1", "pears")).toMatchObject({
-        out: "",
-        err: "Ask 7-1 does not exist.\n",
-        code: 1,
-      });
-    });
-
-    it("refuses an ask whose task is not in attention", () => {
+    it("keeps a message for a working task, for its next run", () => {
       run("task", "create", "x");
-      ask("q");
       process.env.SWITCH_HOME = home;
       const db = openDatabase();
-      db.exec("UPDATE tasks SET state = 'failed'");
+      claimNextReadyTask(db);
       db.close();
       process.env.SWITCH_HOME = RUN_HOME;
-      expect(run("ask", "answer", "1-1", "pears")).toMatchObject({
-        err: "Ask 1-1 cannot be answered: task 1 is failed, not attention.\n",
-        code: 1,
+      expect(run("task", "tell", "1", "also this")).toMatchObject({
+        out: "Kept for default#1. Its agent gets it at its next run.\n",
+        code: 0,
       });
+      expect(run("task", "list").out).toMatch(/^default#1  doing/);
     });
 
-    it("refuses an empty answer", () => {
+    it.each([["backlog"], ["ready"], ["failed"]])("keeps a message for a %s task, changing nothing else", (state) => {
+      run("task", "create", "--backlog", "x");
+      if (state !== "backlog") sql(`UPDATE tasks SET state = '${state}'`);
+      expect(run("task", "tell", "1", "later")).toMatchObject({
+        out: "Kept for default#1. Its agent gets it when it next runs.\n",
+        code: 0,
+      });
+      expect(run("task", "list").out).toMatch(new RegExp(`^default#1  ${state}`));
+      expect(conversation()).toEqual([{ kind: "developer", body: "later", answers: null }]);
+    });
+
+    it.each([[[]], [["--drop"]]])("refuses a closed task (close %j)", (flag) => {
+      run("task", "create", "x");
+      run("task", "close", "1", ...flag);
+      expect(run("task", "tell", "1", "too late")).toMatchObject({ out: "", err: "default#1 is closed.\n", code: 1 });
+      expect(conversation()).toEqual([]);
+    });
+
+    it("refuses an unknown task", () => {
+      expect(run("task", "tell", "7", "pears")).toMatchObject({ out: "", err: "Task 7 does not exist.\n", code: 1 });
+    });
+
+    it("refuses an empty message", () => {
       run("task", "create", "x");
       ask("q");
-      expect(run("ask", "answer", "1-1", "   ")).toMatchObject({
-        err: "The answer is empty. Write what the agent should know.\n",
+      expect(run("task", "tell", "1", "   ")).toMatchObject({
+        err: "The message is empty. Write what the agent should know.\n",
         code: 1,
       });
       expect(run("ask", "list").out).toMatch(/^Ask 1-1/);
     });
 
-    it.each([[[]], [["1-1"]], [["1", "pears"]], [["abc", "pears"]], [["0-1", "pears"]], [["1-0", "pears"]], [["1.5-1", "pears"]]])(
+    it.each([[[]], [["1"]], [["abc", "pears"]], [["0", "pears"]], [["1-1", "pears"]], [["1.5", "pears"]]])(
       "prints the command's usage for %j",
       (args) => {
-        expect(run("ask", "answer", ...args)).toMatchObject({
+        expect(run("task", "tell", ...args)).toMatchObject({
           out: "",
-          err: 'Usage: switch ask answer <ask> "<text>"\n       switch ask answer <ask> --file <path>\n',
+          err: 'Usage: switch task tell <task-id> "<text>"\n       switch task tell <task-id> --file <path>\n',
           code: 1,
         });
       },
     );
   });
 
-  describe("answer --file", () => {
+  describe("task tell --file", () => {
     const answer = "milk\neggs\n\nbread\n";
     const storedAnswer = () => {
       process.env.SWITCH_HOME = home;
@@ -539,38 +575,38 @@ describe("cli", () => {
       return row.answer;
     };
 
-    it("reads the answer from a file, keeping line breaks, trimmed at both ends", () => {
+    it("reads the message from a file, keeping line breaks, trimmed at both ends", () => {
       run("task", "create", "shopping");
       ask("what should I buy?");
       writeFileSync(join(home, "answer.txt"), answer);
-      expect(run("ask", "answer", "1-1", "--file", join(home, "answer.txt"))).toMatchObject({
-        out: "Answered ask 1-1. Task 1 is ready for the agent.\n",
+      expect(run("task", "tell", "1", "--file", join(home, "answer.txt"))).toMatchObject({
+        out: "Answered default#1 (question 1-1). Its agent resumes.\n",
         err: "",
         code: 0,
       });
       expect(storedAnswer()).toBe(answer.trim());
     });
 
-    it("reads the answer from standard input with --file -", () => {
+    it("reads the message from standard input with --file -", () => {
       run("task", "create", "shopping");
       ask("what should I buy?");
-      expect(runWithInput(process.cwd(), answer, "ask", "answer", "1-1", "--file", "-")).toMatchObject({ code: 0 });
+      expect(runWithInput(process.cwd(), answer, "task", "tell", "1", "--file", "-")).toMatchObject({ code: 0 });
       expect(storedAnswer()).toBe(answer.trim());
     });
 
     it.each([
-      ["both text and --file", ["1-1", "--file", "x.txt", "and this"], /^Give the answer either as text or with --file, not both\.\n$/],
-      ["a missing file", ["1-1", "--file", "nope.txt"], /^Cannot read nope\.txt: ENOENT\n$/],
-      ["a directory", ["1-1", "--file", "."], /^Cannot read \.: /],
-      ["an empty file", ["1-1", "--file", "empty.txt"], /^The answer is empty: empty\.txt has no text\.\n$/],
-      ["an unknown ask", ["7-1", "--file", "x.txt"], /^Ask 7-1 does not exist\.\n$/],
-      ["a bad ask id", ["abc", "--file", "x.txt"], /^Usage: switch ask answer/],
-    ])("refuses %s, exit 1, and leaves the ask open", (_, args, message) => {
+      ["both text and --file", ["1", "--file", "x.txt", "and this"], /^Give the message either as text or with --file, not both\.\n$/],
+      ["a missing file", ["1", "--file", "nope.txt"], /^Cannot read nope\.txt: ENOENT\n$/],
+      ["a directory", ["1", "--file", "."], /^Cannot read \.: /],
+      ["an empty file", ["1", "--file", "empty.txt"], /^The message is empty: empty\.txt has no text\.\n$/],
+      ["an unknown task", ["7", "--file", "x.txt"], /^Task 7 does not exist\.\n$/],
+      ["a bad task id", ["abc", "--file", "x.txt"], /^Usage: switch task tell/],
+    ])("refuses %s, exit 1, and leaves the question open", (_, args, message) => {
       run("task", "create", "shopping");
       ask("what should I buy?");
       writeFileSync(join(home, "x.txt"), "text");
       writeFileSync(join(home, "empty.txt"), "  \n");
-      const r = runIn(home, "ask", "answer", ...args);
+      const r = runIn(home, "task", "tell", ...args);
       expect(r).toMatchObject({ out: "", code: 1 });
       expect(r.err).toMatch(message);
       expect(storedAnswer()).toBeNull();
@@ -579,8 +615,8 @@ describe("cli", () => {
     it("refuses empty standard input", () => {
       run("task", "create", "shopping");
       ask("what should I buy?");
-      expect(runWithInput(process.cwd(), "\n", "ask", "answer", "1-1", "--file", "-")).toMatchObject({
-        err: "The answer is empty: standard input has no text.\n",
+      expect(runWithInput(process.cwd(), "\n", "task", "tell", "1", "--file", "-")).toMatchObject({
+        err: "The message is empty: standard input has no text.\n",
         code: 1,
       });
       expect(storedAnswer()).toBeNull();
@@ -630,7 +666,7 @@ describe("cli", () => {
       sql(created);
       ask("What should I buy?\n\nOne item per line.");
       writeFileSync(join(home, "answer.txt"), "milk\neggs\nbread\n");
-      run("ask", "answer", "1-1", "--file", join(home, "answer.txt"));
+      run("task", "tell", "1", "--file", join(home, "answer.txt"));
       ask("Done. Anything else?");
       expect(utc("task", "show", "1")).toMatchObject({
         out:
@@ -670,7 +706,7 @@ describe("cli", () => {
           "── Note ────────────────────────────────\n" +
           "Started on it.\n" +
           "\n" +
-          "── You ─────────────────────────────────\n" +
+          "── Your message (not handed over yet) ──\n" +
           "Use the blue one.\n" +
           "\n" +
           "── Switch ──────────────────────────────\n" +
@@ -678,6 +714,44 @@ describe("cli", () => {
           "\n" +
           "── Ask 1-1 · question (waiting for your answer) ──\n" +
           "Which size?\n",
+      );
+    });
+
+    it("marks your answers and messages not handed over yet until the agent has them", () => {
+      runIn(home, "task", "create", "x");
+      sql(created);
+      ask("Which size?");
+      run("task", "tell", "1", "Large.");
+      run("task", "tell", "1", "In blue.");
+      const body = () => utc("task", "show", "1").out.split("\nx\n")[1];
+      expect(body()).toBe(
+        "\n" +
+          "── Ask 1-1 · question ──────────────────\n" +
+          "Which size?\n" +
+          "\n" +
+          "Your answer (not handed over yet):\n" +
+          "Large.\n" +
+          "\n" +
+          "── Your message (not handed over yet) ──\n" +
+          "In blue.\n",
+      );
+      // The daemon claims the task and launches the run: the answer is with the agent while it runs,
+      // the message is stamped at launch.
+      process.env.SWITCH_HOME = home;
+      const db = openDatabase();
+      markHandedOver(db, claimNextReadyTask(db)!.kept.map((m) => m.id));
+      db.close();
+      process.env.SWITCH_HOME = RUN_HOME;
+      expect(body()).toBe(
+        "\n" +
+          "── Ask 1-1 · question ──────────────────\n" +
+          "Which size?\n" +
+          "\n" +
+          "Your answer:\n" +
+          "Large.\n" +
+          "\n" +
+          "── Your message ────────────────────────\n" +
+          "In blue.\n",
       );
     });
 

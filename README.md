@@ -4,7 +4,7 @@
 
 Switch is a task workspace for a developer who runs several Claude Code sessions in parallel. Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue. Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
 
-**Status:** The full loop runs from the command line; a local web page shows the tasks on a board, each task in full on a page of its own, the asks waiting for you with a box to answer them (Cmd+Enter or Ctrl+Enter sends), and the daemon's status, and does from the board and the task page what the CLI does to a task: create, make ready, close, drop, retry, move. You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default). When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch ask list` shows the question. `switch ask answer` gives the agent your answer, and the daemon resumes the same session with it. When the work is accepted, `switch task close` ends the task as Done; `switch task close --drop` ends it as Dropped. A task whose agent opened a pull request closes by itself as Done once you merge it, and when CI fails on that pull request the agent is sent back to fix it without you. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch task retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
+**Status:** The full loop runs from the command line; a local web page shows the tasks on a board, each task in full on a page of its own, the asks waiting for you with a box to answer them (Cmd+Enter or Ctrl+Enter sends), and the daemon's status, and does from the board and the task page what the CLI does to a task: create, make ready, close, drop, retry, move. You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default). When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch ask list` shows the question. `switch task tell` gives the agent your answer, and the daemon resumes the same session with it; told to a task that is not waiting on a question, it is kept and handed to the agent at its next run. When the work is accepted, `switch task close` ends the task as Done; `switch task close --drop` ends it as Dropped. A task whose agent opened a pull request closes by itself as Done once you merge it, and when CI fails on that pull request the agent is sent back to fix it without you. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch task retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
 
 ## Install
 
@@ -62,8 +62,8 @@ switch task create "Ask me apples or pears, then write my answer to fruit.txt"
                         # Created task default#1 (ready) in /tmp/scratch (macOS: /private/tmp/scratch)
 switch task list        # default#1  doing  …
 switch ask list         # Ask 1-1 · question: the agent's question (task 1, its first ask)
-switch ask answer 1-1 "pears" # the daemon resumes the agent with your answer
-switch task show 1      # the task in full: state, directory, description, every ask and answer
+switch task tell 1 "pears"    # Answered default#1 (question 1-1). Its agent resumes.
+switch task show 1      # the task in full: state, directory, description, the conversation
 switch ask list         # Ask 1-2 · handback: the agent says the work is done
 switch task close 1     # accept it: Closed task 1 (done).
 switch task list        # open tasks only: No open tasks.
@@ -98,19 +98,30 @@ switch task create --file task.md
 cat task.md | switch task create --file -
 ```
 
-`switch task show <task-id>` prints everything about one task: its state and when it was created, its project, the task that created it if an agent did, its failure reason, directory, the model (the task's own, else `SWITCH_MODEL` as set where you run `task show`, else `default`), worktree and branch when it has them, its pull requests with their state (`open`, `merged`, `closed`), the full description, then every ask in order with its kind and your answer, an unanswered one marked `(waiting for your answer)`.
+`switch task show <task-id>` prints everything about one task: its state and when it was created, its project, the task that created it if an agent did, its failure reason, directory, the model (the task's own, else `SWITCH_MODEL` as set where you run `task show`, else `default`), worktree and branch when it has them, its pull requests with their state (`open`, `merged`, `closed`), the full description, then the conversation in order: every ask with its kind and your answer, an unanswered one marked `(waiting for your answer)`, and the messages you sent as context, under `Your message`. An answer or message the agent does not have yet is marked `(not handed over yet)`.
 
 Every ask says what the agent wants from you, its kind: `question` (it needs a decision or information), `plan` (a plan waits for your approval) or `handback` (the work is finished: please check it). The agent chooses it when it asks; it never changes. `switch ask list` shows it after the ask's name (`Ask 3-2 · plan · task default#3 · …`), and so do `switch ask show` and `switch task show`; the page shows it as a small label on the Attention screen and the task page. Asks recorded before kinds existed show as `question`.
 
 `switch ask show <ask>` prints one ask: its kind, its task with its state, when it was asked, the question, then your answer, `Waiting for your answer.` while the task is in Attention, or `Never answered.`
 
-Task commands are grouped under `switch task` and ask commands under `switch ask`. The old top-level names (`switch create`, `switch tasks`, `switch answer`, …) are refused with the command that replaces them.
+Task commands are grouped under `switch task` and ask commands under `switch ask`. The old top-level names (`switch create`, `switch tasks`, `switch answer`, …) are refused with the command that replaces them, and so is `switch ask answer`, replaced by `switch task tell`.
 
-A longer answer, too, can come from a file or standard input; line breaks are kept. Give either text or `--file`, not both:
+You talk to a task, never to a question: `switch task tell <task-id> "<text>"`. What the message is depends on the task's situation when you send it, and the command says which in one line:
+
+| The task is … | The message … | `task tell` says |
+|---|---|---|
+| waiting on a question (Attention) | is its answer: the task goes back to Ready and the agent resumes with it | `Answered demo#4 (question 4-2). Its agent resumes.` |
+| working (Doing) | is kept and given to the agent at its next run | `Kept for demo#4. Its agent gets it at its next run.` |
+| Backlog, Ready or Failed | is kept and given to the agent when it next runs; it never starts anything by itself | `Kept for demo#4. Its agent gets it when it next runs.` |
+| Done or Dropped | is refused | `demo#4 is closed.` |
+
+Only the first message after a question is its answer; a second one is context for the same resumed run. Kept messages go at the start of the agent's next run, after its description (first start), your answer (resume) or the notice that its run was interrupted (retry), each under a line saying it is a message from you and not an answer to a question; they are then marked as handed over.
+
+A longer message, too, can come from a file or standard input; line breaks are kept. Give either text or `--file`, not both:
 
 ```bash
-switch ask answer 1-2 --file answer.txt
-echo "thanks" | switch ask answer 1-2 --file -
+switch task tell 1 --file answer.txt
+echo "thanks" | switch task tell 1 --file -
 ```
 
 `switch task create --dir <path> "<description>"` puts the task's agent in `<path>` instead; a relative path is taken from where you run the command. The directory must exist, or `task create` refuses. If it has been removed by the time the agent is about to start or resume, the task ends Failed (`working directory not found: <path>`). Tasks created before Switch recorded directories run where the daemon was started.
@@ -161,7 +172,7 @@ Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/
 
 Under each ask:
 
-- A text box and **Answer**: what `switch ask answer` does. The task goes back to Ready and the daemon resumes its agent with your text.
+- A text box and **Answer**: what `switch task tell` does, sending your text to the task. Waiting on this ask, the task takes it as the answer: it goes back to Ready and the daemon resumes its agent with your text. (If the ask was answered elsewhere meanwhile, your text is kept for the agent's next run instead.)
 - **Approve** sends the answer `Approved.` without typing it.
 - **Close task** closes the task as Done, as `switch task close` does, after you confirm (**Close as Done**, or **Cancel**). The ask stays unanswered and the agent is not resumed.
 
@@ -287,7 +298,7 @@ switch task retry 1 --fresh  # … or start over in a new session, from the desc
 
 ### Notifications
 
-You do not have to watch `switch ask list`. The daemon shows a system notification when an agent asks, `Switch — task 4 needs you (ask 7)` (the number `switch ask answer` takes), and when a task fails, `Switch — task 4 failed`, with the first line of the question or the failure reason (cut at 120 characters). On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default. Set these where you run `switch start`:
+You do not have to watch `switch ask list`. The daemon shows a system notification when an agent asks, `Switch — task 4 needs you (ask 7)` (the label `switch ask show` takes), and when a task fails, `Switch — task 4 failed`, with the first line of the question or the failure reason (cut at 120 characters). On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default. Set these where you run `switch start`:
 
 - `SWITCH_NOTIFY_CMD=<program>` runs your program instead, with two arguments: the title and the message.
 - `SWITCH_NOTIFY=off` sends nothing.

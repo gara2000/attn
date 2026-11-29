@@ -12,16 +12,16 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
-  AskAlreadyAnsweredError,
   AskAlreadyOpenError,
   BackupFailedError,
-  answerAsk,
+  tellTask,
+  markHandedOver,
+  TaskIsClosedError,
+  EmptyMessageError,
   listConversation,
   findAskId,
   askLabel,
-  EmptyAnswerError,
   EmptyModelError,
-  TaskNotInAttentionError,
   UnknownAskError,
   askDeveloper,
   claimNextReadyTask,
@@ -112,7 +112,7 @@ import {
   UnknownAskKindError,
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
-import { askRows, ASKS_TABLE, BACK_TO_ASKS } from "./asks.js";
+import { answerQuestion, askRows, ASKS_TABLE, BACK_TO_ASKS } from "./asks.js";
 
 let home: string;
 beforeEach(() => {
@@ -555,55 +555,125 @@ describe("answers", () => {
     db.close();
   });
 
-  it("stores the trimmed answer and sets the task ready together", () => {
+  it("tells a task waiting on a question: the trimmed text is its answer, the task Ready, together", () => {
     const db = openDatabase();
     const { taskId, askId } = askedTask(db, "x", "apples or pears?");
-    const answered = answerAsk(db, askId, "  pears \n");
-    expect(answered).toMatchObject({ id: askId, taskId, question: "apples or pears?", answer: "pears" });
-    expect(answered.answeredAt).toMatch(/^\d{4}-\d\d-\d\dT/);
+    const told = tellTask(db, taskId, "  pears \n");
+    expect(told).toMatchObject({ outcome: "answered", label: `${taskId}-1`, task: { id: taskId, state: "ready" } });
     expect(stateOf(db, taskId).state).toBe("ready");
-    expect(asksRows(db)).toMatchObject([{ answer: "pears", delivered_at: null }]);
+    expect(asksRows(db)).toMatchObject([{ id: askId, answer: "pears", delivered_at: null }]);
     expect(listOpenAsks(db)).toEqual([]);
     db.close();
   });
 
-  it("refuses an unknown ask and changes nothing", () => {
+  it("refuses an unknown task and changes nothing", () => {
     const db = openDatabase();
     askedTask(db);
-    const before = { tasks: listTasks(db), asks: asksRows(db) };
-    expect(() => answerAsk(db, 99, "pears")).toThrow(UnknownAskError);
-    expect(() => answerAsk(db, 99, "pears")).toThrow("Ask 99 does not exist.");
-    expect({ tasks: listTasks(db), asks: asksRows(db) }).toEqual(before);
+    const before = { tasks: listTasks(db), messages: listConversation(db, 1) };
+    expect(() => tellTask(db, 99, "pears")).toThrow(UnknownTaskError);
+    expect({ tasks: listTasks(db), messages: listConversation(db, 1) }).toEqual(before);
     db.close();
   });
 
-  it("refuses an ask already answered and changes nothing", () => {
+  it.each(["", "   ", "\n\t"])("refuses an empty message %j and changes nothing", (text) => {
     const db = openDatabase();
-    const { askId } = askedTask(db);
-    answerAsk(db, askId, "pears");
-    const before = { tasks: listTasks(db), asks: asksRows(db) };
-    expect(() => answerAsk(db, askId, "apples")).toThrow(AskAlreadyAnsweredError);
-    expect({ tasks: listTasks(db), asks: asksRows(db) }).toEqual(before);
+    const { taskId } = askedTask(db);
+    const before = { tasks: listTasks(db), messages: listConversation(db, taskId) };
+    expect(() => tellTask(db, taskId, text)).toThrow(EmptyMessageError);
+    expect({ tasks: listTasks(db), messages: listConversation(db, taskId) }).toEqual(before);
     db.close();
   });
 
-  it("refuses an open ask whose task is no longer in attention and changes nothing", () => {
+  it.each(["done", "dropped"] as const)("refuses a %s task, saying it is closed, and changes nothing", (outcome) => {
+    const db = openDatabase();
+    const { taskId } = askedTask(db);
+    closeTask(db, taskId, outcome);
+    const before = { tasks: listTasks(db, { all: true }), messages: listConversation(db, taskId) };
+    expect(() => tellTask(db, taskId, "too late")).toThrow(TaskIsClosedError);
+    expect(() => tellTask(db, taskId, "too late")).toThrow(`default#${taskId} is closed.`);
+    expect({ tasks: listTasks(db, { all: true }), messages: listConversation(db, taskId) }).toEqual(before);
+    db.close();
+  });
+
+  it("keeps a message to a working task as context, the state unchanged", () => {
+    const db = openDatabase();
+    createTask(db, "x", home);
+    const { id } = claimNextReadyTask(db)!;
+    expect(tellTask(db, id, " also this ")).toMatchObject({ outcome: "kept", running: true, task: { state: "doing" } });
+    expect(stateOf(db, id).state).toBe("doing");
+    expect(listConversation(db, id)).toMatchObject([{ kind: "developer", body: "also this", answers: null, deliveredAt: null }]);
+    db.close();
+  });
+
+  it("keeps a message to a Backlog, Ready or Failed task and starts nothing", () => {
+    const db = openDatabase();
+    const failed = createTask(db, "failed", home).id;
+    claimNextReadyTask(db);
+    failTask(db, failed, "boom");
+    const backlog = createTask(db, "backlog", home, undefined, "backlog").id;
+    for (const id of [failed, backlog]) {
+      const state = stateOf(db, id).state;
+      expect(tellTask(db, id, "note")).toMatchObject({ outcome: "kept", running: false });
+      expect(stateOf(db, id).state).toBe(state);
+    }
+    expect(claimNextReadyTask(db)).toBeUndefined();
+    const ready = createTask(db, "ready", home).id;
+    expect(tellTask(db, ready, "note")).toMatchObject({ outcome: "kept", running: false, task: { state: "ready" } });
+    db.close();
+  });
+
+  it("takes only the first message after a question as its answer; the second is context", () => {
     const db = openDatabase();
     const { taskId, askId } = askedTask(db);
-    db.prepare("UPDATE tasks SET state = 'failed' WHERE id = ?").run(taskId);
-    const before = { tasks: listTasks(db), asks: asksRows(db) };
-    expect(() => answerAsk(db, askId, "pears")).toThrow(TaskNotInAttentionError);
-    expect(() => answerAsk(db, askId, "pears")).toThrow(/task 1 is failed, not attention/);
-    expect({ tasks: listTasks(db), asks: asksRows(db) }).toEqual(before);
+    expect(tellTask(db, taskId, "tea").outcome).toBe("answered");
+    expect(tellTask(db, taskId, "with milk")).toMatchObject({ outcome: "kept", running: false });
+    expect(listConversation(db, taskId)).toMatchObject([
+      { kind: "question" },
+      { kind: "developer", body: "tea", answers: askId },
+      { kind: "developer", body: "with milk", answers: null },
+    ]);
+    // The resumed run carries both: the answer, and the message after it.
+    const claimed = claimNextReadyTask(db)!;
+    expect(claimed.resume).toMatchObject({ askId, answer: "tea" });
+    expect(claimed.kept.map((m) => m.body)).toEqual(["with milk"]);
     db.close();
   });
 
-  it.each(["", "   ", "\n\t"])("refuses an empty answer %j and changes nothing", (text) => {
+  it("hands kept messages to a first start, a retry and a resume, each once, after markHandedOver", () => {
     const db = openDatabase();
-    const { askId } = askedTask(db);
-    const before = { tasks: listTasks(db), asks: asksRows(db) };
-    expect(() => answerAsk(db, askId, text)).toThrow(EmptyAnswerError);
-    expect({ tasks: listTasks(db), asks: asksRows(db) }).toEqual(before);
+    const id = createTask(db, "x", home, undefined, "backlog").id;
+    tellTask(db, id, "one");
+    tellTask(db, id, "two");
+    readyTask(db, id);
+    const first = claimNextReadyTask(db)!;
+    expect(first.retry).toBeUndefined();
+    expect(first.kept.map((m) => m.body)).toEqual(["one", "two"]);
+    tellTask(db, id, "while working");
+    markHandedOver(db, first.kept.map((m) => m.id));
+    failTask(db, id, "boom");
+    retryTask(db, id);
+    const retried = claimNextReadyTask(db)!;
+    expect(retried.retry).toBe(true);
+    expect(retried.kept.map((m) => m.body)).toEqual(["while working"]);
+    markHandedOver(db, retried.kept.map((m) => m.id));
+    const q = askDeveloper(db, id, "q?");
+    tellTask(db, id, "answer");
+    const resumed = claimNextReadyTask(db)!;
+    expect(resumed.resume?.askId).toBe(q.id);
+    expect(resumed.kept).toEqual([]);
+    expect(listConversation(db, id).filter((m) => m.answers === null && m.kind === "developer").every((m) => m.deliveredAt !== null)).toBe(true);
+    db.close();
+  });
+
+  it("hands kept messages over again to a run interrupted before it was launched", () => {
+    const db = openDatabase();
+    const id = createTask(db, "x", home).id;
+    claimNextReadyTask(db);
+    tellTask(db, id, "keep me");
+    interruptTask(db, id);
+    expect(claimNextReadyTask(db)!.kept.map((m) => m.body)).toEqual(["keep me"]);
+    interruptTask(db, id);
+    expect(claimNextReadyTask(db)!.kept.map((m) => m.body)).toEqual(["keep me"]);
     db.close();
   });
 
@@ -612,8 +682,8 @@ describe("answers", () => {
     const a = askedTask(db, "a");
     const b = askedTask(db, "b");
     createTask(db, "new c", home);
-    answerAsk(db, b.askId, "for b");
-    answerAsk(db, a.askId, "for a");
+    answerQuestion(db, b.askId, "for b");
+    answerQuestion(db, a.askId, "for a");
     // Give the answers distinct times, b answered first.
     db.prepare("UPDATE messages SET created_at = '2026-01-01T00:00:00.000Z' WHERE answers = ?").run(b.askId);
     db.prepare("UPDATE messages SET created_at = '2026-01-02T00:00:00.000Z' WHERE answers = ?").run(a.askId);
@@ -629,7 +699,7 @@ describe("answers", () => {
     const db = openDatabase();
     const { taskId, askId } = askedTask(db, "x", "apples or pears?");
     const session = stateOf(db, taskId).sessionId;
-    answerAsk(db, askId, "pears");
+    answerQuestion(db, askId, "pears");
     const resumed = claimNextReadyTask(db)!;
     expect(resumed).toMatchObject({
       id: taskId,
@@ -650,7 +720,7 @@ describe("answers", () => {
   it("does not stamp delivered_at at claim: an interrupted run hands the answer over again", () => {
     const db = openDatabase();
     const { taskId, askId } = askedTask(db, "x", "apples or pears?");
-    answerAsk(db, askId, "pears");
+    answerQuestion(db, askId, "pears");
     expect(claimNextReadyTask(db)!.resume?.askId).toBe(askId);
     expect(deliveredAt(db)).toBeNull();
     expect(claimNextReadyTask(db)).toBeUndefined(); // Doing: not claimed twice
@@ -667,7 +737,7 @@ describe("answers", () => {
   it("stamps delivered_at with markDelivered: the answer is not handed out again", () => {
     const db = openDatabase();
     const { taskId, askId } = askedTask(db);
-    answerAsk(db, askId, "pears");
+    answerQuestion(db, askId, "pears");
     claimNextReadyTask(db);
     markDelivered(db, askId);
     const stamp = deliveredAt(db);
@@ -686,7 +756,7 @@ describe("answers", () => {
   it("stamps the answer the run carried delivered when the agent asks again", () => {
     const db = openDatabase();
     const { taskId, askId } = askedTask(db);
-    answerAsk(db, askId, "pears");
+    answerQuestion(db, askId, "pears");
     claimNextReadyTask(db);
     const next = askDeveloper(db, taskId, "and then?");
     expect(asksRows(db)).toMatchObject([
@@ -900,7 +970,7 @@ describe("closing", () => {
   it("never claims a closed task, even one Ready with an answered, undelivered ask", () => {
     const db = openDatabase();
     const { taskId, askId } = askedTask(db);
-    answerAsk(db, askId, "pears");
+    answerQuestion(db, askId, "pears");
     expect(stateOf(db, taskId).state).toBe("ready");
     closeTask(db, taskId, "done");
     createTask(db, "never started", home);
@@ -1005,7 +1075,7 @@ describe("retrying", () => {
     db.prepare("UPDATE tasks SET state = 'ready' WHERE id = 1").run();
     retryTask(db, r2.taskId);
     retryTask(db, r1.taskId);
-    answerAsk(db, askId, "a");
+    answerQuestion(db, askId, "a");
     createTask(db, "new late", home); // 5
     const order = Array.from({ length: 5 }, () => claimNextReadyTask(db));
     expect(order.map((t) => t?.description)).toEqual([
@@ -1030,9 +1100,9 @@ describe("retrying", () => {
     const db = openDatabase();
     createTask(db, "x", home);
     const task = claimNextReadyTask(db)!;
-    answerAsk(db, askDeveloper(db, task.id, "first?").id, "one");
+    answerQuestion(db, askDeveloper(db, task.id, "first?").id, "one");
     claimNextReadyTask(db);
-    answerAsk(db, askDeveloper(db, task.id, "second?").id, "two");
+    answerQuestion(db, askDeveloper(db, task.id, "second?").id, "two");
     const resumed = claimNextReadyTask(db)!;
     // As the daemon does when a run ends by itself: its answer was read.
     markDelivered(db, resumed.resume!.askId);
@@ -1175,7 +1245,7 @@ describe("one task and its asks", () => {
     createTask(db, "other", home);
     let claimed = claimNextReadyTask(db)!;
     const first = askDeveloper(db, claimed.id, "first?\nline two");
-    answerAsk(db, first.id, "yes\nand more");
+    answerQuestion(db, first.id, "yes\nand more");
     claimed = claimNextReadyTask(db)!; // resumes task 1
     const second = askDeveloper(db, claimed.id, "second?");
     claimed = claimNextReadyTask(db)!; // task 2
@@ -1590,7 +1660,7 @@ describe("claiming around busy directories", () => {
     createTask(db, "retried in b", b);
     createTask(db, "new in b", b);
     for (let n = 0; n < 3; n++) claimNextReadyTask(db);
-    for (const id of [1, 2]) answerAsk(db, askDeveloper(db, id, "q").id, "yes");
+    for (const id of [1, 2]) answerQuestion(db, askDeveloper(db, id, "q").id, "yes");
     failTask(db, 3, "boom");
     retryTask(db, 3);
     const first = claimNextReadyTask(db, { dirs: [a] })!;
@@ -2511,7 +2581,7 @@ describe("the time a task entered its state", () => {
     const ask = { id: 0 };
     expect(moves(id, () => (ask.id = askDeveloper(db, id, "tea or coffee?").id))).toBe(true);
     expect(getTask(db, id).state).toBe("attention");
-    expect(moves(id, () => answerAsk(db, ask.id, "tea"))).toBe(true);
+    expect(moves(id, () => answerQuestion(db, ask.id, "tea"))).toBe(true);
     // A resume with the answer.
     expect(moves(id, () => expect(claimNextReadyTask(db)!.stateSince).not.toBe(LONG_AGO))).toBe(true);
     expect(moves(id, () => failTask(db, id, "boom"))).toBe(true);
@@ -2678,7 +2748,7 @@ describe("the conversation", () => {
   it("answers a migrated open question and asks again, labels counting on", () => {
     makeV17Database();
     const db = openDatabase();
-    answerAsk(db, openAskFor(db, 3)!.id, "done, 3");
+    answerQuestion(db, openAskFor(db, 3)!.id, "done, 3");
     expect(claimNextReadyTask(db)!.id).toBe(2); // the older answer first
     expect(claimNextReadyTask(db)!.resume?.label).toBe("3-2");
     expect(askLabel(askDeveloper(db, 3, "third of 3?"))).toBe("3-3");
@@ -2749,7 +2819,7 @@ describe("the conversation", () => {
     db.exec(`INSERT INTO messages (task_id, kind, body) VALUES (1, 'note', 'started'), (1, 'system', 'Paused by you')`);
     db.exec("INSERT INTO messages (task_id, kind, body) VALUES (1, 'developer', 'some context')");
     const q = askDeveloper(db, 1, "which?");
-    answerAsk(db, q.id, "that one");
+    answerQuestion(db, q.id, "that one");
     expect(listConversation(db, 1)).toMatchObject([
       { kind: "note", body: "started", label: null, answers: null, deliveredAt: null },
       { kind: "system", body: "Paused by you", label: null },
@@ -2772,13 +2842,13 @@ describe("ask kinds", () => {
     const db = openDatabase();
     const id = doingTask(db);
     expect(askDeveloper(db, id, "which?").kind).toBe("question");
-    answerAsk(db, openAskFor(db, id)!.id, "that");
+    answerQuestion(db, openAskFor(db, id)!.id, "that");
     claimNextReadyTask(db);
     const plan = askDeveloper(db, id, "see the Plan", "plan");
     expect(plan.kind).toBe("plan");
     expect(openAskFor(db, id)?.kind).toBe("plan");
     expect(listOpenAsks(db).map((a) => a.kind)).toEqual(["plan"]);
-    expect(answerAsk(db, plan.id, "Approved.").kind).toBe("plan");
+    answerQuestion(db, plan.id, "Approved.");
     claimNextReadyTask(db);
     askDeveloper(db, id, "done, see the PR", "handback");
     expect(listAsksForTask(db, id).map((a) => a.kind)).toEqual(["question", "plan", "handback"]);

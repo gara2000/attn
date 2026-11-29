@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { answerAsk, closeTask, type AskKind } from "./api.js";
+import { closeTask, tellTask, type AskKind } from "./api.js";
 
 /** The colours of each ask kind's badge: a question, a plan to approve, finished work to check. */
 const KIND_COLOUR: Record<AskKind, string> = {
@@ -34,6 +34,7 @@ export const PLAIN = `${BUTTON} border-slate-300 bg-white text-slate-800 hover:b
 /**
  * What the developer can do about an open ask, the same in the attention queue and
  * on the task page: answer in their own words, approve (the answer "Approved."),
+ * both sent as a message to the task, which the ask's being open makes its answer,
  * or close the task as Done after confirming. A refusal by the daemon is shown
  * as it was said, and what was typed stays.
  */
@@ -43,7 +44,7 @@ export function AnswerBox({ ask }: { ask: { label: string; taskId: number; proje
   const [confirming, setConfirming] = useState(false);
   // The ask leaves by itself once the queries are read again; no waiting for the daemon's event.
   const onSuccess = () => queryClient.invalidateQueries();
-  const answer = useMutation({ mutationFn: (said: string) => answerAsk(ask.label, said), onSuccess });
+  const answer = useMutation({ mutationFn: (said: string) => tellTask(ask.taskId, said), onSuccess });
   const close = useMutation({ mutationFn: () => closeTask(ask.taskId), onSuccess });
   const busy = answer.isPending || close.isPending;
   const error = answer.error ?? close.error;
