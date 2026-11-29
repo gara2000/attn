@@ -23,7 +23,7 @@ import {
   AGENT_INSTRUCTIONS,
   RETRY_PROMPT,
   agentInstructions,
-  ciFailureAnswer,
+  ciFailureAnswer, conflictAnswer,
   codeRoutine,
   resumePrompt,
 } from "../src/daemon/instructions.js";
@@ -1284,7 +1284,7 @@ describe("daemon and pull requests", () => {
     expect(call.result!.isError).toBeFalsy();
     await until(() => ghCalls().length > 1, "gh to be asked twice");
     expect(stateOf(1).state).toBe("attention");
-    expect(ghCalls()[0]).toEqual(["pr", "view", ONE, "--json", "state,headRefOid,statusCheckRollup"]);
+    expect(ghCalls()[0]).toEqual(["pr", "view", ONE, "--json", "state,headRefOid,statusCheckRollup,mergeable"]);
   });
 
   it("takes a duplicate without an error and refuses a bad link, failing nothing", async () => {
@@ -1534,6 +1534,59 @@ describe("daemon and pull requests", () => {
       await until(() => stateOf(1).state === "done", "task 1 to be done");
       expect(said("CI failed")).toEqual([]);
       expect(answers()).toEqual([null]);
+    });
+
+    describe("merge conflicts", () => {
+      const conflicting = (head: string, mergeable: string, ...rollup: object[]) => ({
+        state: "OPEN",
+        headRefOid: head,
+        statusCheckRollup: rollup,
+        mergeable,
+      });
+
+      it("answers the open ask itself when the pull request conflicts, once per commit", async () => {
+        github({ [ONE]: conflicting(A, "CONFLICTING") });
+        runs({ pullRequests: [ONE], ask: "ready to check" }, { ask: "merged" });
+        addTask("x");
+        await start();
+        await until(waitingOn("1-2"), "the nudged agent to ask again");
+        const nudge = conflictAnswer(ONE, A, [], 1, 3);
+        expect(nudge).toMatch(/^Automatic \(Switch\), not written by the developer: .*pull\/1 has merge conflicts/);
+        expect(said(`Task 1: merge conflicts on ${ONE}, agent nudged (1 of 3, ask 1-1)`)).toHaveLength(1);
+        expect(answers()).toEqual([nudge, null]);
+        expect(starts()[1]!.args.slice(0, 2)).toEqual(["-p", resumePrompt("ready to check", nudge)]);
+        await rounds(8);
+        expect(said("agent nudged")).toHaveLength(1);
+        expect(starts()).toHaveLength(2);
+      });
+
+      it("does not nudge for an unknown or mergeable state, and nudges when it turns conflicting", async () => {
+        github({ [ONE]: conflicting(A, "UNKNOWN") });
+        runs({ pullRequests: [ONE], ask: "ready to check" }, { ask: "merged" });
+        addTask("x");
+        await start();
+        await until(() => records().some((r) => r.event === "ask"), "the agent to ask");
+        await rounds(8);
+        expect(said("agent nudged")).toEqual([]);
+        github({ [ONE]: conflicting(A, "CONFLICTING") });
+        await until(waitingOn("1-2"), "the nudged agent to ask again");
+        expect(said("agent nudged")).toHaveLength(1);
+      });
+
+      it("sends one nudge naming the failed checks when the pull request also fails one", async () => {
+        github({ [ONE]: conflicting(A, "CONFLICTING", check("ci", "FAILURE")) });
+        runs({ pullRequests: [ONE], ask: "ready to check" }, { ask: "fixed" });
+        addTask("x");
+        await start();
+        await until(waitingOn("1-2"), "the nudged agent to ask again");
+        expect(said(`Task 1: merge conflicts and CI failed (ci) on ${ONE}, agent nudged (1 of 3, ask 1-1)`)).toHaveLength(1);
+        expect(answers()[0]).toBe(
+          conflictAnswer(ONE, A, [{ name: "ci", link: "https://github.com/acme/widgets/actions/runs/1/job/ci" }], 1, 3),
+        );
+        expect(answers()[0]).toContain("- ci: https://github.com/acme/widgets/actions/runs/1/job/ci");
+        await rounds(8);
+        expect(starts()).toHaveLength(2);
+      });
     });
   });
 });

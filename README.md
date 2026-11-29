@@ -309,7 +309,9 @@ Failed checks:
 - A commit is nudged about once, and a pull request three times at most. After that the daemon says `CI still failing on <url> …, not nudged again (3 of 3)` and the agent's last ask waits for you. Re-running a failed job on the same commit nudges nobody.
 - If you were answering the same ask at that moment, your answer is refused as already answered; the next ask is yours.
 
-Switch only reads the pull request's state and checks. It never merges, closes, comments or re-runs anything.
+When a registered pull request has merge conflicts with its base (GitHub says `CONFLICTING`; `UNKNOWN` is looked at again a minute later), the daemon nudges the agent the same way, with the same conditions, one nudge per commit and the same limit of 3 per pull request, shared with the CI nudges. It logs `Task 4: merge conflicts on <url>, agent nudged (1 of 3, ask 4-2)`, and the answer starts `Automatic (Switch), not written by the developer: <url> has merge conflicts with its base branch` and tells the agent to merge the base branch in, resolve, run the checks, push and report again with `ask`. If a check also failed in the same round, one answer covers both.
+
+Switch only reads the pull request's state, checks and mergeability. It never merges, closes, comments or re-runs anything.
 
 ## More
 

@@ -62,3 +62,22 @@ ${list}
 
 Read the failing logs (\`gh pr checks ${url}\`, then \`gh run view <run id> --log-failed\`), fix the cause on the same branch and push. Other checks may still have been running when this was sent, and you will not be told again about this commit, so wait for all of them to finish and fix every failure. Then report again with \`ask\`. This is automatic nudge ${nudge} of ${max} for this pull request${nudge >= max ? ": there will be no other, so if CI still fails, say so in your ask" : ""}.`;
 }
+
+// The answer Switch itself gives when a pull request conflicts with its base (the
+// conflict nudge), also naming the failed checks when some failed in the same round.
+// Its first line says the developer did not write it.
+export function conflictAnswer(
+  url: string,
+  head: string,
+  checks: { name: string; link?: string }[],
+  nudge: number,
+  max: number,
+): string {
+  const failed =
+    checks.length === 0
+      ? ""
+      : `\nChecks also failed on this commit:\n${checks.map((c) => `- ${c.name}${c.link ? `: ${c.link}` : ""}`).join("\n")}\nFix them too (\`gh pr checks ${url}\`, then \`gh run view <run id> --log-failed\`).\n`;
+  return `Automatic (Switch), not written by the developer: ${url} has merge conflicts with its base branch, at commit ${head.slice(0, 7)}.
+${failed}
+Merge the base branch into your branch (\`git fetch\`, then \`git merge origin/<base>\`), resolve the conflicts keeping both sides' intent, run the repository's checks, and push. Then report again with \`ask\`. You will not be told again about this commit. This is automatic nudge ${nudge} of ${max} for this pull request${nudge >= max ? ": there will be no other, so if the conflicts remain, say so in your ask" : ""}.`;
+}
