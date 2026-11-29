@@ -278,10 +278,20 @@ A notifier that fails never affects a task; the daemon's log says so once.
 An agent working in a worktree follows one routine:
 
 1. It reads the repository's `CLAUDE.md` (or `README.md`) and follows it; where that is stricter than the routine, it wins.
-2. Before changing any file, it writes a plan as a doc of the task titled `Plan` (what it will change, how it will test it, what it is unsure about) and asks for your approval in a few lines naming it: `switch task show <task-id>` lists the doc, `switch doc show <doc-id>` prints it. Write "the plan is approved in advance" in the task description to skip this step.
-3. After your approval, it makes the change with tests on the task's branch and runs the repository's checks.
+2. Before changing any file, it writes a plan as a doc of the task titled `Plan` (what it will change, how it will test it, what it is unsure about): `switch task show <task-id>` lists the doc, `switch doc show <doc-id>` prints it. It asks for your approval, in a few lines naming the doc, only when the plan calls for it:
+   - it has an open question, or a choice between options (a library, a storage format, a boundary, a name);
+   - it adds a schema step or changes stored data;
+   - it adds a dependency, a component or a tool;
+   - it changes the map in `ARCHITECTURE.md` or reverses a recorded decision;
+   - it adds, renames or removes something you type or see by name (a command, an option, a route, a tool);
+   - it deletes or migrates anything;
+   - the repository's own rules ask for approval;
+   - the agent is not confident the plan fits the task as written.
+
+   Otherwise it goes ahead without asking. The task description decides for it when you want: write "the plan needs approval" to always be asked, or "the plan is approved in advance" to never be asked. The plan is written either way.
+3. Once the plan is approved, or needs no approval, it makes the change with tests on the task's branch and runs the repository's checks.
 4. It commits, pushes the branch, opens a pull request with `gh pr create` and registers it on the task. With no remote, it skips the push and the pull request and says so.
-5. It reports through `ask`: what it did, the pull request link, how to check it by hand.
+5. It reports through `ask`: what it did, the pull request link, how to check it by hand. When it went ahead without your approval of the plan, one line says so and names the `Plan` doc.
 
 If your answer asks for changes, it makes them on the same branch and reports again. It never merges the pull request; that is yours.
 

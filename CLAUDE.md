@@ -42,6 +42,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 
 - The daemon runs `gh` only through `src/daemon/github.ts`, as it runs `git` only through `src/daemon/git.ts`.
 - The agent's instruction text (appended to its system prompt) lives in `src/daemon/instructions.ts` and nowhere else, including the code routine added for worktree tasks. Tests import it rather than copying it.
+- A change to that instruction text needs the plan approved before any file is changed: every agent of every task reads it.
 
 ## Keeping this file true
 
