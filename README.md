@@ -108,7 +108,7 @@ echo "thanks" | switch ask answer 1-2 --file -
 
 ### The page
 
-The daemon serves a page in your browser at `http://127.0.0.1:4747`; `switch status` prints the address (`Page: …`). It has four screens named in its header: the board (below), which is the first one and leads to each task's own page; Attention (below), where you answer; Docs (below), where you read and write a project's docs; and Status, which shows what `switch status` shows: the daemon's data directory, the build it runs, since when, and how many open tasks are in each state. It keeps itself up to date: a task created or changed from the command line, or by an agent, shows within a few seconds without reloading. A mark in the header says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back. After an upgrade an open page reloads itself.
+The daemon serves a page in your browser at `http://127.0.0.1:4747`; `switch status` prints the address (`Page: …`). It has five screens named in its header: the board (below), which is the first one and leads to each task's own page; Attention (below), where you answer; Docs (below), where you read and write a project's docs; Projects (below), where you add, rename, archive and delete projects; and Status, which shows what `switch status` shows: the daemon's data directory, the build it runs, since when, and how many open tasks are in each state. It keeps itself up to date: a task created or changed from the command line, or by an agent, shows within a few seconds without reloading. A mark in the header says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back. After an upgrade an open page reloads itself.
 
 - `SWITCH_PORT=<port>` (set where you run `switch start`) serves the page on another port.
 - If the port is taken, the daemon still starts and runs agents without the page, and says why: `Page not available: port 4747 is in use`, in `switch start`, `switch status` and its log.
@@ -140,7 +140,7 @@ Each card's **⋯** menu opens the task's actions in the card, the same as at th
 - **Move to project…** (any state, when another active project exists): `switch task move`, choosing the project.
 - **Change model…** (any open state: Backlog, Ready, Doing, Attention, Failed): `switch task edit --model`, typing the model's name; an emptied field goes back to the default.
 
-After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said. Editing a description, dragging cards between columns and managing projects stay out of the page: projects are added, renamed and archived with `switch project`.
+After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said. Editing a description and dragging cards between columns stay out of the page.
 
 ### The task page
 
@@ -185,6 +185,18 @@ switch project rename default inbox  # the default keeps its role under the new 
 - The default project can be renamed, never archived or removed.
 
 The daemon runs Ready tasks from every project the same way; its log still says `Task 4`.
+
+### Projects in the page
+
+**Projects** in the header opens `http://127.0.0.1:4747/projects`: every project, the active ones first (each with its number of open tasks and links to its board and its docs), then the archived ones. Each action is the `switch project` command of the same name, with the same rules and the same refusals, shown as said:
+
+- **Add project**, with a name typed in the box above the list: `switch project add`.
+- **Rename…**: `switch project rename`, also for the default project and for an archived one.
+- **Archive** (asks you to confirm): `switch project archive`; refused while the project has an open task. Close its tasks or move them first, with **Move to project…** on a card's menu or on the task page.
+- **Restore**, on an archived project: `switch project restore`.
+- **Delete** (asks you to confirm): `switch project remove`; only a project with no task and no doc can be deleted, any other is refused and can be archived instead.
+
+The default project offers only **Rename…**. A board or docs address that names a renamed or deleted project (`/?project=old-name`) no longer finds it.
 
 ### Docs
 
