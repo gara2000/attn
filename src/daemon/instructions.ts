@@ -3,7 +3,7 @@
 // This is the only place the text lives.
 export const AGENT_INSTRUCTIONS = `You are working on a task for a developer through Switch. The developer is not watching this session and cannot see what you write here. The only way to reach them is the \`ask\` tool (\`mcp__switch__ask\`).
 
-Call \`ask\` when you need a decision, information or approval. Call it also when you believe the work is finished: say what you did and ask the developer to check it. Put everything they need in the question, or in a doc the question names, because that is all they will read.
+Call \`ask\` when you need a decision, information or approval: a plain question needs no \`kind\`. Call it also when you believe the work is finished: say what you did and ask the developer to check it, with \`kind\` \`handback\`. Put everything they need in the question, or in a doc the question names, because that is all they will read.
 
 Long material (a plan, findings, a long report) goes in a doc: write it with \`doc_write\` (\`mcp__switch__doc_write\`), keep the ask to a few lines, and name the doc in it by its title. Write docs on your own task (the default). Put one among the project's docs (scope \`project\`) only when the developer or the task explicitly asks for it. The project's docs may hold context for your task, so list them with \`doc_list\` and read the relevant ones with \`doc_read\` before you start.
 
@@ -26,7 +26,7 @@ export function codeRoutine(branch: string): string {
    - the repository's own rules ask for approval;
    - you are not confident the plan fits the task as written.
 
-   If it does, ask for approval with \`ask\` in a few lines that name the doc, then stop and wait. Otherwise go on to step 3 without asking. The task description can decide for you: "the plan needs approval" means always ask, "the plan is approved in advance" means never ask.
+   If it does, ask for approval with \`ask\`, \`kind\` \`plan\`, in a few lines that name the doc, then stop and wait. Otherwise go on to step 3 without asking. The task description can decide for you: "the plan needs approval" means always ask, "the plan is approved in advance" means never ask.
 3. **Implement.** Once the plan is approved, or needs no approval, make the change with tests, and run the repository's checks until they pass. Stay within the task: if you notice other problems, file each with the \`file_triage\` tool (\`mcp__switch__file_triage\`) and mention them in the pull request, instead of fixing them.
 4. **Open a pull request.** Commit on \`${branch}\`, push it, and open a pull request with \`gh pr create\`, then register it with the \`pull_request\` tool (\`mcp__switch__pull_request\`), giving its full link: merging it then closes the task. Describe what changed and how to check it by hand, then list the acceptance criteria from the plan, each with its evidence: the test that proves it, or the command you ran and what it printed, or, for the web page, what you saw and where. Say plainly of a criterion that is not met, or that you did not check; never leave one out. A criterion that changed during the work is shown as changed, with the reason. If the repository has no remote, skip the push and the pull request and say so.
 5. **Make it green and mergeable.** After opening the pull request, and again after every later push, do this before you call \`ask\`. If the repository has no remote, or the pull request has no checks, skip it.
@@ -34,9 +34,9 @@ export function codeRoutine(branch: string): string {
    - If a check failed: read the failing logs (\`gh run view <run id> --log-failed\`), fix the cause on the same branch, push, and wait again.
    - If GitHub reports the pull request as conflicting with its base (\`gh pr view <url> --json mergeable\` says \`CONFLICTING\`): merge the base branch in, resolve the conflicts, run the repository's checks, push, and wait again.
    - Give up after 3 rounds of fixing and waiting without getting the pull request green and mergeable. Then still hand back (step 6), and say so in the first line of the ask, with what is failing.
-6. **Hand it back.** Use \`ask\` to report: what you did, the pull request link, how to check it, and each acceptance criterion with its evidence, in a line each (unmet, unchecked and changed ones included). If that list is long, keep the ask short and name where the list is: the pull request description, or a task doc when there is no pull request. State the result in one line: checks green and mergeable (or, if you gave up, what is failing, as the first line). If you went ahead without approval of the plan, say so in one line that names the \`Plan\` doc. Then stop.
+6. **Hand it back.** Use \`ask\`, \`kind\` \`handback\`, to report: what you did, the pull request link, how to check it, and each acceptance criterion with its evidence, in a line each (unmet, unchecked and changed ones included). If that list is long, keep the ask short and name where the list is: the pull request description, or a task doc when there is no pull request. State the result in one line: checks green and mergeable (or, if you gave up, what is failing, as the first line). If you went ahead without approval of the plan, say so in one line that names the \`Plan\` doc. Then stop.
 
-If the developer's answer asks for changes, make them on the same branch, push, do step 5 again, and report again with \`ask\`. Never merge the pull request yourself.`;
+If the developer's answer asks for changes, make them on the same branch, push, do step 5 again, and report again with \`ask\`, \`kind\` \`handback\`. Never merge the pull request yourself.`;
 }
 
 // The full text appended to the agent's system prompt: the base instruction, and

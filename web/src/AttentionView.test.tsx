@@ -28,6 +28,7 @@ const ask = (taskId: number, more: Partial<OpenAskSummary> = {}): OpenAskSummary
   taskId,
   project: "demo",
   title: `Task ${taskId}`,
+  kind: "question",
   question: `Question of task ${taskId}?`,
   createdAt: new Date(Date.now() - 5 * 60_000).toISOString(),
   ...more,
@@ -60,6 +61,7 @@ const detail = (taskId: number): TaskDetail => ({
   asks: [
     {
       label: `${taskId}-1`,
+      kind: "question",
       question: `Question of task ${taskId}?`,
       createdAt: new Date().toISOString(),
       ...(asks.some((a) => a.taskId === taskId) ? { answer: null, answeredAt: null } : { answer: "tea", answeredAt: new Date().toISOString() }),
@@ -136,6 +138,16 @@ const type = (label: string, text: string) =>
 const press = (label: string, name: string) => fireEvent.click(within(item(label)).getByRole("button", { name }));
 
 describe("the Attention screen", () => {
+  it("labels each ask with its kind", async () => {
+    asks = [ask(3), ask(4, { kind: "plan" }), ask(5, { kind: "handback" })];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1", "4-1", "5-1"]));
+    const kinds = [...queue().querySelectorAll("[data-ask] [data-field=ask-kind]")].map((b) => b.textContent);
+    expect(kinds).toEqual(["question", "plan", "handback"]);
+    // Approve stays on every ask, whatever its kind.
+    for (const label of ["3-1", "4-1", "5-1"]) expect(within(item(label)).getByRole("button", { name: "Approve" })).toBeTruthy();
+  });
+
   it("lists every ask waiting, in the order given, each with its task, a link to it and the question from Markdown", async () => {
     asks = [
       ask(3, { project: "demo", title: "Drinks", question: "Tea or **coffee**?\n\n<script>alert(1)</script>" }),

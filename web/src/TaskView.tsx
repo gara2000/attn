@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
-import { AnswerBox } from "./AnswerBox.js";
+import { AnswerBox, AskKindBadge } from "./AnswerBox.js";
 import { editTask, isNotFound, taskQuery, type TaskDetail, type TaskState } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { BUTTON, PLAIN } from "./AnswerBox.js";
@@ -92,6 +92,7 @@ function Conversation({ task }: { task: TaskDetail }) {
               <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
                 <span className="font-semibold text-slate-700">Agent</span>
                 <span className="font-mono">ask {ask.label}</span>
+                <AskKindBadge kind={ask.kind} />
                 <time dateTime={ask.createdAt}>{local(ask.createdAt)}</time>
               </div>
               <Markdown text={ask.question} />

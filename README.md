@@ -61,10 +61,10 @@ mkdir /tmp/scratch && cd /tmp/scratch
 switch task create "Ask me apples or pears, then write my answer to fruit.txt"
                         # Created task default#1 (ready) in /tmp/scratch (macOS: /private/tmp/scratch)
 switch task list        # default#1  doing  …
-switch ask list         # Ask 1-1: the agent's question (task 1, its first ask)
+switch ask list         # Ask 1-1 · question: the agent's question (task 1, its first ask)
 switch ask answer 1-1 "pears" # the daemon resumes the agent with your answer
 switch task show 1      # the task in full: state, directory, description, every ask and answer
-switch ask list         # Ask 1-2: the agent says the work is done
+switch ask list         # Ask 1-2 · handback: the agent says the work is done
 switch task close 1     # accept it: Closed task 1 (done).
 switch task list        # open tasks only: No open tasks.
 switch task list --all  # closed tasks too: default#1  done  …
@@ -98,9 +98,11 @@ switch task create --file task.md
 cat task.md | switch task create --file -
 ```
 
-`switch task show <task-id>` prints everything about one task: its state and when it was created, its project, the task that created it if an agent did, its failure reason, directory, the model (the task's own, else `SWITCH_MODEL` as set where you run `task show`, else `default`), worktree and branch when it has them, its pull requests with their state (`open`, `merged`, `closed`), the full description, then every ask in order with your answer, an unanswered one marked `(waiting for your answer)`.
+`switch task show <task-id>` prints everything about one task: its state and when it was created, its project, the task that created it if an agent did, its failure reason, directory, the model (the task's own, else `SWITCH_MODEL` as set where you run `task show`, else `default`), worktree and branch when it has them, its pull requests with their state (`open`, `merged`, `closed`), the full description, then every ask in order with its kind and your answer, an unanswered one marked `(waiting for your answer)`.
 
-`switch ask show <ask>` prints one ask: its task with its state, when it was asked, the question, then your answer, `Waiting for your answer.` while the task is in Attention, or `Never answered.`
+Every ask says what the agent wants from you, its kind: `question` (it needs a decision or information), `plan` (a plan waits for your approval) or `handback` (the work is finished: please check it). The agent chooses it when it asks; it never changes. `switch ask list` shows it after the ask's name (`Ask 3-2 · plan · task default#3 · …`), and so do `switch ask show` and `switch task show`; the page shows it as a small label on the Attention screen and the task page. Asks recorded before kinds existed show as `question`.
+
+`switch ask show <ask>` prints one ask: its kind, its task with its state, when it was asked, the question, then your answer, `Waiting for your answer.` while the task is in Attention, or `Never answered.`
 
 Task commands are grouped under `switch task` and ask commands under `switch ask`. The old top-level names (`switch create`, `switch tasks`, `switch answer`, …) are refused with the command that replaces them.
 
@@ -151,11 +153,11 @@ After an action the board and the page update without reloading; a refusal (the 
 
 ### The task page
 
-Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`), with everything about it: its name, state and time in that state; its project, directory, worktree, branch, model, creation time, and the reason when it Failed; its description; the conversation, newest first (a button above it, **Newest first ↓**, reverses it to oldest first and back; each task page opens newest first), each ask followed by your answer, the open ask marked "Waiting for you"; then its docs, each opening in place under its title with **Edit** and **Delete** (see Docs in the page, below), and its pull requests with their state, when it has any, shown as GitHub shows it: a green **Open**, purple **Merged** or red **Closed** badge with GitHub's icon. Descriptions, asks, answers and docs are rendered from Markdown (GitHub flavour: tables, code blocks, task lists). HTML written in them is shown as text, never run, and links open in a new tab. Images from other sites do not show: the page loads images only from its own address. The page follows the task like the board does: a new ask, an answer or a change of state shows within a few seconds. "Back to the board" returns to the board with the project you had chosen. A number that is not a task says "No such task". Under its heading are the task's actions, as in a card's menu (above). While the task is open, **Edit description** under its description opens it in a box, saved as `switch task edit --description` does; a blank one is refused and what you typed stays. While the task is in Attention, the box to answer is under its open ask, as on the Attention screen (below).
+Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`), with everything about it: its name, state and time in that state; its project, directory, worktree, branch, model, creation time, and the reason when it Failed; its description; the conversation, newest first (a button above it, **Newest first ↓**, reverses it to oldest first and back; each task page opens newest first), each ask with its kind as a small label and followed by your answer, the open ask marked "Waiting for you"; then its docs, each opening in place under its title with **Edit** and **Delete** (see Docs in the page, below), and its pull requests with their state, when it has any, shown as GitHub shows it: a green **Open**, purple **Merged** or red **Closed** badge with GitHub's icon. Descriptions, asks, answers and docs are rendered from Markdown (GitHub flavour: tables, code blocks, task lists). HTML written in them is shown as text, never run, and links open in a new tab. Images from other sites do not show: the page loads images only from its own address. The page follows the task like the board does: a new ask, an answer or a change of state shows within a few seconds. "Back to the board" returns to the board with the project you had chosen. A number that is not a task says "No such task". Under its heading are the task's actions, as in a card's menu (above). While the task is open, **Edit description** under its description opens it in a box, saved as `switch task edit --description` does; a blank one is refused and what you typed stays. While the task is in Attention, the box to answer is under its open ask, as on the Attention screen (below).
 
 ### Answering from the page
 
-**Attention** in the header opens the queue (`http://127.0.0.1:4747/attention`): every ask waiting for you, oldest first, across all projects. Each shows its task (`demo#12`, the first line of its description, a link to the task page), how long ago it was asked, and the question rendered from Markdown. An empty queue says "Nothing is waiting for you."
+**Attention** in the header opens the queue (`http://127.0.0.1:4747/attention`): every ask waiting for you, oldest first, across all projects. Each shows its task (`demo#12`, the first line of its description, a link to the task page), the ask's kind as a small label, how long ago it was asked, and the question rendered from Markdown. An empty queue says "Nothing is waiting for you."
 
 Under each ask:
 

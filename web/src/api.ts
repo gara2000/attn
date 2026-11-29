@@ -1,5 +1,5 @@
 // The API's shapes are written once, in the server code, and imported here type-only.
-import type { TaskState } from "../../src/core/index.js";
+import type { AskKind, TaskState } from "../../src/core/index.js";
 import type {
   AnswerRequest,
   AnswerResponse,
@@ -29,6 +29,7 @@ import type {
 } from "../../src/daemon/page.js";
 
 export type {
+  AskKind,
   CreateRequest,
   DocDetail,
   DocSummary,

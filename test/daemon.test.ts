@@ -1068,7 +1068,7 @@ describe("agent instructions", () => {
       expect(AGENT_INSTRUCTIONS).toContain(`\`${tool}\``);
     }
     expect(AGENT_INSTRUCTIONS).toContain("`mcp__switch__doc_write`");
-    expect(codeRoutine("b")).toMatch(/with `doc_write` as a doc of this task titled `Plan`[^]*ask for approval with `ask` in a few lines that name the doc/);
+    expect(codeRoutine("b")).toMatch(/with `doc_write` as a doc of this task titled `Plan`[^]*ask for approval with `ask`, `kind` `plan`, in a few lines that name the doc/);
   });
 
   it("has the plan always written, and approval asked only when the plan calls for it", () => {
@@ -1090,13 +1090,17 @@ describe("agent instructions", () => {
       expect(routine).toContain(`\n   - ${condition}`);
     }
     expect(routine).toContain(
-      "If it does, ask for approval with `ask` in a few lines that name the doc, then stop and wait. Otherwise go on to step 3 without asking.",
+      "If it does, ask for approval with `ask`, `kind` `plan`, in a few lines that name the doc, then stop and wait. Otherwise go on to step 3 without asking.",
     );
     // The task description forces either way.
     expect(routine).toContain('"the plan needs approval" means always ask, "the plan is approved in advance" means never ask.');
     expect(routine).toContain("3. **Implement.** Once the plan is approved, or needs no approval, make the change with tests");
     // The hand-back says the plan was not reviewed, and names the doc.
     expect(routine).toMatch(/6\. \*\*Hand it back\.\*\*.*If you went ahead without approval of the plan, say so in one line that names the `Plan` doc\. Then stop\./);
+    expect(routine).toMatch(/Hand it back.\*\* Use `ask`, `kind` `handback`, to report/);
+    expect(routine).toMatch(/report again with `ask`, `kind` `handback`/);
+    expect(AGENT_INSTRUCTIONS).toMatch(/a plain question needs no `kind`/);
+    expect(AGENT_INSTRUCTIONS).toMatch(/with `kind` `handback`/);
   });
 
   it("has a worktree agent file the problems it notices with file_triage, and still not fix them", () => {
