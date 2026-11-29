@@ -25,6 +25,7 @@ import {
   listAsksForTask,
   listDocs,
   listOpenAsks,
+  listProjects,
   listTasks,
   openDatabase,
   readyTask,
@@ -566,10 +567,10 @@ describe("the board's API", () => {
     expect(Date.parse(closed.stateSince)).toBeGreaterThan(Date.parse(first.stateSince));
   });
 
-  it("has no other route that changes anything: every method but GET on the board's routes is refused, POST /api/tasks aside", async () => {
+  it("has no other route that changes anything: every method but GET on the board's routes is refused, POST /api/tasks and /api/projects aside", async () => {
     const daemon = await start();
     for (const path of ["/api/tasks", "/api/projects", "/api/dirs"]) {
-      for (const method of path === "/api/tasks" ? ["PUT", "PATCH", "DELETE"] : ["POST", "PUT", "PATCH", "DELETE"]) {
+      for (const method of path === "/api/dirs" ? ["POST", "PUT", "PATCH", "DELETE"] : ["PUT", "PATCH", "DELETE"]) {
         const response = await fetch(`${daemon.pageUrl}${path}`, {
           method,
           headers: { "Content-Type": "application/json", Origin: daemon.pageUrl!, "Sec-Fetch-Site": "same-origin" },
@@ -579,6 +580,7 @@ describe("the board's API", () => {
       }
     }
     expect(withDb((db) => listTasks(db, { all: true }))).toEqual([]);
+    expect(withDb((db) => listProjects(db, { all: true })).map((p) => p.name)).toEqual(["default"]);
   });
 });
 
@@ -1497,5 +1499,204 @@ describe("the docs' API", () => {
       expect(response.status, `${method} /api/docs/${ids.rules}`).toBe(404);
     }
     expect(snapshot()).toEqual(before);
+  });
+});
+
+describe("the projects' API", () => {
+  const post = async (url: string, body: unknown) => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+    expect(response.headers.get("content-type")).toMatch(/^application\/json/);
+    return { status: response.status, body: await response.json() };
+  };
+  const get = async (url: string) => {
+    const response = await fetch(url);
+    return { status: response.status, body: await response.json() };
+  };
+  /** Every project as a write could change it: name, whether it is archived, its open tasks. */
+  const snapshot = () =>
+    withDb((db) => listProjects(db, { all: true }).map((p) => [p.name, p.archivedAt !== null, p.openTasks]));
+
+  it("answers GET /api/projects?all=1 with archived projects too, each with when it was archived", async () => {
+    withDb((db) => {
+      addProject(db, "demo");
+      addProject(db, "old");
+      createTask(db, "Open", work, undefined, "backlog", "demo");
+      archiveProject(db, "old");
+    });
+    const url = await serve();
+    const { status, body } = await get(`${url}/api/projects?all=1`);
+    expect(status).toBe(200);
+    expect(body).toEqual([
+      { name: "default", isDefault: true, openTasks: 0, archivedAt: null },
+      { name: "demo", isDefault: false, openTasks: 1, archivedAt: null },
+      { name: "old", isDefault: false, openTasks: 0, archivedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) },
+    ]);
+    // Without it, the board's answer is unchanged: active projects, no archive time.
+    expect((await get(`${url}/api/projects`)).body).toEqual([
+      { name: "default", isDefault: true, openTasks: 0 },
+      { name: "demo", isDefault: false, openTasks: 1 },
+    ]);
+  });
+
+  it("adds a project, and refuses a bad or taken name with the core's message", async () => {
+    const url = await serve();
+    expect(await post(`${url}/api/projects`, { name: "demo" })).toEqual({
+      status: 200,
+      body: { name: "demo", isDefault: false, openTasks: 0, archivedAt: null },
+    });
+    const before = snapshot();
+    expect(before).toEqual([["default", false, 0], ["demo", false, 0]]);
+    expect(await post(`${url}/api/projects`, { name: "demo" })).toEqual({
+      status: 409,
+      body: { error: "A project named demo already exists." },
+    });
+    expect(await post(`${url}/api/projects`, { name: "My Project" })).toEqual({
+      status: 400,
+      body: { error: '"My Project" is not a valid project name: use 1 to 32 lowercase letters, digits and hyphens.' },
+    });
+    for (const body of [{}, { name: 3 }, "not json", "[]"]) {
+      expect((await post(`${url}/api/projects`, body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("renames a project, its tasks staying with it, and refuses a bad, taken or unknown name", async () => {
+    const id = withDb((db) => {
+      addProject(db, "demo");
+      addProject(db, "other");
+      return createTask(db, "Stays", work, undefined, "backlog", "demo").id;
+    });
+    const url = await serve();
+    expect(await post(`${url}/api/projects/demo/rename`, { name: "shop" })).toEqual({
+      status: 200,
+      body: { name: "shop", isDefault: false, openTasks: 1, archivedAt: null },
+    });
+    expect(withDb((db) => getTask(db, id).project)).toBe("shop");
+    // The default project keeps its role under a new name.
+    expect((await post(`${url}/api/projects/default/rename`, { name: "inbox" })).body).toMatchObject({ name: "inbox", isDefault: true });
+    const before = snapshot();
+    expect(await post(`${url}/api/projects/shop/rename`, { name: "other" })).toEqual({
+      status: 409,
+      body: { error: "A project named other already exists." },
+    });
+    expect((await post(`${url}/api/projects/shop/rename`, { name: "Shop!" })).status).toBe(400);
+    expect(await post(`${url}/api/projects/demo/rename`, { name: "again" })).toEqual({
+      status: 404,
+      body: { error: "There is no project named demo." },
+    });
+    expect((await post(`${url}/api/projects/shop/rename`, {})).status).toBe(400);
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("archives and restores a project, and refuses what the core refuses", async () => {
+    const id = withDb((db) => {
+      addProject(db, "demo");
+      return createTask(db, "Open", work, undefined, "backlog", "demo").id;
+    });
+    const url = await serve();
+    expect(await post(`${url}/api/projects/demo/archive`, {})).toEqual({
+      status: 409,
+      body: { error: "Project demo has 1 open task; close them or move them to another project first." },
+    });
+    expect(await post(`${url}/api/projects/default/archive`, {})).toEqual({
+      status: 409,
+      body: { error: "default is the default project; it cannot be archived." },
+    });
+    expect((await post(`${url}/api/projects/nope/archive`, {})).status).toBe(404);
+    expect(await post(`${url}/api/projects/demo/restore`, {})).toEqual({
+      status: 409,
+      body: { error: "Project demo is not archived." },
+    });
+    expect(snapshot()).toEqual([["default", false, 0], ["demo", false, 1]]);
+
+    withDb((db) => closeTask(db, id, "done"));
+    const archived = await post(`${url}/api/projects/demo/archive`, {});
+    expect(archived.status).toBe(200);
+    expect(archived.body).toMatchObject({ name: "demo", openTasks: 0 });
+    expect(archived.body.archivedAt).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect((await get(`${url}/api/projects`)).body.map((p: { name: string }) => p.name)).toEqual(["default"]);
+    expect(await post(`${url}/api/projects/demo/archive`, {})).toEqual({
+      status: 409,
+      body: { error: "Project demo is already archived." },
+    });
+
+    expect(await post(`${url}/api/projects/demo/restore`, {})).toEqual({
+      status: 200,
+      body: { name: "demo", isDefault: false, openTasks: 0, archivedAt: null },
+    });
+    expect((await post(`${url}/api/projects/nope/restore`, {})).status).toBe(404);
+    expect(snapshot()).toEqual([["default", false, 0], ["demo", false, 0]]);
+  });
+
+  it("removes only a project with no task and no doc", async () => {
+    withDb((db) => {
+      addProject(db, "empty");
+      addProject(db, "tasks");
+      addProject(db, "docs");
+      closeTask(db, createTask(db, "Closed", work, undefined, "backlog", "tasks").id, "done");
+      addDoc(db, { project: "docs" }, "Notes", "Some notes.");
+    });
+    const url = await serve();
+    const before = snapshot();
+    expect(await post(`${url}/api/projects/tasks/remove`, {})).toEqual({
+      status: 409,
+      body: { error: "Project tasks has tasks, so it cannot be removed; archive it instead." },
+    });
+    expect(await post(`${url}/api/projects/docs/remove`, {})).toEqual({
+      status: 409,
+      body: { error: "Project docs has docs, so it cannot be removed; remove them (switch doc remove) or archive it instead." },
+    });
+    expect(await post(`${url}/api/projects/default/remove`, {})).toEqual({
+      status: 409,
+      body: { error: "default is the default project; it cannot be removed." },
+    });
+    expect((await post(`${url}/api/projects/nope/remove`, {})).status).toBe(404);
+    expect((await post(`${url}/api/projects/empty/remove`, { extra: 1 })).status).toBe(200); // unknown keys are ignored, as on the other routes
+    expect(snapshot()).toEqual(before.filter(([name]) => name !== "empty"));
+  });
+
+  it("takes a write only from the page itself", async () => {
+    withDb((db) => {
+      addProject(db, "demo");
+      addProject(db, "empty");
+    });
+    const url = await serve();
+    const { host, port } = new URL(url);
+    const before = snapshot();
+    const routes = [
+      { path: "/api/projects", body: JSON.stringify({ name: "elsewhere" }) },
+      { path: "/api/projects/demo/rename", body: JSON.stringify({ name: "renamed" }) },
+      { path: "/api/projects/demo/archive", body: "{}" },
+      { path: "/api/projects/demo/restore", body: "{}" },
+      { path: "/api/projects/empty/remove", body: "{}" },
+    ];
+    const json = { "Content-Type": "application/json" };
+    const refusals: { why: string; headers: Record<string, string>; status: number }[] = [
+      { why: "Sec-Fetch-Site: cross-site", headers: { ...json, "Sec-Fetch-Site": "cross-site", Origin: url }, status: 403 },
+      { why: "a foreign Origin", headers: { ...json, Origin: "http://evil.example" }, status: 403 },
+      { why: "neither header", headers: json, status: 403 },
+      { why: "a form", headers: { "Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": "same-origin" }, status: 415 },
+      { why: "a wrong Host", headers: { ...json, "Sec-Fetch-Site": "same-origin", Host: `evil.example:${port}` }, status: 403 },
+    ];
+    for (const route of routes) {
+      for (const { why, headers, status } of refusals) {
+        const reply = await send(`${url}${route.path}`, { method: "POST", headers, body: route.body });
+        expect(reply.status, `${route.path}: ${why}`).toBe(status);
+        expect(snapshot(), `${route.path}: ${why}`).toEqual(before);
+      }
+      // The addresses answer only to POST.
+      for (const method of ["PUT", "DELETE"]) {
+        const reply = await send(`${url}${route.path}`, { method, headers: { ...json, "Sec-Fetch-Site": "same-origin" }, body: route.body });
+        expect(reply.status, `${method} ${route.path}`).toBe(404);
+      }
+    }
+    expect(snapshot()).toEqual(before);
+    const proof = { "Content-Type": "application/json", Origin: `http://${host}` };
+    expect((await send(`${url}/api/projects/empty/remove`, { method: "POST", headers: proof, body: "{}" })).status).toBe(200);
+    expect(snapshot().map(([name]) => name)).toEqual(["default", "demo"]);
   });
 });
