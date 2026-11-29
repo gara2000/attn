@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { openAskFor, tellTask, type TellResult } from "../src/core/index.js";
 
 // Schema step 18 copied the asks table into messages and dropped it. A test that
 // builds a database at an older version creates the asks table of steps 3 and 4
@@ -37,4 +38,20 @@ export function askRows(db: DatabaseSync, where = "1"): AskRow[] {
        WHERE q.kind = 'question' AND (${where}) ORDER BY q.id`,
     )
     .all() as unknown as AskRow[];
+}
+
+/**
+ * Answer the question `askId` the one way there is (ADR 0006): tell its task. Throws
+ * when the message was not taken as that question's answer.
+ */
+export function answerQuestion(db: DatabaseSync, askId: number, text: string): TellResult {
+  const q = db.prepare("SELECT task_id FROM messages WHERE id = ? AND kind = 'question'").get(askId) as
+    | { task_id: number }
+    | undefined;
+  if (q === undefined) throw new Error(`No question ${askId}`);
+  const told = tellTask(db, q.task_id, text);
+  if (told.outcome !== "answered" || openAskFor(db, q.task_id) !== undefined) {
+    throw new Error(`The message to task ${q.task_id} was not the answer to question ${askId}`);
+  }
+  return told;
 }

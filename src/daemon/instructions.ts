@@ -67,3 +67,14 @@ ${list}
 
 Read the failing logs (\`gh pr checks ${url}\`, then \`gh run view <run id> --log-failed\`), fix the cause on the same branch and push. Other checks may still have been running when this was sent, and you will not be told again about this commit, so wait for all of them to finish and fix every failure. Then report again with \`ask\`. This is automatic nudge ${nudge} of ${max} for this pull request${nudge >= max ? ": there will be no other, so if CI still fails, say so in your ask" : ""}.`;
 }
+
+// The heading over each message the developer sent as context (not an answer),
+// kept until this run: it says who wrote it and that no question waits on it.
+export const KEPT_MESSAGE_HEADING =
+  "A message from the developer. It is not an answer to a question: take it into account as you continue.";
+
+// A run's prompt with the developer's kept messages after it, oldest first, each
+// under its heading. Without messages the prompt is unchanged.
+export function withKeptMessages(prompt: string, messages: readonly string[]): string {
+  return [prompt, ...messages.map((m) => `---\n\n${KEPT_MESSAGE_HEADING}\n\n${m}`)].join("\n\n");
+}

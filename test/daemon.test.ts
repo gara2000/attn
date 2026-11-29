@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import {
-  answerAsk,
+  tellTask,
+  listConversation,
+  readyTask,
   claimNextReadyTask,
   closeTask,
   createTask,
@@ -20,14 +22,16 @@ import {
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { ASK_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
 import { firstLine } from "../src/daemon/notify.js";
-import { askRows } from "./asks.js";
+import { answerQuestion, askRows } from "./asks.js";
 import {
   AGENT_INSTRUCTIONS,
   RETRY_PROMPT,
   agentInstructions,
   ciFailureAnswer,
   codeRoutine,
+  KEPT_MESSAGE_HEADING,
   resumePrompt,
+  withKeptMessages,
 } from "../src/daemon/instructions.js";
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
@@ -367,7 +371,7 @@ describe("daemon resume", () => {
   };
   const answer = (askId: number, text: string) => {
     const db = openDatabase();
-    answerAsk(db, askId, text);
+    answerQuestion(db, askId, text);
     db.close();
   };
   const starts = () => records().filter((r) => r.event === "start");
@@ -531,7 +535,7 @@ describe("daemon and models", () => {
     addTask("x", work, "sonnet");
     await start();
     await until(waitingOn(1, 1), "task 1 to wait");
-    withDb((db) => answerAsk(db, 1, "a"));
+    withDb((db) => answerQuestion(db, 1, "a"));
     await until(settled(1), "the resumed run to fail");
     withDb((db) => retryTask(db, 1));
     await until(() => starts().length === 3 && runsOver(), "the retried run to end");
@@ -549,10 +553,10 @@ describe("daemon and models", () => {
     withDb((db) => editTask(db, 1, { model: "haiku" }));
     expect(runsOver()).toBe(false);
     await until(waitingOn(1, 1), "task 1 to wait");
-    withDb((db) => answerAsk(db, 1, "a1"));
+    withDb((db) => answerQuestion(db, 1, "a1"));
     await until(waitingOn(1, 2), "task 1 to wait again");
     withDb((db) => editTask(db, 1, { model: null }));
-    withDb((db) => answerAsk(db, openAskFor(db, 1)!.id, "a2"));
+    withDb((db) => answerQuestion(db, openAskFor(db, 1)!.id, "a2"));
     await until(() => starts().length === 3 && runsOver(), "the third run to end");
     expect(starts().map(modelOf)).toEqual(["opus", "haiku", undefined]);
   });
@@ -660,7 +664,7 @@ describe("daemon and closed tasks", () => {
     await until(() => starts().length === 2, "task 2 to start");
     addTask("three");
     withDb((db) => {
-      answerAsk(db, 1, "pears");
+      answerQuestion(db, 1, "pears");
       closeTask(db, 1, "done");
       closeTask(db, 3, "dropped");
     });
@@ -746,7 +750,7 @@ describe("daemon retry", () => {
     await start();
     await until(waitingOn(1, 1), "task 1 to ask");
     const db = openDatabase();
-    answerAsk(db, 1, "a1");
+    answerQuestion(db, 1, "a1");
     db.close();
     await until(settled(1), "the resumed run to fail");
     retry(1);
@@ -773,7 +777,7 @@ describe("daemon retry", () => {
     addTask("new"); // 3
     retry(2);
     const db = openDatabase();
-    answerAsk(db, 1, "a");
+    answerQuestion(db, 1, "a");
     db.close();
     await start();
     await until(() => starts().length === 5, "all three to run");
@@ -904,7 +908,7 @@ describe("daemon and git worktrees", () => {
     addTask("x", repo);
     await start();
     await until(waitingOn(1, 1), "task 1 to wait");
-    withDb((db) => answerAsk(db, 1, "a"));
+    withDb((db) => answerQuestion(db, 1, "a"));
     await until(settled(1), "the resumed run to fail");
     withDb((db) => retryTask(db, 1));
     await until(() => starts().length === 3 && settled(1)(), "the retried run to fail");
@@ -928,7 +932,7 @@ describe("daemon and git worktrees", () => {
     await start();
     await until(waitingOn(1, 1), "task 1 to wait");
     writeFileSync(join(worktreeOf(1), "progress.txt"), "half done");
-    withDb((db) => answerAsk(db, 1, "a"));
+    withDb((db) => answerQuestion(db, 1, "a"));
     await until(settled(1), "the resumed run to fail");
     withDb((db) => retryTask(db, 1));
     await until(() => starts().length === 3 && settled(1)(), "the retried run to fail");
@@ -944,7 +948,7 @@ describe("daemon and git worktrees", () => {
     await start();
     await until(waitingOn(1, 1), "task 1 to wait");
     rmSync(worktreeOf(1), { recursive: true });
-    withDb((db) => answerAsk(db, 1, "a"));
+    withDb((db) => answerQuestion(db, 1, "a"));
     await until(settled(1), "task 1 to fail");
     expect(stateOf(1).failureReason).toBe(`worktree not found: ${worktreeOf(1)}`);
     expect(starts()).toHaveLength(1);
@@ -1173,7 +1177,7 @@ describe("daemon restart", () => {
     addTask("x");
     await start();
     await until(waitingOn(1, 1), "the first ask");
-    withDb((db) => answerAsk(db, 1, "pears"));
+    withDb((db) => answerQuestion(db, 1, "pears"));
     await until(() => starts().length === 2, "the resumed run to start");
     await restart();
     await until(waitingOn(1, 2), "the second ask");
@@ -1193,7 +1197,7 @@ describe("daemon restart", () => {
     addTask("x");
     await start();
     await until(waitingOn(1, 1), "the first ask");
-    withDb((db) => answerAsk(db, 1, "pears"));
+    withDb((db) => answerQuestion(db, 1, "pears"));
     await until(settled(1), "task 1 to fail");
     expect(stateOf(1).failureReason).toBe("exit code 1");
     expect(withDb((db) => askRows(db)[0])).toMatchObject({
@@ -1788,4 +1792,101 @@ describe("notifications", () => {
       expect(said[0]).toContain(why);
     });
   }
+});
+
+describe("daemon kept messages", () => {
+  const runs = (...plans: object[]) => {
+    process.env.FAKE_AGENT_RUNS = JSON.stringify(plans);
+  };
+  const withDb = <T>(f: (db: ReturnType<typeof openDatabase>) => T): T => {
+    const db = openDatabase();
+    try {
+      return f(db);
+    } finally {
+      db.close();
+    }
+  };
+  const tell = (id: number, text: string) => withDb((db) => tellTask(db, id, text));
+  const starts = () => records().filter((r) => r.event === "start");
+  const prompt = (r: AgentRecord) => r.args[1];
+  const waitingOn = (id: number, n: number) => () =>
+    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${id}-${n})`)) && runsOver();
+  const kept = (id: number) =>
+    withDb((db) => listConversation(db, id).filter((m) => m.kind === "developer" && m.answers === null));
+
+  it("gives a first start its kept messages after the description, then marks them handed over", async () => {
+    runs({ ask: "done" });
+    withDb((db) => createTask(db, "write hello", work, undefined, "backlog"));
+    expect(tell(1, "in capitals")).toMatchObject({ outcome: "kept", running: false });
+    await start();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(starts()).toHaveLength(0); // the message started nothing
+    expect(kept(1)[0]!.deliveredAt).toBeNull();
+    withDb((db) => readyTask(db, 1));
+    await until(waitingOn(1, 1), "task 1 to ask");
+    expect(prompt(starts()[0]!)).toBe(withKeptMessages("write hello", ["in capitals"]));
+    expect(prompt(starts()[0]!)).toContain(KEPT_MESSAGE_HEADING);
+    expect(kept(1)[0]!.deliveredAt).toMatch(/^\d{4}-/);
+    expect(lines.some((l) => l.includes("Task 1: doing (session ") && l.includes(", with 1 message(s))"))).toBe(true);
+  });
+
+  it("gives a resume the answer, then the message sent after it, and the next run neither", async () => {
+    runs({ ask: "tea or coffee?" }, { ask: "you chose tea" }, { ask: "again" });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "the first ask");
+    await daemons.pop()!.stop();
+    expect(tell(1, "tea")).toMatchObject({ outcome: "answered", label: "1-1" });
+    expect(tell(1, "with milk")).toMatchObject({ outcome: "kept", running: false });
+    await start();
+    await until(waitingOn(1, 2), "the second ask");
+    expect(prompt(starts()[1]!)).toBe(withKeptMessages(resumePrompt("tea or coffee?", "tea"), ["with milk"]));
+    expect(tell(1, "thanks")).toMatchObject({ outcome: "answered", label: "1-2" });
+    await until(waitingOn(1, 3), "the third ask");
+    expect(prompt(starts()[2]!)).toBe(resumePrompt("you chose tea", "thanks"));
+  });
+
+  it("keeps a message sent while the agent works for its next run, not the one at work", async () => {
+    runs({ sleepMs: 600, ask: "q" }, { ask: "done" });
+    addTask("x");
+    await start();
+    await until(() => starts().length === 1, "the agent to start");
+    expect(tell(1, "also this")).toMatchObject({ outcome: "kept", running: true });
+    await until(waitingOn(1, 1), "the first ask");
+    expect(kept(1)[0]!.deliveredAt).toBeNull();
+    tell(1, "a");
+    await until(waitingOn(1, 2), "the second ask");
+    expect(prompt(starts()[0]!)).toBe("x");
+    expect(prompt(starts()[1]!)).toBe(withKeptMessages(resumePrompt("q", "a"), ["also this"]));
+  });
+
+  it("gives a retry its kept messages after the interruption notice", async () => {
+    runs({ exit: 1 }, { ask: "done" });
+    addTask("x");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(tell(1, "try the other way")).toMatchObject({ outcome: "kept", running: false });
+    withDb((db) => retryTask(db, 1));
+    await until(waitingOn(1, 1), "the retried run to ask");
+    expect(prompt(starts()[1]!)).toBe(withKeptMessages(RETRY_PROMPT, ["try the other way"]));
+  });
+
+  it("gives a run restarted after an interruption its kept messages, once", async () => {
+    runs({ sleepMs: 30000 }, { ask: "done" }, { ask: "again" });
+    addTask("x");
+    await start();
+    await until(() => starts().length === 1, "the agent to start");
+    tell(1, "context");
+    await daemons.pop()!.stop();
+    await start();
+    // The killed run never records its end: every later one does.
+    const over = (n: number) => () =>
+      lines.some((l) => l.includes(`Task 1: waiting for the developer (ask 1-${n})`)) &&
+      records().filter((r) => r.event === "end").length === starts().length - 1;
+    await until(over(1), "the restarted run to ask");
+    expect(prompt(starts()[1]!)).toBe(withKeptMessages(RETRY_PROMPT, ["context"]));
+    tell(1, "ok");
+    await until(over(2), "the next ask");
+    expect(prompt(starts()[2]!)).toBe(resumePrompt("done", "ok"));
+  });
 });
