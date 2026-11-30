@@ -98,7 +98,7 @@ switch task create --file task.md
 cat task.md | switch task create --file -
 ```
 
-`switch task show <task-id>` prints everything about one task: its state and when it was created, its project, the task that created it if an agent did, its failure reason, directory, the model (the task's own, else `SWITCH_MODEL` as set where you run `task show`, else `default`), worktree and branch when it has them, its pull requests with their state (`open`, `merged`, `closed`), the full description, then the conversation in order: every ask with its kind and your answer, an unanswered one marked `(waiting for your answer)`, and the messages you sent as context, under `Your message`. An answer or message the agent does not have yet is marked `(not handed over yet)`.
+`switch task show <task-id>` prints everything about one task: its state and when it was created, its project, the task that created it if an agent did, its failure reason, directory, the model (the task's own, else `SWITCH_MODEL` as set where you run `task show`, else `default`), worktree and branch when it has them, its pull requests with their state (`open`, `merged`, `closed`), the full description, then the conversation in order: every ask with its kind and your answer, an unanswered one marked `(waiting for your answer)`, and the messages you sent as context, under `Your message`. An answer or message the agent does not have yet is marked `(not handed over yet)`; a message it has says `(handed over at <time>)`.
 
 Every ask says what the agent wants from you, its kind: `question` (it needs a decision or information), `plan` (a plan waits for your approval) or `handback` (the work is finished: please check it). The agent chooses it when it asks; it never changes. `switch ask list` shows it after the ask's name (`Ask 3-2 · plan · task default#3 · …`), and so do `switch ask show` and `switch task show`; the page shows it as a small label on the Attention screen and the task page. Asks recorded before kinds existed show as `question`.
 
@@ -111,11 +111,13 @@ You talk to a task, never to a question: `switch task tell <task-id> "<text>"`. 
 | The task is … | The message … | `task tell` says |
 |---|---|---|
 | waiting on a question (Attention) | is its answer: the task goes back to Ready and the agent resumes with it | `Answered demo#4 (question 4-2). Its agent resumes.` |
-| working (Doing) | is kept and given to the agent at its next run | `Kept for demo#4. Its agent gets it at its next run.` |
+| working (Doing) | is context, handed to the agent when its current action ends | `Sent to demo#4. Its agent gets it when its current action ends.` |
 | Backlog, Ready or Failed | is kept and given to the agent when it next runs; it never starts anything by itself | `Kept for demo#4. Its agent gets it when it next runs.` |
 | Done or Dropped | is refused | `demo#4 is closed.` |
 
-Only the first message after a question is its answer; a second one is context for the same resumed run. Kept messages go at the start of the agent's next run, after its description (first start), your answer (resume) or the notice that its run was interrupted (retry), each under a line saying it is a message from you and not an answer to a question; they are then marked as handed over.
+Only the first message after a question is its answer; a second one is context for the same resumed run.
+
+A message to a working agent does not interrupt it: the daemon writes it to the agent within about two seconds, and the agent gets it when its current action ends (the command it is running, the file it is writing), together with that action's result, and carries on with it in mind. A message is marked as handed over at that moment, not when you send it. One that arrives too late, when the agent has no action left before its run ends, stays `(not handed over yet)` and goes first in its next run. Kept messages are given the same way at the start of the agent's next run, after its description (first start), your answer (resume) or the notice that its run was interrupted (retry). Each message reaches the agent under a line saying it is from you and not an answer to a question.
 
 When the agent needs a choice, it can attach decisions to its ask: up to 5, each with 2 to 4 options and, if it recommends one, that one marked. `switch ask list` says how many there are (`(2 decisions: switch ask show 3-1)`); `switch ask show` and `switch task show` print them numbered:
 

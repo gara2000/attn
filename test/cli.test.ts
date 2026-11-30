@@ -508,7 +508,7 @@ describe("cli", () => {
       ]);
     });
 
-    it("keeps a message for a working task, for its next run", () => {
+    it("records a message for a working task, which its agent gets when its current action ends", () => {
       run("task", "create", "x");
       process.env.SWITCH_HOME = home;
       const db = openDatabase();
@@ -516,7 +516,7 @@ describe("cli", () => {
       db.close();
       process.env.SWITCH_HOME = RUN_HOME;
       expect(run("task", "tell", "1", "also this")).toMatchObject({
-        out: "Kept for default#1. Its agent gets it at its next run.\n",
+        out: "Sent to default#1. Its agent gets it when its current action ends.\n",
         code: 0,
       });
       expect(run("task", "list").out).toMatch(/^default#1  doing/);
@@ -827,22 +827,24 @@ describe("cli", () => {
           "In blue.\n",
       );
       // The daemon claims the task and launches the run: the answer is with the agent while it runs,
-      // the message is stamped at launch.
+      // the message is stamped when Claude Code echoes it.
       process.env.SWITCH_HOME = home;
       const db = openDatabase();
       markHandedOver(db, claimNextReadyTask(db)!.kept.map((m) => m.id));
       db.close();
       process.env.SWITCH_HOME = RUN_HOME;
-      expect(body()).toBe(
-        "\n" +
-          "── Ask 1-1 · question ──────────────────\n" +
-          "Which size?\n" +
-          "\n" +
-          "Your answer:\n" +
-          "Large.\n" +
-          "\n" +
-          "── Your message ────────────────────────\n" +
-          "In blue.\n",
+      expect(body()).toMatch(
+        new RegExp(
+          "^\n" +
+            "── Ask 1-1 · question ──────────────────\n" +
+            "Which size\\?\n" +
+            "\n" +
+            "Your answer:\n" +
+            "Large\\.\n" +
+            "\n" +
+            "── Your message \\(handed over at \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d\\) ─*\n" +
+            "In blue\\.\n$",
+        ),
       );
     });
 

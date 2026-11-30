@@ -112,9 +112,11 @@ const USAGE = `Usage:
   switch task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
                                   Tell a task something (--file -: from standard
                                   input). Waiting on a question, it is the answer
-                                  and the agent resumes; otherwise it is kept and
-                                  given to the agent at its next run, starting
-                                  nothing by itself. A closed task refuses it.
+                                  and the agent resumes; with its agent at work,
+                                  the agent gets it when its current action ends;
+                                  otherwise it is kept and given to the agent at
+                                  its next run, starting nothing by itself. A
+                                  closed task refuses it.
                                   When the question has decisions (see ask show),
                                   --pick answers with one option number per
                                   decision, in order, and --recommended with
@@ -878,8 +880,10 @@ async function main(argv: string[]): Promise<number> {
         const waiting = m.deliveredAt === null && task.state !== "doing" ? " (not handed over yet)" : "";
         lines.push("", `Your answer${waiting}:`, m.body);
       } else if (m.kind === "developer") {
-        // Context you sent, kept for the agent's next run and stamped when that run is launched.
-        lines.push("", rule(`Your message${m.deliveredAt === null ? " (not handed over yet)" : ""}`), m.body);
+        // Context you sent, stamped when Claude Code gave it to the agent: when its current
+        // action ended if it was at work, else at the start of its next run.
+        const handed = m.deliveredAt === null ? "not handed over yet" : `handed over at ${localMinute(m.deliveredAt)}`;
+        lines.push("", rule(`Your message (${handed})`), m.body);
       } else {
         // Kinds with no writer yet (ADR 0006): the agent's notes, Switch's lines.
         lines.push("", rule(m.kind === "note" ? "Note" : "Switch"), m.body);
@@ -933,7 +937,7 @@ async function main(argv: string[]): Promise<number> {
         told.outcome === "answered"
           ? `Answered ${name} (question ${told.label}). Its agent resumes.\n`
           : told.running
-            ? `Kept for ${name}. Its agent gets it at its next run.\n`
+            ? `Sent to ${name}. Its agent gets it when its current action ends.\n`
             : `Kept for ${name}. Its agent gets it when it next runs.\n`,
       );
       // What the numbers turned out to mean, so that a wrong one is seen at once.
