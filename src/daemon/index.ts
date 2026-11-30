@@ -52,6 +52,7 @@ import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { pullRequestStatus } from "./github.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { RETRY_PROMPT, agentInstructions, ciFailureAnswer, conflictAnswer, contextMessage, resumePrompt } from "./instructions.js";
+import { createKeepAwake } from "./awake.js";
 import { askTitle, createNotifier, failureTitle } from "./notify.js";
 
 export interface DaemonOptions {
@@ -187,6 +188,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const pagePort = options.pagePort ?? pagePortFrom();
 
   const notify = createNotifier(say);
+  // Rewrites daemon.json (set below) when what the Mac is kept awake for changes.
+  let publish = () => {};
+  const keepAwake = createKeepAwake(say, () => publish());
 
   const home = switchHome();
   mkdirSync(join(home, "logs"), { recursive: true });
@@ -233,14 +237,24 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // Loaded here, not at the top: importing @hono/node-server's serve-static makes
     // standard input non-blocking, which breaks the CLI's `--file -` in every other command.
     const { startPageListener } = await import("./page.js");
-    page = await startPageListener(db, { port: pagePort, home, build: version, startedAt, maxAgents, watch: openDatabase() });
+    page = await startPageListener(db, { port: pagePort, home, build: version, startedAt, maxAgents, watch: openDatabase(), awake: () => keepAwake.state() });
   } catch (err) {
     pageError = (err as Error).message;
   }
   // Written once the daemon is up, so `switch start` can wait for it.
+  publish = () => {
+    try {
+      writeDaemonInfo(
+        { pid: process.pid, version, startedAt, port: endpoint.port, maxAgents, pageUrl: page?.url, pageError, awake: keepAwake.state() },
+        home,
+      );
+    } catch {
+      // The next change writes it again.
+    }
+  };
   try {
     writeDaemonInfo(
-      { pid: process.pid, version, startedAt, port: endpoint.port, maxAgents, pageUrl: page?.url, pageError },
+      { pid: process.pid, version, startedAt, port: endpoint.port, maxAgents, pageUrl: page?.url, pageError, awake: keepAwake.state() },
       home,
     );
   } catch (err) {
@@ -432,6 +446,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           fail(task.id, reason());
         }
         agents.delete(task.id);
+        keepAwake.update(agents.size);
         resolve();
       };
       child.on("error", (err) => end(() => `could not start: ${err.message}`));
@@ -444,6 +459,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       });
     });
     agents.set(task.id, { child, finished, busyDir: branch === undefined ? dir : undefined, told, tell });
+    keepAwake.update(agents.size);
   }
 
   // Hand each running agent the context messages the developer sent its task since
@@ -646,6 +662,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             clearTimeout(force);
           }),
         );
+        keepAwake.close();
         await page?.close();
         await endpoint.close();
         removeDaemonInfo(home);

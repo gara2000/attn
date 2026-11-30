@@ -52,6 +52,9 @@ const ENV_KEYS = [
   "SWITCH_NOTIFY_CMD",
   "FAKE_NOTIFIER_RECORD",
   "FAKE_NOTIFIER_EXIT",
+  "SWITCH_KEEP_AWAKE",
+  "SWITCH_KEEP_AWAKE_CMD",
+  "FAKE_KEEP_AWAKE_RECORD",
 ];
 
 let home: string;
@@ -72,10 +75,12 @@ beforeEach(() => {
   process.env.SWITCH_CLAUDE_BIN = FAKE_AGENT;
   process.env.FAKE_AGENT_RECORD = record;
   process.env.SWITCH_NOTIFY = "off"; // as vitest.config.ts sets it; the notification tests turn it on
+  process.env.SWITCH_KEEP_AWAKE = "off"; // likewise; the keep-awake tests turn it on
 });
 afterEach(async () => {
   for (const d of daemons) await d.stop();
   process.env.SWITCH_NOTIFY = "off";
+  process.env.SWITCH_KEEP_AWAKE = "off";
   for (const k of ENV_KEYS) delete process.env[k];
   rmSync(home, { recursive: true, force: true });
 });
@@ -298,6 +303,7 @@ describe("daemon", () => {
       version: "switch 9.9.9 (abc1234)",
       startedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
       port: daemon.daemon.port,
+      awake: { holding: false, agents: 0, unavailable: "off" },
       maxAgents: 10, // the default: no limit was given
       pageUrl: daemon.daemon.pageUrl,
     });
@@ -1947,6 +1953,72 @@ describe("notifications", () => {
       expect(said[0]).toContain(why);
     });
   }
+});
+
+describe("daemon keeps the Mac awake", () => {
+  const FAKE = join(import.meta.dirname, "fixtures", "fake-keep-awake.mjs");
+  let kept: string;
+  const events = () => (existsSync(kept) ? readFileSync(kept, "utf8").split("\n").filter(Boolean) : []);
+  const info = () => JSON.parse(readFileSync(join(home, "daemon.json"), "utf8"));
+  beforeEach(() => {
+    kept = join(home, "kept.txt");
+    delete process.env.SWITCH_KEEP_AWAKE;
+    process.env.SWITCH_KEEP_AWAKE_CMD = FAKE;
+    process.env.FAKE_KEEP_AWAKE_RECORD = kept;
+  });
+
+  it("is off for the test suite unless a test turns it on", async () => {
+    const { default: config } = await import("../vitest.config.js");
+    const projects = (config as { test?: { projects?: { test?: { name?: string; env?: Record<string, string> } }[] } })
+      .test?.projects;
+    expect(projects?.find((p) => p.test?.name === "node")?.test?.env?.SWITCH_KEEP_AWAKE).toBe("off");
+  });
+
+  it("holds while an agent works, for the daemon's pid, and lets go when none does", async () => {
+    process.env.FAKE_AGENT_SLEEP_MS = "1500";
+    expect(events()).toEqual([]);
+    addTask("x");
+    const daemon = await start();
+    await until(() => events().length > 0, "the mechanism to start");
+    expect(events()).toEqual([`start ${process.pid}`]);
+    expect(info().awake).toEqual({ holding: true, agents: 1 });
+    await until(() => settled(1)(), "the task to end");
+    await until(() => events().includes("end"), "the mechanism to end");
+    expect(info().awake).toEqual({ holding: false, agents: 0 });
+    await daemon.stop();
+  });
+
+  it("lets go when the daemon stops with an agent working", async () => {
+    process.env.FAKE_AGENT_SLEEP_MS = "30000";
+    addTask("x");
+    const daemon = await start();
+    await until(() => events().length > 0, "the mechanism to start");
+    await daemon.stop();
+    await until(() => events().includes("end"), "the mechanism to end");
+  });
+
+  it("does not hold with SWITCH_KEEP_AWAKE=off, and says so", async () => {
+    process.env.SWITCH_KEEP_AWAKE = "off";
+    process.env.FAKE_AGENT_SLEEP_MS = "400";
+    addTask("x");
+    const daemon = await start();
+    await until(() => records().length > 0, "the agent to start");
+    expect(events()).toEqual([]);
+    expect(info().awake).toEqual({ holding: false, agents: 0, unavailable: "off" });
+    await daemon.stop();
+  });
+
+  it("runs as usual, says once, and reports unavailable when the mechanism is missing", async () => {
+    process.env.SWITCH_KEEP_AWAKE_CMD = join(home, "no-such-program");
+    process.env.FAKE_AGENT_SLEEP_MS = "400";
+    addTask("x");
+    const daemon = await start();
+    await until(() => lines.some((l) => l.includes("Keep awake:")), "the failure line");
+    await until(() => records().some((r) => r.event === "start"), "the agent to start");
+    expect(info().awake.unavailable).toBe("unavailable");
+    expect(lines.filter((l) => l.includes("Keep awake:"))).toHaveLength(1);
+    await daemon.stop();
+  });
 });
 
 describe("daemon open channel", () => {

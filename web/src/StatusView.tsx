@@ -4,6 +4,15 @@ import { statusQuery, type StatusResponse } from "./api.js";
 const since = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
+const awakeText = (a: StatusResponse["awake"]) =>
+  a.holding
+    ? `Kept awake, for ${a.agents} agent${a.agents === 1 ? "" : "s"}`
+    : a.unavailable === "off"
+      ? "Not kept awake (SWITCH_KEEP_AWAKE=off)"
+      : a.unavailable === "unavailable"
+        ? "Not kept awake (not available here)"
+        : "Not kept awake (no agent is working)";
+
 /** What `switch status` shows, from the data given. */
 export function Status({ status }: { status: StatusResponse }) {
   return (
@@ -17,6 +26,8 @@ export function Status({ status }: { status: StatusResponse }) {
         <time dateTime={status.startedAt}>{since(status.startedAt)}</time>, up to {status.maxAgents} agent
         {status.maxAgents === 1 ? "" : "s"}
       </dd>
+      <dt className="text-slate-500">Mac awake</dt>
+      <dd>{awakeText(status.awake)}</dd>
       <dt className="text-slate-500">Open tasks</dt>
       <dd>
         {status.counts.length === 0 ? (
