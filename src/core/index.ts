@@ -277,6 +277,17 @@ const MIGRATIONS: string[] = [
    DROP TRIGGER messages_fixed;
    CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions ON messages
    BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END`,
+  // Dependencies between tasks (ADR 0007): one row says task_id depends on
+  // depends_on, removed with either task. Nothing here says a task is held: that is
+  // worked out from these rows and the tasks' states each time (HELD), so it cannot
+  // disagree with them. Circles are refused by the core (setDependencies).
+  `CREATE TABLE task_dependencies (
+     task_id    INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+     depends_on INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+     PRIMARY KEY (task_id, depends_on),
+     CHECK (task_id <> depends_on)
+   ) WITHOUT ROWID;
+   CREATE INDEX task_dependencies_needed ON task_dependencies(depends_on)`,
 ];
 
 export function switchHome(): string {
@@ -496,6 +507,8 @@ function insertTask(db: DatabaseSync, t: NewTask): Task {
 // `model` is passed to Claude Code as written; undefined means no choice, a blank one is refused.
 // `project` names the task's project; undefined means the default project. An
 // unknown or archived project is refused.
+// `dependsOn` lists the tasks it depends on (see setDependencies); one that does
+// not exist is refused and no task is created.
 export function createTask(
   db: DatabaseSync,
   description: string,
@@ -503,9 +516,14 @@ export function createTask(
   model?: string,
   state: "ready" | "backlog" = "ready",
   project?: string,
+  dependsOn: readonly number[] = [],
 ): Task {
   const checked = checkNewTask(description, dir, model);
-  return inTransaction(db, () => insertTask(db, { ...checked, state, project, createdBy: null, triage: false }));
+  return inTransaction(db, () => {
+    const task = insertTask(db, { ...checked, state, project, createdBy: null, triage: false });
+    if (dependsOn.length > 0) setDependencies(db, task.id, dependsOn);
+    return task;
+  });
 }
 
 /** How many tasks one task's agent may create. */
@@ -685,11 +703,13 @@ export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome): 
 // when it starts a run, so a Doing task keeps its run's model until its next run;
 // the description is the prompt of a task's first run only, so a task that has
 // started keeps the one it started with (a fresh retry starts from the new one).
+// `dependsOn` replaces the list of tasks it depends on ([] clears it), with the
+// refusals of setDependencies; a refusal changes nothing else either.
 // Returns the task as changed, and the model and description it had.
 export function editTask(
   db: DatabaseSync,
   id: number,
-  changes: { model?: string | null; description?: string },
+  changes: { model?: string | null; description?: string; dependsOn?: readonly number[] },
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   return inTransaction(db, () => {
     const current = db.prepare(`SELECT ${COLUMNS} FROM tasks WHERE id = ?`).get(id) as
@@ -704,7 +724,7 @@ export function editTask(
 function changeTask(
   db: DatabaseSync,
   current: TaskRow,
-  changes: { model?: string | null; description?: string },
+  changes: { model?: string | null; description?: string; dependsOn?: readonly number[] },
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   const model = typeof changes.model === "string" ? changes.model.trim() : changes.model;
   if (model === "") throw new EmptyModelError();
@@ -714,6 +734,7 @@ function changeTask(
     throw new TaskAlreadyClosedError(current.id, current.state);
   }
   const previous = { previousModel: current.model, previousDescription: current.description };
+  if (changes.dependsOn !== undefined) setDependencies(db, current.id, changes.dependsOn);
   if (model === undefined && description === undefined) return { task: toTask(current), ...previous };
   const row = db
     .prepare(
@@ -749,6 +770,147 @@ export function editTaskForAgent(
     const { task, previousDescription } = changeTask(db, current, { description });
     return { task, previousDescription };
   });
+}
+
+/** A task as another task's dependency lists name it. */
+export interface TaskRef {
+  id: number;
+  project: string;
+  state: TaskState;
+  /** The first line of its description, as lists show it. */
+  title: string;
+}
+
+export class SelfDependencyError extends Error {
+  constructor(taskId: number) {
+    super(`Task ${taskId} cannot depend on itself.`);
+    this.name = "SelfDependencyError";
+  }
+}
+
+export class DependencyCircleError extends Error {
+  /** `circle` is the tasks in order, each depending on the next, the last on the first; as `<project>#<n>`. */
+  constructor(readonly circle: readonly string[]) {
+    const [first, ...others] = circle;
+    super(
+      `That would close a circle: ${first} depends on ${others.map((o) => `${o}, which depends on `).join("")}${first}. Nothing was changed.`,
+    );
+    this.name = "DependencyCircleError";
+  }
+}
+
+// A task is held (ADR 0007) when it is Ready, has never started, and a task it
+// depends on is not Done. Never started: no start time and no session (tasks started
+// before start times were recorded have a session). A task that has started is
+// never held, even back in Ready: answered, retried, interrupted. For a task `t`.
+const HELD = `(t.state = 'ready' AND t.started_at IS NULL AND t.session_id IS NULL
+               AND EXISTS (SELECT 1 FROM task_dependencies x JOIN tasks b ON b.id = x.depends_on
+                           WHERE x.task_id = t.id AND b.state <> 'done'))`;
+
+// The columns of a TaskRef, for the task `b`.
+const REF_COLUMNS =
+  "b.id, b.state, b.description, (SELECT p.name FROM projects p WHERE p.id = b.project_id) AS project";
+
+interface RefRow {
+  id: number;
+  state: TaskState;
+  description: string;
+  project: string;
+}
+
+const toRef = (r: RefRow): TaskRef => ({ id: r.id, project: r.project, state: r.state, title: taskTitle(r.description) });
+
+// Replace the list of tasks `taskId` depends on; inside a transaction, the task
+// known to exist. A task listed twice counts once. Refused, nothing changed: a task
+// that does not exist, the task itself, and a list that would close a circle (some
+// listed task already depends, directly or through others, on this one). The state
+// of a task depended on is not looked at: a Done one is already met, a Dropped one holds.
+function setDependencies(db: DatabaseSync, taskId: number, dependsOn: readonly number[]): void {
+  const wanted = [...new Set(dependsOn)];
+  for (const id of wanted) {
+    if (id === taskId) throw new SelfDependencyError(taskId);
+    getTask(db, id);
+  }
+  // The task's own rows are being replaced, and no path back to it goes through them.
+  const rows = db
+    .prepare("SELECT task_id, depends_on FROM task_dependencies WHERE task_id <> ?")
+    .all(taskId) as { task_id: number; depends_on: number }[];
+  const next = new Map<number, number[]>();
+  for (const r of rows) next.set(r.task_id, [...(next.get(r.task_id) ?? []), r.depends_on]);
+  // The tasks from `from` to this one, each depending on the next; undefined when there is no such path.
+  const seen = new Set<number>();
+  const pathBack = (from: number): number[] | undefined => {
+    if (from === taskId) return [];
+    if (seen.has(from)) return undefined;
+    seen.add(from);
+    for (const n of next.get(from) ?? []) {
+      const rest = pathBack(n);
+      if (rest !== undefined) return [from, ...rest];
+    }
+    return undefined;
+  };
+  for (const id of wanted) {
+    const path = pathBack(id);
+    if (path !== undefined) {
+      throw new DependencyCircleError(
+        [taskId, ...path].map((t) => {
+          const task = getTask(db, t);
+          return `${task.project}#${task.id}`;
+        }),
+      );
+    }
+  }
+  db.prepare("DELETE FROM task_dependencies WHERE task_id = ?").run(taskId);
+  const insert = db.prepare("INSERT INTO task_dependencies (task_id, depends_on) VALUES (?, ?)");
+  for (const id of wanted) insert.run(taskId, id);
+}
+
+// The tasks a task depends on, in any state, by number.
+export function listDependencies(db: DatabaseSync, taskId: number): TaskRef[] {
+  const rows = db
+    .prepare(
+      `SELECT ${REF_COLUMNS} FROM task_dependencies x JOIN tasks b ON b.id = x.depends_on
+       WHERE x.task_id = ? ORDER BY b.id`,
+    )
+    .all(taskId) as unknown as RefRow[];
+  return rows.map(toRef);
+}
+
+// The tasks that depend on a task, in any state, by number.
+export function listDependents(db: DatabaseSync, taskId: number): TaskRef[] {
+  const rows = db
+    .prepare(
+      `SELECT ${REF_COLUMNS} FROM task_dependencies x JOIN tasks b ON b.id = x.task_id
+       WHERE x.depends_on = ? ORDER BY b.id`,
+    )
+    .all(taskId) as unknown as RefRow[];
+  return rows.map(toRef);
+}
+
+// Every held task (see HELD), with what holds it: the tasks it depends on that are
+// not Done, by number. A task that is not held is not in the map.
+export function listHeld(db: DatabaseSync): Map<number, TaskRef[]> {
+  return heldRows(db, "", []);
+}
+
+// What holds one task: the tasks it depends on that are not Done, when it is held;
+// empty when it is not (no such dependency, not Ready, or already started).
+export function heldBy(db: DatabaseSync, taskId: number): TaskRef[] {
+  return heldRows(db, "AND t.id = ?", [taskId]).get(taskId) ?? [];
+}
+
+function heldRows(db: DatabaseSync, only: string, args: number[]): Map<number, TaskRef[]> {
+  const rows = db
+    .prepare(
+      `SELECT x.task_id AS held, ${REF_COLUMNS}
+       FROM tasks t JOIN task_dependencies x ON x.task_id = t.id JOIN tasks b ON b.id = x.depends_on
+       WHERE ${HELD} AND b.state <> 'done' ${only}
+       ORDER BY x.task_id, b.id`,
+    )
+    .all(...args) as unknown as (RefRow & { held: number })[];
+  const held = new Map<number, TaskRef[]>();
+  for (const r of rows) held.set(r.held, [...(held.get(r.held) ?? []), toRef(r)]);
+  return held;
 }
 
 export class TaskNotInBacklogError extends Error {
@@ -820,6 +982,9 @@ export interface BusyDirectories {
 // A task without a worktree whose directory is in `busy` is passed over, so two
 // agents never work in the same directory; the next task in the order is taken.
 // A task with a worktree has a directory of its own and is never passed over.
+// A held task (HELD: never started, a task it depends on not Done) is passed over
+// too, and is taken by a later claim once every task it depends on is Done; only
+// tasks never started can be held, so the first two groups need no such check.
 export function claimNextReadyTask(
   db: DatabaseSync,
   busy: BusyDirectories = { dirs: [] },
@@ -871,7 +1036,7 @@ export function claimNextReadyTask(
         .prepare(
           `UPDATE tasks SET ${CLAIM}, session_id = ?
            WHERE id = (SELECT id FROM tasks t WHERE state = 'ready' AND session_id IS NULL
-                       AND ${free}
+                       AND ${free} AND NOT ${HELD}
                        ORDER BY id ASC LIMIT 1)
            RETURNING ${COLUMNS}`,
         )
