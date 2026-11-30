@@ -10,6 +10,7 @@ import { streamSSE } from "hono/streaming";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { z } from "zod";
+import type { AwakeState } from "./awake.js";
 import {
   addDoc,
   addProject,
@@ -96,6 +97,8 @@ export interface StatusResponse {
   maxAgents: number;
   /** Open tasks per state, states with none left out. */
   counts: { state: TaskState; count: number }[];
+  /** Whether the daemon is keeping the Mac awake right now. */
+  awake: AwakeState;
 }
 
 /** One entry of `GET /api/projects`: an active project, as the board offers it. */
@@ -370,6 +373,8 @@ export interface PageListenerOptions {
   build: string;
   startedAt: string;
   maxAgents: number;
+  /** Whether the daemon keeps the Mac awake right now. */
+  awake: () => AwakeState;
   /**
    * A connection of its own, used only to watch the database for changes. It must
    * not be the one the daemon writes through: `PRAGMA data_version` moves only for
@@ -551,6 +556,7 @@ export function pageApp(
       startedAt: options.startedAt,
       maxAgents: options.maxAgents,
       counts: countOpenTasks(db),
+      awake: options.awake(),
     } satisfies StatusResponse),
   );
 

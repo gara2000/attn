@@ -1234,7 +1234,7 @@ describe("cli", () => {
       const status = sw({}, "status");
       expect(status.code).toBe(0);
       expect(status.out).toMatch(
-        new RegExp(`^Home: ${escapeRegExp(home)}\nRunning \\(pid ${pid}\\) since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d, switch \\d+\\.\\d+\\.\\d+ \\(\\S+\\), up to 10 agents\nPage: ${pageUrl}\nNo open tasks\.\n$`),
+        new RegExp(`^Home: ${escapeRegExp(home)}\nRunning \\(pid ${pid}\\) since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d, switch \\d+\\.\\d+\\.\\d+ \\(\\S+\\), up to 10 agents\nPage: ${pageUrl}\nNot keeping the Mac awake \\(SWITCH_KEEP_AWAKE=off\\)\.\nNo open tasks\.\n$`),
       );
 
       // The daemon outlives the command that started it and runs a task.
@@ -1290,7 +1290,7 @@ describe("cli", () => {
         const started = sw({ SWITCH_PORT: port }, "start");
         expect(started.code).toBe(0);
         expect(started.out).toMatch(new RegExp(`\nPage not available: port ${port} is in use\n$`));
-        expect(sw({}, "status").out).toMatch(new RegExp(`\nPage not available: port ${port} is in use\nNo open tasks\.\n$`));
+        expect(sw({}, "status").out).toMatch(new RegExp(`\nPage not available: port ${port} is in use\nNot keeping the Mac awake \\(SWITCH_KEEP_AWAKE=off\\)\.\nNo open tasks\.\n$`));
         expect(readFileSync(join(home, "daemon.log"), "utf8")).toMatch(`Page not available: port ${port} is in use`);
         expect(sw({}, "stop").out).toBe("Stopped.\n");
       } finally {
@@ -1343,7 +1343,7 @@ describe("cli", () => {
 
     it("takes the limit from SWITCH_MAX_AGENTS, and from --max-agents before it", async () => {
       expect(sw({ SWITCH_MAX_AGENTS: "4" }, "start").code).toBe(0);
-      expect(sw({}, "status").out).toMatch(/, up to 4 agents\nPage: \S+\nNo open tasks\.\n$/);
+      expect(sw({}, "status").out).toMatch(/, up to 4 agents\nPage: \S+\nNot keeping the Mac awake \(SWITCH_KEEP_AWAKE=off\)\.\nNo open tasks\.\n$/);
       expect(sw({}, "stop").out).toBe("Stopped.\n");
 
       expect(sw({ SWITCH_MAX_AGENTS: "4", FAKE_AGENT_SLEEP_MS: "30000" }, "start", "--max-agents", "2").code).toBe(0);
@@ -1354,7 +1354,7 @@ describe("cli", () => {
         sw({}, "task", "create", "--dir", join(home, name), name);
       }
       await until(() => sw({}, "status").out.endsWith("ready 1, doing 2 of 2\n"), "two agents to run");
-      expect(sw({}, "status").out).toMatch(/, up to 2 agents\nPage: \S+\nready 1, doing 2 of 2\n$/);
+      expect(sw({}, "status").out).toMatch(/, up to 2 agents\nPage: \S+\nNot keeping the Mac awake \(SWITCH_KEEP_AWAKE=off\)\.\nready 1, doing 2 of 2\n$/);
       expect(sw({}, "stop").out).toBe("Stopped.\n");
       // No daemon, no limit to show; the interrupted tasks are Ready again.
       expect(sw({}, "status").out).toBe(`Home: ${home}\nNot running.\nready 3\n`);
@@ -1362,12 +1362,12 @@ describe("cli", () => {
 
     it("says `up to 1 agent` for a limit of 1, and shows no limit for a daemon.json without one", () => {
       expect(sw({}, "start", "--max-agents", "1").code).toBe(0);
-      expect(sw({}, "status").out).toMatch(/, up to 1 agent\nPage: \S+\nNo open tasks\.\n$/);
+      expect(sw({}, "status").out).toMatch(/, up to 1 agent\nPage: \S+\nNot keeping the Mac awake \(SWITCH_KEEP_AWAKE=off\)\.\nNo open tasks\.\n$/);
       // As an older build's daemon wrote it.
       const file = join(home, "daemon.json");
       const { maxAgents: _, ...old } = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
       writeFileSync(file, JSON.stringify(old));
-      expect(sw({}, "status").out).toMatch(/switch \d+\.\d+\.\d+ \(\S+\)\nPage: \S+\nNo open tasks\.\n$/);
+      expect(sw({}, "status").out).toMatch(/switch \d+\.\d+\.\d+ \(\S+\)\nPage: \S+\nNot keeping[^\n]*\nNo open tasks\.\n$/);
       expect(sw({}, "stop").out).toBe("Stopped.\n");
     });
 

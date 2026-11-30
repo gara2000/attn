@@ -22,7 +22,7 @@ export default defineConfig({
           testTimeout: 30_000,
           // Running the tests never shows a notification; the notification tests set the variable themselves.
           // Every daemon a test starts serves its page on a free port, never on the developer's 4747.
-          env: { SWITCH_NOTIFY: "off", SWITCH_PORT: "0", SWITCH_HOME: runHome },
+          env: { SWITCH_NOTIFY: "off", SWITCH_KEEP_AWAKE: "off", SWITCH_PORT: "0", SWITCH_HOME: runHome },
           globalSetup: ["test/global-setup.ts"],
           setupFiles: ["test/setup.ts"],
         },

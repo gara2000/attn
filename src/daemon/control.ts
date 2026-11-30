@@ -1,5 +1,6 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { AwakeState } from "./awake.js";
 import { switchHome } from "../core/index.js";
 
 /** What a running daemon says about itself in `daemon.json`, beside `daemon.pid`. */
@@ -17,6 +18,8 @@ export interface DaemonInfo {
   pageUrl?: string;
   /** Why the page is not served, e.g. "port 4747 is in use". */
   pageError?: string;
+  /** Whether it keeps the Mac awake right now; rewritten when that changes. Absent in a file written by an older build. */
+  awake?: AwakeState;
 }
 
 /** How many agents run at the same time when nothing says otherwise. */
@@ -102,7 +105,7 @@ export function readDaemonInfo(home = switchHome()): DaemonInfo | undefined {
     return undefined;
   }
   if (typeof parsed !== "object" || parsed === null) return undefined;
-  const { pid, version, startedAt, port, maxAgents, pageUrl, pageError } = parsed as Record<string, unknown>;
+  const { pid, version, startedAt, port, maxAgents, pageUrl, pageError, awake } = parsed as Record<string, unknown>;
   if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return undefined;
   if (typeof version !== "string" || typeof startedAt !== "string" || typeof port !== "number") {
     return undefined;
@@ -116,5 +119,6 @@ export function readDaemonInfo(home = switchHome()): DaemonInfo | undefined {
     maxAgents: typeof maxAgents === "number" ? maxAgents : undefined,
     pageUrl: typeof pageUrl === "string" ? pageUrl : undefined,
     pageError: typeof pageError === "string" ? pageError : undefined,
+    awake: typeof awake === "object" && awake !== null ? (awake as AwakeState) : undefined,
   };
 }

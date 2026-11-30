@@ -14,6 +14,7 @@ const status: StatusResponse = {
   build: "switch 0.1.0 (abc1234)",
   startedAt: "2026-11-27T09:30:00.000Z",
   maxAgents: 2,
+  awake: { holding: true, agents: 1 },
   counts: [
     { state: "backlog", count: 3 },
     { state: "doing", count: 1 },
@@ -30,6 +31,15 @@ describe("Status", () => {
     expect(screen.getByText(/up to 2 agents/)).toBeTruthy();
     const items = within(screen.getByRole("list", { name: "Open tasks" })).getAllByRole("listitem");
     expect(items.map((li) => li.textContent)).toEqual(["backlog 3", "doing 1 of 2", "attention 2"]);
+  });
+
+  it("says whether the Mac is kept awake", () => {
+    const { rerender } = render(<Status status={status} />);
+    expect(screen.getByText("Kept awake, for 1 agent")).toBeTruthy();
+    rerender(<Status status={{ ...status, awake: { holding: false, agents: 0 } }} />);
+    expect(screen.getByText("Not kept awake (no agent is working)")).toBeTruthy();
+    rerender(<Status status={{ ...status, awake: { holding: false, agents: 0, unavailable: "off" } }} />);
+    expect(screen.getByText(/SWITCH_KEEP_AWAKE=off/)).toBeTruthy();
   });
 
   it("says when there are no open tasks", () => {

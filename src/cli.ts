@@ -92,6 +92,7 @@ import {
   PagePortError,
   readDaemonInfo,
 } from "./daemon/control.js";
+import type { AwakeState } from "./daemon/awake.js";
 import { startDaemon } from "./daemon/index.js";
 import { isAutomaticAnswer } from "./daemon/instructions.js";
 import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
@@ -485,6 +486,15 @@ async function stopDaemon(): Promise<number> {
   return 0;
 }
 
+/** The `switch status` line on keeping the Mac awake; nothing for a daemon that does not say. */
+export function awakeLine(awake: AwakeState | undefined): string {
+  if (awake === undefined) return "";
+  if (awake.holding) return `Keeping the Mac awake, for ${awake.agents} agent${awake.agents === 1 ? "" : "s"}.\n`;
+  if (awake.unavailable === "off") return "Not keeping the Mac awake (SWITCH_KEEP_AWAKE=off).\n";
+  if (awake.unavailable === "unavailable") return "Not keeping the Mac awake (not available here).\n";
+  return "Not keeping the Mac awake (no agent is working).\n";
+}
+
 function showStatus(): number {
   const running = readDaemonInfo();
   // Unknown when no daemon runs, or when the running one is an older build.
@@ -495,7 +505,7 @@ function showStatus(): number {
       ? "Not running.\n"
       : `Running (pid ${running.pid}) since ${localMinute(running.startedAt)}, ${running.version}${
           limit === undefined ? "" : `, up to ${limit} agent${limit === 1 ? "" : "s"}`
-        }\n${pageLine(running)}`),
+        }\n${pageLine(running)}${awakeLine(running.awake)}`),
   );
   const db = openDatabase();
   const counts = countOpenTasks(db);
