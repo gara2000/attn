@@ -140,7 +140,7 @@ switch task tell 3 --pick 1,1 "and log each nudge"
 switch task tell 3 --recommended
 ```
 
-The agent gets your choices as plain sentences (`1. How the agent is nudged: Switch answers the open ask itself`, then `Comment: …`), and `task tell` prints them, so you see at once what you picked. Nothing is chosen unless you choose it, and you can always answer in your own words instead. Picks that do not fit the question, or sent to a task that is not waiting on one, are refused. The page shows such an ask as a plain question, without its options, for now.
+The agent gets your choices as plain sentences (`1. How the agent is nudged: Switch answers the open ask itself`, then `Comment: …`), and `task tell` prints them, so you see at once what you picked. Nothing is chosen unless you choose it, and you can always answer in your own words instead. Picks that do not fit the question, or sent to a task that is not waiting on one, are refused. The page shows the same decisions as groups to choose from (below, under the Attention screen).
 
 A longer message, too, can come from a file or standard input; line breaks are kept. Give either text or `--file`, not both:
 
@@ -201,7 +201,17 @@ Under each ask:
 - **Approve** sends the answer `Approved.` without typing it.
 - **Close task** closes the task as Done, as `switch task close` does, after you confirm (**Close as Done**, or **Cancel**). The ask stays unanswered and the agent is not resumed.
 
-After any of the three the ask leaves the queue and the next one is in place, without reloading. The header shows how many asks wait on every screen, `Attention (2)`, and the browser tab's title starts with it, `(2) Switch`, so a tab left in the background says when it is your turn. A new ask appears within a few seconds; an ask answered from the command line disappears by itself.
+When the ask carries decisions, they come first in that box, and you answer by choosing:
+
+- Each decision is a numbered group with its title, its options and each option's detail; the option the agent recommends is marked `recommended`. Nothing is chosen until you choose, and clicking a chosen option again takes the choice back.
+- The text box below is an optional comment.
+- **Send** (in place of Answer) works once every decision has a choice, or once the comment has text. Words alone are a plain answer, so the options never trap you. Some choices beside a comment send those choices and the comment, which speaks for the decisions you left open.
+- **Accept all recommended** sends every recommended option in one click, with the comment if you wrote one. It is not there when a decision has no recommended option.
+- **Approve** is not there on such an ask: it would not say which options you mean. **Close task** is unchanged.
+
+The agent gets the same plain sentences as from `switch task tell --pick` (`1. How the agent is nudged: Switch answers the open ask itself`, then `Comment: …`), and the task page shows them as your answer. If the task has asked something else since your screen was drawn, the choices are refused and nothing is sent.
+
+After any of these the ask leaves the queue and the next one is in place, without reloading. The header shows how many asks wait on every screen, `Attention (2)`, and the browser tab's title starts with it, `(2) Switch`, so a tab left in the background says when it is your turn. A new ask appears within a few seconds; an ask answered from the command line disappears by itself.
 
 When the daemon refuses, the page says why under the box, in the words of the command line (`Ask 3-1 is already answered.`, `An agent is working on task 3; it can be closed once the agent hands it back.`), and what you typed stays. Dropping a task, and creating, readying, retrying and moving one, stay on the command line.
 

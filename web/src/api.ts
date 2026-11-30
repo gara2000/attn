@@ -1,5 +1,5 @@
 // The API's shapes are written once, in the server code, and imported here type-only.
-import type { AskKind, TaskState } from "../../src/core/index.js";
+import type { AskKind, Decision, TaskState } from "../../src/core/index.js";
 import type {
   CloseRequest,
   CreateRequest,
@@ -30,6 +30,7 @@ import type {
 
 export type {
   AskKind,
+  Decision,
   CreateRequest,
   DocDetail,
   DocSummary,
@@ -157,6 +158,18 @@ export const asksQuery = {
 /** Tell task `id` something: waiting on a question, it is the answer and the agent resumes; with its agent at work, the agent gets it when its current action ends; otherwise it is kept for its next run. */
 export const tellTask = (id: number, text: string) =>
   postJson<MessageResponse>(`/api/tasks/${id}/messages`, { text } satisfies MessageRequest);
+
+/**
+ * Answer the ask `ask` of task `id` by choices: an option number per decision (null: left
+ * to the comment) or every recommended one, with a comment if there is one. The daemon
+ * composes the answer's text, and refuses when that ask is no longer the one waiting.
+ */
+export const pickAnswer = (id: number, ask: string, picks: (number | null)[] | "recommended", comment: string) =>
+  postJson<MessageResponse>(`/api/tasks/${id}/messages`, {
+    picks,
+    ask,
+    ...(comment.trim() !== "" && { text: comment }),
+  } satisfies MessageRequest);
 
 /** The directories a project's tasks were created with, most recently used first: the new task form's suggestions. */
 export function dirsQuery(project: string) {

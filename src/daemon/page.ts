@@ -26,6 +26,8 @@ import {
   renameProject,
   restoreProject,
   askLabel,
+  AskNotWaitingError,
+  PicksError,
   closeTask,
   countOpenTasks,
   DocBodyError,
@@ -67,6 +69,7 @@ import {
   WorkingDirectoryError,
   type DocAuthor,
   type AskKind,
+  type Decision,
   type Message,
   type Project,
   type PullRequestState,
@@ -149,6 +152,7 @@ function asksOf(conversation: Message[]): TaskDetail["asks"] {
       label: q.label!,
       kind: q.askKind!,
       question: q.body,
+      decisions: q.decisions,
       createdAt: q.createdAt,
       answer: answers.get(q.id)?.body ?? null,
       answeredAt: answers.get(q.id)?.createdAt ?? null,
@@ -181,6 +185,8 @@ export interface TaskDetail {
     /** What the ask wants from the developer, fixed when asked. */
     kind: AskKind;
     question: string;
+    /** The decisions attached to it, in order; empty when it has none. */
+    decisions: Decision[];
     createdAt: string;
     answer: string | null;
     answeredAt: string | null;
@@ -203,11 +209,25 @@ export interface OpenAskSummary {
   kind: AskKind;
   /** The question, Markdown as the agent wrote it. */
   question: string;
+  /** The decisions attached to it, in order; empty when it has none. */
+  decisions: Decision[];
   createdAt: string;
 }
 
-/** The body of `POST /api/tasks/<number>/messages`: a message to the task. */
-export const MessageRequest = z.object({ text: z.string() });
+/**
+ * The body of `POST /api/tasks/<number>/messages`: a message to the task. With
+ * `picks` (an option number per decision of the open question, null for one left
+ * to the comment; or "recommended"), `text` is the comment beside them and may be
+ * left out, and `ask` is the label of the question they were made for.
+ */
+export const MessageRequest = z.union([
+  z.strictObject({ text: z.string() }),
+  z.strictObject({
+    picks: z.union([z.array(z.number().int().nullable()), z.literal("recommended")]),
+    text: z.string().optional(),
+    ask: z.string().optional(),
+  }),
+]);
 export type MessageRequest = z.infer<typeof MessageRequest>;
 
 /**
@@ -433,6 +453,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
   }
   if (
     err instanceof TaskIsClosedError ||
+    err instanceof AskNotWaitingError ||
     err instanceof TaskDoingError ||
     err instanceof TaskAlreadyClosedError ||
     err instanceof DocChangedError ||
@@ -453,6 +474,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
   }
   if (
     err instanceof EmptyMessageError ||
+    err instanceof PicksError ||
     err instanceof EmptyDescriptionError ||
     err instanceof EmptyModelError ||
     err instanceof WorkingDirectoryError ||
@@ -612,6 +634,7 @@ export function pageApp(
         title: taskTitle(a.taskDescription),
         kind: a.kind,
         question: a.question,
+        decisions: a.decisions,
         createdAt: a.createdAt,
       })) satisfies OpenAskSummary[],
     ),
@@ -635,7 +658,12 @@ export function pageApp(
     const number = taskNumber(text);
     if (number === undefined) return c.json({ error: `No such task: ${text}` } satisfies ErrorResponse, 404);
     try {
-      const told = tellTask(db, number, parsed.data.text);
+      const said = parsed.data;
+      const told = tellTask(
+        db,
+        number,
+        "picks" in said ? { picks: said.picks, comment: said.text, ask: said.ask } : said.text,
+      );
       const { id, project, state } = told.task;
       return c.json(
         (told.outcome === "answered"

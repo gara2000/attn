@@ -82,12 +82,17 @@ export function checkDecisions(decisions: readonly Decision[]): Decision[] {
   });
 }
 
-/** Each decision's chosen option by number, in order; or the recommended option of every one. */
-export type Picks = readonly number[] | "recommended";
+/**
+ * Each decision's chosen option by number, in order, null for a decision left without
+ * a choice (allowed only beside a comment, which then speaks for it); or the
+ * recommended option of every one.
+ */
+export type Picks = readonly (number | null)[] | "recommended";
 
 /**
  * The plain-text answer made from the developer's choices: one line per decision,
- * then the comment if there is one. Throws PicksError when the choices do not fit.
+ * then the comment if there is one. A decision left without a choice has no line and
+ * the others keep their numbers. Throws PicksError when the choices do not fit.
  */
 export function composeAnswer(decisions: readonly Decision[], picks: Picks, comment = ""): string {
   if (decisions.length === 0) throw new PicksError("The question has no options to pick from. Answer it in words.");
@@ -96,14 +101,21 @@ export function composeAnswer(decisions: readonly Decision[], picks: Picks, comm
       `The question has ${decisions.length} decision${decisions.length === 1 ? "" : "s"}, but ${picks.length} ${picks.length === 1 ? "was" : "were"} picked. Give one option number per decision, in order.`,
     );
   }
-  const lines = decisions.map((decision, i) => {
+  const said = comment.trim();
+  if (picks !== "recommended" && picks.every((pick) => pick === null)) {
+    throw new PicksError("No option is picked. Pick one per decision, or answer in words.");
+  }
+  const lines = decisions.flatMap((decision, i) => {
     const name = `Decision ${i + 1} (${decision.title})`;
     const pick = picks === "recommended" ? decision.recommended : picks[i];
     if (pick === undefined) throw new PicksError(`${name} has no recommended option. Pick each option by number, or answer in words.`);
+    if (pick === null) {
+      if (said === "") throw new PicksError(`${name} has no choice. Pick an option for it, or add a comment that says what you want instead.`);
+      return [];
+    }
     const option = decision.options[pick - 1];
     if (option === undefined) throw new PicksError(`${name} has no option ${pick}: its options are 1 to ${decision.options.length}.`);
-    return `${i + 1}. ${decision.title}: ${option.label}`;
+    return [`${i + 1}. ${decision.title}: ${option.label}`];
   });
-  const said = comment.trim();
   return lines.join("\n") + (said === "" ? "" : `\n\nComment: ${said}`);
 }

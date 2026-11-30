@@ -1,0 +1,128 @@
+import { expect, test, type Page } from "@playwright/test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startSwitch, type Switch } from "./switch.js";
+
+// An ask with decisions, answered with clicks in a real browser: the page sends the
+// choices, the daemon composes the answer, and the fake agent is resumed with its sentences.
+
+const DECISIONS = [
+  {
+    title: "How the agent is nudged",
+    options: [{ label: "Switch answers the open ask itself", detail: "No schema change." }, { label: "A new nudge concept" }],
+    recommended: 1,
+  },
+  {
+    title: "When CI counts as failed",
+    options: [{ label: "As soon as any one check fails" }, { label: "When all are done" }],
+    recommended: 2,
+  },
+];
+
+let daemon: Switch;
+let scratch: string;
+let record: string;
+const sw = (...args: string[]) => daemon.sw(...args);
+
+test.beforeAll(async () => {
+  scratch = mkdtempSync(join(tmpdir(), "switch-e2e-record-"));
+  record = join(scratch, "record.jsonl");
+  // Every run asks the same two decisions, so each answer brings the task's next ask.
+  daemon = await startSwitch({
+    FAKE_AGENT_ASK: "Two choices before the plan.",
+    FAKE_AGENT_ASK_DECISIONS: JSON.stringify(DECISIONS),
+    FAKE_AGENT_RECORD: record,
+  });
+});
+test.afterAll(async () => {
+  await daemon.stop();
+  rmSync(scratch, { recursive: true, force: true });
+});
+
+test.describe.configure({ mode: "serial" });
+
+function create(description: string): number {
+  const said = /#(\d+)/.exec(sw("task", "create", description));
+  expect(said, "task create prints the task's name").not.toBeNull();
+  return Number(said![1]);
+}
+
+function watch(page: Page): string[] {
+  const problems: string[] = [];
+  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+  page.on("pageerror", (e) => problems.push(e.message));
+  return problems;
+}
+
+const ask = (page: Page, label: string) => page.locator(`[data-ask="${label}"]`);
+/** The prompts the fake agent was started with, in order (the argument after -p). */
+const prompts = () =>
+  readFileSync(record, "utf8")
+    .split("\n")
+    .filter((l) => l !== "")
+    .map((l) => JSON.parse(l) as { event: string; args: string[] })
+    .filter((l) => l.event === "start")
+    .map((l) => l.args[l.args.indexOf("-p") + 1]!);
+
+test("an ask with two decisions is answered with clicks, and the agent resumes with the composed sentences", async ({ page }) => {
+  const problems = watch(page);
+  const id = create("# Nudges\n\nAsk me two things");
+  await page.goto(`${daemon.url}/attention`);
+  const first = ask(page, `${id}-1`);
+  await expect(first).toBeVisible({ timeout: 5_000 });
+
+  // The groups: titles, options with their detail, the recommended ones marked, nothing chosen.
+  await expect(first.getByRole("group", { name: "1. How the agent is nudged" })).toBeVisible();
+  await expect(first.getByRole("group", { name: "2. When CI counts as failed" })).toBeVisible();
+  await expect(first.locator("[data-field=detail]")).toHaveText("No schema change.");
+  await expect(first.locator("label:has([data-recommended]) [data-field=label]")).toHaveText([
+    "Switch answers the open ask itself",
+    "When all are done",
+  ]);
+  await expect(first.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(first.getByRole("button", { name: "Approve" })).toHaveCount(0);
+
+  const send = first.getByRole("button", { name: "Send" });
+  await expect(send).toBeDisabled();
+  await first.getByRole("radio", { name: /^A new nudge concept/ }).check();
+  await expect(send).toBeDisabled();
+  await first.getByRole("radio", { name: /^As soon as any one check fails/ }).check();
+  await expect(send).toBeEnabled();
+  await first.getByRole("textbox").fill("and log each nudge");
+  await send.click();
+  await expect(first).toHaveCount(0);
+
+  const answer = "1. How the agent is nudged: A new nudge concept\n2. When CI counts as failed: As soon as any one check fails\n\nComment: and log each nudge";
+  // The agent was resumed with the sentences, and asks again.
+  await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 10_000 });
+  expect(prompts()).toHaveLength(2);
+  expect(prompts()[1]).toContain(answer);
+  expect(sw("ask", "show", `${id}-1`)).toContain(answer);
+
+  // On the task page the answered ask shows the composed text, and the next one its groups.
+  await page.goto(`${daemon.url}/tasks/${id}`);
+  const answered = ask(page, `${id}-1`).locator("[data-answer]");
+  await expect(answered).toContainText("How the agent is nudged: A new nudge concept");
+  await expect(answered).toContainText("Comment: and log each nudge");
+  const next = ask(page, `${id}-2`);
+  await next.getByRole("button", { name: "Accept all recommended" }).click();
+  await expect(next.locator("[data-answer]")).toContainText("When CI counts as failed: When all are done", { timeout: 5_000 });
+  await expect.poll(() => prompts().length, { timeout: 10_000 }).toBe(3);
+  expect(prompts()[2]).toContain(
+    "1. How the agent is nudged: Switch answers the open ask itself\n2. When CI counts as failed: When all are done",
+  );
+  expect(problems).toEqual([]);
+  sw("task", "close", String(id));
+});
+
+test("free text alone answers an ask with decisions", async ({ page }) => {
+  const id = create("Ask me again");
+  await page.goto(`${daemon.url}/attention`);
+  const first = ask(page, `${id}-1`);
+  await first.getByRole("textbox").fill("neither: wait for me");
+  await first.getByRole("textbox").press("ControlOrMeta+Enter");
+  await expect(first).toHaveCount(0);
+  expect(sw("ask", "show", `${id}-1`)).toContain("neither: wait for me");
+  sw("task", "close", String(id));
+});

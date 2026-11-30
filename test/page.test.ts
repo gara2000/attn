@@ -632,6 +632,7 @@ describe("the task's API", () => {
           label: `${id}-1`,
           kind: "question",
           question: "Apples or **pears**?",
+          decisions: [],
           createdAt: expect.any(String),
           answer: "pears",
           answeredAt: expect.any(String),
@@ -640,6 +641,7 @@ describe("the task's API", () => {
           label: `${id}-2`,
           kind: "handback",
           question: "Done: see the pull request.",
+          decisions: [],
           createdAt: expect.any(String),
           answer: null,
           answeredAt: null,
@@ -783,8 +785,8 @@ describe("the attention queue's API", () => {
     const { status, body } = await get(`${url}/api/asks`);
     expect(status).toBe(200);
     expect(body).toEqual([
-      { label: `${ids.first}-1`, taskId: ids.first, project: "demo", title: "Drinks", kind: "question", question: "Tea or **coffee**?", createdAt: expect.any(String) },
-      { label: `${ids.second}-1`, taskId: ids.second, project: "default", title: "Pets", kind: "question", question: "Cats or dogs?", createdAt: expect.any(String) },
+      { label: `${ids.first}-1`, taskId: ids.first, project: "demo", title: "Drinks", kind: "question", question: "Tea or **coffee**?", decisions: [], createdAt: expect.any(String) },
+      { label: `${ids.second}-1`, taskId: ids.second, project: "default", title: "Pets", kind: "question", question: "Cats or dogs?", decisions: [], createdAt: expect.any(String) },
     ]);
   });
 
@@ -793,7 +795,7 @@ describe("the attention queue's API", () => {
     expect(await get(`${url}/api/asks`)).toEqual({ status: 200, body: [] });
   });
 
-  it("lists and answers an ask with decisions as a plain question", async () => {
+  it("gives an ask's decisions, and still takes plain text as its answer", async () => {
     const id = withDb((db) => {
       createTask(db, "x", work);
       const task = claimNextReadyTask(db)!;
@@ -801,9 +803,78 @@ describe("the attention queue's API", () => {
       return task.id;
     });
     const url = await serve();
-    expect((await get(`${url}/api/asks`)).body).toMatchObject([{ label: `${id}-1`, question: "two choices" }]);
-    expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({ asks: [{ question: "two choices", answer: null }] });
+    expect((await get(`${url}/api/asks`)).body).toMatchObject([{ label: `${id}-1`, question: "two choices", decisions: TWO_DECISIONS }]);
+    expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({
+      asks: [{ question: "two choices", decisions: TWO_DECISIONS, answer: null }],
+    });
     expect((await post(`${url}/api/tasks/${id}/messages`, { text: "in words" })).body).toMatchObject({ outcome: "answered" });
+    expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({ asks: [{ decisions: TWO_DECISIONS, answer: "in words" }] });
+  });
+
+  it("gives an ask without decisions an empty list", async () => {
+    const id = withDb((db) => asking(db, "Tea or coffee?"));
+    const url = await serve();
+    expect((await get(`${url}/api/asks`)).body).toMatchObject([{ decisions: [] }]);
+    expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({ asks: [{ decisions: [] }] });
+  });
+
+  describe("picks sent to POST /api/tasks/<number>/messages", () => {
+    const deciding = () =>
+      withDb((db) => {
+        createTask(db, "x", work);
+        const task = claimNextReadyTask(db)!;
+        askDeveloper(db, task.id, "two choices", "question", TWO_DECISIONS);
+        return task.id;
+      });
+    const answerOf = (id: number) => withDb((db) => listAsksForTask(db, id)[0]!.answer);
+
+    it.each([
+      ["a pick per decision", { picks: [1, 3] }, "1. How the agent is nudged: Switch answers the open ask itself\n2. When CI counts as failed: Never"],
+      [
+        "every recommended option, with a comment",
+        { picks: "recommended", text: " go " },
+        "1. How the agent is nudged: Switch answers the open ask itself\n2. When CI counts as failed: When all are done\n\nComment: go",
+      ],
+      ["some picks beside a comment", { picks: [null, 1], text: "the first: neither" }, "2. When CI counts as failed: As soon as any one check fails\n\nComment: the first: neither"],
+    ])("composes the answer in the core from %s", async (_, said, answer) => {
+      const id = deciding();
+      const url = await serve();
+      expect(await post(`${url}/api/tasks/${id}/messages`, { ...said, ask: `${id}-1` })).toEqual({
+        status: 200,
+        body: { outcome: "answered", label: `${id}-1`, id, project: "default", state: "ready" },
+      });
+      expect(answerOf(id)).toBe(answer);
+      expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({ asks: [{ answer }] });
+    });
+
+    it.each([
+      ["too few picks", { picks: [1] }, 400, /2 decisions, but 1 was picked/],
+      ["an option that does not exist", { picks: [1, 4] }, 400, /has no option 4/],
+      ["a decision left open without a comment", { picks: [1, null] }, 400, /has no choice/],
+      ["picks for another ask than the one waiting", { picks: [1, 1], ask: "1-2" }, 409, /Ask 1-2 is no longer waiting/],
+      ["picks that are not numbers", { picks: ["1", "1"] }, 400, /The body is not what this address takes/],
+      ["a field it does not know", { picks: [1, 1], comment: "c" }, 400, /The body is not what this address takes/],
+      ["neither text nor picks", {}, 400, /The body is not what this address takes/],
+    ])("refuses %s and stores nothing", async (_, said, status, error) => {
+      const id = deciding();
+      const url = await serve();
+      const refused = await post(`${url}/api/tasks/${id}/messages`, said);
+      expect(refused.status).toBe(status);
+      expect((refused.body as { error: string }).error).toMatch(error);
+      expect(answerOf(id)).toBeNull();
+      expect(snapshot()).toMatchObject([{ id, state: "attention" }]);
+    });
+
+    it("refuses picks on a task that waits on nothing: with the ask's label as out of date, without it as nothing to pick", async () => {
+      const id = withDb((db) => createTask(db, "Waiting", work, undefined, "backlog").id);
+      const url = await serve();
+      expect(await post(`${url}/api/tasks/${id}/messages`, { picks: [1], ask: `${id}-1` })).toMatchObject({ status: 409 });
+      expect(await post(`${url}/api/tasks/${id}/messages`, { picks: [1] })).toMatchObject({
+        status: 400,
+        body: { error: `default#${id} is not waiting on a question, so there is nothing to pick.` },
+      });
+      expect(withDb((db) => listConversation(db, id))).toEqual([]);
+    });
   });
 
   it("answers a task waiting on a question with POST /api/tasks/<number>/messages, as switch task tell does", async () => {
