@@ -252,7 +252,7 @@ describe("page listener", () => {
     const empty = await fetch(`${daemon.pageUrl}/api/status`);
     expect(empty.status).toBe(200);
     const body = await empty.json();
-    expect(body).toEqual({ home, build: BUILD, startedAt: expect.any(String), maxAgents: 1, counts: [] });
+    expect(body).toEqual({ home, build: BUILD, startedAt: expect.any(String), maxAgents: 1, counts: [], awake: { holding: false, agents: 0, unavailable: "off" } });
     expect(Date.parse(body.startedAt)).not.toBeNaN();
 
     withDb((db) => createTask(db, "later", work, undefined, "backlog"));

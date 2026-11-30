@@ -340,6 +340,14 @@ You do not have to watch `switch ask list`. The daemon shows a system notificati
 
 A notifier that fails never affects a task; the daemon's log says so once.
 
+### Keeping the Mac awake
+
+While at least one agent is working, the daemon keeps the Mac from going to sleep by itself (it runs `caffeinate -i -w <daemon pid>`); with no agent working, the Mac sleeps as usual. Only idle sleep is prevented: the display can still go dark, the screen can be locked, and a sleep you ask for still happens. It ends with the daemon, however the daemon ends. `switch status` and the Status screen say whether it is on and for how many agents. Set where you run `switch start`:
+
+- `SWITCH_KEEP_AWAKE=off` turns it off.
+
+Where there is no `caffeinate` (not macOS), nothing changes except that `switch status` says the Mac is not being kept awake.
+
 ### What the agent does on a code task
 
 An agent working in a worktree follows one routine:
