@@ -36,6 +36,7 @@ import {
   EmptyMessageError,
   editTask,
   flowStats,
+  type AskKind,
   type FlowStats,
   EmptyDescriptionError,
   EmptyModelError,
@@ -46,6 +47,7 @@ import {
   listOpenAsks,
   listProjects,
   taskTitle,
+  UnknownAskKindError,
   listTasks,
   moveTask,
   openDatabase,
@@ -142,7 +144,8 @@ const USAGE = `Usage:
                                   the first), exits when the task is not
                                   working (--follow: stay open and wait for the
                                   next run). Ctrl-C leaves it; it only reads
-  switch ask list                 List the questions agents are waiting on
+  switch ask list [--kind <kind>] List the questions agents are waiting on
+                                  (--kind: only question, plan or handback)
   switch ask show <ask>           Show one ask (e.g. 3-1): its task, the question,
                                   and your answer
   switch project add <name>       Create a project (lowercase letters, digits and
@@ -220,7 +223,7 @@ const TASK_USAGE = `Usage:
   switch task watch <task-id> [--all] [--follow]
 `;
 const ASK_USAGE = `Usage:
-  switch ask list
+  switch ask list [--kind <kind>]
   switch ask show <ask>
 `;
 
@@ -597,6 +600,7 @@ async function main(argv: string[]): Promise<number> {
   let taskOption: string | undefined;
   let maxAgentsOption: string | undefined;
   let daysOption: string | undefined;
+  let kindOption: string | undefined;
   try {
     const parsed = parseArgs({
       args: argv,
@@ -624,6 +628,7 @@ async function main(argv: string[]): Promise<number> {
         task: { type: "string" },
         "max-agents": { type: "string" },
         days: { type: "string" },
+        kind: { type: "string" },
       },
     });
     positionals = parsed.positionals;
@@ -649,6 +654,7 @@ async function main(argv: string[]): Promise<number> {
     taskOption = parsed.values.task;
     maxAgentsOption = parsed.values["max-agents"];
     daysOption = parsed.values.days;
+    kindOption = parsed.values.kind;
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n${USAGE}`);
     return 1;
@@ -771,10 +777,18 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "ask list") {
     const db = openDatabase();
-    const asks = listOpenAsks(db);
-    db.close();
+    let asks;
+    try {
+      asks = listOpenAsks(db, kindOption as AskKind | undefined);
+    } catch (err) {
+      if (!(err instanceof UnknownAskKindError)) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    } finally {
+      db.close();
+    }
     if (asks.length === 0) {
-      process.stdout.write("No open asks.\n");
+      process.stdout.write(kindOption === undefined ? "No open asks.\n" : `No open ${kindOption} asks.\n`);
       return 0;
     }
     const entries = asks.map((a) => {

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { AnswerBox, AskKindBadge } from "./AnswerBox.js";
-import { asksQuery, type OpenAskSummary } from "./api.js";
+import { asksQuery, type AskKind, type OpenAskSummary } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { Markdown } from "./Markdown.js";
 
@@ -36,15 +36,82 @@ export function Attention({ asks, now }: { asks: OpenAskSummary[]; now: number }
   );
 }
 
-/** The Attention screen, at `/attention`. Kept current by the event stream like every other screen. */
+/** The kinds the queue can be narrowed to, in the order of the choices, each with its name there. */
+const KINDS: readonly { kind: AskKind; name: string; none: string }[] = [
+  { kind: "question", name: "Question", none: "No question is waiting for you." },
+  { kind: "plan", name: "Plan", none: "No plan is waiting for you." },
+  { kind: "handback", name: "Handback", none: "No handback is waiting for you." },
+];
+
+/**
+ * The queue with its choice of kind above it: all, or the asks of one kind, each choice
+ * with how many asks wait. Narrowing happens here, on the whole queue the API gave.
+ */
+export function FilteredAttention({
+  asks,
+  now,
+  kind,
+  onKind,
+}: {
+  asks: OpenAskSummary[];
+  now: number;
+  kind: AskKind | undefined;
+  onKind: (kind: AskKind | undefined) => void;
+}) {
+  if (asks.length === 0) return <Attention asks={asks} now={now} />;
+  const chosen = KINDS.find((k) => k.kind === kind);
+  const shown = chosen === undefined ? asks : asks.filter((a) => a.kind === chosen.kind);
+  const choices = [
+    { kind: undefined as AskKind | undefined, name: "All", count: asks.length },
+    ...KINDS.map((k) => ({ kind: k.kind as AskKind | undefined, name: k.name, count: asks.filter((a) => a.kind === k.kind).length })),
+  ];
+  return (
+    <>
+      <div role="group" aria-label="Kind of ask" className="mb-4 flex flex-wrap gap-2 text-sm">
+        {choices.map((c) => {
+          const pressed = c.kind === chosen?.kind;
+          return (
+            <button
+              key={c.name}
+              type="button"
+              aria-pressed={pressed}
+              data-kind={c.kind ?? "all"}
+              className={`rounded border px-3 py-1 ${
+                pressed ? "border-sky-700 bg-sky-700 font-medium text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+              onClick={() => onKind(c.kind)}
+            >
+              {c.name} ({c.count})
+            </button>
+          );
+        })}
+      </div>
+      {shown.length === 0 ? <p className="text-slate-500">{chosen!.none}</p> : <Attention asks={shown} now={now} />}
+    </>
+  );
+}
+
+/**
+ * The Attention screen, at `/attention`. Kept current by the event stream like every other screen.
+ * The kind shown is kept in the address (`?kind=plan`); none, or one that is not a kind, shows all.
+ */
 export function AttentionView() {
   const asks = useQuery(asksQuery);
   const now = useNow();
+  const [params, setParams] = useSearchParams();
+  const kind = KINDS.find((k) => k.kind === params.get("kind"))?.kind;
+  const setKind = (next: AskKind | undefined) =>
+    setParams((current) => {
+      const to = new URLSearchParams(current);
+      if (next === undefined) to.delete("kind");
+      else to.set("kind", next);
+      return to;
+    });
   return (
     <section>
       <h1 className="mb-4 text-xl font-semibold">Attention</h1>
       {asks.data !== undefined ? (
-        <Attention asks={asks.data} now={now} />
+        <FilteredAttention asks={asks.data} now={now} kind={kind} onKind={setKind} />
       ) : asks.error === null ? (
         <p className="text-slate-500">Loading…</p>
       ) : (
