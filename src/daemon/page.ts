@@ -674,7 +674,7 @@ export function pageApp(
   const body = (c: { req: { json(): Promise<unknown> } }) => c.req.json().catch(() => undefined);
 
   // Tell a task something, as `switch task tell` does: the answer to its open
-  // question (the daemon resumes its agent), else context kept for its next run.
+  // question (the daemon resumes its agent), else context: handed to its agent when its current action ends, or kept for its next run.
   app.post("/api/tasks/:number/messages", async (c) => {
     const parsed = MessageRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();

@@ -56,14 +56,14 @@ function watch(page: Page): string[] {
 }
 
 const ask = (page: Page, label: string) => page.locator(`[data-ask="${label}"]`);
-/** The prompts the fake agent was started with, in order (the argument after -p). */
+/** The prompts the fake agent was given, in order: the first line each run took from its input. */
 const prompts = () =>
   readFileSync(record, "utf8")
     .split("\n")
     .filter((l) => l !== "")
-    .map((l) => JSON.parse(l) as { event: string; args: string[] })
-    .filter((l) => l.event === "start")
-    .map((l) => l.args[l.args.indexOf("-p") + 1]!);
+    .map((l) => JSON.parse(l) as { event: string; text?: string })
+    .filter((l) => l.event === "prompt")
+    .map((l) => l.text!);
 
 test("an ask with two decisions is answered with clicks, and the agent resumes with the composed sentences", async ({ page }) => {
   const problems = watch(page);

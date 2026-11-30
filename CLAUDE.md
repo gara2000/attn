@@ -29,6 +29,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Install: `npm install`
 - Build: `npm run build`
 - Test: `npm test` (the CLI tests run `dist/cli.js`, so build first)
+- Check Claude Code's input protocol: `npm run check:claude` (by hand, never in `npm test` or CI: it starts the real `claude` on a cheap model, `SWITCH_CHECK_MODEL` or haiku, and says which facts `src/daemon/channel.ts` relies on hold). Run it after every Claude Code upgrade, and before changing that module.
 - Typecheck: `npm run typecheck` (both tsconfigs: `tsconfig.json` for `src/`, `web/tsconfig.json` for `web/` and `e2e/`)
 - Web page: `npm run build` puts it in `dist/web`, served by the daemon. `npm run dev:web` runs Vite's server with live reload, forwarding `/api` to a daemon already running on `SWITCH_PORT` (default 4747). Component tests (`web/**/*.test.tsx`, jsdom) run in `npm test`.
 - Browser flows: `npm run test:e2e` (Playwright, Chromium; build first, and `npx playwright install chromium` once). `npm test` never needs a browser.
@@ -40,6 +41,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 
 ## Conventions
 
+- Everything that speaks Claude Code's input protocol (the launch arguments for it, the lines written to the agent, the reading of its output for echoes and the result line) lives in `src/daemon/channel.ts` and nowhere else. `test/fixtures/fake-agent.mjs` speaks the same protocol: a change to one is a change to the other.
 - The daemon runs `gh` only through `src/daemon/github.ts`, as it runs `git` only through `src/daemon/git.ts`.
 - The agent's instruction text (appended to its system prompt) lives in `src/daemon/instructions.ts` and nowhere else, including the code routine added for worktree tasks. Tests import it rather than copying it.
 - A change to that instruction text needs the plan approved before any file is changed: every agent of every task reads it.

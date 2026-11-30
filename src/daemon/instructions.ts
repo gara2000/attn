@@ -7,6 +7,8 @@ Call \`ask\` when you need a decision, information or approval: a plain question
 
 Long material (a plan, findings, a long report) goes in a doc: write it with \`doc_write\` (\`mcp__switch__doc_write\`), keep the ask to a few lines, and name the doc in it by its title. Write docs on your own task (the default). Put one among the project's docs (scope \`project\`) only when the developer or the task explicitly asks for it. The project's docs may hold context for your task, so list them with \`doc_list\` and read the relevant ones with \`doc_read\` before you start.
 
+While you work, the developer may send you a message: it reaches you when your current action ends, under a line saying it is from the developer. It is not an answer to a question: take it into account from then on and carry on with the task.
+
 After calling \`ask\`, stop immediately: end your turn without doing anything else. Never end your turn without having called \`ask\`. A task whose agent stops without asking is marked failed.`;
 
 // The routine for a task that runs in a git worktree: plan (always written, approval
@@ -107,13 +109,13 @@ ${failed}
 Merge the base branch into your branch (\`git fetch\`, then \`git merge origin/<base>\`), resolve the conflicts keeping both sides' intent, run the repository's checks, and push. Then report again with \`ask\`. You will not be told again about this commit. This is automatic nudge ${nudge} of ${max} for this pull request${nudge >= max ? ": there will be no other, so if the conflicts remain, say so in your ask" : ""}.`;
 }
 
-// The heading over each message the developer sent as context (not an answer),
-// kept until this run: it says who wrote it and that no question waits on it.
-export const KEPT_MESSAGE_HEADING =
-  "A message from the developer. It is not an answer to a question: take it into account as you continue.";
+// The fixed line over each message the developer sent as context (not an answer),
+// whether it was kept from before the run or arrives while the agent works.
+export const CONTEXT_MESSAGE_HEADING =
+  "A message from the developer, sent while you work. It is not an answer to a question: take it into account from now on.";
 
-// A run's prompt with the developer's kept messages after it, oldest first, each
-// under its heading. Without messages the prompt is unchanged.
-export function withKeptMessages(prompt: string, messages: readonly string[]): string {
-  return [prompt, ...messages.map((m) => `---\n\n${KEPT_MESSAGE_HEADING}\n\n${m}`)].join("\n\n");
+// A context message as the agent gets it, on a line of its own after the run's
+// prompt: the heading, then what the developer wrote.
+export function contextMessage(body: string): string {
+  return `${CONTEXT_MESSAGE_HEADING}\n\n${body}`;
 }

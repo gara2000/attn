@@ -1044,13 +1044,7 @@ export function claimNextReadyTask(
       if (row !== undefined) claimed = { ...toTask(row), kept: [] };
     }
     if (claimed !== undefined) {
-      claimed.kept = db
-        .prepare(
-          `SELECT id, body, created_at AS createdAt FROM messages
-           WHERE task_id = ? AND kind = 'developer' AND answers IS NULL AND delivered_at IS NULL
-           ORDER BY id ASC`,
-        )
-        .all(claimed.id) as unknown as KeptMessage[];
+      claimed.kept = undeliveredContext(db, claimed.id);
     }
     db.exec("COMMIT");
     return claimed;
@@ -1174,8 +1168,23 @@ export function markDelivered(db: DatabaseSync, askId: number): void {
   ).run(askId);
 }
 
-// Stamp the developer's kept messages handed over: the run carrying them was
-// launched. Only these ids, so a message sent during the run waits for the next.
+/**
+ * The messages the developer sent a task as context that its agent does not have
+ * yet, oldest first: what the claim gives a run, and what the daemon reads again
+ * while the run goes on, to hand over those sent meanwhile.
+ */
+export function undeliveredContext(db: DatabaseSync, taskId: number): KeptMessage[] {
+  return db
+    .prepare(
+      `SELECT id, body, created_at AS createdAt FROM messages
+       WHERE task_id = ? AND kind = 'developer' AND answers IS NULL AND delivered_at IS NULL
+       ORDER BY id ASC`,
+    )
+    .all(taskId) as unknown as KeptMessage[];
+}
+
+// Stamp the developer's context messages handed over: Claude Code gave them to
+// the agent. Only these ids; one already stamped stays as it was.
 export function markHandedOver(db: DatabaseSync, ids: readonly number[]): void {
   const stamp = db.prepare(
     `UPDATE messages SET delivered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')

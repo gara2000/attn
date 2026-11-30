@@ -21,6 +21,7 @@ import {
 } from "../src/core/index.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { ASK_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
+import { CHANNEL_ARGS } from "../src/daemon/channel.js";
 import { firstLine } from "../src/daemon/notify.js";
 import { answerQuestion, askRows, TWO_DECISIONS } from "./asks.js";
 import {
@@ -29,9 +30,9 @@ import {
   agentInstructions,
   ciFailureAnswer, conflictAnswer, isAutomaticAnswer,
   codeRoutine,
-  KEPT_MESSAGE_HEADING,
+  CONTEXT_MESSAGE_HEADING,
+  contextMessage,
   resumePrompt,
-  withKeptMessages,
 } from "../src/daemon/instructions.js";
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
@@ -114,24 +115,44 @@ interface AgentRecord {
   time: number;
   args: string[];
   cwd: string;
+  pid: number;
   mcpConfig?: string;
   run?: number;
+  /** On "prompt", "message" and "late": the text of the line the agent took. */
+  text?: string;
   result?: { isError?: boolean; content: { text: string }[] };
+  /** On "start", filled in here: the first line the run took, its prompt. */
+  prompt?: string;
+  /** On "start", filled in here: the later lines the run took during its turn, in order. */
+  messages?: string[];
 }
-const records = (): AgentRecord[] =>
-  existsSync(record)
-    ? // A line the agent is still writing is not there yet: the next read has it.
-      readFileSync(record, "utf8")
-        .split("\n")
-        .filter(Boolean)
-        .flatMap((l) => {
-          try {
-            return [JSON.parse(l) as AgentRecord];
-          } catch {
-            return [];
-          }
-        })
-    : [];
+const records = (): AgentRecord[] => {
+  if (!existsSync(record)) return [];
+  // A line the agent is still writing is not there yet: the next read has it.
+  const all = readFileSync(record, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .flatMap((l) => {
+      try {
+        return [JSON.parse(l) as AgentRecord];
+      } catch {
+        return [];
+      }
+    });
+  // The prompt is no longer an argument: it is the first line written to the agent.
+  for (const start of all.filter((r) => r.event === "start")) {
+    const mine = (event: string) => all.filter((r) => r.event === event && r.pid === start.pid);
+    start.prompt = mine("prompt")[0]?.text;
+    start.messages = mine("message").map((r) => r.text!);
+  }
+  return all;
+};
+
+// What each run did, in order, without the lines it took from its input.
+const steps = () =>
+  records()
+    .map((r) => r.event)
+    .filter((e) => !["prompt", "message", "late"].includes(e));
 
 const stateOf = (id: number) => tasks().find((t) => t.id === id)!;
 const settled = (id: number) => () => stateOf(id).state === "failed";
@@ -182,7 +203,7 @@ describe("daemon", () => {
     await until(settled(1), "task 1 to fail");
     const [first] = records();
     const task = stateOf(1);
-    expect(first!.args.slice(0, 2)).toEqual(["-p", "fix the login bug"]);
+    expect(first!.prompt).toBe("fix the login bug");
     expect(first!.args[first!.args.indexOf("--session-id") + 1]).toBe(task.sessionId);
     expect(first!.args).toEqual(
       expect.arrayContaining([
@@ -246,7 +267,7 @@ describe("daemon", () => {
     addTask("two");
     await start();
     await until(settled(2), "task 2 to fail");
-    expect(records().map((r) => r.event)).toEqual(["start", "end", "start", "end"]);
+    expect(steps()).toEqual(["start", "end", "start", "end"]);
   });
 
   it("writes the agent's output to logs/task-<id>.log", async () => {
@@ -323,7 +344,7 @@ describe("daemon", () => {
     await until(settled(1), "task 1 to fail");
     const [first] = records();
     const args = first!.args;
-    expect(args.slice(0, 2)).toEqual(["-p", "fix the login bug"]);
+    expect(first!.prompt).toBe("fix the login bug");
     expect(args[args.indexOf("--append-system-prompt") + 1]).toBe(AGENT_INSTRUCTIONS);
     expect(args).not.toContain("--strict-mcp-config");
     const configPath = args[args.indexOf("--mcp-config") + 1]!;
@@ -357,7 +378,7 @@ describe("daemon", () => {
     await start();
     await until(waiting(2), "task 2 to wait");
     expect(tasks().map((t) => t.state)).toEqual(["attention", "attention"]);
-    expect(records().map((r) => r.event)).toEqual(["start", "ask", "end", "start", "ask", "end"]);
+    expect(steps()).toEqual(["start", "ask", "end", "start", "ask", "end"]);
   });
 
   it("leaves an attention task and its ask untouched across a restart", async () => {
@@ -410,7 +431,7 @@ describe("daemon resume", () => {
     tellTask(db, 1, { picks: [1, 3], comment: "and also this" });
     db.close();
     await until(waitingOn(1, 2), "task 1 to wait on ask 2");
-    expect(starts()[1]!.args[1]).toBe(
+    expect(starts()[1]!.prompt).toBe(
       resumePrompt(
         "two choices",
         "1. How the agent is nudged: Switch answers the open ask itself\n2. When CI counts as failed: Never\n\nComment: and also this",
@@ -431,9 +452,9 @@ describe("daemon resume", () => {
     expect(first!.args).not.toContain("--resume");
     expect(arg(second!, "--resume")).toBe(session);
     expect(second!.args).not.toContain("--session-id");
-    expect(second!.args.slice(0, 2)).toEqual(["-p", resumePrompt("apples or pears?", "pears")]);
-    expect(second!.args[1]).toContain("apples or pears?");
-    expect(second!.args[1]).toContain("pears");
+    expect(second!.prompt).toBe(resumePrompt("apples or pears?", "pears"));
+    expect(second!.prompt).toContain("apples or pears?");
+    expect(second!.prompt).toContain("pears");
     expect(arg(second!, "--append-system-prompt")).toBe(AGENT_INSTRUCTIONS);
     expect(stateOf(1)).toMatchObject({ state: "attention", sessionId: session, failureReason: null });
     expect(openAsks()).toMatchObject([{ seq: 2, taskId: 1, question: "done, check fruit.txt" }]);
@@ -527,8 +548,8 @@ describe("daemon resume", () => {
     await until(() => settled(1)() && settled(2)(), "both tasks to fail");
     const [, resumed, fresh] = starts();
     expect(resumed!.args).toContain("--resume");
-    expect(fresh!.args.slice(0, 2)).toEqual(["-p", "two"]);
-    expect(records().map((r) => r.event)).toEqual(["start", "ask", "end", "start", "end", "start", "end"]);
+    expect(fresh!.prompt).toBe("two");
+    expect(steps()).toEqual(["start", "ask", "end", "start", "end", "start", "end"]);
   });
 
   it("appends both runs to the task's log file", async () => {
@@ -735,7 +756,7 @@ describe("daemon retry", () => {
     retry(1);
     await until(waitingOn(1, 1), "the retried run to ask");
     const [, second] = starts();
-    expect(second!.args.slice(0, 2)).toEqual(["-p", RETRY_PROMPT]);
+    expect(second!.prompt).toBe(RETRY_PROMPT);
     expect(arg(second!, "--resume")).toBe(session);
     expect(second!.args).not.toContain("--session-id");
     expect(arg(second!, "--append-system-prompt")).toBe(AGENT_INSTRUCTIONS);
@@ -755,7 +776,7 @@ describe("daemon retry", () => {
     const second = starts()[1]!;
     const session = stateOf(1).sessionId!;
     expect(session).not.toBe(old);
-    expect(second.args.slice(0, 2)).toEqual(["-p", "fix the login bug"]);
+    expect(second.prompt).toBe("fix the login bug");
     expect(arg(second, "--session-id")).toBe(session);
     expect(second.args).not.toContain("--resume");
     expect(lines.some((l) => l.includes(`Task 1: doing (session ${session})`))).toBe(true);
@@ -784,7 +805,7 @@ describe("daemon retry", () => {
     retry(1);
     await until(waitingOn(1, 2), "the retried run to ask");
     const third = starts()[2]!;
-    expect(third.args[1]).toBe(RETRY_PROMPT);
+    expect(third.prompt).toBe(RETRY_PROMPT);
     expect(arg(third, "--resume")).toBe(arg(starts()[1]!, "--resume"));
     const db2 = openDatabase();
     const asks = askRows(db2).map(({ question, answer }) => ({ question, answer }));
@@ -810,9 +831,9 @@ describe("daemon retry", () => {
     await start();
     await until(() => starts().length === 5, "all three to run");
     const [, , answered, retried, fresh] = starts();
-    expect(answered!.args[1]).toContain("You asked the developer");
-    expect(retried!.args[1]).toBe(RETRY_PROMPT);
-    expect(fresh!.args.slice(0, 2)).toEqual(["-p", "new"]);
+    expect(answered!.prompt).toContain("You asked the developer");
+    expect(retried!.prompt).toBe(RETRY_PROMPT);
+    expect(fresh!.prompt).toBe("new");
   });
 });
 
@@ -1231,7 +1252,7 @@ describe("daemon restart", () => {
     expect(lines[0]).toMatch(/, 1 task\(s\) will resume\)$/);
     await until(waitingOn(1, 1), "the resumed run to ask");
     const second = starts()[1]!;
-    expect(second.args.slice(0, 2)).toEqual(["-p", RETRY_PROMPT]);
+    expect(second.prompt).toBe(RETRY_PROMPT);
     expect(arg(second, "--resume")).toBe(session);
     expect(second.args).not.toContain("--session-id");
     expect(lines.some((l) => l.includes(`Task 1: doing (retry, session resumed) in ${work}`))).toBe(true);
@@ -1245,7 +1266,7 @@ describe("daemon restart", () => {
     await start();
     expect(lines[0]).toMatch(/started \(tool endpoint on port \d+, up to 1 agent, 1 task\(s\) will resume\)$/);
     await until(waitingOn(1, 1), "the resumed run to ask");
-    expect(starts()[0]!.args.slice(0, 2)).toEqual(["-p", RETRY_PROMPT]);
+    expect(starts()[0]!.prompt).toBe(RETRY_PROMPT);
     expect(arg(starts()[0]!, "--resume")).toBe(session);
   });
 
@@ -1259,7 +1280,7 @@ describe("daemon restart", () => {
     await restart();
     await until(waitingOn(1, 2), "the second ask");
     const third = starts()[2]!;
-    expect(third.args.slice(0, 2)).toEqual(["-p", resumePrompt("apples or pears?", "pears")]);
+    expect(third.prompt).toBe(resumePrompt("apples or pears?", "pears"));
     expect(lines.some((l) => l.includes("Task 1: doing (resumed with the answer to ask 1-1)"))).toBe(true);
     // Asking again stamped the answer delivered.
     const delivered = withDb((db) => askRows(db).map(({ question, delivered_at }) => ({ question, delivered_at })));
@@ -1543,7 +1564,7 @@ describe("daemon and pull requests", () => {
       // The stored answer is recognised as Switch's by the line that wrote it; a developer's is not.
       expect(isAutomaticAnswer(answers()[0]!)).toBe(true);
       expect(isAutomaticAnswer("Approved. Automatic (Switch), not written by the developer: no")).toBe(false);
-      expect(starts()[1]!.args.slice(0, 2)).toEqual(["-p", resumePrompt("ready to check", nudge)]);
+      expect(starts()[1]!.prompt).toBe(resumePrompt("ready to check", nudge));
       expect(said("Task 1: doing (resumed with the answer to ask 1-1)")).toHaveLength(1);
       // The same commit still failing nudges nobody again.
       await rounds(8);
@@ -1655,7 +1676,7 @@ describe("daemon and pull requests", () => {
         expect(isAutomaticAnswer(nudge)).toBe(true);
         expect(said(`Task 1: merge conflicts on ${ONE}, agent nudged (1 of 3, ask 1-1)`)).toHaveLength(1);
         expect(answers()).toEqual([nudge, null]);
-        expect(starts()[1]!.args.slice(0, 2)).toEqual(["-p", resumePrompt("ready to check", nudge)]);
+        expect(starts()[1]!.prompt).toBe(resumePrompt("ready to check", nudge));
         await rounds(8);
         expect(said("agent nudged")).toHaveLength(1);
         expect(starts()).toHaveLength(2);
@@ -1725,7 +1746,7 @@ describe("several agents at once", () => {
     await until(allSettled(3), "all three to end");
     expect(mostAtOnce()).toBe(2);
     // The third started only after one of the first two had ended.
-    const events = records().map((r) => r.event);
+    const events = steps();
     expect(events.slice(0, 2)).toEqual(["start", "start"]);
     expect(events.indexOf("end")).toBeLessThan(events.lastIndexOf("start"));
     expect(lines[0]).toMatch(/up to 2 agents\)$/);
@@ -1745,7 +1766,7 @@ describe("several agents at once", () => {
     expect(mostAtOnce((r) => r.cwd === work)).toBe(1);
     expect(mostAtOnce()).toBe(2);
     // One and three start in the same tick, so their records land in either order; two comes after both.
-    const names = starts().map((r) => r.args[1]);
+    const names = starts().map((r) => r.prompt);
     expect(names.at(-1)).toBe("two");
     expect(names.slice(0, 2).sort()).toEqual(["one", "three"]);
   });
@@ -1761,7 +1782,7 @@ describe("several agents at once", () => {
     addTask("two", repo);
     await start(2);
     await until(allSettled(2), "both to end");
-    expect(records().map((r) => r.event)).toEqual(["start", "start", "end", "end"]);
+    expect(steps()).toEqual(["start", "start", "end", "end"]);
     expect(starts().map((r) => r.cwd).sort()).toEqual([
       join(home, "worktrees", "task-1"),
       join(home, "worktrees", "task-2"),
@@ -1928,7 +1949,7 @@ describe("notifications", () => {
   }
 });
 
-describe("daemon kept messages", () => {
+describe("daemon open channel", () => {
   const runs = (...plans: object[]) => {
     process.env.FAKE_AGENT_RUNS = JSON.stringify(plans);
   };
@@ -1942,29 +1963,101 @@ describe("daemon kept messages", () => {
   };
   const tell = (id: number, text: string) => withDb((db) => tellTask(db, id, text));
   const starts = () => records().filter((r) => r.event === "start");
-  const prompt = (r: AgentRecord) => r.args[1];
+  const late = () => records().filter((r) => r.event === "late");
   const waitingOn = (id: number, n: number) => () =>
     lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${id}-${n})`)) && runsOver();
-  const kept = (id: number) =>
+  const context = (id: number) =>
     withDb((db) => listConversation(db, id).filter((m) => m.kind === "developer" && m.answers === null));
+  const handedOver = (id: number) => () => context(id).every((m) => m.deliveredAt !== null);
 
-  it("gives a first start its kept messages after the description, then marks them handed over", async () => {
+  it("starts the agent without a prompt argument, on the channel's arguments", async () => {
+    addTask("fix the login bug");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    const [first] = starts();
+    expect(first!.args.slice(0, CHANNEL_ARGS.length + 1)).toEqual(["-p", ...CHANNEL_ARGS]);
+    expect(first!.args).not.toContain("fix the login bug");
+    expect(first!.prompt).toBe("fix the login bug");
+    expect(first!.messages).toEqual([]);
+  });
+
+  it("hands a message told during a run to that run's agent, and marks it on the echo", async () => {
+    runs({ sleepMs: 600, ask: "q" });
+    addTask("x");
+    await start();
+    await until(() => starts().length === 1, "the agent to start");
+    expect(tell(1, "also this")).toMatchObject({ outcome: "kept", running: true });
+    // Written within a poll, but the agent is in the middle of its action: not handed over yet.
+    await new Promise((r) => setTimeout(r, 150));
+    expect(context(1)[0]!.deliveredAt).toBeNull();
+    await until(waitingOn(1, 1), "the ask");
+    await until(handedOver(1), "the message to be marked");
+    expect(starts()[0]!.prompt).toBe("x");
+    expect(starts()[0]!.messages).toEqual([contextMessage("also this")]);
+    expect(contextMessage("also this")).toBe(`${CONTEXT_MESSAGE_HEADING}\n\nalso this`);
+    expect(lines.some((l) => l.includes("Task 1: message handed to its agent"))).toBe(true);
+  });
+
+  it("does not mark a message the agent never echoes, and gives it again in the next run", async () => {
+    runs({ sleepMs: 400, ask: "q", noEcho: true }, { ask: "done" });
+    addTask("x");
+    await start();
+    await until(() => starts().length === 1, "the agent to start");
+    tell(1, "also this");
+    await until(waitingOn(1, 1), "the ask");
+    expect(starts()[0]!.messages).toEqual([contextMessage("also this")]); // written, and not echoed
+    expect(context(1)[0]!.deliveredAt).toBeNull();
+    tell(1, "a");
+    await until(waitingOn(1, 2), "the second ask");
+    await until(handedOver(1), "the message to be marked");
+    expect(starts()[1]!.prompt).toBe(resumePrompt("q", "a"));
+    expect(starts()[1]!.messages).toEqual([contextMessage("also this")]);
+  });
+
+  it("keeps a message written but not echoed before the result for the next run, where it arrives once", async () => {
+    runs({ sleepMs: 400, lateTurn: true }, { ask: "done" }, { ask: "again" });
+    addTask("x");
+    await start();
+    await until(() => starts().length === 1, "the agent to start");
+    tell(1, "just before the end");
+    await until(settled(1), "task 1 to fail");
+    // The fake agent, like Claude Code, takes the line in a new turn after its result:
+    // that echo is not the hand-over, and the process is stopped, not left to work.
+    await until(() => late().length === 1, "the late echo");
+    expect(context(1)[0]!.deliveredAt).toBeNull();
+    expect(stateOf(1)).toMatchObject({ state: "failed", failureReason: "exited without asking" });
+    expect(starts()[0]!.messages).toEqual([]);
+    expect(records().filter((r) => r.event === "end")).toHaveLength(0); // stopped, it never ended by itself
+    withDb((db) => retryTask(db, 1));
+    await until(() => lines.some((l) => l.includes("waiting for the developer (ask 1-1)")), "the retried run to ask");
+    await until(handedOver(1), "the message to be marked");
+    expect(starts()[1]!.prompt).toBe(RETRY_PROMPT);
+    expect(starts()[1]!.messages).toEqual([contextMessage("just before the end")]);
+    tell(1, "ok");
+    await until(() => lines.some((l) => l.includes("waiting for the developer (ask 1-2)")), "the next ask");
+    await until(() => starts().length === 3 && starts()[2]!.prompt !== undefined, "the third run");
+    expect(starts()[2]!.messages).toEqual([]);
+    expect(late()).toHaveLength(1);
+  });
+
+  it("gives a first start its kept messages as lines after the description, in order", async () => {
     runs({ ask: "done" });
     withDb((db) => createTask(db, "write hello", work, undefined, "backlog"));
     expect(tell(1, "in capitals")).toMatchObject({ outcome: "kept", running: false });
+    tell(1, "and twice");
     await start();
     await new Promise((r) => setTimeout(r, 100));
-    expect(starts()).toHaveLength(0); // the message started nothing
-    expect(kept(1)[0]!.deliveredAt).toBeNull();
+    expect(starts()).toHaveLength(0); // the messages started nothing
+    expect(context(1).map((m) => m.deliveredAt)).toEqual([null, null]);
     withDb((db) => readyTask(db, 1));
     await until(waitingOn(1, 1), "task 1 to ask");
-    expect(prompt(starts()[0]!)).toBe(withKeptMessages("write hello", ["in capitals"]));
-    expect(prompt(starts()[0]!)).toContain(KEPT_MESSAGE_HEADING);
-    expect(kept(1)[0]!.deliveredAt).toMatch(/^\d{4}-/);
-    expect(lines.some((l) => l.includes("Task 1: doing (session ") && l.includes(", with 1 message(s))"))).toBe(true);
+    await until(handedOver(1), "the messages to be marked");
+    expect(starts()[0]!.prompt).toBe("write hello");
+    expect(starts()[0]!.messages).toEqual([contextMessage("in capitals"), contextMessage("and twice")]);
+    expect(lines.some((l) => l.includes("Task 1: doing (session ") && l.includes(", with 2 message(s))"))).toBe(true);
   });
 
-  it("gives a resume the answer, then the message sent after it, and the next run neither", async () => {
+  it("gives a resume the answer, then the message sent after it as a line, and the next run neither", async () => {
     runs({ ask: "tea or coffee?" }, { ask: "you chose tea" }, { ask: "again" });
     addTask("x");
     await start();
@@ -1974,27 +2067,15 @@ describe("daemon kept messages", () => {
     expect(tell(1, "with milk")).toMatchObject({ outcome: "kept", running: false });
     await start();
     await until(waitingOn(1, 2), "the second ask");
-    expect(prompt(starts()[1]!)).toBe(withKeptMessages(resumePrompt("tea or coffee?", "tea"), ["with milk"]));
+    expect(starts()[1]!.prompt).toBe(resumePrompt("tea or coffee?", "tea"));
+    expect(starts()[1]!.messages).toEqual([contextMessage("with milk")]);
     expect(tell(1, "thanks")).toMatchObject({ outcome: "answered", label: "1-2" });
     await until(waitingOn(1, 3), "the third ask");
-    expect(prompt(starts()[2]!)).toBe(resumePrompt("you chose tea", "thanks"));
+    expect(starts()[2]!.prompt).toBe(resumePrompt("you chose tea", "thanks"));
+    expect(starts()[2]!.messages).toEqual([]);
   });
 
-  it("keeps a message sent while the agent works for its next run, not the one at work", async () => {
-    runs({ sleepMs: 600, ask: "q" }, { ask: "done" });
-    addTask("x");
-    await start();
-    await until(() => starts().length === 1, "the agent to start");
-    expect(tell(1, "also this")).toMatchObject({ outcome: "kept", running: true });
-    await until(waitingOn(1, 1), "the first ask");
-    expect(kept(1)[0]!.deliveredAt).toBeNull();
-    tell(1, "a");
-    await until(waitingOn(1, 2), "the second ask");
-    expect(prompt(starts()[0]!)).toBe("x");
-    expect(prompt(starts()[1]!)).toBe(withKeptMessages(resumePrompt("q", "a"), ["also this"]));
-  });
-
-  it("gives a retry its kept messages after the interruption notice", async () => {
+  it("gives a retry its kept messages as lines after the interruption notice", async () => {
     runs({ exit: 1 }, { ask: "done" });
     addTask("x");
     await start();
@@ -2002,26 +2083,61 @@ describe("daemon kept messages", () => {
     expect(tell(1, "try the other way")).toMatchObject({ outcome: "kept", running: false });
     withDb((db) => retryTask(db, 1));
     await until(waitingOn(1, 1), "the retried run to ask");
-    expect(prompt(starts()[1]!)).toBe(withKeptMessages(RETRY_PROMPT, ["try the other way"]));
+    expect(starts()[1]!.prompt).toBe(RETRY_PROMPT);
+    expect(starts()[1]!.messages).toEqual([contextMessage("try the other way")]);
   });
 
-  it("gives a run restarted after an interruption its kept messages, once", async () => {
+  it("gives a run restarted after an interruption the message its killed run never took, once", async () => {
     runs({ sleepMs: 30000 }, { ask: "done" }, { ask: "again" });
     addTask("x");
     await start();
     await until(() => starts().length === 1, "the agent to start");
     tell(1, "context");
+    await new Promise((r) => setTimeout(r, 150)); // written to the agent, which is mid-action
     await daemons.pop()!.stop();
+    expect(context(1)[0]!.deliveredAt).toBeNull();
     await start();
     // The killed run never records its end: every later one does.
     const over = (n: number) => () =>
       lines.some((l) => l.includes(`Task 1: waiting for the developer (ask 1-${n})`)) &&
       records().filter((r) => r.event === "end").length === starts().length - 1;
     await until(over(1), "the restarted run to ask");
-    expect(prompt(starts()[1]!)).toBe(withKeptMessages(RETRY_PROMPT, ["context"]));
+    expect(starts()[1]!.prompt).toBe(RETRY_PROMPT);
+    expect(starts()[1]!.messages).toEqual([contextMessage("context")]);
     tell(1, "ok");
     await until(over(2), "the next ask");
-    expect(prompt(starts()[2]!)).toBe(resumePrompt("done", "ok"));
+    expect(starts()[2]!.prompt).toBe(resumePrompt("done", "ok"));
+    expect(starts()[2]!.messages).toEqual([]);
+  });
+
+  it("ends the run at the result line: the input is closed and the agent exits by itself", async () => {
+    runs({ ask: "q" });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "the ask");
+    // The fake agent exits only once its input is closed, and records its end then.
+    expect(records().filter((r) => r.event === "end")).toHaveLength(1);
+    expect(stateOf(1).state).toBe("attention");
+  });
+
+  it("fails a run whose process exits without a result line, as before", async () => {
+    runs({ noResult: true }, { noResult: true, exit: 2 });
+    addTask("x");
+    addTask("y");
+    await start();
+    await until(settled(2), "both tasks to fail");
+    expect(stateOf(1).failureReason).toBe("exited without asking");
+    expect(stateOf(2).failureReason).toBe("exit code 2");
+  });
+
+  it("stops an agent that does not exit once its turn is over and its input closed", async () => {
+    runs({ lingers: true });
+    addTask("x");
+    const started = await startDaemon({ pollMs: 20, print: (l) => lines.push(l), maxAgents: 1, exitGraceMs: 100 });
+    if ("alreadyRunning" in started) throw new Error("daemon already running");
+    daemons.push(started.daemon);
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe("exited without asking");
   });
 });
 
@@ -2043,8 +2159,8 @@ describe("daemon and dependencies", () => {
     }
   }
   const done = (id: number) => core((db) => closeTask(db, id, "done"));
-  /** The first argument after `-p` of each run started so far: a first run's is its task's description. */
-  const started = () => records().filter((r) => r.event === "start").map((r) => r.args[1]);
+  /** The prompt of each run started so far: a first run's is its task's description. */
+  const started = () => records().filter((r) => r.event === "start").map((r) => r.prompt);
   /** Ten polls: long enough for the daemon to have started anything it was going to. */
   const quiet = () => new Promise((r) => setTimeout(r, 200));
   const neverStarted = (id: number) => expect(stateOf(id)).toMatchObject({ state: "ready", sessionId: null });
