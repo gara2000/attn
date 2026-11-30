@@ -31,6 +31,7 @@ import {
   UnknownTaskError,
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
+import { BEFORE_URGENT } from "./asks.js";
 
 let home: string;
 let db: DatabaseSync;
@@ -57,11 +58,11 @@ describe("the schema step", () => {
     createTask(db, "an old task", home);
     const before = db.prepare("SELECT * FROM tasks").all();
     // The store as it was before the step: everything but the new table.
-    db.exec("DROP TABLE task_dependencies; PRAGMA user_version = 21");
+    db.exec(BEFORE_URGENT + "DROP TABLE task_dependencies; PRAGMA user_version = 21");
     db.close();
 
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 22 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 23 });
     expect(db.prepare("SELECT * FROM tasks").all()).toEqual(before);
     expect(rows()).toEqual([]);
     expect(listDependencies(db, 1)).toEqual([]);

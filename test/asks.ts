@@ -18,6 +18,11 @@ export const ASKS_TABLE = `CREATE TABLE asks (
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
 export const BACK_TO_ASKS = `DROP TABLE task_dependencies; DROP TABLE messages; ${ASKS_TABLE}`;
 
+/** Takes a database at the current version back to before step 23, which added `urgent` to messages. */
+export const BEFORE_URGENT = `DROP TRIGGER messages_fixed; ALTER TABLE messages DROP COLUMN urgent;
+  CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions ON messages
+  BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END; PRAGMA user_version = 22;`;
+
 /** One question of the messages table with its answer, in the shape an asks row had; `id` is the question's. */
 export interface AskRow {
   id: number;

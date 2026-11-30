@@ -10,11 +10,12 @@ import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { CHANNEL_ARGS, openChannel, readOutputLine, userLine } from "../dist/daemon/channel.js";
+import { CHANNEL_ARGS, interruptLine, openChannel, readOutputLine, userLine } from "../dist/daemon/channel.js";
 
 const bin = process.env.SWITCH_CLAUDE_BIN || "claude";
 const model = process.env.SWITCH_CHECK_MODEL || "haiku";
 const SLEEP_S = 8;
+const LONG_S = 60;
 const LIMIT_MS = 120_000;
 
 const dir = mkdtempSync(join(tmpdir(), "switch-check-claude-"));
@@ -116,16 +117,89 @@ async function afterTheTurn() {
   return t;
 }
 
+// Run 3, through the channel module: a message written during an action, then an
+// interrupt with a message behind it, and what the same process does after that.
+async function interrupted() {
+  const { child, exited } = start();
+  const t = { echoes: [] };
+  let reply = "";
+  let resolveResult;
+  const resultSeen = new Promise((resolve) => (resolveResult = resolve));
+  const channel = openChannel(
+    { input: child.stdin, output: child.stdout },
+    logFd,
+    (r) => {
+      t.result = Date.now();
+      t.pending = r.pending;
+      resolveResult();
+    },
+    () => {
+      t.cancelled = Date.now();
+      return true;
+    },
+  );
+  onLines(child, (m, line) => {
+    if (m.type === "assistant" && has(m, "tool_use") && t.action === undefined) {
+      t.action = Date.now();
+      setTimeout(() => channel.send("The second code word is KIWI.", () => t.echoes.push("plain")), 1500);
+      setTimeout(() => {
+        t.interrupt = Date.now();
+        channel.cutIn([
+          {
+            text: "The developer stopped your last action on purpose. Do not run it again. Reply with every code word you were told, and nothing else.",
+            taken: () => {
+              t.taken = Date.now();
+              t.echoes.push("urgent");
+            },
+          },
+        ]);
+      }, 3000);
+    }
+    if (readOutputLine(line)?.kind === "acknowledged") t.acknowledged ??= Date.now();
+    if (m.type === "result" && typeof m.result === "string") reply = m.result;
+  });
+  channel.send(
+    `The first code word is MANGO. Run this bash command once, in the foreground: \`node -e "setTimeout(()=>{}, ${LONG_S * 1000})"\`. When it has finished, reply with the single word FINISHED.`,
+  );
+  await Promise.race([resultSeen, exited]);
+  await exited;
+  channel.release();
+  return { t, reply };
+}
+
+// Run 4, on the raw lines: an interrupt sent once the turn is over.
+async function interruptAfterTheTurn() {
+  const { child, exited } = start();
+  const t = { results: 0, acknowledged: false };
+  let resolveFirst;
+  const first = new Promise((resolve) => (resolveFirst = resolve));
+  onLines(child, (_m, line) => {
+    const event = readOutputLine(line);
+    if (event?.kind === "acknowledged") t.acknowledged = true;
+    if (event?.kind === "result" && ++t.results === 1) resolveFirst();
+  });
+  child.stdin.on("error", () => undefined);
+  child.stdin.write(userLine("Reply with the single word HELLO.", randomUUID()));
+  await Promise.race([first, exited]);
+  child.stdin.write(interruptLine(randomUUID()));
+  await sleep(3000);
+  child.stdin.end();
+  await exited;
+  return t;
+}
+
 let version = "unknown version";
 try {
   version = execFileSync(bin, ["--version"], { encoding: "utf8" }).trim();
 } catch {
   // the runs below say what is wrong
 }
-console.log(`Checking the open channel against ${bin} (${version}), model ${model}. About a minute.`);
+console.log(`Checking the open channel against ${bin} (${version}), model ${model}. About two minutes.`);
 
 const one = await duringAnAction();
 const two = await afterTheTurn();
+const three = await interrupted();
+const four = await interruptAfterTheTurn();
 closeSync(logFd);
 
 const { t } = one;
@@ -161,6 +235,26 @@ const facts = [
     "A line not taken before the result line starts a new turn, even with the input closed (why the daemon stops the process when one is outstanding)",
     two.lateEcho !== undefined && two.results === 2,
     `late line taken: ${two.lateEcho !== undefined}, result lines: ${two.results}, exit ${s(two.closed, two.exited)} after its input was closed`,
+  ],
+  [
+    "An interrupt is acknowledged, cancels the action in progress, and ends the turn with a result line of its own (error_during_execution)",
+    three.t.acknowledged !== undefined && three.t.cancelled !== undefined && three.t.cancelled - three.t.interrupt < 5000,
+    `acknowledged after ${s(three.t.interrupt, three.t.acknowledged)}, turn ended after ${s(three.t.interrupt, three.t.cancelled)}, ${s(three.t.action, three.t.interrupt)} into a ${LONG_S} s action`,
+  ],
+  [
+    "After that the same process carries on with its context: the lines queued by then start one turn, in the order written",
+    three.t.taken !== undefined &&
+      three.t.taken - three.t.interrupt < (LONG_S - 10) * 1000 &&
+      three.t.echoes.join() === "plain,urgent" &&
+      three.t.pending === 0 &&
+      /MANGO/i.test(three.reply) &&
+      /KIWI/i.test(three.reply),
+    `taken ${s(three.t.interrupt, three.t.taken)} after the interrupt, order: ${three.t.echoes.join(", ") || "none"}, left: ${three.t.pending}, reply: ${JSON.stringify(three.reply.slice(0, 60))}`,
+  ],
+  [
+    "An interrupt sent once the turn is over is acknowledged and adds no result line",
+    four.acknowledged && four.results === 1,
+    `acknowledged: ${four.acknowledged}, result lines: ${four.results}`,
   ],
 ];
 

@@ -7,7 +7,7 @@ Call \`ask\` when you need a decision, information or approval: a plain question
 
 Long material (a plan, findings, a long report) goes in a doc: write it with \`doc_write\` (\`mcp__switch__doc_write\`), keep the ask to a few lines, and name the doc in it by its title. Write docs on your own task (the default). Put one among the project's docs (scope \`project\`) only when the developer or the task explicitly asks for it. The project's docs may hold context for your task, so list them with \`doc_list\` and read the relevant ones with \`doc_read\` before you start.
 
-While you work, the developer may send you a message: it reaches you when your current action ends, under a line saying it is from the developer. It is not an answer to a question: take it into account from then on and carry on with the task.
+While you work, the developer may send you a message: it reaches you when your current action ends, under a line saying it is from the developer. It is not an answer to a question: take it into account from then on and carry on with the task. An urgent one stops your current action first and says so: read it before doing anything else.
 
 After calling \`ask\`, stop immediately: end your turn without doing anything else. Never end your turn without having called \`ask\`. A task whose agent stops without asking is marked failed.`;
 
@@ -113,6 +113,17 @@ Merge the base branch into your branch (\`git fetch\`, then \`git merge origin/<
 // whether it was kept from before the run or arrives while the agent works.
 export const CONTEXT_MESSAGE_HEADING =
   "A message from the developer, sent while you work. It is not an answer to a question: take it into account from now on.";
+
+// The fixed line over an urgent message (`task tell --now`), for which the agent's
+// action was stopped. Claude Code tells the agent, as the stopped action's result,
+// that the user rejected it and to wait: this says why, and to carry on.
+export const URGENT_MESSAGE_HEADING =
+  "An urgent message from the developer, who stopped your last action on purpose to give it to you. It is not an answer to a question. Read it before doing anything else, then carry on with the task in the light of it. Do not repeat the stopped action unless it still makes sense.";
+
+// An urgent message as the agent gets it, its action having been stopped for it.
+export function urgentMessage(body: string): string {
+  return `${URGENT_MESSAGE_HEADING}\n\n${body}`;
+}
 
 // A context message as the agent gets it, on a line of its own after the run's
 // prompt: the heading, then what the developer wrote.
