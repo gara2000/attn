@@ -2373,6 +2373,7 @@ describe("daemon cutting in", () => {
     plain("the first");
     await until(asked(2), "the second ask");
     expect(starts()[1]!.prompt).toBe(resumePrompt("which one?", "the first"));
+    await until(handedOver, "the message to be handed over");
     // Nothing was stopped for it there: the plain heading.
     expect(starts()[1]!.messages).toEqual([contextMessage("cut")]);
     neverFailed();
@@ -2387,6 +2388,7 @@ describe("daemon cutting in", () => {
     expect(stateOf(1).state).toBe("ready");
     await start();
     await until(asked(1), "the ask");
+    await until(handedOver, "the message to be handed over");
     expect(starts()).toHaveLength(2);
     expect(starts()[1]!.messages).toEqual([contextMessage("cut")]);
   });
