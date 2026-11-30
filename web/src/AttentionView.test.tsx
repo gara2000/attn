@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { App } from "./App.js";
 import type { OpenAskSummary, TaskDetail } from "./api.js";
 
@@ -120,6 +120,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** Where the page is now: the path and what follows it. */
+let address = "";
+function Probe() {
+  const { pathname, search } = useLocation();
+  address = pathname + search;
+  return null;
+}
+
 /** The whole application at `address`, as main.tsx sets it up. */
 function open(address = "/attention") {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retryDelay: 1 } } });
@@ -127,6 +135,7 @@ function open(address = "/attention") {
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[address]}>
         <App />
+        <Probe />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -336,6 +345,84 @@ describe("the number of asks waiting", () => {
     asks = [ask(9)];
     changed();
     await waitFor(() => expect(document.title).toBe("(1) Switch"));
+  });
+});
+
+describe("the Attention screen's choice of kind", () => {
+  const choices = () => within(screen.getByRole("group", { name: "Kind of ask" })).getAllByRole("button");
+  const names = () => choices().map((b) => b.textContent);
+  const pressed = () => choices().filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.textContent);
+  const choose = (name: string) => fireEvent.click(within(screen.getByRole("group", { name: "Kind of ask" })).getByRole("button", { name }));
+  const mixed = () => [ask(3), ask(4, { kind: "plan" }), ask(5, { kind: "handback" }), ask(6, { kind: "plan" })];
+
+  it("counts the asks of each kind and shows only the chosen kind, oldest first, the choice kept in the address", async () => {
+    asks = mixed();
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1", "4-1", "5-1", "6-1"]));
+    expect(names()).toEqual(["All (4)", "Question (1)", "Plan (2)", "Handback (1)"]);
+    expect(pressed()).toEqual(["All (4)"]);
+    expect(address).toBe("/attention");
+
+    choose("Plan (2)");
+    expect(shown()).toEqual(["4-1", "6-1"]);
+    expect(pressed()).toEqual(["Plan (2)"]);
+    expect(address).toBe("/attention?kind=plan");
+    choose("Handback (1)");
+    expect(shown()).toEqual(["5-1"]);
+    expect(address).toBe("/attention?kind=handback");
+    choose("Question (1)");
+    expect(shown()).toEqual(["3-1"]);
+    choose("All (4)");
+    expect(shown()).toEqual(["3-1", "4-1", "5-1", "6-1"]);
+    expect(address).toBe("/attention");
+  });
+
+  it("opens on the kind in the address; one that is not a kind shows all", async () => {
+    asks = mixed();
+    open("/attention?kind=plan");
+    await waitFor(() => expect(shown()).toEqual(["4-1", "6-1"]));
+    expect(pressed()).toEqual(["Plan (2)"]);
+    cleanup();
+    open("/attention?kind=review");
+    await waitFor(() => expect(shown()).toEqual(["3-1", "4-1", "5-1", "6-1"]));
+    expect(pressed()).toEqual(["All (4)"]);
+  });
+
+  it("says when no ask of the chosen kind waits, the choices staying in place", async () => {
+    asks = [ask(3), ask(5, { kind: "handback" })];
+    open("/attention?kind=plan");
+    expect(await screen.findByText("No plan is waiting for you.")).toBeTruthy();
+    expect(shown()).toEqual([]);
+    expect(names()).toEqual(["All (2)", "Question (1)", "Plan (0)", "Handback (1)"]);
+    choose("All (2)");
+    expect(shown()).toEqual(["3-1", "5-1"]);
+  });
+
+  it("keeps the choice when an ask is answered; the counts follow and the header counts the whole queue", async () => {
+    asks = mixed();
+    open("/attention?kind=plan");
+    await waitFor(() => expect(shown()).toEqual(["4-1", "6-1"]));
+    press("4-1", "Approve");
+    await waitFor(() => expect(shown()).toEqual(["6-1"]));
+    expect(names()).toEqual(["All (3)", "Question (1)", "Plan (1)", "Handback (1)"]);
+    expect(pressed()).toEqual(["Plan (1)"]);
+    expect(address).toBe("/attention?kind=plan");
+    expect(screen.getByRole("link", { name: /^Attention/ }).textContent).toBe("Attention (3)");
+    expect(document.title).toBe("(3) Switch");
+    // The last plan answered: the kind is empty, the rest still waits.
+    press("6-1", "Approve");
+    expect(await screen.findByText("No plan is waiting for you.")).toBeTruthy();
+    expect(names()).toEqual(["All (2)", "Question (1)", "Plan (0)", "Handback (1)"]);
+    // A new plan arrives by itself.
+    asks = [...asks, ask(9, { kind: "plan" })];
+    changed();
+    await waitFor(() => expect(shown()).toEqual(["9-1"]));
+  });
+
+  it("offers no choice when nothing waits at all", async () => {
+    open("/attention?kind=plan");
+    expect(await screen.findByText("Nothing is waiting for you.")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Kind of ask" })).toBeNull();
   });
 });
 

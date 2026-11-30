@@ -1182,14 +1182,16 @@ export function openAskFor(db: DatabaseSync, taskId: number): Ask | undefined {
 
 // Every open ask whose task is waiting in Attention, oldest first, with its task's
 // description. The open ask of a closed task stays in the table but is not listed.
-export function listOpenAsks(db: DatabaseSync): OpenAsk[] {
+// With `kind`, only the asks of that kind; one recorded before kinds existed is a `question`.
+export function listOpenAsks(db: DatabaseSync, kind?: AskKind): OpenAsk[] {
+  if (kind !== undefined && !ASK_KINDS.includes(kind)) throw new UnknownAskKindError(kind);
   const rows = db
     .prepare(
       `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, t.description, p.name AS project
        FROM messages q JOIN tasks t ON t.id = q.task_id JOIN projects p ON p.id = t.project_id
-       WHERE ${OPEN_Q} AND t.state = 'attention' ORDER BY q.id ASC`,
+       WHERE ${OPEN_Q} AND t.state = 'attention' AND (? IS NULL OR COALESCE(q.ask_kind, 'question') = ?) ORDER BY q.id ASC`,
     )
-    .all() as unknown as (AskRow & { description: string; project: string })[];
+    .all(kind ?? null, kind ?? null) as unknown as (AskRow & { description: string; project: string })[];
   return rows.map((r) => ({ ...toAsk(r), taskDescription: r.description, taskProject: r.project }));
 }
 

@@ -50,6 +50,15 @@ test("an answer typed in the page resumes the agent, and its next ask arrives", 
   await expect(first.locator("strong")).toHaveText("coffee");
   // The fake agent asks without a kind: a question.
   await expect(first.locator("[data-field=ask-kind]")).toHaveText("question");
+  // The queue narrowed to one kind, the choice in the address, and back to all.
+  await page.getByRole("button", { name: "Plan (0)" }).click();
+  await expect(page.getByText("No plan is waiting for you.")).toBeVisible();
+  await expect(page).toHaveURL(/\/attention\?kind=plan$/);
+  await expect(first).toHaveCount(0);
+  await page.getByRole("button", { name: "Question (1)" }).click();
+  await expect(first).toBeVisible();
+  await page.getByRole("button", { name: "All (1)" }).click();
+  await expect(page).toHaveURL(/\/attention$/);
   await expect(page).toHaveTitle("(1) Switch");
   await expect(page.getByRole("link", { name: "Attention (1)" })).toBeVisible();
 
