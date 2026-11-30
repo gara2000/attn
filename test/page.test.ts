@@ -495,6 +495,37 @@ describe("the board's API", () => {
     expect((await get(`${daemon.pageUrl}/api/tasks/${id}`)).body).toMatchObject({ id, state: "backlog", triage: true });
   });
 
+  it("says what holds a task on its card, and in full what it depends on and what needs it", async () => {
+    const daemon = await start();
+    const ids = withDb((db) => {
+      addProject(db, "demo");
+      const base = createTask(db, "# The base\n\nmore", work, undefined, "backlog", "demo").id;
+      const met = createTask(db, "Already done", work, undefined, "backlog").id;
+      closeTask(db, met, "done");
+      const held = createTask(db, "Held", work, undefined, "ready", undefined, [base, met]).id;
+      const waiting = createTask(db, "In the backlog", work, undefined, "backlog", undefined, [base]).id;
+      return { base, met, held, waiting };
+    });
+    const ref = (id: number, project: string, state: string, title: string) => ({ id, project, state, title });
+    const base = ref(ids.base, "demo", "backlog", "The base");
+
+    const cards = (await get(`${daemon.pageUrl}/api/tasks`)).body as { id: number; heldBy: unknown[] }[];
+    expect(cards.map((c) => [c.id, c.heldBy])).toEqual([[ids.base, []], [ids.held, [base]], [ids.waiting, []]]);
+
+    expect((await get(`${daemon.pageUrl}/api/tasks/${ids.held}`)).body).toMatchObject({
+      dependsOn: [base, ref(ids.met, "default", "done", "Already done")],
+      neededBy: [],
+      heldBy: [base],
+    });
+    expect((await get(`${daemon.pageUrl}/api/tasks/${ids.base}`)).body).toMatchObject({
+      dependsOn: [],
+      neededBy: [ref(ids.held, "default", "ready", "Held"), ref(ids.waiting, "default", "backlog", "In the backlog")],
+      heldBy: [],
+    });
+    // A Backlog task depends on the base and is not held by it.
+    expect((await get(`${daemon.pageUrl}/api/tasks/${ids.waiting}`)).body).toMatchObject({ dependsOn: [base], heldBy: [] });
+  });
+
   it("answers GET /api/tasks with every active project's open tasks, each as its card", async () => {
     const daemon = await start();
     const made = fixture();
@@ -511,6 +542,7 @@ describe("the board's API", () => {
         model: "haiku",
         stateSince: since,
         triage: false,
+        heldBy: [],
       },
       {
         id: made.other,
@@ -521,6 +553,7 @@ describe("the board's API", () => {
         model: null,
         stateSince: expect.any(String),
         triage: false,
+        heldBy: [],
       },
     ]);
   });
@@ -619,6 +652,9 @@ describe("the task's API", () => {
       state: "attention",
       stateSince: expect.any(String),
       triage: false,
+      dependsOn: [],
+      neededBy: [],
+      heldBy: [],
       createdAt: expect.any(String),
       title: "Fruit",
       description: DESCRIPTION,

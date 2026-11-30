@@ -99,7 +99,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 21; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 22; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("task", "list").err).toBe("");
@@ -1554,7 +1554,7 @@ describe("cli", () => {
       expect(run("task", "edit", "99", "--model", "opus")).toMatchObject(refused("Task 99 does not exist.\n"));
       for (const args of [["1"], ["--model", "opus"], ["x", "--model", "opus"], ["1", "2", "--model", "opus"], ["1", "--model", "opus", "--default-model"]]) {
         expect(run("task", "edit", ...args), args.join(" ")).toMatchObject(
-          refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]\n'),
+          refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on]\n'),
         );
       }
       run("task", "close", "1");
@@ -1590,7 +1590,7 @@ describe("cli", () => {
         refused(`Cannot read ${join(home, "nope.md")}: ENOENT\n`),
       );
       expect(run("task", "edit", "1", "--description", "x", "--description-file", empty)).toMatchObject(
-        refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]\n'),
+        refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on]\n'),
       );
       expect(run("task", "show", "1").out).toContain("a");
       run("task", "close", "1");
@@ -1774,6 +1774,197 @@ describe("cli", () => {
       expect(run("project", "remove", "demo")).toMatchObject(ok("Removed project demo.\n"));
     });
   });
+});
+
+// ADR 0007, for the terminal: --depends-on, --no-depends-on, and what list and show say.
+describe("dependencies", () => {
+  const create = (...args: string[]) => runIn(home, "task", "create", ...args);
+  function core<T>(use: (db: ReturnType<typeof openDatabase>) => T): T {
+    process.env.SWITCH_HOME = home;
+    const db = openDatabase();
+    try {
+      return use(db);
+    } finally {
+      db.close();
+      process.env.SWITCH_HOME = RUN_HOME;
+    }
+  }
+  const dependencies = () =>
+    core((db) => db.prepare("SELECT task_id, depends_on FROM task_dependencies ORDER BY 1, 2").all());
+
+  it("creates a task that depends on others and says on what, with each task's state", () => {
+    create("--backlog", "one");
+    create("two");
+    const made = create("--depends-on", "1,2", "three");
+    expect(made).toMatchObject({ code: 0, err: "" });
+    expect(made.out).toBe(`Created task default#3 (ready) in ${home}\nDepends on: default#1 (backlog), default#2 (ready)\n`);
+    expect(dependencies()).toEqual([
+      { task_id: 3, depends_on: 1 },
+      { task_id: 3, depends_on: 2 },
+    ]);
+    // Without the option, nothing more is said.
+    expect(create("four").out).toBe(`Created task default#4 (ready) in ${home}\n`);
+  });
+
+  it("ends a held task's line with the tasks not yet Done, and no other line", () => {
+    create("--backlog", "one");
+    create("--backlog", "two");
+    create("--depends-on", "1,2", "three");
+    create("--backlog", "--depends-on", "1", "in the backlog");
+    expect(run("task", "list").out).toBe(
+      "default#1  backlog  one\n" +
+        "default#2  backlog  two\n" +
+        "default#3  ready    three  (depends on default#1, default#2)\n" +
+        "default#4  backlog  in the backlog\n",
+    );
+    run("task", "close", "1");
+    expect(run("task", "list").out).toContain("default#3  ready    three  (depends on default#2)\n");
+    run("task", "close", "2");
+    expect(run("task", "list").out).toBe("default#3  ready    three\ndefault#4  backlog  in the backlog\n");
+  });
+
+  it("shows what a task depends on and what needs it, each with its state", () => {
+    addProjectNamed("demo");
+    create("--backlog", "--project", "demo", "one");
+    create("--depends-on", "1", "two");
+    const held = run("task", "show", "2").out.split("\n");
+    expect(held.slice(1, 4)).toEqual([
+      "Project: default",
+      "Depends on: demo#1 (backlog)",
+      "Held: waiting for demo#1 to be Done.",
+    ]);
+    const needed = run("task", "show", "1").out;
+    expect(needed).toContain("\nNeeded by: default#2 (ready)\n");
+    expect(needed).not.toContain("Depends on");
+    // Met: the dependency stays listed, and nothing holds the task.
+    run("task", "close", "1");
+    const met = run("task", "show", "2").out;
+    expect(met).toContain("\nDepends on: demo#1 (done)\n");
+    expect(met).not.toContain("Held");
+    // A task with neither says neither.
+    create("three");
+    expect(run("task", "show", "3").out).not.toMatch(/Depends on|Needed by|Held/);
+  });
+
+  it("calls out a dropped dependency in words, with the two ways out", () => {
+    create("--backlog", "one");
+    create("--depends-on", "1", "two");
+    create("--backlog", "--depends-on", "1", "three");
+    run("task", "close", "1", "--drop");
+    const held = run("task", "show", "2").out;
+    expect(held).toContain("\nDepends on: default#1 (dropped)\n");
+    expect(held).toContain(
+      "\nHeld by a dropped task: default#1 was dropped, so this task will not start. " +
+        "Remove the dependency (switch task edit 2 --no-depends-on) or drop this task (switch task close 2 --drop).\n",
+    );
+    expect(held).not.toContain("Held: waiting");
+    expect(run("task", "show", "3").out).toContain(
+      "\nDepends on a dropped task: default#1 was dropped, so this task will not start when made Ready. ",
+    );
+    expect(run("task", "list").out).toContain("default#2  ready    two  (depends on default#1)\n");
+    // Freed: the line goes with the dependency.
+    expect(run("task", "edit", "2", "--no-depends-on")).toMatchObject({ code: 0, out: "Task 2 depends on nothing now.\n" });
+    expect(run("task", "show", "2").out).not.toMatch(/Depends on|Held/);
+    expect(run("task", "list").out).toContain("default#2  ready    two\n");
+    expect(dependencies()).toEqual([{ task_id: 3, depends_on: 1 }]);
+  });
+
+  it("replaces the list with edit --depends-on and clears it with --no-depends-on, on a started task too", () => {
+    create("--backlog", "one");
+    create("--backlog", "two");
+    create("--depends-on", "1", "three");
+    expect(run("task", "edit", "3", "--depends-on", "2")).toMatchObject({
+      code: 0,
+      out: "Task 3 depends on default#2 (backlog). It is held until default#2 is Done.\n",
+    });
+    expect(dependencies()).toEqual([{ task_id: 3, depends_on: 2 }]);
+    // Together with another change, in one command.
+    const both = run("task", "edit", "3", "--depends-on", "1, 2", "--model", "opus");
+    expect(both.out).toBe(
+      "Task 3 runs on model opus (was the default).\n" +
+        "Task 3 depends on default#1 (backlog), default#2 (backlog). It is held until default#1, default#2 are Done.\n",
+    );
+    expect(run("task", "edit", "3", "--no-depends-on").out).toBe("Task 3 depends on nothing now.\n");
+    expect(dependencies()).toEqual([]);
+    // A started task takes dependencies and is not held by them.
+    core((db) => claimNextReadyTask(db));
+    expect(run("task", "edit", "3", "--depends-on", "1").out).toBe(
+      "Task 3 depends on default#1 (backlog). It has already started, so it is not held.\n",
+    );
+    expect(run("task", "show", "3").out).not.toContain("Held");
+    // A Backlog task is not held either, and is not said to have started.
+    expect(run("task", "edit", "2", "--depends-on", "1").out).toBe("Task 2 depends on default#1 (backlog).\n");
+  });
+
+  it.each([
+    ["a task that does not exist", ["--depends-on", "1,9"], "Task 9 does not exist.\n"],
+    ["the task itself", ["--depends-on", "2"], "Task 2 cannot depend on itself.\n"],
+    [
+      "a circle, named",
+      ["--depends-on", "3"],
+      "That would close a circle: default#2 depends on default#3, which depends on default#2. Nothing was changed.\n",
+    ],
+    ["something that is not a list of numbers", ["--depends-on", "1,two"], "--depends-on takes task numbers separated by commas, as in 25,30.\n"],
+    ["an empty list", ["--depends-on", ""], "--depends-on takes task numbers separated by commas, as in 25,30.\n"],
+  ])("refuses to make a task depend on %s, changing nothing", (_, options, message) => {
+    create("--backlog", "one");
+    create("--backlog", "--depends-on", "1", "two");
+    create("--backlog", "--depends-on", "2", "three");
+    const before = dependencies();
+    expect(run("task", "edit", "2", ...options, "--model", "opus")).toEqual({ code: 1, out: "", err: message });
+    expect(dependencies()).toEqual(before);
+    expect(core((db) => listTasks(db)[1]!.model)).toBeNull();
+  });
+
+  it("refuses both options at once, a closed task, and a task that does not exist", () => {
+    create("--backlog", "one");
+    create("--backlog", "two");
+    const both = run("task", "edit", "2", "--depends-on", "1", "--no-depends-on");
+    expect(both).toMatchObject({ code: 1, out: "" });
+    expect(both.err).toContain("[--depends-on <id>,<id> | --no-depends-on]");
+    run("task", "close", "2");
+    expect(run("task", "edit", "2", "--depends-on", "1")).toEqual({ code: 1, out: "", err: "Task 2 is already closed (done).\n" });
+    expect(run("task", "edit", "7", "--no-depends-on")).toEqual({ code: 1, out: "", err: "Task 7 does not exist.\n" });
+    expect(dependencies()).toEqual([]);
+  });
+
+  it("creates nothing when a dependency does not exist or is not a number", () => {
+    create("--backlog", "one");
+    expect(create("--depends-on", "1,5", "two")).toEqual({ code: 1, out: "", err: "Task 5 does not exist.\n" });
+    expect(create("--depends-on", "one", "two")).toMatchObject({ code: 1, out: "" });
+    expect(core((db) => listTasks(db, { all: true }))).toHaveLength(1);
+  });
+
+  it("accepts a Done task, already met, and a Dropped one, which holds", () => {
+    create("--backlog", "done");
+    create("--backlog", "dropped");
+    run("task", "close", "1");
+    run("task", "close", "2", "--drop");
+    expect(create("--depends-on", "1", "met").out).toContain("Depends on: default#1 (done)\n");
+    expect(create("--depends-on", "2", "stuck").out).toContain("Depends on: default#2 (dropped)\n");
+    expect(run("task", "list").out).toBe("default#3  ready  met\ndefault#4  ready  stuck  (depends on default#2)\n");
+  });
+
+  it("keeps dependencies when a task moves to another project", () => {
+    addProjectNamed("demo");
+    create("--backlog", "one");
+    create("--depends-on", "1", "two");
+    run("task", "move", "1", "demo");
+    expect(run("task", "list").out).toContain("default#2  ready    two  (depends on demo#1)\n");
+    expect(run("task", "show", "1").out).toContain("\nNeeded by: default#2 (ready)\n");
+  });
+
+  it("names the options in the help", () => {
+    const help = run("--help").out;
+    expect(help).toContain("[--depends-on <id>,<id>]");
+    expect(help).toContain("[--depends-on <id>,<id> | --no-depends-on]");
+    expect(help).toMatch(/held \(not started\) until each of\s+them is Done/);
+    expect(run("task").err).toContain("[--depends-on <id>,<id> | --no-depends-on]");
+  });
+
+  function addProjectNamed(name: string): void {
+    core((db) => addProject(db, name));
+  }
 });
 
 describe("task watch", () => {
