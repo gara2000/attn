@@ -155,7 +155,7 @@ export const asksQuery = {
   queryFn: () => getJson<OpenAskSummary[]>("/api/asks"),
 };
 
-/** Tell task `id` something: waiting on a question, it is the answer and the agent resumes; otherwise it is kept for its next run. */
+/** Tell task `id` something: waiting on a question, it is the answer and the agent resumes; with its agent at work, the agent gets it when its current action ends; otherwise it is kept for its next run. */
 export const tellTask = (id: number, text: string) =>
   postJson<MessageResponse>(`/api/tasks/${id}/messages`, { text } satisfies MessageRequest);
 

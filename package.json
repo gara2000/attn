@@ -13,6 +13,7 @@
     "switch": "dist/cli.js"
   },
   "scripts": {
+    "check:claude": "tsc && node scripts/check-claude-channel.mjs",
     "build": "tsc && vite build -c web/vite.config.ts --logLevel warn && node scripts/write-build-info.mjs",
     "dev:web": "vite -c web/vite.config.ts",
     "install-global": "npm run build && f=$(npm pack --silent) && { npm install -g ./$f; s=$?; rm -f $f; exit $s; }",

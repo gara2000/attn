@@ -28,12 +28,14 @@ import {
   isDirectory,
   markDelivered,
   markHandedOver,
+  undeliveredContext,
   MAX_CI_NUDGES,
   nudgeForFailedChecks,
   openDatabase,
   recordWorktree,
   switchHome,
   type ClaimedTask,
+  type KeptMessage,
   type Task,
 } from "../core/index.js";
 import { DEFAULT_MAX_AGENTS, isAlive, pagePortFrom, removeDaemonInfo, writeDaemonInfo } from "./control.js";
@@ -48,7 +50,8 @@ import {
 } from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { pullRequestStatus } from "./github.js";
-import { RETRY_PROMPT, agentInstructions, ciFailureAnswer, conflictAnswer, resumePrompt, withKeptMessages } from "./instructions.js";
+import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
+import { RETRY_PROMPT, agentInstructions, ciFailureAnswer, conflictAnswer, contextMessage, resumePrompt } from "./instructions.js";
 import { askTitle, createNotifier, failureTitle } from "./notify.js";
 
 export interface DaemonOptions {
@@ -64,6 +67,8 @@ export interface DaemonOptions {
   maxAgents?: number;
   /** The web page's port on 127.0.0.1; 0 takes any free port. Default: SWITCH_PORT, else 4747. */
   pagePort?: number;
+  /** Milliseconds an agent has to exit once its turn is over and its input closed, before it is stopped. Default 10000. */
+  exitGraceMs?: number;
 }
 
 export interface Daemon {
@@ -153,30 +158,25 @@ async function stopLeftoverAgents(runs: string): Promise<string[]> {
   return told;
 }
 
-function describeExit(code: number | null, signal: NodeJS.Signals | null): string {
+// Why a run that ended without an open question failed. With a result line the
+// turn ended by itself: Claude Code's own account when the result is an error (a
+// model it rejects, for one), else its exit code if that says something, and
+// however the process then went (the daemon may have stopped it) does not matter.
+// Without one the process died mid-turn.
+function describeEnd(
+  result: TurnResult | undefined,
+  stopped: boolean,
+  code: number | null,
+  signal: NodeJS.Signals | null,
+): string {
+  if (result !== undefined) {
+    if (result.error !== undefined) return result.error;
+    // Stopped by the daemon after its turn: its exit code says only that.
+    return !stopped && code !== null && code !== 0 ? `exit code ${code}` : "exited without asking";
+  }
   if (code === 0) return "exited without asking";
   if (code !== null) return `exit code ${code}`;
   return `killed by ${signal}`;
-}
-
-/**
- * Claude Code's own account of why a run that exited on its own did no work, when the last line of
- * its log is a result marked as an error (a model it rejects, for one); otherwise undefined.
- */
-function lastResultError(logPath: string): string | undefined {
-  try {
-    const lines = readFileSync(logPath, "utf8").split("\n").filter((l) => l.trim() !== "");
-    const last = JSON.parse(lines[lines.length - 1] ?? "") as {
-      type?: unknown;
-      is_error?: unknown;
-      result?: unknown;
-    };
-    if (last.type !== "result" || last.is_error !== true || typeof last.result !== "string") return undefined;
-    const text = last.result.replace(/\s+/g, " ").trim();
-    return text === "" ? undefined : text;
-  } catch {
-    return undefined;
-  }
 }
 
 export async function startDaemon(options: DaemonOptions = {}): Promise<StartResult> {
@@ -257,7 +257,17 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   let stopping = false;
   // The running agents, by task id. `busyDir` is the directory a task without a
   // worktree works in: no other such task may run there until this one ends.
-  const agents = new Map<number, { child: ChildProcess; finished: Promise<void>; busyDir?: string }>();
+  // `tell` hands a context message to the agent over its channel; `told` holds the
+  // ids of those written in this run, echoed or not, so none is written twice.
+  interface Agent {
+    child: ChildProcess;
+    finished: Promise<void>;
+    busyDir?: string;
+    told: Set<number>;
+    tell(message: KeptMessage): void;
+  }
+  const agents = new Map<number, Agent>();
+  const exitGraceMs = options.exitGraceMs ?? 10_000;
 
   // Closed tasks whose worktree was left because it had changes, told once per run.
   const keptWorktrees = new Set<number>();
@@ -349,62 +359,101 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       }),
       { mode: 0o600 },
     );
-    // The prompt stays right after -p: --mcp-config takes a list and would swallow it.
-    // A resumed or retried run continues the existing session: Claude Code refuses
-    // --session-id for it.
-    // The developer's kept messages go after the prompt, whichever kind of run this is.
-    const prompt = (base: string) => withKeptMessages(base, kept.map((m) => m.body));
-    const args =
-      resume !== undefined
-        ? ["-p", prompt(resumePrompt(resume.question, resume.answer)), "--resume", task.sessionId!]
-        : retry
-          ? ["-p", prompt(RETRY_PROMPT), "--resume", task.sessionId!]
-          : ["-p", prompt(task.description), "--session-id", task.sessionId!];
-    args.push(
-      "--output-format",
-      "stream-json",
-      "--verbose",
-      "--dangerously-skip-permissions",
-    );
+    // No prompt argument: it is the first line written on the open channel, and the
+    // developer's kept messages follow as lines of their own, whichever kind of run
+    // this is. A resumed or retried run continues the existing session: Claude Code
+    // refuses --session-id for it.
+    const prompt =
+      resume !== undefined ? resumePrompt(resume.question, resume.answer) : retry ? RETRY_PROMPT : task.description;
+    const args = ["-p", ...CHANNEL_ARGS, "--dangerously-skip-permissions"];
     if (model) args.push("--model", model);
     // The same text on every run of the task: the code routine too when it has a worktree.
     args.push("--append-system-prompt", agentInstructions(branch), "--mcp-config", mcpConfig);
+    args.push(resume !== undefined || retry ? "--resume" : "--session-id", task.sessionId!);
 
     const child = spawn(process.env.SWITCH_CLAUDE_BIN || "claude", args, {
       cwd,
-      stdio: ["ignore", logFd, logFd],
+      stdio: ["pipe", "pipe", logFd],
     });
     // Recorded so the next daemon can stop this agent if this one dies without doing so.
     const runPidFile = join(home, "runs", `task-${task.id}.pid`);
     if (child.pid !== undefined) writeFileSync(runPidFile, `${child.pid}\n${task.sessionId}\n`);
-    // Launched: the kept messages are in its prompt, handed over once and for all.
-    if (child.pid !== undefined) markHandedOver(db, kept.map((m) => m.id));
+
+    // The run is over when its result line arrives, not when the process exits: the
+    // channel has closed the input by then, and the process is given `exitGraceMs`
+    // to go. With a line written and not echoed it is stopped at once instead:
+    // Claude Code would start a new turn with that line, on a run that is over.
+    // Such a message stays not handed over and goes first in the next run.
+    let result: TurnResult | undefined;
+    const timers: NodeJS.Timeout[] = [];
+    let stopped = false;
+    const stopChild = (afterMs: number) => {
+      timers.push(
+        setTimeout(() => {
+          stopped = true;
+          child.kill("SIGTERM");
+          timers.push(setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS));
+        }, afterMs),
+      );
+    };
+    const channel: Channel = openChannel({ input: child.stdin, output: child.stdout }, logFd, (r) => {
+      result = r;
+      stopChild(r.pending > 0 ? 0 : exitGraceMs);
+    });
+    channel.send(prompt);
+    const told = new Set<number>();
+    // Stamped handed over when Claude Code echoes it, which is when the agent gets it.
+    const tell = (message: KeptMessage) => {
+      const sent = channel.send(contextMessage(message.body), () => {
+        markHandedOver(db, [message.id]);
+        say(`Task ${task.id}: message handed to its agent`);
+      });
+      if (sent) told.add(message.id);
+    };
+    for (const message of kept) tell(message);
+
     const finished = new Promise<void>((resolve) => {
       let settled = false;
-      const end = (reason: string) => {
+      const end = (reason: () => string) => {
         if (settled) return;
         settled = true;
+        for (const timer of timers) clearTimeout(timer);
+        channel.release();
         endpoint.revokeToken(token);
         rmSync(mcpConfig, { force: true });
         rmSync(runPidFile, { force: true });
         closeSync(logFd);
-        if (stopping) {
+        if (stopping && result === undefined) {
           // Interrupted: the answer this run carried, if any, is handed over again.
           interrupt(task.id);
         } else {
           // The run ended by itself, so the agent had the answer.
           if (resume !== undefined) markDelivered(db, resume.askId);
-          fail(task.id, reason);
+          fail(task.id, reason());
         }
         agents.delete(task.id);
         resolve();
       };
-      child.on("error", (err) => end(`could not start: ${err.message}`));
-      child.on("exit", (code, signal) =>
-        end((code !== null && lastResultError(logPath)) || describeExit(code, signal)),
-      );
+      child.on("error", (err) => end(() => `could not start: ${err.message}`));
+      // `close`, not `exit`: the output is read to its end first, so the result line
+      // of a process that exits right after writing it is not missed. A process of
+      // the agent's own that kept the output open must not hold the run, though.
+      child.on("close", (code, signal) => end(() => describeEnd(result, stopped, code, signal)));
+      child.on("exit", (code, signal) => {
+        timers.push(setTimeout(() => end(() => describeEnd(result, stopped, code, signal)), 1000));
+      });
     });
-    agents.set(task.id, { child, finished, busyDir: branch === undefined ? dir : undefined });
+    agents.set(task.id, { child, finished, busyDir: branch === undefined ? dir : undefined, told, tell });
+  }
+
+  // Hand each running agent the context messages the developer sent its task since
+  // the last poll: `task tell` only records them, and this is where they are noticed.
+  function tellRunningAgents(): void {
+    for (const [id, agent] of agents) {
+      for (const message of undeliveredContext(db, id)) {
+        if (!agent.told.has(message.id)) agent.tell(message);
+      }
+    }
   }
 
   // Delete a closed task's branch once its worktree is gone, unless git says that
@@ -551,6 +600,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
 
   async function poll(): Promise<void> {
     if (!stopping) closeMergedTasks();
+    if (!stopping) tellRunningAgents();
     // Fill the free places. One launch at a time, so two worktrees are never
     // being added to the same repository at once.
     while (!stopping && agents.size < maxAgents) {

@@ -1,0 +1,161 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { CHANNEL_ARGS, openChannel, readOutputLine, userLine, type TurnResult } from "../src/daemon/channel.js";
+
+let dir: string;
+let logPath: string;
+let logFd: number;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "switch-channel-"));
+  logPath = join(dir, "agent.log");
+  logFd = openSync(logPath, "a");
+});
+afterEach(() => {
+  closeSync(logFd);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+// A process seen from the daemon: what it reads, and what it writes.
+function open() {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const written: { text: string; uuid: string }[] = [];
+  let pending = "";
+  input.on("data", (chunk: Buffer) => {
+    pending += chunk.toString();
+    const lines = pending.split("\n");
+    pending = lines.pop()!;
+    for (const line of lines) {
+      const m = JSON.parse(line) as { message: { content: { text: string }[] }; uuid: string };
+      written.push({ text: m.message.content[0]!.text, uuid: m.uuid });
+    }
+  });
+  const results: TurnResult[] = [];
+  const channel = openChannel({ input, output }, logFd, (r) => results.push(r));
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+  const says = async (text: string) => {
+    output.write(text);
+    await tick();
+  };
+  const echo = (uuid: string) =>
+    `${JSON.stringify({ type: "user", message: { role: "user", content: [] }, uuid, isReplay: true })}\n`;
+  return { input, channel, written, results, says, echo, tick };
+}
+
+describe("channel", () => {
+  it("starts claude on stream-json in both directions, with its input echoed", () => {
+    expect(CHANNEL_ARGS).toEqual([
+      "--input-format",
+      "stream-json",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--replay-user-messages",
+    ]);
+  });
+
+  it("builds a user message as one line, whatever the text holds", () => {
+    const line = userLine('two\nlines and a "quote"', "u-1");
+    expect(line.endsWith("\n")).toBe(true);
+    expect(line.slice(0, -1)).not.toContain("\n");
+    expect(JSON.parse(line)).toEqual({
+      type: "user",
+      message: { role: "user", content: [{ type: "text", text: 'two\nlines and a "quote"' }] },
+      uuid: "u-1",
+    });
+  });
+
+  it("reads an echo, a result and a result with an error, and nothing else", () => {
+    expect(readOutputLine('{"type":"user","isReplay":true,"uuid":"u-1","message":{}}')).toEqual({ kind: "echo", uuid: "u-1" });
+    // A tool result is a user line too, but not the echo of an input line.
+    expect(readOutputLine('{"type":"user","uuid":"u-2","message":{}}')).toBeUndefined();
+    expect(readOutputLine('{"type":"result","subtype":"success","is_error":false,"result":"done"}')).toEqual({ kind: "result" });
+    expect(readOutputLine('{"type":"result","is_error":true,"result":"There is an issue\\n with the model."}')).toEqual({
+      kind: "result",
+      error: "There is an issue with the model.",
+    });
+    expect(readOutputLine('{"type":"result","is_error":true,"result":"  "}')).toEqual({ kind: "result" });
+    expect(readOutputLine('{"type":"assistant","message":{}}')).toBeUndefined();
+    expect(readOutputLine("not json")).toBeUndefined();
+    expect(readOutputLine("12")).toBeUndefined();
+  });
+
+  it("writes each message as a line and reports it taken when its own echo arrives", async () => {
+    const { channel, written, says, echo, tick } = open();
+    const taken: string[] = [];
+    expect(channel.send("the prompt")).toBe(true);
+    expect(channel.send("first", () => taken.push("first"))).toBe(true);
+    expect(channel.send("second", () => taken.push("second"))).toBe(true);
+    await tick();
+    expect(written.map((w) => w.text)).toEqual(["the prompt", "first", "second"]);
+    expect(new Set(written.map((w) => w.uuid)).size).toBe(3);
+    await says(echo("someone-else"));
+    expect(taken).toEqual([]);
+    await says(echo(written[2]!.uuid));
+    expect(taken).toEqual(["second"]);
+    await says(echo(written[1]!.uuid) + echo(written[1]!.uuid));
+    expect(taken).toEqual(["second", "first"]); // once, even echoed twice
+  });
+
+  it("puts a line together across chunks", async () => {
+    const { channel, written, says, echo, tick } = open();
+    let taken = 0;
+    channel.send("x", () => taken++);
+    await tick();
+    const line = echo(written[0]!.uuid);
+    await says(line.slice(0, 20));
+    expect(taken).toBe(0);
+    await says(line.slice(20));
+    expect(taken).toBe(1);
+  });
+
+  it("ends the turn at the result line: says how many lines were not taken, closes the input, ignores later echoes", async () => {
+    const { input, channel, written, results, says, echo, tick } = open();
+    const taken: string[] = [];
+    channel.send("the prompt", () => taken.push("prompt"));
+    channel.send("late", () => taken.push("late"));
+    await tick();
+    await says(echo(written[0]!.uuid));
+    await says('{"type":"result","is_error":false,"result":"done"}\n');
+    expect(results).toEqual([{ pending: 1 }]);
+    expect(input.writableEnded).toBe(true);
+    await says(echo(written[1]!.uuid) + '{"type":"result","is_error":true,"result":"second"}\n');
+    expect(taken).toEqual(["prompt"]);
+    expect(results).toHaveLength(1);
+    expect(channel.send("too late")).toBe(false);
+    expect(written).toHaveLength(2);
+  });
+
+  it("carries the error of a result marked as one", async () => {
+    const { results, says } = open();
+    await says('{"type":"result","is_error":true,"result":"no such model"}\n');
+    expect(results).toEqual([{ error: "no such model", pending: 0 }]);
+  });
+
+  it("copies every byte of output to the log, unchanged, lines it does not understand included", async () => {
+    const { says } = open();
+    const out = 'plain text\n{"type":"assistant","message":{}}\n\n{"type":"result","is_error":false}\nafter the result, no newline';
+    await says(out.slice(0, 30));
+    await says(out.slice(30));
+    expect(readFileSync(logPath, "utf8")).toBe(out);
+  });
+
+  it("writes and reads nothing once released", async () => {
+    const { channel, results, says } = open();
+    channel.release();
+    expect(channel.send("x")).toBe(false);
+    await says('{"type":"result","is_error":false}\n').catch(() => undefined);
+    expect(results).toEqual([]);
+    expect(readFileSync(logPath, "utf8")).toBe("");
+  });
+
+  it("opens on a process that could not be started, and sends nothing", () => {
+    const channel = openChannel({ input: null, output: null }, logFd, () => undefined);
+    expect(channel.send("x")).toBe(false);
+    channel.release();
+  });
+});
