@@ -30,6 +30,7 @@ const ask = (taskId: number, more: Partial<OpenAskSummary> = {}): OpenAskSummary
   title: `Task ${taskId}`,
   kind: "question",
   question: `Question of task ${taskId}?`,
+  decisions: [],
   createdAt: new Date(Date.now() - 5 * 60_000).toISOString(),
   ...more,
 });
@@ -63,6 +64,7 @@ const detail = (taskId: number): TaskDetail => ({
       label: `${taskId}-1`,
       kind: "question",
       question: `Question of task ${taskId}?`,
+      decisions: asks.find((a) => a.taskId === taskId)?.decisions ?? [],
       createdAt: new Date().toISOString(),
       ...(asks.some((a) => a.taskId === taskId) ? { answer: null, answeredAt: null } : { answer: "tea", answeredAt: new Date().toISOString() }),
     },
@@ -364,5 +366,126 @@ describe("the task page's answer box", () => {
       ["/api/tasks/3/messages", { text: "Approved." }],
       ["/api/tasks/7/close", {}],
     ]);
+  });
+});
+
+describe("an ask with decisions", () => {
+  const DECISIONS: OpenAskSummary["decisions"] = [
+    {
+      title: "How the agent is nudged",
+      options: [{ label: "Switch answers the ask itself", detail: "No schema change.\nReuses the answer path." }, { label: "A new nudge concept" }],
+      recommended: 1,
+    },
+    { title: "When CI counts as failed", options: [{ label: "Any check fails" }, { label: "All are done" }, { label: "Never" }], recommended: 2 },
+  ];
+  const group = (label: string, n: number) => item(label).querySelector<HTMLElement>(`[data-decision='${n}']`)!;
+  const radio = (label: string, n: number, option: string) => within(group(label, n)).getByRole("radio", { name: new RegExp(`^${option}`) }) as HTMLInputElement;
+  const button = (label: string, name: string) => within(item(label)).getByRole("button", { name }) as HTMLButtonElement;
+  const ready = async () => {
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1"]));
+  };
+
+  it("shows each decision as a group of its options with their detail, the recommended one marked, nothing chosen", async () => {
+    asks = [ask(3, { decisions: DECISIONS })];
+    await ready();
+    expect(within(item("3-1")).getAllByRole("group").map((g) => g.querySelector("legend")?.textContent)).toEqual([
+      "1. How the agent is nudged",
+      "2. When CI counts as failed",
+    ]);
+    expect([...group("3-1", 2).querySelectorAll("[data-field=label]")].map((o) => o.textContent)).toEqual(["Any check fails", "All are done", "Never"]);
+    expect(group("3-1", 1).querySelector("[data-field=detail]")?.textContent).toBe("No schema change.\nReuses the answer path.");
+    expect([...item("3-1").querySelectorAll("[data-recommended]")].map((m) => m.closest("label")?.getAttribute("data-option"))).toEqual(["1", "2"]);
+    expect(within(item("3-1")).getAllByRole("radio").filter((r) => (r as HTMLInputElement).checked)).toEqual([]);
+    // The box below is a comment; Approve gives way to the choices.
+    expect(within(item("3-1")).getByRole("textbox", { name: "Your comment on ask 3-1" }).getAttribute("placeholder")).toBe("Comment (optional)");
+    expect(within(item("3-1")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Send", "Accept all recommended", "Close task"]);
+  });
+
+  it("enables Send once every decision has a choice, and sends the picks with the ask's label for the daemon to compose", async () => {
+    asks = [ask(3, { decisions: DECISIONS })];
+    await ready();
+    expect(button("3-1", "Send").disabled).toBe(true);
+    fireEvent.click(radio("3-1", 1, "A new nudge concept"));
+    expect(button("3-1", "Send").disabled).toBe(true);
+    // Cmd+Enter follows Send: nothing goes while a decision is open and the comment empty.
+    fireEvent.keyDown(within(item("3-1")).getByRole("textbox"), { key: "Enter", metaKey: true });
+    expect(posts).toEqual([]);
+    fireEvent.click(radio("3-1", 2, "Never"));
+    expect(button("3-1", "Send").disabled).toBe(false);
+    // A chosen option clicked again is unchosen.
+    fireEvent.click(radio("3-1", 2, "Never"));
+    expect(button("3-1", "Send").disabled).toBe(true);
+    fireEvent.click(radio("3-1", 2, "Any check fails"));
+    press("3-1", "Send");
+    expect(await screen.findByText("Nothing is waiting for you.")).toBeTruthy();
+    expect(posts).toEqual([{ path: "/api/tasks/3/messages", contentType: "application/json", body: { picks: [2, 1], ask: "3-1" } }]);
+  });
+
+  it("sends the choices and the comment with Cmd+Enter", async () => {
+    asks = [ask(3, { decisions: DECISIONS })];
+    await ready();
+    fireEvent.click(radio("3-1", 1, "Switch answers the ask itself"));
+    fireEvent.click(radio("3-1", 2, "Never"));
+    type("3-1", "and also this");
+    fireEvent.keyDown(within(item("3-1")).getByRole("textbox"), { key: "Enter", metaKey: true });
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.body).toEqual({ picks: [1, 3], ask: "3-1", text: "and also this" });
+  });
+
+  it("sends every recommended option with Accept all recommended, whatever is chosen, with the comment", async () => {
+    asks = [ask(3, { decisions: DECISIONS })];
+    await ready();
+    fireEvent.click(radio("3-1", 1, "A new nudge concept"));
+    type("3-1", "go");
+    press("3-1", "Accept all recommended");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.body).toEqual({ picks: "recommended", ask: "3-1", text: "go" });
+  });
+
+  it("does not offer Accept all recommended when a decision recommends none", async () => {
+    asks = [ask(3, { decisions: [DECISIONS[0]!, { ...DECISIONS[1]!, recommended: undefined }] })];
+    await ready();
+    expect(within(item("3-1")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Send", "Close task"]);
+  });
+
+  it("accepts free text alone, as a plain answer", async () => {
+    asks = [ask(3, { decisions: DECISIONS })];
+    await ready();
+    type("3-1", "none of these");
+    expect(button("3-1", "Send").disabled).toBe(false);
+    press("3-1", "Send");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.body).toEqual({ text: "none of these" });
+  });
+
+  it("sends some choices beside a comment, the decision left open as null", async () => {
+    asks = [ask(3, { decisions: DECISIONS })];
+    await ready();
+    fireEvent.click(radio("3-1", 2, "All are done"));
+    type("3-1", "for the first: neither");
+    press("3-1", "Send");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.body).toEqual({ picks: [null, 2], ask: "3-1", text: "for the first: neither" });
+  });
+
+  it("shows the daemon's refusal and keeps the choices", async () => {
+    asks = [ask(3, { decisions: DECISIONS })];
+    await ready();
+    refuseNext = { status: 409, error: "Ask 3-1 is no longer waiting for an answer, so nothing was sent." };
+    press("3-1", "Accept all recommended");
+    expect((await within(item("3-1")).findByRole("alert")).textContent).toContain("no longer waiting");
+    fireEvent.click(radio("3-1", 1, "A new nudge concept"));
+    expect(radio("3-1", 1, "A new nudge concept").checked).toBe(true);
+  });
+
+  it("shows the groups on the task page too", async () => {
+    asks = [ask(3, { decisions: DECISIONS })];
+    open("/tasks/3");
+    const box = await screen.findByRole("form", { name: "Answer ask 3-1" });
+    expect(within(box).getAllByRole("group")).toHaveLength(2);
+    fireEvent.click(within(box).getByRole("button", { name: "Accept all recommended" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.body).toEqual({ picks: "recommended", ask: "3-1" });
   });
 });
