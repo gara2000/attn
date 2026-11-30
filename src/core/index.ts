@@ -3,6 +3,9 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { checkDecisions, composeAnswer, PicksError, type Decision, type Picks } from "./decisions.js";
+
+export * from "./decisions.js";
 
 export type TaskState = "backlog" | "ready" | "doing" | "attention" | "done" | "failed" | "dropped";
 
@@ -267,6 +270,13 @@ const MIGRATIONS: string[] = [
   // NULL for a task never claimed, and for tasks started before this step. Read by
   // flowStats only, to tell time not started (Backlog, queue) from the agent's.
   `ALTER TABLE tasks ADD COLUMN started_at TEXT`,
+  // The decisions attached to an ask (src/core/decisions.ts), as JSON; NULL: none.
+  // Only a question has any. Fixed once written: messages_fixed now covers them too.
+  `ALTER TABLE messages ADD COLUMN decisions TEXT
+     CHECK (decisions IS NULL OR (kind = 'question' AND json_valid(decisions)));
+   DROP TRIGGER messages_fixed;
+   CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions ON messages
+   BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END`,
 ];
 
 export function switchHome(): string {
@@ -1026,6 +1036,8 @@ export interface Ask {
   question: string;
   /** Fixed when asked; an ask recorded before kinds existed reads as `question`. */
   kind: AskKind;
+  /** The choices attached to it, fixed when asked; empty when there are none. */
+  decisions: Decision[];
   createdAt: string;
 }
 
@@ -1085,17 +1097,36 @@ interface AskRow {
   seq: number;
   question: string;
   ask_kind: AskKind;
+  decisions: string | null;
   created_at: string;
 }
 
+const toDecisions = (json: string | null): Decision[] => (json === null ? [] : (JSON.parse(json) as Decision[]));
+
 function toAsk(r: AskRow): Ask {
-  return { id: r.id, taskId: r.task_id, seq: r.seq, question: r.question, kind: r.ask_kind, createdAt: r.created_at };
+  return {
+    id: r.id,
+    taskId: r.task_id,
+    seq: r.seq,
+    question: r.question,
+    kind: r.ask_kind,
+    decisions: toDecisions(r.decisions),
+    createdAt: r.created_at,
+  };
 }
 
-// Record a question for the developer and set the task to Attention, together or not at all.
-export function askDeveloper(db: DatabaseSync, taskId: number, question: string, kind: AskKind = "question"): Ask {
+// Record a question for the developer, with the decisions attached to it if any, and
+// set the task to Attention, together or not at all.
+export function askDeveloper(
+  db: DatabaseSync,
+  taskId: number,
+  question: string,
+  kind: AskKind = "question",
+  decisions: readonly Decision[] = [],
+): Ask {
   if (question.trim() === "") throw new EmptyQuestionError();
   if (!ASK_KINDS.includes(kind)) throw new UnknownAskKindError(kind);
+  const checked = checkDecisions(decisions);
   db.exec("BEGIN IMMEDIATE");
   try {
     const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(taskId) as
@@ -1109,10 +1140,10 @@ export function askDeveloper(db: DatabaseSync, taskId: number, question: string,
     try {
       row = db
         .prepare(
-          `INSERT INTO messages (task_id, kind, body, ask_kind) VALUES (?, 'question', ?, ?)
-           RETURNING id, task_id, body AS question, ask_kind, created_at, 0 AS seq`,
+          `INSERT INTO messages (task_id, kind, body, ask_kind, decisions) VALUES (?, 'question', ?, ?, ?)
+           RETURNING id, task_id, body AS question, ask_kind, decisions, created_at, 0 AS seq`,
         )
-        .get(taskId, question.trim(), kind) as unknown as AskRow;
+        .get(taskId, question.trim(), kind, checked.length === 0 ? null : JSON.stringify(checked)) as unknown as AskRow;
       row.seq = (
         db.prepare("SELECT count(*) AS n FROM messages WHERE task_id = ? AND kind = 'question'").get(taskId) as {
           n: number;
@@ -1143,7 +1174,7 @@ export function askDeveloper(db: DatabaseSync, taskId: number, question: string,
 export function openAskFor(db: DatabaseSync, taskId: number): Ask | undefined {
   const row = db
     .prepare(
-      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.created_at FROM messages q WHERE q.task_id = ? AND ${OPEN_Q}`,
+      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at FROM messages q WHERE q.task_id = ? AND ${OPEN_Q}`,
     )
     .get(taskId) as unknown as AskRow | undefined;
   return row === undefined ? undefined : toAsk(row);
@@ -1156,7 +1187,7 @@ export function listOpenAsks(db: DatabaseSync, kind?: AskKind): OpenAsk[] {
   if (kind !== undefined && !ASK_KINDS.includes(kind)) throw new UnknownAskKindError(kind);
   const rows = db
     .prepare(
-      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.created_at, t.description, p.name AS project
+      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, t.description, p.name AS project
        FROM messages q JOIN tasks t ON t.id = q.task_id JOIN projects p ON p.id = t.project_id
        WHERE ${OPEN_Q} AND t.state = 'attention' AND (? IS NULL OR COALESCE(q.ask_kind, 'question') = ?) ORDER BY q.id ASC`,
     )
@@ -1182,7 +1213,7 @@ export function listAsksForTask(db: DatabaseSync, taskId: number): TaskAsk[] {
   }
   const rows = db
     .prepare(
-      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.created_at, d.body AS answer, d.created_at AS answered_at
+      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, d.body AS answer, d.created_at AS answered_at
        FROM messages q LEFT JOIN messages d ON d.answers = q.id
        WHERE q.task_id = ? AND q.kind = 'question' ORDER BY q.id ASC`,
     )
@@ -1207,6 +1238,8 @@ export interface Message {
   label: string | null;
   /** A question's ask kind (`question` for one asked before kinds existed); null for every other kind. */
   askKind: AskKind | null;
+  /** A question's decisions; empty when it has none, and for every other kind. */
+  decisions: Decision[];
   /** A developer message's question (its id); null when it is context, and for every other kind. */
   answers: number | null;
   /** When a developer message was handed to the agent; null until then, and for every other kind. */
@@ -1220,7 +1253,7 @@ export function listConversation(db: DatabaseSync, taskId: number): Message[] {
   }
   const rows = db
     .prepare(
-      `SELECT q.id, q.task_id, q.kind, q.body, q.created_at, q.answers, q.delivered_at,
+      `SELECT q.id, q.task_id, q.kind, q.body, q.decisions, q.created_at, q.answers, q.delivered_at,
               CASE q.kind WHEN 'question' THEN ${SEQ_Q.replace(/ AS seq$/, "")} END AS seq,
               CASE q.kind WHEN 'question' THEN COALESCE(q.ask_kind, 'question') END AS ask_kind
        FROM messages q WHERE q.task_id = ? ORDER BY q.id ASC`,
@@ -1235,6 +1268,7 @@ export function listConversation(db: DatabaseSync, taskId: number): Message[] {
     delivered_at: string | null;
     seq: number | null;
     ask_kind: AskKind | null;
+    decisions: string | null;
   }[];
   return rows.map((r) => ({
     id: r.id,
@@ -1244,6 +1278,7 @@ export function listConversation(db: DatabaseSync, taskId: number): Message[] {
     createdAt: r.created_at,
     label: r.seq === null ? null : askLabel({ taskId: r.task_id, seq: r.seq }),
     askKind: r.ask_kind,
+    decisions: toDecisions(r.decisions),
     answers: r.answers,
     deliveredAt: r.delivered_at,
   }));
@@ -1302,25 +1337,37 @@ export class TaskIsClosedError extends Error {
  * (`kept`; `running` when an agent is at work on it now).
  */
 export type TellResult =
-  | { outcome: "answered"; task: Task; label: string }
+  | { outcome: "answered"; task: Task; label: string; answer: string }
   | { outcome: "kept"; task: Task; running: boolean };
+
+/** An answer given by choosing options, with words of the developer's own if they add any. */
+export interface PickedAnswer {
+  picks: Picks;
+  comment?: string;
+}
 
 // Tell a task something. In one transaction, the task's situation decides what the
 // message is: the answer when it waits in Attention on an open question (stored as
 // before: the task goes back to Ready and is resumed first), context otherwise,
-// kept for its next run and starting nothing. A closed task refuses it.
-export function tellTask(db: DatabaseSync, taskId: number, text: string): TellResult {
-  const body = text.trim();
+// kept for its next run and starting nothing. A closed task refuses it. Picks (a
+// choice for each of the open question's decisions) are only ever an answer: they
+// are composed into its text here, and refused when no question waits.
+export function tellTask(db: DatabaseSync, taskId: number, message: string | PickedAnswer): TellResult {
   db.exec("BEGIN IMMEDIATE");
   try {
     const task = getTask(db, taskId);
     if (task.state === "done" || task.state === "dropped") throw new TaskIsClosedError(task);
+    const ask = task.state === "attention" ? openAskFor(db, taskId) : undefined;
+    if (typeof message !== "string" && ask === undefined) {
+      throw new PicksError(`${task.project}#${task.id} is not waiting on a question, so there is nothing to pick.`);
+    }
+    const body =
+      typeof message === "string" ? message.trim() : composeAnswer(ask!.decisions, message.picks, message.comment);
     if (body === "") throw new EmptyMessageError();
     let result: TellResult;
-    const ask = task.state === "attention" ? openAskFor(db, taskId) : undefined;
     if (ask !== undefined) {
       storeAnswer(db, { id: ask.id, task_id: ask.taskId, seq: ask.seq }, body);
-      result = { outcome: "answered", task: getTask(db, taskId), label: askLabel(ask) };
+      result = { outcome: "answered", task: getTask(db, taskId), label: askLabel(ask), answer: body };
     } else {
       db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'developer', ?)").run(taskId, body);
       result = { outcome: "kept", task, running: task.state === "doing" };
@@ -1348,7 +1395,7 @@ function storeAnswer(
     .get(ask.task_id, answer, ask.id) as { body: string; created_at: string };
   const question = db
     .prepare(
-      `SELECT q.id, q.task_id, ${ask.seq} AS seq, q.body AS question, ${KIND_Q}, q.created_at FROM messages q WHERE q.id = ?`,
+      `SELECT q.id, q.task_id, ${ask.seq} AS seq, q.body AS question, ${KIND_Q}, q.decisions, q.created_at FROM messages q WHERE q.id = ?`,
     )
     .get(ask.id) as unknown as AskRow;
   db.prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ?`).run(ask.task_id);

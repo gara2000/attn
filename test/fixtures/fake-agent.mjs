@@ -6,12 +6,13 @@
 //   FAKE_AGENT_ASK        a question: read the file after --mcp-config and call `ask` with it
 //   FAKE_AGENT_ASK_TIMES  how many times to call `ask` (default 1)
 //   FAKE_AGENT_ASK_KIND   the `kind` to pass to `ask` (default: none)
+//   FAKE_AGENT_ASK_DECISIONS  the `decisions` to pass to `ask`, as JSON (default: none)
 //   FAKE_AGENT_SLEEP_MS   how long to run before exiting
 //   FAKE_AGENT_EXIT       exit code
 //   FAKE_AGENT_RUNS       JSON array, one entry per run in order (counted from the record file):
-//                         {"ask": "q", "askTimes": n, "askKind": "plan", "sleepMs": n, "exit": n,
+//                         {"ask": "q", "askTimes": n, "askKind": "plan", "decisions": [...], "sleepMs": n, "exit": n,
 //                          "pullRequests": ["url", ...]}; when set it
-//                         replaces the five variables above, so {} asks nothing and exits 0
+//                         replaces the variables above, so {} asks nothing and exits 0
 //                         A run may also have "errorResult": "text": its last output line is then
 //                         a Claude Code result marked as an error, with that text
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
@@ -38,6 +39,7 @@ const plan = runs
       ask: process.env.FAKE_AGENT_ASK,
       askTimes: process.env.FAKE_AGENT_ASK_TIMES,
       askKind: process.env.FAKE_AGENT_ASK_KIND,
+      decisions: process.env.FAKE_AGENT_ASK_DECISIONS ? JSON.parse(process.env.FAKE_AGENT_ASK_DECISIONS) : undefined,
       sleepMs: process.env.FAKE_AGENT_SLEEP_MS,
       exit: process.env.FAKE_AGENT_EXIT,
     };
@@ -61,7 +63,11 @@ if (plan.ask !== undefined || pullRequests.length > 0) {
   for (let i = 0; i < times; i++) {
     const result = await client.callTool({
       name: "ask",
-      arguments: plan.askKind === undefined ? { question: plan.ask } : { question: plan.ask, kind: plan.askKind },
+      arguments: {
+        question: plan.ask,
+        ...(plan.askKind !== undefined && { kind: plan.askKind }),
+        ...(plan.decisions !== undefined && { decisions: plan.decisions }),
+      },
     });
     note("ask", { result });
   }

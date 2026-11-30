@@ -117,6 +117,29 @@ You talk to a task, never to a question: `switch task tell <task-id> "<text>"`. 
 
 Only the first message after a question is its answer; a second one is context for the same resumed run. Kept messages go at the start of the agent's next run, after its description (first start), your answer (resume) or the notice that its run was interrupted (retry), each under a line saying it is a message from you and not an answer to a question; they are then marked as handed over.
 
+When the agent needs a choice, it can attach decisions to its ask: up to 5, each with 2 to 4 options and, if it recommends one, that one marked. `switch ask list` says how many there are (`(2 decisions: switch ask show 3-1)`); `switch ask show` and `switch task show` print them numbered:
+
+```
+1. How the agent is nudged
+   1) Switch answers the open ask itself (recommended)
+      No schema change; reuses the answer path.
+   2) A new nudge concept
+
+2. When CI counts as failed
+   1) As soon as any one check fails
+   2) When all are done (recommended)
+```
+
+Answer by picking one option number per decision, in order, or accept every recommended option at once (refused if a decision recommends none). Text or `--file` beside them is a comment:
+
+```bash
+switch task tell 3 --pick 1,1
+switch task tell 3 --pick 1,1 "and log each nudge"
+switch task tell 3 --recommended
+```
+
+The agent gets your choices as plain sentences (`1. How the agent is nudged: Switch answers the open ask itself`, then `Comment: …`), and `task tell` prints them, so you see at once what you picked. Nothing is chosen unless you choose it, and you can always answer in your own words instead. Picks that do not fit the question, or sent to a task that is not waiting on one, are refused. The page shows such an ask as a plain question, without its options, for now.
+
 A longer message, too, can come from a file or standard input; line breaks are kept. Give either text or `--file`, not both:
 
 ```bash
