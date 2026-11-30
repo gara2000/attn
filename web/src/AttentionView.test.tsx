@@ -51,6 +51,7 @@ const detail = (taskId: number): TaskDetail => ({
   state: asks.some((a) => a.taskId === taskId) ? "attention" : "ready",
   stateSince: new Date().toISOString(),
   triage: false,
+  filedBy: null,
   dependsOn: [], neededBy: [], heldBy: [],
   createdAt: new Date().toISOString(),
   title: `Task ${taskId}`,

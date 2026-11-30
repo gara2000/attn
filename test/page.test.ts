@@ -14,6 +14,7 @@ import {
   claimNextReadyTask,
   closeTask,
   createTask,
+  createTaskForAgent,
   failTask,
   fileTriageTask,
   recordWorktree,
@@ -27,13 +28,14 @@ import {
   listOpenAsks,
   listProjects,
   listTasks,
+  moveTask,
   openDatabase,
   readyTask,
 } from "../src/core/index.js";
 import { answerQuestion, TWO_DECISIONS } from "./asks.js";
 import { DEFAULT_PAGE_PORT, PagePortError, pagePortFrom } from "../src/daemon/control.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
-import { CONTENT_SECURITY_POLICY, startPageListener, watchDatabase, type PageListener } from "../src/daemon/page.js";
+import { CONTENT_SECURITY_POLICY, startPageListener, watchDatabase, type PageListener, type TaskCard } from "../src/daemon/page.js";
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const ENV_KEYS = ["SWITCH_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_SLEEP_MS", "SWITCH_PORT"];
@@ -490,9 +492,27 @@ describe("the board's API", () => {
     const daemon = await start();
     const made = fixture();
     const id = withDb((db) => fileTriageTask(db, made.backlog, "README has a typo").id);
-    const cards = (await get(`${daemon.pageUrl}/api/tasks?project=demo`)).body as { id: number; triage: boolean }[];
-    expect(cards.map((c) => [c.id, c.triage])).toEqual([[made.backlog, false], [id, true]]);
-    expect((await get(`${daemon.pageUrl}/api/tasks/${id}`)).body).toMatchObject({ id, state: "backlog", triage: true });
+    const cards = (await get(`${daemon.pageUrl}/api/tasks?project=demo`)).body as TaskCard[];
+    const filedBy = { id: made.backlog, project: "demo" };
+    expect(cards.map((c) => [c.id, c.triage, c.filedBy])).toEqual([[made.backlog, false, null], [id, true, filedBy]]);
+    expect((await get(`${daemon.pageUrl}/api/tasks/${id}`)).body).toMatchObject({ id, state: "backlog", triage: true, filedBy });
+  });
+
+  it("names the task that filed a triage task when it is closed and in another project, and no creator of a task that is not triage", async () => {
+    const daemon = await start();
+    const made = fixture();
+    const [triage, plain] = withDb((db) => {
+      const filed = fileTriageTask(db, made.backlog, "README has a typo").id;
+      const created = createTaskForAgent(db, made.backlog, { description: "Follow-up" }).id;
+      closeTask(db, made.backlog, "done");
+      moveTask(db, made.backlog, "default");
+      return [filed, created];
+    });
+    const cards = (await get(`${daemon.pageUrl}/api/tasks?project=demo`)).body as TaskCard[];
+    const filedBy = { id: made.backlog, project: "default" };
+    expect(cards.map((c) => [c.id, c.filedBy])).toEqual([[triage, filedBy], [plain, null]]);
+    expect((await get(`${daemon.pageUrl}/api/tasks/${triage}`)).body).toMatchObject({ filedBy });
+    expect((await get(`${daemon.pageUrl}/api/tasks/${plain}`)).body).toMatchObject({ filedBy: null });
   });
 
   it("says what holds a task on its card, and in full what it depends on and what needs it", async () => {
@@ -542,6 +562,7 @@ describe("the board's API", () => {
         model: "haiku",
         stateSince: since,
         triage: false,
+        filedBy: null,
         heldBy: [],
       },
       {
@@ -553,6 +574,7 @@ describe("the board's API", () => {
         model: null,
         stateSince: expect.any(String),
         triage: false,
+        filedBy: null,
         heldBy: [],
       },
     ]);
@@ -652,6 +674,7 @@ describe("the task's API", () => {
       state: "attention",
       stateSince: expect.any(String),
       triage: false,
+      filedBy: null,
       dependsOn: [],
       neededBy: [],
       heldBy: [],

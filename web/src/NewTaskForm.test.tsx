@@ -38,6 +38,7 @@ beforeEach(() => {
         model: null,
         stateSince: new Date().toISOString(),
         triage: false,
+        filedBy: null,
         heldBy: [],
       };
       tasks.push(task);

@@ -4,6 +4,7 @@ import { Link, useLocation, useSearchParams } from "react-router";
 import { projectsQuery, tasksQuery, type ProjectSummary, type TaskCard, type TaskState } from "./api.js";
 import { NewTaskForm } from "./NewTaskForm.js";
 import { TaskActions, useDismiss } from "./TaskActions.js";
+import { TriageBadge } from "./TriageBadge.js";
 
 const OPEN_COLUMNS: { state: TaskState; title: string }[] = [
   { state: "backlog", title: "Backlog" },
@@ -74,13 +75,9 @@ function Card({ task, now }: { task: TaskCard; now: number }) {
           {task.title}
         </Link>
       </p>
-      {(task.triage || task.folder !== null || task.model !== null) && (
+      {(task.filedBy !== null || task.folder !== null || task.model !== null) && (
         <div className="mt-2 flex flex-wrap gap-1 text-xs text-slate-600">
-          {task.triage && (
-            <span data-field="triage" title="Filed by an agent while working" className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">
-              triage
-            </span>
-          )}
+          <TriageBadge filedBy={task.filedBy} className="px-1.5 py-0.5" />
           {task.folder !== null && (
             <span data-field="folder" className="rounded bg-slate-100 px-1.5 py-0.5 font-mono">
               {task.folder}

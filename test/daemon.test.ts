@@ -837,7 +837,8 @@ describe("daemon retry", () => {
     answerQuestion(db, 1, "a");
     db.close();
     await start();
-    await until(() => starts().length === 5, "all three to run");
+    // A run's prompt is recorded after its start.
+    await until(() => starts().filter((r) => r.prompt !== undefined).length === 5, "all three to run");
     const [, , answered, retried, fresh] = starts();
     expect(answered!.prompt).toContain("You asked the developer");
     expect(retried!.prompt).toBe(RETRY_PROMPT);
