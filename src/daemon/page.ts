@@ -66,6 +66,7 @@ import {
   UnknownProjectError,
   UnknownTaskError,
   type Doc,
+  type Task,
   WorkingDirectoryError,
   type DocAuthor,
   type AskKind,
@@ -140,9 +141,18 @@ export interface TaskCard {
   stateSince: string;
   /** Filed by an agent with `file_triage`. */
   triage: boolean;
+  /** The task whose agent filed this triage task; null for a task that is not triage. */
+  filedBy: { id: number; project: string } | null;
 }
 
 /** `GET /api/tasks/<number>`: everything the task page shows, what `switch task show` prints and more. */
+/** The task that filed a triage task, named as it is now: it may be closed, or in another project. */
+function filedBy(db: DatabaseSync, t: Task): TaskCard["filedBy"] {
+  if (!t.triage || t.createdBy === null) return null;
+  const { id, project } = getTask(db, t.createdBy);
+  return { id, project };
+}
+
 /** A conversation's questions, each with its answer: what the task page shows until it reads the conversation itself. */
 function asksOf(conversation: Message[]): TaskDetail["asks"] {
   const answers = new Map(conversation.filter((m) => m.answers !== null).map((m) => [m.answers, m]));
@@ -167,6 +177,8 @@ export interface TaskDetail {
   stateSince: string;
   /** Filed by an agent with `file_triage`. */
   triage: boolean;
+  /** The task whose agent filed this triage task; null for a task that is not triage. */
+  filedBy: { id: number; project: string } | null;
   createdAt: string;
   title: string;
   /** The full description, Markdown as written. */
@@ -563,6 +575,7 @@ export function pageApp(
           model: t.model,
           stateSince: t.stateSince,
           triage: t.triage,
+          filedBy: filedBy(db, t),
         })) satisfies TaskCard[],
       );
     } catch (err) {
@@ -586,6 +599,7 @@ export function pageApp(
         state: t.state,
         stateSince: t.stateSince,
         triage: t.triage,
+        filedBy: filedBy(db, t),
         createdAt: t.createdAt,
         title: taskTitle(t.description),
         description: t.description,

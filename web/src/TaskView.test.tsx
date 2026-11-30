@@ -20,6 +20,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   state: "attention",
   stateSince: ago(5),
   triage: false,
+  filedBy: null,
   createdAt: ago(600),
   title: "Fruit",
   description: "# Fruit\n\nAsk me **apples or pears**.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nA ──▶ B\n      ▲\n```\n\n<script>alert(1)</script>\n",
@@ -70,9 +71,10 @@ const facts = () =>
   Object.fromEntries([...document.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]));
 
 describe("Task", () => {
-  it("marks a triage task beside its state, and no other", () => {
-    const view = renderTask(detail({ triage: true }));
-    expect(document.querySelector("header [data-field=triage]")?.textContent).toBe("triage");
+  it("marks a triage task beside its state with a link to the task that filed it, and no other", () => {
+    const view = renderTask(detail({ triage: true, filedBy: { id: 3, project: "other" } }));
+    expect(document.querySelector("header [data-field=triage]")?.textContent).toBe("triage from other#3");
+    expect(screen.getByRole("link", { name: "other#3" }).getAttribute("href")).toBe("/tasks/3");
     view.unmount();
     renderTask(detail());
     expect(document.querySelector("[data-field=triage]")).toBeNull();
@@ -384,7 +386,7 @@ describe("TaskView", () => {
 
   it("is reached by clicking a card, and goes back to the board with the project still chosen", async () => {
     const cards: TaskCard[] = [
-      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false },
+      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, filedBy: null },
     ];
     const view = renderAt("/?project=demo&closed=1", (url) =>
       url.pathname === "/api/projects"

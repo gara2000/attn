@@ -22,6 +22,7 @@ const card = (id: number, state: TaskCard["state"], more: Partial<TaskCard> = {}
   model: null,
   stateSince: ago(5),
   triage: false,
+  filedBy: null,
   ...more,
 });
 
@@ -111,12 +112,18 @@ describe("Board", () => {
     expect(backlog.querySelector("[data-field=model]")).toBeNull();
   });
 
-  it("marks a triage task's card, and no other", () => {
-    renderBoard([card(1, "backlog", { triage: true, folder: null }), card(2, "ready")], false);
+  it("marks a triage task's card with a link to the task that filed it, and no other", () => {
+    renderBoard([card(1, "backlog", { triage: true, filedBy: { id: 41, project: "other" }, folder: null }), card(2, "ready")], false);
     const backlog = within(screen.getByRole("region", { name: "Backlog" })).getByRole("listitem");
-    expect(backlog.querySelector("[data-field=triage]")?.textContent).toBe("triage");
+    expect(backlog.querySelector("[data-field=triage]")?.textContent).toBe("triage from other#41");
+    expect(within(backlog).getByRole("link", { name: "other#41" }).getAttribute("href")).toBe("/tasks/41");
     const ready = within(screen.getByRole("region", { name: "Ready" })).getByRole("listitem");
     expect(ready.querySelector("[data-field=triage]")).toBeNull();
+  });
+
+  it("keeps the board's choices in the link to the task that filed a triage task", () => {
+    renderBoard([card(1, "backlog", { triage: true, filedBy: { id: 41, project: "other" } })], true, "/?project=demo&closed=1");
+    expect(screen.getByRole("link", { name: "other#41" }).getAttribute("href")).toBe("/tasks/41?project=demo&closed=1");
   });
 
   it("shows a task's text as text, never as HTML, and a card offers its link and its menu, closed", () => {
