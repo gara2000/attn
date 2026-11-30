@@ -16,6 +16,8 @@ import {
   addProject,
   archiveProject,
   DefaultProjectError,
+  DependencyCircleError,
+  SelfDependencyError,
   ProjectAlreadyArchivedError,
   ProjectExistsError,
   ProjectHasDocsError,
@@ -324,6 +326,7 @@ export type DeleteDocRequest = z.infer<typeof DeleteDocRequest>;
  * The body of `POST /api/tasks`, as `switch task create` takes it. `dir` is an
  * absolute path (a leading `~/` is the developer's home); `project` left out is
  * the default project, `model` left out is no choice, `state` left out is Backlog.
+ * `dependsOn` names the tasks it depends on, each `25` or `default#25`.
  */
 export const CreateRequest = z.object({
   description: z.string(),
@@ -331,6 +334,7 @@ export const CreateRequest = z.object({
   project: z.string().optional(),
   model: z.string().optional(),
   state: z.enum(["backlog", "ready"]).optional(),
+  dependsOn: z.array(z.string()).optional(),
 });
 export type CreateRequest = z.infer<typeof CreateRequest>;
 
@@ -358,6 +362,16 @@ export const EditTaskRequest = z
   .object({ model: z.string().nullable().optional(), description: z.string().optional() })
   .refine((r) => r.model !== undefined || r.description !== undefined);
 export type EditTaskRequest = z.infer<typeof EditTaskRequest>;
+
+/**
+ * The body of `POST /api/tasks/<number>/dependencies`: the tasks to add to those it
+ * depends on, each named `25` or `default#25`, and the numbers of those to remove.
+ * The rest of the list stays as it is, whatever the page last read.
+ */
+export const DependenciesRequest = z
+  .strictObject({ add: z.array(z.string()).optional(), remove: z.array(z.number().int()).optional() })
+  .refine((r) => r.add !== undefined || r.remove !== undefined);
+export type DependenciesRequest = z.infer<typeof DependenciesRequest>;
 
 /** An unknown /api path or a refused request. */
 export interface ErrorResponse {
@@ -501,7 +515,8 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof ProjectNotArchivedError ||
     err instanceof ProjectHasOpenTasksError ||
     err instanceof ProjectHasTasksError ||
-    err instanceof ProjectHasDocsError
+    err instanceof ProjectHasDocsError ||
+    err instanceof DependencyCircleError
   ) {
     return 409;
   }
@@ -513,7 +528,9 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof WorkingDirectoryError ||
     err instanceof DocTitleError ||
     err instanceof DocBodyError ||
-    err instanceof ProjectNameError
+    err instanceof ProjectNameError ||
+    err instanceof SelfDependencyError ||
+    err instanceof TaskNameError
   ) {
     return 400;
   }
@@ -541,6 +558,23 @@ const projectDetail = ({ name, isDefault, openTasks, archivedAt }: Project): Pro
 
 /** A number in an address (a task's or a doc's); undefined when the text is not one. */
 const taskNumber = (text: string): number | undefined => (/^[1-9]\d{0,14}$/.test(text) ? Number(text) : undefined);
+
+/** A dependency typed in the page that names no task, or names one by another project than its own. */
+class TaskNameError extends Error {}
+
+/** The task named by `25` or `default#25`, as typed in the page; numbers are global, so a project is only checked. */
+function namedTask(db: DatabaseSync, typed: string): number {
+  const [, project, digits] = /^(?:([^#]+)#)?(\d+)$/.exec(typed.trim()) ?? [];
+  const id = digits === undefined ? undefined : taskNumber(digits);
+  if (id === undefined) {
+    throw new TaskNameError(`${typed.trim() || "The dependency"}: name a task by its number or as project#number, as in 25 or default#25.`);
+  }
+  const task = getTask(db, id);
+  if (project !== undefined && project !== task.project) {
+    throw new TaskNameError(`Task ${id} is ${task.project}#${id}, not ${project}#${id}.`);
+  }
+  return id;
+}
 
 /** A directory typed in the page as an absolute path: `~` and `~/…` are the developer's home. Undefined when it is relative. */
 function absoluteDir(text: string): string | undefined {
@@ -726,13 +760,13 @@ export function pageApp(
   app.post("/api/tasks", async (c) => {
     const parsed = CreateRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
-    const { description, dir, project, model, state = "backlog" } = parsed.data;
+    const { description, dir, project, model, state = "backlog", dependsOn = [] } = parsed.data;
     const absolute = absoluteDir(dir);
     if (absolute === undefined) {
       return c.json({ error: `${dir.trim() || "The directory"}: give the directory as an absolute path, starting with / or ~/.` } satisfies ErrorResponse, 400);
     }
     try {
-      return changed(createTask(db, description, absolute, model, state, project));
+      return changed(createTask(db, description, absolute, model, state, project, dependsOn.map((d) => namedTask(db, d))));
     } catch (err) {
       return refused(err);
     }
@@ -770,6 +804,13 @@ export function pageApp(
   taskAction("move", MoveRequest, (id, { project }) => moveTask(db, id, project).task);
   // Change an open task's model or description, as `switch task edit` does.
   taskAction("edit", EditTaskRequest, (id, { model, description }) => editTask(db, id, { model, description }).task);
+  // Add to and remove from the tasks an open task depends on: the list as it is now, so one set meanwhile elsewhere stays.
+  taskAction("dependencies", DependenciesRequest, (id, { add = [], remove = [] }) => {
+    const kept = listDependencies(db, id)
+      .map((d) => d.id)
+      .filter((d) => !remove.includes(d));
+    return editTask(db, id, { dependsOn: [...kept, ...add.map((d) => namedTask(db, d))] }).task;
+  });
 
   // Add an empty project, as `switch project add` does.
   app.post("/api/projects", async (c) => {

@@ -242,7 +242,7 @@ describe("Task", () => {
   it("offers nothing to answer when no ask is open: the only buttons are the task's actions", async () => {
     renderTask(bare({ state: "doing" }));
     await screen.findByRole("button", { name: "Move to project…" });
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Move to project…", "Change model…", "Edit description"]);
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Move to project…", "Change model…", "Add dependency", "Edit description"]);
     expect(document.querySelector("form, input, textarea, select")).toBeNull();
   });
 });
