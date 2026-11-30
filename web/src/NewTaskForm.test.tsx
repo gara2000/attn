@@ -132,18 +132,31 @@ describe("the New task form", () => {
     expect(posts[0]!.body).toEqual({ description: "Go", dir: "/tmp/C6", project: "demo", model: "haiku", state: "backlog" });
   });
 
+  it("sends the tasks it depends on, as typed, when there are any", async () => {
+    renderBoard("/?project=demo");
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    type("Description (Markdown)", "Go");
+    type("Directory", "/tmp/C6");
+    type("Depends on (optional)", " 1, default#2 3,");
+    fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.body).toMatchObject({ dependsOn: ["1", "default#2", "3"] });
+  });
+
   it("shows a refusal as the daemon said it and keeps what was typed", async () => {
     refuseNext = "/nope does not exist; a task's directory must be an existing directory.";
     renderBoard("/?project=demo");
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     type("Description (Markdown)", "Keep me");
     type("Directory", "/nope");
+    type("Depends on (optional)", "99");
     fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
     expect((await within(form()).findByRole("alert")).textContent).toBe(
       "/nope does not exist; a task's directory must be an existing directory.",
     );
     expect(field("Description (Markdown)").value).toBe("Keep me");
     expect(field("Directory").value).toBe("/nope");
+    expect(field("Depends on (optional)").value).toBe("99");
     expect(tasks).toEqual([]);
   });
 

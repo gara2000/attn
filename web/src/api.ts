@@ -4,6 +4,7 @@ import type {
   CloseRequest,
   CreateRequest,
   DeleteDocRequest,
+  DependenciesRequest,
   DocDetail,
   DocSummary,
   MessageRequest,
@@ -200,6 +201,10 @@ export const moveTask = (id: number, project: string) =>
 /** Change an open task's model (null: the default), its description, or both, as `switch task edit` does. */
 export const editTask = (id: number, changes: EditTaskRequest) =>
   postJson<TaskChanged>(`/api/tasks/${id}/edit`, changes satisfies EditTaskRequest);
+
+/** Add to or remove from the tasks an open task depends on; the others it depends on stay. */
+export const changeDependencies = (id: number, changes: DependenciesRequest) =>
+  postJson<TaskChanged>(`/api/tasks/${id}/dependencies`, changes satisfies DependenciesRequest);
 
 /** A project's own docs, most recently written first. */
 export function docsQuery(project: string) {
