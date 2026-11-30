@@ -71,6 +71,7 @@ import {
   UnknownProjectError,
   UnknownTaskError,
   type Doc,
+  type Task,
   WorkingDirectoryError,
   type DocAuthor,
   type AskKind,
@@ -148,11 +149,20 @@ export interface TaskCard {
   stateSince: string;
   /** Filed by an agent with `file_triage`. */
   triage: boolean;
+  /** The task whose agent filed this triage task; null for a task that is not triage. */
+  filedBy: { id: number; project: string } | null;
   /**
    * What holds the task: the tasks it depends on that are not Done, when it is Ready
    * and has never started. Empty when it is not held.
    */
   heldBy: TaskRef[];
+}
+
+/** The task that filed a triage task, named as it is now: it may be closed, or in another project. */
+function filedBy(db: DatabaseSync, t: Task): TaskCard["filedBy"] {
+  if (!t.triage || t.createdBy === null) return null;
+  const { id, project } = getTask(db, t.createdBy);
+  return { id, project };
 }
 
 /** `GET /api/tasks/<number>`: everything the task page shows, what `switch task show` prints and more. */
@@ -180,6 +190,8 @@ export interface TaskDetail {
   stateSince: string;
   /** Filed by an agent with `file_triage`. */
   triage: boolean;
+  /** The task whose agent filed this triage task; null for a task that is not triage. */
+  filedBy: { id: number; project: string } | null;
   /** The tasks it depends on, in any state, by number. */
   dependsOn: TaskRef[];
   /** The tasks that depend on it, in any state, by number. */
@@ -587,6 +599,7 @@ export function pageApp(
           model: t.model,
           stateSince: t.stateSince,
           triage: t.triage,
+          filedBy: filedBy(db, t),
           heldBy: held.get(t.id) ?? [],
         })) satisfies TaskCard[],
       );
@@ -613,6 +626,7 @@ export function pageApp(
         state: t.state,
         stateSince: t.stateSince,
         triage: t.triage,
+        filedBy: filedBy(db, t),
         dependsOn: listDependencies(db, id),
         neededBy: listDependents(db, id),
         heldBy: heldBy(db, id),
