@@ -455,4 +455,5 @@ Agent time includes queueing between runs, waiting for CI and time spent Failed.
 ## More
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): the parts of the system and how they fit.
+- [decisions/](decisions/): the decisions made after 1 Dec 2026, one file each (earlier ones are listed in ARCHITECTURE.md).
 - [CLAUDE.md](CLAUDE.md): how agents work in this repository.
