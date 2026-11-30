@@ -91,6 +91,22 @@ switch task edit 2 --description "Add a --json option to task list"   # Task 2's
 switch task edit 2 --description-file task.md                          # or from a file (--description-file -: standard input)
 ```
 
+A task can depend on other tasks: released, it waits until each of them is Done, then starts by itself, so a chain released in one go runs in order. A Ready task waiting this way is **held**: still Ready, not started. Only Done counts (a merged pull request makes a task Done, or `task close`); a Failed task holds until it is retried and ends Done, and a Dropped one holds for good, until you remove the dependency or drop the held task. Nothing is released or dropped for you: a Backlog task stays in the backlog whatever its dependencies, and a task that has already started is never held. Tasks of different projects can depend on each other.
+
+```bash
+switch task create --backlog "Add the store"        # Created task default#3 (backlog) in /tmp/scratch
+switch task create --depends-on 3 "Add the command" # Created task default#4 (ready) in /tmp/scratch
+                                                    # Depends on: default#3 (backlog)
+switch task list                                    # default#4  ready  Add the command  (depends on default#3)
+switch task show 4                                  # Depends on: default#3 (backlog)
+                                                    # Held: waiting for default#3 to be Done.
+switch task show 3                                  # Needed by: default#4 (ready)
+switch task edit 4 --depends-on 3,2                 # replaces the list (any open task)
+switch task edit 4 --no-depends-on                  # clears it: Task 4 depends on nothing now.
+```
+
+`--depends-on` takes task numbers separated by commas. Refused, with nothing changed: a task that does not exist, a task depending on itself, and a dependency that would close a circle (`That would close a circle: default#3 depends on default#4, which depends on default#3.`). `switch task list` names, on a held task's line, the tasks it still waits for; `switch task show` lists every dependency with its state, and says in words when one was dropped.
+
 A longer description can come from a file, or from standard input with `--file -`; it is stored as written (line breaks kept, trimmed at both ends), and `switch task list` shows its first non-empty line without a leading `#`. Give either text or `--file`, not both; a missing file or an empty one is refused:
 
 ```bash

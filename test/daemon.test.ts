@@ -2212,3 +2212,150 @@ describe("daemon open channel", () => {
     expect(stateOf(1).failureReason).toBe("exited without asking");
   });
 });
+
+// ADR 0007: a Ready task is not started until every task it depends on is Done.
+describe("daemon and dependencies", () => {
+  // Each task in a directory of its own, so only its dependencies can keep it from
+  // starting (two tasks never run in the same directory at once).
+  function task(name: string, dependsOn: number[] = [], state: "ready" | "backlog" = "ready"): number {
+    const dir = join(home, name);
+    mkdirSync(dir);
+    return core((db) => createTask(db, name, dir, undefined, state, undefined, dependsOn).id);
+  }
+  function core<T>(use: (db: ReturnType<typeof openDatabase>) => T): T {
+    const db = openDatabase();
+    try {
+      return use(db);
+    } finally {
+      db.close();
+    }
+  }
+  const done = (id: number) => core((db) => closeTask(db, id, "done"));
+  /** The prompt of each run started so far: a first run's is its task's description. */
+  const started = () => records().filter((r) => r.event === "start").map((r) => r.prompt);
+  /** Ten polls: long enough for the daemon to have started anything it was going to. */
+  const quiet = () => new Promise((r) => setTimeout(r, 200));
+  const neverStarted = (id: number) => expect(stateOf(id)).toMatchObject({ state: "ready", sessionId: null });
+
+  it("runs a chain of three released together in order, each starting when the one before is Done", async () => {
+    process.env.FAKE_AGENT_ASK = "check?";
+    const one = task("one");
+    const two = task("two", [one]);
+    const three = task("three", [two]);
+    await start(3);
+    await until(waiting(one), "task one to ask");
+    await quiet();
+    expect(started()).toEqual(["one"]);
+    neverStarted(two);
+    neverStarted(three);
+
+    done(one);
+    await until(waiting(two), "task two to ask");
+    await quiet();
+    expect(started()).toEqual(["one", "two"]);
+    neverStarted(three);
+
+    done(two);
+    await until(waiting(three), "task three to ask");
+    expect(started()).toEqual(["one", "two", "three"]);
+  });
+
+  it("starts both tasks that depend on one when it is Done", async () => {
+    process.env.FAKE_AGENT_ASK = "check?";
+    const one = task("one");
+    const two = task("two", [one]);
+    const three = task("three", [one]);
+    await start(3);
+    await until(waiting(one), "task one to ask");
+    await quiet();
+    expect(started()).toEqual(["one"]);
+
+    done(one);
+    await until(() => waiting(two)() && waiting(three)(), "tasks two and three to ask");
+    expect(started().sort()).toEqual(["one", "three", "two"]);
+  });
+
+  it("makes a task that depends on two wait for both", async () => {
+    process.env.FAKE_AGENT_ASK = "check?";
+    const one = task("one");
+    const two = task("two");
+    const three = task("three", [one, two]);
+    await start(3);
+    await until(() => waiting(one)() && waiting(two)(), "tasks one and two to ask");
+    done(one);
+    await quiet();
+    expect(started().sort()).toEqual(["one", "two"]);
+    neverStarted(three);
+
+    done(two);
+    await until(waiting(three), "task three to ask");
+  });
+
+  it("holds on a Dropped task, and removing the dependency frees it", async () => {
+    process.env.FAKE_AGENT_ASK = "check?";
+    const one = task("one", [], "backlog");
+    const two = task("two", [one]);
+    await start();
+    await quiet();
+    expect(started()).toEqual([]);
+
+    core((db) => closeTask(db, one, "dropped"));
+    await quiet();
+    expect(started()).toEqual([]);
+    neverStarted(two);
+
+    core((db) => editTask(db, two, { dependsOn: [] }));
+    await until(waiting(two), "task two to ask");
+    expect(started()).toEqual(["two"]);
+  });
+
+  it("holds on a Failed task, and a retry that ends Done frees it", async () => {
+    // Task one's first run ends without asking; its retry and task two's run ask.
+    process.env.FAKE_AGENT_RUNS = JSON.stringify([{}, { ask: "check?" }, { ask: "check?" }]);
+    const one = task("one");
+    const two = task("two", [one]);
+    await start();
+    await until(settled(one), "task one to fail");
+    await quiet();
+    expect(started()).toEqual(["one"]);
+    neverStarted(two);
+
+    core((db) => retryTask(db, one));
+    await until(waiting(one), "task one to ask");
+    await quiet();
+    expect(started()).toHaveLength(2);
+    neverStarted(two);
+
+    done(one);
+    await until(waiting(two), "task two to ask");
+    expect(started()[2]).toBe("two");
+  });
+
+  it("does not hold a task that has started and returns to Ready", async () => {
+    process.env.FAKE_AGENT_ASK = "check?";
+    const one = task("one", [], "backlog");
+    const two = task("two");
+    await start();
+    await until(waiting(two), "task two to ask");
+    core((db) => editTask(db, two, { dependsOn: [one] }));
+    core((db) => tellTask(db, two, "go on"));
+    await until(() => started().length === 2 && runsOver(), "task two to resume");
+    expect(started()[1]).toBe(resumePrompt("check?", "go on"));
+    expect(stateOf(one).state).toBe("backlog");
+  });
+
+  it("leaves a Backlog task in the Backlog when its dependencies are Done", async () => {
+    process.env.FAKE_AGENT_ASK = "check?";
+    const one = task("one");
+    const two = task("two", [one], "backlog");
+    await start();
+    await until(waiting(one), "task one to ask");
+    done(one);
+    await quiet();
+    expect(stateOf(two).state).toBe("backlog");
+    expect(started()).toEqual(["one"]);
+
+    core((db) => readyTask(db, two));
+    await until(waiting(two), "task two to ask");
+  });
+});

@@ -39,6 +39,7 @@ beforeEach(() => {
         stateSince: new Date().toISOString(),
         triage: false,
         filedBy: null,
+        heldBy: [],
       };
       tasks.push(task);
       return Response.json({ id: task.id, project: task.project, state: task.state });

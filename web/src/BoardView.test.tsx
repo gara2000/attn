@@ -23,6 +23,7 @@ const card = (id: number, state: TaskCard["state"], more: Partial<TaskCard> = {}
   stateSince: ago(5),
   triage: false,
   filedBy: null,
+  heldBy: [],
   ...more,
 });
 

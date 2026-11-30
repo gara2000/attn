@@ -35,6 +35,13 @@ import {
   DefaultProjectError,
   EmptyMessageError,
   editTask,
+  heldBy,
+  listDependencies,
+  listDependents,
+  listHeld,
+  SelfDependencyError,
+  DependencyCircleError,
+  type TaskRef,
   flowStats,
   type AskKind,
   type FlowStats,
@@ -92,8 +99,8 @@ import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
 import { versionString } from "./version.js";
 
 const USAGE = `Usage:
-  switch task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] "<description>"
-  switch task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] --file <path>
+  switch task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] "<description>"
+  switch task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --file <path>
                                   Create a task in the project <name> (default:
                                   the default project); its agent works in <path>
                                   (default: the current directory) on the model
@@ -101,7 +108,10 @@ const USAGE = `Usage:
                                   SWITCH_MODEL, else Claude Code's own). --file
                                   reads the description from a file (--file -:
                                   from standard input) instead of the command line.
-                                  --backlog creates it waiting, not Ready
+                                  --backlog creates it waiting, not Ready.
+                                  --depends-on names the tasks it depends on:
+                                  Ready, it is held (not started) until each of
+                                  them is Done, then starts by itself
   switch task list [--all] [--project <name>]
                                   List open tasks of every active project, shown
                                   as <project>#<number> (--all: closed tasks and
@@ -128,13 +138,17 @@ const USAGE = `Usage:
   switch task move <task-id> <project>
                                   Move a task, in any state, to another project
   switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]
+                       [--depends-on <id>,<id> | --no-depends-on]
                                   Change the model of an open task (--default-model:
                                   back to SWITCH_MODEL, else Claude Code's own);
                                   it is used from the task's next run, a running
                                   agent keeps the one it started on. Change its
                                   description (--description-file -: from
                                   standard input); an agent reads it when the
-                                  task first starts, a started one keeps its own
+                                  task first starts, a started one keeps its own.
+                                  --depends-on replaces the tasks it depends on,
+                                  --no-depends-on clears them; a task that has
+                                  already started is never held
   switch task close <task-id> [--drop]
                                   Close a task as done (--drop: as dropped)
   switch task retry <task-id> [--fresh]
@@ -204,7 +218,7 @@ const READY_USAGE = `Usage: switch task ready <task-id>\n`;
 const WATCH_USAGE = `Usage: switch task watch <task-id> [--all] [--follow]\n`;
 const RETRY_USAGE = `Usage: switch task retry <task-id> [--fresh]\n`;
 const MOVE_USAGE = `Usage: switch task move <task-id> <project>\n`;
-const EDIT_USAGE = `Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]\n`;
+const EDIT_USAGE = `Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on]\n`;
 const DOC_USAGE = `Usage:
   switch doc add --title "<title>" [--project <name> [--folder <name>] | --task <task-id>] --file <path>
   switch doc list [--project <name> | --task <task-id>] [--folder <name>]
@@ -213,14 +227,14 @@ const DOC_USAGE = `Usage:
   switch doc remove <doc-id>
 `;
 const TASK_USAGE = `Usage:
-  switch task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] "<description>" | --file <path>
+  switch task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] "<description>" | --file <path>
   switch task list [--all] [--project <name>]
   switch task show <task-id>
   switch task tell <task-id> "<text>" | --file <path>
   switch task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
   switch task ready <task-id>
   switch task move <task-id> <project>
-  switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]
+  switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on]
   switch task close <task-id> [--drop]
   switch task retry <task-id> [--fresh]
   switch task watch <task-id> [--all] [--follow]
@@ -327,6 +341,19 @@ function statsText(stats: FlowStats): string {
 /** How a task is shown: its project and its global number, `switch#4`. */
 function label(task: { id: number; project: string }): string {
   return `${task.project}#${task.id}`;
+}
+
+/** A task in a dependency list: `default#3 (doing)`. */
+function refWithState(ref: TaskRef): string {
+  return `${label(ref)} (${ref.state})`;
+}
+
+const DEPENDS_ON_FORM = "--depends-on takes task numbers separated by commas, as in 25,30.\n";
+
+/** The task numbers of `--depends-on 25,30`; undefined when the text is not such a list. */
+function parseDependsOn(text: string): number[] | undefined {
+  const parts = text.split(",").map((p) => p.trim());
+  return parts.every((p) => /^[1-9]\d*$/.test(p)) ? parts.map(Number) : undefined;
 }
 
 const MAX_DESCRIPTION = 60;
@@ -613,6 +640,8 @@ async function main(argv: string[]): Promise<number> {
   let maxAgentsOption: string | undefined;
   let daysOption: string | undefined;
   let kindOption: string | undefined;
+  let dependsOnOption: string | undefined;
+  let noDependsOn: boolean;
   try {
     const parsed = parseArgs({
       args: argv,
@@ -641,6 +670,8 @@ async function main(argv: string[]): Promise<number> {
         "max-agents": { type: "string" },
         days: { type: "string" },
         kind: { type: "string" },
+        "depends-on": { type: "string" },
+        "no-depends-on": { type: "boolean" },
       },
     });
     positionals = parsed.positionals;
@@ -667,6 +698,8 @@ async function main(argv: string[]): Promise<number> {
     maxAgentsOption = parsed.values["max-agents"];
     daysOption = parsed.values.days;
     kindOption = parsed.values.kind;
+    dependsOnOption = parsed.values["depends-on"];
+    noDependsOn = parsed.values["no-depends-on"] === true;
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n${USAGE}`);
     return 1;
@@ -728,13 +761,22 @@ async function main(argv: string[]): Promise<number> {
       process.stderr.write("A task description is required: switch task create \"<description>\" or --file <path>\n");
       return 1;
     }
+    const dependsOn = dependsOnOption === undefined ? [] : parseDependsOn(dependsOnOption);
+    if (dependsOn === undefined) {
+      process.stderr.write(DEPENDS_ON_FORM);
+      return 1;
+    }
     const db = openDatabase();
     try {
-      const task = createTask(db, description, dir ?? process.cwd(), model, backlog ? "backlog" : "ready", project);
+      const task = createTask(db, description, dir ?? process.cwd(), model, backlog ? "backlog" : "ready", project, dependsOn);
       process.stdout.write(`Created task ${label(task)} (${task.state}) in ${task.dir}\n`);
+      if (dependsOn.length > 0) {
+        process.stdout.write(`Depends on: ${listDependencies(db, task.id).map(refWithState).join(", ")}\n`);
+      }
       return 0;
     } catch (err) {
       const refused =
+        err instanceof UnknownTaskError ||
         err instanceof WorkingDirectoryError ||
         err instanceof EmptyModelError ||
         err instanceof UnknownProjectError ||
@@ -757,8 +799,10 @@ async function main(argv: string[]): Promise<number> {
     let anyClosed;
     // Each creator's label; a creator may be outside the list (another project, closed).
     const creators = new Map<number, string>();
+    let held;
     try {
       tasks = listTasks(db, { all, project });
+      held = listHeld(db);
       anyClosed = !all && tasks.length === 0 && listTasks(db, { all: true, project }).length > 0;
       for (const t of tasks) {
         if (t.createdBy !== null && !creators.has(t.createdBy)) creators.set(t.createdBy, label(getTask(db, t.createdBy)));
@@ -780,8 +824,11 @@ async function main(argv: string[]): Promise<number> {
     for (const t of tasks) {
       const reason = t.state === "failed" && t.failureReason ? `  (${t.failureReason})` : "";
       const from = t.createdBy !== null ? `  (${t.triage ? "triage from" : "from"} ${creators.get(t.createdBy)})` : "";
+      // A held task: Ready, not started until the tasks named here are Done.
+      const holders = held.get(t.id);
+      const depends = holders ? `  (depends on ${holders.map(label).join(", ")})` : "";
       process.stdout.write(
-        `${label(t).padEnd(labelWidth)}  ${t.state.padEnd(stateWidth)}  ${oneLine(t.description)}${from}${reason}\n`,
+        `${label(t).padEnd(labelWidth)}  ${t.state.padEnd(stateWidth)}  ${oneLine(t.description)}${from}${depends}${reason}\n`,
       );
     }
     return 0;
@@ -864,8 +911,14 @@ async function main(argv: string[]): Promise<number> {
     let pullRequests;
     let docs;
     let creator;
+    let dependsOn;
+    let neededBy;
+    let holders;
     try {
       task = getTask(db, Number(id));
+      dependsOn = listDependencies(db, task.id);
+      neededBy = listDependents(db, task.id);
+      holders = heldBy(db, task.id);
       creator = task.createdBy === null ? undefined : getTask(db, task.createdBy);
       conversation = listConversation(db, task.id);
       pullRequests = listPullRequests(db, task.id);
@@ -881,6 +934,23 @@ async function main(argv: string[]): Promise<number> {
     lines.push(`Project: ${task.project}`);
     if (creator) lines.push(task.triage ? `Triage: filed by ${label(creator)}` : `Created by: ${label(creator)}`);
     if (task.failureReason) lines.push(`Failed: ${task.failureReason}`);
+    if (dependsOn.length > 0) lines.push(`Depends on: ${dependsOn.map(refWithState).join(", ")}`);
+    const waiting = holders.filter((h) => h.state !== "dropped");
+    if (waiting.length > 0) {
+      lines.push(`Held: waiting for ${waiting.map(label).join(", ")} to be Done.`);
+    }
+    // A dropped task never becomes Done: said in words, with the two ways out, while it can still hold this task.
+    const dropped = dependsOn.filter((d) => d.state === "dropped");
+    if (dropped.length > 0 && (holders.length > 0 || task.state === "backlog")) {
+      const names = `${dropped.map(label).join(", ")} ${dropped.length === 1 ? "was" : "were"} dropped`;
+      const ways = `Remove the dependency (switch task edit ${task.id} --no-depends-on) or drop this task (switch task close ${task.id} --drop).`;
+      lines.push(
+        holders.length > 0
+          ? `Held by a dropped task: ${names}, so this task will not start. ${ways}`
+          : `Depends on a dropped task: ${names}, so this task will not start when made Ready. ${ways}`,
+      );
+    }
+    if (neededBy.length > 0) lines.push(`Needed by: ${neededBy.map(refWithState).join(", ")}`);
     if (task.dir) lines.push(`Directory: ${task.dir}`);
     // The task's own model, else the one SWITCH_MODEL gives here (the daemon's may differ), else the default.
     lines.push(`Model: ${task.model ?? (process.env.SWITCH_MODEL || "default")}`);
@@ -1090,17 +1160,25 @@ async function main(argv: string[]): Promise<number> {
     const [id, ...extra] = rest;
     const changesModel = model !== undefined || defaultModel;
     const changesDescription = descriptionOption !== undefined || descriptionFile !== undefined;
+    const changesDependencies = dependsOnOption !== undefined || noDependsOn;
     // At most one of --model and --default-model, at most one of --description and
-    // --description-file, and at least one change.
+    // --description-file, at most one of --depends-on and --no-depends-on, and at
+    // least one change.
     if (
       id === undefined ||
       !/^[1-9]\d*$/.test(id) ||
       extra.length > 0 ||
       (model !== undefined && defaultModel) ||
       (descriptionOption !== undefined && descriptionFile !== undefined) ||
-      (!changesModel && !changesDescription)
+      (dependsOnOption !== undefined && noDependsOn) ||
+      (!changesModel && !changesDescription && !changesDependencies)
     ) {
       process.stderr.write(EDIT_USAGE);
+      return 1;
+    }
+    const dependsOn = dependsOnOption === undefined ? [] : parseDependsOn(dependsOnOption);
+    if (dependsOn === undefined) {
+      process.stderr.write(DEPENDS_ON_FORM);
       return 1;
     }
     let description = descriptionOption;
@@ -1123,6 +1201,7 @@ async function main(argv: string[]): Promise<number> {
       const { task, previousModel } = editTask(db, Number(id), {
         ...(changesModel ? { model: defaultModel ? null : model } : {}),
         ...(description !== undefined ? { description } : {}),
+        ...(changesDependencies ? { dependsOn } : {}),
       });
       const shown = (m: string | null) => m ?? "the default";
       if (changesModel) {
@@ -1140,6 +1219,20 @@ async function main(argv: string[]): Promise<number> {
             "\n",
         );
       }
+      if (changesDependencies) {
+        const now = listDependencies(db, task.id);
+        const holders = heldBy(db, task.id);
+        // Only a Ready task never started is held; say so when a list was set on one that will not be.
+        const free = now.length > 0 && holders.length === 0 && task.state !== "backlog" && now.some((d) => d.state !== "done");
+        process.stdout.write(
+          (now.length === 0
+            ? `Task ${task.id} depends on nothing now.`
+            : `Task ${task.id} depends on ${now.map(refWithState).join(", ")}.`) +
+            (holders.length > 0 ? ` It is held until ${holders.map(label).join(", ")} ${holders.length === 1 ? "is" : "are"} Done.` : "") +
+            (free ? " It has already started, so it is not held." : "") +
+            "\n",
+        );
+      }
       return 0;
     } catch (err) {
       if (err instanceof EmptyModelError) {
@@ -1150,7 +1243,11 @@ async function main(argv: string[]): Promise<number> {
         process.stderr.write("A task description is required: pass --description \"<text>\" or --description-file <path>.\n");
         return 1;
       }
-      const refused = err instanceof UnknownTaskError || err instanceof TaskAlreadyClosedError;
+      const refused =
+        err instanceof UnknownTaskError ||
+        err instanceof TaskAlreadyClosedError ||
+        err instanceof SelfDependencyError ||
+        err instanceof DependencyCircleError;
       if (!refused) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;

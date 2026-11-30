@@ -50,6 +50,10 @@ import {
   listPullRequests,
   listTaskDirs,
   listTasks,
+  listHeld,
+  listDependencies,
+  listDependents,
+  heldBy,
   moveTask,
   ProjectArchivedError,
   removeDoc,
@@ -76,6 +80,7 @@ import {
   type Project,
   type PullRequestState,
   type TaskState,
+  type TaskRef,
 } from "../core/index.js";
 
 // The page listener: the web page's files, its JSON API under /api, and the event
@@ -146,9 +151,13 @@ export interface TaskCard {
   triage: boolean;
   /** The task whose agent filed this triage task; null for a task that is not triage. */
   filedBy: { id: number; project: string } | null;
+  /**
+   * What holds the task: the tasks it depends on that are not Done, when it is Ready
+   * and has never started. Empty when it is not held.
+   */
+  heldBy: TaskRef[];
 }
 
-/** `GET /api/tasks/<number>`: everything the task page shows, what `switch task show` prints and more. */
 /** The task that filed a triage task, named as it is now: it may be closed, or in another project. */
 function filedBy(db: DatabaseSync, t: Task): TaskCard["filedBy"] {
   if (!t.triage || t.createdBy === null) return null;
@@ -156,6 +165,7 @@ function filedBy(db: DatabaseSync, t: Task): TaskCard["filedBy"] {
   return { id, project };
 }
 
+/** `GET /api/tasks/<number>`: everything the task page shows, what `switch task show` prints and more. */
 /** A conversation's questions, each with its answer: what the task page shows until it reads the conversation itself. */
 function asksOf(conversation: Message[]): TaskDetail["asks"] {
   const answers = new Map(conversation.filter((m) => m.answers !== null).map((m) => [m.answers, m]));
@@ -182,6 +192,12 @@ export interface TaskDetail {
   triage: boolean;
   /** The task whose agent filed this triage task; null for a task that is not triage. */
   filedBy: { id: number; project: string } | null;
+  /** The tasks it depends on, in any state, by number. */
+  dependsOn: TaskRef[];
+  /** The tasks that depend on it, in any state, by number. */
+  neededBy: TaskRef[];
+  /** Those of `dependsOn` that hold it (not Done), when it is Ready and has never started; empty when it is not held. */
+  heldBy: TaskRef[];
   createdAt: string;
   title: string;
   /** The full description, Markdown as written. */
@@ -570,7 +586,9 @@ export function pageApp(
   app.get("/api/tasks", (c) => {
     const project = c.req.query("project");
     const closed = c.req.query("closed") === "1";
+    db.exec("BEGIN");
     try {
+      const held = listHeld(db);
       return c.json(
         listTasks(db, { project, closed }).map((t) => ({
           id: t.id,
@@ -582,11 +600,14 @@ export function pageApp(
           stateSince: t.stateSince,
           triage: t.triage,
           filedBy: filedBy(db, t),
+          heldBy: held.get(t.id) ?? [],
         })) satisfies TaskCard[],
       );
     } catch (err) {
       if (err instanceof UnknownProjectError) return c.json({ error: err.message } satisfies ErrorResponse, 404);
       throw err;
+    } finally {
+      db.exec("COMMIT");
     }
   });
 
@@ -606,6 +627,9 @@ export function pageApp(
         stateSince: t.stateSince,
         triage: t.triage,
         filedBy: filedBy(db, t),
+        dependsOn: listDependencies(db, id),
+        neededBy: listDependents(db, id),
+        heldBy: heldBy(db, id),
         createdAt: t.createdAt,
         title: taskTitle(t.description),
         description: t.description,

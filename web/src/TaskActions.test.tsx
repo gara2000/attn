@@ -183,6 +183,7 @@ describe("a card's menu", () => {
     stateSince: new Date().toISOString(),
     triage: false,
     filedBy: null,
+    heldBy: [],
   });
   function renderBoard(tasks: TaskCard[]) {
     let location = "";
