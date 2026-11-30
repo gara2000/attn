@@ -111,6 +111,7 @@ import {
   type AskKind,
   UnknownAskKindError,
   composeAnswer,
+  AskNotWaitingError,
   type Decision,
   DecisionsError,
   PicksError,
@@ -3066,6 +3067,30 @@ describe("decisions on an ask", () => {
       task: { state: "ready" },
     });
     expect(listConversation(db, id).at(-1)).toMatchObject({ kind: "developer", body: answer, answers: ask.id });
+    db.close();
+  });
+
+  it("leaves out a decision without a choice when a comment speaks for it, and refuses it without one", () => {
+    expect(composeAnswer(TWO_DECISIONS, [null, 3], "the first: neither")).toBe(
+      "2. When CI counts as failed: Never\n\nComment: the first: neither",
+    );
+    expect(() => composeAnswer(TWO_DECISIONS, [null, 3])).toThrow(/Decision 1 \(How the agent is nudged\) has no choice/);
+    expect(() => composeAnswer(TWO_DECISIONS, [null, null], "words")).toThrow(/No option is picked/);
+    expect(() => composeAnswer(TWO_DECISIONS, [null], "words")).toThrow(/2 decisions, but 1 was picked/);
+  });
+
+  it("refuses picks made for a question that is no longer the one waiting, and takes them for the one that is", () => {
+    const db = openDatabase();
+    const id = doingTask(db);
+    askDeveloper(db, id, "q", "question", TWO_DECISIONS);
+    const stale = () => tellTask(db, id, { picks: [1, 1], ask: `${id}-2` });
+    expect(stale).toThrow(AskNotWaitingError);
+    expect(stale).toThrow(`Ask ${id}-2 is no longer waiting`);
+    expect(listConversation(db, id)).toHaveLength(1);
+    expect(tellTask(db, id, { picks: [1, 1], ask: `${id}-1` })).toMatchObject({ outcome: "answered" });
+    // Answered: the task waits on nothing, and the same picks are now out of date.
+    expect(() => tellTask(db, id, { picks: [1, 1], ask: `${id}-1` })).toThrow(AskNotWaitingError);
+    expect(listConversation(db, id)).toHaveLength(2);
     db.close();
   });
 

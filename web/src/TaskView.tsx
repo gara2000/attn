@@ -100,7 +100,7 @@ function Conversation({ task }: { task: TaskDetail }) {
             {ask.answer !== null ? null : task.state === "attention" ? (
               <div data-waiting className="rounded-b border-t border-amber-200 bg-amber-50 p-3">
                 <p className="mb-2 text-sm font-medium text-amber-900">Waiting for you</p>
-                <AnswerBox ask={{ label: ask.label, taskId: task.id, project: task.project }} />
+                <AnswerBox ask={{ label: ask.label, taskId: task.id, project: task.project, decisions: ask.decisions }} />
               </div>
             ) : (
               // The task left Attention with this ask open (closed, or failed): nothing to answer any more.

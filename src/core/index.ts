@@ -1317,6 +1317,14 @@ export class UnknownAskError extends Error {
   }
 }
 
+/** Picks made for a question that is no longer the one waiting: the screen they were made on is out of date. */
+export class AskNotWaitingError extends Error {
+  constructor(label: string) {
+    super(`Ask ${label} is no longer waiting for an answer, so nothing was sent. Read the task again and answer what it asks now.`);
+    this.name = "AskNotWaitingError";
+  }
+}
+
 export class EmptyMessageError extends Error {
   constructor() {
     super("The message is empty. Write what the agent should know.");
@@ -1344,6 +1352,8 @@ export type TellResult =
 export interface PickedAnswer {
   picks: Picks;
   comment?: string;
+  /** The label of the question the picks were made for; given, any other question refuses them (AskNotWaitingError). */
+  ask?: string;
 }
 
 // Tell a task something. In one transaction, the task's situation decides what the
@@ -1351,13 +1361,17 @@ export interface PickedAnswer {
 // before: the task goes back to Ready and is resumed first), context otherwise,
 // kept for its next run and starting nothing. A closed task refuses it. Picks (a
 // choice for each of the open question's decisions) are only ever an answer: they
-// are composed into its text here, and refused when no question waits.
+// are composed into its text here, and refused when no question waits, or when
+// they name a question (`ask`) other than the one waiting.
 export function tellTask(db: DatabaseSync, taskId: number, message: string | PickedAnswer): TellResult {
   db.exec("BEGIN IMMEDIATE");
   try {
     const task = getTask(db, taskId);
     if (task.state === "done" || task.state === "dropped") throw new TaskIsClosedError(task);
     const ask = task.state === "attention" ? openAskFor(db, taskId) : undefined;
+    if (typeof message !== "string" && message.ask !== undefined && (ask === undefined || askLabel(ask) !== message.ask)) {
+      throw new AskNotWaitingError(message.ask);
+    }
     if (typeof message !== "string" && ask === undefined) {
       throw new PicksError(`${task.project}#${task.id} is not waiting on a question, so there is nothing to pick.`);
     }
