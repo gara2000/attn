@@ -2891,6 +2891,25 @@ describe("ask kinds", () => {
     db.close();
   });
 
+  it("lists the open asks of one kind, an ask from before kinds as a question, and refuses an unknown kind", () => {
+    const db = openDatabase();
+    askDeveloper(db, doingTask(db), "which?");
+    askDeveloper(db, doingTask(db), "see the Plan", "plan");
+    askDeveloper(db, doingTask(db), "done", "handback");
+    const old = doingTask(db);
+    db.exec(`INSERT INTO messages (task_id, kind, body) VALUES (${old}, 'question', 'old one')`);
+    db.exec(`UPDATE tasks SET state = 'attention' WHERE id = ${old}`);
+    askDeveloper(db, doingTask(db), "another Plan", "plan");
+    const of = (kind?: AskKind) => listOpenAsks(db, kind).map((a) => a.question);
+    expect(of()).toEqual(["which?", "see the Plan", "done", "old one", "another Plan"]);
+    expect(of("question")).toEqual(["which?", "old one"]);
+    expect(of("plan")).toEqual(["see the Plan", "another Plan"]);
+    expect(of("handback")).toEqual(["done"]);
+    expect(listOpenAsks(db, "question").map((a) => a.kind)).toEqual(["question", "question"]);
+    expect(() => listOpenAsks(db, "review" as AskKind)).toThrow(UnknownAskKindError);
+    db.close();
+  });
+
   it("keeps a kind fixed, and gives one only to a question", () => {
     const db = openDatabase();
     const id = doingTask(db);

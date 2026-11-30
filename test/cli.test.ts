@@ -460,6 +460,44 @@ describe("cli", () => {
     expect(run("task", "show", "3").out).toMatch(/── Ask 3-1 · handback \(waiting for your answer\) ─/);
   });
 
+  it("lists only the asks of one kind with ask list --kind", () => {
+    for (const d of ["one", "two", "three", "four"]) run("task", "create", d);
+    ask("which?");
+    ask("see the Plan", "plan");
+    ask("done, see the PR", "handback");
+    ask("another Plan", "plan");
+    expect(run("ask", "list", "--kind", "plan")).toMatchObject({
+      out: "Ask 2-1 · plan · task default#2 · two\n    see the Plan\n\nAsk 4-1 · plan · task default#4 · four\n    another Plan\n",
+      err: "",
+      code: 0,
+    });
+    expect(run("ask", "list", "--kind", "question").out).toBe("Ask 1-1 · question · task default#1 · one\n    which?\n");
+    expect(run("ask", "list", "--kind=handback").out).toBe("Ask 3-1 · handback · task default#3 · three\n    done, see the PR\n");
+    expect(run("task", "tell", "3", "ok").code).toBe(0);
+    expect(run("ask", "list", "--kind", "handback")).toMatchObject({ out: "No open handback asks.\n", err: "", code: 0 });
+    expect(run("ask", "list", "--kind", "review")).toMatchObject({
+      out: "",
+      err: '"review" is not a kind of ask. Use one of: question, plan, handback.\n',
+      code: 1,
+    });
+    expect(run("ask", "list").out.split("\n").filter((l) => l.startsWith("Ask"))).toHaveLength(3);
+    expect(run("--help").out).toMatch(/switch ask list \[--kind <kind>\]/);
+    expect(run("ask").err).toMatch(/switch ask list \[--kind <kind>\]/);
+  });
+
+  it("counts an ask recorded before kinds existed as a question in ask list --kind", () => {
+    run("task", "create", "old");
+    process.env.SWITCH_HOME = home;
+    const db = openDatabase();
+    const task = claimNextReadyTask(db)!;
+    db.exec(`INSERT INTO messages (task_id, kind, body) VALUES (${task.id}, 'question', 'old one')`);
+    db.exec(`UPDATE tasks SET state = 'attention' WHERE id = ${task.id}`);
+    db.close();
+    process.env.SWITCH_HOME = RUN_HOME;
+    expect(run("ask", "list", "--kind", "question").out).toBe("Ask 1-1 · question · task default#1 · old\n    old one\n");
+    expect(run("ask", "list", "--kind", "plan").out).toBe("No open plan asks.\n");
+  });
+
   describe("task tell", () => {
     const conversation = () => {
       process.env.SWITCH_HOME = home;
