@@ -1176,6 +1176,12 @@ describe("agent instructions", () => {
     expect(shifted.replace("1. Nothing.\n", "")).toBe(plus);
   });
 
+  it("names the note tool by its real name, says when to use it, and that it is no ask", () => {
+    expect(AGENT_INSTRUCTIONS).toContain("use `note` (`mcp__switch__note`): to acknowledge a message the developer sent while you worked");
+    expect(AGENT_INSTRUCTIONS).toContain("for a milestone the task asked to be told about");
+    expect(AGENT_INSTRUCTIONS).toContain("never use it for a question or for the final report, which go through `ask`");
+  });
+
   it("is the base instruction alone without a branch", () => {
     expect(agentInstructions()).toBe(AGENT_INSTRUCTIONS);
     expect(agentInstructions(null)).toBe(AGENT_INSTRUCTIONS);
@@ -1940,6 +1946,34 @@ describe("notifications", () => {
     const projects = (config as { test?: { projects?: { test?: { name?: string; env?: Record<string, string> } }[] } })
       .test?.projects;
     expect(projects?.find((p) => p.test?.name === "node")?.test?.env?.SWITCH_NOTIFY).toBe("off");
+  });
+
+  it("sends nothing for a note, and fails a task whose agent only wrote notes", async () => {
+    runs({ notes: ["Starting.", "Half done."], sleepMs: 300, ask: "Done?" }, { notes: ["hi"] });
+    addTask("x");
+    await start();
+    await until(waiting(1), "the ask");
+    addTask("y");
+    await until(() => stateOf(2).state === "failed", "task 2 to fail");
+    await until(() => notifications().length > 1, "the notifications");
+    await pause();
+    expect(sorted(notifications())).toEqual(
+      sorted([
+        ["Switch — task 1 needs you (ask 1-1)", "Done?"],
+        ["Switch — task 2 failed", "exited without asking"],
+      ]),
+    );
+    expect(stateOf(2)).toMatchObject({ state: "failed", failureReason: "exited without asking" });
+    const said = (id: number) => {
+      const db = openDatabase();
+      try {
+        return listConversation(db, id).map((m) => [m.kind, m.body]);
+      } finally {
+        db.close();
+      }
+    };
+    expect(said(1)).toEqual([["note", "Starting."], ["note", "Half done."], ["question", "Done?"]]);
+    expect(said(2)).toEqual([["note", "hi"]]);
   });
 
   it("notifies once per ask, with the first non-empty line of the question", async () => {

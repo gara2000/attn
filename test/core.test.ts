@@ -12,6 +12,10 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  NoteLimitError,
+  MAX_NOTES_PER_TASK,
+  MAX_NOTE,
+  addNote,
   AskAlreadyOpenError,
   BackupFailedError,
   tellTask,
@@ -3396,6 +3400,81 @@ describe("decisions on an ask", () => {
     expect(call).toThrow(PicksError);
     expect(call).toThrow(`default#${working} is not waiting on a question`);
     expect(listConversation(db, working)).toEqual([]);
+    db.close();
+  });
+});
+
+describe("notes", () => {
+  const notesOf = (db: ReturnType<typeof openDatabase>, id: number) =>
+    listConversation(db, id).filter((m) => m.kind === "note").map((m) => m.body);
+  const doing = (db: ReturnType<typeof openDatabase>) => {
+    createTask(db, "x", home);
+    return claimNextReadyTask(db)!.id;
+  };
+
+  it("adds a trimmed note at its place in the conversation, and changes nothing else", () => {
+    const db = openDatabase();
+    const id = doing(db);
+    tellTask(db, id, "also this");
+    expect(pauseTask(db, id)).toBeDefined();
+    const before = db.prepare("SELECT * FROM tasks").all();
+    addNote(db, id, "  Will do both.\n");
+    expect(db.prepare("SELECT * FROM tasks").all()).toEqual(before);
+    expect(undeliveredContext(db, id).map((m) => m.body)).toEqual(["also this"]);
+    expect(listOpenAsks(db)).toEqual([]);
+    askDeveloper(db, id, "Done?");
+    expect(listConversation(db, id).map((m) => [m.kind, m.body, m.label, m.deliveredAt])).toEqual([
+      ["developer", "also this", null, null],
+      ["note", "Will do both.", null, null],
+      ["question", "Done?", `${id}-1`, null],
+    ]);
+    db.close();
+  });
+
+  it(`takes a note of ${MAX_NOTE} characters once trimmed, and refuses a longer or an empty one`, () => {
+    const db = openDatabase();
+    const id = doing(db);
+    addNote(db, id, ` ${"a".repeat(MAX_NOTE)} `);
+    expect(() => addNote(db, id, "a".repeat(MAX_NOTE + 1))).toThrow(`The note is ${MAX_NOTE + 1} characters long; a note is at most ${MAX_NOTE} characters.`);
+    expect(() => addNote(db, id, " \n ")).toThrow("The note is empty.");
+    expect(notesOf(db, id)).toHaveLength(1);
+    db.close();
+  });
+
+  it(`refuses the note after the ${MAX_NOTES_PER_TASK}th of a task, over its whole life, and not another task's`, () => {
+    const db = openDatabase();
+    const id = doing(db);
+    for (let i = 0; i < MAX_NOTES_PER_TASK; i++) addNote(db, id, `n${i}`);
+    expect(() => addNote(db, id, "one more")).toThrow(`already has ${MAX_NOTES_PER_TASK} notes`);
+    failTask(db, id, "boom");
+    retryTask(db, id, { fresh: true });
+    expect(claimNextReadyTask(db)?.id).toBe(id);
+    expect(() => addNote(db, id, "one more")).toThrow(NoteLimitError);
+    expect(notesOf(db, id)).toHaveLength(MAX_NOTES_PER_TASK);
+    addNote(db, doing(db), "mine");
+    db.close();
+  });
+
+  it("is refused unless the task is doing", () => {
+    const db = openDatabase();
+    const refused = (id: number, state: string) =>
+      expect(() => addNote(db, id, "n")).toThrow(`Task ${id} is ${state}, not doing, so its agent cannot add a note.`);
+    const backlog = createTask(db, "b", home, undefined, "backlog").id;
+    refused(backlog, "backlog");
+    const taskId = doing(db);
+    askDeveloper(db, taskId, "q");
+    refused(taskId, "attention");
+    tellTask(db, taskId, "go on");
+    refused(taskId, "ready");
+    claimNextReadyTask(db);
+    failTask(db, taskId, "boom");
+    refused(taskId, "failed");
+    closeTask(db, taskId, "done");
+    refused(taskId, "done");
+    closeTask(db, backlog, "dropped");
+    refused(backlog, "dropped");
+    expect(() => addNote(db, 99, "n")).toThrow(UnknownTaskError);
+    expect(notesOf(db, taskId)).toEqual([]);
     db.close();
   });
 });

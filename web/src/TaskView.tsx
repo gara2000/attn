@@ -74,12 +74,71 @@ function Facts({ task }: { task: TaskDetail }) {
   );
 }
 
+type Ask = TaskDetail["asks"][number];
+type Note = TaskDetail["notes"][number];
+type Entry = { ask: Ask; note: null } | { ask: null; note: Note };
+
+/** A question in its box, with its answer or the box to give one. */
+function Ask({ task, ask }: { task: TaskDetail; ask: Ask }) {
+  return (
+    <li data-ask={ask.label} className="rounded border border-slate-200">
+      <div className="p-3">
+        <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
+          <span className="font-semibold text-slate-700">Agent</span>
+          <span className="font-mono">ask {ask.label}</span>
+          <AskKindBadge kind={ask.kind} />
+          <time dateTime={ask.createdAt}>{local(ask.createdAt)}</time>
+        </div>
+        <Markdown text={ask.question} />
+      </div>
+      {ask.answer !== null ? null : task.state === "attention" ? (
+        <div data-waiting className="rounded-b border-t border-amber-200 bg-amber-50 p-3">
+          <p className="mb-2 text-sm font-medium text-amber-900">Waiting for you</p>
+          <AnswerBox ask={{ label: ask.label, taskId: task.id, project: task.project, decisions: ask.decisions }} />
+        </div>
+      ) : (
+        // The task left Attention with this ask open (closed, or failed): nothing to answer any more.
+        <p data-unanswered className="rounded-b border-t border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+          Never answered
+        </p>
+      )}
+      {ask.answer !== null && (
+        <div data-answer className="rounded-b border-t border-slate-200 bg-slate-50 p-3">
+          <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
+            <span className="font-semibold text-slate-700">You</span>
+            {ask.answeredAt !== null && <time dateTime={ask.answeredAt}>{local(ask.answeredAt)}</time>}
+          </div>
+          <Markdown text={ask.answer} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** Something the agent said without stopping: no box and nothing to answer, so it is not taken for a question. */
+function Note({ note }: { note: Note }) {
+  return (
+    <li data-note={note.id} className="border-l-2 border-dashed border-slate-300 pl-3 text-sm text-slate-600">
+      <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
+        <span>Agent</span>
+        <span>note</span>
+        <time dateTime={note.createdAt}>{local(note.createdAt)}</time>
+      </div>
+      <Markdown text={note.text} />
+    </li>
+  );
+}
+
 /** The conversation, newest first unless the button reverses it; the order is not remembered. */
 function Conversation({ task }: { task: TaskDetail }) {
   const [newestFirst, setNewestFirst] = useState(true);
-  const { asks, paused } = task;
-  if (asks.length === 0 && paused === null) return <p className="text-sm text-slate-500">The agent has not asked anything yet.</p>;
-  const shown = newestFirst ? [...asks].reverse() : asks;
+  const { asks, notes, paused } = task;
+  if (asks.length === 0 && notes.length === 0 && paused === null) {
+    return <p className="text-sm text-slate-500">The agent has not asked anything yet.</p>;
+  }
+  const entries: Entry[] = [...notes.map((note) => ({ note, ask: null })), ...asks.map((ask) => ({ ask, note: null }))];
+  entries.sort((a, b) => Date.parse((a.ask ?? a.note).createdAt) - Date.parse((b.ask ?? b.note).createdAt));
+  const shown = newestFirst ? entries.reverse() : entries;
   return (
     <>
       <div className="mb-3">
@@ -106,39 +165,13 @@ function Conversation({ task }: { task: TaskDetail }) {
         </div>
       )}
       <ol className="flex flex-col gap-4">
-        {shown.map((ask) => (
-          <li key={ask.label} data-ask={ask.label} className="rounded border border-slate-200">
-            <div className="p-3">
-              <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
-                <span className="font-semibold text-slate-700">Agent</span>
-                <span className="font-mono">ask {ask.label}</span>
-                <AskKindBadge kind={ask.kind} />
-                <time dateTime={ask.createdAt}>{local(ask.createdAt)}</time>
-              </div>
-              <Markdown text={ask.question} />
-            </div>
-            {ask.answer !== null ? null : task.state === "attention" ? (
-              <div data-waiting className="rounded-b border-t border-amber-200 bg-amber-50 p-3">
-                <p className="mb-2 text-sm font-medium text-amber-900">Waiting for you</p>
-                <AnswerBox ask={{ label: ask.label, taskId: task.id, project: task.project, decisions: ask.decisions }} />
-              </div>
-            ) : (
-              // The task left Attention with this ask open (closed, or failed): nothing to answer any more.
-              <p data-unanswered className="rounded-b border-t border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
-                Never answered
-              </p>
-            )}
-            {ask.answer !== null && (
-              <div data-answer className="rounded-b border-t border-slate-200 bg-slate-50 p-3">
-                <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
-                  <span className="font-semibold text-slate-700">You</span>
-                  {ask.answeredAt !== null && <time dateTime={ask.answeredAt}>{local(ask.answeredAt)}</time>}
-                </div>
-                <Markdown text={ask.answer} />
-              </div>
-            )}
-          </li>
-        ))}
+        {shown.map((entry) =>
+          entry.ask !== null ? (
+            <Ask key={entry.ask.label} task={task} ask={entry.ask} />
+          ) : (
+            <Note key={`note ${entry.note.id}`} note={entry.note} />
+          ),
+        )}
       </ol>
     </>
   );

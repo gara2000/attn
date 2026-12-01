@@ -935,7 +935,7 @@ describe("cli", () => {
       });
     });
 
-    it("shows the whole conversation in order, kinds with no writer yet under a rule of their own", () => {
+    it("shows the whole conversation in order, notes and Switch's lines under a rule of their own", () => {
       runIn(home, "task", "create", "x");
       sql(created);
       sql(`INSERT INTO messages (task_id, kind, body) VALUES
@@ -949,7 +949,7 @@ describe("cli", () => {
           "\n" +
           "x\n" +
           "\n" +
-          "── Note ────────────────────────────────\n" +
+          "── Note from the agent ─────────────────\n" +
           "Started on it.\n" +
           "\n" +
           "── Your message (not handed over yet) ──\n" +

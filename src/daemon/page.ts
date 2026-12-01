@@ -234,6 +234,8 @@ export interface TaskDetail {
     answer: string | null;
     answeredAt: string | null;
   }[];
+  /** The agent's notes, oldest first: what it said without stopping. */
+  notes: { id: number; text: string; createdAt: string }[];
   /** The task's docs with their Markdown bodies, in the order they were made. */
   docs: { id: number; title: string; body: string; writtenBy: DocAuthor; updatedAt: string }[];
   /** Its registered pull requests, in the order they were registered. */
@@ -684,6 +686,7 @@ export function pageApp(
     db.exec("BEGIN");
     try {
       const t = getTask(db, id);
+      const conversation = listConversation(db, id);
       return c.json({
         id: t.id,
         project: t.project,
@@ -703,7 +706,8 @@ export function pageApp(
         model: t.model,
         failureReason: t.state === "failed" ? t.failureReason : null,
         paused: pausedOf(db, id),
-        asks: asksOf(listConversation(db, id)),
+        asks: asksOf(conversation),
+        notes: conversation.filter((m) => m.kind === "note").map(({ id, body, createdAt }) => ({ id, text: body, createdAt })),
         docs: listDocs(db, { task: id }).map(({ id, title, body, writtenBy, updatedAt }) => ({
           id,
           title,
