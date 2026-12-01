@@ -72,6 +72,36 @@ const facts = () =>
   Object.fromEntries([...document.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]));
 
 describe("Task", () => {
+  const STATES = ["backlog", "ready", "doing", "attention", "failed", "done", "dropped"] as const;
+  const TONE = { backlog: "slate", ready: "sky", doing: "indigo", attention: "amber", failed: "red", done: "emerald", dropped: "slate" };
+
+  it("shows a bar and a pill of the state's colour, with its name, for each of the seven states", () => {
+    for (const state of STATES) {
+      renderTask(bare({ state }));
+      const bar = document.querySelector(`[data-state-bar="${state}"]`)!;
+      const pill = document.querySelector("[data-field='state']")!;
+      expect(bar.className).toContain(`bg-${TONE[state]}-`);
+      expect(pill.className).toContain(`bg-${TONE[state]}-`);
+      expect(pill.textContent).toBe(state[0]!.toUpperCase() + state.slice(1));
+      cleanup();
+    }
+  });
+
+  it("says held, outlined, on a Ready task waiting for others, and paused on a paused one", () => {
+    renderTask(bare({ state: "ready", heldBy: [{ id: 3, project: "demo", state: "doing", title: "Three" }] }));
+    let pill = document.querySelector("[data-field='state']")!;
+    expect(pill.textContent).toContain("held");
+    expect(pill.className).toContain("border-dashed");
+    cleanup();
+    renderTask(bare({ state: "ready" }));
+    pill = document.querySelector("[data-field='state']")!;
+    expect(pill.textContent).toBe("Ready");
+    expect(pill.className).not.toContain("border-dashed");
+    cleanup();
+    renderTask(bare({ paused: { line: "Paused by you", since: ago(2) } }));
+    expect(document.querySelector("[data-field='state']")!.textContent).toContain("paused");
+  });
+
   it("shows a paused task's line and the box that resumes it, even when its agent never asked", () => {
     renderTask(bare({ paused: { line: "Paused by you", since: ago(2) } }));
     const part = section("Conversation");
