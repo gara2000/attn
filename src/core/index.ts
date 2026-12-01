@@ -1478,6 +1478,57 @@ export function askDeveloper(
   }
 }
 
+/** The longest note, in characters. */
+export const MAX_NOTE = 2000;
+/** How many notes one task's agent may write, over the task's whole life. */
+export const MAX_NOTES_PER_TASK = 50;
+
+/** A note that is empty or too long. */
+export class NoteTextError extends Error {
+  constructor(length: number) {
+    super(
+      length === 0
+        ? "The note is empty. Write what the developer should know."
+        : `The note is ${length} characters long; a note is at most ${MAX_NOTE} characters. Shorten it, or put the rest in a doc.`,
+    );
+    this.name = "NoteTextError";
+  }
+}
+
+export class NoteLimitError extends Error {
+  constructor(taskId: number) {
+    super(
+      `Task ${taskId} already has ${MAX_NOTES_PER_TASK} notes, the most one task may have; the note was not recorded. Carry on without notes: what the developer must know goes in your ask.`,
+    );
+    this.name = "NoteLimitError";
+  }
+}
+
+export class NoteTaskNotDoingError extends Error {
+  constructor(taskId: number, state: TaskState) {
+    super(`Task ${taskId} is ${state}, not doing, so its agent cannot add a note.`);
+    this.name = "NoteTaskNotDoingError";
+  }
+}
+
+// Add a note by the agent of task `taskId` to its conversation (the note tool). The
+// task must be Doing, as for an ask; nothing but the message is written, so no state,
+// pause request or delivery mark changes. Refused: an empty note, one over MAX_NOTE
+// characters, and one more than MAX_NOTES_PER_TASK.
+export function addNote(db: DatabaseSync, taskId: number, text: string): void {
+  const body = text.trim();
+  if (body === "" || body.length > MAX_NOTE) throw new NoteTextError(body.length);
+  inTransaction(db, () => {
+    const task = getTask(db, taskId);
+    if (task.state !== "doing") throw new NoteTaskNotDoingError(taskId, task.state);
+    const { n } = db.prepare("SELECT count(*) AS n FROM messages WHERE task_id = ? AND kind = 'note'").get(taskId) as {
+      n: number;
+    };
+    if (n >= MAX_NOTES_PER_TASK) throw new NoteLimitError(taskId);
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'note', ?)").run(taskId, body);
+  });
+}
+
 // The task's open ask, if it has one.
 export function openAskFor(db: DatabaseSync, taskId: number): Ask | undefined {
   const row = db

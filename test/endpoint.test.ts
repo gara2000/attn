@@ -19,7 +19,10 @@ import {
   recordWorktree,
   MAX_DOC_BODY,
   moveTask,
+  listConversation,
   listOpenAsks,
+  MAX_NOTE,
+  MAX_NOTES_PER_TASK,
   listPullRequests,
   listTasks,
   openDatabase,
@@ -40,6 +43,8 @@ import {
   DOC_LIST_DESCRIPTION,
   DOC_READ_DESCRIPTION,
   DOC_WRITE_DESCRIPTION,
+  NOTE_DESCRIPTION,
+  NOTE_RECORDED,
   PULL_REQUEST_DESCRIPTION,
   PULL_REQUEST_RECORDED,
   startToolEndpoint,
@@ -127,10 +132,14 @@ describe("tool endpoint", () => {
     }
   });
 
-  it("offers eight tools, none taking the calling task's id", async () => {
+  it("offers nine tools, none taking the calling task's id", async () => {
     const client = await connect(endpoint.issueToken(doingTask("x")));
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual(["ask", "pull_request", "doc_write", "doc_read", "doc_list", "create_task", "file_triage", "edit_task"]);
+    expect(tools.map((t) => t.name)).toEqual(["ask", "pull_request", "doc_write", "doc_read", "doc_list", "create_task", "file_triage", "edit_task", "note"]);
+    expect(tools[8]!.description).toBe(NOTE_DESCRIPTION);
+    expect(Object.keys(tools[8]!.inputSchema.properties ?? {})).toEqual(["text"]);
+    expect(tools[8]!.inputSchema.required).toEqual(["text"]);
+    expect(tools[8]!.inputSchema.additionalProperties).toBe(false);
     // edit_task's task is the task to change, not the caller, which the token says.
     expect(tools[7]!.description).toBe(EDIT_TASK_DESCRIPTION);
     expect(Object.keys(tools[7]!.inputSchema.properties ?? {})).toEqual(["task", "description"]);
@@ -680,6 +689,61 @@ describe("tool endpoint", () => {
         expect(text(r)).toMatch(`already created ${MAX_TASKS_CREATED_BY_TASK} tasks, the most one task may create`);
       }
       expect(listTasks(db)).toHaveLength(MAX_TASKS_CREATED_BY_TASK + 1);
+      await client.close();
+    });
+  });
+
+  describe("note", () => {
+    const notesOf = (id: number) => listConversation(db, id).filter((m) => m.kind === "note").map((m) => m.body);
+
+    it("adds a note to the token's task and no other, leaves it doing, tells the daemon nothing, and never says to stop", async () => {
+      const mine = doingTask("mine");
+      const other = doingTask("other");
+      const client = await connect(endpoint.issueToken(mine));
+      const r = await client.callTool({ name: "note", arguments: { text: " Starting. " } });
+      expect(r.isError).toBeFalsy();
+      expect(text(r)).toBe(NOTE_RECORDED);
+      expect(text(r)).not.toMatch(/end your turn|stop/i);
+      expect(notesOf(mine)).toEqual(["Starting."]);
+      expect(notesOf(other)).toEqual([]);
+      expect(getTask(db, mine).state).toBe("doing");
+      expect(asked).toEqual([]);
+      expect(registered).toEqual([]);
+      await client.close();
+    });
+
+    it("returns refusals as tool errors and records nothing", async () => {
+      const id = doingTask("x");
+      const client = await connect(endpoint.issueToken(id));
+      const cases: [Record<string, unknown>, RegExp][] = [
+        [{ text: " " }, /The note is empty/],
+        [{ text: "a".repeat(MAX_NOTE + 1) }, /a note is at most 2000 characters/],
+        [{ text: "x", task: 1 }, /task/],
+        [{}, /text/],
+      ];
+      for (const [args, message] of cases) {
+        const r = await client.callTool({ name: "note", arguments: args });
+        expect(r.isError).toBe(true);
+        expect(text(r)).toMatch(message);
+      }
+      await client.callTool({ name: "ask", arguments: { question: "q" } });
+      const late = await client.callTool({ name: "note", arguments: { text: "late" } });
+      expect(late.isError).toBe(true);
+      expect(text(late)).toMatch(/is attention, not doing, so its agent cannot add a note/);
+      expect(notesOf(id)).toEqual([]);
+      await client.close();
+    });
+
+    it(`refuses the note after the ${MAX_NOTES_PER_TASK}th, saying so`, async () => {
+      const id = doingTask("x");
+      const client = await connect(endpoint.issueToken(id));
+      for (let i = 0; i < MAX_NOTES_PER_TASK; i++) {
+        expect((await client.callTool({ name: "note", arguments: { text: `n${i}` } })).isError).toBeFalsy();
+      }
+      const r = await client.callTool({ name: "note", arguments: { text: "one more" } });
+      expect(r.isError).toBe(true);
+      expect(text(r)).toMatch(/already has 50 notes, the most one task may have; the note was not recorded/);
+      expect(notesOf(id)).toHaveLength(MAX_NOTES_PER_TASK);
       await client.close();
     });
   });
