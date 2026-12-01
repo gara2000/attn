@@ -1,0 +1,52 @@
+import { expect, test } from "@playwright/test";
+import { startSwitch, type Switch } from "./switch.js";
+
+// Pausing from the command line (ADR 0006, decision 4), and what the page shows of it: the
+// paused task in the queue and on its own page, each with the box whose message resumes it.
+
+let daemon: Switch;
+const sw = (...args: string[]) => daemon.sw(...args);
+
+test.beforeAll(async () => {
+  daemon = await startSwitch({
+    FAKE_AGENT_RUNS: JSON.stringify([{ sleepMs: 60_000 }, { sleepMs: 60_000 }, { ask: "Resumed twice, all right?" }]),
+    FAKE_AGENT_RECORD: "agent.jsonl",
+  });
+});
+test.afterAll(() => daemon.stop());
+
+test("a paused task waits in the queue and is resumed from there, then from its own page", async ({ page }) => {
+  const problems: string[] = [];
+  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+  page.on("pageerror", (e) => problems.push(e.message));
+  await page.goto(`${daemon.url}/attention`);
+  const id = Number(/#(\d+)/.exec(sw("task", "create", "# Long work"))![1]);
+  const doing = () => expect.poll(() => sw("task", "list"), { timeout: 10_000 }).toContain(`default#${id}  doing`);
+  await doing();
+  await page.waitForTimeout(500);
+
+  expect(sw("task", "pause", String(id))).toBe(`Pausing default#${id}.\n`);
+  const entry = page.locator(`[data-paused="${id}"]`);
+  await expect(entry).toBeVisible({ timeout: 10_000 });
+  await expect(entry).toContainText("Paused by you");
+  await expect(entry).toContainText("Long work");
+  await expect(page).toHaveTitle("(1) Switch");
+  expect(sw("ask", "list")).toContain(`default#${id}: Paused by you`);
+
+  await entry.getByRole("textbox").fill("go on");
+  await entry.getByRole("button", { name: "Send" }).click();
+  await expect(entry).toHaveCount(0);
+  await doing();
+  await page.waitForTimeout(500);
+
+  sw("task", "pause", String(id));
+  await page.goto(`${daemon.url}/tasks/${id}`);
+  const box = page.locator("[data-paused]");
+  await expect(box).toContainText("Paused by you", { timeout: 10_000 });
+  await box.getByRole("textbox").fill("and again");
+  await box.getByRole("button", { name: "Send" }).click();
+  await expect(box).toHaveCount(0);
+  await expect(page.locator(`[data-ask="${id}-1"]`)).toContainText("Resumed twice", { timeout: 10_000 });
+  expect(sw("task", "show", String(id)).match(/Paused by you/g)).toHaveLength(2);
+  expect(problems).toEqual([]);
+});

@@ -16,7 +16,7 @@ const detail = (id: number, more: Partial<TaskDetail> = {}): TaskDetail => ({
   stateSince: SINCE,
   triage: false,
   filedBy: null,
-  dependsOn: [], neededBy: [], heldBy: [],
+  dependsOn: [], neededBy: [], heldBy: [], paused: null,
   createdAt: SINCE,
   title: `Task ${id}`,
   description: `Task ${id}`,

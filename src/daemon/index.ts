@@ -25,6 +25,8 @@ import {
   failTask,
   interruptDoingTasks,
   interruptTask,
+  pauseRequested,
+  pauseTask,
   isDirectory,
   markDelivered,
   markHandedOver,
@@ -52,7 +54,7 @@ import {
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { pullRequestStatus } from "./github.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
-import { RETRY_PROMPT, agentInstructions, ciFailureAnswer, conflictAnswer, contextMessage, resumePrompt, urgentMessage } from "./instructions.js";
+import { RETRY_PROMPT, agentInstructions, ciFailureAnswer, conflictAnswer, contextMessage, pauseMessage, resumePrompt, urgentMessage } from "./instructions.js";
 import { createKeepAwake } from "./awake.js";
 import { askTitle, createNotifier, failureTitle } from "./notify.js";
 
@@ -71,7 +73,7 @@ export interface DaemonOptions {
   pagePort?: number;
   /** Milliseconds an agent has to exit once its turn is over and its input closed, before it is stopped. Default 10000. */
   exitGraceMs?: number;
-  /** Milliseconds an urgent message's interrupt has to end the agent's turn, before the agent is stopped and resumed. Default 5000. */
+  /** Milliseconds an interrupt (an urgent message, a pause) has to end the agent's turn, before the agent is stopped; for an urgent message it is then resumed. Default 5000. */
   interruptMs?: number;
 }
 
@@ -280,6 +282,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // ids of those written in this run, echoed or not, so none is written twice.
   // `cutIn` hands over several at once, in order, stopping the agent's action first.
   // `asked`: its turn is ending, so nothing more is cut short for it.
+  // `pause` stops its action with nothing to carry on with, ending the run; from then
+  // on nothing more is told to it.
   interface Agent {
     child: ChildProcess;
     finished: Promise<void>;
@@ -288,6 +292,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     asked: boolean;
     tell(message: KeptMessage): void;
     cutIn(messages: readonly KeptMessage[]): void;
+    pause(): void;
   }
   const agents = new Map<number, Agent>();
   const interruptMs = options.interruptMs ?? 5000;
@@ -301,7 +306,15 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     say(`Task ${id}: failed — ${reason}`);
     notify(failureTitle(id), reason);
   };
+  // Pause a task whose agent is gone, if the developer asked for it. Not a failure, and
+  // not notified: the developer did it.
+  const pause = (id: number, options?: { forgetSession?: boolean }): boolean => {
+    if (!pauseTask(db, id, options)) return false;
+    say(`Task ${id}: paused by the developer`);
+    return true;
+  };
   const interrupt = (id: number, options?: { forgetSession?: boolean }) => {
+    if (pause(id, options)) return;
     if (interruptTask(db, id, options)) say(`Task ${id}: interrupted, will resume`);
   };
 
@@ -347,11 +360,17 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     const { resume, retry, kept } = task;
     // Tasks created before directories were recorded run where the daemon runs.
     const dir = task.dir ?? process.cwd();
+    // Paused, and told something since: its run starts with every message it does not
+    // have, in one line. Written behind the prompt they would wait for an action.
+    const afterPause = kept.some((m) => m.resumes);
+    const continues = resume !== undefined || retry === true;
     const how =
       resume !== undefined
         ? `resumed with the answer to ask ${resume.label}`
         : retry
-          ? "retry, session resumed"
+          ? afterPause
+            ? "resumed after a pause"
+            : "retry, session resumed"
           : `session ${task.sessionId}`;
     // The task's own model, else SWITCH_MODEL, else Claude Code's default.
     const model = task.model ?? (process.env.SWITCH_MODEL || null);
@@ -366,13 +385,13 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     const { cwd, branch } = place;
     if (stopping) {
       // No agent ran: a first start begins again from the description.
-      interrupt(task.id, { forgetSession: resume === undefined && !retry });
+      interrupt(task.id, { forgetSession: !continues });
       return;
     }
     // No prompt argument: it is the first line written on the open channel, and the
     // developer's kept messages follow as lines of their own, whichever kind of run
-    // this is. A resumed or retried run continues the existing session: Claude Code
-    // refuses --session-id for it.
+    // this is, unless one of them resumes a paused task (above). A resumed or retried
+    // run continues the existing session: Claude Code refuses --session-id for it.
     run({
       task,
       dir,
@@ -380,11 +399,19 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       branch,
       model,
       sessionId: task.sessionId!,
-      continues: resume !== undefined || retry === true,
+      continues,
       opening:
-        resume !== undefined ? resumePrompt(resume.question, resume.answer) : retry ? RETRY_PROMPT : task.description,
-      inPrompt: [],
-      kept,
+        resume !== undefined
+          ? resumePrompt(resume.question, resume.answer)
+          : !retry
+            ? task.description
+            : afterPause
+              ? ""
+              : RETRY_PROMPT,
+      // Nothing is being stopped for an urgent one here, and an agent that starts over
+      // knows of no pause: both are plain.
+      inPrompt: afterPause ? kept.map((m) => ({ ...m, urgent: false, resumes: m.resumes && continues })) : [],
+      kept: afterPause ? [] : kept,
     });
   }
 
@@ -406,8 +433,10 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     kept: readonly KeptMessage[];
   }
 
-  // A message as the agent gets it when its action is stopped for one that is urgent.
-  const cutInText = (m: KeptMessage) => (m.urgent ? urgentMessage(m.body) : contextMessage(m.body));
+  // A message as the agent gets it when its action is stopped for one that is urgent,
+  // or when its run starts with it.
+  const cutInText = (m: KeptMessage) =>
+    m.resumes ? pauseMessage(m.body) : m.urgent ? urgentMessage(m.body) : contextMessage(m.body);
 
   function run({ task, dir, cwd, branch, model, sessionId, continues, opening, inPrompt, kept }: Run): void {
     const { resume } = task;
@@ -460,6 +489,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // Set when an interrupt did not end the turn in time: the process is stopped, what
     // it still says no longer counts, and `end` starts another on the same session.
     let abandoned = false;
+    // The developer is pausing the task: the interrupt ends the run.
+    let pausing = false;
     let interruptTimer: NodeJS.Timeout | undefined;
     const channel: Channel = openChannel(
       { input: child.stdin, output: child.stdout },
@@ -475,7 +506,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         interruptTimer = undefined;
         // An agent that asked just before the interrupt landed must not go on working:
         // its run ends here, and the message goes first in the next one.
-        return !abandoned && !agent.asked;
+        // So does the run of a task being paused.
+        return !abandoned && !agent.asked && !pausing;
       },
     );
     // Stamped handed over when Claude Code echoes it, which is when the agent gets it.
@@ -499,9 +531,20 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       if (!channel.cutIn(messages.map((m) => ({ text: cutInText(m), taken: () => handedOver([m]) })))) return;
       for (const m of messages) told.add(m.id);
       say(`Task ${task.id}: its action is being stopped for an urgent message`);
+      awaitInterrupt();
+    };
+    const pauseAgent = () => {
+      if (pausing) return;
+      pausing = true;
+      // Already being stopped, or its turn is over: the end of the run pauses the task.
+      if (abandoned || !channel.cutIn([])) return;
+      say(`Task ${task.id}: its action is being stopped to pause it`);
+      awaitInterrupt();
+    };
+    const awaitInterrupt = () => {
       interruptTimer ??= setTimeout(() => {
         abandoned = true;
-        say(`Task ${task.id}: its action could not be stopped, so its agent is stopped and resumed`);
+        say(`Task ${task.id}: its action could not be stopped, so its agent is stopped${pausing ? "" : " and resumed"}`);
         stopChild(0);
       }, interruptMs);
     };
@@ -513,6 +556,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       asked: false,
       tell,
       cutIn,
+      pause: pauseAgent,
     };
     for (const message of kept) tell(message);
 
@@ -528,7 +572,10 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         rmSync(mcpConfig, { force: true });
         rmSync(runPidFile, { force: true });
         closeSync(logFd);
-        if (stopping && result === undefined) {
+        if (pause(task.id, { forgetSession: !promptTaken && !continues })) {
+          // An answer it never took is handed over again.
+          if (resume !== undefined && promptTaken) markDelivered(db, resume.askId);
+        } else if (stopping && result === undefined) {
           // Interrupted: the answer this run carried, if any, is handed over again.
           interrupt(task.id);
         } else if (abandoned && !agent.asked) {
@@ -564,15 +611,16 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // wait for its first action to end. An agent that never took its prompt gets that
     // again, and a session of its own if it was starting one.
     const again = () => {
-      const messages = undeliveredContext(db, task.id);
+      const knows = promptTaken || continues;
+      const messages = undeliveredContext(db, task.id).map((m) => ({ ...m, resumes: m.resumes && knows }));
       run({
         task,
         dir,
         cwd,
         branch,
         model,
-        sessionId: promptTaken || continues ? sessionId : renewSession(db, task.id),
-        continues: promptTaken || continues,
+        sessionId: knows ? sessionId : renewSession(db, task.id),
+        continues: knows,
         opening: !promptTaken ? opening : messages.length > 0 ? "" : RETRY_PROMPT,
         inPrompt: messages,
         kept: [],
@@ -582,10 +630,16 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     keepAwake.update(agents.size);
   }
 
-  // Hand each running agent the context messages the developer sent its task since
-  // the last poll: `task tell` only records them, and this is where they are noticed.
+  // Stop each running agent the developer asked to pause since the last poll, and hand
+  // the others the context messages sent to their task: `task pause` and `task tell`
+  // only record, and this is where it is noticed.
   function tellRunningAgents(): void {
     for (const [id, agent] of agents) {
+      // Sent together with an urgent message, the pause wins: the message waits.
+      if (!agent.asked && pauseRequested(db, id)) {
+        agent.pause();
+        continue;
+      }
       const unsent = undeliveredContext(db, id).filter((m) => !agent.told.has(m.id));
       // An urgent one takes the plain ones beside it along, so they arrive in the order sent.
       if (!agent.asked && unsent.some((m) => m.urgent)) agent.cutIn(unsent);

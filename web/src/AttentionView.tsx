@@ -1,31 +1,35 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import { AnswerBox, AskKindBadge } from "./AnswerBox.js";
-import { asksQuery, type AskKind, type OpenAskSummary } from "./api.js";
+import { asksQuery, type AskKind, type WaitingSummary } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { Markdown } from "./Markdown.js";
 
-/** The queue: every ask waiting, oldest first, each with its task, its question and the box to answer it. */
-export function Attention({ asks, now }: { asks: OpenAskSummary[]; now: number }) {
+/** The queue: every ask waiting and every paused task, oldest first, each with its task, its question (or the pause's line) and the box to answer it. */
+export function Attention({ asks, now }: { asks: WaitingSummary[]; now: number }) {
   if (asks.length === 0) return <p className="text-slate-500">Nothing is waiting for you.</p>;
   return (
     <ol aria-label="Asks waiting for you" className="flex max-w-4xl flex-col gap-6">
       {asks.map((ask) => (
-        <li key={ask.label} data-ask={ask.label} className="rounded border border-amber-300">
+        <li
+          key={ask.label ?? `paused-${ask.taskId}`}
+          {...(ask.label === null ? { "data-paused": ask.taskId } : { "data-ask": ask.label })}
+          className="rounded border border-amber-300"
+        >
           <div className="flex flex-wrap items-baseline gap-2 rounded-t border-b border-amber-200 bg-amber-50 px-3 py-2 text-sm">
             <Link className="font-mono font-semibold text-sky-700 underline" to={`/tasks/${ask.taskId}`}>
               {ask.project}#{ask.taskId}
             </Link>
-            <AskKindBadge kind={ask.kind} />
+            {ask.label !== null && <AskKindBadge kind={ask.kind} />}
             <span data-field="title" className="min-w-0 flex-1 break-words">
               {ask.title}
             </span>
             <time className="text-xs text-slate-500" dateTime={ask.createdAt} title={new Date(ask.createdAt).toLocaleString()}>
-              asked {age(ask.createdAt, now)} ago
+              {ask.label === null ? "paused" : "asked"} {age(ask.createdAt, now)} ago
             </time>
           </div>
           <div className="p-3">
-            <Markdown text={ask.question} />
+            <Markdown text={ask.label === null ? ask.line : ask.question} />
           </div>
           <div className="border-t border-slate-200 bg-slate-50 p-3">
             <AnswerBox ask={ask} />
@@ -36,6 +40,9 @@ export function Attention({ asks, now }: { asks: OpenAskSummary[]; now: number }
   );
 }
 
+/** What an ask wants; a paused task wants nothing of a kind. */
+const kindOf = (w: WaitingSummary): AskKind | undefined => (w.label === null ? undefined : w.kind);
+
 /** The kinds the queue can be narrowed to, in the order of the choices, each with its name there. */
 const KINDS: readonly { kind: AskKind; name: string; none: string }[] = [
   { kind: "question", name: "Question", none: "No question is waiting for you." },
@@ -45,7 +52,7 @@ const KINDS: readonly { kind: AskKind; name: string; none: string }[] = [
 
 /**
  * The queue with its choice of kind above it: all, or the asks of one kind, each choice
- * with how many asks wait. Narrowing happens here, on the whole queue the API gave.
+ * with how many wait; a paused task has no kind and is only under all. Narrowing happens here, on the whole queue the API gave.
  */
 export function FilteredAttention({
   asks,
@@ -53,17 +60,17 @@ export function FilteredAttention({
   kind,
   onKind,
 }: {
-  asks: OpenAskSummary[];
+  asks: WaitingSummary[];
   now: number;
   kind: AskKind | undefined;
   onKind: (kind: AskKind | undefined) => void;
 }) {
   if (asks.length === 0) return <Attention asks={asks} now={now} />;
   const chosen = KINDS.find((k) => k.kind === kind);
-  const shown = chosen === undefined ? asks : asks.filter((a) => a.kind === chosen.kind);
+  const shown = chosen === undefined ? asks : asks.filter((a) => kindOf(a) === chosen.kind);
   const choices = [
     { kind: undefined as AskKind | undefined, name: "All", count: asks.length },
-    ...KINDS.map((k) => ({ kind: k.kind as AskKind | undefined, name: k.name, count: asks.filter((a) => a.kind === k.kind).length })),
+    ...KINDS.map((k) => ({ kind: k.kind as AskKind | undefined, name: k.name, count: asks.filter((a) => kindOf(a) === k.kind).length })),
   ];
   return (
     <>

@@ -32,7 +32,7 @@ const SCREENS = [
 
 export function App() {
   const connection = useEvents(useQueryClient());
-  // How many asks wait, on every screen: beside "Attention" in the header and at the start of the tab's title.
+  // How many asks and paused tasks wait, on every screen: beside "Attention" in the header and at the start of the tab's title.
   const waiting = useQuery(asksQuery).data?.length ?? 0;
   useEffect(() => {
     document.title = waiting > 0 ? `(${waiting}) Switch` : "Switch";

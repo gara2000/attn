@@ -21,7 +21,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   stateSince: ago(5),
   triage: false,
   filedBy: null,
-  dependsOn: [], neededBy: [], heldBy: [],
+  dependsOn: [], neededBy: [], heldBy: [], paused: null,
   createdAt: ago(600),
   title: "Fruit",
   description: "# Fruit\n\nAsk me **apples or pears**.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nA ──▶ B\n      ▲\n```\n\n<script>alert(1)</script>\n",
@@ -72,6 +72,22 @@ const facts = () =>
   Object.fromEntries([...document.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]));
 
 describe("Task", () => {
+  it("shows a paused task's line and the box that resumes it, even when its agent never asked", () => {
+    renderTask(bare({ paused: { line: "Paused by you", since: ago(2) } }));
+    const part = section("Conversation");
+    expect(within(part).getByText("Paused by you")).toBeTruthy();
+    expect(within(part).queryByText(/has not asked anything/)).toBeNull();
+    expect(within(part).getByRole("textbox", { name: "Your message to demo#12" })).toBeTruthy();
+    expect(within(part).getByRole("button", { name: "Send" })).toBeTruthy();
+    expect(within(part).queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+
+  it("shows no such box for a task that is not paused", () => {
+    renderTask(bare({ state: "doing" }));
+    expect(document.querySelector("[data-paused]")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Your message to demo#12" })).toBeNull();
+  });
+
   it("marks a triage task beside its state with a link to the task that filed it, and no other", () => {
     const view = renderTask(detail({ triage: true, filedBy: { id: 3, project: "other" } }));
     expect(document.querySelector("header [data-field=triage]")?.textContent).toBe("triage from other#3");

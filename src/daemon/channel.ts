@@ -22,6 +22,13 @@
 //   the interrupt and what it is for are written back to back: a line written before
 //   it could be taken by a turn it then cancels, and one written after its result
 //   would come behind a whole turn started by any line already queued;
+// - with nothing written behind the interrupt (a pause) the process is idle after that
+//   result: it exits, with code 1, once its input is closed, and its session can be
+//   resumed, its context kept;
+// - a session whose background commands were killed with its last process (a pause
+//   does that) first reports them when resumed, with a result line of no turn at all
+//   (`num_turns` 0, its `origin` a task notification), and only then takes its prompt:
+//   that line is not the end of anything and is passed over;
 // - an interrupt that arrives once the turn is over is acknowledged too, with no
 //   interrupted result: only an acknowledged one explains such a result.
 import { randomUUID } from "node:crypto";
@@ -70,13 +77,14 @@ export function readOutputLine(line: string): OutputEvent {
     return undefined; // not ours: the log still has it
   }
   if (typeof parsed !== "object" || parsed === null) return undefined;
-  const m = parsed as { type?: unknown; isReplay?: unknown; uuid?: unknown; is_error?: unknown; result?: unknown; subtype?: unknown; response?: unknown };
+  const m = parsed as { type?: unknown; isReplay?: unknown; uuid?: unknown; is_error?: unknown; result?: unknown; subtype?: unknown; response?: unknown; num_turns?: unknown; origin?: { kind?: unknown } | null };
   if (m.type === "user" && m.isReplay === true && typeof m.uuid === "string") return { kind: "echo", uuid: m.uuid };
   if (m.type === "control_response") {
     const r = m.response as { subtype?: unknown; request_id?: unknown } | null | undefined;
     return r?.subtype === "success" && typeof r.request_id === "string" ? { kind: "acknowledged", requestId: r.request_id } : undefined;
   }
   if (m.type === "result") {
+    if (m.num_turns === 0 && m.is_error !== true && m.origin?.kind === "task-notification") return undefined;
     if (m.subtype === "error_during_execution") return { kind: "result", cancelled: true, ...errorOf(m) };
     return { kind: "result", ...errorOf(m) };
   }

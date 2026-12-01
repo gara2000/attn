@@ -169,6 +169,15 @@ describe("channel", () => {
     expect(channel.cutIn([{ text: "late" }])).toBe(false);
   });
 
+  it("passes over the result line of a task notification that was no turn, and no other", () => {
+    const orphans = { type: "result", subtype: "success", is_error: false, num_turns: 0, result: "", origin: { kind: "task-notification" } };
+    expect(readOutputLine(JSON.stringify(orphans))).toBeUndefined();
+    for (const other of [{ num_turns: 1 }, { origin: undefined }, { origin: null }, { origin: { kind: "user" } }]) {
+      expect(readOutputLine(JSON.stringify({ ...orphans, ...other }))).toEqual({ kind: "result" });
+    }
+    expect(readOutputLine(JSON.stringify({ ...orphans, is_error: true, result: "no model" }))).toEqual({ kind: "result", error: "no model" });
+  });
+
   it("ends the run at a result that is not of its own interrupt", async () => {
     // The turn ended by itself as the interrupt was written, acknowledged or not.
     for (const acknowledged of [false, true]) {

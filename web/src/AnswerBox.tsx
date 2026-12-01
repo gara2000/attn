@@ -93,7 +93,7 @@ function DecisionGroup({
 }
 
 /**
- * What the developer can do about an open ask, the same in the attention queue and
+ * What the developer can do about what waits for them, the same in the attention queue and
  * on the task page: answer in their own words, approve (the answer "Approved."),
  * both sent as a message to the task, which the ask's being open makes its answer,
  * or close the task as Done after confirming. A refusal by the daemon is shown
@@ -106,11 +106,14 @@ function DecisionGroup({
  * option at once, and is absent when a decision recommends none. The daemon composes
  * the answer's text from the choices; Approve is absent, as it would not say which
  * options are meant.
+ *
+ * A paused task has no ask (`label` null): the box sends the message that resumes it.
+ * Approve is absent, as there is nothing to approve.
  */
 export function AnswerBox({
   ask,
 }: {
-  ask: { label: string; taskId: number; project: string; decisions?: readonly Decision[] };
+  ask: { label: string | null; taskId: number; project: string; decisions?: readonly Decision[] };
 }) {
   const queryClient = useQueryClient();
   const decisions = ask.decisions ?? [];
@@ -122,13 +125,14 @@ export function AnswerBox({
   const onSuccess = () => queryClient.invalidateQueries();
   const answer = useMutation({
     mutationFn: (said: string | { picks: (number | null)[] | "recommended" }) =>
-      typeof said === "string" ? tellTask(ask.taskId, said) : pickAnswer(ask.taskId, ask.label, said.picks, text),
+      typeof said === "string" ? tellTask(ask.taskId, said) : pickAnswer(ask.taskId, ask.label!, said.picks, text),
     onSuccess,
   });
   const close = useMutation({ mutationFn: () => closeTask(ask.taskId), onSuccess });
   const busy = answer.isPending || close.isPending;
   const error = answer.error ?? close.error;
   const name = `${ask.project}#${ask.taskId}`;
+  const paused = ask.label === null;
 
   const send = (said: string | { picks: (number | null)[] | "recommended" }) => {
     close.reset();
@@ -140,7 +144,7 @@ export function AnswerBox({
 
   return (
     <form
-      aria-label={`Answer ask ${ask.label}`}
+      aria-label={paused ? `Resume ${name}` : `Answer ask ${ask.label}`}
       className="flex flex-col gap-2"
       onSubmit={(e) => {
         e.preventDefault();
@@ -151,7 +155,7 @@ export function AnswerBox({
       {decisions.map((decision, i) => (
         <DecisionGroup
           key={i}
-          ask={ask.label}
+          ask={ask.label!}
           number={i + 1}
           decision={decision}
           pick={picks[i] ?? null}
@@ -160,9 +164,9 @@ export function AnswerBox({
         />
       ))}
       <textarea
-        aria-label={choosing ? `Your comment on ask ${ask.label}` : `Your answer to ask ${ask.label}`}
+        aria-label={paused ? `Your message to ${name}` : choosing ? `Your comment on ask ${ask.label}` : `Your answer to ask ${ask.label}`}
         className={`${choosing ? "min-h-12" : "min-h-20"} w-full rounded border border-slate-300 bg-white p-2 text-sm`}
-        placeholder={choosing ? "Comment (optional)" : "Your answer"}
+        placeholder={paused ? "Your message, which resumes the agent" : choosing ? "Comment (optional)" : "Your answer"}
         value={text}
         disabled={busy}
         onChange={(e) => setText(e.target.value)}
@@ -199,11 +203,11 @@ export function AnswerBox({
             type="submit"
             className={`${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`}
             disabled={busy || !sendable}
-            title={`${choosing ? "Send" : "Answer"} (⌘↵ or Ctrl+Enter)`}
+            title={`${choosing || paused ? "Send" : "Answer"} (⌘↵ or Ctrl+Enter)`}
           >
-            {choosing ? "Send" : "Answer"}
+            {choosing || paused ? "Send" : "Answer"}
           </button>
-          {!choosing ? (
+          {paused ? null : !choosing ? (
             <button type="button" className={PLAIN} disabled={busy} onClick={() => send(APPROVED)}>
               Approve
             </button>

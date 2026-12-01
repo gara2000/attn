@@ -48,6 +48,8 @@ import {
   listConversation,
   listDocs,
   listOpenAsks,
+  listPaused,
+  pausedTask,
   listProjects,
   listPullRequests,
   listTaskDirs,
@@ -167,6 +169,12 @@ function filedBy(db: DatabaseSync, t: Task): TaskCard["filedBy"] {
   return { id, project };
 }
 
+/** A task's pause, as the task page shows it. */
+function pausedOf(db: DatabaseSync, id: number): TaskDetail["paused"] {
+  const paused = pausedTask(db, id);
+  return paused === undefined ? null : { line: paused.line, since: paused.createdAt };
+}
+
 /** `GET /api/tasks/<number>`: everything the task page shows, what `switch task show` prints and more. */
 /** A conversation's questions, each with its answer: what the task page shows until it reads the conversation itself. */
 function asksOf(conversation: Message[]): TaskDetail["asks"] {
@@ -211,6 +219,8 @@ export interface TaskDetail {
   model: string | null;
   /** Why the task failed; null unless it is Failed. */
   failureReason: string | null;
+  /** The line shown while the developer has it paused, and since when; null when it is not paused. */
+  paused: { line: string; since: string } | null;
   /** Every ask, oldest first. `answer` and `answeredAt` are null while it is open. */
   asks: {
     /** The name `switch ask show` takes, e.g. "3-1". */
@@ -230,7 +240,26 @@ export interface TaskDetail {
   pullRequests: { url: string; state: PullRequestState }[];
 }
 
-/** One entry of `GET /api/asks`: an ask waiting for the developer, as `switch ask list` shows it. */
+/**
+ * An entry of `GET /api/asks`, what waits for the developer as `switch ask list` shows
+ * it: an ask, or a task they paused, which has no ask and so no label.
+ */
+export type WaitingSummary = OpenAskSummary | PausedSummary;
+
+/** A paused task in the queue: `line` stands in place of a question. */
+export interface PausedSummary {
+  label: null;
+  /** Its number, project and first line. */
+  taskId: number;
+  project: string;
+  title: string;
+  /** "Paused by you". */
+  line: string;
+  /** When it was paused. */
+  createdAt: string;
+}
+
+/** An ask waiting for the developer. */
 export interface OpenAskSummary {
   /** The name `switch ask show` takes, e.g. "3-1". */
   label: string;
@@ -265,12 +294,13 @@ export type MessageRequest = z.infer<typeof MessageRequest>;
 
 /**
  * What `POST /api/tasks/<number>/messages` answers: what the message turned out to
- * be (`answered`: the answer to the question `label`, the task back in Ready; `kept`:
+ * be (`answered`: the answer to the question `label`, the task back in Ready;
+ * `resumed`: what resumes a paused task, back in Ready too; `kept`:
  * context for the agent's next run) and the task as it is now.
  */
 export type MessageResponse =
   | { outcome: "answered"; label: string; id: number; project: string; state: TaskState }
-  | { outcome: "kept"; id: number; project: string; state: TaskState };
+  | { outcome: "resumed" | "kept"; id: number; project: string; state: TaskState };
 
 /** What every route that changes a task answers: the task as it is now. */
 export interface TaskChanged {
@@ -672,6 +702,7 @@ export function pageApp(
         branch: t.branch,
         model: t.model,
         failureReason: t.state === "failed" ? t.failureReason : null,
+        paused: pausedOf(db, id),
         asks: asksOf(listConversation(db, id)),
         docs: listDocs(db, { task: id }).map(({ id, title, body, writtenBy, updatedAt }) => ({
           id,
@@ -702,10 +733,14 @@ export function pageApp(
     }
   });
 
-  // The attention queue: every open ask whose task waits in Attention, oldest first, across projects.
-  app.get("/api/asks", (c) =>
-    c.json(
-      listOpenAsks(db).map((a) => ({
+  // The attention queue: every open ask whose task waits in Attention and every paused
+  // task, oldest first, across projects. Read in one transaction, so a task resumed and
+  // asking again meanwhile is there once.
+  app.get("/api/asks", (c) => {
+    let waiting: WaitingSummary[];
+    db.exec("BEGIN");
+    try {
+      const asks = listOpenAsks(db).map((a): OpenAskSummary => ({
         label: askLabel(a),
         taskId: a.taskId,
         project: a.taskProject,
@@ -714,9 +749,21 @@ export function pageApp(
         question: a.question,
         decisions: a.decisions,
         createdAt: a.createdAt,
-      })) satisfies OpenAskSummary[],
-    ),
-  );
+      }));
+      const paused = listPaused(db).map((p): PausedSummary => ({
+        label: null,
+        taskId: p.taskId,
+        project: p.taskProject,
+        title: taskTitle(p.taskDescription),
+        line: p.line,
+        createdAt: p.createdAt,
+      }));
+      waiting = [...asks, ...paused].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    } finally {
+      db.exec("COMMIT");
+    }
+    return c.json(waiting);
+  });
 
   const refused = (err: unknown): Response => {
     const status = refusalStatus(err);
@@ -746,7 +793,7 @@ export function pageApp(
       return c.json(
         (told.outcome === "answered"
           ? { outcome: "answered", label: told.label, id, project, state }
-          : { outcome: "kept", id, project, state }) satisfies MessageResponse,
+          : { outcome: told.outcome, id, project, state }) satisfies MessageResponse,
       );
     } catch (err) {
       return refused(err);

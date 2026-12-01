@@ -22,8 +22,8 @@ const dir = mkdtempSync(join(tmpdir(), "switch-check-claude-"));
 const logFd = openSync(join(dir, "claude.log"), "a");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function start() {
-  const child = spawn(bin, ["-p", ...CHANNEL_ARGS, "--dangerously-skip-permissions", "--model", model], {
+function start(...more) {
+  const child = spawn(bin, ["-p", ...CHANNEL_ARGS, "--dangerously-skip-permissions", "--model", model, ...more], {
     cwd: dir,
     stdio: ["pipe", "pipe", logFd],
   });
@@ -188,18 +188,66 @@ async function interruptAfterTheTurn() {
   return t;
 }
 
+// Run 5, through the channel module: a pause. An interrupt with nothing behind it, which
+// ends the run, then another process on the same session, which first reports the
+// background command that went with the first.
+async function pausedAndResumed() {
+  const session = randomUUID();
+  const t = {};
+  const first = start("--session-id", session);
+  let paused;
+  const over = new Promise((resolve) => (paused = resolve));
+  const channel = openChannel(
+    { input: first.child.stdin, output: first.child.stdout },
+    logFd,
+    () => {
+      t.ended = Date.now();
+      paused();
+    },
+    () => false,
+  );
+  onLines(first.child, (m) => {
+    if (m.type === "system" && m.subtype === "task_started" && t.interrupt === undefined) {
+      t.interrupt = 0;
+      setTimeout(() => {
+        t.interrupt = Date.now();
+        channel.cutIn([]);
+      }, 2000);
+    }
+  });
+  channel.send(
+    `The code word is MANGO. Run this bash command with run_in_background set to true: \`node -e "setTimeout(()=>{}, ${LONG_S * 1000})"\`. Then run this one in the foreground: \`node -e "setTimeout(()=>{}, ${LONG_S * 1000 - 1})"\`. When it has finished, reply with the single word FINISHED.`,
+  );
+  await Promise.race([over, first.exited]);
+  t.exited = await first.exited;
+  channel.release();
+
+  const second = start("--resume", session);
+  let reply = "";
+  const again = openChannel({ input: second.child.stdin, output: second.child.stdout }, logFd, () => undefined);
+  onLines(second.child, (m) => {
+    if (m.type === "result" && t.taken === undefined) t.orphans = true;
+    if (m.type === "result" && typeof m.result === "string") reply ||= m.result;
+  });
+  again.send("Do not run the command again. Reply with the code word only.", () => (t.taken = Date.now()));
+  await second.exited;
+  again.release();
+  return { t, reply };
+}
+
 let version = "unknown version";
 try {
   version = execFileSync(bin, ["--version"], { encoding: "utf8" }).trim();
 } catch {
   // the runs below say what is wrong
 }
-console.log(`Checking the open channel against ${bin} (${version}), model ${model}. About two minutes.`);
+console.log(`Checking the open channel against ${bin} (${version}), model ${model}. About three minutes.`);
 
 const one = await duringAnAction();
 const two = await afterTheTurn();
 const three = await interrupted();
 const four = await interruptAfterTheTurn();
+const five = await pausedAndResumed();
 closeSync(logFd);
 
 const { t } = one;
@@ -255,6 +303,15 @@ const facts = [
     "An interrupt sent once the turn is over is acknowledged and adds no result line",
     four.acknowledged && four.results === 1,
     `acknowledged: ${four.acknowledged}, result lines: ${four.results}`,
+  ],
+  [
+    "With nothing written behind the interrupt, the process exits once its input is closed, and the session can be resumed with its context, the report of a killed background command passed over",
+    five.t.interrupt > 0 &&
+      five.t.ended - five.t.interrupt < 5000 &&
+      five.t.exited - five.t.ended < 5000 &&
+      five.t.taken !== undefined &&
+      /MANGO/i.test(five.reply),
+    `turn ended ${s(five.t.interrupt || undefined, five.t.ended)} after the interrupt, exit ${s(five.t.ended, five.t.exited)} later, killed command reported before the prompt: ${five.t.orphans === true}, resumed reply: ${JSON.stringify(five.reply.slice(0, 40))}`,
   ],
 ];
 
