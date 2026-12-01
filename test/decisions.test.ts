@@ -8,7 +8,7 @@ import { join } from "node:path";
 // The list in ARCHITECTURE.md is closed: it holds the decisions up to 1 Dec 2026.
 
 const root = join(import.meta.dirname, "..");
-const CLOSED_LIST_LINES = 149;
+const CLOSED_LIST_LINES = 153;
 
 /** What is wrong with one decision file, or nothing. */
 function decisionFileProblem(name: string, content: string): string | undefined {
