@@ -124,7 +124,7 @@ const USAGE = `Usage:
                                   project's only)
   switch task show <task-id>      Show a task: its details, full description, and
                                   its conversation: every ask with its answer,
-                                  and your messages
+                                  your messages, and the agent's notes
   switch task tell <task-id> "<text>"
   switch task tell <task-id> --file <path>
   switch task tell <task-id> --now "<text>" | --file <path>
@@ -1099,8 +1099,8 @@ async function main(argv: string[]): Promise<number> {
         const handed = m.deliveredAt === null ? "not handed over yet" : `handed over at ${localMinute(m.deliveredAt)}`;
         lines.push("", rule(`Your ${m.urgent ? "urgent " : ""}message (${handed})`), m.body);
       } else {
-        // Switch's lines (a pause), and the agent's notes, which have no writer yet (ADR 0006).
-        lines.push("", rule(m.kind === "note" ? "Note" : "Switch"), m.body);
+        // The agent's notes, and Switch's lines (a pause).
+        lines.push("", rule(m.kind === "note" ? "Note from the agent" : "Switch"), m.body);
       }
     }
     process.stdout.write(lines.join("\n") + "\n");

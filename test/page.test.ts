@@ -6,6 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  addNote,
   addDoc,
   listConversation,
   addProject,
@@ -666,6 +667,7 @@ describe("the task's API", () => {
       expect(claimNextReadyTask(db)?.id).toBe(id);
       writeAgentDoc(db, id, "task", "Plan", "## Steps\n\n1. Write the file");
       registerPullRequest(db, id, "https://github.com/acme/fruit/pull/7");
+      addNote(db, id, "Writing the **file** now.");
       askDeveloper(db, id, "Done: see the pull request.", "handback");
       return id;
     });
@@ -711,6 +713,7 @@ describe("the task's API", () => {
           answeredAt: null,
         },
       ],
+      notes: [{ id: expect.any(Number), text: "Writing the **file** now.", createdAt: expect.any(String) }],
       docs: [
         { id: expect.any(Number), title: "Plan", body: "## Steps\n\n1. Write the file", writtenBy: "agent", updatedAt: expect.any(String) },
       ],
@@ -735,6 +738,7 @@ describe("the task's API", () => {
       model: null,
       failureReason: null,
       asks: [],
+      notes: [],
       docs: [],
       pullRequests: [],
     });

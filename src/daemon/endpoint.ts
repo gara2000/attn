@@ -44,7 +44,13 @@ import {
   TaskDocFolderError,
   UnknownDocError,
   writeAgentDoc,
+  addNote,
   EmptyQuestionError,
+  MAX_NOTE,
+  MAX_NOTES_PER_TASK,
+  NoteLimitError,
+  NoteTaskNotDoingError,
+  NoteTextError,
   type PullRequest,
   PullRequestUrlError,
   registerPullRequest,
@@ -94,6 +100,12 @@ export const FILE_TRIAGE_DESCRIPTION = `File a problem you noticed that is outsi
 
 export const EDIT_TASK_DESCRIPTION =
   "Change the description of a task of this task's project, this one included, by its number: the new description replaces the old one whole. Only an open task (not Done or Dropped). Its agent reads the description when the task first starts: a task that has started keeps the one it started with. It does not reach the developer: report with ask as usual.";
+
+export const NOTE_DESCRIPTION = `Add a line to this task's conversation and carry on working: to acknowledge a message the developer sent while you worked, or for a milestone the task asked to be told about. It notifies nobody and does not end your turn; it is not an ask, and you must still call ask before you stop. Never for a question or the final report: those go through ask. At most ${MAX_NOTE} characters, and at most ${MAX_NOTES_PER_TASK} notes per task.`;
+
+/** The reply to a note recorded by `note`. */
+export const NOTE_RECORDED =
+  "Recorded in the task's conversation. The developer has not been notified. Carry on with the task.";
 
 /** The reply to a description changed by `edit_task`; `label` is `<project>#<number>`. */
 export function taskEditedReply(label: string, started: boolean): string {
@@ -341,6 +353,21 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
       return { content: [{ type: "text", text: taskEditedReply(`${task.project}#${task.id}`, started) }] };
     },
   );
+  server.registerTool(
+    "note",
+    { description: NOTE_DESCRIPTION, inputSchema: z.object({ text: z.string() }).strict() },
+    async ({ text }) => {
+      try {
+        addNote(db, taskId, text);
+      } catch (err) {
+        const refused =
+          err instanceof NoteTextError || err instanceof NoteLimitError || err instanceof NoteTaskNotDoingError;
+        if (!refused) throw err;
+        return { content: [{ type: "text", text: err.message }], isError: true };
+      }
+      return { content: [{ type: "text", text: NOTE_RECORDED }] };
+    },
+  );
   return server;
 }
 
@@ -348,7 +375,7 @@ function reply(res: ServerResponse, status: number, message: string, headers = {
   res.writeHead(status, { "Content-Type": "text/plain", ...headers }).end(`${message}\n`);
 }
 
-// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`, `edit_task`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
+// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`, `edit_task`, `note`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
 export async function startToolEndpoint(
   db: DatabaseSync,
   options: ToolEndpointOptions = {},

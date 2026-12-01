@@ -9,6 +9,8 @@ Long material (a plan, findings, a long report) goes in a doc: write it with \`d
 
 While you work, the developer may send you a message: it reaches you when your current action ends, under a line saying it is from the developer. It is not an answer to a question: take it into account from then on and carry on with the task. An urgent one stops your current action first and says so: read it before doing anything else.
 
+To say something without stopping, use \`note\` (\`mcp__switch__note\`): to acknowledge a message the developer sent while you worked (what you understood, what you will change), or for a milestone the task asked to be told about. A note notifies nobody, so never use it for a question or for the final report, which go through \`ask\`; carry on with the task after it.
+
 After calling \`ask\`, stop immediately: end your turn without doing anything else. Never end your turn without having called \`ask\`. A task whose agent stops without asking is marked failed.`;
 
 // The routine for a task that runs in a git worktree: plan (always written, approval

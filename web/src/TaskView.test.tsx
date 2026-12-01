@@ -21,7 +21,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   stateSince: ago(5),
   triage: false,
   filedBy: null,
-  dependsOn: [], neededBy: [], heldBy: [], paused: null,
+  dependsOn: [], neededBy: [], heldBy: [], paused: null, notes: [],
   createdAt: ago(600),
   title: "Fruit",
   description: "# Fruit\n\nAsk me **apples or pears**.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nA ──▶ B\n      ▲\n```\n\n<script>alert(1)</script>\n",
@@ -195,6 +195,31 @@ describe("Task", () => {
     fireEvent.click(button);
     expect(order()).toEqual(["12-2", "12-1"]);
     expect(button.textContent).toBe("Newest first ↓");
+  });
+
+  it("shows each note at its place, in both orders, lighter than a question and with nothing to answer", () => {
+    const notes = [
+      { id: 31, text: "Starting on the **pears**.", createdAt: ago(58) },
+      { id: 35, text: "Nearly there.", createdAt: ago(10) },
+    ];
+    renderTask(detail({ notes }));
+    const entries = () => within(section("Conversation")).getAllByRole("listitem");
+    const order = () => entries().map((li) => li.getAttribute("data-note") ?? li.getAttribute("data-ask"));
+    expect(order()).toEqual(["12-2", "35", "31", "12-1"]);
+    const note = entries()[2]!;
+    expect(note.querySelector("strong")?.textContent).toBe("pears");
+    expect(note.textContent).toContain("Agentnote");
+    expect(note.querySelector("[data-field=ask-kind], form, button, [data-waiting], [data-unanswered]")).toBeNull();
+    expect(note.className).toContain("border-dashed");
+    expect(entries()[0]!.className).not.toContain("border-dashed");
+    fireEvent.click(within(section("Conversation")).getByRole("button", { name: "Newest first ↓" }));
+    expect(order()).toEqual(["12-1", "31", "35", "12-2"]);
+  });
+
+  it("shows the notes of an agent that has not asked anything", () => {
+    renderTask(bare({ state: "doing", notes: [{ id: 3, text: "Starting.", createdAt: ago(1) }] }));
+    expect(within(section("Conversation")).getByText("Starting.")).toBeTruthy();
+    expect(within(section("Conversation")).queryByText("The agent has not asked anything yet.")).toBeNull();
   });
 
   it("says so when the agent has not asked anything, with nothing to reverse", () => {
