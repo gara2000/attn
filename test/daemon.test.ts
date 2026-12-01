@@ -2057,7 +2057,7 @@ describe("daemon open channel", () => {
   });
 
   it("hands a message told during a run to that run's agent, and marks it on the echo", async () => {
-    runs({ sleepMs: 600, ask: "q" });
+    runs({ awaitLine: true, sleepMs: 600, ask: "q" });
     addTask("x");
     await start();
     await until(() => starts().length === 1, "the agent to start");
@@ -2074,23 +2074,28 @@ describe("daemon open channel", () => {
   });
 
   it("does not mark a message the agent never echoes, and gives it again in the next run", async () => {
-    runs({ sleepMs: 400, ask: "q", noEcho: true }, { ask: "done" });
+    runs({ awaitLine: true, ask: "q", noEcho: true }, { ask: "done" });
+    // The daemon stops the first run at its result (lines are not echoed), so that run may
+    // never record its end: a run is over when the daemon has removed its pid file.
+    const askedAndOver = (n: number) => () =>
+      lines.some((l) => l.includes(`Task 1: waiting for the developer (ask 1-${n})`)) &&
+      !existsSync(join(home, "runs", "task-1.pid"));
     addTask("x");
     await start();
     await until(() => starts().length === 1, "the agent to start");
-    tell(1, "also this");
-    await until(waitingOn(1, 1), "the ask");
+    expect(tell(1, "also this")).toMatchObject({ outcome: "kept", running: true });
+    await until(askedAndOver(1), "the ask");
     expect(starts()[0]!.messages).toEqual([contextMessage("also this")]); // written, and not echoed
     expect(context(1)[0]!.deliveredAt).toBeNull();
     tell(1, "a");
-    await until(waitingOn(1, 2), "the second ask");
+    await until(askedAndOver(2), "the second ask");
     await until(handedOver(1), "the message to be marked");
     expect(starts()[1]!.prompt).toBe(resumePrompt("q", "a"));
     expect(starts()[1]!.messages).toEqual([contextMessage("also this")]);
   });
 
   it("keeps a message written but not echoed before the result for the next run, where it arrives once", async () => {
-    runs({ sleepMs: 400, lateTurn: true }, { ask: "done" }, { ask: "again" });
+    runs({ awaitLine: true, lateTurn: true }, { ask: "done" }, { ask: "again" });
     addTask("x");
     await start();
     await until(() => starts().length === 1, "the agent to start");

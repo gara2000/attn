@@ -24,6 +24,8 @@
 //                          "pullRequests": ["url", ...]}; when set it
 //                         replaces the variables above, so {} asks nothing and exits 0
 //                         A run may also have, for the awkward cases:
+//                         "awaitLine": true      its action starts (asking included) only once a line has come
+//                                                behind its prompt, so a test's message is sent in time
 //                         "errorResult": "text"  its result line is marked as an error, with that text
 //                         "noEcho": true         it takes lines without echoing them
 //                         "noResult": true       it exits at the end of its turn without a result line
@@ -139,6 +141,7 @@ while ((inbox.length === 0 || plan.noPrompt) && !inputClosed) await arrival();
 const behind = inbox.splice(1);
 take("prompt");
 inbox.push(...behind);
+while (plan.awaitLine && inbox.length === 0 && !inputClosed) await arrival();
 
 // Call the agent tools, as `use` says, on a connection of its own.
 async function withTools(use) {
@@ -183,6 +186,9 @@ if (await action(Number(plan.sleepMs ?? 0))) {
   } while (await action(Number(plan.sleepAfterMs ?? 0)));
   if (plan.askAfter !== undefined) await callAsk(plan.askAfter);
 }
+// Stopped in its late turn, which it must have recorded: with a handler, a signal waits for the code
+// between the result line and that record to finish. Exits as Claude Code does on SIGTERM.
+if (plan.lateTurn) process.on("SIGTERM", () => process.exit(143));
 turnOver = true;
 process.stdout.write(`fake agent output (run ${runIndex + 1})\n`);
 if (!plan.lateTurn) take("message");
