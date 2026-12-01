@@ -556,24 +556,28 @@ export function countTasksCreatedBy(db: DatabaseSync, taskId: number): number {
 // caller: its project, its directory (the one it was created with, never its
 // worktree; a relative `dir` is taken against it), and no model. The same checks
 // as createTask apply, and a caller that has already created
-// MAX_TASKS_CREATED_BY_TASK tasks is refused.
+// MAX_TASKS_CREATED_BY_TASK tasks is refused. `dependsOn` lists the tasks it depends
+// on, in any project, the caller included, with the refusals of setDependencies; a
+// refusal creates nothing.
 export function createTaskForAgent(
   db: DatabaseSync,
   callerId: number,
-  request: { description: string; project?: string; dir?: string; model?: string },
+  request: { description: string; project?: string; dir?: string; model?: string; dependsOn?: readonly number[] },
 ): Task {
   return inTransaction(db, () => {
     const caller = getTask(db, callerId);
     if (countTasksCreatedBy(db, callerId) >= MAX_TASKS_CREATED_BY_TASK) throw new TaskLimitError(callerId);
     const base = caller.dir ?? process.cwd();
     const checked = checkNewTask(request.description, request.dir ?? base, request.model, base);
-    return insertTask(db, {
+    const task = insertTask(db, {
       ...checked,
       state: "backlog",
       project: request.project ?? caller.project,
       createdBy: callerId,
       triage: false,
     });
+    if (request.dependsOn !== undefined) setDependencies(db, task.id, request.dependsOn);
+    return task;
   });
 }
 

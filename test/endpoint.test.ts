@@ -13,6 +13,7 @@ import {
   createTask,
   getDoc,
   getTask,
+  listDependencies,
   listDocs,
   MAX_TASKS_CREATED_BY_TASK,
   recordWorktree,
@@ -140,8 +141,10 @@ describe("tool endpoint", () => {
     expect(tools[6]!.inputSchema.required).toEqual(["description"]);
     expect(tools[6]!.inputSchema.additionalProperties).toBe(false);
     expect(tools[5]!.description).toBe(CREATE_TASK_DESCRIPTION);
-    expect(Object.keys(tools[5]!.inputSchema.properties ?? {})).toEqual(["description", "project", "dir", "model"]);
+    expect(Object.keys(tools[5]!.inputSchema.properties ?? {})).toEqual(["description", "project", "dir", "model", "depends_on"]);
+    expect(tools[5]!.inputSchema.properties!.depends_on).toMatchObject({ type: "array", items: { type: "integer" } });
     expect(tools[5]!.inputSchema.required).toEqual(["description"]);
+    expect(tools[5]!.inputSchema.additionalProperties).toBe(false);
     expect(tools[2]!.description).toBe(DOC_WRITE_DESCRIPTION);
     expect(Object.keys(tools[2]!.inputSchema.properties ?? {})).toEqual(["title", "body", "scope", "folder"]);
     expect(tools[2]!.inputSchema.required).toEqual(["title", "body"]);
@@ -510,6 +513,108 @@ describe("tool endpoint", () => {
       expect(r.isError).toBe(true);
       expect(text(r)).toMatch(`already created ${MAX_TASKS_CREATED_BY_TASK} tasks, the most one task may create`);
       expect(listTasks(db)).toHaveLength(MAX_TASKS_CREATED_BY_TASK + 1);
+      await client.close();
+    });
+  });
+
+  describe("create_task with depends_on", () => {
+    // Task 1, the caller, in demo, Doing; task 2 in default, Backlog.
+    async function setUp(): Promise<Client> {
+      addProject(db, "demo");
+      createTask(db, "caller", home, undefined, "ready", "demo");
+      const caller = claimNextReadyTask(db)!.id;
+      createTask(db, "elsewhere", home, undefined, "backlog");
+      return connect(endpoint.issueToken(caller));
+    }
+    const create = (client: Client, args: Record<string, unknown>) =>
+      client.callTool({ name: "create_task", arguments: { description: "x", ...args } });
+    const dependencies = (id: number) => listDependencies(db, id).map((d) => d.id);
+
+    it("creates a backlog task depending on the tasks named, the caller and another project's included, and says so", async () => {
+      const client = await setUp();
+      const r = await create(client, { depends_on: [2, 1, 2] });
+      expect(r.isError).toBeFalsy();
+      expect(text(r)).toMatch(/^Created task demo#3\. It depends on demo#1 \(doing\), default#2 \(backlog\)\. It waits in the backlog/);
+      expect(text(r)).toBe(taskCreatedReply("demo#3", listDependencies(db, 3)));
+      expect(dependencies(3)).toEqual([1, 2]);
+      expect(getTask(db, 3)).toMatchObject({ state: "backlog", createdBy: 1 });
+      await client.close();
+    });
+
+    it("replies as without dependencies when the list is empty", async () => {
+      const client = await setUp();
+      expect(text(await create(client, { depends_on: [] }))).toBe(taskCreatedReply("demo#3"));
+      expect(dependencies(3)).toEqual([]);
+      await client.close();
+    });
+
+    it("builds a chain of three, each call naming the number in the reply before it", async () => {
+      const client = await setUp();
+      const made: number[] = [];
+      for (const description of ["a", "b", "c"]) {
+        const r = await create(client, { description, ...(made.length > 0 ? { depends_on: [made.at(-1)] } : {}) });
+        made.push(Number(/^Created task demo#(\d+)\./.exec(text(r))![1]));
+      }
+      expect(made).toEqual([3, 4, 5]);
+      expect(made.map(dependencies)).toEqual([[], [3], [4]]);
+      expect(made.map((id) => getTask(db, id).state)).toEqual(["backlog", "backlog", "backlog"]);
+      await client.close();
+    });
+
+    it("returns refusals as tool errors and creates nothing", async () => {
+      const client = await setUp();
+      const cases: [Record<string, unknown>, string][] = [
+        [{ depends_on: [99] }, "Task 99 does not exist."],
+        [{ depends_on: [2, 99] }, "Task 99 does not exist."],
+        // The number the new task would get.
+        [{ depends_on: [3] }, "Task 3 cannot depend on itself."],
+      ];
+      for (const [args, message] of cases) {
+        const r = await create(client, args);
+        expect(r.isError, JSON.stringify(args)).toBe(true);
+        expect(text(r)).toBe(message);
+      }
+      for (const depends_on of ["2", 2, ["2"], [1.5]]) {
+        expect((await create(client, { depends_on })).isError, JSON.stringify(depends_on)).toBe(true);
+      }
+      expect(listTasks(db, { all: true })).toHaveLength(2);
+      await client.close();
+    });
+
+    it("refuses an argument it does not know, so a misspelt list is not lost", async () => {
+      const client = await setUp();
+      for (const extra of [{ dependsOn: [2] }, { state: "ready" }]) {
+        const r = await create(client, extra);
+        expect(r.isError).toBe(true);
+        expect(text(r)).toContain(Object.keys(extra)[0]);
+      }
+      expect(listTasks(db, { all: true })).toHaveLength(2);
+      await client.close();
+    });
+
+    it(`counts towards the ${MAX_TASKS_CREATED_BY_TASK} tasks of one task, a refused call aside`, async () => {
+      const client = await setUp();
+      expect((await create(client, { depends_on: [99] })).isError).toBe(true);
+      for (let i = 0; i < MAX_TASKS_CREATED_BY_TASK; i++) {
+        expect((await create(client, { depends_on: [2] })).isError).toBeFalsy();
+      }
+      const r = await create(client, { depends_on: [2] });
+      expect(r.isError).toBe(true);
+      expect(text(r)).toMatch(`already created ${MAX_TASKS_CREATED_BY_TASK} tasks, the most one task may create`);
+      await client.close();
+    });
+
+    it("is create_task's alone: file_triage and edit_task refuse it", async () => {
+      const client = await setUp();
+      for (const [name, args] of [
+        ["file_triage", { description: "x", depends_on: [2] }],
+        ["edit_task", { task: 1, description: "x", depends_on: [2] }],
+      ] as const) {
+        const r = await client.callTool({ name, arguments: args });
+        expect(r.isError, name).toBe(true);
+        expect(text(r)).toContain("depends_on");
+      }
+      expect(dependencies(1)).toEqual([]);
       await client.close();
     });
   });
