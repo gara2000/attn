@@ -5,7 +5,7 @@ Rules and commands for agents. What Switch is: [README.md](README.md). How it is
 ## Read before working
 
 - [ARCHITECTURE.md](ARCHITECTURE.md), including the loop at its top. Every change serves one step of that loop.
-- The decisions are named ADR 0001 to ADR 0007 in ARCHITECTURE.md. The full text of each ADR is a project doc in the folder `adr` of the default project: read it with `switch doc list --folder adr` and `switch doc show`, or, as an agent, with `doc_list` and `doc_read`.
+- The decisions: the list in ARCHITECTURE.md (up to 1 Dec 2026, where ADR 0001 to ADR 0007 are named) and, after it, one file each in `decisions/` (`cat decisions/*.md`). The full text of each ADR is a project doc in the folder `adr` of the default project: read it with `switch doc list --folder adr` and `switch doc show`, or, as an agent, with `doc_list` and `doc_read`.
 
 ## How work is done
 
@@ -45,6 +45,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - The daemon runs `gh` only through `src/daemon/github.ts`, as it runs `git` only through `src/daemon/git.ts`.
 - The agent's instruction text (appended to its system prompt) lives in `src/daemon/instructions.ts` and nowhere else, including the code routine added for worktree tasks. Tests import it rather than copying it.
 - A change to that instruction text needs the plan approved before any file is changed: every agent of every task reads it.
+- A decision is recorded as a new file in `decisions/`, named `YYYY-MM-DD-short-slug.md`, holding one line: `- YYYY-MM-DD — what was chosen, and why`. Never add a line to the Decisions list in `ARCHITECTURE.md`: it is closed, and `npm test` fails if it grows. One file each, so two pull requests that both record a decision do not conflict.
 
 ## Keeping this file true
 
