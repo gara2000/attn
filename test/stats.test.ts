@@ -14,6 +14,7 @@ import {
   UnknownProjectError,
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
+import { BEFORE_URGENT } from "./asks.js";
 
 let home: string;
 let db: ReturnType<typeof openDatabase>;
@@ -213,14 +214,14 @@ describe("when a task first started", () => {
     createTask(db, "old task", home);
     claimNextReadyTask(db);
     // Step 21's column is in a trigger: the trigger goes first, and the upgrade drops and creates it again.
-    db.exec(`DROP TRIGGER messages_fixed;
+    db.exec(`${BEFORE_URGENT} DROP TRIGGER messages_fixed;
       ALTER TABLE messages DROP COLUMN decisions;
       CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind ON messages
       BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END;
       ALTER TABLE tasks DROP COLUMN started_at; DROP TABLE task_dependencies; PRAGMA user_version = 19`);
     db.close();
     db = openDatabase();
-    expect((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(22);
+    expect((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(23);
     expect(startedAt(1)).toBeNull();
     expect(db.prepare("SELECT state FROM tasks WHERE id = 1").get()).toEqual({ state: "doing" });
   });

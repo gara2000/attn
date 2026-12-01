@@ -99,7 +99,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 22; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 23; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("task", "list").err).toBe("");
@@ -560,6 +560,68 @@ describe("cli", () => {
       expect(run("task", "list").out).toMatch(/^default#1  doing/);
     });
 
+    describe("--now", () => {
+      const doing = () => {
+        run("task", "create", "x");
+        process.env.SWITCH_HOME = home;
+        const db = openDatabase();
+        claimNextReadyTask(db);
+        db.close();
+        process.env.SWITCH_HOME = RUN_HOME;
+      };
+      const SENT = "Sent now to default#1. Its current action is being stopped.\n";
+      const NOTHING = "No agent is working on default#1, so --now changed nothing.\n";
+
+      it("sends an urgent message to a working task, from text or a file, and task show marks it", () => {
+        doing();
+        expect(run("task", "tell", "1", "--now", "stop it")).toMatchObject({ out: SENT, err: "", code: 0 });
+        const path = join(home, "message.txt");
+        writeFileSync(path, "from a file\n");
+        expect(run("task", "tell", "1", "--now", "--file", path)).toMatchObject({ out: SENT, code: 0 });
+        expect(run("task", "list").out).toMatch(/^default#1  doing/);
+        const shown = run("task", "show", "1").out;
+        expect(shown.match(/Your urgent message \(not handed over yet\)/g)).toHaveLength(2);
+        expect(shown).toContain("stop it");
+        expect(shown).toContain("from a file");
+      });
+
+      it("is the plain answer of a task waiting on a question, and says so", () => {
+        run("task", "create", "x");
+        ask("q?");
+        expect(run("task", "tell", "1", "--now", "thanks")).toMatchObject({
+          out: `Answered default#1 (question 1-1). Its agent resumes.\n${NOTHING}`,
+          code: 0,
+        });
+      });
+
+      it.each([["backlog"], ["ready"], ["failed"]])("is a plain message to a %s task, and says so", (state) => {
+        run("task", "create", "--backlog", "x");
+        if (state !== "backlog") sql(`UPDATE tasks SET state = '${state}'`);
+        expect(run("task", "tell", "1", "--now", "later")).toMatchObject({
+          out: `Kept for default#1. Its agent gets it when it next runs.\n${NOTHING}`,
+          code: 0,
+        });
+        expect(run("task", "show", "1").out).toContain("Your message (not handed over yet)");
+      });
+
+      it.each([[["--pick", "1"]], [["--recommended"]]])("is refused with %j", (picks) => {
+        run("task", "create", "x");
+        ask("two choices", "question", TWO_DECISIONS);
+        expect(run("task", "tell", "1", "--now", ...picks)).toMatchObject({
+          out: "",
+          err: "--now goes with a message, not with --pick or --recommended: those answer a question, and no agent is working then.\n",
+          code: 1,
+        });
+        expect(run("ask", "list").out).toMatch(/^Ask 1-1/);
+      });
+
+      it("refuses a closed task", () => {
+        run("task", "create", "x");
+        run("task", "close", "1");
+        expect(run("task", "tell", "1", "--now", "late")).toMatchObject({ out: "", err: "default#1 is closed.\n", code: 1 });
+      });
+    });
+
     it.each([["backlog"], ["ready"], ["failed"]])("keeps a message for a %s task, changing nothing else", (state) => {
       run("task", "create", "--backlog", "x");
       if (state !== "backlog") sql(`UPDATE tasks SET state = '${state}'`);
@@ -597,7 +659,7 @@ describe("cli", () => {
       (args) => {
         expect(run("task", "tell", ...args)).toMatchObject({
           out: "",
-          err: 'Usage: switch task tell <task-id> "<text>"\n       switch task tell <task-id> --file <path>\n       switch task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]\n',
+          err: 'Usage: switch task tell <task-id> "<text>"\n       switch task tell <task-id> --file <path>\n       switch task tell <task-id> --now "<text>" | --file <path>\n       switch task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]\n',
           code: 1,
         });
       },

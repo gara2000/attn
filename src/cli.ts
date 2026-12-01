@@ -122,6 +122,7 @@ const USAGE = `Usage:
                                   and your messages
   switch task tell <task-id> "<text>"
   switch task tell <task-id> --file <path>
+  switch task tell <task-id> --now "<text>" | --file <path>
   switch task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
                                   Tell a task something (--file -: from standard
                                   input). Waiting on a question, it is the answer
@@ -129,7 +130,9 @@ const USAGE = `Usage:
                                   the agent gets it when its current action ends;
                                   otherwise it is kept and given to the agent at
                                   its next run, starting nothing by itself. A
-                                  closed task refuses it.
+                                  closed task refuses it. --now stops what a
+                                  working agent is doing and hands it the message
+                                  at once; with no agent working it changes nothing.
                                   When the question has decisions (see ask show),
                                   --pick answers with one option number per
                                   decision, in order, and --recommended with
@@ -210,7 +213,7 @@ const USAGE = `Usage:
   switch --version                Print the version and the commit it was built from
 `;
 
-const TELL_USAGE = `Usage: switch task tell <task-id> "<text>"\n       switch task tell <task-id> --file <path>\n       switch task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]\n`;
+const TELL_USAGE = `Usage: switch task tell <task-id> "<text>"\n       switch task tell <task-id> --file <path>\n       switch task tell <task-id> --now "<text>" | --file <path>\n       switch task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]\n`;
 const SHOW_USAGE = `Usage: switch task show <task-id>\n`;
 const ASK_SHOW_USAGE = `Usage: switch ask show <ask>\n`;
 const CLOSE_USAGE = `Usage: switch task close <task-id> [--drop]\n`;
@@ -230,7 +233,7 @@ const TASK_USAGE = `Usage:
   switch task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] "<description>" | --file <path>
   switch task list [--all] [--project <name>]
   switch task show <task-id>
-  switch task tell <task-id> "<text>" | --file <path>
+  switch task tell <task-id> [--now] "<text>" | --file <path>
   switch task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
   switch task ready <task-id>
   switch task move <task-id> <project>
@@ -642,6 +645,7 @@ async function main(argv: string[]): Promise<number> {
   let kindOption: string | undefined;
   let dependsOnOption: string | undefined;
   let noDependsOn: boolean;
+  let now: boolean;
   try {
     const parsed = parseArgs({
       args: argv,
@@ -659,6 +663,7 @@ async function main(argv: string[]): Promise<number> {
         file: { type: "string" },
         pick: { type: "string" },
         recommended: { type: "boolean" },
+        now: { type: "boolean" },
         model: { type: "string" },
         description: { type: "string" },
         "description-file": { type: "string" },
@@ -700,6 +705,7 @@ async function main(argv: string[]): Promise<number> {
     kindOption = parsed.values.kind;
     dependsOnOption = parsed.values["depends-on"];
     noDependsOn = parsed.values["no-depends-on"] === true;
+    now = parsed.values.now === true;
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n${USAGE}`);
     return 1;
@@ -977,7 +983,7 @@ async function main(argv: string[]): Promise<number> {
         // Context you sent, stamped when Claude Code gave it to the agent: when its current
         // action ended if it was at work, else at the start of its next run.
         const handed = m.deliveredAt === null ? "not handed over yet" : `handed over at ${localMinute(m.deliveredAt)}`;
-        lines.push("", rule(`Your message (${handed})`), m.body);
+        lines.push("", rule(`Your ${m.urgent ? "urgent " : ""}message (${handed})`), m.body);
       } else {
         // Kinds with no writer yet (ADR 0006): the agent's notes, Switch's lines.
         lines.push("", rule(m.kind === "note" ? "Note" : "Switch"), m.body);
@@ -996,6 +1002,10 @@ async function main(argv: string[]): Promise<number> {
     let picks: Picks | undefined;
     if (pick !== undefined && recommended) {
       process.stderr.write("Give either --pick or --recommended, not both.\n");
+      return 1;
+    }
+    if (now && (pick !== undefined || recommended)) {
+      process.stderr.write("--now goes with a message, not with --pick or --recommended: those answer a question, and no agent is working then.\n");
       return 1;
     }
     if (recommended) picks = "recommended";
@@ -1025,15 +1035,20 @@ async function main(argv: string[]): Promise<number> {
     }
     const db = openDatabase();
     try {
-      const told = tellTask(db, Number(id), picks === undefined ? text : { picks, comment: text });
+      const told = tellTask(db, Number(id), picks === undefined ? text : { picks, comment: text }, { now });
       const name = label(told.task);
       process.stdout.write(
         told.outcome === "answered"
           ? `Answered ${name} (question ${told.label}). Its agent resumes.\n`
-          : told.running
+          : told.urgent
+            ? `Sent now to ${name}. Its current action is being stopped.\n`
+            : told.running
             ? `Sent to ${name}. Its agent gets it when its current action ends.\n`
             : `Kept for ${name}. Its agent gets it when it next runs.\n`,
       );
+      if (now && !(told.outcome === "kept" && told.urgent)) {
+        process.stdout.write(`No agent is working on ${name}, so --now changed nothing.\n`);
+      }
       // What the numbers turned out to mean, so that a wrong one is seen at once.
       if (picks !== undefined && told.outcome === "answered") process.stdout.write(`\n${told.answer}\n`);
       return 0;

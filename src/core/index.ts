@@ -288,6 +288,13 @@ const MIGRATIONS: string[] = [
      CHECK (task_id <> depends_on)
    ) WITHOUT ROWID;
    CREATE INDEX task_dependencies_needed ON task_dependencies(depends_on)`,
+  // Whether a message was sent to cut in on a working agent (`task tell --now`). Only
+  // a developer's context message can be. Fixed once written, as the rest is.
+  `ALTER TABLE messages ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0
+     CHECK (urgent IN (0, 1) AND (urgent = 0 OR (kind = 'developer' AND answers IS NULL)));
+   DROP TRIGGER messages_fixed;
+   CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions, urgent ON messages
+   BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END`,
 ];
 
 export function switchHome(): string {
@@ -954,6 +961,8 @@ export interface KeptMessage {
   id: number;
   body: string;
   createdAt: string;
+  /** Sent with `--now` while an agent was at work: the daemon cuts in to hand it over. */
+  urgent: boolean;
 }
 
 /**
@@ -1141,6 +1150,15 @@ export function interruptTask(
   return Number(r.changes) > 0;
 }
 
+// Give a Doing task a new session, its run having been stopped before the agent
+// took its prompt: Claude Code refuses to start the old one a second time, and may
+// not know it well enough to resume it. Returns the new session id.
+export function renewSession(db: DatabaseSync, id: number): string {
+  const session = randomUUID();
+  db.prepare("UPDATE tasks SET session_id = ? WHERE id = ? AND state = 'doing'").run(session, id);
+  return session;
+}
+
 // Put every Doing task back to Ready, sessions kept: found at start, their runs
 // were interrupted by the daemon stopping. Returns how many were changed.
 export function interruptDoingTasks(db: DatabaseSync): number {
@@ -1174,13 +1192,14 @@ export function markDelivered(db: DatabaseSync, askId: number): void {
  * while the run goes on, to hand over those sent meanwhile.
  */
 export function undeliveredContext(db: DatabaseSync, taskId: number): KeptMessage[] {
-  return db
+  const rows = db
     .prepare(
-      `SELECT id, body, created_at AS createdAt FROM messages
+      `SELECT id, body, created_at AS createdAt, urgent FROM messages
        WHERE task_id = ? AND kind = 'developer' AND answers IS NULL AND delivered_at IS NULL
        ORDER BY id ASC`,
     )
-    .all(taskId) as unknown as KeptMessage[];
+    .all(taskId) as unknown as (Omit<KeptMessage, "urgent"> & { urgent: number })[];
+  return rows.map((r) => ({ ...r, urgent: r.urgent === 1 }));
 }
 
 // Stamp the developer's context messages handed over: Claude Code gave them to
@@ -1418,6 +1437,8 @@ export interface Message {
   answers: number | null;
   /** When a developer message was handed to the agent; null until then, and for every other kind. */
   deliveredAt: string | null;
+  /** A context message sent to cut in on a working agent (`--now`); false for every other. */
+  urgent: boolean;
 }
 
 // A task's conversation: every message, in order.
@@ -1427,7 +1448,7 @@ export function listConversation(db: DatabaseSync, taskId: number): Message[] {
   }
   const rows = db
     .prepare(
-      `SELECT q.id, q.task_id, q.kind, q.body, q.decisions, q.created_at, q.answers, q.delivered_at,
+      `SELECT q.id, q.task_id, q.kind, q.body, q.decisions, q.created_at, q.answers, q.delivered_at, q.urgent,
               CASE q.kind WHEN 'question' THEN ${SEQ_Q.replace(/ AS seq$/, "")} END AS seq,
               CASE q.kind WHEN 'question' THEN COALESCE(q.ask_kind, 'question') END AS ask_kind
        FROM messages q WHERE q.task_id = ? ORDER BY q.id ASC`,
@@ -1443,6 +1464,7 @@ export function listConversation(db: DatabaseSync, taskId: number): Message[] {
     seq: number | null;
     ask_kind: AskKind | null;
     decisions: string | null;
+    urgent: number;
   }[];
   return rows.map((r) => ({
     id: r.id,
@@ -1455,6 +1477,7 @@ export function listConversation(db: DatabaseSync, taskId: number): Message[] {
     decisions: toDecisions(r.decisions),
     answers: r.answers,
     deliveredAt: r.delivered_at,
+    urgent: r.urgent === 1,
   }));
 }
 
@@ -1516,11 +1539,12 @@ export class TaskIsClosedError extends Error {
 /**
  * What a message to a task turned out to be (ADR 0006): the answer to its open
  * question (`answered`, the task back in Ready), or context kept for its next run
- * (`kept`; `running` when an agent is at work on it now).
+ * (`kept`; `running` when an agent is at work on it now; `urgent` when it cuts in on
+ * that agent).
  */
 export type TellResult =
   | { outcome: "answered"; task: Task; label: string; answer: string }
-  | { outcome: "kept"; task: Task; running: boolean };
+  | { outcome: "kept"; task: Task; running: boolean; urgent: boolean };
 
 /** An answer given by choosing options, with words of the developer's own if they add any. */
 export interface PickedAnswer {
@@ -1536,8 +1560,14 @@ export interface PickedAnswer {
 // kept for its next run and starting nothing. A closed task refuses it. Picks (a
 // choice for each of the open question's decisions) are only ever an answer: they
 // are composed into its text here, and refused when no question waits, or when
-// they name a question (`ask`) other than the one waiting.
-export function tellTask(db: DatabaseSync, taskId: number, message: string | PickedAnswer): TellResult {
+// they name a question (`ask`) other than the one waiting. `now` makes a message to a
+// working agent urgent, to be handed over at once; for any other task it changes nothing.
+export function tellTask(
+  db: DatabaseSync,
+  taskId: number,
+  message: string | PickedAnswer,
+  options: { now?: boolean } = {},
+): TellResult {
   db.exec("BEGIN IMMEDIATE");
   try {
     const task = getTask(db, taskId);
@@ -1557,8 +1587,10 @@ export function tellTask(db: DatabaseSync, taskId: number, message: string | Pic
       storeAnswer(db, { id: ask.id, task_id: ask.taskId, seq: ask.seq }, body);
       result = { outcome: "answered", task: getTask(db, taskId), label: askLabel(ask), answer: body };
     } else {
-      db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'developer', ?)").run(taskId, body);
-      result = { outcome: "kept", task, running: task.state === "doing" };
+      const running = task.state === "doing";
+      const urgent = running && options.now === true;
+      db.prepare("INSERT INTO messages (task_id, kind, body, urgent) VALUES (?, 'developer', ?, ?)").run(taskId, body, urgent ? 1 : 0);
+      result = { outcome: "kept", task, running, urgent };
     }
     db.exec("COMMIT");
     return result;

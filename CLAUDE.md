@@ -29,7 +29,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Install: `npm install`
 - Build: `npm run build`
 - Test: `npm test` (the CLI tests run `dist/cli.js`, so build first)
-- Check Claude Code's input protocol: `npm run check:claude` (by hand, never in `npm test` or CI: it starts the real `claude` on a cheap model, `SWITCH_CHECK_MODEL` or haiku, and says which facts `src/daemon/channel.ts` relies on hold). Run it after every Claude Code upgrade, and before changing that module.
+- Check Claude Code's input protocol: `npm run check:claude` (by hand, never in `npm test` or CI: it starts the real `claude` on a cheap model, `SWITCH_CHECK_MODEL` or haiku, and says which facts `src/daemon/channel.ts` relies on hold, interrupts included). Run it after every Claude Code upgrade, and before changing that module.
 - Typecheck: `npm run typecheck` (both tsconfigs: `tsconfig.json` for `src/`, `web/tsconfig.json` for `web/` and `e2e/`)
 - Web page: `npm run build` puts it in `dist/web`, served by the daemon. `npm run dev:web` runs Vite's server with live reload, forwarding `/api` to a daemon already running on `SWITCH_PORT` (default 4747). Component tests (`web/**/*.test.tsx`, jsdom) run in `npm test`.
 - Browser flows: `npm run test:e2e` (Playwright, Chromium; build first, and `npx playwright install chromium` once). `npm test` never needs a browser.
