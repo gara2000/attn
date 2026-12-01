@@ -13,7 +13,7 @@ Rules and commands for agents. What Switch is: [README.md](README.md). How it is
 - One pull request per task, small enough to review in one sitting.
 - Do not add a component, a dependency, or a tool that the task did not ask for. Propose it in the pull request description instead.
 - Do not decide architecture. Where a choice is needed (a library, a storage format, a boundary), stop and ask, with two or three options and a recommendation.
-- Problems noticed outside the task go in the pull request description under "Noticed", not into new tasks.
+- Problems noticed outside the task are filed with `file_triage` (a Backlog task marked triage), not fixed and not listed in the pull request description.
 
 ## Every pull request
 
