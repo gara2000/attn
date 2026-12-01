@@ -112,6 +112,8 @@ test("an ask with two decisions is answered with clicks, and the agent resumes w
   expect(prompts()[2]).toContain(
     "1. How the agent is nudged: Switch answers the open ask itself\n2. When CI counts as failed: When all are done",
   );
+  // Its next ask is in: while the agent works, the close would be refused.
+  await expect(ask(page, `${id}-3`)).toBeVisible({ timeout: 10_000 });
   expect(problems).toEqual([]);
   sw("task", "close", String(id));
 });
@@ -124,5 +126,7 @@ test("free text alone answers an ask with decisions", async ({ page }) => {
   await first.getByRole("textbox").press("ControlOrMeta+Enter");
   await expect(first).toHaveCount(0);
   expect(sw("ask", "show", `${id}-1`)).toContain("neither: wait for me");
+  // Its next ask is in: while the agent works, the close would be refused.
+  await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 10_000 });
   sw("task", "close", String(id));
 });
