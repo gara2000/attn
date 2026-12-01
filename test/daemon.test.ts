@@ -20,6 +20,7 @@ import {
   type Task,
 } from "../src/core/index.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
+import { daemonsDir, readEntry } from "../src/daemon/registry.js";
 import { ASK_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
 import { CHANNEL_ARGS } from "../src/daemon/channel.js";
 import { firstLine } from "../src/daemon/notify.js";
@@ -294,6 +295,32 @@ describe("daemon", () => {
     writeFileSync(join(home, "daemon.pid"), "2147483646\n");
     await start();
     expect(readFileSync(join(home, "daemon.pid"), "utf8").trim()).toBe(String(process.pid));
+  });
+
+  it("keeps its entry in the user's list of daemons, with how many agents it runs, until it stops", async () => {
+    process.env.FAKE_AGENT_SLEEP_MS = "30000";
+    const daemon = await start();
+    expect(readEntry(process.pid)).toMatchObject({ pid: process.pid, store: home, pageUrl: daemon.pageUrl, agents: 0 });
+    addTask("a long one");
+    const deadline = Date.now() + 10_000;
+    while (readEntry(process.pid)?.agents !== 1) {
+      if (Date.now() > deadline) throw new Error("the entry never showed the agent");
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    await daemon.stop();
+    expect(existsSync(join(daemonsDir(), `${process.pid}.json`))).toBe(false);
+  });
+
+  it("runs, and says why, when it cannot write its entry", async () => {
+    const before = process.env.SWITCH_DAEMONS_DIR;
+    process.env.SWITCH_DAEMONS_DIR = join(home, "a-file");
+    writeFileSync(join(home, "a-file"), "");
+    try {
+      await (await start()).stop();
+      expect(lines.join("\n")).toMatch(/Not listed by switch status --all: /);
+    } finally {
+      process.env.SWITCH_DAEMONS_DIR = before;
+    }
   });
 
   it("describes itself in daemon.json while running, and removes it when stopped", async () => {

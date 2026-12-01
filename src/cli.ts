@@ -93,6 +93,7 @@ import {
   readDaemonInfo,
 } from "./daemon/control.js";
 import type { AwakeState } from "./daemon/awake.js";
+import { type DaemonEntry, listEntries, readEntry, sameStore } from "./daemon/registry.js";
 import { startDaemon } from "./daemon/index.js";
 import { isAutomaticAnswer } from "./daemon/instructions.js";
 import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
@@ -199,10 +200,17 @@ const USAGE = `Usage:
                                   output: daemon.log in the data directory;
                                   web page on port SWITCH_PORT, else 4747)
   switch stop                     Stop the background daemon
+  switch stop --others            Stop every other Switch daemon of yours on this
+                                  machine, never the one of the store this shell
+                                  uses; one with agents working is left running
   switch status                   The data directory this shell uses (where
                                   task create puts a task), whether its daemon
                                   runs, its version, the web page's address,
                                   and how many open tasks are in each state
+  switch status --all             Every Switch daemon of yours running on this
+                                  machine, one line each: its pid, when it
+                                  started, its version, its store, its page and
+                                  how many agents it is running. It only reads
   switch stats [--days <n>] [--project <name>]
                                   Where the time of tasks closed as done in the
                                   last <n> days (default 7) went: not started,
@@ -521,6 +529,90 @@ function showStatus(): number {
   return 0;
 }
 
+/** Whether a daemon is the one of the store this shell uses; either sign is enough, so that one is never taken for another's. */
+function isCurrent(entry: DaemonEntry, current: DaemonInfo | undefined): boolean {
+  return sameStore(entry.store, switchHome()) || entry.pid === current?.pid;
+}
+
+const agentCount = (n: number): string => `${n} agent${n === 1 ? "" : "s"}`;
+
+/** `switch status --all`: the running daemons, whatever their store. Opens no database. */
+function showAllDaemons(): number {
+  const entries = listEntries();
+  const current = readDaemonInfo();
+  if (entries.length > 0) {
+    process.stdout.write(
+      table(
+        entries.map((e) => [
+          `pid ${e.pid}`,
+          `since ${localMinute(e.startedAt)}`,
+          e.version,
+          e.store,
+          e.pageUrl ?? `no page (${e.pageError ?? "not served"})`,
+          agentCount(e.agents),
+          isCurrent(e, current) ? "(current)" : "",
+        ]),
+      ),
+    );
+  }
+  const unlisted = current !== undefined && !entries.some((e) => e.pid === current.pid);
+  if (unlisted) {
+    process.stdout.write(
+      `The daemon of this store (pid ${current.pid}) runs but is not in the list: an older version does not write itself there. Once restarted on this version, it is.\n`,
+    );
+  } else if (entries.length === 0) {
+    process.stdout.write("No Switch daemon is running.\n");
+  }
+  return 0;
+}
+
+/** A word as a POSIX shell reads it back. */
+function shellWord(text: string): string {
+  return /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+}
+
+/** `switch stop --others`: 1 when a daemon of another store is still running at the end. */
+async function stopOtherDaemons(): Promise<number> {
+  const entries = listEntries();
+  const current = readDaemonInfo();
+  const name = (e: DaemonEntry) => `pid ${e.pid} (${e.store})`;
+  let code = 0;
+  const signalled: DaemonEntry[] = [];
+  const others = entries.filter((e) => !isCurrent(e, current));
+  for (const { pid } of others) {
+    // Read again: what was true when the list was made may not be any more.
+    const entry = readEntry(pid);
+    if (entry === undefined) continue;
+    if (entry.agents > 0) {
+      code = 1;
+      // The store may be gone, and `switch stop` could not find the daemon through it.
+      const command = readDaemonInfo(entry.store)?.pid === pid ? `SWITCH_HOME=${shellWord(entry.store)} switch stop` : `kill ${pid}`;
+      process.stdout.write(`Left ${name(entry)}: ${agentCount(entry.agents)} working. To stop it: ${command}\n`);
+      continue;
+    }
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ESRCH") throw err;
+    }
+    signalled.push(entry);
+  }
+  const deadline = Date.now() + STOP_WAIT_MS;
+  for (const entry of signalled) {
+    while (isAlive(entry.pid) && Date.now() <= deadline) await sleep(100);
+    if (isAlive(entry.pid)) {
+      code = 1;
+      process.stderr.write(`Still stopping ${name(entry)} after ${STOP_WAIT_MS / 1000} seconds.\n`);
+    } else {
+      process.stdout.write(`Stopped ${name(entry)}.\n`);
+    }
+  }
+  if (others.length === 0) process.stdout.write("No other Switch daemon is running.\n");
+  const own = entries.find((e) => isCurrent(e, current))?.pid ?? current?.pid;
+  if (own !== undefined) process.stdout.write(`Left pid ${own} (${switchHome()}): the daemon of this store.\n`);
+  return code;
+}
+
 function taskState(id: number): string | undefined {
   const db = openDatabase();
   try {
@@ -622,6 +714,7 @@ async function main(argv: string[]): Promise<number> {
   let positionals: string[];
   let help: boolean;
   let all: boolean;
+  let others: boolean;
   let drop: boolean;
   let fresh: boolean;
   let follow: boolean;
@@ -653,6 +746,7 @@ async function main(argv: string[]): Promise<number> {
       options: {
         help: { type: "boolean", short: "h" },
         all: { type: "boolean" },
+        others: { type: "boolean" },
         drop: { type: "boolean" },
         fresh: { type: "boolean" },
         follow: { type: "boolean" },
@@ -682,6 +776,7 @@ async function main(argv: string[]): Promise<number> {
     positionals = parsed.positionals;
     help = parsed.values.help === true;
     all = parsed.values.all === true;
+    others = parsed.values.others === true;
     drop = parsed.values.drop === true;
     fresh = parsed.values.fresh === true;
     follow = parsed.values.follow === true;
@@ -1305,8 +1400,9 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (command === "start" || command === "stop" || command === "status") {
-    if (rest.length > 0) {
-      process.stderr.write(`Usage: switch ${command}${command === "start" ? " [--max-agents <n>]" : ""}\n`);
+    if (rest.length > 0 || (all && command !== "status") || (others && command !== "stop")) {
+      const options = { start: " [--max-agents <n>]", stop: " [--others]", status: " [--all]" }[command];
+      process.stderr.write(`Usage: switch ${command}${options}\n`);
       return 1;
     }
     if (command === "start") {
@@ -1322,8 +1418,8 @@ async function main(argv: string[]): Promise<number> {
       }
       return startInBackground(maxAgents);
     }
-    if (command === "stop") return stopDaemon();
-    return showStatus();
+    if (command === "stop") return others ? stopOtherDaemons() : stopDaemon();
+    return all ? showAllDaemons() : showStatus();
   }
 
   if (command === "daemon") {

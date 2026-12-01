@@ -34,6 +34,7 @@ export async function startSwitch(agent: Record<string, string> = {}): Promise<S
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     SWITCH_HOME: home,
+    SWITCH_DAEMONS_DIR: join(home, "daemons"), // never the developer's list of daemons
     SWITCH_PORT: String(await freePort()),
     SWITCH_CLAUDE_BIN: join(ROOT, "test", "fixtures", "fake-agent.mjs"),
     SWITCH_NOTIFY: "off",
