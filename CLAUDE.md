@@ -42,6 +42,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 ## Conventions
 
 - Everything that speaks Claude Code's input protocol (the launch arguments for it, the lines written to the agent, the reading of its output for echoes and the result line) lives in `src/daemon/channel.ts` and nowhere else. `test/fixtures/fake-agent.mjs` speaks the same protocol: a change to one is a change to the other.
+- A test stops no daemon by hand for safety's sake: `test/daemons.ts` (through `test/setup.ts`, `test/global-setup.ts` and `e2e/global-setup.ts`) finds and stops every daemon a run started, at the end of each test and of the run, however the run ends, and fails the run if one is left. A test that runs a process with an environment of its own keeps `process.env` in it, which is how its daemons are recognised.
 - The daemon runs `gh` only through `src/daemon/github.ts`, as it runs `git` only through `src/daemon/git.ts`.
 - The agent's instruction text (appended to its system prompt) lives in `src/daemon/instructions.ts` and nowhere else, including the code routine added for worktree tasks. Tests import it rather than copying it.
 - A change to that instruction text needs the plan approved before any file is changed: every agent of every task reads it.

@@ -1,8 +1,6 @@
-import { rmSync } from "node:fs";
-import type { TestProject } from "vitest/node";
+import { beginRun } from "./daemons.js";
 
-// Removes the run's throwaway SWITCH_HOME (made in vitest.config.ts) when the run ends.
-export default function setup(project: TestProject) {
-  const home = project.config.env.SWITCH_HOME;
-  return () => rmSync(home, { recursive: true, force: true });
+// When the run ends: no daemon of it may be left, and its directory (made in vitest.config.ts) is removed.
+export default function setup() {
+  return beginRun(process.env.SWITCH_RUN_HOME!);
 }

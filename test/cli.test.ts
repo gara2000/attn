@@ -1250,17 +1250,6 @@ describe("cli", () => {
       scratch = join(home, "scratch");
       mkdirSync(scratch);
     });
-    // Never leave a background daemon behind, whatever the test did.
-    afterEach(() => {
-      const info = join(home, "daemon.json");
-      if (!existsSync(info)) return;
-      try {
-        process.kill((JSON.parse(readFileSync(info, "utf8")) as { pid: number }).pid, "SIGKILL");
-      } catch {
-        // already gone
-      }
-    });
-
     const sw = (env: Record<string, string>, ...args: string[]) =>
       runWithEnv(scratch, undefined, { SWITCH_CLAUDE_BIN: FAKE_AGENT, FAKE_AGENT_RECORD: record, ...env }, ...args);
 
