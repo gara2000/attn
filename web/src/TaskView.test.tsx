@@ -106,25 +106,70 @@ describe("Task", () => {
     expect(time.getAttribute("datetime")).toBe(ago(180));
   });
 
-  it("lists the facts: project, directory, worktree, branch, model, created", () => {
+  it("shows the title under the name", () => {
     renderTask(detail());
-    expect(facts()).toEqual({
-      Project: "demo",
-      Directory: "/Users/me/work/fruit",
-      Worktree: "/Users/me/.switch/worktrees/task-12",
-      Branch: "switch/task-12",
-      Model: "haiku",
-      Created: new Date(ago(600)).toLocaleString(),
-    });
+    expect(document.querySelector("header [data-field=title]")?.textContent).toBe("Fruit");
   });
 
-  it("leaves out the facts not recorded, and gives the reason when Failed", () => {
+  it("lists the details sorted by use: project, model, branch, created; directory and worktree are folded", () => {
+    renderTask(detail());
+    const shown = Object.fromEntries(
+      [...section("Details").querySelectorAll(":scope > dl dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent?.replace(/Copy$/, "")]),
+    );
+    expect(shown).toEqual({
+      Project: "demo",
+      Model: "haiku",
+      Branch: "switch/task-12",
+      Created: new Date(ago(600)).toLocaleString(),
+    });
+    const fold = section("Details").querySelector("details")!;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector("summary")?.textContent).toBe("Directory, Worktree");
+    expect(fold.textContent).toContain("/Users/me/work/fruit");
+    expect(fold.textContent).toContain("/Users/me/.switch/worktrees/task-12");
+  });
+
+  it("copies the branch, directory and worktree to the clipboard", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    renderTask(detail());
+    for (const [what, value] of [
+      ["branch", "switch/task-12"],
+      ["directory", "/Users/me/work/fruit"],
+      ["worktree", "/Users/me/.switch/worktrees/task-12"],
+    ] as const) {
+      fireEvent.click(screen.getByRole("button", { name: `Copy the ${what}` }));
+      expect(writeText).toHaveBeenLastCalledWith(value);
+    }
+    expect(await screen.findAllByText("Copied")).toHaveLength(3);
+  });
+
+  it("leaves out the details not recorded, and gives the reason when Failed", () => {
     renderTask(bare());
-    expect(Object.keys(facts())).toEqual(["Project", "Created"]);
+    expect(section("Details").querySelector("details")).toBeNull();
+    expect([...section("Details").querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["Project", "Created"]);
     cleanup();
     renderTask(bare({ state: "failed", failureReason: "exited without asking" }));
     expect(document.querySelector("[data-field=state]")?.textContent).toBe("Failed");
-    expect(facts().Failed).toBe("exited without asking");
+    expect(document.querySelector("[data-field=failed]")?.textContent).toBe("Failed: exited without asking");
+  });
+
+  it("puts the rail on one side of the main column, and folds the rail's details on a narrow window", () => {
+    renderTask(detail());
+    const rail = screen.getByRole("complementary", { name: "Task rail" });
+    expect(rail.className).toContain("lg:sticky");
+    expect(within(rail).getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Details", "Dependencies", "Pull requests", "Docs"]);
+    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual([
+      "Details", "Dependencies", "Pull requests", "Docs", "Description", "Conversation",
+    ]);
+    expect(rail.querySelector(":scope > details")).toBeNull();
+    cleanup();
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    renderTask(detail());
+    const fold = screen.getByRole("complementary", { name: "Task rail" }).querySelector<HTMLDetailsElement>(":scope > details")!;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector("summary")?.textContent).toBe("Details");
+    expect(within(fold as HTMLElement).getByRole("region", { name: "Pull requests" })).toBeTruthy();
   });
 
   it("renders the description from Markdown: heading, bold, table, code block, and a script tag as harmless text", () => {
@@ -228,26 +273,27 @@ describe("Task", () => {
     expect(section("Conversation").querySelector("button")).toBeNull();
   });
 
-  it("lists the docs by title, each opening rendered on the same page", () => {
+  it("lists the docs newest first, each with who wrote last and when, opening rendered on the same page", () => {
     renderTask(detail());
     const docs = within(section("Docs")).getAllByRole("listitem").filter((li) => li.hasAttribute("data-doc"));
-    expect(docs.map((li) => li.querySelector("summary span")?.textContent)).toEqual(["Plan", "Notes"]);
-    const plan = docs[0]!.querySelector("details")!;
+    expect(docs.map((li) => li.querySelector("summary span")?.textContent)).toEqual(["Notes", "Plan"]);
+    expect(docs[0]!.querySelector("summary")?.textContent).toContain("you · 20 min ago");
+    const plan = docs[1]!.querySelector("details")!;
     expect(plan.open).toBe(false);
-    expect(plan.querySelector("summary")?.textContent).toContain("doc 4 · last written by the agent");
-    expect(docs[1]!.querySelector("summary")?.textContent).toContain("doc 6 · last written by you");
+    expect(plan.querySelector("summary")?.textContent).toContain("agent · 55 min ago");
     plan.open = true; // what a click on the title does in a browser
     expect(within(plan).getByRole("heading", { level: 2, name: "Steps" })).toBeTruthy();
     expect(within(plan).getByText("Write the file")).toBeTruthy();
   });
 
-  it("lists the pull requests as links that open in a new tab, each with its state as GitHub shows it", () => {
+  it("lists the pull requests as #number links that open in a new tab, each with its state as GitHub shows it", () => {
     renderTask(detail());
     const rows = within(section("Pull requests")).getAllByRole("listitem");
     expect(
       rows.map((li) => {
         const badge = li.querySelector("[data-field=pr-state]")!;
         return [
+          li.querySelector("a")?.textContent,
           li.querySelector("a")?.getAttribute("href"),
           badge.textContent,
           badge.className.match(/bg-\[#[0-9a-f]+\]/)?.[0],
@@ -255,9 +301,9 @@ describe("Task", () => {
         ];
       }),
     ).toEqual([
-      ["https://github.com/acme/fruit/pull/7", "Merged", "bg-[#8250df]", true],
-      ["https://github.com/acme/fruit/pull/8", "Open", "bg-[#1f883d]", true],
-      ["https://github.com/acme/fruit/pull/9", "Closed", "bg-[#cf222e]", true],
+      ["#7", "https://github.com/acme/fruit/pull/7", "Merged", "bg-[#8250df]", true],
+      ["#8", "https://github.com/acme/fruit/pull/8", "Open", "bg-[#1f883d]", true],
+      ["#9", "https://github.com/acme/fruit/pull/9", "Closed", "bg-[#cf222e]", true],
     ]);
     for (const a of section("Pull requests").querySelectorAll("a")) {
       expect(a.target).toBe("_blank");
@@ -265,19 +311,11 @@ describe("Task", () => {
     }
   });
 
-  it("puts the pull requests right after the description, then the docs, before the conversation", () => {
-    renderTask(detail({ docs: [{ id: 4, title: "Plan", body: "x", writtenBy: "agent", updatedAt: ago(3) }] as TaskDetail["docs"] }));
-    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual([
-      "Description",
-      "Pull requests",
-      "Docs",
-      "Conversation",
-    ]);
-  });
-
   it("has no Docs or Pull requests section when the task has none", () => {
     renderTask(bare());
-    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Description", "Conversation"]);
+    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual([
+      "Details", "Dependencies", "Description", "Conversation",
+    ]);
   });
 
   it("offers nothing to answer when no ask is open: the only buttons are the task's actions", async () => {
