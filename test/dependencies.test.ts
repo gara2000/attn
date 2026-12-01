@@ -10,7 +10,9 @@ import {
   askDeveloper,
   claimNextReadyTask,
   closeTask,
+  countTasksCreatedBy,
   createTask,
+  createTaskForAgent,
   DependencyCircleError,
   editTask,
   failTask,
@@ -323,5 +325,47 @@ describe("the claim", () => {
     expect(heldBy(db, b)).toMatchObject([{ id: a, state: "dropped" }]);
     editTask(db, b, { dependsOn: [] });
     expect(claimNextReadyTask(db)!.id).toBe(b);
+  });
+});
+
+describe("a task created by an agent", () => {
+  it("depends on the tasks named, in any project, the caller included, and stays in the Backlog", () => {
+    addProject(db, "demo");
+    const caller = ready("caller");
+    claimNextReadyTask(db);
+    const other = createTask(db, "other", home, undefined, "backlog", "demo").id;
+    const task = createTaskForAgent(db, caller, { description: "after both", dependsOn: [other, caller, other] });
+    expect(task.state).toBe("backlog");
+    expect(ids(listDependencies(db, task.id))).toEqual([caller, other]);
+    expect(ids(listDependents(db, caller))).toEqual([task.id]);
+  });
+
+  it("is not created when a dependency is refused, and does not count towards the limit", () => {
+    const caller = ready("caller");
+    const refused = (dependsOn: number[]) => () => createTaskForAgent(db, caller, { description: "x", dependsOn });
+    expect(refused([caller, 99])).toThrow(UnknownTaskError);
+    expect(refused([caller + 1])).toThrow(SelfDependencyError);
+    expect(listTasks(db, { all: true })).toHaveLength(1);
+    expect(rows()).toEqual([]);
+    expect(countTasksCreatedBy(db, caller)).toBe(0);
+  });
+
+  it("runs in its place in a chain released together, after the caller when it names it", () => {
+    const caller = ready("caller");
+    claimNextReadyTask(db);
+    const a = createTaskForAgent(db, caller, { description: "a", dependsOn: [caller] }).id;
+    const b = createTaskForAgent(db, caller, { description: "b", dependsOn: [a] }).id;
+    const c = createTaskForAgent(db, caller, { description: "c", dependsOn: [b] }).id;
+    for (const id of [c, b, a]) readyTask(db, id);
+    expect([...listHeld(db).keys()]).toEqual([a, b, c]);
+    expect(claimNextReadyTask(db)).toBeUndefined();
+    askDeveloper(db, caller, "check");
+    closeTask(db, caller, "done");
+    for (const id of [a, b, c]) {
+      expect(claimNextReadyTask(db)!.id).toBe(id);
+      expect(claimNextReadyTask(db)).toBeUndefined();
+      askDeveloper(db, id, "check");
+      closeTask(db, id, "done");
+    }
   });
 });
