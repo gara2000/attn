@@ -72,3 +72,33 @@ test("a task created with a dependency is held until it is Done, and a dependenc
   await expect(attention.locator("[data-task='2']")).toBeVisible({ timeout: 10_000 });
   expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
 });
+
+test("a dependency is picked from the suggestions, by number or by project#number", async ({ page }) => {
+  await page.goto(daemon.url);
+  await create(page, "To be suggested", "Backlog");
+  await create(page, "The other one", "Backlog");
+  const link = page.getByRole("link", { name: "To be suggested" });
+  const id = (await link.locator("xpath=ancestor-or-self::*[@data-task]").getAttribute("data-task"))!;
+  await link.click();
+  await expect(page.getByRole("heading", { level: 1, name: `default#${id}` })).toBeVisible();
+  const other = String(Number(id) + 1);
+  const field = page.getByRole("combobox", { name: "Depends on" });
+  const option = page.getByRole("option", { name: `default#${other}` });
+
+  // With the mouse, from a number.
+  await page.getByRole("button", { name: "Add dependency" }).click();
+  await field.pressSequentially(other);
+  await expect(option).toHaveText(`default#${other}(backlog)The other one`);
+  await option.click();
+  await expect(field).toHaveValue(`${other}, `);
+  await expect(field).toBeFocused();
+
+  // With the keyboard, from project#number; a second Enter, nothing highlighted, adds it.
+  await field.fill("");
+  await field.pressSequentially("default#" + other);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(field).toHaveValue(`default#${other}, `);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(`[data-depends-on='${other}']`)).toContainText("backlog");
+});

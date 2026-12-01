@@ -9,7 +9,8 @@ describe("the tests' store", () => {
   it("is the run's throwaway directory, never ~/.switch", () => {
     const home = process.env.SWITCH_HOME!;
     expect(home).toBeTruthy();
-    expect(home.startsWith(tmpdir()) || home.startsWith(process.env.TMPDIR ?? "\0")).toBe(true);
+    expect(home).toBe(join(process.env.SWITCH_RUN_HOME!, "home"));
+    expect(tmpdir()).toBe(join(process.env.SWITCH_RUN_HOME!, "tmp")); // where the tests that name their own make it
     expect(switchHome()).toBe(home);
     expect(switchHome()).not.toBe(join(homedir(), ".switch"));
   });
