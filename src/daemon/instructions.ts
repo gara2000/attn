@@ -125,6 +125,17 @@ export function urgentMessage(body: string): string {
   return `${URGENT_MESSAGE_HEADING}\n\n${body}`;
 }
 
+// The fixed line over the message that resumes a task the developer paused
+// (`task pause`): like an urgent one, it says why the last action was rejected. The
+// run starts with it, so it also says again how a run must end.
+export const PAUSE_MESSAGE_HEADING =
+  "The developer paused your work on this task, stopping your last action on purpose, and now resumes it with the message that follows. It is not an answer to a question. Read it before doing anything else, then carry on with the task in the light of it. Do not repeat the stopped action unless it still makes sense. The same rules apply: the `ask` tool is the only way to reach the developer, and you must not end your turn without calling it.";
+
+// The message that resumes a paused task, as the agent gets it.
+export function pauseMessage(body: string): string {
+  return `${PAUSE_MESSAGE_HEADING}\n\n${body}`;
+}
+
 // A context message as the agent gets it, on a line of its own after the run's
 // prompt: the heading, then what the developer wrote.
 export function contextMessage(body: string): string {

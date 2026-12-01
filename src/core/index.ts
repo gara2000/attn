@@ -295,6 +295,16 @@ const MIGRATIONS: string[] = [
    DROP TRIGGER messages_fixed;
    CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions, urgent ON messages
    BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END`,
+  // Pause (ADR 0006, decision 4). The developer's request to pause a working task,
+  // waiting for the daemon: every change of state clears it (setState). And whether a
+  // message is the one that resumed a paused task: only a developer's plain context
+  // message can be, fixed once written.
+  `ALTER TABLE tasks ADD COLUMN pause_requested_at TEXT;
+   ALTER TABLE messages ADD COLUMN resumes INTEGER NOT NULL DEFAULT 0
+     CHECK (resumes IN (0, 1) AND (resumes = 0 OR (kind = 'developer' AND answers IS NULL AND urgent = 0)));
+   DROP TRIGGER messages_fixed;
+   CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions, urgent, resumes ON messages
+   BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END`,
 ];
 
 export function switchHome(): string {
@@ -404,7 +414,9 @@ const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 
 // The SET clause that puts a task in a state (a quoted state or `?`): the state and
 // when it was entered, always together, so no statement changes one without the other.
-const setState = (value: string): string => `state = ${value}, state_since = ${NOW}`;
+// A request to pause is for the work in progress, so it goes with the state: a task
+// that asked, failed or was closed first is not paused by it later.
+const setState = (value: string): string => `state = ${value}, state_since = ${NOW}, pause_requested_at = NULL`;
 
 // The SET clause of a claim: Doing, and the first start stamped if this is it.
 const CLAIM = `${setState("'doing'")}, started_at = COALESCE(started_at, ${NOW})`;
@@ -963,6 +975,8 @@ export interface KeptMessage {
   createdAt: string;
   /** Sent with `--now` while an agent was at work: the daemon cuts in to hand it over. */
   urgent: boolean;
+  /** The message that resumed the task after the developer paused it. */
+  resumes: boolean;
 }
 
 /**
@@ -1160,12 +1174,109 @@ export function renewSession(db: DatabaseSync, id: number): string {
 }
 
 // Put every Doing task back to Ready, sessions kept: found at start, their runs
-// were interrupted by the daemon stopping. Returns how many were changed.
+// were interrupted by the daemon stopping. One the developer had asked to pause is
+// paused instead. Returns how many were put back to Ready.
 export function interruptDoingTasks(db: DatabaseSync): number {
-  const r = db
-    .prepare(`UPDATE tasks SET ${setState("'ready'")}, failure_reason = NULL WHERE state = 'doing'`)
-    .run();
-  return Number(r.changes);
+  return inTransaction(db, () => {
+    const asked = db
+      .prepare("SELECT id FROM tasks WHERE state = 'doing' AND pause_requested_at IS NOT NULL ORDER BY id")
+      .all() as { id: number }[];
+    for (const { id } of asked) recordPause(db, id, false);
+    const r = db
+      .prepare(`UPDATE tasks SET ${setState("'ready'")}, failure_reason = NULL WHERE state = 'doing'`)
+      .run();
+    return Number(r.changes);
+  });
+}
+
+/** The line Switch writes in a task's conversation when the developer pauses it. */
+export const PAUSED_LINE = "Paused by you";
+
+// How a task's state reads in a sentence: "is in attention", "is failed".
+const inState = (state: TaskState): string => (state === "attention" || state === "backlog" ? `in ${state}` : state);
+
+export class NoAgentWorkingError extends Error {
+  constructor(task: { id: number; project: string; state: TaskState }) {
+    super(`${task.project}#${task.id} is ${inState(task.state)}, no agent is working.`);
+    this.name = "NoAgentWorkingError";
+  }
+}
+
+// Ask for a working task to be paused (ADR 0006, decision 4): the daemon sees the
+// request, stops the agent and pauses the task (`pauseTask`). Only a Doing task; one
+// already asked to be paused stays so.
+export function requestPause(db: DatabaseSync, id: number): Task {
+  return inTransaction(db, () => {
+    const task = getTask(db, id);
+    if (task.state !== "doing") throw new NoAgentWorkingError(task);
+    db.prepare(`UPDATE tasks SET pause_requested_at = COALESCE(pause_requested_at, ${NOW}) WHERE id = ?`).run(id);
+    return task;
+  });
+}
+
+// Whether a working task is asked to be paused.
+export function pauseRequested(db: DatabaseSync, id: number): boolean {
+  return (
+    db.prepare("SELECT 1 FROM tasks WHERE id = ? AND state = 'doing' AND pause_requested_at IS NOT NULL").get(id) !==
+    undefined
+  );
+}
+
+// Pause a Doing task the developer asked to pause, its agent being gone: Attention,
+// with Switch's line in its conversation, together or not at all. Its session stays,
+// to be resumed by the next message; with `forgetSession` it is cleared, for a first
+// run whose agent never took its prompt. Returns whether anything changed: a task that
+// asked its question first is in Attention already and is not paused.
+export function pauseTask(db: DatabaseSync, id: number, options: { forgetSession?: boolean } = {}): boolean {
+  return inTransaction(db, () => {
+    if (!pauseRequested(db, id)) return false;
+    recordPause(db, id, options.forgetSession === true);
+    return true;
+  });
+}
+
+// The writes of a pause, inside the caller's transaction.
+function recordPause(db: DatabaseSync, id: number, forgetSession: boolean): void {
+  const session = forgetSession ? ", session_id = NULL" : "";
+  db.prepare(`UPDATE tasks SET ${setState("'attention'")}, failure_reason = NULL${session} WHERE id = ?`).run(id);
+  db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(id, PAUSED_LINE);
+}
+
+/** A task the developer paused, waiting for their next message. */
+export interface PausedTask {
+  taskId: number;
+  taskDescription: string;
+  /** The name of the task's project. */
+  taskProject: string;
+  /** What is shown in place of a question. */
+  line: string;
+  /** When it was paused. */
+  createdAt: string;
+}
+
+// Every paused task, oldest pause first. Paused is not stored: it is being in
+// Attention with no open question, and pausing is the only way there without one.
+export function listPaused(db: DatabaseSync): PausedTask[] {
+  const rows = db
+    .prepare(
+      `SELECT t.id, t.description, t.state_since, p.name AS project
+       FROM tasks t JOIN projects p ON p.id = t.project_id
+       WHERE t.state = 'attention' AND NOT EXISTS (SELECT 1 FROM messages q WHERE q.task_id = t.id AND ${OPEN_Q})
+       ORDER BY t.state_since ASC, t.id ASC`,
+    )
+    .all() as { id: number; description: string; state_since: string; project: string }[];
+  return rows.map((r) => ({
+    taskId: r.id,
+    taskDescription: r.description,
+    taskProject: r.project,
+    line: PAUSED_LINE,
+    createdAt: r.state_since,
+  }));
+}
+
+// One task's pause, if it is paused.
+export function pausedTask(db: DatabaseSync, id: number): PausedTask | undefined {
+  return listPaused(db).find((p) => p.taskId === id);
 }
 
 // How many Ready tasks will continue an existing session when they run: tasks
@@ -1194,12 +1305,12 @@ export function markDelivered(db: DatabaseSync, askId: number): void {
 export function undeliveredContext(db: DatabaseSync, taskId: number): KeptMessage[] {
   const rows = db
     .prepare(
-      `SELECT id, body, created_at AS createdAt, urgent FROM messages
+      `SELECT id, body, created_at AS createdAt, urgent, resumes FROM messages
        WHERE task_id = ? AND kind = 'developer' AND answers IS NULL AND delivered_at IS NULL
        ORDER BY id ASC`,
     )
-    .all(taskId) as unknown as (Omit<KeptMessage, "urgent"> & { urgent: number })[];
-  return rows.map((r) => ({ ...r, urgent: r.urgent === 1 }));
+    .all(taskId) as unknown as (Omit<KeptMessage, "urgent" | "resumes"> & { urgent: number; resumes: number })[];
+  return rows.map((r) => ({ ...r, urgent: r.urgent === 1, resumes: r.resumes === 1 }));
 }
 
 // Stamp the developer's context messages handed over: Claude Code gave them to
@@ -1538,12 +1649,13 @@ export class TaskIsClosedError extends Error {
 
 /**
  * What a message to a task turned out to be (ADR 0006): the answer to its open
- * question (`answered`, the task back in Ready), or context kept for its next run
- * (`kept`; `running` when an agent is at work on it now; `urgent` when it cuts in on
+ * question (`answered`, the task back in Ready), what resumes it after the developer
+ * paused it (`resumed`, back in Ready too), or context kept for its next run (`kept`; `running` when an agent is at work on it now; `urgent` when it cuts in on
  * that agent).
  */
 export type TellResult =
   | { outcome: "answered"; task: Task; label: string; answer: string }
+  | { outcome: "resumed"; task: Task }
   | { outcome: "kept"; task: Task; running: boolean; urgent: boolean };
 
 /** An answer given by choosing options, with words of the developer's own if they add any. */
@@ -1556,8 +1668,9 @@ export interface PickedAnswer {
 
 // Tell a task something. In one transaction, the task's situation decides what the
 // message is: the answer when it waits in Attention on an open question (stored as
-// before: the task goes back to Ready and is resumed first), context otherwise,
-// kept for its next run and starting nothing. A closed task refuses it. Picks (a
+// before: the task goes back to Ready and is resumed first), what resumes it when it
+// waits there paused (back to Ready too), context otherwise, kept for its next run and
+// starting nothing. A closed task refuses it. Picks (a
 // choice for each of the open question's decisions) are only ever an answer: they
 // are composed into its text here, and refused when no question waits, or when
 // they name a question (`ask`) other than the one waiting. `now` makes a message to a
@@ -1586,6 +1699,10 @@ export function tellTask(
     if (ask !== undefined) {
       storeAnswer(db, { id: ask.id, task_id: ask.taskId, seq: ask.seq }, body);
       result = { outcome: "answered", task: getTask(db, taskId), label: askLabel(ask), answer: body };
+    } else if (task.state === "attention") {
+      db.prepare("INSERT INTO messages (task_id, kind, body, resumes) VALUES (?, 'developer', ?, 1)").run(taskId, body);
+      db.prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ?`).run(taskId);
+      result = { outcome: "resumed", task: getTask(db, taskId) };
     } else {
       const running = task.state === "doing";
       const urgent = running && options.now === true;

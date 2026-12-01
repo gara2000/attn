@@ -12,6 +12,8 @@ import {
   createTask,
   editTask,
   listOpenAsks,
+  listPaused,
+  requestPause,
   listPullRequests,
   listTasks,
   openAskFor,
@@ -33,6 +35,8 @@ import {
   CONTEXT_MESSAGE_HEADING,
   URGENT_MESSAGE_HEADING,
   urgentMessage,
+  PAUSE_MESSAGE_HEADING,
+  pauseMessage,
   contextMessage,
   resumePrompt,
 } from "../src/daemon/instructions.js";
@@ -2397,6 +2401,250 @@ describe("daemon cutting in", () => {
     await until(handedOver, "the message to be handed over");
     expect(starts()).toHaveLength(2);
     expect(starts()[1]!.messages).toEqual([contextMessage("cut")]);
+  });
+});
+
+// ADR 0006, decision 4: the developer halts a working agent; the next message resumes it.
+describe("daemon pausing", () => {
+  const runs = (...plans: object[]) => (process.env.FAKE_AGENT_RUNS = JSON.stringify(plans));
+  const withDb = <T,>(use: (db: ReturnType<typeof openDatabase>) => T): T => {
+    const db = openDatabase();
+    try {
+      return use(db);
+    } finally {
+      db.close();
+    }
+  };
+  const pause = () => withDb((db) => requestPause(db, 1));
+  const tell = (text: string, now = false) => withDb((db) => tellTask(db, 1, text, { now }));
+  const starts = () => records().filter((r) => r.event === "start");
+  const interrupts = () => records().filter((r) => r.event === "interrupt");
+  const asked = (n: number) => () => lines.some((l) => l.includes(`(ask 1-${n})`));
+  const paused = () => withDb((db) => listPaused(db)).length === 1;
+  const conversation = () => withDb((db) => listConversation(db, 1)).map((m) => [m.kind, m.body]);
+  const neverFailed = () => expect(lines.filter((l) => /failed|interrupted, will resume/.test(l))).toEqual([]);
+  const gone = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const launch = async () => {
+    const started = await startDaemon({ pollMs: 20, print: (l) => lines.push(l), maxAgents: 1, interruptMs: 300 });
+    if ("alreadyRunning" in started) throw new Error("daemon already running");
+    daemons.push(started.daemon);
+  };
+  const begin = async () => {
+    addTask("x");
+    await launch();
+    await until(() => starts()[0]?.prompt !== undefined, "the agent to take its prompt");
+  };
+
+  it("stops a long action and puts the task in Attention, the run not failed, the agent gone", async () => {
+    runs({ sleepMs: 30_000 });
+    await begin();
+    const sent = Date.now();
+    pause();
+    await until(paused, "the pause");
+    expect(Date.now() - sent).toBeLessThan(5000);
+    expect(stateOf(1)).toMatchObject({ state: "attention", failureReason: null });
+    expect(interrupts()).toHaveLength(1);
+    // Attention only once the process is gone, so a message cannot start a second one on its session.
+    expect(gone(starts()[0]!.pid as number)).toBe(true);
+    expect(conversation()).toEqual([["system", "Paused by you"]]);
+    expect(lines.some((l) => l.endsWith("Task 1: paused by the developer"))).toBe(true);
+    neverFailed();
+  });
+
+  it("resumes the same session with the next message, under the fixed line, then as any run", async () => {
+    runs({ sleepMs: 30_000 }, { ask: "done" }, { ask: "again" });
+    await begin();
+    pause();
+    await until(paused, "the pause");
+    const session = stateOf(1).sessionId!;
+    tell("do this instead");
+    await until(asked(1), "the ask");
+    expect(starts()[1]!.prompt).toBe(pauseMessage("do this instead"));
+    expect(pauseMessage("a")).toBe(`${PAUSE_MESSAGE_HEADING}\n\na`);
+    expect(starts()[1]!.messages).toEqual([]);
+    expect(starts()[1]!.args[starts()[1]!.args.indexOf("--resume") + 1]).toBe(session);
+    expect(withDb((db) => listConversation(db, 1)).find((m) => m.kind === "developer")!.deliveredAt).not.toBeNull();
+    await until(() => gone(starts()[1]!.pid as number), "the run to end");
+    tell("yes");
+    await until(asked(2), "the next ask");
+    expect(starts()[2]!.prompt).toBe(resumePrompt("done", "yes"));
+    neverFailed();
+  });
+
+  it("is not ended by the report of background commands the pause killed, which precedes the prompt", async () => {
+    runs({ sleepMs: 30_000 }, { orphans: true, ask: "done" });
+    await begin();
+    pause();
+    await until(paused, "the pause");
+    tell("go on");
+    await until(asked(1), "the ask");
+    await until(() => gone(starts()[1]!.pid as number), "the run to end");
+    expect(starts()).toHaveLength(2);
+    expect(starts()[1]!.prompt).toBe(pauseMessage("go on"));
+    expect(withDb((db) => listConversation(db, 1)).find((m) => m.kind === "developer")!.deliveredAt).not.toBeNull();
+    neverFailed();
+  });
+
+  it("lets a question asked as the pause landed win", async () => {
+    runs({ sleepMs: 30_000, askOnInterrupt: "which one?" }, { ask: "done" });
+    await begin();
+    pause();
+    await until(asked(1), "the ask");
+    await until(() => gone(starts()[0]!.pid as number), "the run to end");
+    expect(stateOf(1).state).toBe("attention");
+    expect(conversation()).toEqual([["question", "which one?"]]);
+    expect(paused()).toBe(false);
+    tell("the first");
+    await until(asked(2), "the second ask");
+    expect(starts()[1]!.prompt).toBe(resumePrompt("which one?", "the first"));
+    neverFailed();
+  });
+
+  it("stops an agent that does not acknowledge, pausing the task", async () => {
+    runs({ sleepMs: 30_000, noAck: true });
+    await begin();
+    pause();
+    await until(paused, "the pause");
+    expect(starts()).toHaveLength(1);
+    expect(stateOf(1).sessionId).not.toBeNull();
+    neverFailed();
+  });
+
+  it.each([[{ sleepMs: 1000, noAck: true }], [{ sleepMs: 1000, noAck: true, noResult: true, exit: 3 }]])(
+    "pauses a task whose run ends by itself with the pause pending: %j",
+    async (plan) => {
+      runs(plan);
+      addTask("x");
+      const started = await startDaemon({ pollMs: 20, print: (l) => lines.push(l), maxAgents: 1, interruptMs: 20_000 });
+      if ("alreadyRunning" in started) throw new Error("daemon already running");
+      daemons.push(started.daemon);
+      await until(() => starts()[0]?.prompt !== undefined, "the agent to take its prompt");
+      pause();
+      await until(paused, "the pause");
+      expect(records().some((r) => r.event === "end")).toBe(true);
+      neverFailed();
+    },
+  );
+
+  it("wins over an urgent message sent with it, which the next run gets first, plain", async () => {
+    runs({ sleepMs: 30_000 }, { ask: "done" });
+    await begin();
+    withDb((db) => {
+      db.exec("BEGIN");
+      db.exec("INSERT INTO messages (task_id, kind, body, urgent) VALUES (1, 'developer', 'hurry', 1)");
+      db.exec("UPDATE tasks SET pause_requested_at = '2026-12-01T00:00:00.000Z' WHERE id = 1");
+      db.exec("COMMIT");
+    });
+    await until(paused, "the pause");
+    tell("go on");
+    await until(asked(1), "the ask");
+    expect(starts()[1]!.prompt).toBe(`${contextMessage("hurry")}\n\n${pauseMessage("go on")}`);
+    neverFailed();
+  });
+
+  it("stays paused across a restart of the daemon, with nothing running", async () => {
+    runs({ sleepMs: 30_000 }, { ask: "done" });
+    await begin();
+    pause();
+    await until(paused, "the pause");
+    await daemons.pop()!.stop();
+    expect(paused()).toBe(true);
+    await launch();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(paused()).toBe(true);
+    expect(starts()).toHaveLength(1);
+    tell("go on");
+    await until(asked(1), "the ask");
+    expect(starts()[1]!.prompt).toBe(pauseMessage("go on"));
+  });
+
+  it("is paused, not resumed, when the daemon stops with the pause pending", async () => {
+    runs({ sleepMs: 30_000, noAck: true });
+    addTask("x");
+    const started = await startDaemon({ pollMs: 20, print: (l) => lines.push(l), maxAgents: 1, interruptMs: 20_000 });
+    if ("alreadyRunning" in started) throw new Error("daemon already running");
+    await until(() => starts()[0]?.prompt !== undefined, "the agent to take its prompt");
+    pause();
+    await until(() => interrupts().length === 1, "the interrupt");
+    await started.daemon.stop();
+    expect(paused()).toBe(true);
+    neverFailed();
+  });
+
+  it("gives the message again when the resumed run is stopped before taking it", async () => {
+    runs({ sleepMs: 30_000 }, { noPrompt: true }, { ask: "done" });
+    await begin();
+    pause();
+    await until(paused, "the pause");
+    tell("go on");
+    await until(() => starts().length === 2, "the resumed run");
+    await daemons.pop()!.stop();
+    expect(stateOf(1).state).toBe("ready");
+    await launch();
+    await until(asked(1), "the ask");
+    expect(starts()[2]!.prompt).toBe(pauseMessage("go on"));
+  });
+
+  it("starts an agent that never took its first prompt over, with its description, in a new session", async () => {
+    runs({ noPrompt: true }, { ask: "done" });
+    addTask("x");
+    await launch();
+    await until(() => starts().length === 1, "the agent to start");
+    pause();
+    await until(paused, "the pause");
+    tell("go on");
+    await until(asked(1), "the ask");
+    expect(starts()[1]!.prompt).toBe(`x\n\n${contextMessage("go on")}`);
+    expect(starts()[1]!.args).toContain("--session-id");
+    neverFailed();
+  });
+
+  it("hands an answer over again when the run carrying it was paused before taking it", async () => {
+    runs({ ask: "q" }, { noPrompt: true }, { ask: "done" });
+    await begin();
+    await until(asked(1), "the ask");
+    await until(runsOver, "the run to end");
+    tell("tea");
+    await until(() => starts().length === 2, "the resumed run");
+    pause();
+    await until(paused, "the pause");
+    tell("go on");
+    await until(asked(2), "the second ask");
+    expect(starts()[2]!.prompt).toBe(`${resumePrompt("q", "tea")}\n\n${pauseMessage("go on")}`);
+    neverFailed();
+  });
+
+  it("sends no notification for a pause", async () => {
+    const notified = join(home, "notified.jsonl");
+    delete process.env.SWITCH_NOTIFY;
+    process.env.SWITCH_NOTIFY_CMD = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
+    process.env.FAKE_NOTIFIER_RECORD = notified;
+    runs({ sleepMs: 30_000 });
+    await begin();
+    pause();
+    await until(paused, "the pause");
+    await new Promise((r) => setTimeout(r, 500));
+    expect(existsSync(notified)).toBe(false);
+    delete process.env.SWITCH_NOTIFY_CMD;
+    delete process.env.FAKE_NOTIFIER_RECORD;
+  });
+
+  it("leaves a paused task closable", async () => {
+    runs({ sleepMs: 30_000 });
+    await begin();
+    pause();
+    await until(paused, "the pause");
+    withDb((db) => closeTask(db, 1, "dropped"));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(stateOf(1).state).toBe("dropped");
+    expect(starts()).toHaveLength(1);
   });
 });
 

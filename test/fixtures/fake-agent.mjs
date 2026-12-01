@@ -34,6 +34,8 @@
 //                                                new turn with them (echo, "late", two seconds of
 //                                                work, a second result)
 //                         "noAck": true          it ignores interrupts: no acknowledgement, its action goes on
+//                         "orphans": true        before taking its prompt it reports background commands
+//                                                killed with the last process, with a result line of no turn
 //                         "noPrompt": true       it never takes its prompt, nor anything else (it hangs)
 //                         "askOnInterrupt": "q"  it calls `ask` as an interrupt lands, before acknowledging it
 //                         "askAfter": "q"        it calls `ask` in the turn that follows an interrupt
@@ -136,6 +138,10 @@ const result = () =>
     result: plan.errorResult ?? `fake agent done (run ${runIndex + 1})`,
   });
 
+if (plan.orphans) {
+  emit({ type: "result", subtype: "success", is_error: false, num_turns: 0, result: "", origin: { kind: "task-notification" } });
+  await new Promise((resolve) => setTimeout(resolve, 100)); // a reader that took it for the end closes the input now
+}
 // The prompt is the first line; the lines already behind it wait for the end of the action.
 while ((inbox.length === 0 || plan.noPrompt) && !inputClosed) await arrival();
 const behind = inbox.splice(1);

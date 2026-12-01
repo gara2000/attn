@@ -16,6 +16,7 @@ import type {
   NewDocRequest,
   NewProjectRequest,
   OpenAskSummary,
+  PausedSummary,
   ProjectActionRequest,
   ProjectDetail,
   ProjectRemoved,
@@ -27,6 +28,7 @@ import type {
   TaskCard,
   TaskChanged,
   TaskDetail,
+  WaitingSummary,
 } from "../../src/daemon/page.js";
 
 export type {
@@ -36,12 +38,14 @@ export type {
   DocDetail,
   DocSummary,
   OpenAskSummary,
+  PausedSummary,
   ProjectDetail,
   ProjectSummary,
   StatusResponse,
   TaskCard,
   TaskChanged,
   TaskDetail,
+  WaitingSummary,
   TaskState,
 };
 
@@ -150,13 +154,13 @@ export function taskQuery(id: string) {
   };
 }
 
-/** The attention queue: every ask waiting for the developer, oldest first, across projects. */
+/** The attention queue: every ask waiting for the developer and every task they paused, oldest first, across projects. */
 export const asksQuery = {
   queryKey: ["asks"],
-  queryFn: () => getJson<OpenAskSummary[]>("/api/asks"),
+  queryFn: () => getJson<WaitingSummary[]>("/api/asks"),
 };
 
-/** Tell task `id` something: waiting on a question, it is the answer and the agent resumes; with its agent at work, the agent gets it when its current action ends; otherwise it is kept for its next run. */
+/** Tell task `id` something: waiting on a question, it is the answer and the agent resumes; paused, it resumes the agent; with its agent at work, the agent gets it when its current action ends; otherwise it is kept for its next run. */
 export const tellTask = (id: number, text: string) =>
   postJson<MessageResponse>(`/api/tasks/${id}/messages`, { text } satisfies MessageRequest);
 

@@ -4,8 +4,8 @@ import { openAskFor, tellTask, type Decision, type TellResult } from "../src/cor
 // Schema step 18 copied the asks table into messages and dropped it. A test that
 // builds a database at an older version creates the asks table of steps 3 and 4
 // (ASKS_TABLE), or, on a database just made at the current version, puts it back
-// in place of messages (BACK_TO_ASKS), without the dependencies table of step 22,
-// which the upgrade creates again.
+// in place of messages (BACK_TO_ASKS), without the dependencies table of step 22
+// and the pause column of step 24, which the upgrade creates again.
 export const ASKS_TABLE = `CREATE TABLE asks (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id     INTEGER NOT NULL REFERENCES tasks(id),
@@ -16,10 +16,16 @@ export const ASKS_TABLE = `CREATE TABLE asks (
     delivered_at TEXT
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
-export const BACK_TO_ASKS = `DROP TABLE task_dependencies; DROP TABLE messages; ${ASKS_TABLE}`;
+export const BACK_TO_ASKS = `ALTER TABLE tasks DROP COLUMN pause_requested_at; DROP TABLE task_dependencies; DROP TABLE messages; ${ASKS_TABLE}`;
+
+/** Takes a database at the current version back to before step 24, which added the pause columns. */
+export const BEFORE_PAUSE = `ALTER TABLE tasks DROP COLUMN pause_requested_at;
+  DROP TRIGGER messages_fixed; ALTER TABLE messages DROP COLUMN resumes;
+  CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions, urgent ON messages
+  BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END; PRAGMA user_version = 23;`;
 
 /** Takes a database at the current version back to before step 23, which added `urgent` to messages. */
-export const BEFORE_URGENT = `DROP TRIGGER messages_fixed; ALTER TABLE messages DROP COLUMN urgent;
+export const BEFORE_URGENT = `${BEFORE_PAUSE} DROP TRIGGER messages_fixed; ALTER TABLE messages DROP COLUMN urgent;
   CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions ON messages
   BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END; PRAGMA user_version = 22;`;
 

@@ -77,8 +77,8 @@ function Facts({ task }: { task: TaskDetail }) {
 /** The conversation, newest first unless the button reverses it; the order is not remembered. */
 function Conversation({ task }: { task: TaskDetail }) {
   const [newestFirst, setNewestFirst] = useState(true);
-  const { asks } = task;
-  if (asks.length === 0) return <p className="text-sm text-slate-500">The agent has not asked anything yet.</p>;
+  const { asks, paused } = task;
+  if (asks.length === 0 && paused === null) return <p className="text-sm text-slate-500">The agent has not asked anything yet.</p>;
   const shown = newestFirst ? [...asks].reverse() : asks;
   return (
     <>
@@ -93,6 +93,18 @@ function Conversation({ task }: { task: TaskDetail }) {
           {newestFirst ? "Newest first ↓" : "Oldest first ↑"}
         </button>
       </div>
+      {/* A pause is the last thing there is, and the box is for what comes next: above, whichever the order. */}
+      {paused !== null && (
+        <div data-paused className="mb-4 rounded border border-amber-200 bg-amber-50 p-3">
+          <p className="mb-2 flex flex-wrap items-baseline gap-2 text-sm font-medium text-amber-900">
+            {paused.line}
+            <time className="text-xs font-normal text-slate-500" dateTime={paused.since}>
+              {local(paused.since)}
+            </time>
+          </p>
+          <AnswerBox ask={{ label: null, taskId: task.id, project: task.project }} />
+        </div>
+      )}
       <ol className="flex flex-col gap-4">
         {shown.map((ask) => (
           <li key={ask.label} data-ask={ask.label} className="rounded border border-slate-200">
