@@ -23,7 +23,7 @@ import {
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
 import { askRows, TWO_DECISIONS } from "./asks.js";
-import { AUTOMATIC_ANSWER_START } from "../src/daemon/instructions.js";
+import { AUTOMATIC_ANSWER_START } from "../src/daemon/messages.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let home: string;
