@@ -52,6 +52,10 @@ import {
   listConversation,
   listPullRequests,
   listOpenAsks,
+  listPaused,
+  NoAgentWorkingError,
+  type PausedTask,
+  requestPause,
   listProjects,
   taskTitle,
   UnknownAskKindError,
@@ -127,7 +131,8 @@ const USAGE = `Usage:
   switch task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
                                   Tell a task something (--file -: from standard
                                   input). Waiting on a question, it is the answer
-                                  and the agent resumes; with its agent at work,
+                                  and the agent resumes; paused, it resumes the
+                                  agent; with its agent at work,
                                   the agent gets it when its current action ends;
                                   otherwise it is kept and given to the agent at
                                   its next run, starting nothing by itself. A
@@ -138,6 +143,8 @@ const USAGE = `Usage:
                                   --pick answers with one option number per
                                   decision, in order, and --recommended with
                                   every recommended option
+  switch task pause <task-id>     Stop a working agent; its task waits in Attention
+                                  until you tell it something, which resumes it
   switch task ready <task-id>     Release a backlog task: set it Ready
   switch task move <task-id> <project>
                                   Move a task, in any state, to another project
@@ -165,8 +172,9 @@ const USAGE = `Usage:
                                   the first), exits when the task is not
                                   working (--follow: stay open and wait for the
                                   next run). Ctrl-C leaves it; it only reads
-  switch ask list [--kind <kind>] List the questions agents are waiting on
-                                  (--kind: only question, plan or handback)
+  switch ask list [--kind <kind>] List the questions agents are waiting on, and
+                                  the tasks you paused (--kind: only question,
+                                  plan or handback)
   switch ask show <ask>           Show one ask (e.g. 3-1): its task, the question,
                                   and your answer
   switch project add <name>       Create a project (lowercase letters, digits and
@@ -225,6 +233,7 @@ const TELL_USAGE = `Usage: switch task tell <task-id> "<text>"\n       switch ta
 const SHOW_USAGE = `Usage: switch task show <task-id>\n`;
 const ASK_SHOW_USAGE = `Usage: switch ask show <ask>\n`;
 const CLOSE_USAGE = `Usage: switch task close <task-id> [--drop]\n`;
+const PAUSE_USAGE = `Usage: switch task pause <task-id>\n`;
 const READY_USAGE = `Usage: switch task ready <task-id>\n`;
 const WATCH_USAGE = `Usage: switch task watch <task-id> [--all] [--follow]\n`;
 const RETRY_USAGE = `Usage: switch task retry <task-id> [--fresh]\n`;
@@ -243,6 +252,7 @@ const TASK_USAGE = `Usage:
   switch task show <task-id>
   switch task tell <task-id> [--now] "<text>" | --file <path>
   switch task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
+  switch task pause <task-id>
   switch task ready <task-id>
   switch task move <task-id> <project>
   switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on]
@@ -257,7 +267,7 @@ const ASK_USAGE = `Usage:
 
 // The subcommands of `switch task` and `switch ask`, with the usage printed for a missing or unknown one.
 const GROUPS: Record<string, { subcommands: string[]; usage: string }> = {
-  task: { subcommands: ["create", "list", "show", "tell", "ready", "move", "edit", "close", "retry", "watch"], usage: TASK_USAGE },
+  task: { subcommands: ["create", "list", "show", "tell", "pause", "ready", "move", "edit", "close", "retry", "watch"], usage: TASK_USAGE },
   ask: { subcommands: ["list", "show"], usage: ASK_USAGE },
 };
 
@@ -938,8 +948,11 @@ async function main(argv: string[]): Promise<number> {
   if (command === "ask list") {
     const db = openDatabase();
     let asks;
+    // A paused task has no ask, so no kind: narrowed to one, the list leaves it out.
+    let paused: PausedTask[] = [];
     try {
       asks = listOpenAsks(db, kindOption as AskKind | undefined);
+      if (kindOption === undefined) paused = listPaused(db);
     } catch (err) {
       if (!(err instanceof UnknownAskKindError)) throw err;
       process.stderr.write(`${err.message}\n`);
@@ -947,7 +960,7 @@ async function main(argv: string[]): Promise<number> {
     } finally {
       db.close();
     }
-    if (asks.length === 0) {
+    if (asks.length === 0 && paused.length === 0) {
       process.stdout.write(kindOption === undefined ? "No open asks.\n" : `No open ${kindOption} asks.\n`);
       return 0;
     }
@@ -955,9 +968,15 @@ async function main(argv: string[]): Promise<number> {
       const question = a.question.replace(/^(?=.)/gm, "    ");
       const n = a.decisions.length;
       const more = n === 0 ? "" : `    (${n} decision${n === 1 ? "" : "s"}: switch ask show ${askLabel(a)})\n`;
-      return `Ask ${askLabel(a)} · ${a.kind} · task ${label({ id: a.taskId, project: a.taskProject })} · ${oneLine(a.taskDescription)}\n${question}\n${more}`;
+      const text = `Ask ${askLabel(a)} · ${a.kind} · task ${label({ id: a.taskId, project: a.taskProject })} · ${oneLine(a.taskDescription)}\n${question}\n${more}`;
+      return { createdAt: a.createdAt, text };
     });
-    process.stdout.write(entries.join("\n"));
+    for (const p of paused) {
+      const text = `${label({ id: p.taskId, project: p.taskProject })}: ${p.line} · ${oneLine(p.taskDescription)}\n`;
+      entries.push({ createdAt: p.createdAt, text });
+    }
+    entries.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    process.stdout.write(entries.map((e) => e.text).join("\n"));
     return 0;
   }
 
@@ -1080,7 +1099,7 @@ async function main(argv: string[]): Promise<number> {
         const handed = m.deliveredAt === null ? "not handed over yet" : `handed over at ${localMinute(m.deliveredAt)}`;
         lines.push("", rule(`Your ${m.urgent ? "urgent " : ""}message (${handed})`), m.body);
       } else {
-        // Kinds with no writer yet (ADR 0006): the agent's notes, Switch's lines.
+        // Switch's lines (a pause), and the agent's notes, which have no writer yet (ADR 0006).
         lines.push("", rule(m.kind === "note" ? "Note" : "Switch"), m.body);
       }
     }
@@ -1135,7 +1154,9 @@ async function main(argv: string[]): Promise<number> {
       process.stdout.write(
         told.outcome === "answered"
           ? `Answered ${name} (question ${told.label}). Its agent resumes.\n`
-          : told.urgent
+          : told.outcome === "resumed"
+            ? `Sent to ${name}. Its agent resumes.\n`
+            : told.urgent
             ? `Sent now to ${name}. Its current action is being stopped.\n`
             : told.running
             ? `Sent to ${name}. Its agent gets it when its current action ends.\n`
@@ -1161,6 +1182,26 @@ async function main(argv: string[]): Promise<number> {
     }
   }
 
+
+  if (command === "task pause") {
+    const [id, ...extra] = rest;
+    if (id === undefined || !/^[1-9]\d*$/.test(id) || extra.length > 0) {
+      process.stderr.write(PAUSE_USAGE);
+      return 1;
+    }
+    const db = openDatabase();
+    try {
+      process.stdout.write(`Pausing ${label(requestPause(db, Number(id)))}.\n`);
+      return 0;
+    } catch (err) {
+      const refused = err instanceof UnknownTaskError || err instanceof NoAgentWorkingError;
+      if (!refused) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    } finally {
+      db.close();
+    }
+  }
 
   if (command === "task close") {
     const [id, ...extra] = rest;

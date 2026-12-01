@@ -28,6 +28,8 @@ import {
   listAsksForTask,
   listDocs,
   listOpenAsks,
+  pauseTask,
+  requestPause,
   listProjects,
   listTasks,
   moveTask,
@@ -680,6 +682,7 @@ describe("the task's API", () => {
       dependsOn: [],
       neededBy: [],
       heldBy: [],
+      paused: null,
       createdAt: expect.any(String),
       title: "Fruit",
       description: DESCRIPTION,
@@ -849,6 +852,31 @@ describe("the attention queue's API", () => {
       { label: `${ids.first}-1`, taskId: ids.first, project: "demo", title: "Drinks", kind: "question", question: "Tea or **coffee**?", decisions: [], createdAt: expect.any(String) },
       { label: `${ids.second}-1`, taskId: ids.second, project: "default", title: "Pets", kind: "question", question: "Cats or dogs?", decisions: [], createdAt: expect.any(String) },
     ]);
+  });
+
+  it("gives a paused task in the queue and on its own, without a label, and a message resumes it", async () => {
+    const id = withDb((db) => {
+      createTask(db, "# Fruit", work);
+      const task = claimNextReadyTask(db)!;
+      requestPause(db, task.id);
+      pauseTask(db, task.id);
+      return task.id;
+    });
+    const url = await serve();
+    expect((await get(`${url}/api/asks`)).body).toEqual([
+      { label: null, taskId: id, project: "default", title: "Fruit", line: "Paused by you", createdAt: expect.any(String) },
+    ]);
+    expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({
+      state: "attention",
+      paused: { line: "Paused by you", since: expect.any(String) },
+      asks: [],
+    });
+    expect(await post(`${url}/api/tasks/${id}/messages`, { text: "go on" })).toMatchObject({
+      status: 200,
+      body: { outcome: "resumed", id, project: "default", state: "ready" },
+    });
+    expect((await get(`${url}/api/asks`)).body).toEqual([]);
+    expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({ paused: null });
   });
 
   it("answers an empty list when nothing is waiting", async () => {

@@ -17,6 +17,7 @@ import {
   failTask,
   listTasks,
   listConversation,
+  pauseTask,
   markHandedOver,
   openDatabase,
 } from "../src/core/index.js";
@@ -99,7 +100,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 23; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 24; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("task", "list").err).toBe("");
@@ -558,6 +559,60 @@ describe("cli", () => {
         code: 0,
       });
       expect(run("task", "list").out).toMatch(/^default#1  doing/);
+    });
+
+    describe("task pause", () => {
+      const inDb = (use: (db: ReturnType<typeof openDatabase>) => void) => {
+        process.env.SWITCH_HOME = home;
+        const db = openDatabase();
+        use(db);
+        db.close();
+        process.env.SWITCH_HOME = RUN_HOME;
+      };
+      const paused = () => {
+        run("task", "create", "x");
+        inDb((db) => claimNextReadyTask(db));
+        expect(run("task", "pause", "1")).toEqual({ out: "Pausing default#1.\n", err: "", code: 0 });
+        inDb((db) => pauseTask(db, 1));
+      };
+
+      it("pauses a working task; it waits in ask list, without a label, and the next message resumes it", () => {
+        paused();
+        expect(run("task", "list").out).toMatch(/^default#1  attention/);
+        expect(run("ask", "list").out).toBe("default#1: Paused by you · x\n");
+        expect(run("ask", "list", "--kind", "question").out).toBe("No open question asks.\n");
+        expect(run("task", "show", "1").out).toMatch(/── Switch ─+\nPaused by you\n$/);
+        expect(run("task", "tell", "1", "--pick", "1")).toMatchObject({ err: "default#1 is not waiting on a question, so there is nothing to pick.\n", code: 1 });
+        expect(run("task", "tell", "1", "go on")).toEqual({ out: "Sent to default#1. Its agent resumes.\n", err: "", code: 0 });
+        expect(run("task", "list").out).toMatch(/^default#1  ready/);
+        expect(run("ask", "list").out).toBe("No open asks.\n");
+      });
+
+      it("says --now changed nothing for a paused task, and lets one be closed", () => {
+        paused();
+        expect(run("task", "pause", "1")).toEqual({ out: "", err: "default#1 is in attention, no agent is working.\n", code: 1 });
+        expect(run("task", "tell", "1", "--now", "go").out).toBe(
+          "Sent to default#1. Its agent resumes.\nNo agent is working on default#1, so --now changed nothing.\n",
+        );
+        expect(run("task", "close", "1", "--drop")).toMatchObject({ code: 0 });
+        expect(run("task", "pause", "1").err).toBe("default#1 is dropped, no agent is working.\n");
+      });
+
+      it("lists a paused task among the asks, in the order they began to wait", () => {
+        paused();
+        run("task", "create", "y");
+        ask("q?");
+        const out = run("ask", "list").out;
+        expect(out).toMatch(/^default#1: Paused by you · x\n\nAsk 2-1 /);
+      });
+
+      it.each([[[]], [["x"]], [["1", "2"]]])("needs one task number: %j", (args) => {
+        expect(run("task", "pause", ...args)).toEqual({ out: "", err: "Usage: switch task pause <task-id>\n", code: 1 });
+      });
+
+      it("refuses a task that does not exist", () => {
+        expect(run("task", "pause", "9")).toMatchObject({ err: "Task 9 does not exist.\n", code: 1 });
+      });
     });
 
     describe("--now", () => {

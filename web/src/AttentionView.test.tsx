@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router";
 import { App } from "./App.js";
-import type { OpenAskSummary, TaskDetail } from "./api.js";
+import type { OpenAskSummary, PausedSummary, TaskDetail, WaitingSummary } from "./api.js";
 
 /** Stands in for the browser's EventSource, which jsdom lacks; `changed()` is the daemon saying something changed. */
 class FakeEventSource {
@@ -35,8 +35,17 @@ const ask = (taskId: number, more: Partial<OpenAskSummary> = {}): OpenAskSummary
   ...more,
 });
 
+const paused = (taskId: number): PausedSummary => ({
+  label: null,
+  taskId,
+  project: "demo",
+  title: `Task ${taskId}`,
+  line: "Paused by you",
+  createdAt: new Date(Date.now() - 3 * 60_000).toISOString(),
+});
+
 /** The daemon, as far as these screens know it: the queue, and the two addresses that change it. */
-let asks: OpenAskSummary[];
+let asks: WaitingSummary[];
 /** Every POST the page made: its address, its headers and its body. */
 let posts: { path: string; contentType: string | null; body: unknown }[];
 /** A refusal to answer the next POST with, once. */
@@ -52,7 +61,7 @@ const detail = (taskId: number): TaskDetail => ({
   stateSince: new Date().toISOString(),
   triage: false,
   filedBy: null,
-  dependsOn: [], neededBy: [], heldBy: [],
+  dependsOn: [], neededBy: [], heldBy: [], paused: null,
   createdAt: new Date().toISOString(),
   title: `Task ${taskId}`,
   description: `Task ${taskId}`,
@@ -66,7 +75,7 @@ const detail = (taskId: number): TaskDetail => ({
       label: `${taskId}-1`,
       kind: "question",
       question: `Question of task ${taskId}?`,
-      decisions: asks.find((a) => a.taskId === taskId)?.decisions ?? [],
+      decisions: asks.flatMap((a) => (a.taskId === taskId && a.label !== null ? a.decisions : [])),
       createdAt: new Date().toISOString(),
       ...(asks.some((a) => a.taskId === taskId) ? { answer: null, answeredAt: null } : { answer: "tea", answeredAt: new Date().toISOString() }),
     },
@@ -181,6 +190,41 @@ describe("the Attention screen", () => {
     for (const li of [first, second]) {
       expect(within(li).getAllByRole("button").map((b) => b.textContent)).toEqual(["Answer", "Approve", "Close task"]);
     }
+  });
+
+  it("shows a paused task among the asks, with its line and a box that resumes it, under no kind", async () => {
+    asks = [ask(3), paused(8)];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1"]));
+    const entry = document.querySelector<HTMLElement>("[data-paused='8']")!;
+    expect(within(entry).getByRole("link", { name: "demo#8" }).getAttribute("href")).toBe("/tasks/8");
+    expect(within(entry).getByText("Paused by you")).toBeTruthy();
+    expect(entry.querySelector("time")?.textContent).toBe("paused 3 min ago");
+    expect(entry.querySelector("[data-field=ask-kind]")).toBeNull();
+    expect(within(entry).getAllByRole("button").map((b) => b.textContent)).toEqual(["Send", "Close task"]);
+    // Counted with what waits, and under no kind.
+    expect(document.title).toBe("(2) Switch");
+    expect(screen.getByRole("button", { name: "All (2)" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Question (1)" }));
+    expect(document.querySelector("[data-paused]")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "All (2)" }));
+
+    const box = () => within(document.querySelector<HTMLElement>("[data-paused='8']")!);
+    expect((box().getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(box().getByRole("textbox", { name: "Your message to demo#8" }), { target: { value: "go on" } });
+    fireEvent.click(box().getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(document.querySelector("[data-paused]")).toBeNull());
+    expect(posts).toMatchObject([{ path: "/api/tasks/8/messages", body: { text: "go on" } }]);
+    expect(document.title).toBe("(1) Switch");
+  });
+
+  it("closes a paused task once confirmed", async () => {
+    asks = [paused(8)];
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Close task" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close as Done" }));
+    await waitFor(() => expect(screen.getByText("Nothing is waiting for you.")).toBeTruthy());
+    expect(posts).toMatchObject([{ path: "/api/tasks/8/close", body: {} }]);
   });
 
   it("says plainly when nothing is waiting", async () => {
