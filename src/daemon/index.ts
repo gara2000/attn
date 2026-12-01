@@ -8,7 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, resolve as resolvePath } from "node:path";
 import {
   claimNextReadyTask,
   closeTask,
@@ -43,6 +43,7 @@ import {
 } from "../core/index.js";
 import { DEFAULT_MAX_AGENTS, isAlive, pagePortFrom, removeDaemonInfo, writeDaemonInfo } from "./control.js";
 import type { PageListener } from "./page.js";
+import { processIdentity, removeEntry, writeEntry } from "./registry.js";
 import {
   addWorktree,
   baseRef,
@@ -275,6 +276,31 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   say(page !== undefined ? `Page: ${page.url}` : `Page not available: ${pageError}`);
   for (const line of leftovers) say(line);
 
+  // Its entry in the user's list of daemons (`switch status --all`), rewritten when the
+  // number of agents changes. Without it the daemon works all the same.
+  let processStartedAt: string | undefined;
+  let unlisted = false; // told once
+  const announce = () => {
+    try {
+      processStartedAt ??= processIdentity(process.pid)?.startedAt;
+      if (processStartedAt === undefined) throw new Error("ps does not show this process");
+      writeEntry({
+        pid: process.pid,
+        processStartedAt,
+        store: resolvePath(home),
+        version,
+        startedAt,
+        pageUrl: page?.url,
+        pageError,
+        agents: agents.size,
+      });
+    } catch (err) {
+      if (unlisted) return;
+      unlisted = true;
+      say(`Not listed by switch status --all: ${(err as Error).message}`);
+    }
+  };
+
   let stopping = false;
   // The running agents, by task id. `busyDir` is the directory a task without a
   // worktree works in: no other such task may run there until this one ends.
@@ -295,6 +321,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     pause(): void;
   }
   const agents = new Map<number, Agent>();
+  announce();
   const interruptMs = options.interruptMs ?? 5000;
   const exitGraceMs = options.exitGraceMs ?? 10_000;
 
@@ -595,6 +622,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         }
         agents.delete(task.id);
         keepAwake.update(agents.size);
+        announce();
         resolve();
       };
       child.on("error", (err) => end(() => `could not start: ${err.message}`));
@@ -628,6 +656,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     };
     agents.set(task.id, agent);
     keepAwake.update(agents.size);
+    announce();
   }
 
   // Stop each running agent the developer asked to pause since the last poll, and hand
@@ -842,6 +871,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         await endpoint.close();
         removeDaemonInfo(home);
         rmSync(pidFile, { force: true });
+        try {
+          removeEntry(process.pid);
+        } catch {
+          // Left behind, it is known for dead once this process is gone.
+        }
         db.close();
         say("Stopped");
       })();

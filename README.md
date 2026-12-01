@@ -44,11 +44,20 @@ switch status                     # Home: /Users/you/.switch   (where this shell
                                   # Running (pid 4242) since 2026-11-26 14:02, switch 0.1.0 (0d2c00e), up to 10 agents
                                   # doing 1 of 10, attention 2   (open tasks in each state)
 switch stop                       # Stopped.
+switch status --all               # every daemon of yours on this machine, one line each
+switch stop --others              # stop those of other stores
 ```
 
 `start` and `status` also print the page's address (below): `Page: http://127.0.0.1:4747`. The `Home:` line of `status` is the data directory of the shell you run it in (`SWITCH_HOME`, else `~/.switch`): where `switch task create` there would put a task, and whose daemon the next line is about.
 
 `start` passes your environment (`SWITCH_HOME`, `SWITCH_MODEL`, …) to the daemon and appends its output to `daemon.log` in the data directory. Starting a running daemon says `Already running (pid N).`; if the daemon fails to start, `start` prints the end of its log. There is no service manager: after a reboot, run `switch start` again. `switch daemon` runs the same daemon in the foreground instead, until Ctrl-C.
+
+`status` and `stop` are about the daemon of the store this shell uses. Two options reach the others, such as one left by a test in a throwaway store or started from another checkout:
+
+- `switch status --all` lists every Switch daemon of yours running on this machine, one line each: its pid, when it started, its version, its store, its page's address, how many agents it is running, and `(current)` for the one of the store this shell uses. It opens no store.
+- `switch stop --others` stops every daemon except the current store's, and says what it stopped and what it left. Unlike `switch stop`, it leaves a daemon that has agents working: it prints the command that stops it, and exits with 1. A shell's current store is `SWITCH_HOME`, else `~/.switch`, so check it with `status --all` first.
+
+Each daemon writes a small file in `~/.local/state/switch/daemons` while it runs (`SWITCH_DAEMONS_DIR` names another directory; set it for the daemons and for these commands alike). The file of a daemon that died is ignored and removed, and a process is listed or stopped only if it is yours and started when the file says. A daemon of a version older than this does not write one: it is neither listed nor stopped by `--others` until it has been restarted on this version.
 
 The daemon runs up to 10 agents at the same time. `switch start --max-agents 4` (or `switch daemon --max-agents 4`) sets another limit for that daemon; so does `SWITCH_MAX_AGENTS=4`, and the option wins when both are given. The limit must be a whole number of 1 or more, or the daemon is not started. It is fixed while the daemon runs: to change it, `switch stop` and start again (running tasks are resumed). `switch status` shows it, and how many places are taken: `doing 2 of 4`.
 

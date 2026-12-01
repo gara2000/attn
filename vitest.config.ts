@@ -28,6 +28,8 @@ export const nodeTests = {
     SWITCH_KEEP_AWAKE: "off",
     SWITCH_PORT: "0",
     SWITCH_HOME: home,
+    // Its daemons never enter the developer's list of them (switch status --all).
+    SWITCH_DAEMONS_DIR: join(runDir, "entries"),
     TMPDIR: tmp,
     NODE_OPTIONS: recordDaemon,
   },

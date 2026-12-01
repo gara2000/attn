@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1475,6 +1475,129 @@ describe("cli", () => {
       writeFileSync(file, JSON.stringify(old));
       expect(sw({}, "status").out).toMatch(/switch \d+\.\d+\.\d+ \(\S+\)\nPage: \S+\nNot keeping[^\n]*\nNo open tasks\.\n$/);
       expect(sw({}, "stop").out).toBe("Stopped.\n");
+    });
+
+    describe("every daemon: status --all, stop --others", () => {
+      const VERSION = "switch \\d+\\.\\d+\\.\\d+ \\(\\S+\\)";
+      const line = (pid: number, store: string, agents: string, current: boolean) =>
+        new RegExp(
+          `^pid ${pid} +since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d  ${VERSION}  ${escapeRegExp(store)} +http://127\\.0\\.0\\.1:\\d+ +${agents}${current ? " +\\(current\\)" : ""}$`,
+        );
+      let other: string;
+      let list: string;
+      beforeEach(() => {
+        other = join(home, "other home"); // the space: in what is printed to stop it
+        list = join(home, "daemons");
+      });
+      /** Runs a command on a store, the list being this test's own. */
+      const on = (store: string, env: Record<string, string>, ...args: string[]) =>
+        sw({ SWITCH_DAEMONS_DIR: list, SWITCH_HOME: store, ...env }, ...args);
+      const startOn = (store: string, env: Record<string, string> = {}): number => {
+        const r = on(store, env, "start");
+        expect(r, r.err).toMatchObject({ code: 0 });
+        return Number(/pid (\d+)/.exec(r.out)![1]);
+      };
+      const alive = (pid: number) => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      const linesOf = (text: string) => text.split("\n").slice(0, -1);
+
+      it("says so when there is none, and makes no store", () => {
+        expect(on(other, {}, "status", "--all")).toEqual({ out: "No Switch daemon is running.\n", err: "", code: 0 });
+        expect(on(other, {}, "stop", "--others")).toEqual({ out: "No other Switch daemon is running.\n", err: "", code: 0 });
+        expect(existsSync(other)).toBe(false);
+      });
+
+      it("lists them all, marks the current one, stops the others only", () => {
+        const a = startOn(home);
+        expect(linesOf(on(home, {}, "status", "--all").out)).toEqual([expect.stringMatching(line(a, home, "0 agents", true))]);
+        const b = startOn(other);
+        expect(linesOf(on(home, {}, "status", "--all").out)).toEqual([
+          expect.stringMatching(line(a, home, "0 agents", true)),
+          expect.stringMatching(line(b, other, "0 agents", false)),
+        ]);
+        expect(linesOf(on(other, {}, "status", "--all").out)[1]).toMatch(line(b, other, "0 agents", true));
+
+        expect(on(home, {}, "stop", "--others")).toEqual({
+          out: `Stopped pid ${b} (${other}).\nLeft pid ${a} (${home}): the daemon of this store.\n`,
+          err: "",
+          code: 0,
+        });
+        expect([alive(a), alive(b)]).toEqual([true, false]);
+        expect(linesOf(on(home, {}, "status", "--all").out)).toHaveLength(1);
+        expect(on(home, {}, "stop", "--others").out).toBe(
+          `No other Switch daemon is running.\nLeft pid ${a} (${home}): the daemon of this store.\n`,
+        );
+      });
+
+      it("never lists a daemon that died, and removes its file", () => {
+        const a = startOn(home);
+        process.kill(a, "SIGKILL");
+        while (alive(a));
+        expect(existsSync(join(list, `${a}.json`))).toBe(true);
+        expect(on(other, {}, "status", "--all").out).toBe("No Switch daemon is running.\n");
+        expect(existsSync(join(list, `${a}.json`))).toBe(false);
+      });
+
+      it("knows the current store through a symbolic link", () => {
+        const a = startOn(home);
+        const link = join(home, "link");
+        symlinkSync(home, link);
+        expect(linesOf(on(link, {}, "status", "--all").out)[0]).toMatch(/\(current\)$/);
+        expect(on(link, {}, "stop", "--others").code).toBe(0);
+        expect(alive(a)).toBe(true);
+      });
+
+      it("finds and stops a daemon whose store is gone", () => {
+        mkdirSync(other);
+        const b = startOn(other);
+        rmSync(other, { recursive: true });
+        expect(linesOf(on(home, {}, "status", "--all").out)).toEqual([expect.stringMatching(line(b, other, "0 agents", false))]);
+        expect(on(home, {}, "stop", "--others")).toMatchObject({ out: `Stopped pid ${b} (${other}).\n`, code: 0 });
+      });
+
+      it("leaves one with agents working, and says how to stop it", async () => {
+        const b = startOn(other, { FAKE_AGENT_SLEEP_MS: "30000" });
+        on(other, {}, "task", "create", "long");
+        await until(() => / 1 agent$/m.test(on(home, {}, "status", "--all").out), "the agent to show");
+        expect(on(home, {}, "stop", "--others")).toEqual({
+          out: `Left pid ${b} (${other}): 1 agent working. To stop it: SWITCH_HOME='${other}' switch stop\n`,
+          err: "",
+          code: 1,
+        });
+        expect(alive(b)).toBe(true);
+        // With its store's description gone, `switch stop` would not find it.
+        const info = join(other, "daemon.json");
+        const text = readFileSync(info, "utf8");
+        rmSync(info);
+        expect(on(home, {}, "stop", "--others").out).toMatch(new RegExp(`To stop it: kill ${b}\n$`));
+        writeFileSync(info, text);
+        expect(on(other, {}, "stop").out).toBe("Stopped.\n");
+      });
+
+      it("neither lists nor stops an older version's daemon, which has no file, and says so of the current store's", () => {
+        const a = startOn(home);
+        rmSync(join(list, `${a}.json`)); // as an older version, which writes none
+        expect(on(other, {}, "status", "--all").out).toBe("No Switch daemon is running.\n");
+        expect(on(other, {}, "stop", "--others").out).toBe("No other Switch daemon is running.\n");
+        expect(on(home, {}, "status", "--all").out).toMatch(new RegExp(`^The daemon of this store \\(pid ${a}\\) runs but is not in the list`));
+        expect(on(home, {}, "stop", "--others").out).toMatch(`Left pid ${a} (${home}): the daemon of this store.`);
+        expect(alive(a)).toBe(true);
+      });
+
+      it.each([
+        [["stop", "--all"], "stop [--others]"],
+        [["stop", "--others", "x"], "stop [--others]"],
+        [["status", "--others"], "status [--all]"],
+        [["start", "--others"], "start [--max-agents <n>]"],
+      ])("refuses %j", (args, usage) => {
+        expect(on(home, {}, ...args)).toEqual({ out: "", err: `Usage: switch ${usage}\n`, code: 1 });
+      });
     });
 
     it("passes the SWITCH_MODEL given to start on to the agent", async () => {
