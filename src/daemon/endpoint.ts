@@ -15,6 +15,10 @@ import {
   MAX_OPTIONS,
   MIN_OPTIONS,
   createTaskForAgent,
+  DependencyCircleError,
+  listDependencies,
+  SelfDependencyError,
+  type TaskRef,
   editTaskForAgent,
   TaskAlreadyClosedError,
   TaskNotInProjectError,
@@ -75,11 +79,15 @@ export const DOC_READ_DESCRIPTION =
 export const DOC_LIST_DESCRIPTION =
   "List the docs of this task's project: number, folder/title, where each belongs (this task, the project, or another task, which you can read but not write), and when it was last written. A project's own docs can be sorted into folders (for example adr for decisions); give folder to list only that folder's docs, without reading every doc.";
 
-export const CREATE_TASK_DESCRIPTION = `Create a new task for Switch: the description says what its agent is to do. It is created in the developer's backlog and does not start until the developer makes it ready. project, dir and model are optional: by default the new task is in this task's project, works in this task's directory, and runs on the default model. A relative dir is taken from this task's directory. At most ${MAX_TASKS_CREATED_BY_TASK} tasks per task. It does not reach the developer: report with ask as usual.`;
+export const CREATE_TASK_DESCRIPTION = `Create a new task for Switch: the description says what its agent is to do. It is created in the developer's backlog and does not start until the developer makes it ready. project, dir and model are optional: by default the new task is in this task's project, works in this task's directory, and runs on the default model. A relative dir is taken from this task's directory. depends_on (optional) lists the numbers of existing tasks, this one included, that must be Done before the new task starts: use it when the new task needs an earlier one merged. To order several tasks, create them in order, naming in each call the numbers earlier replies gave you. At most ${MAX_TASKS_CREATED_BY_TASK} tasks per task. It does not reach the developer: report with ask as usual.`;
 
-/** The reply to a task created by `create_task`; `label` is `<project>#<number>`. */
-export function taskCreatedReply(label: string): string {
-  return `Created task ${label}. It waits in the backlog until the developer makes it ready; the developer has not been told, so mention it in your ask when it matters.`;
+/** The reply to a task created by `create_task`; `label` is `<project>#<number>`, `dependsOn` the tasks it depends on. */
+export function taskCreatedReply(label: string, dependsOn: readonly TaskRef[] = []): string {
+  const depends =
+    dependsOn.length > 0
+      ? ` It depends on ${dependsOn.map((d) => `${d.project}#${d.id} (${d.state})`).join(", ")}.`
+      : "";
+  return `Created task ${label}.${depends} It waits in the backlog until the developer makes it ready; the developer has not been told, so mention it in your ask when it matters.`;
 }
 
 export const FILE_TRIAGE_DESCRIPTION = `File a problem you noticed that is outside your task (a bug, a wrong doc, something worth a look), for the developer to triage, instead of fixing it yourself. Give only the description: what is wrong, where, and how you saw it, written for someone without your context. Switch does the rest: the task is created in the developer's backlog, marked as triage filed by this task, in this task's project and directory, and does not start until the developer makes it ready. Counts towards the ${MAX_TASKS_CREATED_BY_TASK} tasks one task may create. It does not reach the developer: report with ask as usual.`;
@@ -255,17 +263,22 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
     "create_task",
     {
       description: CREATE_TASK_DESCRIPTION,
-      inputSchema: {
-        description: z.string(),
-        project: z.string().optional(),
-        dir: z.string().optional(),
-        model: z.string().optional(),
-      },
+      // Strict: a misspelt depends_on is refused rather than ignored, which would
+      // create a task that does not wait.
+      inputSchema: z
+        .object({
+          description: z.string(),
+          project: z.string().optional(),
+          dir: z.string().optional(),
+          model: z.string().optional(),
+          depends_on: z.array(z.number().int()).optional(),
+        })
+        .strict(),
     },
-    async ({ description, project, dir, model }) => {
+    async ({ description, project, dir, model, depends_on }) => {
       let task: ReturnType<typeof createTaskForAgent>;
       try {
-        task = createTaskForAgent(db, taskId, { description, project, dir, model });
+        task = createTaskForAgent(db, taskId, { description, project, dir, model, dependsOn: depends_on });
       } catch (err) {
         const refused =
           err instanceof EmptyDescriptionError ||
@@ -273,12 +286,15 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           err instanceof WorkingDirectoryError ||
           err instanceof UnknownProjectError ||
           err instanceof ProjectArchivedError ||
-          err instanceof TaskLimitError;
+          err instanceof TaskLimitError ||
+          err instanceof UnknownTaskError ||
+          err instanceof SelfDependencyError ||
+          err instanceof DependencyCircleError;
         if (!refused) throw err;
         const message = err instanceof EmptyModelError ? "The model is blank: give a model name, or leave model out." : err.message;
         return { content: [{ type: "text", text: message }], isError: true };
       }
-      return { content: [{ type: "text", text: taskCreatedReply(`${task.project}#${task.id}`) }] };
+      return { content: [{ type: "text", text: taskCreatedReply(`${task.project}#${task.id}`, listDependencies(db, task.id)) }] };
     },
   );
   server.registerTool(
