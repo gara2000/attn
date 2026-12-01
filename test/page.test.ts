@@ -12,6 +12,8 @@ import {
   archiveProject,
   askDeveloper,
   claimNextReadyTask,
+  editTask,
+  listDependencies,
   closeTask,
   createTask,
   createTaskForAgent,
@@ -1319,6 +1321,74 @@ describe("the actions' API", () => {
       expect(withDb((db) => getTask(db, id).description)).toBe("Newer");
     });
 
+    describe("POST /api/tasks/<number>/dependencies", () => {
+      /** Three Backlog tasks: 1 and 3 in default, 2 in demo. */
+      const three = () =>
+        withDb((db) => {
+          addProject(db, "demo");
+          for (const project of [undefined, "demo", undefined]) createTask(db, "A task", work, undefined, "backlog", project);
+        });
+      const dependencies = (id: number) => withDb((db) => listDependencies(db, id).map((d) => d.id));
+
+      it("adds by number or project#number and removes, leaving one set meanwhile elsewhere", async () => {
+        three();
+        const url = await serve();
+        expect(await post(`${url}/api/tasks/3/dependencies`, { add: ["demo#2"] })).toEqual({
+          status: 200,
+          body: { id: 3, project: "default", state: "backlog" },
+        });
+        expect(dependencies(3)).toEqual([2]);
+        withDb((db) => editTask(db, 3, { dependsOn: [1, 2] })); // from the terminal, unseen by the page
+        expect((await post(`${url}/api/tasks/3/dependencies`, { remove: [2] })).status).toBe(200);
+        expect(dependencies(3)).toEqual([1]);
+        expect((await post(`${url}/api/tasks/3/dependencies`, { add: [" 2 ", "default#1"] })).status).toBe(200);
+        expect(dependencies(3)).toEqual([1, 2]);
+        // Removing what is not there changes nothing.
+        expect((await post(`${url}/api/tasks/3/dependencies`, { remove: [99] })).status).toBe(200);
+        expect(dependencies(3)).toEqual([1, 2]);
+      });
+
+      it("refuses, with its message and nothing changed: no such task, itself, a circle, a name that is none, another project's", async () => {
+        three();
+        withDb((db) => editTask(db, 3, { dependsOn: [1] }));
+        const url = await serve();
+        for (const [id, add, status, error] of [
+          [3, "99", 404, "Task 99 does not exist."],
+          [3, "3", 400, "Task 3 cannot depend on itself."],
+          [1, "3", 409, "That would close a circle: default#1 depends on default#3, which depends on default#1. Nothing was changed."],
+          [3, "x", 400, "x: name a task by its number or as project#number, as in 25 or default#25."],
+          [3, "0", 400, "0: name a task by its number or as project#number, as in 25 or default#25."],
+          [3, "", 400, "The dependency: name a task by its number or as project#number, as in 25 or default#25."],
+          [3, "default#2", 400, "Task 2 is demo#2, not default#2."],
+          [99, "1", 404, "Task 99 does not exist."],
+        ] as const) {
+          // Beside one that is accepted: none of it is applied.
+          expect(await post(`${url}/api/tasks/${id}/dependencies`, { add: ["2", add] }), `${id} on ${add}`).toEqual({ status, body: { error } });
+        }
+        for (const body of [{}, { add: "2" }, { add: [2] }, { remove: ["1"] }, { dependsOn: [] }, "{not json"]) {
+          expect((await post(`${url}/api/tasks/3/dependencies`, body)).status, JSON.stringify(body)).toBe(400);
+        }
+        withDb((db) => closeTask(db, 3, "done"));
+        expect(await post(`${url}/api/tasks/3/dependencies`, { remove: [1] })).toEqual({
+          status: 409,
+          body: { error: "Task 3 is already closed (done)." },
+        });
+        expect([1, 2, 3].map(dependencies)).toEqual([[], [], [1]]);
+      });
+
+      it("is on the create route too: a refused dependency creates no task", async () => {
+        three();
+        const url = await serve();
+        const create = (dependsOn: unknown) => post(`${url}/api/tasks`, { description: "Next", dir: work, state: "ready", dependsOn });
+        expect(await create(["99"])).toEqual({ status: 404, body: { error: "Task 99 does not exist." } });
+        expect(await create(["demo#1"])).toEqual({ status: 400, body: { error: "Task 1 is default#1, not demo#1." } });
+        expect((await create([1])).status).toBe(400);
+        expect(snapshot()).toHaveLength(3);
+        expect(await create(["1", "demo#2"])).toEqual({ status: 200, body: { id: 4, project: "default", state: "ready" } });
+        expect(dependencies(4)).toEqual([1, 2]);
+      });
+    });
+
     it("refuses each action with the core's own message, and changes nothing", async () => {
       const ids = withDb((db) => {
         addProject(db, "old");
@@ -1376,9 +1446,10 @@ describe("the actions' API", () => {
   });
 
   it("protects every new route: a request from another site, without proof, not JSON, or for another host changes nothing", async () => {
-    const id = withDb((db) => {
+    const { id, base } = withDb((db) => {
       addProject(db, "demo");
-      return createTask(db, "Waiting", work, undefined, "backlog").id;
+      const base = createTask(db, "The base", work, undefined, "backlog").id;
+      return { base, id: createTask(db, "Waiting", work, undefined, "backlog", undefined, [base]).id };
     });
     const url = await serve();
     const { host, port } = new URL(url);
@@ -1390,6 +1461,7 @@ describe("the actions' API", () => {
       { path: `/api/tasks/${id}/retry`, body: "{}" },
       { path: `/api/tasks/${id}/move`, body: JSON.stringify({ project: "demo" }) },
       { path: `/api/tasks/${id}/edit`, body: JSON.stringify({ model: "opus" }) },
+      { path: `/api/tasks/${id}/dependencies`, body: JSON.stringify({ remove: [base] }) },
     ];
     const json = { "Content-Type": "application/json" };
     const refusals: { why: string; headers: Record<string, string>; status: number }[] = [
@@ -1406,16 +1478,18 @@ describe("the actions' API", () => {
         const reply = await send(`${url}${route.path}`, { method: "POST", headers, body: route.body });
         expect(reply.status, `${route.path}: ${why}`).toBe(status);
         expect(snapshot(), `${route.path}: ${why}`).toEqual(before);
+        expect(withDb((db) => listDependencies(db, id)), `${route.path}: ${why}`).toHaveLength(1);
       }
     }
     // With the proof, the page's own Origin: create, then move the new task, then drop it.
     const proof = { "Content-Type": "application/json", Origin: `http://${host}` };
     expect((await send(`${url}${routes[0]!.path}`, { method: "POST", headers: proof, body: routes[0]!.body })).status).toBe(200);
-    expect((await send(`${url}/api/tasks/2/move`, { method: "POST", headers: proof, body: routes[4]!.body })).status).toBe(200);
-    expect((await send(`${url}/api/tasks/2/close`, { method: "POST", headers: proof, body: routes[2]!.body })).status).toBe(200);
+    expect((await send(`${url}/api/tasks/3/move`, { method: "POST", headers: proof, body: routes[4]!.body })).status).toBe(200);
+    expect((await send(`${url}/api/tasks/3/close`, { method: "POST", headers: proof, body: routes[2]!.body })).status).toBe(200);
     expect(snapshot().map((t) => [t.id, t.project, t.state])).toEqual([
+      [base, "default", "backlog"],
       [id, "default", "backlog"],
-      [2, "demo", "dropped"],
+      [3, "demo", "dropped"],
     ]);
   });
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { projectsQuery, tasksQuery, type ProjectSummary, type TaskCard, type TaskState } from "./api.js";
+import { HeldLine } from "./Dependencies.js";
 import { NewTaskForm } from "./NewTaskForm.js";
 import { TaskActions, useDismiss } from "./TaskActions.js";
 import { TriageBadge } from "./TriageBadge.js";
@@ -75,6 +76,7 @@ function Card({ task, now }: { task: TaskCard; now: number }) {
           {task.title}
         </Link>
       </p>
+      <HeldLine heldBy={task.heldBy} />
       {(task.filedBy !== null || task.folder !== null || task.model !== null) && (
         <div className="mt-2 flex flex-wrap gap-1 text-xs text-slate-600">
           <TriageBadge filedBy={task.filedBy} className="px-1.5 py-0.5" />

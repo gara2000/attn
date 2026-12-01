@@ -4,6 +4,7 @@ import { Link, useLocation, useParams } from "react-router";
 import { AnswerBox, AskKindBadge } from "./AnswerBox.js";
 import { editTask, isNotFound, taskQuery, type TaskDetail, type TaskState } from "./api.js";
 import { age, useNow } from "./BoardView.js";
+import { AddDependency, DependsOn, NeededBy } from "./Dependencies.js";
 import { BUTTON, PLAIN } from "./AnswerBox.js";
 import { DeleteDoc } from "./DocView.js";
 import { Markdown } from "./Markdown.js";
@@ -44,6 +45,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 function Facts({ task }: { task: TaskDetail }) {
+  const open = task.state !== "done" && task.state !== "dropped";
   const facts: { name: string; value: ReactNode; mono?: boolean }[] = [
     { name: "Project", value: task.project },
     ...(task.dir !== null ? [{ name: "Directory", value: task.dir, mono: true }] : []),
@@ -51,19 +53,24 @@ function Facts({ task }: { task: TaskDetail }) {
     ...(task.branch !== null ? [{ name: "Branch", value: task.branch, mono: true }] : []),
     ...(task.model !== null ? [{ name: "Model", value: task.model }] : []),
     { name: "Created", value: <time dateTime={task.createdAt}>{local(task.createdAt)}</time> },
+    ...(task.dependsOn.length > 0 ? [{ name: "Depends on", value: <DependsOn task={task} open={open} /> }] : []),
+    ...(task.neededBy.length > 0 ? [{ name: "Needed by", value: <NeededBy task={task} /> }] : []),
     ...(task.failureReason !== null ? [{ name: "Failed", value: task.failureReason }] : []),
   ];
   return (
-    <dl className="mt-4 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
-      {facts.map(({ name, value, mono }) => (
-        <div key={name} className="contents">
-          <dt className="text-slate-500">{name}</dt>
-          <dd className={`break-all ${mono ? "font-mono text-xs leading-5" : ""} ${name === "Failed" ? "text-red-700" : ""}`}>
-            {value}
-          </dd>
-        </div>
-      ))}
-    </dl>
+    <>
+      <dl className="mt-4 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
+        {facts.map(({ name, value, mono }) => (
+          <div key={name} className="contents">
+            <dt className="text-slate-500">{name}</dt>
+            <dd className={`break-all ${mono ? "font-mono text-xs leading-5" : ""} ${name === "Failed" ? "text-red-700" : ""}`}>
+              {value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {open && <AddDependency task={task} />}
+    </>
   );
 }
 
@@ -344,7 +351,8 @@ export function TaskView() {
         </Link>
       </p>
       {task.data !== undefined ? (
-        <Task task={task.data} now={now} />
+        // A task reached from another one starts afresh: nothing typed on the other is carried over.
+        <Task key={task.data.id} task={task.data} now={now} />
       ) : task.error === null ? (
         <p className="text-slate-500">Loading…</p>
       ) : isNotFound(task.error) ? (

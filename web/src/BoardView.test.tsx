@@ -127,6 +127,21 @@ describe("Board", () => {
     expect(screen.getByRole("link", { name: "other#41" }).getAttribute("href")).toBe("/tasks/41?project=demo&closed=1");
   });
 
+  it("says on a held task's card what it waits for, with its state, in the Ready column, and nothing on another card", () => {
+    const ref = (id: number, state: TaskCard["state"]) => ({ id, project: "demo", state, title: `Base ${id}` });
+    renderBoard([card(1, "ready", { heldBy: [ref(25, "doing"), ref(26, "failed")] }), card(2, "ready")], false);
+    expect(columns().Ready).toEqual([1, 2]);
+    const held = document.querySelector("[data-task='1'] [data-field=held]")!;
+    expect(held.textContent).toBe("depends on demo#25 (doing), demo#26 (failed)");
+    expect(held.hasAttribute("data-dropped")).toBe(false);
+    expect(document.querySelector("[data-task='2'] [data-field=held]")).toBeNull();
+    cleanup();
+    renderBoard([card(1, "ready", { heldBy: [ref(25, "dropped")] })], false);
+    const warned = document.querySelector("[data-field=held][data-dropped]")!;
+    expect(warned.textContent).toBe("⚠ depends on demo#25 (dropped)");
+    expect(warned.className).toContain("amber");
+  });
+
   it("shows a task's text as text, never as HTML, and a card offers its link and its menu, closed", () => {
     const title = '<img src=x onerror="alert(1)"> <b>bold</b>';
     renderBoard([card(9, "ready", { title })], false);
