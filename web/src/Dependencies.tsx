@@ -3,13 +3,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router";
 import { BUTTON, PLAIN } from "./AnswerBox.js";
 import { changeDependencies, type TaskCard, type TaskDetail } from "./api.js";
+import { nameOf, taskNames, TaskNamesField } from "./TaskNamesField.js";
 
 type Ref = TaskDetail["dependsOn"][number];
-
-const nameOf = (task: { id: number; project: string }) => `${task.project}#${task.id}`;
-
-/** The task names typed in a field, separated by commas or spaces; what each names is the daemon's to say. */
-export const taskNames = (text: string): string[] => text.split(/[\s,]+/).filter((name) => name !== "");
 
 /** On a held task's card: the tasks it waits for, each with its state; a warning when one was dropped. Nothing when it is not held. */
 export function HeldLine({ heldBy }: { heldBy: TaskCard["heldBy"] }) {
@@ -138,14 +134,15 @@ export function AddDependency({ task }: { task: TaskDetail }) {
       }}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <input
-          aria-label="Depends on"
+        <TaskNamesField
+          label="Depends on"
           className="rounded border border-slate-300 bg-white px-2 py-1 font-mono text-sm"
-          placeholder="25, default#30"
           value={text}
+          onChange={setText}
+          project={task.project}
+          exclude={[task.id, ...task.dependsOn.map((d) => d.id)]}
           disabled={busy}
           autoFocus
-          onChange={(e) => setText(e.target.value)}
         />
         <button
           type="submit"
