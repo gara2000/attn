@@ -123,8 +123,9 @@ const emit = (line) => process.stdout.write(JSON.stringify(line) + "\n");
 const take = (event) => {
   while (inbox.length > 0) {
     const line = inbox.shift();
-    if (!plan.noEcho) emit({ ...line, isReplay: true });
+    // Recorded before it is echoed: the daemon acts on the echo, and a test on what the daemon did.
     note(event, { text: line.message.content[0].text });
+    if (!plan.noEcho) emit({ ...line, isReplay: true });
     if (event === "prompt") event = "message";
   }
 };
