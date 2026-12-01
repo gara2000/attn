@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { TaskView } from "./TaskView.js";
-import type { TaskDetail } from "./api.js";
+import type { TaskCard, TaskDetail } from "./api.js";
 
 const SINCE = "2026-11-27T12:00:00.000Z";
 type Ref = TaskDetail["dependsOn"][number];
@@ -32,11 +32,13 @@ const detail = (id: number, more: Partial<TaskDetail> = {}): TaskDetail => ({
 });
 
 let tasks: Record<string, TaskDetail>;
+let cards: TaskCard[] | undefined;
 let posts: { path: string; body: unknown }[];
 let refuse: string | undefined;
 
 beforeEach(() => {
   tasks = {};
+  cards = undefined;
   posts = [];
   refuse = undefined;
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
@@ -46,6 +48,7 @@ beforeEach(() => {
       return Response.json({ id: 1, project: "default", state: "backlog" });
     }
     if (path === "/api/projects") return Response.json([]);
+    if (path === "/api/tasks") return cards === undefined ? Response.json({ error: "no" }, { status: 500 }) : Response.json(cards);
     return Response.json(tasks[path.replace("/api/tasks/", "")]);
   });
 });
@@ -183,5 +186,109 @@ describe("a task's dependencies", () => {
     await screen.findByRole("heading", { level: 1, name: "default#2" });
     expect(screen.queryByRole("textbox", { name: "Description" })).toBeNull();
     expect(screen.queryByLabelText("Depends on")).toBeNull();
+  });
+});
+
+describe("the suggestions for what a task depends on", () => {
+  const card = (id: number, project = "default", state: TaskCard["state"] = "ready"): TaskCard => ({
+    id, project, state, title: `Task ${id}`, folder: null, model: null, stateSince: SINCE, triage: false, filedBy: null, heldBy: [],
+  });
+  const field = () => screen.getByLabelText("Depends on") as HTMLInputElement;
+  const offered = () => screen.queryAllByRole("option").map((o) => o.querySelector("span")!.textContent);
+  const type = (text: string) => fireEvent.change(field(), { target: { value: text } });
+  const key = (name: string) => fireEvent.keyDown(field(), { key: name });
+  const highlighted = () => screen.queryByRole("option", { selected: true })?.querySelector("span")?.textContent;
+  beforeEach(() => {
+    cards = [card(1), card(2), card(3, "demo"), card(20), card(21, "demo"), card(25, "default", "doing")];
+  });
+
+  it("match a number, and a number is filled in", async () => {
+    await open(detail(1));
+    startAdding("2");
+    await waitFor(() => expect(offered()).toEqual(["default#2", "default#25", "default#20", "demo#21"]));
+    expect(screen.getAllByRole("option")[1]!.textContent).toBe("default#25(doing)Task 25");
+    fireEvent.click(screen.getAllByRole("option")[1]!);
+    expect(field().value).toBe("25, ");
+    expect(offered()).toEqual([]);
+    fireEvent.click(button("Add"));
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/1/dependencies", body: { add: ["25"] } }]));
+  });
+
+  it.each(["dem", "demo", "demo#", "demo#2", "DEMO#2"])("match the project's name in %s, and project#number is filled in", async (typed) => {
+    await open(detail(1));
+    startAdding(typed);
+    await waitFor(() => expect(offered()).toEqual(typed.endsWith("2") ? ["demo#21"] : ["demo#21", "demo#3"]));
+    fireEvent.click(screen.getAllByRole("option")[0]!);
+    expect(field().value).toBe("demo#21, ");
+  });
+
+  it("complete the name the caret is in, leaving the others, which are not offered again", async () => {
+    await open(detail(1));
+    startAdding("20, demo#21 2");
+    await waitFor(() => expect(offered()).toEqual(["default#2", "default#25"]));
+    fireEvent.click(screen.getAllByRole("option")[1]!);
+    expect(field().value).toBe("20, demo#21 25, ");
+    // In the middle: "de" put before the last name.
+    Object.defineProperty(field(), "selectionStart", { configurable: true, value: 6 });
+    type("20, de 25");
+    await waitFor(() => expect(offered()).toContain("demo#3"));
+    expect(offered()).not.toContain("default#25");
+    fireEvent.click(screen.getByRole("option", { name: /demo#3/ }));
+    expect(field().value).toBe("20, demo#3 25");
+  });
+
+  it("leave out the task itself and those it already depends on", async () => {
+    await open(detail(1, { dependsOn: [ref(2, "ready")] }));
+    startAdding("def");
+    await waitFor(() => expect(offered()).toEqual(["default#25", "default#20"]));
+  });
+
+  it("are chosen with the arrows and Enter, which sends nothing; Escape closes them", async () => {
+    await open(detail(1));
+    startAdding("2");
+    await waitFor(() => expect(offered()).toHaveLength(4));
+    expect(highlighted()).toBeUndefined();
+    key("ArrowUp");
+    expect(highlighted()).toBe("demo#21");
+    key("ArrowDown");
+    key("ArrowDown");
+    expect(highlighted()).toBe("default#25");
+    expect(field().getAttribute("aria-activedescendant")).toBe(screen.getByRole("option", { selected: true }).id);
+    expect(key("Enter")).toBe(false); // prevented, so the form is not submitted
+    expect(field().value).toBe("25, ");
+    expect(posts).toEqual([]);
+    type("25, d");
+    await waitFor(() => expect(offered()).not.toEqual([]));
+    key("Escape");
+    expect(offered()).toEqual([]);
+    expect(field().value).toBe("25, d");
+  });
+
+  it("leave Enter alone when none is highlighted, so a typed name is sent as before", async () => {
+    await open(detail(1));
+    startAdding("2");
+    await waitFor(() => expect(offered()).toHaveLength(4));
+    expect(key("Enter")).toBe(true);
+    fireEvent.submit(screen.getByRole("form", { name: "Add a dependency to default#1" }));
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/1/dependencies", body: { add: ["2"] } }]));
+  });
+
+  it("list every open task on the down arrow in an empty field, not before", async () => {
+    await open(detail(1));
+    fireEvent.click(button("Add dependency"));
+    expect(offered()).toEqual([]);
+    key("ArrowDown");
+    await waitFor(() => expect(offered()).toEqual(["default#25", "default#20", "default#2", "demo#21", "demo#3"]));
+    fireEvent.blur(field());
+    expect(offered()).toEqual([]);
+  });
+
+  it("are only missing when the tasks cannot be read or none matches; what is typed is still sent", async () => {
+    cards = undefined;
+    await open(detail(1));
+    startAdding("99");
+    expect(offered()).toEqual([]);
+    fireEvent.click(button("Add"));
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/1/dependencies", body: { add: ["99"] } }]));
   });
 });

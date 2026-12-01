@@ -143,6 +143,32 @@ describe("the New task form", () => {
     expect(posts[0]!.body).toMatchObject({ dependsOn: ["1", "default#2", "3"] });
   });
 
+  it("suggests tasks of the form's project first for what it depends on, and sends the one taken", async () => {
+    const card = (id: number, project: string): TaskCard => ({
+      id, project, state: "doing", title: `Task ${id}`, folder: null, model: null,
+      stateSince: new Date().toISOString(), triage: false, filedBy: null, heldBy: [],
+    });
+    tasks = [card(1, "default"), card(10, "demo"), card(11, "default"), card(12, "demo")];
+    renderBoard("/?project=demo");
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    type("Description (Markdown)", "Go");
+    type("Directory", "/tmp/C6");
+    type("Depends on (optional)", "1");
+    const options = within(await within(form()).findByRole("listbox", { name: "Suggested tasks" })).getAllByRole("option");
+    expect(options.map((o) => o.textContent)).toEqual([
+      "default#1(doing)Task 1",
+      "demo#12(doing)Task 12",
+      "demo#10(doing)Task 10",
+      "default#11(doing)Task 11",
+    ]);
+    fireEvent.click(options[2]!);
+    expect(field("Depends on (optional)").value).toBe("10, ");
+    expect(posts).toEqual([]);
+    fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.body).toMatchObject({ dependsOn: ["10"] });
+  });
+
   it("shows a refusal as the daemon said it and keeps what was typed", async () => {
     refuseNext = "/nope does not exist; a task's directory must be an existing directory.";
     renderBoard("/?project=demo");

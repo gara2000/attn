@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BUTTON, PLAIN } from "./AnswerBox.js";
 import { createTask, dirsQuery, type ProjectSummary, type TaskChanged } from "./api.js";
-import { taskNames } from "./Dependencies.js";
+import { taskNames, TaskNamesField } from "./TaskNamesField.js";
 
 const FIELD = "rounded border border-slate-300 bg-white px-2 py-1 text-sm";
 
@@ -28,6 +28,7 @@ export function NewTaskForm(props: {
   const [state, setState] = useState<"backlog" | "ready">("ready");
   const suggestions = useQuery(dirsQuery(project)).data ?? [];
   const listId = useId();
+  const dependsOnId = useId();
   const create = useMutation({
     mutationFn: () =>
       createTask({
@@ -97,16 +98,18 @@ export function NewTaskForm(props: {
           Model (optional)
           <input className={FIELD} placeholder="default" value={model} disabled={busy} onChange={(e) => setModel(e.target.value)} />
         </label>
-        <label className="flex flex-col gap-1 text-sm">
-          Depends on (optional)
-          <input
+        {/* Not inside its label: a click on a suggestion would be a click on the label. */}
+        <div className="flex flex-col gap-1 text-sm">
+          <label htmlFor={dependsOnId}>Depends on (optional)</label>
+          <TaskNamesField
+            id={dependsOnId}
             className={`${FIELD} font-mono`}
-            placeholder="25, default#30"
             value={dependsOn}
+            onChange={setDependsOn}
+            project={project}
             disabled={busy}
-            onChange={(e) => setDependsOn(e.target.value)}
           />
-        </label>
+        </div>
       </div>
       <fieldset className="flex gap-4 text-sm" disabled={busy}>
         <legend className="mb-1">Starts in</legend>
