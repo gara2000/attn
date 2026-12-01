@@ -3,7 +3,7 @@ import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { CHANNEL_ARGS, openChannel, readOutputLine, userLine, type TurnResult } from "../src/daemon/channel.js";
+import { CHANNEL_ARGS, interruptLine, openChannel, readOutputLine, userLine, type TurnResult } from "../src/daemon/channel.js";
 
 let dir: string;
 let logPath: string;
@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 // A process seen from the daemon: what it reads, and what it writes.
-function open() {
+function open(onInterrupted?: () => boolean) {
   const input = new PassThrough();
   const output = new PassThrough();
   const written: { text: string; uuid: string }[] = [];
@@ -30,12 +30,13 @@ function open() {
     const lines = pending.split("\n");
     pending = lines.pop()!;
     for (const line of lines) {
-      const m = JSON.parse(line) as { message: { content: { text: string }[] }; uuid: string };
-      written.push({ text: m.message.content[0]!.text, uuid: m.uuid });
+      const m = JSON.parse(line) as { type: string; request_id: string; message: { content: { text: string }[] }; uuid: string };
+      if (m.type === "control_request") written.push({ text: "INTERRUPT", uuid: m.request_id });
+      else written.push({ text: m.message.content[0]!.text, uuid: m.uuid });
     }
   });
   const results: TurnResult[] = [];
-  const channel = openChannel({ input, output }, logFd, (r) => results.push(r));
+  const channel = openChannel({ input, output }, logFd, (r) => results.push(r), onInterrupted);
   const tick = () => new Promise((r) => setTimeout(r, 5));
   const says = async (text: string) => {
     output.write(text);
@@ -128,6 +129,70 @@ describe("channel", () => {
     expect(results).toHaveLength(1);
     expect(channel.send("too late")).toBe(false);
     expect(written).toHaveLength(2);
+  });
+
+  const CANCELLED = '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["x"]}\n';
+  const DONE = '{"type":"result","subtype":"success","is_error":false,"result":"done"}\n';
+  const ack = (id: string) => `${JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: id, response: {} } })}\n`;
+
+  it("builds an interrupt, and reads its acknowledgement and the result it ends the turn with", () => {
+    expect(JSON.parse(interruptLine("i-1"))).toEqual({ type: "control_request", request_id: "i-1", request: { subtype: "interrupt" } });
+    expect(readOutputLine(ack("i-1"))).toEqual({ kind: "acknowledged", requestId: "i-1" });
+    expect(readOutputLine('{"type":"control_response","response":{"subtype":"error","request_id":"i-1"}}')).toBeUndefined();
+    expect(readOutputLine('{"type":"control_response"}')).toBeUndefined();
+    expect(readOutputLine(CANCELLED)).toEqual({ kind: "result", cancelled: true });
+  });
+
+  it("cuts in: the interrupt, then the lines behind it; its own result does not end the run, the next one does", async () => {
+    let interrupted = 0;
+    const { input, channel, written, results, says, echo, tick } = open(() => (interrupted++, true));
+    const taken: string[] = [];
+    channel.send("plain", () => taken.push("plain"));
+    expect(channel.cutIn([{ text: "one", taken: () => taken.push("one") }])).toBe(true);
+    // In flight: no second interrupt.
+    expect(channel.cutIn([{ text: "two", taken: () => taken.push("two") }])).toBe(true);
+    await tick();
+    expect(written.map((w) => w.text)).toEqual(["plain", "INTERRUPT", "one", "two"]);
+    await says(ack(written[1]!.uuid) + CANCELLED);
+    expect(interrupted).toBe(1);
+    expect(results).toEqual([]);
+    expect(input.writableEnded).toBe(false);
+    await says(echo(written[0]!.uuid) + echo(written[2]!.uuid) + echo(written[3]!.uuid));
+    expect(taken).toEqual(["plain", "one", "two"]);
+    // Landed: the next one interrupts again.
+    channel.cutIn([{ text: "three" }]);
+    await tick();
+    expect(written.slice(4).map((w) => w.text)).toEqual(["INTERRUPT", "three"]);
+    await says(ack(written[4]!.uuid) + CANCELLED + echo(written[5]!.uuid) + DONE);
+    expect(interrupted).toBe(2);
+    expect(results).toEqual([{ pending: 0 }]);
+    expect(channel.cutIn([{ text: "late" }])).toBe(false);
+  });
+
+  it("ends the run at a result that is not of its own interrupt", async () => {
+    // The turn ended by itself as the interrupt was written, acknowledged or not.
+    for (const acknowledged of [false, true]) {
+      const { channel, written, results, says, tick } = open(() => {
+        throw new Error("not interrupted");
+      });
+      channel.cutIn([{ text: "one" }]);
+      await tick();
+      await says((acknowledged ? ack(written[0]!.uuid) : ack("another")) + DONE);
+      expect(results).toEqual([{ pending: 1 }]);
+    }
+    // A cancelled result without an interrupt of ours acknowledged.
+    const { results, says } = open(() => true);
+    await says(CANCELLED);
+    expect(results).toEqual([{ pending: 0 }]);
+  });
+
+  it("ends the run at its own interrupt when the caller says so", async () => {
+    const { input, channel, written, results, says, tick } = open(() => false);
+    channel.cutIn([{ text: "one" }]);
+    await tick();
+    await says(ack(written[0]!.uuid) + CANCELLED);
+    expect(results).toEqual([{ pending: 1 }]);
+    expect(input.writableEnded).toBe(true);
   });
 
   it("carries the error of a result marked as one", async () => {

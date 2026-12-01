@@ -31,6 +31,8 @@ import {
   ciFailureAnswer, conflictAnswer, isAutomaticAnswer,
   codeRoutine,
   CONTEXT_MESSAGE_HEADING,
+  URGENT_MESSAGE_HEADING,
+  urgentMessage,
   contextMessage,
   resumePrompt,
 } from "../src/daemon/instructions.js";
@@ -2215,6 +2217,184 @@ describe("daemon open channel", () => {
 });
 
 // ADR 0007: a Ready task is not started until every task it depends on is Done.
+describe("daemon cutting in", () => {
+  const runs = (...plans: object[]) => (process.env.FAKE_AGENT_RUNS = JSON.stringify(plans));
+  const withDb = <T,>(use: (db: ReturnType<typeof openDatabase>) => T): T => {
+    const db = openDatabase();
+    try {
+      return use(db);
+    } finally {
+      db.close();
+    }
+  };
+  const now = (text: string) => withDb((db) => tellTask(db, 1, text, { now: true }));
+  const plain = (text: string) => withDb((db) => tellTask(db, 1, text));
+  const starts = () => records().filter((r) => r.event === "start");
+  const interrupts = () => records().filter((r) => r.event === "interrupt");
+  const told = () => records().filter((r) => r.event === "message");
+  const context = () => withDb((db) => listConversation(db, 1).filter((m) => m.kind === "developer" && m.answers === null));
+  const handedOver = () => context().length > 0 && context().every((m) => m.deliveredAt !== null);
+  const asked = (n: number) => () => lines.some((l) => l.includes(`(ask 1-${n})`));
+  const neverFailed = () => expect(lines.filter((l) => /failed|interrupted, will resume/.test(l))).toEqual([]);
+  const begin = async () => {
+    addTask("x");
+    const started = await startDaemon({ pollMs: 20, print: (l) => lines.push(l), maxAgents: 1, interruptMs: 300 });
+    if ("alreadyRunning" in started) throw new Error("daemon already running");
+    daemons.push(started.daemon);
+    await until(() => starts()[0]?.prompt !== undefined, "the agent to take its prompt");
+  };
+
+  it("stops a long action for an urgent message, the same process going on and the task staying Doing", async () => {
+    runs({ sleepMs: 30_000, sleepAfterMs: 300, askAfter: "done" });
+    await begin();
+    const sent = Date.now();
+    now("do this instead");
+    await until(handedOver, "the message to be handed over");
+    expect(Date.now() - sent).toBeLessThan(5000);
+    expect(stateOf(1)).toMatchObject({ state: "doing", failureReason: null });
+    expect(told().map((r) => r.text)).toEqual([urgentMessage("do this instead")]);
+    expect(urgentMessage("a")).toBe(`${URGENT_MESSAGE_HEADING}\n\na`);
+    await until(asked(1), "the ask");
+    await until(runsOver, "the run to end");
+    expect(stateOf(1).state).toBe("attention");
+    expect(starts()).toHaveLength(1);
+    expect(new Set(records().map((r) => r.pid)).size).toBe(1);
+    expect(interrupts()).toHaveLength(1);
+    // Neither the result of the interrupt nor the handing over counted as a failed run.
+    neverFailed();
+  });
+
+  it("hands over urgent messages sent together with one interrupt, in order", async () => {
+    runs({ sleepMs: 30_000, askAfter: "done" });
+    await begin();
+    // One statement, so one poll reads both.
+    withDb((db) =>
+      db.exec("INSERT INTO messages (task_id, kind, body, urgent) VALUES (1, 'developer', 'one', 1), (1, 'developer', 'two', 1)"),
+    );
+    await until(asked(1), "the ask");
+    expect(told().map((r) => r.text)).toEqual([urgentMessage("one"), urgentMessage("two")]);
+    expect(interrupts()).toHaveLength(1);
+    neverFailed();
+  });
+
+  it("interrupts again for an urgent message sent once the first is handed over", async () => {
+    runs({ sleepMs: 30_000, sleepAfterMs: 30_000 });
+    await begin();
+    now("one");
+    await until(() => told().length === 1, "the first message");
+    now("two");
+    await until(() => told().length === 2, "the second message");
+    expect(told().map((r) => r.text)).toEqual([urgentMessage("one"), urgentMessage("two")]);
+    expect(interrupts()).toHaveLength(2);
+    expect(starts()).toHaveLength(1);
+    expect(stateOf(1).state).toBe("doing");
+    neverFailed();
+  });
+
+  it.each([["already with the agent", 200], ["sent just before", 0]])(
+    "hands over a plain message %s and an urgent one in the order sent",
+    async (_, gap) => {
+      runs({ sleepMs: 30_000, askAfter: "done" });
+      await begin();
+      plain("first");
+      if (gap > 0) await new Promise((r) => setTimeout(r, gap)); // written, and waiting for the action
+      now("second");
+      await until(asked(1), "the ask");
+      await until(handedOver, "both to be handed over");
+      expect(told().map((r) => r.text)).toEqual([contextMessage("first"), urgentMessage("second")]);
+      expect(interrupts()).toHaveLength(1);
+    },
+  );
+
+  it("stops and resumes an agent that does not acknowledge, with the message once, the task staying Doing", async () => {
+    runs({ sleepMs: 30_000, noAck: true }, { sleepMs: 300, ask: "done" }, { ask: "again" });
+    await begin();
+    plain("before");
+    now("now this");
+    await until(() => starts().length === 2, "the second process");
+    expect(stateOf(1)).toMatchObject({ state: "doing", failureReason: null });
+    await until(asked(1), "the ask");
+    await until(handedOver, "the messages to be handed over");
+    const session = stateOf(1).sessionId!;
+    expect(starts()[0]!.args[starts()[0]!.args.indexOf("--session-id") + 1]).toBe(session);
+    expect(starts()[1]!.args[starts()[1]!.args.indexOf("--resume") + 1]).toBe(session);
+    expect(starts()[1]!.pid).not.toBe(starts()[0]!.pid);
+    expect(starts()[1]!.prompt).toBe(`${contextMessage("before")}\n\n${urgentMessage("now this")}`);
+    expect(starts()[1]!.messages).toEqual([]);
+    neverFailed();
+    plain("answer");
+    await until(asked(2), "the next ask");
+    expect(starts()[2]!.prompt).toBe(resumePrompt("done", "answer"));
+    expect(starts()[2]!.messages).toEqual([]);
+  });
+
+  it("gives an answer the stopped run had taken once only, and the one it had not taken again", async () => {
+    runs({ ask: "q" }, { sleepMs: 30_000, noAck: true }, { ask: "r" }, { noPrompt: true }, { ask: "done" });
+    await begin();
+    await until(asked(1), "the first ask");
+    await until(runsOver, "the first run to end");
+    plain("tea");
+    await until(() => starts()[1]?.prompt !== undefined, "the resumed run");
+    now("cut");
+    await until(asked(2), "the second ask");
+    expect(starts()[2]!.prompt).toBe(urgentMessage("cut"));
+    await until(() => stateOf(1).state === "attention", "attention");
+    plain("milk");
+    await until(() => starts().length === 4, "the hung run");
+    now("again");
+    await until(asked(3), "the third ask");
+    expect(starts()[4]!.prompt).toBe(`${resumePrompt("r", "milk")}\n\n${urgentMessage("again")}`);
+    expect(starts()[4]!.args).toContain("--resume");
+    neverFailed();
+  });
+
+  it("starts an agent that never took its first prompt again, in a new session", async () => {
+    runs({ noPrompt: true }, { ask: "done" });
+    addTask("x");
+    const started = await startDaemon({ pollMs: 20, print: (l) => lines.push(l), maxAgents: 1, interruptMs: 300 });
+    if ("alreadyRunning" in started) throw new Error("daemon already running");
+    daemons.push(started.daemon);
+    await until(() => starts().length === 1, "the agent to start");
+    now("hurry");
+    await until(asked(1), "the ask");
+    expect(starts()[1]!.prompt).toBe(`x\n\n${urgentMessage("hurry")}`);
+    const session = (i: number) => starts()[i]!.args[starts()[i]!.args.indexOf("--session-id") + 1];
+    expect(session(1)).not.toBe(session(0));
+    expect(stateOf(1).sessionId).toBe(session(1));
+    neverFailed();
+  });
+
+  it("leaves a task that asked as the interrupt landed in Attention, and gives the message to its next run", async () => {
+    runs({ sleepMs: 30_000, askOnInterrupt: "which one?" }, { ask: "done" });
+    await begin();
+    now("cut");
+    await until(asked(1), "the ask");
+    await until(() => !lines.some((l) => l.includes("handed")) && stateOf(1).state === "attention", "attention");
+    expect(context()[0]!.deliveredAt).toBeNull();
+    plain("the first");
+    await until(asked(2), "the second ask");
+    expect(starts()[1]!.prompt).toBe(resumePrompt("which one?", "the first"));
+    await until(handedOver, "the message to be handed over");
+    // Nothing was stopped for it there: the plain heading.
+    expect(starts()[1]!.messages).toEqual([contextMessage("cut")]);
+    neverFailed();
+  });
+
+  it("keeps the message and resumes the task when the daemon stops before the message is taken", async () => {
+    runs({ sleepMs: 30_000, noAck: true }, { ask: "done" });
+    await begin();
+    now("cut");
+    await until(() => interrupts().length === 1, "the interrupt");
+    await daemons.pop()!.stop();
+    expect(stateOf(1).state).toBe("ready");
+    await start();
+    await until(asked(1), "the ask");
+    await until(handedOver, "the message to be handed over");
+    expect(starts()).toHaveLength(2);
+    expect(starts()[1]!.messages).toEqual([contextMessage("cut")]);
+  });
+});
+
 describe("daemon and dependencies", () => {
   // Each task in a directory of its own, so only its dependencies can keep it from
   // starting (two tasks never run in the same directory at once).

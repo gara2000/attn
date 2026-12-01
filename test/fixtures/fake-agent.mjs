@@ -6,10 +6,12 @@
 // `pull_request` tool, then the `ask` tool, optionally sleep, take the lines that came meanwhile
 // (as Claude Code does when an action ends), write the result line, wait for its input to close
 // and exit with the code in FAKE_AGENT_EXIT (default 0).
+// An interrupt during the sleep is answered as Claude Code does: acknowledged, the sleep cut short,
+// a result line of subtype error_during_execution, then a new turn taking every line there is.
 //   FAKE_AGENT_RECORD     file to append one JSON line to: "start" (at launch, with the --mcp-config
 //                         file's contents), "prompt" (the first line taken, with its text),
 //                         "pull_request" and "ask" (with the tool's result), "message" (each later
-//                         line taken during the turn, with its text), "late" (a line taken after
+//                         line taken during the turn, with its text), "interrupt" (one asked for), "late" (a line taken after
 //                         the result line, with its text), "end"
 //   FAKE_AGENT_ASK        a question: read the file after --mcp-config and call `ask` with it
 //   FAKE_AGENT_ASK_TIMES  how many times to call `ask` (default 1)
@@ -29,6 +31,11 @@
 //                                                during its action, then, like Claude Code, starts a
 //                                                new turn with them (echo, "late", two seconds of
 //                                                work, a second result)
+//                         "noAck": true          it ignores interrupts: no acknowledgement, its action goes on
+//                         "noPrompt": true       it never takes its prompt, nor anything else (it hangs)
+//                         "askOnInterrupt": "q"  it calls `ask` as an interrupt lands, before acknowledging it
+//                         "askAfter": "q"        it calls `ask` in the turn that follows an interrupt
+//                         "sleepAfterMs": n      how long its action lasts in a turn that follows an interrupt
 //                         "lingers": true        it does not exit when its input is closed, only on SIGTERM,
 //                                                with code 143 as Claude Code does
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
@@ -71,13 +78,42 @@ let inputClosed = false;
 let wake = () => undefined;
 const input = createInterface({ input: process.stdin });
 input.on("line", (line) => {
-  if (line.trim() !== "") inbox.push(JSON.parse(line));
+  if (line.trim() === "") return;
+  const said = JSON.parse(line);
+  if (said.type === "control_request") void interrupted(said.request_id);
+  else inbox.push(said);
   wake();
 });
 input.on("close", () => {
   inputClosed = true;
   wake();
 });
+let turnOver = false;
+let interrupt = false;
+let cutShort = () => undefined;
+async function interrupted(id) {
+  note("interrupt");
+  if (plan.noAck || plan.noPrompt) return;
+  if (plan.askOnInterrupt !== undefined) await callAsk(plan.askOnInterrupt);
+  const response = { subtype: "success", request_id: id, response: { still_queued: inbox.map((l) => l.uuid) } };
+  emit({ type: "control_response", response });
+  if (turnOver) return; // acknowledged, and nothing to cancel
+  interrupt = true;
+  cutShort();
+}
+// The agent's action. True when an interrupt cut it short: its turn has then ended with a result line.
+async function action(ms) {
+  if (!interrupt) {
+    await new Promise((resolve) => {
+      cutShort = resolve;
+      setTimeout(resolve, ms);
+    });
+  }
+  if (!interrupt) return false;
+  interrupt = false;
+  emit({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["interrupted"] });
+  return true;
+}
 const arrival = () => new Promise((resolve) => (wake = resolve));
 
 const emit = (line) => process.stdout.write(JSON.stringify(line) + "\n");
@@ -99,38 +135,55 @@ const result = () =>
   });
 
 // The prompt is the first line; the lines already behind it wait for the end of the action.
-while (inbox.length === 0 && !inputClosed) await arrival();
+while ((inbox.length === 0 || plan.noPrompt) && !inputClosed) await arrival();
 const behind = inbox.splice(1);
 take("prompt");
 inbox.push(...behind);
 
-const pullRequests = plan.pullRequests ?? [];
-if (plan.ask !== undefined || pullRequests.length > 0) {
-  const config = JSON.parse(mcpConfig);
-  const { url, headers } = config.mcpServers.switch;
+// Call the agent tools, as `use` says, on a connection of its own.
+async function withTools(use) {
+  const { url, headers } = JSON.parse(mcpConfig).mcpServers.switch;
   const client = new Client({ name: "fake-agent", version: "0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }));
-  // Each link is registered with `pull_request` before asking, as the routine says.
-  for (const link of pullRequests) {
-    const result = await client.callTool({ name: "pull_request", arguments: { url: link } });
-    note("pull_request", { result });
-  }
-  const times = plan.ask === undefined ? 0 : Number(plan.askTimes ?? 1);
-  for (let i = 0; i < times; i++) {
-    const result = await client.callTool({
-      name: "ask",
-      arguments: {
-        question: plan.ask,
-        ...(plan.askKind !== undefined && { kind: plan.askKind }),
-        ...(plan.decisions !== undefined && { decisions: plan.decisions }),
-      },
-    });
-    note("ask", { result });
-  }
+  await use(client);
   await client.close();
 }
+async function callAsk(question, client) {
+  if (client === undefined) return withTools((c) => callAsk(question, c));
+  const result = await client.callTool({
+    name: "ask",
+    arguments: {
+      question,
+      ...(plan.askKind !== undefined && { kind: plan.askKind }),
+      ...(plan.decisions !== undefined && { decisions: plan.decisions }),
+    },
+  });
+  note("ask", { result });
+}
 
-await new Promise((resolve) => setTimeout(resolve, Number(plan.sleepMs ?? 0)));
+const pullRequests = plan.pullRequests ?? [];
+if (plan.ask !== undefined || pullRequests.length > 0) {
+  await withTools(async (client) => {
+    // Each link is registered with `pull_request` before asking, as the routine says.
+    for (const link of pullRequests) {
+      const result = await client.callTool({ name: "pull_request", arguments: { url: link } });
+      note("pull_request", { result });
+    }
+    const times = plan.ask === undefined ? 0 : Number(plan.askTimes ?? 1);
+    for (let i = 0; i < times; i++) await callAsk(plan.ask, client);
+  });
+}
+
+if (await action(Number(plan.sleepMs ?? 0))) {
+  // A new turn, with every line there is, until one is not cut short.
+  do {
+    while (inbox.length === 0 && !inputClosed) await arrival();
+    if (inbox.length === 0) process.exit(1); // as Claude Code does when its last turn was interrupted
+    take("message");
+  } while (await action(Number(plan.sleepAfterMs ?? 0)));
+  if (plan.askAfter !== undefined) await callAsk(plan.askAfter);
+}
+turnOver = true;
 process.stdout.write(`fake agent output (run ${runIndex + 1})\n`);
 if (!plan.lateTurn) take("message");
 if (plan.noResult) {
