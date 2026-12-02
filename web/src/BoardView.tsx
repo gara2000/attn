@@ -4,6 +4,7 @@ import { Link, useLocation, useSearchParams } from "react-router";
 import { projectsQuery, tasksQuery, type ProjectSummary, type TaskCard, type TaskState } from "./api.js";
 import { HeldLine } from "./Dependencies.js";
 import { NewTaskForm } from "./NewTaskForm.js";
+import { StateDot, stateEdge } from "./stateColour.js";
 import { TaskActions, useDismiss } from "./TaskActions.js";
 import { TriageBadge } from "./TriageBadge.js";
 
@@ -51,7 +52,7 @@ function Card({ task, now }: { task: TaskCard; now: number }) {
     <li
       ref={root}
       data-task={task.id}
-      className="relative rounded border border-slate-200 bg-white p-3 shadow-sm hover:border-slate-400"
+      className={`relative rounded border border-l-[3px] border-slate-200 bg-white p-3 shadow-sm hover:border-slate-400 ${stateEdge(task.state)}`}
     >
       <div className="flex items-baseline justify-between gap-2 text-xs text-slate-500">
         <span className="font-mono">{name}</span>
@@ -111,7 +112,11 @@ export function Board({ tasks, showClosed, now }: { tasks: TaskCard[]; showClose
         return (
           <section key={state} aria-label={title} data-state={state} className="rounded bg-slate-50 p-2">
             <h2 className="mb-2 flex justify-between px-1 text-sm font-semibold text-slate-700">
-              {title} <span className="font-normal text-slate-500">{cards.length}</span>
+              <span className="flex items-center gap-1.5">
+                <StateDot state={state} />
+                {title}
+              </span>
+              <span className="font-normal text-slate-500">{cards.length}</span>
             </h2>
             <ul className="flex flex-col gap-2">
               {cards.map((task) => (
