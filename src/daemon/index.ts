@@ -15,7 +15,10 @@ import {
   TaskAlreadyClosedError,
   TaskDoingError,
   openPullRequestsOfOpenTasks,
-  recordPullRequestState,
+  recordPullRequestStatus,
+  dismissApproval,
+  pullRequestName,
+  shortHash,
   tasksClosableByMerge,
   clearBranch,
   clearWorktree,
@@ -39,6 +42,7 @@ import {
   recordWorktree,
   switchHome,
   type ClaimedTask,
+  type PullRequest,
   type KeptMessage,
   type Task,
   taskType,
@@ -61,7 +65,7 @@ import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./chan
 import { agentInstructions } from "./instructions.js";
 import { NO_ASK_PROMPT, RETRY_PROMPT, ciFailureAnswer, conflictAnswer, contextMessage, pauseMessage, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
-import { askTitle, createNotifier, failureTitle } from "./notify.js";
+import { askTitle, createNotifier, dismissalTitle, failureTitle } from "./notify.js";
 
 /** Where an agent runs: its directory, and whether that is a worktree, on which branch. */
 interface Place {
@@ -802,7 +806,21 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // Pull requests whose checks still fail after their last nudge, told once per run.
   const leftFailing = new Set<number>();
 
-  // Ask GitHub about every pull request still to watch and record what changed.
+  // Dismiss the approval of a pull request (ADR 0009, decision 2): the approval goes,
+  // Switch says why in the task's conversation, and the developer is notified. The one
+  // way an approval is dismissed, whatever the reason. `approvedHead` is the approved
+  // commit as the round read it, so that an approval given again meanwhile is left
+  // alone; null dismisses whatever approval the row has now. No agent runs for it.
+  function dismiss(pr: PullRequest, approvedHead: string | null, reason: string): void {
+    if (dismissApproval(db, pr.id, approvedHead, reason) === undefined) return;
+    say(`Task ${pr.taskId}: approval dismissed: ${reason}`);
+    notify(dismissalTitle(pr.taskId), reason);
+  }
+
+  // Ask GitHub about every pull request still to watch and record what changed: its
+  // state, its head commit and its base branch, on every round.
+  // An approved pull request whose head is no longer the approved commit, or that was
+  // closed without merging, has its approval dismissed.
   // A gh that is missing or fails never fails a task: it is said once, the round
   // goes on with the other pull requests, and the next round tries again.
   // An open pull request with a failed check nudges its task's agent: Switch answers
@@ -825,13 +843,22 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       }
       if (stopping) return;
       answered = true;
-      const { state, head, failedChecks, conflicting } = status;
+      const { state, head, base, failedChecks, conflicting } = status;
+      recordPullRequestStatus(db, pr.id, { state, head, base });
       if (state !== "open") {
-        recordPullRequestState(db, pr.id, state);
         say(
           `Task ${pr.taskId}: pull request ${state === "merged" ? "merged" : "closed without merging"} (${pr.url})`,
         );
+        // Whatever approval it has now: one given while GitHub was being asked is of a closed pull request too.
+        if (state === "closed") dismiss(pr, null, `${pullRequestName(pr.url)} was closed without merging`);
         continue;
+      }
+      if (pr.approvedHead !== null && head !== undefined && head !== pr.approvedHead) {
+        dismiss(
+          pr,
+          pr.approvedHead,
+          `the head of ${pullRequestName(pr.url)} moved from ${shortHash(pr.approvedHead)}, the commit approved, to ${shortHash(head)}`,
+        );
       }
       if (head === undefined || (failedChecks.length === 0 && !conflicting)) continue;
       // An agent that has just asked may still be running: answering now would start

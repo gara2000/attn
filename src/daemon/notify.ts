@@ -8,6 +8,7 @@ const OSASCRIPT_ARGS = ["-e", "on run {t, m}", "-e", "display notification m wit
 // The ask's id is the label `switch ask show` takes.
 export const askTitle = (taskId: number, label: string) => `Switch — task ${taskId} needs you (ask ${label})`;
 export const failureTitle = (taskId: number) => `Switch — task ${taskId} failed`;
+export const dismissalTitle = (taskId: number) => `Switch — task ${taskId}: approval dismissed`;
 
 /** The first non-empty line of a text, cut at 120 characters. */
 export function firstLine(text: string): string {

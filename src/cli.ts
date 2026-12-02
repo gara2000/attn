@@ -31,6 +31,12 @@ import {
   parseAskLabel,
   closeTask,
   countOpenTasks,
+  approvePullRequest,
+  withdrawApproval,
+  ApprovalRefusedError,
+  pullRequestName,
+  shortHash,
+  waitsToMerge,
   createTask,
   DefaultProjectError,
   EmptyMessageError,
@@ -154,6 +160,16 @@ const USAGE = `Usage:
                                   every recommended option
   switch task pause <task-id>     Stop a working agent; its task waits in Attention
                                   until you tell it something, which resumes it
+  switch task approve <task-id> [--pr <number>]
+                                  Approve the task's open pull request at the head
+                                  commit Switch last saw, whose short hash is
+                                  printed (--pr: which one, when it has several).
+                                  Its task then no longer waits for you. Refused
+                                  while its agent works, and until a head is known.
+                                  A message to the task withdraws it; a new commit
+                                  or a close without merging dismisses it
+  switch task unapprove <task-id> [--pr <number>]
+                                  Withdraw that approval
   switch task ready <task-id>     Release a backlog task: set it Ready
   switch task move <task-id> <project>
                                   Move a task, in any state, to another project
@@ -245,6 +261,8 @@ const SHOW_USAGE = `Usage: switch task show <task-id>\n`;
 const ASK_SHOW_USAGE = `Usage: switch ask show <ask>\n`;
 const CLOSE_USAGE = `Usage: switch task close <task-id> [--drop]\n`;
 const PAUSE_USAGE = `Usage: switch task pause <task-id>\n`;
+const APPROVE_USAGE = `Usage: switch task approve <task-id> [--pr <number>]\n`;
+const UNAPPROVE_USAGE = `Usage: switch task unapprove <task-id> [--pr <number>]\n`;
 const READY_USAGE = `Usage: switch task ready <task-id>\n`;
 const WATCH_USAGE = `Usage: switch task watch <task-id> [--all] [--follow]\n`;
 const RETRY_USAGE = `Usage: switch task retry <task-id> [--fresh]\n`;
@@ -264,6 +282,8 @@ const TASK_USAGE = `Usage:
   switch task tell <task-id> [--now] "<text>" | --file <path>
   switch task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
   switch task pause <task-id>
+  switch task approve <task-id> [--pr <number>]
+  switch task unapprove <task-id> [--pr <number>]
   switch task ready <task-id>
   switch task move <task-id> <project>
   switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name> | --no-type]
@@ -278,7 +298,7 @@ const ASK_USAGE = `Usage:
 
 // The subcommands of `switch task` and `switch ask`, with the usage printed for a missing or unknown one.
 const GROUPS: Record<string, { subcommands: string[]; usage: string }> = {
-  task: { subcommands: ["create", "list", "show", "tell", "pause", "ready", "move", "edit", "close", "retry", "watch"], usage: TASK_USAGE },
+  task: { subcommands: ["create", "list", "show", "tell", "pause", "approve", "unapprove", "ready", "move", "edit", "close", "retry", "watch"], usage: TASK_USAGE },
   ask: { subcommands: ["list", "show"], usage: ASK_USAGE },
 };
 
@@ -762,6 +782,7 @@ async function main(argv: string[]): Promise<number> {
   let typeOption: string | undefined;
   let noType: boolean;
   let now: boolean;
+  let prOption: string | undefined;
   try {
     const parsed = parseArgs({
       args: argv,
@@ -796,6 +817,7 @@ async function main(argv: string[]): Promise<number> {
         "no-depends-on": { type: "boolean" },
         type: { type: "string" },
         "no-type": { type: "boolean" },
+        pr: { type: "string" },
       },
     });
     positionals = parsed.positionals;
@@ -828,6 +850,7 @@ async function main(argv: string[]): Promise<number> {
     typeOption = parsed.values.type;
     noType = parsed.values["no-type"] === true;
     now = parsed.values.now === true;
+    prOption = parsed.values.pr;
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n${USAGE}`);
     return 1;
@@ -994,11 +1017,13 @@ async function main(argv: string[]): Promise<number> {
       const question = a.question.replace(/^(?=.)/gm, "    ");
       const n = a.decisions.length;
       const more = n === 0 ? "" : `    (${n} decision${n === 1 ? "" : "s"}: switch ask show ${askLabel(a)})\n`;
-      const text = `Ask ${askLabel(a)} · ${a.kind} · task ${label({ id: a.taskId, project: a.taskProject })} · ${oneLine(a.taskDescription)}\n${question}\n${more}`;
+      const dismissed = a.dismissal === null ? "" : `    Approval dismissed: ${a.dismissal}\n`;
+      const text = `Ask ${askLabel(a)} · ${a.kind} · task ${label({ id: a.taskId, project: a.taskProject })} · ${oneLine(a.taskDescription)}\n${dismissed}${question}\n${more}`;
       return { createdAt: a.createdAt, text };
     });
     for (const p of paused) {
-      const text = `${label({ id: p.taskId, project: p.taskProject })}: ${p.line} · ${oneLine(p.taskDescription)}\n`;
+      const dismissed = p.dismissal === null ? "" : `    Approval dismissed: ${p.dismissal}\n`;
+      const text = `${label({ id: p.taskId, project: p.taskProject })}: ${p.line} · ${oneLine(p.taskDescription)}\n${dismissed}`;
       entries.push({ createdAt: p.createdAt, text });
     }
     entries.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -1055,6 +1080,7 @@ async function main(argv: string[]): Promise<number> {
     let task;
     let conversation;
     let pullRequests;
+    let approved;
     let docs;
     let creator;
     let dependsOn;
@@ -1068,6 +1094,7 @@ async function main(argv: string[]): Promise<number> {
       creator = task.createdBy === null ? undefined : getTask(db, task.createdBy);
       conversation = listConversation(db, task.id);
       pullRequests = listPullRequests(db, task.id);
+      approved = waitsToMerge(db, task.id);
       docs = listDocs(db, { task: task.id });
     } catch (err) {
       if (!(err instanceof UnknownTaskError)) throw err;
@@ -1106,7 +1133,13 @@ async function main(argv: string[]): Promise<number> {
     if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
     if (task.branch) lines.push(`Branch: ${task.branch}`);
     if (pullRequests.length > 0) {
-      lines.push("Pull requests:", ...pullRequests.map((p) => `  ${p.url}  ${p.state}`));
+      lines.push(
+        "Pull requests:",
+        ...pullRequests.map(
+          (p) => `  ${p.url}  ${p.state}${p.approvedHead === null ? "" : `  approved at ${shortHash(p.approvedHead)}`}`,
+        ),
+      );
+      if (approved) lines.push("Approved: waits to merge, not for you.");
     }
     if (docs.length > 0) {
       const width = Math.max(...docs.map((d) => String(d.id).length));
@@ -1194,6 +1227,7 @@ async function main(argv: string[]): Promise<number> {
             ? `Sent to ${name}. Its agent gets it when its current action ends.\n`
             : `Kept for ${name}. Its agent gets it when it next runs.\n`,
       );
+      for (const name of told.withdrawn) process.stdout.write(`Approval of ${name} withdrawn.\n`);
       if (now && !(told.outcome === "kept" && told.urgent)) {
         process.stdout.write(`No agent is working on ${name}, so --now changed nothing.\n`);
       }
@@ -1227,6 +1261,37 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     } catch (err) {
       const refused = err instanceof UnknownTaskError || err instanceof NoAgentWorkingError;
+      if (!refused) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    } finally {
+      db.close();
+    }
+  }
+
+  if (command === "task approve" || command === "task unapprove") {
+    const approving = command === "task approve";
+    const [id, ...extra] = rest;
+    const numbered = (text: string | undefined) => text !== undefined && /^[1-9]\d*$/.test(text);
+    if (!numbered(id) || extra.length > 0 || (prOption !== undefined && !numbered(prOption))) {
+      process.stderr.write(approving ? APPROVE_USAGE : UNAPPROVE_USAGE);
+      return 1;
+    }
+    const pr = prOption === undefined ? undefined : Number(prOption);
+    const db = openDatabase();
+    try {
+      if (approving) {
+        const { pullRequest, added } = approvePullRequest(db, Number(id), pr);
+        const at = `${pullRequestName(pullRequest.url)} at ${shortHash(pullRequest.approvedHead!)}`;
+        process.stdout.write(added ? `Approved ${at}.\n` : `Already approved: ${at}.\n`);
+      } else {
+        const { pullRequest } = withdrawApproval(db, Number(id), pr);
+        process.stdout.write(`Approval of ${pullRequestName(pullRequest.url)} withdrawn.\n`);
+      }
+      return 0;
+    } catch (err) {
+      const refused =
+        err instanceof UnknownTaskError || err instanceof ApprovalRefusedError || err instanceof TaskIsClosedError;
       if (!refused) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;

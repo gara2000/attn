@@ -590,6 +590,7 @@ describe("the board's API", () => {
         filedBy: null,
         seen: 0,
         heldBy: [],
+        approved: false,
       },
       {
         id: made.other,
@@ -604,6 +605,7 @@ describe("the board's API", () => {
         filedBy: null,
         seen: 0,
         heldBy: [],
+        approved: false,
       },
     ]);
   });
@@ -709,6 +711,8 @@ describe("the task's API", () => {
       dependsOn: [],
       neededBy: [],
       heldBy: [],
+      approved: false,
+      dismissal: null,
       createdAt: expect.any(String),
       title: "Fruit",
       description: DESCRIPTION,
@@ -754,7 +758,7 @@ describe("the task's API", () => {
       docs: [
         { id: expect.any(Number), title: "Plan", body: "## Steps\n\n1. Write the file", writtenBy: "agent", updatedAt: expect.any(String) },
       ],
-      pullRequests: [{ url: "https://github.com/acme/fruit/pull/7", state: "open" }],
+      pullRequests: [{ url: "https://github.com/acme/fruit/pull/7", number: 7, state: "open", head: null, approvedHead: null, approvedAt: null }],
     });
     for (const time of [body.stateSince, body.createdAt, body.conversation[1].createdAt]) {
       expect(new Date(time).toISOString()).toBe(time);
@@ -895,8 +899,8 @@ describe("the attention queue's API", () => {
     const { status, body } = await get(`${url}/api/asks`);
     expect(status).toBe(200);
     expect(body).toEqual([
-      { label: `${ids.first}-1`, taskId: ids.first, project: "demo", title: "Drinks", kind: "question", question: "Tea or **coffee**?", decisions: [], createdAt: expect.any(String) },
-      { label: `${ids.second}-1`, taskId: ids.second, project: "default", title: "Pets", kind: "question", question: "Cats or dogs?", decisions: [], createdAt: expect.any(String) },
+      { label: `${ids.first}-1`, taskId: ids.first, project: "demo", title: "Drinks", kind: "question", question: "Tea or **coffee**?", decisions: [], createdAt: expect.any(String), dismissal: null },
+      { label: `${ids.second}-1`, taskId: ids.second, project: "default", title: "Pets", kind: "question", question: "Cats or dogs?", decisions: [], createdAt: expect.any(String), dismissal: null },
     ]);
   });
 
@@ -910,7 +914,7 @@ describe("the attention queue's API", () => {
     });
     const url = await serve();
     expect((await get(`${url}/api/asks`)).body).toEqual([
-      { label: null, taskId: id, project: "default", title: "Fruit", line: "Paused by you", createdAt: expect.any(String) },
+      { label: null, taskId: id, project: "default", title: "Fruit", line: "Paused by you", createdAt: expect.any(String), dismissal: null },
     ]);
     expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({
       state: "attention",
@@ -919,7 +923,7 @@ describe("the attention queue's API", () => {
     });
     expect(await post(`${url}/api/tasks/${id}/messages`, { text: "go on" })).toMatchObject({
       status: 200,
-      body: { outcome: "resumed", id, project: "default", state: "ready" },
+      body: { outcome: "resumed", id, project: "default", state: "ready", withdrawn: [] },
     });
     expect((await get(`${url}/api/asks`)).body).toEqual([]);
     expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({
@@ -981,7 +985,7 @@ describe("the attention queue's API", () => {
       const url = await serve();
       expect(await post(`${url}/api/tasks/${id}/messages`, { ...said, ask: `${id}-1` })).toEqual({
         status: 200,
-        body: { outcome: "answered", label: `${id}-1`, id, project: "default", state: "ready" },
+        body: { outcome: "answered", label: `${id}-1`, id, project: "default", state: "ready", withdrawn: [] },
       });
       expect(answerOf(id)).toBe(answer);
       expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({ conversation: [{ status: "answered" }, { text: answer }] });
@@ -1024,7 +1028,7 @@ describe("the attention queue's API", () => {
     await events.next("build");
     const { status, body } = await post(`${url}/api/tasks/${id}/messages`, { text: "  tea\n" });
     expect(status).toBe(200);
-    expect(body).toEqual({ outcome: "answered", label: `${id}-1`, id, project: "default", state: "ready" });
+    expect(body).toEqual({ outcome: "answered", label: `${id}-1`, id, project: "default", state: "ready", withdrawn: [] });
     expect(snapshot()).toEqual([{ id, state: "ready", answers: ["tea"] }]);
     // The page hears of its own write like of any other.
     await events.next("changed");
@@ -1040,11 +1044,11 @@ describe("the attention queue's API", () => {
     expect((await post(`${url}/api/tasks/${ids.asking}/messages`, { text: "tea" })).body).toMatchObject({ outcome: "answered" });
     expect(await post(`${url}/api/tasks/${ids.asking}/messages`, { text: "with milk" })).toEqual({
       status: 200,
-      body: { outcome: "kept", id: ids.asking, project: "default", state: "ready" },
+      body: { outcome: "kept", id: ids.asking, project: "default", state: "ready", withdrawn: [] },
     });
     expect(await post(`${url}/api/tasks/${ids.backlog}/messages`, { text: "later" })).toEqual({
       status: 200,
-      body: { outcome: "kept", id: ids.backlog, project: "default", state: "backlog" },
+      body: { outcome: "kept", id: ids.backlog, project: "default", state: "backlog", withdrawn: [] },
     });
     expect(
       withDb((db) => listConversation(db, ids.asking).map((m) => ({ kind: m.kind, body: m.body, answer: m.answers !== null }))),
@@ -2185,7 +2189,7 @@ describe("talking to a task from the page", () => {
     const url = await serve();
     expect(await post(`${url}/api/tasks/${ids.doing}/messages`, { text: "stop that", now: true })).toEqual({
       status: 200,
-      body: { outcome: "kept", id: ids.doing, project: "default", state: "doing" },
+      body: { outcome: "kept", id: ids.doing, project: "default", state: "doing", withdrawn: [] },
     });
     expect(await post(`${url}/api/tasks/${ids.doing}/messages`, { text: "plain", now: false })).toMatchObject({ status: 200 });
     // With no agent at work, now changes nothing.

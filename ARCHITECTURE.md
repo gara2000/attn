@@ -28,6 +28,8 @@ Core owns:
 - The database file and every operation on it.
 - The types a task can have (`src/core/task-types.ts`: each one's name, routine, deliverable and kind of worktree).
 - The check of a typed task's hand-back (a registered pull request, a task doc `Findings`, or a task doc `Decision` or titled `ADR…`) and of a pull request registered on a type that hands back none.
+- The approval of a pull request (ADR 0009): on the pull request's row, the head commit and base branch last seen and the commit approved, with what refuses, withdraws and dismisses it, each a `system` line in the task's conversation.
+- The Attention rule, decided in one place (`WAITS_TO_MERGE` in `src/core/index.ts`): a task in Attention on a hand-back, or paused, whose open pull requests are all approved waits to merge, and every list and count of what waits for the developer leaves it out.
 - The turning of an agent's log lines into readable blocks (`src/core/watch.ts`, no terminal, so the page can show the same view).
 
 ### CLI
@@ -63,7 +65,8 @@ The daemon owns:
 - The per-run tokens.
 - Each task's git worktree (created, reused, removed), on its own branch (deleted after the worktree) or, for a type that hands back a doc, detached with no branch and removed with whatever is in it.
 - The check of registered pull requests that closes a task once its pull request is merged and nudges its agent when a check fails on it or it has merge conflicts (answering the task's open ask itself).
-- The system notifications (an ask recorded, a task failed).
+- The dismissal of an approval, in that check and written once (`dismiss` in `src/daemon/index.ts`): when the head is no longer the approved commit, or the pull request was closed without merging, the core removes the approval and writes the line, and the daemon notifies.
+- The system notifications (an ask recorded, a task failed, an approval dismissed).
 - The page listener (`src/daemon/page.ts`: Hono on 127.0.0.1, port 4747 or `SWITCH_PORT`), serving:
   - the page's files
   - the JSON API under `/api`, reading:
@@ -79,6 +82,8 @@ The daemon owns:
   - the JSON API under `/api`, changing, one `POST` per core operation:
     - `tasks/<number>/messages` (with `now`)
     - `tasks/<number>/pause`
+    - `tasks/<number>/approve`
+    - `tasks/<number>/unapprove`
     - `tasks` (create)
     - `tasks/<number>/ready`
     - `tasks/<number>/close`
@@ -108,6 +113,7 @@ Its actions are `POST`s to the API:
 
 - telling a task from the one message box of its page and of the Attention screen, which answers its open ask, resumes it when paused, is handed to its working agent, at once with Send now, or is kept for its next run
 - pausing a working task
+- approving a task's open pull request at the head commit shown, and withdrawing that approval
 - creating a task
 - making it ready
 - closing it as Done or Dropped
@@ -133,7 +139,7 @@ Its screens:
 - `Daemon → claude process` (started by the daemon, then talked to through `src/daemon/channel.ts`: lines on its standard input, its output read)
 - `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, edit_task and note tools, MCP over HTTP) → Core`
 - `Daemon → git` (worktrees, through `src/daemon/git.ts`)
-- `Daemon → gh` (pull request state and checks, read only, through `src/daemon/github.ts`)
+- `Daemon → gh` (pull request state, head, base branch and checks, read only, through `src/daemon/github.ts`)
 - `Daemon → notifier program` (through `src/daemon/notify.ts`)
 - `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`)
 - `CLI → daemon process`:

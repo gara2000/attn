@@ -33,6 +33,13 @@ import {
   PicksError,
   closeTask,
   countOpenTasks,
+  approvePullRequest,
+  withdrawApproval,
+  ApprovalRefusedError,
+  dismissalReason,
+  tasksWaitingToMerge,
+  waitsToMerge,
+  type PullRequest,
   DocBodyError,
   DocChangedError,
   DocTitleError,
@@ -110,8 +117,8 @@ export interface StatusResponse {
   startedAt: string;
   /** How many agents it runs at the same time. */
   maxAgents: number;
-  /** Open tasks per state, states with none left out. */
-  counts: { state: TaskState; count: number }[];
+  /** Open tasks per state, states with none left out; `approved` counts the tasks in Attention that wait to merge, which `attention` leaves out. */
+  counts: { state: TaskState | "approved"; count: number }[];
   /** Whether the daemon is keeping the Mac awake right now. */
   awake: AwakeState;
 }
@@ -181,6 +188,12 @@ export interface TaskCard {
    * and has never started. Empty when it is not held.
    */
   heldBy: TaskRef[];
+  /** Waits to merge, not for the developer (ADR 0009): in Attention on a hand-back or paused, every open pull request approved. */
+  approved: boolean;
+}
+
+function pullRequestSummary({ url, number, state, head, approvedHead, approvedAt }: PullRequest): PullRequestSummary {
+  return { url, number, state, head, approvedHead, approvedAt };
 }
 
 /** The task that filed a triage task, named as it is now: it may be closed, or in another project. */
@@ -298,7 +311,35 @@ export interface TaskDetail {
   /** The task's docs with their Markdown bodies, in the order they were made. */
   docs: { id: number; title: string; body: string; writtenBy: DocAuthor; updatedAt: string }[];
   /** Its registered pull requests, in the order they were registered. */
-  pullRequests: { url: string; state: PullRequestState }[];
+  pullRequests: PullRequestSummary[];
+  /** Waits to merge, not for the developer (ADR 0009): in Attention on a hand-back or paused, every open pull request approved. */
+  approved: boolean;
+  /** Why its approval was dismissed, while that is the last thing that happened to it; null otherwise. */
+  dismissal: string | null;
+}
+
+/** A pull request registered on a task, as the task page shows it. */
+export interface PullRequestSummary {
+  url: string;
+  /** Its number on GitHub: what `approve` and `unapprove` take as `pr`. */
+  number: number;
+  state: PullRequestState;
+  /** The head commit the daemon last saw; null until its first check, and approval is refused until then. */
+  head: string | null;
+  /** The commit the developer approved, and when; null when it is not approved. */
+  approvedHead: string | null;
+  approvedAt: string | null;
+}
+
+/** The body of `POST /api/tasks/<number>/approve` and `/unapprove`: `pr`, the pull request's number, when the task has several. */
+export const ApprovalRequest = z.strictObject({ pr: z.number().int().positive().optional() });
+export type ApprovalRequest = z.infer<typeof ApprovalRequest>;
+
+/** What `approve` and `unapprove` answer: the pull request as it is now. */
+export interface ApprovalResponse {
+  id: number;
+  project: string;
+  pullRequest: PullRequestSummary;
 }
 
 /**
@@ -318,6 +359,8 @@ export interface PausedSummary {
   line: string;
   /** When it was paused. */
   createdAt: string;
+  /** Why its approval was dismissed, shown above it; null when none was, or something happened since. */
+  dismissal: string | null;
 }
 
 /** An ask waiting for the developer. */
@@ -335,6 +378,8 @@ export interface OpenAskSummary {
   /** The decisions attached to it, in order; empty when it has none. */
   decisions: Decision[];
   createdAt: string;
+  /** Why the task's approval was dismissed, shown above the ask; null when none was, or something happened since. */
+  dismissal: string | null;
 }
 
 /**
@@ -360,9 +405,13 @@ export type MessageRequest = z.infer<typeof MessageRequest>;
  * `resumed`: what resumes a paused task, back in Ready too; `kept`:
  * context for the agent's next run) and the task as it is now.
  */
-export type MessageResponse =
+export type MessageResponse = (
   | { outcome: "answered"; label: string; id: number; project: string; state: TaskState }
-  | { outcome: "resumed" | "kept"; id: number; project: string; state: TaskState };
+  | { outcome: "resumed" | "kept"; id: number; project: string; state: TaskState }
+) & {
+  /** The pull requests whose approval the message withdrew, by name; empty when none was approved. */
+  withdrawn: string[];
+};
 
 /** What every route that changes a task answers: the task as it is now. */
 export interface TaskChanged {
@@ -602,6 +651,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
   }
   if (
     err instanceof TaskIsClosedError ||
+    err instanceof ApprovalRefusedError ||
     err instanceof AskNotWaitingError ||
     err instanceof TaskDoingError ||
     err instanceof NoAgentWorkingError ||
@@ -735,6 +785,7 @@ export function pageApp(
     try {
       const held = listHeld(db);
       const seen = triageSeenCounts(db);
+      const approved = tasksWaitingToMerge(db);
       return c.json(
         listTasks(db, { project, closed }).map((t) => ({
           id: t.id,
@@ -749,6 +800,7 @@ export function pageApp(
           filedBy: filedBy(db, t),
           seen: seen.get(t.id) ?? 0,
           heldBy: held.get(t.id) ?? [],
+          approved: approved.has(t.id),
         })) satisfies TaskCard[],
       );
     } catch (err) {
@@ -798,7 +850,9 @@ export function pageApp(
           writtenBy,
           updatedAt,
         })),
-        pullRequests: listPullRequests(db, id).map(({ url, state }) => ({ url, state })),
+        pullRequests: listPullRequests(db, id).map(pullRequestSummary),
+        approved: waitsToMerge(db, id),
+        dismissal: dismissalReason(db, id),
       } satisfies TaskDetail);
     } catch (err) {
       if (err instanceof UnknownTaskError) return noSuchTask();
@@ -821,7 +875,7 @@ export function pageApp(
   });
 
   // The attention queue: every open ask whose task waits in Attention and every paused
-  // task, oldest first, across projects. Read in one transaction, so a task resumed and
+  // task, oldest first, across projects, less the tasks that wait to merge (the core's rule). Read in one transaction, so a task resumed and
   // asking again meanwhile is there once.
   app.get("/api/asks", (c) => {
     let waiting: WaitingSummary[];
@@ -836,6 +890,7 @@ export function pageApp(
         question: a.question,
         decisions: a.decisions,
         createdAt: a.createdAt,
+        dismissal: a.dismissal,
       }));
       const paused = listPaused(db).map((p): PausedSummary => ({
         label: null,
@@ -844,6 +899,7 @@ export function pageApp(
         title: taskTitle(p.taskDescription),
         line: p.line,
         createdAt: p.createdAt,
+        dismissal: p.dismissal,
       }));
       waiting = [...asks, ...paused].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     } finally {
@@ -880,13 +936,34 @@ export function pageApp(
       const { id, project, state } = told.task;
       return c.json(
         (told.outcome === "answered"
-          ? { outcome: "answered", label: told.label, id, project, state }
-          : { outcome: told.outcome, id, project, state }) satisfies MessageResponse,
+          ? { outcome: "answered", label: told.label, id, project, state, withdrawn: told.withdrawn }
+          : { outcome: told.outcome, id, project, state, withdrawn: told.withdrawn }) satisfies MessageResponse,
       );
     } catch (err) {
       return refused(err);
     }
   });
+
+  // Approve a task's open pull request at the head last seen, and withdraw that
+  // approval, as `switch task approve` and `unapprove` do.
+  for (const [action, change] of [
+    ["approve", approvePullRequest],
+    ["unapprove", withdrawApproval],
+  ] as const) {
+    app.post(`/api/tasks/:number/${action}`, async (c) => {
+      const parsed = ApprovalRequest.safeParse(await body(c));
+      if (!parsed.success) return badBody();
+      const text = c.req.param("number");
+      const number = taskNumber(text);
+      if (number === undefined) return c.json({ error: `No such task: ${text}` } satisfies ErrorResponse, 404);
+      try {
+        const { task, pullRequest } = change(db, number, parsed.data.pr);
+        return c.json({ id: task.id, project: task.project, pullRequest: pullRequestSummary(pullRequest) } satisfies ApprovalResponse);
+      } catch (err) {
+        return refused(err);
+      }
+    });
+  }
 
   const changed = (task: { id: number; project: string; state: TaskState }) =>
     Response.json({ id: task.id, project: task.project, state: task.state } satisfies TaskChanged);

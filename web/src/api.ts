@@ -32,6 +32,8 @@ import type {
   TaskDetail,
   TaskTypeSummary,
   WaitingSummary,
+  ApprovalRequest,
+  ApprovalResponse,
 } from "../../src/daemon/page.js";
 
 export type {
@@ -176,6 +178,14 @@ export const asksQuery = {
 /** Tell task `id` something: waiting on a question, it is the answer and the agent resumes; paused, it resumes the agent; with its agent at work, the agent gets it when its current action ends, or with `now` at once; otherwise it is kept for its next run. */
 export const tellTask = (id: number, text: string, now = false) =>
   postJson<MessageResponse>(`/api/tasks/${id}/messages`, { text, ...(now && { now }) } satisfies MessageRequest);
+
+/** Approve the open pull request numbered `pr` of task `id`, at the head commit the daemon last saw. */
+export const approvePullRequest = (id: number, pr: number) =>
+  postJson<ApprovalResponse>(`/api/tasks/${id}/approve`, { pr } satisfies ApprovalRequest);
+
+/** Withdraw the approval of the pull request numbered `pr` of task `id`. */
+export const withdrawApproval = (id: number, pr: number) =>
+  postJson<ApprovalResponse>(`/api/tasks/${id}/unapprove`, { pr } satisfies ApprovalRequest);
 
 /** Pause a working task: its agent is stopped, and the next message resumes it. */
 export const pauseTask = (id: number) => postJson<TaskChanged>(`/api/tasks/${id}/pause`, {} satisfies PauseRequest);

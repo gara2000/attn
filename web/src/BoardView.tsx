@@ -87,6 +87,11 @@ function Card({ task, now }: { task: TaskCard; now: number }) {
         </Link>
       </p>
       <HeldLine heldBy={task.heldBy} />
+      {task.approved && (
+        <p data-field="approved" className="mt-1 text-xs font-medium text-emerald-800" title="Its pull request is approved: it waits to merge, not for you">
+          ✓ Approved
+        </p>
+      )}
       {(task.type !== null || task.filedBy !== null || task.folder !== null || task.model !== null) && (
         <div className="mt-2 flex flex-wrap gap-1 text-xs text-slate-600">
           <TypeBadge type={task.type} className="px-1.5 py-0.5" />

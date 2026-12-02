@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   tellTask,
   listConversation,
+  approvePullRequest,
   readyTask,
   claimNextReadyTask,
   closeTask,
@@ -1648,7 +1649,107 @@ describe("daemon and pull requests", () => {
     expect(call.result!.isError).toBeFalsy();
     await until(() => ghCalls().length > 1, "gh to be asked twice");
     expect(stateOf(1).state).toBe("attention");
-    expect(ghCalls()[0]).toEqual(["pr", "view", ONE, "--json", "state,headRefOid,statusCheckRollup,mergeable"]);
+    expect(ghCalls()[0]).toEqual(["pr", "view", ONE, "--json", "state,headRefOid,baseRefName,statusCheckRollup,mergeable"]);
+  });
+
+  describe("an approved pull request (ADR 0009)", () => {
+    const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
+    const HEAD = "abc1234" + "0".repeat(33);
+    const NEXT = "def5678" + "1".repeat(33);
+    const open = (headRefOid: string) => ({ state: "OPEN", headRefOid, baseRefName: "develop", statusCheckRollup: [], mergeable: "MERGEABLE" });
+    let notified: string;
+    const notifications = (): string[][] =>
+      existsSync(notified)
+        ? readFileSync(notified, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))
+        : [];
+    const inDb = <T>(use: (db: ReturnType<typeof openDatabase>) => T): T => {
+      const db = openDatabase();
+      try {
+        return use(db);
+      } finally {
+        db.close();
+      }
+    };
+    const pr = () => inDb((db) => listPullRequests(db, 1)[0]!);
+    const systemLines = () => inDb((db) => listConversation(db, 1).filter((m) => m.kind === "system").map((m) => m.body));
+    const waitingForYou = () => inDb((db) => listOpenAsks(db).map((a) => [a.taskId, a.dismissal]));
+
+    beforeEach(() => {
+      notified = join(home, "notified.jsonl");
+      delete process.env.SWITCH_NOTIFY;
+      process.env.SWITCH_NOTIFY_CMD = FAKE_NOTIFIER;
+      process.env.FAKE_NOTIFIER_RECORD = notified;
+    });
+
+    // Task 1 handed back with its pull request at HEAD, seen by the check, then approved.
+    async function approved(): Promise<void> {
+      github({ [ONE]: open(HEAD) });
+      runs({ pullRequests: [ONE], ask: "ready to check", askKind: "handback" });
+      addTask("x");
+      await start();
+      await until(waiting(1), "task 1 to wait");
+      await until(() => pr().head === HEAD, "the head to be recorded");
+      expect(pr()).toMatchObject({ head: HEAD, base: "develop", approvedHead: null });
+      inDb((db) => approvePullRequest(db, 1));
+      expect(waitingForYou()).toEqual([]);
+    }
+
+    it("stays approved while the head is the approved commit, across a restart of the daemon", async () => {
+      await approved();
+      await rounds(5);
+      await daemons.pop()!.stop();
+      expect(pr()).toMatchObject({ approvedHead: HEAD, base: "develop" });
+      await start();
+      await rounds(5);
+      expect(pr().approvedHead).toBe(HEAD);
+      expect(waitingForYou()).toEqual([]);
+      expect(stateOf(1).state).toBe("attention");
+      expect(said("approval dismissed")).toEqual([]);
+      expect(notifications().filter(([title]) => title!.includes("approval dismissed"))).toEqual([]);
+    });
+
+    it("is dismissed when the head moves: a line in the conversation, a notification, the task back in the queue with the reason, no agent run", async () => {
+      await approved();
+      github({ [ONE]: open(NEXT) });
+      await until(() => pr().approvedHead === null, "the approval to be dismissed");
+      const reason = "the head of acme/widgets#1 moved from abc1234, the commit approved, to def5678";
+      expect(pr()).toMatchObject({ head: NEXT, approvedAt: null });
+      expect(systemLines()).toEqual(["Approved acme/widgets#1 at abc1234", `Approval dismissed: ${reason}`]);
+      expect(waitingForYou()).toEqual([[1, reason]]);
+      await until(() => notifications().some(([title]) => title === "Switch — task 1: approval dismissed"), "the notification");
+      expect(notifications().filter(([title]) => title === "Switch — task 1: approval dismissed")).toEqual([
+        ["Switch — task 1: approval dismissed", reason],
+      ]);
+      await rounds(5);
+      expect(said(`Task 1: approval dismissed: ${reason}`)).toHaveLength(1);
+      expect(systemLines()).toHaveLength(2);
+      expect(stateOf(1).state).toBe("attention");
+      expect(records().filter((r) => r.event === "start")).toHaveLength(1);
+
+      // Approved again at the new head: it is a new approval, and it holds.
+      inDb((db) => approvePullRequest(db, 1));
+      await rounds(5);
+      expect(pr().approvedHead).toBe(NEXT);
+      expect(waitingForYou()).toEqual([]);
+    });
+
+    it("is dismissed when the pull request is closed without merging", async () => {
+      await approved();
+      github({ [ONE]: "CLOSED" });
+      await until(() => pr().approvedHead === null, "the approval to be dismissed");
+      const reason = "acme/widgets#1 was closed without merging";
+      expect(systemLines().at(-1)).toBe(`Approval dismissed: ${reason}`);
+      expect(waitingForYou()).toEqual([[1, reason]]);
+      await until(() => notifications().some(([title]) => title === "Switch — task 1: approval dismissed"), "the notification");
+      expect(pr().state).toBe("closed");
+    });
+
+    it("is not dismissed by a merge, which closes the task", async () => {
+      await approved();
+      github({ [ONE]: "MERGED" });
+      await until(() => stateOf(1).state === "done", "task 1 to be done");
+      expect(systemLines()).toEqual(["Approved acme/widgets#1 at abc1234"]);
+    });
   });
 
   it("takes a duplicate without an error and refuses a bad link, failing nothing", async () => {

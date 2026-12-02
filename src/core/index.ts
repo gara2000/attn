@@ -322,6 +322,15 @@ const MIGRATIONS: string[] = [
    DROP TRIGGER messages_fixed;
    CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions, urgent, resumes, seen_by ON messages
    BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END`,
+  // The approval of a pull request (ADR 0009, decision 2): the head commit and base
+  // branch the daemon last saw on GitHub, recorded on every round of its check, and
+  // the developer's approval, which is of one commit: approved_head (NULL: not
+  // approved) and when it was given. Its history is the system lines of the task's
+  // conversation; nothing else is stored.
+  `ALTER TABLE pull_requests ADD COLUMN head TEXT;
+   ALTER TABLE pull_requests ADD COLUMN base TEXT;
+   ALTER TABLE pull_requests ADD COLUMN approved_head TEXT;
+   ALTER TABLE pull_requests ADD COLUMN approved_at TEXT`,
 ];
 
 export function switchHome(): string {
@@ -941,12 +950,18 @@ export function listTaskDirs(db: DatabaseSync, project: string): string[] {
   return rows.map((r) => r.dir);
 }
 
-/** How many open tasks are in each open state, in the order backlog, ready, doing, attention, failed; states with none are left out. */
-export function countOpenTasks(db: DatabaseSync): { state: TaskState; count: number }[] {
+/**
+ * How many open tasks are in each open state, in the order backlog, ready, doing, attention, approved, failed; states with none are left out.
+ * `approved` is not a state: it counts the tasks in Attention that wait to merge, not for the developer (`waitsToMerge`), which `attention` leaves out.
+ */
+export function countOpenTasks(db: DatabaseSync): { state: TaskState | "approved"; count: number }[] {
   const rows = db
-    .prepare("SELECT state, count(*) AS count FROM tasks WHERE state NOT IN ('done','dropped') GROUP BY state")
-    .all() as { state: TaskState; count: number }[];
-  const order: TaskState[] = ["backlog", "ready", "doing", "attention", "failed"];
+    .prepare(
+      `SELECT CASE WHEN ${WAITS_TO_MERGE} THEN 'approved' ELSE t.state END AS state, count(*) AS count
+       FROM tasks t WHERE t.state NOT IN ('done','dropped') GROUP BY 1`,
+    )
+    .all() as { state: TaskState | "approved"; count: number }[];
+  const order: (TaskState | "approved")[] = ["backlog", "ready", "doing", "attention", "approved", "failed"];
   return order.flatMap((state) => {
     const row = rows.find((r) => r.state === state);
     return row ? [{ state, count: Number(row.count) }] : [];
@@ -1574,16 +1589,20 @@ export interface PausedTask {
   line: string;
   /** When it was paused. */
   createdAt: string;
+  /** Why its approval was dismissed, when that is the last thing that happened to it (`dismissalReason`); null otherwise. */
+  dismissal: string | null;
 }
 
 // Every paused task, oldest pause first. Paused is not stored: it is being in
 // Attention with no open question, and pausing is the only way there without one.
+// One that waits to merge (`waitsToMerge`) does not wait for the developer and is left out.
 export function listPaused(db: DatabaseSync): PausedTask[] {
   const rows = db
     .prepare(
       `SELECT t.id, t.description, t.state_since, p.name AS project
        FROM tasks t JOIN projects p ON p.id = t.project_id
        WHERE t.state = 'attention' AND NOT EXISTS (SELECT 1 FROM messages q WHERE q.task_id = t.id AND ${OPEN_Q})
+         AND NOT (${WAITS_TO_MERGE})
        ORDER BY t.state_since ASC, t.id ASC`,
     )
     .all() as { id: number; description: string; state_since: string; project: string }[];
@@ -1593,6 +1612,7 @@ export function listPaused(db: DatabaseSync): PausedTask[] {
     taskProject: r.project,
     line: PAUSED_LINE,
     createdAt: r.state_since,
+    dismissal: dismissalReason(db, r.id),
   }));
 }
 
@@ -1666,6 +1686,8 @@ export interface OpenAsk extends Ask {
   taskDescription: string;
   /** The name of the task's project. */
   taskProject: string;
+  /** Why the task's approval was dismissed, when that happened after this ask (`dismissalReason`); null otherwise. */
+  dismissal: string | null;
 }
 
 export class EmptyQuestionError extends Error {
@@ -1914,16 +1936,23 @@ export function openAskFor(db: DatabaseSync, taskId: number): Ask | undefined {
 // Every open ask whose task is waiting in Attention, oldest first, with its task's
 // description. The open ask of a closed task stays in the table but is not listed.
 // With `kind`, only the asks of that kind; one recorded before kinds existed is a `question`.
+// A task that waits to merge (`waitsToMerge`) does not wait for the developer: its hand-back is left out.
 export function listOpenAsks(db: DatabaseSync, kind?: AskKind): OpenAsk[] {
   if (kind !== undefined && !ASK_KINDS.includes(kind)) throw new UnknownAskKindError(kind);
   const rows = db
     .prepare(
       `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, t.description, p.name AS project
        FROM messages q JOIN tasks t ON t.id = q.task_id JOIN projects p ON p.id = t.project_id
-       WHERE ${OPEN_Q} AND t.state = 'attention' AND (? IS NULL OR COALESCE(q.ask_kind, 'question') = ?) ORDER BY q.id ASC`,
+       WHERE ${OPEN_Q} AND t.state = 'attention' AND NOT (${WAITS_TO_MERGE})
+         AND (? IS NULL OR COALESCE(q.ask_kind, 'question') = ?) ORDER BY q.id ASC`,
     )
     .all(kind ?? null, kind ?? null) as unknown as (AskRow & { description: string; project: string })[];
-  return rows.map((r) => ({ ...toAsk(r), taskDescription: r.description, taskProject: r.project }));
+  return rows.map((r) => ({
+    ...toAsk(r),
+    taskDescription: r.description,
+    taskProject: r.project,
+    dismissal: dismissalReason(db, r.task_id),
+  }));
 }
 
 export interface AnsweredAsk extends Ask {
@@ -2087,10 +2116,14 @@ export class TaskIsClosedError extends Error {
  * paused it (`resumed`, back in Ready too), or context kept for its next run (`kept`; `running` when an agent is at work on it now; `urgent` when it cuts in on
  * that agent).
  */
-export type TellResult =
+type Told =
   | { outcome: "answered"; task: Task; label: string; answer: string }
   | { outcome: "resumed"; task: Task }
   | { outcome: "kept"; task: Task; running: boolean; urgent: boolean };
+export type TellResult = Told & {
+  /** The pull requests whose approval the message withdrew, by name (`owner/repo#12`); empty when none was approved. */
+  withdrawn: string[];
+};
 
 /** An answer given by choosing options, with words of the developer's own if they add any. */
 export interface PickedAnswer {
@@ -2141,6 +2174,7 @@ export function taskSituation(db: DatabaseSync, task: Task): Situation {
 // are composed into its text here, and refused when no question waits, or when
 // they name a question (`ask`) other than the one waiting. `now` makes a message to a
 // working agent urgent, to be handed over at once; for any other task it changes nothing.
+// Any message withdraws the approvals of the task's pull requests (ADR 0009), in the same transaction.
 export function tellTask(
   db: DatabaseSync,
   taskId: number,
@@ -2161,7 +2195,7 @@ export function tellTask(
     const body =
       typeof message === "string" ? message.trim() : composeAnswer(ask!.decisions, message.picks, message.comment);
     if (body === "") throw new EmptyMessageError();
-    let result: TellResult;
+    let result: Told;
     if (ask !== undefined) {
       storeAnswer(db, { id: ask.id, task_id: ask.taskId, seq: ask.seq }, body);
       result = { outcome: "answered", task: getTask(db, taskId), label: askLabel(ask), answer: body };
@@ -2175,8 +2209,10 @@ export function tellTask(
       db.prepare("INSERT INTO messages (task_id, kind, body, urgent) VALUES (?, 'developer', ?, ?)").run(taskId, body, urgent ? 1 : 0);
       result = { outcome: "kept", task, running, urgent };
     }
+    // Whatever the message is, the agent may push because of it: what was approved may not be what merges.
+    const withdrawn = withdrawApprovals(db, taskId, undefined, ": you sent a message");
     db.exec("COMMIT");
-    return result;
+    return { ...result, withdrawn };
   } catch (err) {
     db.exec("ROLLBACK");
     throw err;
@@ -2212,8 +2248,18 @@ export interface PullRequest {
   id: number;
   taskId: number;
   url: string;
+  /** Its number on GitHub, the end of its link. */
+  number: number;
   state: PullRequestState;
   createdAt: string;
+  /** The head commit the daemon last saw on GitHub; null until its first round. */
+  head: string | null;
+  /** The base branch the daemon last saw on GitHub; null until its first round. */
+  base: string | null;
+  /** The commit the developer approved; null when it is not approved. */
+  approvedHead: string | null;
+  /** When the approval was given; null when it is not approved. */
+  approvedAt: string | null;
 }
 
 interface PullRequestRow {
@@ -2222,12 +2268,39 @@ interface PullRequestRow {
   url: string;
   state: PullRequestState;
   created_at: string;
+  head: string | null;
+  base: string | null;
+  approved_head: string | null;
+  approved_at: string | null;
 }
 
-const PR_COLUMNS = "id, task_id, url, state, created_at";
+const PR_COLUMN_NAMES = ["id", "task_id", "url", "state", "created_at", "head", "base", "approved_head", "approved_at"];
+const PR_COLUMNS = PR_COLUMN_NAMES.join(", ");
 
 function toPullRequest(r: PullRequestRow): PullRequest {
-  return { id: r.id, taskId: r.task_id, url: r.url, state: r.state, createdAt: r.created_at };
+  return {
+    id: r.id,
+    taskId: r.task_id,
+    url: r.url,
+    number: Number(/\/pull\/(\d+)$/.exec(r.url)?.[1] ?? 0),
+    state: r.state,
+    createdAt: r.created_at,
+    head: r.head,
+    base: r.base,
+    approvedHead: r.approved_head,
+    approvedAt: r.approved_at,
+  };
+}
+
+/** A pull request's name as GitHub writes it, `owner/repo#12`; any other link as it is. */
+export function pullRequestName(url: string): string {
+  const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/.exec(url);
+  return m === null ? url : `${m[1]}#${m[2]}`;
+}
+
+/** A commit's short hash: its first seven characters. */
+export function shortHash(commit: string): string {
+  return commit.slice(0, 7);
 }
 
 const PULL_REQUEST_URL = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*$/;
@@ -2308,7 +2381,7 @@ export function listPullRequests(db: DatabaseSync, taskId: number): PullRequest[
 export function openPullRequestsOfOpenTasks(db: DatabaseSync): PullRequest[] {
   const rows = db
     .prepare(
-      `SELECT p.id, p.task_id, p.url, p.state, p.created_at
+      `SELECT ${PR_COLUMN_NAMES.map((c) => `p.${c}`).join(", ")}
        FROM pull_requests p JOIN tasks t ON t.id = p.task_id
        WHERE p.state = 'open' AND t.state NOT IN ('done','dropped') ORDER BY p.id ASC`,
     )
@@ -2316,9 +2389,206 @@ export function openPullRequestsOfOpenTasks(db: DatabaseSync): PullRequest[] {
   return rows.map(toPullRequest);
 }
 
-// Record what GitHub says of a pull request.
-export function recordPullRequestState(db: DatabaseSync, id: number, state: PullRequestState): void {
-  db.prepare("UPDATE pull_requests SET state = ? WHERE id = ?").run(state, id);
+// Record what GitHub says of a pull request: its state and, when GitHub gave them,
+// its head commit and base branch. What it did not give keeps its last value.
+export function recordPullRequestStatus(
+  db: DatabaseSync,
+  id: number,
+  status: { state: PullRequestState; head?: string; base?: string },
+): void {
+  db.prepare("UPDATE pull_requests SET state = ?, head = COALESCE(?, head), base = COALESCE(?, base) WHERE id = ?").run(
+    status.state,
+    status.head ?? null,
+    status.base ?? null,
+    id,
+  );
+}
+
+// The Attention rule (ADR 0009, decision 2), on a task named `t`: it waits to merge,
+// not for the developer, when it is in Attention on a hand-back or paused (no open
+// question of another kind), it has an open pull request, and every open one is
+// approved. Every list of what waits for the developer leaves such a task out, and
+// this is the one place that says which.
+const WAITS_TO_MERGE = `(t.state = 'attention'
+  AND EXISTS (SELECT 1 FROM pull_requests w WHERE w.task_id = t.id AND w.state = 'open')
+  AND NOT EXISTS (SELECT 1 FROM pull_requests w WHERE w.task_id = t.id AND w.state = 'open' AND w.approved_head IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM messages q WHERE q.task_id = t.id AND ${OPEN_Q} AND COALESCE(q.ask_kind, 'question') <> 'handback'))`;
+
+/** Whether a task waits to merge and not for the developer: the Attention rule, for one task. */
+export function waitsToMerge(db: DatabaseSync, taskId: number): boolean {
+  return db.prepare(`SELECT 1 FROM tasks t WHERE t.id = ? AND ${WAITS_TO_MERGE}`).get(taskId) !== undefined;
+}
+
+/** The open tasks that wait to merge (`waitsToMerge`), by id. */
+export function tasksWaitingToMerge(db: DatabaseSync): Set<number> {
+  const rows = db.prepare(`SELECT t.id FROM tasks t WHERE ${WAITS_TO_MERGE}`).all() as { id: number }[];
+  return new Set(rows.map((r) => r.id));
+}
+
+// The lines Switch writes in a task's conversation about an approval: together they
+// are its history, and the last of them says where it stands.
+const approvedLine = (name: string, head: string): string => `Approved ${name} at ${shortHash(head)}`;
+const withdrawnLine = (name: string, why: string): string => `Approval of ${name} withdrawn${why}`;
+/** How the line of a dismissal starts; its reason follows. */
+export const DISMISSED_LINE_START = "Approval dismissed: ";
+
+/** An approval, or its withdrawal, that cannot be done; the message says why and what to do. */
+export class ApprovalRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ApprovalRefusedError";
+  }
+}
+
+// The pull request of a task that an approval or a withdrawal is about: the one
+// numbered `number`, or the only one of `candidates` when no number is given.
+function pullRequestOf(
+  task: Task,
+  all: PullRequest[],
+  candidates: PullRequest[],
+  number: number | undefined,
+  none: string,
+): PullRequest {
+  const name = `${task.project}#${task.id}`;
+  if (number !== undefined) {
+    const pr = all.find((p) => p.number === number);
+    if (pr === undefined) {
+      const known = all.length === 0 ? "it has none" : `it has ${all.map((p) => pullRequestName(p.url)).join(", ")}`;
+      throw new ApprovalRefusedError(`${name} has no pull request numbered ${number}: ${known}.`);
+    }
+    return pr;
+  }
+  if (candidates.length === 0) throw new ApprovalRefusedError(`${name} ${none}.`);
+  if (candidates.length > 1) {
+    throw new ApprovalRefusedError(
+      `${name} has several: ${candidates.map((p) => pullRequestName(p.url)).join(", ")}. Say which with --pr <number>.`,
+    );
+  }
+  return candidates[0]!;
+}
+
+// Approve a task's open pull request (ADR 0009): record the commit approved, which
+// is the head the daemon last saw, and when, with a line in the task's conversation.
+// `number` says which when the task has several open ones. Refused when no head is
+// recorded yet, when the pull request is not open, when the task is closed, and while
+// its agent works (it may be about to push). Approving again the commit already
+// approved changes nothing: `added` is then false, and its place in time is kept.
+export function approvePullRequest(
+  db: DatabaseSync,
+  taskId: number,
+  number?: number,
+): { task: Task; pullRequest: PullRequest; added: boolean } {
+  return inTransaction(db, () => {
+    const task = getTask(db, taskId);
+    const all = listPullRequests(db, taskId);
+    const pr = pullRequestOf(
+      task,
+      all,
+      all.filter((p) => p.state === "open"),
+      number,
+      "has no open pull request to approve",
+    );
+    const name = pullRequestName(pr.url);
+    if (pr.state !== "open") throw new ApprovalRefusedError(`${name} is ${pr.state}, not open: there is nothing to approve.`);
+    if (task.state === "done" || task.state === "dropped") throw new TaskIsClosedError(task);
+    if (task.state === "doing") {
+      throw new ApprovalRefusedError(
+        `An agent is working on ${task.project}#${task.id} and may be about to push: approve ${name} once it hands back.`,
+      );
+    }
+    if (pr.head === null) {
+      throw new ApprovalRefusedError(
+        `The head commit of ${name} is not known yet: the daemon records it on its next check of pull requests (about a minute, while it runs). Try again then.`,
+      );
+    }
+    if (pr.approvedHead === pr.head) return { task, pullRequest: pr, added: false };
+    db.prepare(`UPDATE pull_requests SET approved_head = ?, approved_at = ${NOW} WHERE id = ?`).run(pr.head, pr.id);
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(taskId, approvedLine(name, pr.head));
+    return { task, pullRequest: listPullRequests(db, taskId).find((p) => p.id === pr.id)!, added: true };
+  });
+}
+
+// Remove the approvals of a task's pull requests (of the one numbered `number`, or of
+// all), each with a line saying `why`. Inside the caller's transaction. Returns their names.
+function withdrawApprovals(db: DatabaseSync, taskId: number, number: number | undefined, why: string): string[] {
+  const approved = listPullRequests(db, taskId).filter(
+    (p) => p.approvedHead !== null && (number === undefined || p.number === number),
+  );
+  for (const pr of approved) {
+    db.prepare("UPDATE pull_requests SET approved_head = NULL, approved_at = NULL WHERE id = ?").run(pr.id);
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(
+      taskId,
+      withdrawnLine(pullRequestName(pr.url), why),
+    );
+  }
+  return approved.map((p) => pullRequestName(p.url));
+}
+
+// The developer withdraws an approval: of the pull request numbered `number`, or of
+// the task's only approved one. Refused when there is none to withdraw.
+export function withdrawApproval(
+  db: DatabaseSync,
+  taskId: number,
+  number?: number,
+): { task: Task; pullRequest: PullRequest } {
+  return inTransaction(db, () => {
+    const task = getTask(db, taskId);
+    const all = listPullRequests(db, taskId);
+    const pr = pullRequestOf(
+      task,
+      all,
+      all.filter((p) => p.approvedHead !== null),
+      number,
+      "has no approved pull request",
+    );
+    if (pr.approvedHead === null) throw new ApprovalRefusedError(`${pullRequestName(pr.url)} is not approved.`);
+    withdrawApprovals(db, taskId, pr.number, " by you");
+    return { task, pullRequest: { ...pr, approvedHead: null, approvedAt: null } };
+  });
+}
+
+// Dismiss the approval of a pull request (ADR 0009, decision 2): remove it and say
+// why in the task's conversation, together or not at all. The one mechanism for
+// every reason. With `approvedHead`, only the approval of that commit is dismissed:
+// one withdrawn or given again since the caller read it stays as it is. With null,
+// whatever approval it has, for a reason that holds for any commit (it was closed).
+// Returns the task when an approval was dismissed, undefined when there was none.
+export function dismissApproval(
+  db: DatabaseSync,
+  pullRequestId: number,
+  approvedHead: string | null,
+  reason: string,
+): { taskId: number } | undefined {
+  return inTransaction(db, () => {
+    const row = db
+      .prepare(
+        `UPDATE pull_requests SET approved_head = NULL, approved_at = NULL
+         WHERE id = ? AND approved_head IS NOT NULL AND (? IS NULL OR approved_head = ?) RETURNING task_id`,
+      )
+      .get(pullRequestId, approvedHead, approvedHead) as { task_id: number } | undefined;
+    if (row === undefined) return undefined;
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(
+      row.task_id,
+      DISMISSED_LINE_START + reason,
+    );
+    return { taskId: row.task_id };
+  });
+}
+
+// Why a task's approval was dismissed, to show above what it waits on: the reason of
+// its last approval line when that line is a dismissal and no question was asked
+// since. Null once it is approved again, the approval withdrawn, or its agent has
+// asked something newer. Read from the conversation: nothing else records it.
+export function dismissalReason(db: DatabaseSync, taskId: number): string | null {
+  const last = db
+    .prepare(
+      `SELECT id, body FROM messages WHERE task_id = ? AND kind = 'system'
+         AND (body LIKE 'Approved %' OR body LIKE 'Approval %') ORDER BY id DESC LIMIT 1`,
+    )
+    .get(taskId) as { id: number; body: string } | undefined;
+  if (last === undefined || !last.body.startsWith(DISMISSED_LINE_START)) return null;
+  const later = db.prepare("SELECT 1 FROM messages WHERE task_id = ? AND kind = 'question' AND id > ?").get(taskId, last.id);
+  return later === undefined ? last.body.slice(DISMISSED_LINE_START.length) : null;
 }
 
 /** How many times one pull request's failed checks may nudge its task's agent. */

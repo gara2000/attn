@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
-import { editTask, isNotFound, taskQuery, type ConversationMessage, type TaskDetail } from "./api.js";
+import { approvePullRequest, editTask, isNotFound, taskQuery, withdrawApproval, type ConversationMessage, type TaskDetail } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { AddDependency, DependsOn, NeededBy, TaskLink } from "./Dependencies.js";
-import { AskKindBadge, BUTTON, MessageBox, PLAIN } from "./MessageBox.js";
+import { AskKindBadge, BUTTON, Dismissal, MessageBox, PLAIN } from "./MessageBox.js";
 import { DeleteDoc } from "./DocView.js";
 import { writer } from "./DocsView.js";
 import { Markdown } from "./Markdown.js";
@@ -336,6 +336,10 @@ function HeldBy({ heldBy }: { heldBy: TaskDetail["heldBy"] }) {
 
 const CALLOUT = "mt-4 rounded border p-3";
 
+/** The task's approved pull requests, by name: what a message to it would withdraw. */
+const approvedNames = (task: TaskDetail): string[] =>
+  task.pullRequests.filter((pr) => pr.approvedHead !== null).map((pr) => pullRequestLabel(pr.url));
+
 /** What is typed in the message box, kept by the page because the box moves between the callout and the conversation. */
 type Draft = [string, (text: string) => void];
 
@@ -349,18 +353,19 @@ function Callout({ task, now, draft }: { task: TaskDetail; now: number; draft: D
   if (question !== undefined) {
     return (
       <div data-callout="attention" className={`${CALLOUT} ${stateCallout("attention")}`}>
+        <Dismissal reason={task.dismissal} />
         <div data-message="question" data-ask={question.label} className="rounded border border-amber-200 bg-white">
           <div className="p-3">
             <QuestionText message={question} now={now} />
           </div>
           <p data-waiting className="rounded-b border-t border-amber-200 bg-amber-100 px-3 py-2 text-sm font-medium text-amber-900">
-            Waiting for you
+            {task.approved ? "Approved: waits to merge, not for you" : "Waiting for you"}
           </p>
         </div>
         <div data-box className="mt-3">
           {/* An open question often needs a doc read first: the task's docs, one click from the box. */}
           <DocsToRead task={task} />
-          <MessageBox task={task} situation="question" question={question} where="above" draft={draft} />
+          <MessageBox task={task} situation="question" question={question} where="above" draft={draft} withdraws={approvedNames(task)} />
         </div>
       </div>
     );
@@ -368,12 +373,13 @@ function Callout({ task, now, draft }: { task: TaskDetail; now: number; draft: D
   if (task.situation === "paused") {
     return (
       <div data-callout="paused" data-paused className={`${CALLOUT} ${stateCallout("attention")}`}>
+        <Dismissal reason={task.dismissal} />
         <p className="mb-2 flex flex-wrap items-baseline gap-2 text-sm font-medium text-amber-900">
           Paused by you
           <Ago iso={task.stateSince} now={now} className="text-xs font-normal text-slate-500" />
         </p>
         <div data-box>
-          <MessageBox task={task} situation="paused" where="above" draft={draft} />
+          <MessageBox task={task} situation="paused" where="above" draft={draft} withdraws={approvedNames(task)} />
         </div>
       </div>
     );
@@ -431,7 +437,7 @@ function Conversation({ task, now, draft }: { task: TaskDetail; now: number; dra
     <>
       {situation !== "closed" && situation !== "question" && situation !== "paused" && (
         <div data-box className="mb-4 rounded border border-slate-200 bg-slate-50 p-3">
-          <MessageBox task={task} situation={situation} where="below" draft={draft} />
+          <MessageBox task={task} situation={situation} where="below" draft={draft} withdraws={approvedNames(task)} />
         </div>
       )}
       {shown.length === 0 ? (
@@ -803,18 +809,71 @@ function pullRequestLabel(url: string): string {
   return m ? `${m[1]}/${m[2]}#${m[3]}` : url;
 }
 
-function PullRequests({ pullRequests }: { pullRequests: TaskDetail["pullRequests"] }) {
+/**
+ * A task's pull requests. An open one can be approved at the head commit the daemon last saw, whose short
+ * hash the button shows, to compare with what was reviewed; an approved one says so and can have it withdrawn.
+ * While the agent works, or before a head is known, there is no button: the core would refuse.
+ */
+function PullRequests({ task }: { task: TaskDetail }) {
+  const queryClient = useQueryClient();
+  const action = useMutation({
+    mutationFn: (run: () => Promise<unknown>) => run(),
+    onSuccess: () => queryClient.invalidateQueries(),
+  });
+  const busy = action.isPending;
   return (
-    <ul className="flex flex-col gap-1 text-sm">
-      {pullRequests.map((pr) => (
-        <li key={pr.url} className="flex flex-wrap items-baseline gap-2">
-          <a className="break-all text-sky-700 underline" title={pr.url} href={pr.url} target="_blank" rel="noopener noreferrer">
-            {pullRequestLabel(pr.url)}
-          </a>
-          <PullRequestState state={pr.state} />
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="flex flex-col gap-2 text-sm">
+        {task.pullRequests.map((pr) => {
+          const name = pullRequestLabel(pr.url);
+          return (
+            <li key={pr.url} data-pr={pr.number} className="flex flex-wrap items-baseline gap-2">
+              <a className="break-all text-sky-700 underline" title={pr.url} href={pr.url} target="_blank" rel="noopener noreferrer">
+                {name}
+              </a>
+              <PullRequestState state={pr.state} />
+              {pr.approvedHead !== null && (
+                <>
+                  <span
+                    data-field="pr-approved"
+                    className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-900"
+                    title={`You approved commit ${pr.approvedHead}`}
+                  >
+                    ✓ Approved at <span className="font-mono">{pr.approvedHead.slice(0, 7)}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className={PLAIN}
+                    disabled={busy}
+                    aria-label={`Withdraw approval of ${name}`}
+                    onClick={() => action.mutate(() => withdrawApproval(task.id, pr.number))}
+                  >
+                    Withdraw
+                  </button>
+                </>
+              )}
+              {pr.approvedHead === null && pr.state === "open" && pr.head !== null && task.state !== "doing" && open(task) && (
+                <button
+                  type="button"
+                  className={PLAIN}
+                  disabled={busy}
+                  aria-label={`Approve ${name} at ${pr.head.slice(0, 7)}`}
+                  title={`Approve commit ${pr.head}: it may then merge without waiting for you`}
+                  onClick={() => action.mutate(() => approvePullRequest(task.id, pr.number))}
+                >
+                  Approve at <span className="font-mono">{pr.head.slice(0, 7)}</span>
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {action.error !== null && (
+        <p role="alert" className="mt-1 text-sm text-red-700">
+          {action.error.message}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -851,7 +910,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
       )}
       {task.pullRequests.length > 0 && (
         <Section title="Pull requests">
-          <PullRequests pullRequests={task.pullRequests} />
+          <PullRequests task={task} />
         </Section>
       )}
       {task.docs.length > 0 && (
@@ -872,6 +931,15 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
               {task.project}#{task.id}
             </h1>
             <StatePill state={task.state} held={task.state === "ready" && task.heldBy.length > 0} paused={task.situation === "paused"} />
+            {task.approved && (
+              <span
+                data-field="approved"
+                className="rounded-full bg-emerald-100 px-2 py-0.5 text-sm font-medium text-emerald-900"
+                title="Every open pull request of the task is approved: it waits to merge, not for you"
+              >
+                ✓ Approved
+              </span>
+            )}
             <TypeBadge type={task.type} className="px-2 py-0.5 text-sm font-medium" />
             <TriageBadge filedBy={task.filedBy} seen={task.seen} className="px-2 py-0.5 text-sm font-medium" />
             <time className="text-sm text-slate-500" dateTime={task.stateSince} title={local(task.stateSince)}>

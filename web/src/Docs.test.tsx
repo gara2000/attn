@@ -55,7 +55,7 @@ const task = (): TaskDetail => ({
   stateSince: minutesAgo(5),
   triage: false, type: null,
   filedBy: null, seen: 0,
-  dependsOn: [], neededBy: [], heldBy: [], situation: "notRunning", conversation: [],
+  dependsOn: [], neededBy: [], heldBy: [], approved: false, situation: "notRunning", conversation: [],
   createdAt: minutesAgo(600),
   title: "Fruit",
   description: "Fruit",
@@ -65,6 +65,7 @@ const task = (): TaskDetail => ({
   model: null,
   failureReason: null,
   docs: docs.filter((d) => d.taskId === 12).map(({ id, title, body, writtenBy, updatedAt }) => ({ id, title, body, writtenBy, updatedAt })),
+  dismissal: null,
   pullRequests: [],
 });
 
