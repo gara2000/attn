@@ -50,3 +50,43 @@ test("on a narrow window there is one column: heading, actions, folded details, 
   await fold.locator("summary").first().click();
   await expect(page.getByRole("region", { name: "Details" })).toBeVisible();
 });
+
+test("actions are grouped: one filled next step, closing under it, project and model edited in the details", async ({ page }) => {
+  daemon.sw("project", "add", "elsewhere");
+  const n = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--backlog", "Grouped actions"))![1]);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${daemon.url}/tasks/${n}`);
+  const rail = page.getByRole("complementary", { name: "Task rail" });
+  await expect(rail.locator("[data-next]")).toHaveText(["Make ready"]);
+  await expect(page.getByRole("button", { name: "Move to project…" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Change model…" })).toHaveCount(0);
+
+  // Drop confirms under itself, Close as done stays where it was.
+  const close = rail.getByRole("button", { name: "Close as done" });
+  const before = (await close.boundingBox())!.y;
+  await rail.getByRole("button", { name: "Drop" }).click();
+  await expect(rail.locator("[data-closing=drop]").getByText(`Drop default#${n}? It closes as Dropped.`)).toBeVisible();
+  expect((await close.boundingBox())!.y).toBe(before);
+  await rail.getByRole("button", { name: "Cancel" }).click();
+
+  // The model: ✎, typed, then emptied back to the default.
+  const details = page.getByRole("region", { name: "Details" });
+  const model = details.locator("dt", { hasText: "Model" }).locator("+ dd");
+  await expect(model).toContainText("default");
+  await details.getByRole("button", { name: "Change the model" }).click();
+  await details.getByRole("textbox", { name: "Model" }).fill("haiku");
+  await details.getByRole("button", { name: "Save" }).click();
+  await expect(model).toHaveText(/^haiku/);
+  expect(daemon.sw("task", "show", String(n))).toContain("haiku");
+  await details.getByRole("button", { name: "Change the model" }).click();
+  await details.getByRole("textbox", { name: "Model" }).fill("");
+  await details.getByRole("button", { name: "Save" }).click();
+  await expect(model).toHaveText(/^default/);
+
+  // The project: ✎, chosen, moved.
+  await details.getByRole("button", { name: "Change the project" }).click();
+  await details.getByLabel("Project to move to").selectOption("elsewhere");
+  await details.getByRole("button", { name: "Move", exact: true }).click();
+  await expect(page.locator("header h1")).toHaveText(`elsewhere#${n}`);
+  expect(daemon.sw("task", "list", "--all")).toContain(`elsewhere#${n}`);
+});

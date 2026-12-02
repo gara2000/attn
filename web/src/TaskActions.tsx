@@ -60,160 +60,252 @@ function perform(id: number, request: Request) {
   }
 }
 
-/**
- * The actions that apply to one task, as buttons: in a row on the task page, one
- * under the other in a card's menu. Closing and dropping ask for confirmation;
- * moving asks for the project, changing the model for its name (emptied: the
- * default). A refusal by the daemon is shown as it was said.
- * `onDone` is called once an action succeeded.
- */
-export function TaskActions(props: {
-  task: { id: number; project: string; state: TaskState; model: string | null };
-  layout?: "row" | "menu";
-  onDone?: () => void;
-}) {
-  const { task, layout = "row", onDone } = props;
+const SAVE = `${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`;
+const DANGER = `${BUTTON} border-red-700 bg-red-700 text-white hover:bg-red-800`;
+/** The one filled button of the task page's rail: the state's next step. */
+const NEXT = `${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`;
+const FIELD = "rounded border border-slate-300 bg-white px-2 py-1 text-sm";
+
+type Task = { id: number; project: string; state: TaskState; model: string | null };
+
+/** One request to the daemon about `task`; the board and the page read again once it succeeded. */
+function useAction(task: Task, onSuccess?: () => void) {
   const queryClient = useQueryClient();
-  const projects = useQuery(projectsQuery);
-  const [confirming, setConfirming] = useState<"done" | "drop" | undefined>(undefined);
-  const [moving, setMoving] = useState(false);
-  const others = (projects.data ?? []).map((p) => p.name).filter((name) => name !== task.project);
-  const [target, setTarget] = useState("");
-  const [choosingModel, setChoosingModel] = useState(false);
-  const [model, setModel] = useState("");
-  const action = useMutation({
+  return useMutation({
     mutationFn: (request: Request) => perform(task.id, request),
     onSuccess: () => {
-      setConfirming(undefined);
-      setMoving(false);
-      setChoosingModel(false);
-      onDone?.();
+      onSuccess?.();
       // The board and the page read again at once; the daemon's event would follow anyway.
       return queryClient.invalidateQueries();
     },
   });
+}
+
+/** The other active projects, those a task of `project` can move to. */
+export function useOtherProjects(project: string): string[] {
+  const projects = useQuery(projectsQuery);
+  return (projects.data ?? []).map((p) => p.name).filter((name) => name !== project);
+}
+
+function Refusal({ error }: { error: Error | null }) {
+  return error === null ? null : (
+    <p role="alert" className="text-sm text-red-700">
+      {error.message}
+    </p>
+  );
+}
+
+/** Asks to confirm closing as Done or dropping; `onCancel` takes it back. */
+function Confirm(props: { task: Task; what: "done" | "drop"; className: string; onDone?: () => void; onCancel: () => void }) {
+  const { task, what, className, onDone, onCancel } = props;
+  const action = useAction(task, onDone);
+  const name = `${task.project}#${task.id}`;
+  const busy = action.isPending;
+  return (
+    <div className="flex flex-col gap-2">
+      <div role="group" aria-label={`Confirm ${LABEL[what].toLowerCase()}`} className={className}>
+        <span className="text-sm">{what === "done" ? `Close ${name} as Done?` : `Drop ${name}? It closes as Dropped.`}</span>
+        <button type="button" className={DANGER} disabled={busy} onClick={() => action.mutate({ action: what })}>
+          {what === "done" ? "Yes, close as Done" : "Yes, drop"}
+        </button>
+        <button type="button" className={PLAIN} disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+      <Refusal error={action.error} />
+    </div>
+  );
+}
+
+/** Chooses one of the other active projects and moves the task there. */
+export function MoveForm(props: { task: Task; className: string; onDone?: () => void; onCancel: () => void }) {
+  const { task, className, onDone, onCancel } = props;
+  const others = useOtherProjects(task.project);
+  const [target, setTarget] = useState(others[0] ?? "");
+  const action = useAction(task, onDone);
+  const busy = action.isPending;
+  return (
+    <div className="flex flex-col gap-2">
+      <form
+        aria-label={`Move ${task.project}#${task.id}`}
+        className={className}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (target !== "") action.mutate({ action: "move", project: target });
+        }}
+      >
+        <select aria-label="Project to move to" className={FIELD} value={target} disabled={busy} onChange={(e) => setTarget(e.target.value)}>
+          {others.map((p) => (
+            <option key={p} value={p}>
+              {p}
+            </option>
+          ))}
+        </select>
+        <button type="submit" className={SAVE} disabled={busy}>
+          Move
+        </button>
+        <button type="button" className={PLAIN} disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </form>
+      <Refusal error={action.error} />
+    </div>
+  );
+}
+
+/** Types the model's name, starting from the current one; emptied, the default. */
+export function ModelForm(props: { task: Task; className: string; onDone?: () => void; onCancel: () => void }) {
+  const { task, className, onDone, onCancel } = props;
+  const [model, setModel] = useState(task.model ?? "");
+  const action = useAction(task, onDone);
+  const busy = action.isPending;
+  return (
+    <div className="flex flex-col gap-2">
+      <form
+        aria-label={`Change the model of ${task.project}#${task.id}`}
+        className={className}
+        onSubmit={(e) => {
+          e.preventDefault();
+          action.mutate({ action: "model", model: model.trim() === "" ? null : model.trim() });
+        }}
+      >
+        <input
+          aria-label="Model"
+          className={FIELD}
+          placeholder="default"
+          value={model}
+          disabled={busy}
+          autoFocus
+          onChange={(e) => setModel(e.target.value)}
+        />
+        <button type="submit" className={SAVE} disabled={busy}>
+          Save
+        </button>
+        <button type="button" className={PLAIN} disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+        <span className="text-xs text-slate-500">
+          {task.state === "doing"
+            ? "The agent at work keeps its model; the new one applies from the next run."
+            : "Used from the next run. Empty: the default model."}
+        </span>
+      </form>
+      <Refusal error={action.error} />
+    </div>
+  );
+}
+
+const MENU = "flex flex-col items-stretch gap-1";
+
+/**
+ * The actions that apply to one task, one under the other, in a card's menu on the board.
+ * Closing and dropping ask for confirmation; moving asks for the project, changing the
+ * model for its name (emptied: the default). A refusal by the daemon is shown as it was said.
+ * `onDone` is called once an action succeeded.
+ */
+export function TaskActions(props: { task: Task; onDone?: () => void }) {
+  const { task, onDone } = props;
+  const [open, setOpen] = useState<"done" | "drop" | "move" | "model" | undefined>(undefined);
+  const others = useOtherProjects(task.project);
+  const action = useAction(task, onDone);
   const name = `${task.project}#${task.id}`;
   const offered = actionsFor(task.state).filter((a) => a !== "move" || others.length > 0);
-  const busy = action.isPending;
-  const box = layout === "menu" ? "flex flex-col items-stretch gap-1" : "flex flex-wrap items-center gap-2";
-  const danger = `${BUTTON} border-red-700 bg-red-700 text-white hover:bg-red-800`;
+  const done = () => {
+    setOpen(undefined);
+    onDone?.();
+  };
+  const cancel = () => setOpen(undefined);
 
-  const body = () => {
-    if (confirming !== undefined) {
-      return (
-        <div role="group" aria-label={`Confirm ${LABEL[confirming].toLowerCase()}`} className={box}>
-          <span className="text-sm">
-            {confirming === "done" ? `Close ${name} as Done?` : `Drop ${name}? It closes as Dropped.`}
-          </span>
-          <button type="button" className={danger} disabled={busy} onClick={() => action.mutate({ action: confirming })}>
-            {confirming === "done" ? "Yes, close as Done" : "Yes, drop"}
-          </button>
-          <button type="button" className={PLAIN} disabled={busy} onClick={() => setConfirming(undefined)}>
-            Cancel
-          </button>
-        </div>
-      );
-    }
-    if (moving) {
-      return (
-        <form
-          aria-label={`Move ${name}`}
-          className={box}
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (target !== "") action.mutate({ action: "move", project: target });
-          }}
-        >
-          <select
-            aria-label="Project to move to"
-            className="rounded border border-slate-300 bg-white px-2 py-1 text-sm"
-            value={target}
-            disabled={busy}
-            onChange={(e) => setTarget(e.target.value)}
-          >
-            {others.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </select>
-          <button type="submit" className={`${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`} disabled={busy}>
-            Move
-          </button>
-          <button type="button" className={PLAIN} disabled={busy} onClick={() => setMoving(false)}>
-            Cancel
-          </button>
-        </form>
-      );
-    }
-    if (choosingModel) {
-      return (
-        <form
-          aria-label={`Change the model of ${name}`}
-          className={box}
-          onSubmit={(e) => {
-            e.preventDefault();
-            action.mutate({ action: "model", model: model.trim() === "" ? null : model.trim() });
-          }}
-        >
-          <input
-            aria-label="Model"
-            className="rounded border border-slate-300 bg-white px-2 py-1 text-sm"
-            placeholder="default"
-            value={model}
-            disabled={busy}
-            autoFocus
-            onChange={(e) => setModel(e.target.value)}
-          />
-          <button type="submit" className={`${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`} disabled={busy}>
-            Save
-          </button>
-          <button type="button" className={PLAIN} disabled={busy} onClick={() => setChoosingModel(false)}>
-            Cancel
-          </button>
-          <span className="text-xs text-slate-500">
-            {task.state === "doing"
-              ? "The agent at work keeps its model; the new one applies from the next run."
-              : "Used from the next run. Empty: the default model."}
-          </span>
-        </form>
-      );
-    }
-    if (offered.length === 0) return layout === "menu" ? <p className="text-sm text-slate-500">No action applies to it now.</p> : null;
-    return (
-      <div role="group" aria-label={`Actions for ${name}`} className={box}>
+  if (open === "done" || open === "drop") return <Confirm task={task} what={open} className={MENU} onDone={done} onCancel={cancel} />;
+  if (open === "move") return <MoveForm task={task} className={MENU} onDone={done} onCancel={cancel} />;
+  if (open === "model") return <ModelForm task={task} className={MENU} onDone={done} onCancel={cancel} />;
+  if (offered.length === 0) return <p className="text-sm text-slate-500">No action applies to it now.</p>;
+  return (
+    <div className="flex flex-col gap-2">
+      <div role="group" aria-label={`Actions for ${name}`} className={MENU}>
         {offered.map((a) => (
           <button
             key={a}
             type="button"
             className={PLAIN}
-            disabled={busy}
+            disabled={action.isPending}
             onClick={() => {
               action.reset();
-              if (a === "done" || a === "drop") setConfirming(a);
-              else if (a === "move") {
-                setTarget(others[0] ?? "");
-                setMoving(true);
-              } else if (a === "model") {
-                setModel(task.model ?? "");
-                setChoosingModel(true);
-              } else action.mutate({ action: a });
+              if (a === "done" || a === "drop" || a === "move" || a === "model") setOpen(a);
+              else action.mutate({ action: a });
             }}
           >
             {LABEL[a]}
           </button>
         ))}
       </div>
-    );
-  };
+      <Refusal error={action.error} />
+    </div>
+  );
+}
 
+/**
+ * The top of the task page's rail, the actions grouped by what they do: the next step as one
+ * filled button (Make ready in Backlog, Retry in Failed, with Retry from scratch beside it), then
+ * closing as two quiet buttons, each confirming under itself. Moving and changing the model are
+ * edited in the details. A refusal by the daemon is shown under the group it came from.
+ */
+export function RailActions({ task }: { task: Task }) {
+  const offered = actionsFor(task.state);
+  const next = useAction(task);
+  const [confirming, setConfirming] = useState<"done" | "drop" | undefined>(undefined);
+  const name = `${task.project}#${task.id}`;
+  const busy = next.isPending;
+  const stepping = offered.includes("ready") || offered.includes("retry");
+  const closing = (["done", "drop"] as const).filter((a) => offered.includes(a));
+  if (!stepping && closing.length === 0) return null;
   return (
-    <div className="flex flex-col gap-2">
-      {body()}
-      {action.error !== null && (
-        <p role="alert" className="text-sm text-red-700">
-          {action.error.message}
-        </p>
+    <div className="flex flex-col gap-3">
+      {stepping && (
+        <div className="flex flex-col gap-2">
+          <div role="group" aria-label={`Next step for ${name}`} className="flex flex-wrap items-center gap-2">
+            {offered.includes("ready") && (
+              <button type="button" data-next className={NEXT} disabled={busy} onClick={() => next.mutate({ action: "ready" })}>
+                {LABEL.ready}
+              </button>
+            )}
+            {offered.includes("retry") && (
+              <>
+                <button type="button" data-next className={NEXT} disabled={busy} onClick={() => next.mutate({ action: "retry" })}>
+                  {LABEL.retry}
+                </button>
+                <button type="button" className={PLAIN} disabled={busy} onClick={() => next.mutate({ action: "fresh" })}>
+                  {LABEL.fresh}
+                </button>
+              </>
+            )}
+          </div>
+          <Refusal error={next.error} />
+        </div>
+      )}
+      {closing.length > 0 && (
+        <div role="group" aria-label={`Close ${name}`} className="flex flex-col items-start gap-2">
+          {closing.map((a) => (
+            <div key={a} data-closing={a} className="flex w-full flex-col items-start gap-2">
+              <button
+                type="button"
+                className={a === "drop" ? `${PLAIN} text-red-700` : PLAIN}
+                aria-expanded={confirming === a}
+                onClick={() => setConfirming(confirming === a ? undefined : a)}
+              >
+                {LABEL[a]}
+              </button>
+              {confirming === a && (
+                <Confirm
+                  task={task}
+                  what={a}
+                  className="flex flex-wrap items-center gap-2 rounded border border-slate-200 bg-slate-50 p-2"
+                  onCancel={() => setConfirming(undefined)}
+                />
+              )}
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );
