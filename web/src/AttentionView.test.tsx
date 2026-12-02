@@ -494,14 +494,17 @@ describe("the task page's answer box", () => {
     asks = [ask(3)];
     open("/tasks/3");
     const box = await screen.findByRole("form", { name: "Message to demo#3" });
-    expect(box.querySelector("[data-field=hint]")?.textContent).toBe("Answers the question below");
+    expect(box.closest("[data-callout=attention]")).not.toBeNull();
+    expect(box.querySelector("[data-field=hint]")?.textContent).toBe("Answers the question above");
     fireEvent.change(within(box).getByRole("textbox"), { target: { value: "tea" } });
     fireEvent.click(within(box).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(document.querySelector("[data-answer='3-1']")?.textContent).toContain("tea"));
     expect(posts).toEqual([{ path: "/api/tasks/3/messages", contentType: "application/json", body: { text: "tea" } }]);
-    // The box stays, for what comes next, empty and saying so.
-    await waitFor(() => expect(box.querySelector("[data-field=hint]")?.textContent).toBe("Kept until the agent next runs"));
-    expect((within(box).getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+    // The box stays, for what comes next, empty and saying so: above the conversation now, the question answered.
+    const next = () => screen.getByRole("form", { name: "Message to demo#3" });
+    await waitFor(() => expect(next().querySelector("[data-field=hint]")?.textContent).toBe("Kept until the agent next runs"));
+    expect(next().closest("[data-callout]")).toBeNull();
+    expect((within(next()).getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
     expect(document.title).toMatch(/^\S+#3 .+ · Switch$/);
   });
 

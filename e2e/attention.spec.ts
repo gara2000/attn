@@ -84,7 +84,7 @@ test("Approve sends the answer Approved., and Close task closes the task as Done
   await expect(first).toHaveCount(0);
   expect(sw("ask", "show", `${id}-1`)).toContain("Approved.");
 
-  // The same box on the task page, above the ask that came next.
+  // The same box on the task page, in the callout under the ask that came next.
   await page.goto(`${daemon.url}/tasks/${id}`);
   const next = ask(page, `${id}-2`);
   const box = page.getByRole("form", { name: `Message to default#${id}` });
