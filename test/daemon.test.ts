@@ -1139,6 +1139,78 @@ describe("daemon and git worktrees", () => {
     expect(git(repo, "log", "--format=%s", "-1", "switch/task-1")).toBe("note.txt");
   });
 
+  const investigation = (dir = repo) =>
+    withDb((db) => createTask(db, "why?", dir, undefined, "ready", undefined, [], "investigation"));
+
+  it("starts an investigation in a worktree with no branch, detached at the remote's default branch", async () => {
+    const { remoteMain } = repoWithRemote();
+    const branches = git(repo, "branch", "--list");
+    investigation();
+    await start();
+    await until(settled(1), "task 1 to fail");
+    const worktree = worktreeOf(1);
+    expect(starts()[0]!.cwd).toBe(worktree);
+    expect(stateOf(1)).toMatchObject({ worktree, branch: null });
+    expect(git(worktree, "rev-parse", "HEAD")).toBe(remoteMain);
+    expect(git(worktree, "branch", "--show-current")).toBe("");
+    expect(git(repo, "worktree", "list")).toMatch(new RegExp(`task-1 +[0-9a-f]+ \\(detached HEAD\\)`));
+    expect(git(repo, "branch", "--list")).toBe(branches);
+    expect(lines.some((l) => l.endsWith(`Task 1: worktree ${worktree} with no branch`))).toBe(true);
+    // Its routine, told it is in a worktree with no branch.
+    const text = arg(starts()[0]!, "--append-system-prompt");
+    expect(text).toBe(agentInstructions(null, "investigation", true));
+    expect(text).toContain("with no branch (a detached HEAD)");
+    // The main checkout is untouched.
+    expect(git(repo, "branch", "--show-current")).toBe("feature");
+    expect(git(repo, "status", "--porcelain")).toBe("");
+  });
+
+  it("starts an investigation at the checkout's HEAD when the repository has no remote", async () => {
+    const head = repoWithoutRemote();
+    investigation();
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(git(worktreeOf(1), "rev-parse", "HEAD")).toBe(head);
+    expect(git(worktreeOf(1), "branch", "--show-current")).toBe("");
+    expect(git(repo, "branch", "--list", "switch/*")).toBe("");
+  });
+
+  it("runs an investigation outside a repository in its directory, with the routine saying so", async () => {
+    investigation(work);
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(starts()[0]!.cwd).toBe(work);
+    expect(stateOf(1)).toMatchObject({ worktree: null, branch: null });
+    const text = arg(starts()[0]!, "--append-system-prompt");
+    expect(text).toBe(agentInstructions(null, "investigation", false));
+    expect(text).toContain("You are in the task's directory, which is the developer's own");
+  });
+
+  it.each(["done", "dropped"] as const)(
+    "removes a %s investigation's worktree with whatever is in it, leaving no branch",
+    async (state) => {
+      repoWithRemote();
+      const branches = git(repo, "branch", "--list");
+      runs({ ask: "q" });
+      investigation();
+      await start();
+      await until(waitingOn(1, 1), "task 1 to wait");
+      // Scratch files and a changed tracked file: none of it is kept.
+      writeFileSync(join(worktreeOf(1), "scratch.txt"), "measurements");
+      writeFileSync(join(worktreeOf(1), "README.md"), "changed\n");
+      withDb((db) => closeTask(db, 1, state));
+      await until(
+        () => lines.some((l) => l.endsWith(`Task 1: worktree ${worktreeOf(1)} removed`)),
+        "the worktree to be removed",
+      );
+      expect(existsSync(worktreeOf(1))).toBe(false);
+      expect(stateOf(1)).toMatchObject({ worktree: null, branch: null });
+      expect(git(repo, "worktree", "list")).not.toContain("task-1");
+      expect(git(repo, "branch", "--list")).toBe(branches);
+      expect(lines.some((l) => l.includes("kept"))).toBe(false);
+    },
+  );
+
   it("keeps a closed task's worktree that has uncommitted changes, and says so once", async () => {
     repoWithoutRemote();
     runs({ ask: "q" });
@@ -1160,11 +1232,13 @@ describe("daemon and git worktrees", () => {
 describe("agent instructions", () => {
   // The text as an agent reads it, byte for byte. A change of wording changes these files too.
   it.each([
-    ["base.txt", undefined],
-    ["code-routine.txt", "switch/task-1"],
-  ])("is exactly the text of test/fixtures/instructions/%s", (file, branch) => {
+    ["base.txt", () => agentInstructions()],
+    ["code-routine.txt", () => agentInstructions("switch/task-1")],
+    ["investigation-routine.txt", () => agentInstructions(null, "investigation", true)],
+    ["investigation-routine-directory.txt", () => agentInstructions(null, "investigation", false)],
+  ])("is exactly the text of test/fixtures/instructions/%s", (file, instructions) => {
     const expected = readFileSync(join(import.meta.dirname, "fixtures", "instructions", file));
-    const text = agentInstructions(branch);
+    const text = instructions();
     expect(text).toBe(expected.toString("utf8")); // first: it shows where they differ
     expect(Buffer.from(text, "utf8").equals(expected)).toBe(true);
   });

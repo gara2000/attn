@@ -244,6 +244,18 @@ describe("tool endpoint", () => {
     await client.close();
   });
 
+  it("refuses a pull request on an investigation as a tool error, saying it hands back a doc", async () => {
+    createTask(db, "why?", home, undefined, "ready", undefined, [], "investigation");
+    const id = claimNextReadyTask(db)!.id;
+    const client = await connect(endpoint.issueToken(id));
+    const bad = await client.callTool({ name: "pull_request", arguments: { url: "https://github.com/acme/widgets/pull/7" } });
+    expect(bad.isError).toBe(true);
+    expect(text(bad)).toMatch(/an investigation task, which hands back a doc titled Findings, not a pull request/);
+    expect(listPullRequests(db, id)).toEqual([]);
+    expect(registered).toEqual([]);
+    await client.close();
+  });
+
   it("records an ask on the token's task and no other", async () => {
     const one = doingTask("one");
     const two = doingTask("two");
@@ -547,7 +559,7 @@ describe("tool endpoint", () => {
       const client = await setUp();
       const unknown = await client.callTool({ name: "create_task", arguments: { description: "x", type: "nonsense" } });
       expect(unknown.isError).toBe(true);
-      expect(text(unknown)).toBe('"nonsense" is not a type of task. The types are: feature.');
+      expect(text(unknown)).toBe('"nonsense" is not a type of task. The types are: feature, investigation.');
       const outside = await client.callTool({ name: "create_task", arguments: { description: "x", type: "feature" } });
       expect(outside.isError).toBe(true);
       expect(text(outside)).toMatch(/^A feature task works in a git worktree on its own branch, and .* is not in a git repository\./);

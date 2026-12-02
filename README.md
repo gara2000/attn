@@ -100,18 +100,24 @@ switch task edit 2 --description "Add a --json option to task list"   # Task 2's
 switch task edit 2 --description-file task.md                          # or from a file (--description-file -: standard input)
 ```
 
-A task can have a **type**, which says what kind of work it is: it chooses the routine its agent follows and what the agent must hand back. Types are built into Switch, the same for every project. The first one is `feature`: plan, build with tests, open a pull request, make it green and mergeable; it hands back a pull request and works in a worktree on its own branch, so it is refused in a directory that is not in a git repository. A task with no type (the default) behaves as before: the agent gets the same routine in a git repository, and nothing is checked.
+A task can have a **type**, which says what kind of work it is: it chooses the routine its agent follows and what the agent must hand back. Types are built into Switch, the same for every project. There are two:
+
+- `feature`: plan, build with tests, open a pull request, make it green and mergeable; it hands back a pull request and works in a worktree on its own branch, so it is refused in a directory that is not in a git repository.
+- `investigation`: read and measure, change nothing; it hands back a doc titled `Findings` on the task (the answer, the evidence with how each fact was found, what is not known, a recommendation, and proposed follow-up tasks). In a git repository it works in a worktree with no branch, at the tip of the remote's default branch, where it may run the code, the tests and scripts and leave scratch files: it does not commit, push or open a pull request, and the worktree is removed with everything in it when the task closes. Outside a repository it runs in its directory. When it proposes follow-up tasks it asks you to approve them (a plan); it creates in the Backlog, with their types and dependencies, only those you approve, then hands back naming them.
+
+A task with no type (the default) behaves as before: the agent gets the same routine in a git repository, and nothing is checked.
 
 ```bash
 switch task create --type feature "Add a --json option"  # Created task default#5 (ready, feature) in /work/app
-switch task create --type nonsense "x"                   # "nonsense" is not a type of task. The types are: feature.
+switch task create --type investigation "Why is the test suite slow?"  # Created task default#6 (ready, investigation) in /work/app
+switch task create --type nonsense "x"                   # "nonsense" is not a type of task. The types are: feature, investigation.
 switch task list                                         # default#5  ready  [feature] Add a --json option
 switch task show 5                                       # Type: feature
 switch task edit 5 --no-type                             # Task 5 has no type now.
 switch task edit 5 --type feature                        # Task 5 is a feature task now.
 ```
 
-The type can be changed or removed until the task first starts; after that `task edit --type` and `--no-type` are refused (`Task 5 has started, so its type can no longer change: …`). An agent's `create_task` can give a type too; a triage task has none until you give it one. Switch checks a typed task's hand-back: when the agent of a `feature` task hands back without having registered a pull request, the hand-back is refused and the agent is told what is missing, so you are not disturbed for it. An agent that cannot deliver says why (the `ask` tool's `impossible`), and its reason is shown with the hand-back, `Handed back without a pull request: <why>`. Questions and plans are never refused.
+The type can be changed or removed until the task first starts; after that `task edit --type` and `--no-type` are refused (`Task 5 has started, so its type can no longer change: …`). An agent's `create_task` can give a type too; a triage task has none until you give it one. Switch checks a typed task's hand-back: when the agent of a `feature` task hands back without having registered a pull request, or that of an `investigation` without a doc `Findings` on its task, the hand-back is refused and the agent is told what is missing, so you are not disturbed for it. An investigation's agent that registers a pull request is refused too. An agent that cannot deliver says why (the `ask` tool's `impossible`), and its reason is shown with the hand-back, `Handed back without a pull request: <why>`. Questions and plans are never refused.
 
 A task can depend on other tasks: released, it waits until each of them is Done, then starts by itself, so a chain released in one go runs in order. A Ready task waiting this way is **held**: still Ready, not started. Only Done counts (a merged pull request makes a task Done, or `task close`); a Failed task holds until it is retried and ends Done, and a Dropped one holds for good, until you remove the dependency or drop the held task. Nothing is released or dropped for you: a Backlog task stays in the backlog whatever its dependencies, and a task that has already started is never held. Tasks of different projects can depend on each other.
 
@@ -374,9 +380,9 @@ The page refuses the same things as `switch doc` (an empty title or text, a titl
 
 ### Tasks in a git repository
 
-When a task's directory is inside a git repository, its agent never touches your checkout. The daemon gives the task a worktree of its own, `$SWITCH_HOME/worktrees/task-<id>`, on a new branch `switch/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote. The daemon logs `Task 4: worktree <path> on switch/task-4`. A task created in a subdirectory of the repository starts in the same subdirectory of the worktree.
+When a task's directory is inside a git repository, its agent never touches your checkout. The daemon gives the task a worktree of its own, `$SWITCH_HOME/worktrees/task-<id>`, on a new branch `switch/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote. The daemon logs `Task 4: worktree <path> on switch/task-4`. An `investigation` gets its worktree at the same commit but with no branch (`git worktree list` shows it `(detached HEAD)`; the daemon logs `Task 4: worktree <path> with no branch`). A task created in a subdirectory of the repository starts in the same subdirectory of the worktree.
 
-To look at the work, `cd` to the worktree, or from your checkout `git log switch/task-<id>` / `git checkout switch/task-<id>` (once the worktree is gone). When the task is closed, the daemon removes the worktree if it has no uncommitted changes, then deletes the local branch if nothing on it would be lost: every commit is pushed (or already in your checkout's `HEAD`). The pushed branch on the remote is never touched. A worktree with changes, or a branch with unpushed commits, is kept, and the daemon says so. A task whose worktree could not be created ends Failed (`could not create worktree: …`); a task that ran before Switch made worktrees and is resumed in a repository gets one, and if its session is not found there, `switch task retry <id> --fresh` starts it over.
+To look at the work, `cd` to the worktree, or from your checkout `git log switch/task-<id>` / `git checkout switch/task-<id>` (once the worktree is gone). When the task is closed, the daemon removes the worktree if it has no uncommitted changes, then deletes the local branch if nothing on it would be lost: every commit is pushed (or already in your checkout's `HEAD`). The pushed branch on the remote is never touched. A worktree with changes, or a branch with unpushed commits, is kept, and the daemon says so. A worktree with no branch (an investigation's) is removed with whatever is in it, changes included: nothing in it is meant to be kept. A task whose worktree could not be created ends Failed (`could not create worktree: …`); a task that ran before Switch made worktrees and is resumed in a repository gets one, and if its session is not found there, `switch task retry <id> --fresh` starts it over.
 
 An answered task goes back to Ready and is resumed before any task not yet started, even if you answered while the daemon was stopped.
 
@@ -442,6 +448,17 @@ An agent working in a worktree follows one routine:
 5. It reports through `ask`: what it did, the pull request link, how to check it by hand. When it went ahead without your approval of the plan, one line says so and names the `Plan` doc.
 
 If your answer asks for changes, it makes them on the same branch and reports again. It never merges the pull request; that is yours.
+
+### What the agent does on an investigation
+
+An `investigation` task's agent follows a routine of its own:
+
+1. It reads the repository's `CLAUDE.md` (or `README.md`).
+2. It restates the question and what would answer it.
+3. It investigates: reads, runs the code, the tests and scripts, and notes how each fact was found (the command, the file and line). It does not commit, push or open a pull request. If answering needs a change to the code (a prototype, an instrumented build), it says so and asks.
+4. It writes the doc `Findings` on the task: the answer, the evidence, what is not known, a recommendation, and proposed follow-up tasks, each with a title, a type, what it depends on and two lines.
+5. When it proposes tasks, it asks you with a plan. Approve, or say which to strike out or change: it then creates the approved ones in the Backlog with `create_task` (`switch task list` marks them `(from default#<n>)`).
+6. It hands back, naming `Findings` and the tasks it created. Close the task when you are done with it: its worktree goes with it.
 
 ### Merging closes the task
 

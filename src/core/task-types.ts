@@ -6,15 +6,20 @@
 // hand back (checked when it asks with kind `handback`), and the kind of worktree.
 
 /** What a type's agent must hand back. */
-export type Deliverable = "pull-request";
+export type Deliverable = "pull-request" | "findings-doc";
 
-/** The kind of worktree a type's task works in. */
-export type WorktreeKind = "branch";
+/**
+ * The kind of worktree a type's task works in: `branch`, a worktree on a branch of its
+ * own (the task needs a git repository); `detached`, in a git repository a worktree at
+ * the tip of the default branch with no branch, removed with whatever is in it when the
+ * task closes, and outside one the task's directory.
+ */
+export type WorktreeKind = "branch" | "detached";
 
 export interface TaskType {
   name: string;
   /** The key of the type's routine, as `src/daemon/instructions.ts` knows it. */
-  routine: "code";
+  routine: "code" | "investigation";
   handsBack: Deliverable;
   worktree: WorktreeKind;
 }
@@ -22,6 +27,7 @@ export interface TaskType {
 /** Every type, in the order they are offered. */
 export const TASK_TYPES: readonly TaskType[] = [
   { name: "feature", routine: "code", handsBack: "pull-request", worktree: "branch" },
+  { name: "investigation", routine: "investigation", handsBack: "findings-doc", worktree: "detached" },
 ];
 
 /** The type named `name`, or undefined when there is none. */
@@ -29,7 +35,10 @@ export function taskType(name: string): TaskType | undefined {
   return TASK_TYPES.find((t) => t.name === name);
 }
 
+/** The title of the doc an investigation hands back, on its task. */
+export const FINDINGS_DOC = "Findings";
+
 /** What a deliverable is called in messages. */
 export function deliverableName(deliverable: Deliverable): string {
-  return { "pull-request": "a pull request" }[deliverable];
+  return { "pull-request": "a pull request", "findings-doc": `a doc titled ${FINDINGS_DOC}` }[deliverable];
 }
