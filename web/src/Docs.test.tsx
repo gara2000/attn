@@ -368,19 +368,26 @@ describe("task docs on the task page", () => {
   it("edits a task doc and comes back to the task", async () => {
     open("/tasks/12");
     const docsSection = await screen.findByRole("region", { name: "Docs" });
-    const edit = within(docsSection).getByRole("link", { name: "Edit" });
+    fireEvent.click(within(docsSection).getByRole("link", { name: "Plan" }));
+    const viewer = document.querySelector<HTMLElement>("dialog[data-viewer]")!;
+    const edit = await within(viewer).findByRole("link", { name: "Edit" });
     expect(edit.getAttribute("href")).toBe("/docs/3/edit");
     fireEvent.click(edit);
     fireEvent.change(await screen.findByRole("textbox", { name: "Text (Markdown)" }), { target: { value: "1. better step" } });
     press("Save");
-    await waitFor(() => expect(address()).toBe("/tasks/12"));
+    // Back to the task page, the doc still open over it.
+    await waitFor(() => expect(address()).toBe("/tasks/12?doc=3"));
     expect(posts.map((p) => p.path)).toEqual(["/api/docs/3/edit"]);
   });
 
   it("deletes a task doc after confirming, staying on the task page", async () => {
-    open("/tasks/12");
-    const docsSection = await screen.findByRole("region", { name: "Docs" });
-    fireEvent.click(within(docsSection).getByRole("button", { name: "Delete" }));
+    open("/tasks/12?doc=3");
+    const viewer = await waitFor(() => {
+      const open = document.querySelector<HTMLDialogElement>("dialog[data-viewer][open]");
+      expect(open).not.toBeNull();
+      return open!;
+    });
+    fireEvent.click(within(viewer).getByRole("button", { name: "Delete" }));
     fireEvent.click(within(screen.getByRole("group", { name: "Delete Plan" })).getByRole("button", { name: "Delete doc" }));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Docs" })).toBeNull());
     expect(posts).toEqual([{ path: "/api/docs/3/delete", body: {} }]);

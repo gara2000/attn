@@ -1,11 +1,12 @@
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { editTask, isNotFound, taskQuery, type ConversationMessage, type TaskDetail } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { AddDependency, DependsOn, NeededBy } from "./Dependencies.js";
 import { AskKindBadge, BUTTON, MessageBox, PLAIN } from "./MessageBox.js";
 import { DeleteDoc } from "./DocView.js";
+import { writer } from "./DocsView.js";
 import { Markdown } from "./Markdown.js";
 import { StatePill, stateBar } from "./stateColour.js";
 import { TaskActions } from "./TaskActions.js";
@@ -248,6 +249,8 @@ function Conversation({ task }: { task: TaskDetail }) {
           data-box
           className={`mb-4 rounded border p-3 ${waiting ? "border-amber-200 bg-amber-50" : "border-slate-200 bg-slate-50"}`}
         >
+          {/* An open question often needs a doc read first: the task's docs, one click from the box. */}
+          {situation === "question" && <DocsToRead task={task} />}
           <MessageBox task={task} situation={situation} question={question} where="below" />
         </div>
       )}
@@ -277,37 +280,141 @@ function Conversation({ task }: { task: TaskDetail }) {
   );
 }
 
+/** The address with `doc` set to a doc's number, or taken out; the board's choices stay as they are. */
+function withDoc(search: string, doc: number | null): string {
+  const params = new URLSearchParams(search);
+  if (doc === null) params.delete("doc");
+  else params.set("doc", String(doc));
+  const rest = params.toString();
+  return rest === "" ? "" : `?${rest}`;
+}
+
+/** A link that opens a doc of the task in the viewer, over the page: the address gains `?doc=<n>`. */
+function DocLink({ doc, className, children }: { doc: { id: number }; className?: string; children: ReactNode }) {
+  const { search } = useLocation();
+  return (
+    <Link className={className} to={{ search: withDoc(search, doc.id) }} state={{ viewer: true }} preventScrollReset>
+      {children}
+    </Link>
+  );
+}
+
 function Docs({ task, now }: { task: TaskDetail; now: number }) {
   const docs = [...task.docs].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   return (
     <ul className="flex flex-col gap-2">
       {docs.map((doc) => (
-        <li key={doc.id} data-doc={doc.id}>
-          {/* Closed at first; opening shows the doc rendered, here on the page. */}
-          <details className="rounded border border-slate-200">
-            <summary className="cursor-pointer px-2 py-1.5 text-sm">
-              <span className="font-medium">{doc.title}</span>{" "}
-              <span className="text-xs text-slate-500">
-                {doc.writtenBy === "agent" ? "agent" : "you"} ·{" "}
-                <time dateTime={doc.updatedAt} title={local(doc.updatedAt)}>
-                  {age(doc.updatedAt, now)} ago
-                </time>
-              </span>
-            </summary>
-            <div className="border-t border-slate-200 p-2">
-              <Markdown text={doc.body} />
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                {/* Editing returns here: the task page goes along with the link. */}
-                <Link className={PLAIN} to={`/docs/${doc.id}/edit`} state={{ back: `/tasks/${task.id}` }}>
-                  Edit
-                </Link>
-                <DeleteDoc doc={doc} />
-              </div>
-            </div>
-          </details>
+        <li key={doc.id} data-doc={doc.id} className="text-sm">
+          <DocLink doc={doc} className="font-medium text-sky-700 underline">
+            {doc.title}
+          </DocLink>{" "}
+          <span className="text-xs text-slate-500">
+            {doc.writtenBy === "agent" ? "agent" : "you"} ·{" "}
+            <time dateTime={doc.updatedAt} title={local(doc.updatedAt)}>
+              {age(doc.updatedAt, now)} ago
+            </time>
+          </span>
         </li>
       ))}
     </ul>
+  );
+}
+
+/** The task's docs named beside an answer box, each opening the viewer: what an answer often needs read first. */
+function DocsToRead({ task }: { task: TaskDetail }) {
+  if (task.docs.length === 0) return null;
+  const docs = [...task.docs].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  return (
+    <p data-field="docs-to-read" className="mb-2 text-sm text-slate-700">
+      Docs:{" "}
+      {docs.map((doc, i) => (
+        <span key={doc.id}>
+          {i > 0 && " · "}
+          <DocLink doc={doc} className="text-sky-700 underline">
+            {doc.title}
+          </DocLink>
+        </span>
+      ))}
+    </p>
+  );
+}
+
+/**
+ * The doc named by `?doc=<n>` in the address, over the page in the browser's own modal `<dialog>`
+ * (focus kept inside, the page dimmed behind and, by index.css, not scrolling). Its header stays while
+ * the text scrolls. ✕, Escape and a click outside close it, as Back does; a `doc` that is not one of
+ * this task's shows nothing.
+ */
+function DocViewer({ task }: { task: TaskDetail }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const ref = useRef<HTMLDialogElement>(null);
+  const wanted = new URLSearchParams(location.search).get("doc");
+  const doc = task.docs.find((d) => String(d.id) === wanted) ?? null;
+  const opened = doc !== null;
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog === null) return;
+    if (opened && !dialog.open) {
+      // jsdom has no showModal: there the dialog is only marked open.
+      if (typeof dialog.showModal === "function") dialog.showModal();
+      else dialog.setAttribute("open", "");
+    } else if (!opened && dialog.open) {
+      if (typeof dialog.close === "function") dialog.close();
+      else dialog.removeAttribute("open");
+    }
+  }, [opened]);
+  const close = () => {
+    // Opened by a click here: going back takes the entry off, so Back does not open it again.
+    if ((location.state as { viewer?: boolean } | null)?.viewer === true) void navigate(-1);
+    else void navigate({ search: withDoc(location.search, null) }, { replace: true, preventScrollReset: true });
+  };
+  return (
+    <dialog
+      ref={ref}
+      aria-label={doc?.title ?? "Doc"}
+      data-viewer
+      className="m-auto max-h-[90vh] w-[calc(100%-2rem)] max-w-4xl overflow-hidden rounded-lg border border-slate-300 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-900/50"
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      onClick={(e) => {
+        // A click on the backdrop lands on the dialog itself; one on its content, on the content.
+        if (e.target === e.currentTarget) close();
+      }}
+    >
+      {doc !== null && (
+        <div className="flex max-h-[90vh] flex-col">
+          <header className="shrink-0 border-b border-slate-200 px-5 py-3">
+            <div className="flex items-start gap-3">
+              <h2 className="min-w-0 flex-1 break-words text-lg font-semibold">{doc.title}</h2>
+              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                {/* Editing returns here: the task page, viewer open, goes along with the link. */}
+                <Link
+                  className={PLAIN}
+                  to={`/docs/${doc.id}/edit`}
+                  state={{ back: `/tasks/${task.id}${withDoc(location.search, doc.id)}` }}
+                >
+                  Edit
+                </Link>
+                <DeleteDoc doc={doc} onDeleted={close} />
+                <button type="button" className={PLAIN} aria-label="Close" title="Close (Esc)" onClick={close}>
+                  ✕
+                </button>
+              </div>
+            </div>
+            <p className="mt-1 text-sm text-slate-500">
+              doc {doc.id} · last written by <span data-field="written-by">{writer(doc.writtenBy)}</span>,{" "}
+              <time dateTime={doc.updatedAt}>{local(doc.updatedAt)}</time>
+            </p>
+          </header>
+          <div data-field="doc-body" className="min-h-0 overflow-y-auto overscroll-contain px-5 py-4">
+            <Markdown text={doc.body} />
+          </div>
+        </div>
+      )}
+    </dialog>
   );
 }
 
@@ -535,6 +642,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
           <Conversation task={task} />
         </Section>
       </div>
+      <DocViewer task={task} />
     </article>
   );
 }

@@ -233,17 +233,30 @@ describe("Task", () => {
     expect(description.textContent).toContain("<script>alert(1)</script>");
   });
 
-  it("lists the docs newest first, each with who wrote last and when, opening rendered on the same page", () => {
+  it("lists the docs newest first, each with who wrote last and when, as a link that opens it over the page", () => {
     renderTask(detail());
     const docs = within(section("Docs")).getAllByRole("listitem").filter((li) => li.hasAttribute("data-doc"));
-    expect(docs.map((li) => li.querySelector("summary span")?.textContent)).toEqual(["Notes", "Plan"]);
-    expect(docs[0]!.querySelector("summary")?.textContent).toContain("you · 20 min ago");
-    const plan = docs[1]!.querySelector("details")!;
-    expect(plan.open).toBe(false);
-    expect(plan.querySelector("summary")?.textContent).toContain("agent · 55 min ago");
-    plan.open = true; // what a click on the title does in a browser
-    expect(within(plan).getByRole("heading", { level: 2, name: "Steps" })).toBeTruthy();
-    expect(within(plan).getByText("Write the file")).toBeTruthy();
+    expect(docs.map((li) => li.querySelector("a")?.textContent)).toEqual(["Notes", "Plan"]);
+    expect(docs[0]!.textContent).toContain("you · 20 min ago");
+    expect(docs[1]!.textContent).toContain("agent · 55 min ago");
+    expect(docs[1]!.querySelector("a")?.getAttribute("href")).toBe("/?doc=4");
+    expect(docs[1]!.querySelector("details")).toBeNull();
+    expect(screen.queryByText("Write the file")).toBeNull();
+  });
+
+  it("names the task's docs beside the box while a question is open, and nothing when it has none or no question waits", () => {
+    const view = renderTask(detail());
+    const box = document.querySelector<HTMLElement>("[data-box]")!;
+    expect(box.querySelector("[data-field=docs-to-read]")?.textContent).toBe("Docs: Notes · Plan");
+    expect(within(box).getByRole("link", { name: "Plan" }).getAttribute("href")).toBe("/?doc=4");
+    view.unmount();
+    const empty = renderTask(detail({ docs: [] }));
+    expect(document.querySelector("[data-box]")).not.toBeNull();
+    expect(document.querySelector("[data-field=docs-to-read]")).toBeNull();
+    empty.unmount();
+    renderTask(detail({ state: "doing", situation: "working" }));
+    expect(document.querySelector("[data-box]")).not.toBeNull();
+    expect(document.querySelector("[data-field=docs-to-read]")).toBeNull();
   });
 
   it("lists the pull requests as owner/repo#number links that open in a new tab, each with its state as GitHub shows it", () => {
@@ -517,16 +530,100 @@ describe("TaskView", () => {
     expect((screen.getByRole("textbox", { name: "Your message to demo#12" }) as HTMLTextAreaElement).value).toBe("half a sent");
   });
 
-  it("keeps an opened doc open when the task is read again", async () => {
-    let current = detail();
-    const view = renderAt("/tasks/12", () => current);
+  const viewer = () => document.querySelector<HTMLDialogElement>("dialog[data-viewer]")!;
+
+  it("opens a doc of the list in a viewer over the page, the doc in the address beside the board's choices", async () => {
+    const view = renderAt("/tasks/12?project=demo", () => detail());
     await screen.findByRole("heading", { level: 1, name: "demo#12" });
-    const plan = () => document.querySelector<HTMLDetailsElement>("[data-doc='4'] details")!;
-    plan().open = true;
+    expect(viewer().open).toBe(false);
+    fireEvent.click(within(section("Docs")).getByRole("link", { name: "Plan" }));
+    await waitFor(() => expect(view.address()).toBe("/tasks/12?project=demo&doc=4"));
+    expect(viewer().open).toBe(true);
+    const box = within(viewer());
+    expect(box.getByRole("heading", { level: 2, name: "Plan" }).closest("header")).not.toBeNull();
+    expect(viewer().querySelector("header p")?.textContent).toBe(`doc 4 · last written by an agent, ${new Date(ago(55)).toLocaleString()}`);
+    expect(box.getByRole("heading", { level: 2, name: "Steps" }).closest("[data-field=doc-body]")).not.toBeNull();
+    expect(box.getByRole("link", { name: "Edit" }).getAttribute("href")).toBe("/docs/4/edit");
+    expect(box.getByRole("button", { name: "Delete" })).toBeTruthy();
+    expect(box.getByRole("button", { name: "Close" }).textContent).toBe("✕");
+  });
+
+  it("closes the viewer with ✕, Escape or a click outside, back to the address it came from", async () => {
+    const view = renderAt("/tasks/12?project=demo", () => detail());
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    const close: (() => void)[] = [
+      () => fireEvent.click(within(viewer()).getByRole("button", { name: "Close" })),
+      () => fireEvent(viewer(), new Event("cancel", { cancelable: true })), // what Escape does in a browser
+      () => fireEvent.click(viewer()), // a click on the backdrop lands on the dialog itself
+    ];
+    for (const how of close) {
+      fireEvent.click(within(section("Docs")).getByRole("link", { name: "Notes" }));
+      await waitFor(() => expect(viewer().open).toBe(true));
+      fireEvent.click(within(viewer()).getByText("Mine.")); // a click inside does not close it
+      expect(viewer().open).toBe(true);
+      how();
+      await waitFor(() => expect(viewer().open).toBe(false));
+      expect(view.address()).toBe("/tasks/12?project=demo");
+    }
+  });
+
+  it("shows the viewer open when the address names a doc of the task, and none for any other doc", async () => {
+    const view = renderAt("/tasks/12?doc=6", () => detail());
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    await waitFor(() => expect(viewer().open).toBe(true));
+    expect(within(viewer()).getByText("Mine.")).toBeTruthy();
+    // Reached directly, closing takes the doc out of the address rather than leaving the page.
+    fireEvent.click(within(viewer()).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(view.address()).toBe("/tasks/12"));
+    expect(viewer().open).toBe(false);
+    cleanup();
+
+    renderAt("/tasks/12?doc=99", () => detail());
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    expect(viewer().open).toBe(false);
+    expect(viewer().textContent).toBe("");
+  });
+
+  it("keeps what was typed in the answer box while a doc is read from beside it", async () => {
+    renderAt("/tasks/12", () => detail());
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    const waiting = document.querySelector<HTMLElement>("[data-box]")!;
+    fireEvent.change(within(waiting).getByRole("textbox"), { target: { value: "Looks good" } });
+    fireEvent.click(within(waiting).getByRole("link", { name: "Plan" }));
+    await waitFor(() => expect(viewer().open).toBe(true));
+    fireEvent(viewer(), new Event("cancel", { cancelable: true }));
+    await waitFor(() => expect(viewer().open).toBe(false));
+    expect((within(document.querySelector<HTMLElement>("[data-box]")!).getByRole("textbox") as HTMLTextAreaElement).value).toBe("Looks good");
+  });
+
+  it("deletes a doc after confirming in the viewer's header, and closes the viewer", async () => {
+    let current = detail();
+    const view = renderAt("/tasks/12", (url) => {
+      if (url.pathname === "/api/docs/4/delete") {
+        current = detail({ docs: detail().docs.filter((d) => d.id !== 4) });
+        return { ...detail().docs[0], project: "demo", taskId: 12, folder: null };
+      }
+      return current;
+    });
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    fireEvent.click(within(section("Docs")).getByRole("link", { name: "Plan" }));
+    await waitFor(() => expect(viewer().open).toBe(true));
+    fireEvent.click(within(viewer()).getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(viewer().querySelector("header")!).getByRole("button", { name: "Delete doc" }));
+    await waitFor(() => expect(view.address()).toBe("/tasks/12"));
+    expect(viewer().open).toBe(false);
+    await waitFor(() => expect(within(section("Docs")).queryByRole("link", { name: "Plan" })).toBeNull());
+  });
+
+  it("keeps the viewer open, with the new text, when the task is read again", async () => {
+    let current = detail();
+    const view = renderAt("/tasks/12?doc=4", () => current);
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    await waitFor(() => expect(viewer().open).toBe(true));
     current = detail({ docs: [{ ...detail().docs[0]!, body: "## Steps\n\n1. Changed" }] });
     void view.client.invalidateQueries();
-    expect(await screen.findByText("Changed")).toBeTruthy();
-    expect(plan().open).toBe(true);
+    expect(await within(viewer()).findByText("Changed")).toBeTruthy();
+    expect(viewer().open).toBe(true);
   });
 
   it("is reached by clicking a card, and goes back to the board with the project still chosen", async () => {
