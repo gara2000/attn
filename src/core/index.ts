@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { checkDecisions, composeAnswer, PicksError, type Decision, type Picks } from "./decisions.js";
-import { deliverableName, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
+import { deliverableName, FINDINGS_DOC, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
 
 export * from "./decisions.js";
 export * from "./task-types.js";
@@ -1198,7 +1198,8 @@ export function retryTask(db: DatabaseSync, id: number, options: { fresh?: boole
 }
 
 // Record the git worktree and branch the task's agent works in.
-export function recordWorktree(db: DatabaseSync, id: number, worktree: string, branch: string): void {
+// A worktree with no branch (a type that hands back a doc) is recorded with a null branch.
+export function recordWorktree(db: DatabaseSync, id: number, worktree: string, branch: string | null): void {
   db.prepare("UPDATE tasks SET worktree = ?, branch = ? WHERE id = ?").run(worktree, branch, id);
 }
 
@@ -1458,11 +1459,20 @@ export class UnknownAskKindError extends Error {
   }
 }
 
+// "a" or "an", before a type's name.
+function article(word: string): string {
+  return /^[aeiou]/i.test(word) ? "an" : "a";
+}
+
 export class HandBackMissingError extends Error {
-  constructor(type: string, missing: string) {
+  constructor(type: string, deliverable: Deliverable) {
+    const missing =
+      deliverable === "pull-request"
+        ? `${deliverableName(deliverable)}, registered with the pull_request tool, and none is. Register it`
+        : `${deliverableName(deliverable)} on the task, written with doc_write, and there is none. Write it`;
     super(
-      `Not recorded: this is a ${type} task, and its hand-back needs ${missing}, registered with the pull_request tool, and none is. ` +
-        `Register it, then hand back again. If it cannot be delivered, hand back with impossible set to why, and the developer will read it.`,
+      `Not recorded: this is ${article(type)} ${type} task, and its hand-back needs ${missing}, then hand back again. ` +
+        `If it cannot be delivered, hand back with impossible set to why, and the developer will read it.`,
     );
     this.name = "HandBackMissingError";
   }
@@ -1549,7 +1559,7 @@ export function askDeveloper(
     if (task?.state !== "doing") throw new TaskNotDoingError(taskId, task?.state);
     const type = kind === "handback" && task.type !== null ? taskType(task.type) : undefined;
     if (type !== undefined && reason === undefined && !delivered(db, taskId, type.handsBack)) {
-      throw new HandBackMissingError(type.name, deliverableName(type.handsBack));
+      throw new HandBackMissingError(type.name, type.handsBack);
     }
     // The reason, whenever given, is shown with the hand-back rather than dropped.
     const what = type !== undefined ? deliverableName(type.handsBack) : "what was asked";
@@ -1588,11 +1598,14 @@ export function askDeveloper(
   }
 }
 
-// Whether task `taskId` has what a type hands back: for a pull request, one registered on it, in any state.
+// Whether task `taskId` has what a type hands back: for a pull request, one registered on
+// it, in any state; for findings, a doc of the task titled `Findings`.
 function delivered(db: DatabaseSync, taskId: number, deliverable: Deliverable): boolean {
   switch (deliverable) {
     case "pull-request":
       return db.prepare("SELECT 1 FROM pull_requests WHERE task_id = ? LIMIT 1").get(taskId) !== undefined;
+    case "findings-doc":
+      return db.prepare("SELECT 1 FROM docs WHERE task_id = ? AND title = ? LIMIT 1").get(taskId, FINDINGS_DOC) !== undefined;
   }
 }
 
@@ -1987,6 +2000,16 @@ export class TaskClosedError extends Error {
   }
 }
 
+export class PullRequestNotExpectedError extends Error {
+  constructor(type: string, deliverable: Deliverable) {
+    super(
+      `Not registered: this is ${article(type)} ${type} task, which hands back ${deliverableName(deliverable)}, not a pull request. ` +
+        `It does not commit, push or open pull requests; if answering needs a change to the code, ask the developer.`,
+    );
+    this.name = "PullRequestNotExpectedError";
+  }
+}
+
 // Record a pull request on an open task, to be watched. Only a GitHub pull request
 // link is accepted. The same link again changes nothing: `added` is then false.
 export function registerPullRequest(
@@ -1998,11 +2021,14 @@ export function registerPullRequest(
   if (!PULL_REQUEST_URL.test(link)) throw new PullRequestUrlError(link);
   db.exec("BEGIN IMMEDIATE");
   try {
-    const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(taskId) as
-      | { state: TaskState }
+    const task = db.prepare("SELECT state, type FROM tasks WHERE id = ?").get(taskId) as
+      | { state: TaskState; type: string | null }
       | undefined;
     if (task === undefined) throw new UnknownTaskError(taskId);
     if (task.state === "done" || task.state === "dropped") throw new TaskClosedError(taskId, task.state);
+    // A type that hands back something else never has a pull request to watch.
+    const type = task.type !== null ? taskType(task.type) : undefined;
+    if (type !== undefined && type.handsBack !== "pull-request") throw new PullRequestNotExpectedError(type.name, type.handsBack);
     const inserted = db
       .prepare(
         `INSERT INTO pull_requests (task_id, url) VALUES (?, ?)
