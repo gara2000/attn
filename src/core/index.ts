@@ -331,6 +331,11 @@ const MIGRATIONS: string[] = [
    ALTER TABLE pull_requests ADD COLUMN base TEXT;
    ALTER TABLE pull_requests ADD COLUMN approved_head TEXT;
    ALTER TABLE pull_requests ADD COLUMN approved_at TEXT`,
+  // The merge of an approved pull request (ADR 0009, decision 1): the approved commit
+  // at which GitHub last refused the merge, so that a second refusal in a row is known
+  // after a restart (NULL: none). It goes with the approval: approving, withdrawing
+  // and dismissing each clear it.
+  `ALTER TABLE pull_requests ADD COLUMN merge_refused TEXT`,
 ];
 
 export function switchHome(): string {
@@ -2502,7 +2507,7 @@ export function approvePullRequest(
       );
     }
     if (pr.approvedHead === pr.head) return { task, pullRequest: pr, added: false };
-    db.prepare(`UPDATE pull_requests SET approved_head = ?, approved_at = ${NOW} WHERE id = ?`).run(pr.head, pr.id);
+    db.prepare(`UPDATE pull_requests SET approved_head = ?, approved_at = ${NOW}, merge_refused = NULL WHERE id = ?`).run(pr.head, pr.id);
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(taskId, approvedLine(name, pr.head));
     return { task, pullRequest: listPullRequests(db, taskId).find((p) => p.id === pr.id)!, added: true };
   });
@@ -2515,7 +2520,7 @@ function withdrawApprovals(db: DatabaseSync, taskId: number, number: number | un
     (p) => p.approvedHead !== null && (number === undefined || p.number === number),
   );
   for (const pr of approved) {
-    db.prepare("UPDATE pull_requests SET approved_head = NULL, approved_at = NULL WHERE id = ?").run(pr.id);
+    db.prepare("UPDATE pull_requests SET approved_head = NULL, approved_at = NULL, merge_refused = NULL WHERE id = ?").run(pr.id);
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(
       taskId,
       withdrawnLine(pullRequestName(pr.url), why),
@@ -2562,7 +2567,7 @@ export function dismissApproval(
   return inTransaction(db, () => {
     const row = db
       .prepare(
-        `UPDATE pull_requests SET approved_head = NULL, approved_at = NULL
+        `UPDATE pull_requests SET approved_head = NULL, approved_at = NULL, merge_refused = NULL
          WHERE id = ? AND approved_head IS NOT NULL AND (? IS NULL OR approved_head = ?) RETURNING task_id`,
       )
       .get(pullRequestId, approvedHead, approvedHead) as { task_id: number } | undefined;
@@ -2572,6 +2577,67 @@ export function dismissApproval(
       DISMISSED_LINE_START + reason,
     );
     return { taskId: row.task_id };
+  });
+}
+
+// The merge queues (ADR 0009, decision 3): the approved open pull requests of open
+// tasks, one queue per repository and base branch, oldest approval first; an approval
+// given again is a new one and goes to the back. Read from the database each time:
+// nothing else holds a queue. The first of each is its head, the only one merged.
+export function mergeQueues(db: DatabaseSync): PullRequest[][] {
+  const rows = db
+    .prepare(
+      `SELECT ${PR_COLUMN_NAMES.map((c) => `p.${c}`).join(", ")}
+       FROM pull_requests p JOIN tasks t ON t.id = p.task_id
+       WHERE p.state = 'open' AND p.approved_head IS NOT NULL AND t.state NOT IN ('done','dropped')
+       ORDER BY p.approved_at ASC, p.id ASC`,
+    )
+    .all() as unknown as PullRequestRow[];
+  const queues = new Map<string, PullRequest[]>();
+  for (const pr of rows.map(toPullRequest)) {
+    const key = `${pr.url.replace(/\/pull\/\d+$/, "")} ${pr.base ?? ""}`;
+    queues.set(key, [...(queues.get(key) ?? []), pr]);
+  }
+  return [...queues.values()];
+}
+
+/** The line Switch writes in a task's conversation when it has merged its pull request. */
+const mergedLine = (name: string, head: string): string => `Merged ${name} at ${shortHash(head)}, the commit approved`;
+
+// Record that the daemon merged a pull request at `head`, the commit approved: it is
+// merged, with a line in the task's conversation, together. The task then closes by
+// the rule of every merge (`tasksClosableByMerge`).
+export function recordMerged(db: DatabaseSync, pullRequestId: number, head: string): void {
+  inTransaction(db, () => {
+    const row = db
+      .prepare("UPDATE pull_requests SET state = 'merged' WHERE id = ? AND state = 'open' RETURNING task_id, url")
+      .get(pullRequestId) as { task_id: number; url: string } | undefined;
+    if (row === undefined) return;
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(
+      row.task_id,
+      mergedLine(pullRequestName(row.url), head),
+    );
+  });
+}
+
+// Record that GitHub refused to merge a pull request at `approvedHead`, the commit
+// approved. Returns "first" when it had not refused the attempt before, at this
+// approval: it is remembered, and the next round tries again. Returns "second" when
+// it had: the caller dismisses the approval. Undefined when the approval is no longer
+// of that commit, and nothing is recorded.
+export function recordMergeRefusal(
+  db: DatabaseSync,
+  pullRequestId: number,
+  approvedHead: string,
+): "first" | "second" | undefined {
+  return inTransaction(db, () => {
+    const row = db
+      .prepare("SELECT merge_refused FROM pull_requests WHERE id = ? AND state = 'open' AND approved_head = ?")
+      .get(pullRequestId, approvedHead) as { merge_refused: string | null } | undefined;
+    if (row === undefined) return undefined;
+    if (row.merge_refused === approvedHead) return "second";
+    db.prepare("UPDATE pull_requests SET merge_refused = ? WHERE id = ?").run(approvedHead, pullRequestId);
+    return "first";
   });
 }
 

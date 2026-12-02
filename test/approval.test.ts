@@ -22,6 +22,9 @@ import {
   listOpenAsks,
   listPaused,
   listPullRequests,
+  mergeQueues,
+  recordMerged,
+  recordMergeRefusal,
   openDatabase,
   openPullRequestsOfOpenTasks,
   pauseTask,
@@ -85,12 +88,69 @@ describe("the schema step", () => {
     const before = db.prepare("SELECT * FROM pull_requests").all();
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 27 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 28 });
     expect(db.prepare("SELECT * FROM pull_requests").all()).toEqual(
-      before.map((row) => ({ ...row, head: null, base: null, approved_head: null, approved_at: null })),
+      before.map((row) => ({ ...row, head: null, base: null, approved_head: null, approved_at: null, merge_refused: null })),
     );
     expect(pr(id)).toMatchObject({ number: 1, head: null, base: null, approvedHead: null, approvedAt: null });
     expect(readdirSync(join(home, "backups"))[0]).toMatch(/^switch-v26-/);
+  });
+});
+
+describe("the merge queues (ADR 0009, decision 3)", () => {
+  const THREE = "https://github.com/acme/gadgets/pull/1";
+  const approveAt = (id: number, at: string) => {
+    approvePullRequest(db, id);
+    db.prepare("UPDATE pull_requests SET approved_at = ? WHERE task_id = ?").run(at, id);
+  };
+  const queues = () => mergeQueues(db).map((queue) => queue.map((p) => p.url));
+
+  it("are one per repository and base branch, oldest approval first, of approved open pull requests of open tasks", () => {
+    const one = handedBack([ONE]);
+    const two = handedBack([TWO]);
+    const three = handedBack([THREE]);
+    const four = handedBack(["https://github.com/acme/widgets/pull/4"]);
+    const five = handedBack(["https://github.com/acme/widgets/pull/5"]);
+    handedBack(["https://github.com/acme/widgets/pull/6"]); // Not approved: in no queue.
+    recordPullRequestStatus(db, pr(four).id, { state: "open", base: "release" });
+    approveAt(two, "2026-12-02T10:00:00.000Z");
+    approveAt(one, "2026-12-02T10:00:01.000Z");
+    approveAt(three, "2026-12-02T10:00:02.000Z");
+    approveAt(four, "2026-12-02T10:00:03.000Z");
+    approveAt(five, "2026-12-02T10:00:04.000Z");
+    expect(queues()).toEqual([[TWO, ONE, "https://github.com/acme/widgets/pull/5"], [THREE], ["https://github.com/acme/widgets/pull/4"]]);
+    // An approval given again goes to the back; a closed task's and a merged one leave.
+    withdrawApproval(db, two);
+    approvePullRequest(db, two);
+    closeTask(db, five, "dropped");
+    recordMerged(db, pr(three).id, HEAD);
+    expect(queues()).toEqual([[ONE, TWO], ["https://github.com/acme/widgets/pull/4"]]);
+  });
+
+  it("records a merge with a line in the conversation, once", () => {
+    const id = handedBack();
+    approvePullRequest(db, id);
+    recordMerged(db, pr(id).id, HEAD);
+    recordMerged(db, pr(id).id, HEAD);
+    expect(pr(id).state).toBe("merged");
+    expect(systemLines(id)).toEqual(["Approved acme/widgets#1 at abc1234", "Merged acme/widgets#1 at abc1234, the commit approved"]);
+  });
+
+  it("remembers a first refused merge in the store, says the second, and forgets with the approval", () => {
+    const id = handedBack();
+    expect(recordMergeRefusal(db, pr(id).id, HEAD)).toBeUndefined(); // Not approved.
+    approvePullRequest(db, id);
+    expect(recordMergeRefusal(db, pr(id).id, NEXT)).toBeUndefined(); // Not the commit approved.
+    expect(recordMergeRefusal(db, pr(id).id, HEAD)).toBe("first");
+    db.close();
+    db = openDatabase(); // A restart of the daemon.
+    expect(recordMergeRefusal(db, pr(id).id, HEAD)).toBe("second");
+    withdrawApproval(db, id);
+    approvePullRequest(db, id);
+    expect(recordMergeRefusal(db, pr(id).id, HEAD)).toBe("first");
+    dismissApproval(db, pr(id).id, HEAD, "why");
+    approvePullRequest(db, id);
+    expect(recordMergeRefusal(db, pr(id).id, HEAD)).toBe("first");
   });
 });
 
