@@ -2790,6 +2790,14 @@ describe("tasks created by agents", () => {
     db.close();
   });
 
+  it("files a triage task on the model the agent chose, trimmed, and refuses a blank one", () => {
+    const db = setUp();
+    expect(fileTriageTask(db, 1, "README has a typo", "  haiku ")).toMatchObject({ id: 2, triage: true, model: "haiku" });
+    expect(() => fileTriageTask(db, 1, "x", "  ")).toThrow(EmptyModelError);
+    expect(listTasks(db, { all: true })).toHaveLength(2);
+    db.close();
+  });
+
   it("marks no other task as triage: the developer's, and one made with create_task", () => {
     const db = setUp();
     expect(getTask(db, 1).triage).toBe(false);

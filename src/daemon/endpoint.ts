@@ -103,8 +103,16 @@ export const DOC_READ_DESCRIPTION =
 export const DOC_LIST_DESCRIPTION =
   "List the docs of this task's project: number, folder/title, where each belongs (this task, the project, or another task, which you can read but not write), and when it was last written. A project's own docs can be sorted into folders (for example adr for decisions); give folder to list only that folder's docs, without reading every doc.";
 
+/** How the agent is told to choose the model of a task it creates, in create_task's and file_triage's descriptions. */
+export const MODEL_CHOICE =
+  "give model, the one best suited to the new task's work, rather than leaving the default: haiku for small, mechanical work (a typo, a rename, a one-line fix), sonnet for ordinary features and bug fixes, opus for hard design, investigation or changes across many parts. Any name Claude Code accepts works (an alias or a full id); left out, the task runs on the default model.";
+
+/** What the agent is told about the `model` argument of create_task and file_triage. */
+export const MODEL_ARGUMENT_DESCRIPTION =
+  "The model the new task's agent runs on, chosen for its work: haiku (small, mechanical), sonnet (ordinary features and fixes), opus (hard design, investigation, wide changes), or a full model id. Left out: the default model.";
+
 /** create_task's description for the agent of task `taskId`, which it names so that a new task can depend on it. */
-export const createTaskDescription = (taskId: number): string => `Create a new task for Switch: the description says what its agent is to do. It is created in the developer's backlog and does not start until the developer makes it ready. project, dir and model are optional: by default the new task is in this task's project, works in this task's directory, and runs on the default model. A relative dir is taken from this task's directory. depends_on (optional) lists the numbers of existing tasks, this one (number ${taskId}) included, that must be Done before the new task starts: use it when the new task needs an earlier one merged. type (optional) is one of ${TASK_TYPES.map((t) => t.name).join(", ")}; it chooses the new task's routine (feature: plan, build with tests, pull request, in a git repository); leave it out when unsure. To order several tasks, create them in order, naming in each call the numbers earlier replies gave you. At most ${MAX_TASKS_CREATED_BY_TASK} tasks per task. It does not reach the developer: report with ask as usual.`;
+export const createTaskDescription = (taskId: number): string => `Create a new task for Switch: the description says what its agent is to do. It is created in the developer's backlog and does not start until the developer makes it ready. project and dir are optional: by default the new task is in this task's project and works in this task's directory; a relative dir is taken from this task's directory. Choose its model: ${MODEL_CHOICE} depends_on (optional) lists the numbers of existing tasks, this one (number ${taskId}) included, that must be Done before the new task starts: use it when the new task needs an earlier one merged. type (optional) is one of ${TASK_TYPES.map((t) => t.name).join(", ")}; it chooses the new task's routine (feature: plan, build with tests, pull request, in a git repository); leave it out when unsure. To order several tasks, create them in order, naming in each call the numbers earlier replies gave you. At most ${MAX_TASKS_CREATED_BY_TASK} tasks per task. It does not reach the developer: report with ask as usual.`;
 
 /** The reply to a task created by `create_task`; `label` is `<project>#<number>`, `dependsOn` the tasks it depends on. */
 export function taskCreatedReply(label: string, dependsOn: readonly TaskRef[] = []): string {
@@ -115,7 +123,7 @@ export function taskCreatedReply(label: string, dependsOn: readonly TaskRef[] = 
   return `Created task ${label}.${depends} It waits in the backlog until the developer makes it ready; the developer has not been told, so mention it in your ask when it matters.`;
 }
 
-export const FILE_TRIAGE_DESCRIPTION = `File a problem you noticed that is outside your task (a bug, a wrong doc, something worth a look), for the developer to triage, instead of fixing it yourself. Look first: list the open triage tasks with triage_list, and when the problem is already there (the same cause, or the same symptom in the same place, not merely the same file), add what you saw to it with triage_seen instead of filing it again. Give only the description: what is wrong, where, and how you saw it, written for someone without your context. Switch does the rest: the task is created in the developer's backlog, marked as triage filed by this task, in this task's project and directory, and does not start until the developer makes it ready. When the description is close to an open triage task, nothing is filed and the reply names that task: add a sighting with triage_seen if it is the same problem, or call file_triage again with confirm true if it is not. Counts towards the ${MAX_TASKS_CREATED_BY_TASK} tasks one task may create. It does not reach the developer: report with ask as usual.`;
+export const FILE_TRIAGE_DESCRIPTION = `File a problem you noticed that is outside your task (a bug, a wrong doc, something worth a look), for the developer to triage, instead of fixing it yourself. Look first: list the open triage tasks with triage_list, and when the problem is already there (the same cause, or the same symptom in the same place, not merely the same file), add what you saw to it with triage_seen instead of filing it again. Give the description: what is wrong, where, and how you saw it, written for someone without your context. Choose its model: ${MODEL_CHOICE} Switch does the rest: the task is created in the developer's backlog, marked as triage filed by this task, in this task's project and directory, and does not start until the developer makes it ready. When the description is close to an open triage task, nothing is filed and the reply names that task: add a sighting with triage_seen if it is the same problem, or call file_triage again with confirm true if it is not. Counts towards the ${MAX_TASKS_CREATED_BY_TASK} tasks one task may create. It does not reach the developer: report with ask as usual.`;
 
 /** What the agent is told about the `confirm` argument of `file_triage`. */
 export const FILE_TRIAGE_CONFIRM_DESCRIPTION =
@@ -169,6 +177,11 @@ export const NOTE_RECORDED =
 /** The reply to a description changed by `edit_task`; `label` is `<project>#<number>`. */
 export function taskEditedReply(label: string, started: boolean): string {
   return `Changed the description of task ${label}.${started ? " Its agent has started and keeps the description it started with." : ""} The developer has not been told, so mention it in your ask when it matters.`;
+}
+
+/** The text of a refusal by create_task or file_triage: the error's own, but a blank model's says how to leave it out. */
+function refusalText(err: Error): string {
+  return err instanceof EmptyModelError ? "The model is blank: give a model name, or leave model out." : err.message;
 }
 
 /** The reply to a task filed by `file_triage`; `label` is `<project>#<number>`. */
@@ -345,7 +358,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           description: z.string(),
           project: z.string().optional(),
           dir: z.string().optional(),
-          model: z.string().optional(),
+          model: z.string().optional().describe(MODEL_ARGUMENT_DESCRIPTION),
           depends_on: z.array(z.number().int()).optional(),
           type: z.string().optional(),
         })
@@ -369,23 +382,26 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           err instanceof UnknownTaskTypeError ||
           err instanceof TypeNeedsRepositoryError;
         if (!refused) throw err;
-        const message = err instanceof EmptyModelError ? "The model is blank: give a model name, or leave model out." : err.message;
-        return { content: [{ type: "text", text: message }], isError: true };
+        return { content: [{ type: "text", text: refusalText(err) }], isError: true };
       }
       return { content: [{ type: "text", text: taskCreatedReply(`${task.project}#${task.id}`, listDependencies(db, task.id)) }] };
     },
   );
   server.registerTool(
     "file_triage",
-    // Strict: the description is all the agent gives (and confirm), so a state, a
-    // project, a directory or a model is refused rather than ignored.
+    // Strict: the description, the model and confirm are all the agent gives, so a
+    // state, a project or a directory is refused rather than ignored.
     {
       description: FILE_TRIAGE_DESCRIPTION,
       inputSchema: z
-        .object({ description: z.string(), confirm: z.boolean().optional().describe(FILE_TRIAGE_CONFIRM_DESCRIPTION) })
+        .object({
+          description: z.string(),
+          model: z.string().optional().describe(MODEL_ARGUMENT_DESCRIPTION),
+          confirm: z.boolean().optional().describe(FILE_TRIAGE_CONFIRM_DESCRIPTION),
+        })
         .strict(),
     },
-    async ({ description, confirm }) => {
+    async ({ description, model, confirm }) => {
       // The safety net: a description close to an open triage task files nothing
       // until the agent confirms it is a different problem.
       if (confirm !== true && description.trim() !== "") {
@@ -394,15 +410,16 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
       }
       let task: ReturnType<typeof fileTriageTask>;
       try {
-        task = fileTriageTask(db, taskId, description);
+        task = fileTriageTask(db, taskId, description, model);
       } catch (err) {
         const refused =
           err instanceof EmptyDescriptionError ||
+          err instanceof EmptyModelError ||
           err instanceof WorkingDirectoryError ||
           err instanceof ProjectArchivedError ||
           err instanceof TaskLimitError;
         if (!refused) throw err;
-        return { content: [{ type: "text", text: err.message }], isError: true };
+        return { content: [{ type: "text", text: refusalText(err) }], isError: true };
       }
       return { content: [{ type: "text", text: triageFiledReply(`${task.project}#${task.id}`) }] };
     },
