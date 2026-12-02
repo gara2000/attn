@@ -35,6 +35,8 @@ import {
   listTasks,
   moveTask,
   openDatabase,
+  markHandedOver,
+  tellTask,
   readyTask,
 } from "../src/core/index.js";
 import { answerQuestion, TWO_DECISIONS } from "./asks.js";
@@ -684,7 +686,6 @@ describe("the task's API", () => {
       dependsOn: [],
       neededBy: [],
       heldBy: [],
-      paused: null,
       createdAt: expect.any(String),
       title: "Fruit",
       description: DESCRIPTION,
@@ -693,33 +694,46 @@ describe("the task's API", () => {
       branch: `switch/task-${id}`,
       model: "haiku",
       failureReason: null,
-      asks: [
+      situation: "question",
+      conversation: [
         {
-          label: `${id}-1`,
+          id: expect.any(Number),
           kind: "question",
-          question: "Apples or **pears**?",
+          label: `${id}-1`,
+          askKind: "question",
+          text: "Apples or **pears**?",
           decisions: [],
           createdAt: expect.any(String),
-          answer: "pears",
-          answeredAt: expect.any(String),
+          status: "answered",
         },
         {
+          id: expect.any(Number),
+          kind: "developer",
+          text: "pears",
+          createdAt: expect.any(String),
+          answers: `${id}-1`,
+          urgent: false,
+          handedOver: true,
+          handedOverAt: null,
+        },
+        { id: expect.any(Number), kind: "note", text: "Writing the **file** now.", createdAt: expect.any(String) },
+        {
+          id: expect.any(Number),
+          kind: "question",
           label: `${id}-2`,
-          kind: "handback",
-          question: "Done: see the pull request.",
+          askKind: "handback",
+          text: "Done: see the pull request.",
           decisions: [],
           createdAt: expect.any(String),
-          answer: null,
-          answeredAt: null,
+          status: "waiting",
         },
       ],
-      notes: [{ id: expect.any(Number), text: "Writing the **file** now.", createdAt: expect.any(String) }],
       docs: [
         { id: expect.any(Number), title: "Plan", body: "## Steps\n\n1. Write the file", writtenBy: "agent", updatedAt: expect.any(String) },
       ],
       pullRequests: [{ url: "https://github.com/acme/fruit/pull/7", state: "open" }],
     });
-    for (const time of [body.stateSince, body.createdAt, body.asks[0].answeredAt]) {
+    for (const time of [body.stateSince, body.createdAt, body.conversation[1].createdAt]) {
       expect(new Date(time).toISOString()).toBe(time);
     }
   });
@@ -737,8 +751,8 @@ describe("the task's API", () => {
       branch: null,
       model: null,
       failureReason: null,
-      asks: [],
-      notes: [],
+      situation: "notRunning",
+      conversation: [],
       docs: [],
       pullRequests: [],
     });
@@ -778,13 +792,18 @@ describe("the task's API", () => {
     await events.next("changed");
     expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({
       state: "attention",
-      asks: [{ label: `${id}-1`, answer: null }],
+      situation: "question",
+      conversation: [{ kind: "question", label: `${id}-1`, status: "waiting" }],
     });
     withDb((db) => answerQuestion(db, ask.id, "this one"));
     await events.next("changed");
     expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({
       state: "ready",
-      asks: [{ label: `${id}-1`, answer: "this one" }],
+      situation: "notRunning",
+      conversation: [
+        { kind: "question", label: `${id}-1`, status: "answered" },
+        { kind: "developer", text: "this one", answers: `${id}-1`, handedOver: false, handedOverAt: null },
+      ],
     });
   });
 
@@ -872,15 +891,18 @@ describe("the attention queue's API", () => {
     ]);
     expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({
       state: "attention",
-      paused: { line: "Paused by you", since: expect.any(String) },
-      asks: [],
+      situation: "paused",
+      conversation: [{ kind: "system", text: "Paused by you" }],
     });
     expect(await post(`${url}/api/tasks/${id}/messages`, { text: "go on" })).toMatchObject({
       status: 200,
       body: { outcome: "resumed", id, project: "default", state: "ready" },
     });
     expect((await get(`${url}/api/asks`)).body).toEqual([]);
-    expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({ paused: null });
+    expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({
+      situation: "notRunning",
+      conversation: [{ kind: "system" }, { kind: "developer", text: "go on", answers: null, handedOver: false }],
+    });
   });
 
   it("answers an empty list when nothing is waiting", async () => {
@@ -898,17 +920,19 @@ describe("the attention queue's API", () => {
     const url = await serve();
     expect((await get(`${url}/api/asks`)).body).toMatchObject([{ label: `${id}-1`, question: "two choices", decisions: TWO_DECISIONS }]);
     expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({
-      asks: [{ question: "two choices", decisions: TWO_DECISIONS, answer: null }],
+      conversation: [{ text: "two choices", decisions: TWO_DECISIONS, status: "waiting" }],
     });
     expect((await post(`${url}/api/tasks/${id}/messages`, { text: "in words" })).body).toMatchObject({ outcome: "answered" });
-    expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({ asks: [{ decisions: TWO_DECISIONS, answer: "in words" }] });
+    expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({
+      conversation: [{ decisions: TWO_DECISIONS, status: "answered" }, { text: "in words", answers: `${id}-1` }],
+    });
   });
 
   it("gives an ask without decisions an empty list", async () => {
     const id = withDb((db) => asking(db, "Tea or coffee?"));
     const url = await serve();
     expect((await get(`${url}/api/asks`)).body).toMatchObject([{ decisions: [] }]);
-    expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({ asks: [{ decisions: [] }] });
+    expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({ conversation: [{ decisions: [] }] });
   });
 
   describe("picks sent to POST /api/tasks/<number>/messages", () => {
@@ -937,7 +961,7 @@ describe("the attention queue's API", () => {
         body: { outcome: "answered", label: `${id}-1`, id, project: "default", state: "ready" },
       });
       expect(answerOf(id)).toBe(answer);
-      expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({ asks: [{ answer }] });
+      expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({ conversation: [{ status: "answered" }, { text: answer }] });
     });
 
     it.each([
@@ -1989,5 +2013,201 @@ describe("the projects' API", () => {
     const proof = { "Content-Type": "application/json", Origin: `http://${host}` };
     expect((await send(`${url}/api/projects/empty/remove`, { method: "POST", headers: proof, body: "{}" })).status).toBe(200);
     expect(snapshot().map(([name]) => name)).toEqual(["default", "demo"]);
+  });
+});
+
+describe("talking to a task from the page", () => {
+  const get = async (url: string) => {
+    const response = await fetch(url);
+    return { status: response.status, body: await response.json() };
+  };
+  /** A request as the page itself sends it: same origin, a JSON body. */
+  const post = async (url: string, body: unknown) => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+    expect(response.headers.get("content-type")).toMatch(/^application\/json/);
+    return { status: response.status, body: await response.json() };
+  };
+  /** A task whose agent is at work. */
+  const working = (db: DatabaseSync, description = "Working") => {
+    const id = createTask(db, description, work).id;
+    expect(claimNextReadyTask(db)?.id).toBe(id);
+    return id;
+  };
+  /** Each task's state, pause request and messages: what a write could change. */
+  const snapshot = () =>
+    withDb((db) =>
+      listTasks(db, { all: true }).map((t) => ({
+        id: t.id,
+        state: t.state,
+        pause: db.prepare("SELECT pause_requested_at AS at FROM tasks WHERE id = ?").get(t.id),
+        messages: listConversation(db, t.id).map((m) => [m.kind, m.body, m.urgent]),
+      })),
+    );
+
+  it("gives each task's situation, so that the page can say what a message will do", async () => {
+    const ids = withDb((db) => {
+      const backlog = createTask(db, "Backlog", work, undefined, "backlog").id;
+      const doing = working(db);
+      const pausing = working(db);
+      requestPause(db, pausing);
+      const paused = working(db);
+      requestPause(db, paused);
+      pauseTask(db, paused);
+      const asking = working(db);
+      askDeveloper(db, asking, "Which?");
+      const closed = createTask(db, "Closed", work, undefined, "backlog").id;
+      closeTask(db, closed, "done");
+      return { backlog, doing, pausing, paused, asking, closed };
+    });
+    const url = await serve();
+    const situations = Object.fromEntries(
+      await Promise.all(Object.entries(ids).map(async ([name, id]) => [name, (await get(`${url}/api/tasks/${id}`)).body.situation])),
+    );
+    expect(situations).toEqual({
+      backlog: "notRunning",
+      doing: "working",
+      pausing: "pausing",
+      paused: "paused",
+      asking: "question",
+      closed: "closed",
+    });
+  });
+
+  it("gives the whole conversation in order: a question, its answer, context handed over or not, a note, Switch's line", async () => {
+    const id = withDb((db) => {
+      const id = working(db, "Talk");
+      tellTask(db, id, "early");
+      const [early] = listConversation(db, id);
+      markHandedOver(db, [early!.id]);
+      tellTask(db, id, "now please", { now: true });
+      addNote(db, id, "Understood.");
+      requestPause(db, id);
+      pauseTask(db, id);
+      return id;
+    });
+    const url = await serve();
+    const { body } = await get(`${url}/api/tasks/${id}`);
+    expect(body.conversation).toEqual([
+      { id: expect.any(Number), kind: "developer", text: "early", createdAt: expect.any(String), answers: null, urgent: false, handedOver: true, handedOverAt: expect.any(String) },
+      { id: expect.any(Number), kind: "developer", text: "now please", createdAt: expect.any(String), answers: null, urgent: true, handedOver: false, handedOverAt: null },
+      { id: expect.any(Number), kind: "note", text: "Understood.", createdAt: expect.any(String) },
+      { id: expect.any(Number), kind: "system", text: "Paused by you", createdAt: expect.any(String) },
+    ]);
+    expect(new Date(body.conversation[0].handedOverAt).toISOString()).toBe(body.conversation[0].handedOverAt);
+  });
+
+  it("calls an answer handed over while the run carrying it works, and not before", async () => {
+    const id = withDb((db) => {
+      const id = working(db);
+      askDeveloper(db, id, "Which?");
+      tellTask(db, id, "this");
+      return id;
+    });
+    const url = await serve();
+    const answer = async () => (await get(`${url}/api/tasks/${id}`)).body.conversation[1];
+    expect(await answer()).toMatchObject({ answers: `${id}-1`, handedOver: false, handedOverAt: null });
+    withDb((db) => claimNextReadyTask(db));
+    expect(await answer()).toMatchObject({ handedOver: true, handedOverAt: null });
+  });
+
+  it("sends a message now to a working agent: kept as urgent, the task still Doing", async () => {
+    const ids = withDb((db) => ({ doing: working(db), backlog: createTask(db, "Later", work, undefined, "backlog").id }));
+    const url = await serve();
+    expect(await post(`${url}/api/tasks/${ids.doing}/messages`, { text: "stop that", now: true })).toEqual({
+      status: 200,
+      body: { outcome: "kept", id: ids.doing, project: "default", state: "doing" },
+    });
+    expect(await post(`${url}/api/tasks/${ids.doing}/messages`, { text: "plain", now: false })).toMatchObject({ status: 200 });
+    // With no agent at work, now changes nothing.
+    expect(await post(`${url}/api/tasks/${ids.backlog}/messages`, { text: "later", now: true })).toMatchObject({
+      status: 200,
+      body: { outcome: "kept", state: "backlog" },
+    });
+    expect(snapshot().map((t) => t.messages)).toEqual([
+      [
+        ["developer", "stop that", true],
+        ["developer", "plain", false],
+      ],
+      [["developer", "later", false]],
+    ]);
+  });
+
+  it("refuses now beside picks, and a now that is not true or false", async () => {
+    const id = withDb((db) => {
+      const id = working(db);
+      askDeveloper(db, id, "two choices", "question", TWO_DECISIONS);
+      return id;
+    });
+    const url = await serve();
+    const before = snapshot();
+    for (const body of [{ picks: [1, 1], now: true }, { text: "x", now: "yes" }]) {
+      expect(await post(`${url}/api/tasks/${id}/messages`, body), JSON.stringify(body)).toEqual({
+        status: 400,
+        body: { error: "The body is not what this address takes." },
+      });
+    }
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("pauses a working task on POST /api/tasks/<number>/pause: asked for, the daemon then stops its agent", async () => {
+    const id = withDb((db) => working(db));
+    const url = await serve();
+    expect(await post(`${url}/api/tasks/${id}/pause`, {})).toEqual({ status: 200, body: { id, project: "default", state: "doing" } });
+    expect((await get(`${url}/api/tasks/${id}`)).body.situation).toBe("pausing");
+    // Asked twice, it stays asked once.
+    expect((await post(`${url}/api/tasks/${id}/pause`, {})).status).toBe(200);
+    withDb((db) => pauseTask(db, id));
+    expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({ state: "attention", situation: "paused" });
+  });
+
+  it("refuses to pause with the core's own message, and changes nothing", async () => {
+    const ids = withDb((db) => {
+      const backlog = createTask(db, "Backlog", work, undefined, "backlog").id;
+      const asking = working(db);
+      askDeveloper(db, asking, "Which?");
+      const closed = createTask(db, "Closed", work, undefined, "backlog").id;
+      closeTask(db, closed, "dropped");
+      return { backlog, asking, closed };
+    });
+    const url = await serve();
+    const before = snapshot();
+    const pause = (id: number | string, body: unknown = {}) => post(`${url}/api/tasks/${id}/pause`, body);
+    expect(await pause(ids.backlog)).toEqual({ status: 409, body: { error: `default#${ids.backlog} is in backlog, no agent is working.` } });
+    expect(await pause(ids.asking)).toEqual({ status: 409, body: { error: `default#${ids.asking} is in attention, no agent is working.` } });
+    expect(await pause(ids.closed)).toEqual({ status: 409, body: { error: `default#${ids.closed} is dropped, no agent is working.` } });
+    expect(await pause(999)).toEqual({ status: 404, body: { error: "Task 999 does not exist." } });
+    for (const text of ["0", "abc"]) expect((await pause(text)).status, text).toBe(404);
+    for (const body of [[], "null", "{not json"]) expect((await pause(ids.backlog, body)).status, JSON.stringify(body)).toBe(400);
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("protects pause and a message now: a request from another site, without proof, not JSON, or for another host changes nothing", async () => {
+    const id = withDb((db) => working(db));
+    const url = await serve();
+    const before = snapshot();
+    const routes = [
+      { path: `/api/tasks/${id}/pause`, body: "{}" },
+      { path: `/api/tasks/${id}/messages`, body: JSON.stringify({ text: "stop", now: true }) },
+    ];
+    for (const route of routes) {
+      for (const { why, headers, status, error } of protectionRefusals(url)) {
+        const reply = await send(`${url}${route.path}`, { method: "POST", headers, body: route.body });
+        expect({ status: reply.status, body: JSON.parse(reply.body) }, `${route.path}: ${why}`).toEqual({ status, body: { error } });
+        expect(snapshot(), `${route.path}: ${why}`).toEqual(before);
+      }
+      for (const method of ["GET", "PUT", "DELETE"]) {
+        const response = await fetch(`${url}${route.path}`, {
+          method,
+          headers: { "Sec-Fetch-Site": "same-origin", ...(method !== "GET" && { "Content-Type": "application/json" }) },
+          ...(method !== "GET" && { body: route.body }),
+        });
+        expect(response.status, `${method} ${route.path}`).toBe(404);
+      }
+    }
+    expect(snapshot()).toEqual(before);
   });
 });

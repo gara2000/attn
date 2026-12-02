@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
-import { AnswerBox, AskKindBadge } from "./AnswerBox.js";
+import { AskKindBadge, MessageBox } from "./MessageBox.js";
 import { asksQuery, type AskKind, type WaitingSummary } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { Markdown } from "./Markdown.js";
 
-/** The queue: every ask waiting and every paused task, oldest first, each with its task, its question (or the pause's line) and the box to answer it. */
+/** The queue: every ask waiting and every paused task, oldest first, each with its task, its question (or the pause's line) and the message box. */
 export function Attention({ asks, now }: { asks: WaitingSummary[]; now: number }) {
   if (asks.length === 0) return <p className="text-slate-500">Nothing is waiting for you.</p>;
   return (
@@ -32,7 +32,12 @@ export function Attention({ asks, now }: { asks: WaitingSummary[]; now: number }
             <Markdown text={ask.label === null ? ask.line : ask.question} />
           </div>
           <div className="border-t border-slate-200 bg-slate-50 p-3">
-            <AnswerBox ask={ask} />
+            <MessageBox
+              task={{ id: ask.taskId, project: ask.project }}
+              situation={ask.label === null ? "paused" : "question"}
+              question={ask.label === null ? undefined : ask}
+              where="above"
+            />
           </div>
         </li>
       ))}
