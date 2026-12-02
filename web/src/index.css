@@ -98,3 +98,8 @@
 .markdown img {
   max-width: 100%;
 }
+
+/* A modal dialog (the doc viewer on the task page) keeps the page behind it from scrolling, at the place it was. */
+html:has(dialog[open]:modal) {
+  overflow: hidden;
+}
