@@ -58,7 +58,7 @@ test("a held task says what it waits for under its heading, until that is done",
   const held = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--depends-on", String(first), "# After"))![1]);
   await page.goto(`${daemon.url}/tasks/${held}`);
   const callout = page.locator("[data-callout=held]");
-  await expect(callout).toHaveText(`Held: waits for default#${first} (backlog)`);
+  await expect(callout).toHaveText(`Held: waits for default#${first} Backlog`);
   await expect(callout.getByRole("link", { name: `default#${first}` })).toHaveAttribute("href", `/tasks/${first}`);
 
   // Closed as done, the task it waited for holds it no more: it starts, and the line goes.

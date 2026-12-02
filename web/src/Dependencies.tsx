@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router";
 import { BUTTON, PLAIN } from "./AnswerBox.js";
 import { changeDependencies, type TaskCard, type TaskDetail } from "./api.js";
+import { StateRef } from "./stateColour.js";
 import { nameOf, taskNames, TaskNamesField } from "./TaskNamesField.js";
 
 type Ref = TaskDetail["dependsOn"][number];
@@ -17,7 +18,12 @@ export function HeldLine({ heldBy }: { heldBy: TaskCard["heldBy"] }) {
       data-dropped={dropped || undefined}
       className={`mt-2 break-words text-xs ${dropped ? "rounded bg-amber-100 px-1.5 py-0.5 text-amber-900" : "text-slate-500"}`}
     >
-      {dropped && "⚠ "}depends on {heldBy.map((t) => `${nameOf(t)} (${t.state})`).join(", ")}
+      {dropped && "⚠ "}depends on {heldBy.map((t, i) => (
+        <span key={t.id}>
+          {i > 0 && ", "}
+          {nameOf(t)} <StateRef state={t.state} />
+        </span>
+      ))}
     </p>
   );
 }
@@ -30,7 +36,7 @@ export function TaskLink({ task }: { task: Ref }) {
       <Link to={{ pathname: `/tasks/${task.id}`, search }} title={task.title} className="font-mono text-sky-700 underline">
         {nameOf(task)}
       </Link>{" "}
-      ({task.state})
+      <StateRef state={task.state} />
     </>
   );
 }
