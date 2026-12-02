@@ -18,6 +18,7 @@ import {
   addNote,
   AskAlreadyOpenError,
   BackupFailedError,
+  taskSituation,
   tellTask,
   markHandedOver,
   TaskIsClosedError,
@@ -43,7 +44,6 @@ import {
   interruptDoingTasks,
   interruptTask,
   listPaused,
-  pausedTask,
   pauseRequested,
   pauseTask,
   requestPause,
@@ -624,6 +624,32 @@ describe("answers", () => {
     db.close();
   });
 
+  it("names each task's situation, the one its next message is decided by", () => {
+    const db = openDatabase();
+    const situation = (id: number) => taskSituation(db, getTask(db, id));
+    const backlog = createTask(db, "b", home, undefined, "backlog").id;
+    expect(situation(backlog)).toBe("notRunning");
+    const { taskId } = askedTask(db);
+    expect(situation(taskId)).toBe("question");
+    expect(tellTask(db, taskId, "tea").outcome).toBe("answered");
+    expect(situation(taskId)).toBe("notRunning");
+    claimNextReadyTask(db);
+    expect(situation(taskId)).toBe("working");
+    requestPause(db, taskId);
+    expect(situation(taskId)).toBe("pausing");
+    // Being paused, a message is context the agent at work will not take: it waits for the next run.
+    expect(tellTask(db, taskId, "meanwhile")).toMatchObject({ outcome: "kept", running: true });
+    pauseTask(db, taskId);
+    expect(situation(taskId)).toBe("paused");
+    expect(tellTask(db, taskId, "go on").outcome).toBe("resumed");
+    claimNextReadyTask(db);
+    failTask(db, taskId, "boom");
+    expect(situation(taskId)).toBe("notRunning");
+    closeTask(db, taskId, "dropped");
+    expect(situation(taskId)).toBe("closed");
+    db.close();
+  });
+
   it("marks a message urgent only when asked to and only for a working task", () => {
     const db = openDatabase();
     const { taskId } = askedTask(db);
@@ -729,7 +755,6 @@ describe("answers", () => {
       expect(requested(db, id)).toBeNull();
       expect(listConversation(db, id)).toMatchObject([{ kind: "system", body: "Paused by you" }]);
       expect(listPaused(db)).toMatchObject([{ taskId: id, taskProject: "default", taskDescription: "x", line: "Paused by you" }]);
-      expect(pausedTask(db, id)).toMatchObject({ taskId: id });
       expect(listOpenAsks(db)).toEqual([]);
       // Nothing starts it, and it is not paused twice.
       expect(claimNextReadyTask(db)).toBeUndefined();

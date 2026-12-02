@@ -40,7 +40,7 @@ const scrollY = (page: Page) => page.evaluate(() => window.scrollY);
 async function openTask(page: Page): Promise<number> {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${daemon.url}/tasks/${id}`);
-  await expect(page.locator("[data-waiting]")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator("[data-box]")).toBeVisible({ timeout: 10_000 });
   await page.evaluate(() => window.scrollTo(0, 900));
   await expect.poll(() => scrollY(page)).toBe(900);
   return 900;
@@ -100,7 +100,7 @@ test("the address opens it, and a doc of no such task opens nothing", async ({ p
 
 test("the docs are named beside the answer box, and what was typed there stays while one is read", async ({ page }) => {
   await openTask(page);
-  const waiting = page.locator("[data-waiting]");
+  const waiting = page.locator("[data-box]");
   await expect(waiting.locator("[data-field=docs-to-read]")).toHaveText("Docs: Plan");
   await waiting.getByRole("textbox").fill("Looks right, go ahead.");
   await waiting.getByRole("link", { name: "Plan" }).click();
