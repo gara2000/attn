@@ -19,9 +19,10 @@ import {
   openAskFor,
   openDatabase,
   retryTask,
+  resumedWithoutAskLine,
   type Task,
 } from "../src/core/index.js";
-import { startDaemon, type Daemon } from "../src/daemon/index.js";
+import { NO_ASK_RETRIES, startDaemon, type Daemon } from "../src/daemon/index.js";
 import { daemonsDir, readEntry } from "../src/daemon/registry.js";
 import { ASK_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
 import { CHANNEL_ARGS } from "../src/daemon/channel.js";
@@ -34,6 +35,7 @@ import { BUGFIX_ROUTINE } from "../src/daemon/instructions/routines/bugfix.js";
 import { DESIGN_ROUTINE } from "../src/daemon/instructions/routines/design.js";
 import { CODE_ROUTINE } from "../src/daemon/instructions/routines/code.js";
 import {
+  NO_ASK_PROMPT,
   RETRY_PROMPT,
   ciFailureAnswer, conflictAnswer, isAutomaticAnswer,
   CONTEXT_MESSAGE_HEADING,
@@ -99,8 +101,10 @@ afterEach(async () => {
 
 // One agent at a time unless a test says otherwise: most tests here are about one
 // run, and tell runs apart by their order.
-async function start(maxAgents: number | undefined = 1): Promise<Daemon> {
-  const started = await startDaemon({ pollMs: 20, pullRequestCheckMs: 20, print: (l) => lines.push(l), maxAgents });
+// No automatic retry of a run that ends without asking, unless a test is about it:
+// most tests here count runs, and many end one that way on purpose.
+async function start(maxAgents: number | undefined = 1, noAskRetries = 0): Promise<Daemon> {
+  const started = await startDaemon({ pollMs: 20, pullRequestCheckMs: 20, print: (l) => lines.push(l), maxAgents, noAskRetries });
   if ("alreadyRunning" in started) throw new Error("daemon already running");
   daemons.push(started.daemon);
   return started.daemon;
@@ -3048,5 +3052,130 @@ describe("daemon and dependencies", () => {
 
     core((db) => readyTask(db, two));
     await until(waiting(two), "task two to ask");
+  });
+});
+
+// A run that ends without asking is resumed by the daemon itself, a few times in a row.
+describe("daemon and an agent that stops without asking", () => {
+  const runs = (...plans: object[]) => {
+    process.env.FAKE_AGENT_RUNS = JSON.stringify(plans);
+  };
+  // The daemon as it is run: its own number of automatic retries.
+  const startAsRun = async () => {
+    const started = await startDaemon({ pollMs: 20, print: (l) => lines.push(l), maxAgents: 1 });
+    if ("alreadyRunning" in started) throw new Error("daemon already running");
+    daemons.push(started.daemon);
+  };
+  const starts = () => records().filter((r) => r.event === "start");
+  const arg = (r: AgentRecord, flag: string) => r.args[r.args.indexOf(flag) + 1];
+  const waitingOn = (id: number, askId: number) => () =>
+    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${id}-${askId})`)) && runsOver();
+  const withDb = <T>(f: (db: ReturnType<typeof openDatabase>) => T): T => {
+    const db = openDatabase();
+    try {
+      return f(db);
+    } finally {
+      db.close();
+    }
+  };
+  const switchLines = (id: number) =>
+    withDb((db) => listConversation(db, id))
+      .filter((m) => m.kind === "system")
+      .map((m) => m.body);
+  const retried = (n: number) => `Task 1: exited without asking, retried automatically (${n} of ${NO_ASK_RETRIES})`;
+  const said = (text: string) => lines.filter((l) => l.includes(text)).length;
+
+  it("resumes the session at once with a prompt saying so, and the task never fails", async () => {
+    expect(NO_ASK_RETRIES).toBe(2);
+    runs({}, { ask: "done?" });
+    addTask("x");
+    await startAsRun();
+    await until(waitingOn(1, 1), "task 1 to ask");
+    const [first, second] = starts();
+    expect(starts()).toHaveLength(2);
+    expect(arg(first!, "--session-id")).toBe(stateOf(1).sessionId);
+    expect(arg(second!, "--resume")).toBe(stateOf(1).sessionId);
+    expect(second!.prompt).toBe(NO_ASK_PROMPT);
+    expect(stateOf(1)).toMatchObject({ state: "attention", failureReason: null });
+    expect(said(retried(1))).toBe(1);
+    expect(said("Task 1: failed")).toBe(0);
+    expect(switchLines(1)).toEqual([resumedWithoutAskLine(1, 2)]);
+    expect(resumedWithoutAskLine(1, 2)).toBe("The agent stopped without asking; Switch resumed it (1 of 2).");
+  });
+
+  it("fails the task after two retries in a row, and a retry by the developer gets two again", async () => {
+    runs({}, {}, {}, {}, {}, {});
+    addTask("x");
+    await startAsRun();
+    await until(settled(1), "task 1 to fail");
+    expect(starts()).toHaveLength(3);
+    expect(stateOf(1)).toMatchObject({ state: "failed", failureReason: "exited without asking" });
+    expect(said(retried(1)) + said(retried(2))).toBe(2);
+    expect(said("Task 1: failed — exited without asking")).toBe(1);
+    expect(switchLines(1)).toEqual([resumedWithoutAskLine(1, 2), resumedWithoutAskLine(2, 2)]);
+
+    withDb((db) => retryTask(db, 1));
+    await until(() => said("Task 1: failed — exited without asking") === 2, "task 1 to fail again");
+    expect(starts()).toHaveLength(6);
+    expect(starts()[3]!.prompt).toBe(RETRY_PROMPT);
+    expect(starts()[4]!.prompt).toBe(NO_ASK_PROMPT);
+  });
+
+  it("counts from none again once the agent has asked, and gives the answer once", async () => {
+    runs({}, {}, { ask: "q1" }, {}, {}, { ask: "q2" });
+    addTask("x");
+    await startAsRun();
+    await until(waitingOn(1, 1), "task 1 to ask");
+    expect(starts()).toHaveLength(3);
+    withDb((db) => answerQuestion(db, openAskFor(db, 1)!.id, "a1"));
+    await until(waitingOn(1, 2), "task 1 to ask again");
+    expect(starts()).toHaveLength(6);
+    expect(starts().map((r) => r.prompt)).toEqual([
+      "x",
+      NO_ASK_PROMPT,
+      NO_ASK_PROMPT,
+      resumePrompt("q1", "a1"),
+      NO_ASK_PROMPT,
+      NO_ASK_PROMPT,
+    ]);
+    expect(said("Task 1: failed")).toBe(0);
+  });
+
+  it("gives the retried run the messages the developer sent and the agent never took", async () => {
+    // Written but not echoed before the result: the process is stopped, and never ends by itself.
+    runs({ awaitLine: true, lateTurn: true }, { ask: "q" });
+    addTask("x");
+    await startAsRun();
+    await until(() => starts().length === 1, "the agent to start");
+    withDb((db) => tellTask(db, 1, "also the footer"));
+    await until(() => said("Task 1: waiting for the developer (ask 1-1)") === 1, "task 1 to ask");
+    expect(starts()[1]!.prompt).toBe(`${NO_ASK_PROMPT}\n\n${contextMessage("also the footer")}`);
+    expect(said(retried(1))).toBe(1);
+  });
+
+  it.each([
+    ["an error result", { errorResult: "There's an issue with the selected model (nope)." }, "There's an issue with the selected model (nope)."],
+    ["an exit code", { exit: 1 }, "exit code 1"],
+  ])("retries nothing else: %s fails at once", async (_what, plan, reason) => {
+    runs(plan, { ask: "never" });
+    addTask("x");
+    await startAsRun();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe(reason);
+    expect(starts()).toHaveLength(1);
+    expect(switchLines(1)).toEqual([]);
+  });
+
+  it("does not retry a task being paused", async () => {
+    runs({ sleepMs: 5000 }, { ask: "never" });
+    addTask("x");
+    await startAsRun();
+    await until(() => starts().length === 1 && starts()[0]!.prompt !== undefined, "the run to take its prompt");
+    withDb((db) => requestPause(db, 1));
+    await until(() => stateOf(1).state === "attention", "task 1 to be paused");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(starts()).toHaveLength(1);
+    expect(stateOf(1).state).toBe("attention");
+    expect(said("retried automatically")).toBe(0);
   });
 });

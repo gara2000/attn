@@ -406,6 +406,8 @@ switch task watch 1 --follow   # stay open even when the task is not working, wa
 
 It reads the task's log (`logs/task-<id>.log` in the data directory) and prints it in a readable form: the agent's text, one line per action (the command, the file, the question), the result of an action only when it failed, and where each run starts and ends, with its duration and cost. Everything else in the log is left out. On a task that is not working it prints what is there and exits, saying the task's state. Ctrl-C leaves it; it never changes the task or the agent. Colours are used only on a terminal.
 
+An agent that ends its turn without calling `ask` (the one thing it must not do) does not fail its task at once: the daemon resumes its session itself, with a prompt saying what happened, and the task stays Doing. The daemon logs `Task 4: exited without asking, retried automatically (1 of 2)`, and the task's conversation (`switch task show`, the task page) gets the line `The agent stopped without asking; Switch resumed it (1 of 2).` After 2 such retries in a row the task ends Failed (`exited without asking`) and you are notified; the count starts again once the agent asks. Nothing else is retried for you: an error from Claude Code, an exit code, an agent that could not start all fail the task at once.
+
 A Failed task can be put back to work:
 
 ```bash

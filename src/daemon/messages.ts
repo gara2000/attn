@@ -18,6 +18,9 @@ Continue the task with this answer. The same rules apply: the \`ask\` tool is th
 // The prompt of a retried run, which resumes the session of a run that failed.
 export const RETRY_PROMPT = `Your previous run on this task was interrupted before you handed it back. Look at what is already done, then continue the task. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
 
+// The prompt of the run Switch starts itself when the agent ended its turn without asking.
+export const NO_ASK_PROMPT = `Your turn ended without a call to the \`ask\` tool, so the developer was told nothing and Switch resumed you. If the work is not finished, continue it. If you were waiting for something (a background command, a check), wait for it inside your turn. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
+
 // How every answer Switch writes itself begins (the CI and conflict nudges). The
 // store marks such an answer only by this text, so it is also how one is recognised.
 export const AUTOMATIC_ANSWER_START = "Automatic (Switch), not written by the developer:";
