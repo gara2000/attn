@@ -19,7 +19,7 @@ test("a note shows on the open task page without reloading, and the task is stil
   const id = Number(/#(\d+)/.exec(daemon.sw("task", "create", "# Two files"))![1]);
   await expect.poll(() => daemon.sw("task", "list"), { timeout: 10_000 }).toContain(`default#${id}  doing`);
   await page.goto(`${daemon.url}/tasks/${id}`);
-  await expect(page.getByText("The agent has not asked anything yet.")).toBeVisible();
+  await expect(page.getByText("No messages yet.")).toBeVisible();
 
   daemon.sw("task", "tell", String(id), "skip the second");
   const note = page.locator("[data-note]");

@@ -1,11 +1,10 @@
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
-import { AnswerBox, AskKindBadge } from "./AnswerBox.js";
-import { editTask, isNotFound, taskQuery, type TaskDetail } from "./api.js";
+import { editTask, isNotFound, taskQuery, type ConversationMessage, type TaskDetail } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { AddDependency, DependsOn, NeededBy } from "./Dependencies.js";
-import { BUTTON, PLAIN } from "./AnswerBox.js";
+import { AskKindBadge, BUTTON, MessageBox, PLAIN } from "./MessageBox.js";
 import { DeleteDoc } from "./DocView.js";
 import { Markdown } from "./Markdown.js";
 import { StatePill, stateBar } from "./stateColour.js";
@@ -121,105 +120,159 @@ function Dependencies({ task }: { task: TaskDetail }) {
   );
 }
 
-type Ask = TaskDetail["asks"][number];
-type Note = TaskDetail["notes"][number];
-type Entry = { ask: Ask; note: null } | { ask: null; note: Note };
+type Kind<K extends ConversationMessage["kind"]> = Extract<ConversationMessage, { kind: K }>;
 
-/** A question in its box, with its answer or the box to give one. */
-function Ask({ task, ask }: { task: TaskDetail; ask: Ask }) {
+const Time = ({ iso }: { iso: string }) => <time dateTime={iso}>{local(iso)}</time>;
+
+/** A question in its box, with whether it waits or was left without an answer. */
+function Question({ message }: { message: Kind<"question"> }) {
   return (
-    <li data-ask={ask.label} className="rounded border border-slate-200">
+    <li data-message="question" data-ask={message.label} className="rounded border border-slate-200">
       <div className="p-3">
         <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
           <span className="font-semibold text-slate-700">Agent</span>
-          <span className="font-mono">ask {ask.label}</span>
-          <AskKindBadge kind={ask.kind} />
-          <time dateTime={ask.createdAt}>{local(ask.createdAt)}</time>
+          <span className="font-mono">ask {message.label}</span>
+          <AskKindBadge kind={message.askKind} />
+          <Time iso={message.createdAt} />
         </div>
-        <Markdown text={ask.question} />
+        <Markdown text={message.text} />
       </div>
-      {ask.answer !== null ? null : task.state === "attention" ? (
-        <div data-waiting className="rounded-b border-t border-amber-200 bg-amber-50 p-3">
-          <p className="mb-2 text-sm font-medium text-amber-900">Waiting for you</p>
-          <AnswerBox ask={{ label: ask.label, taskId: task.id, project: task.project, decisions: ask.decisions }} />
-        </div>
-      ) : (
+      {message.status === "waiting" && (
+        <p data-waiting className="rounded-b border-t border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
+          Waiting for you
+        </p>
+      )}
+      {message.status === "unanswered" && (
         // The task left Attention with this ask open (closed, or failed): nothing to answer any more.
         <p data-unanswered className="rounded-b border-t border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
           Never answered
         </p>
       )}
-      {ask.answer !== null && (
-        <div data-answer className="rounded-b border-t border-slate-200 bg-slate-50 p-3">
-          <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
-            <span className="font-semibold text-slate-700">You</span>
-            {ask.answeredAt !== null && <time dateTime={ask.answeredAt}>{local(ask.answeredAt)}</time>}
-          </div>
-          <Markdown text={ask.answer} />
-        </div>
-      )}
+    </li>
+  );
+}
+
+/** Whether the agent has a message of the developer's, and when it got it: the hour alone on the day it was sent. */
+function HandedOver({ message }: { message: Kind<"developer"> }) {
+  if (!message.handedOver) return <span data-field="handed-over">not handed over yet</span>;
+  if (message.handedOverAt === null) return <span data-field="handed-over">handed over</span>;
+  const at = new Date(message.handedOverAt);
+  const sameDay = at.toDateString() === new Date(message.createdAt).toDateString();
+  return (
+    <span data-field="handed-over">
+      handed over at{" "}
+      <time dateTime={message.handedOverAt} title={local(message.handedOverAt)}>
+        {sameDay ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : local(message.handedOverAt)}
+      </time>
+    </span>
+  );
+}
+
+/** What the developer said, and what became of it. */
+function Yours({ message }: { message: Kind<"developer"> }) {
+  return (
+    <li
+      data-message="developer"
+      {...(message.answers !== null && { "data-answer": message.answers })}
+      className="rounded border border-sky-200 bg-sky-50 p-3"
+    >
+      <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
+        <span className="font-semibold text-slate-700">You</span>
+        {message.answers !== null && (
+          <span>
+            answer to <span className="font-mono">ask {message.answers}</span>
+          </span>
+        )}
+        {message.urgent && <span data-field="urgent">sent now</span>}
+        <Time iso={message.createdAt} />
+        <HandedOver message={message} />
+      </div>
+      <Markdown text={message.text} />
     </li>
   );
 }
 
 /** Something the agent said without stopping: no box and nothing to answer, so it is not taken for a question. */
-function Note({ note }: { note: Note }) {
+function Note({ message }: { message: Kind<"note"> }) {
   return (
-    <li data-note={note.id} className="border-l-2 border-dashed border-slate-300 pl-3 text-sm text-slate-600">
+    <li data-message="note" data-note={message.id} className="border-l-2 border-dashed border-slate-300 pl-3 text-sm text-slate-600">
       <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
         <span>Agent</span>
         <span>note</span>
-        <time dateTime={note.createdAt}>{local(note.createdAt)}</time>
+        <Time iso={message.createdAt} />
       </div>
-      <Markdown text={note.text} />
+      <Markdown text={message.text} />
     </li>
   );
 }
 
-/** The conversation, newest first unless the button reverses it; the order is not remembered. */
+/** A line Switch wrote, such as a pause. */
+function Line({ message }: { message: Kind<"system"> }) {
+  return (
+    <li data-message="system" className="flex flex-wrap items-baseline justify-center gap-2 text-sm text-slate-600">
+      <span>{message.text}</span>
+      <span className="text-xs text-slate-500">
+        <Time iso={message.createdAt} />
+      </span>
+    </li>
+  );
+}
+
+function ConversationEntry({ message }: { message: ConversationMessage }) {
+  switch (message.kind) {
+    case "question":
+      return <Question message={message} />;
+    case "developer":
+      return <Yours message={message} />;
+    case "note":
+      return <Note message={message} />;
+    case "system":
+      return <Line message={message} />;
+  }
+}
+
+/**
+ * The message box of an open task, then the conversation, newest first unless the button
+ * reverses it; the order is not remembered. The box is above the list so that the open
+ * question, the newest message, is right below it.
+ */
 function Conversation({ task }: { task: TaskDetail }) {
   const [newestFirst, setNewestFirst] = useState(true);
-  const { asks, notes, paused } = task;
-  if (asks.length === 0 && notes.length === 0 && paused === null) {
-    return <p className="text-sm text-slate-500">The agent has not asked anything yet.</p>;
-  }
-  const entries: Entry[] = [...notes.map((note) => ({ note, ask: null })), ...asks.map((ask) => ({ ask, note: null }))];
-  entries.sort((a, b) => Date.parse((a.ask ?? a.note).createdAt) - Date.parse((b.ask ?? b.note).createdAt));
-  const shown = newestFirst ? entries.reverse() : entries;
+  const { conversation, situation } = task;
+  const question = conversation.find((m) => m.kind === "question" && m.status === "waiting") as Kind<"question"> | undefined;
+  const waiting = situation === "question" || situation === "paused";
   return (
     <>
-      <div className="mb-3">
-        <button
-          type="button"
-          data-order={newestFirst ? "newest" : "oldest"}
-          className={PLAIN}
-          title="Reverse the order"
-          onClick={() => setNewestFirst(!newestFirst)}
+      {situation !== "closed" && (
+        <div
+          data-box
+          className={`mb-4 rounded border p-3 ${waiting ? "border-amber-200 bg-amber-50" : "border-slate-200 bg-slate-50"}`}
         >
-          {newestFirst ? "Newest first ↓" : "Oldest first ↑"}
-        </button>
-      </div>
-      {/* A pause is the last thing there is, and the box is for what comes next: above, whichever the order. */}
-      {paused !== null && (
-        <div data-paused className="mb-4 rounded border border-amber-200 bg-amber-50 p-3">
-          <p className="mb-2 flex flex-wrap items-baseline gap-2 text-sm font-medium text-amber-900">
-            {paused.line}
-            <time className="text-xs font-normal text-slate-500" dateTime={paused.since}>
-              {local(paused.since)}
-            </time>
-          </p>
-          <AnswerBox ask={{ label: null, taskId: task.id, project: task.project }} />
+          <MessageBox task={task} situation={situation} question={question} where="below" />
         </div>
       )}
-      <ol className="flex flex-col gap-4">
-        {shown.map((entry) =>
-          entry.ask !== null ? (
-            <Ask key={entry.ask.label} task={task} ask={entry.ask} />
-          ) : (
-            <Note key={`note ${entry.note.id}`} note={entry.note} />
-          ),
-        )}
-      </ol>
+      {conversation.length === 0 ? (
+        <p className="text-sm text-slate-500">No messages yet.</p>
+      ) : (
+        <>
+          <div className="mb-3">
+            <button
+              type="button"
+              data-order={newestFirst ? "newest" : "oldest"}
+              className={PLAIN}
+              title="Reverse the order"
+              onClick={() => setNewestFirst(!newestFirst)}
+            >
+              {newestFirst ? "Newest first ↓" : "Oldest first ↑"}
+            </button>
+          </div>
+          <ol aria-label="Messages" className="flex flex-col gap-4">
+            {(newestFirst ? conversation.toReversed() : conversation).map((message) => (
+              <ConversationEntry key={message.id} message={message} />
+            ))}
+          </ol>
+        </>
+      )}
     </>
   );
 }
@@ -438,7 +491,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
           <h1 className="font-mono text-xl font-semibold">
             {task.project}#{task.id}
           </h1>
-          <StatePill state={task.state} held={task.state === "ready" && task.heldBy.length > 0} paused={task.paused !== null} />
+          <StatePill state={task.state} held={task.state === "ready" && task.heldBy.length > 0} paused={task.situation === "paused"} />
           <TypeBadge type={task.type} className="px-2 py-0.5 text-sm font-medium" />
           <TriageBadge filedBy={task.filedBy} className="px-2 py-0.5 text-sm font-medium" />
           <time className="text-sm text-slate-500" dateTime={task.stateSince} title={local(task.stateSince)}>

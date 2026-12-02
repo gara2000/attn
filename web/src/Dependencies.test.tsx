@@ -9,14 +9,19 @@ const SINCE = "2026-11-27T12:00:00.000Z";
 type Ref = TaskDetail["dependsOn"][number];
 const ref = (id: number, state: Ref["state"], project = "default"): Ref => ({ id, project, state, title: `Task ${id}` });
 
-const detail = (id: number, more: Partial<TaskDetail> = {}): TaskDetail => ({
+/** The situation a task in this state is in, with no question open and no pause asked for. */
+const situationIn = (state: TaskDetail["state"]): TaskDetail["situation"] =>
+  state === "done" || state === "dropped" ? "closed" : state === "doing" ? "working" : state === "attention" ? "paused" : "notRunning";
+
+const detail = (id: number, more: Partial<TaskDetail> = {}): TaskDetail => {
+  const task: TaskDetail = {
   id,
   project: "default",
   state: "backlog",
   stateSince: SINCE,
   triage: false, type: null,
   filedBy: null,
-  dependsOn: [], neededBy: [], heldBy: [], paused: null, notes: [],
+  dependsOn: [], neededBy: [], heldBy: [], situation: "notRunning", conversation: [],
   createdAt: SINCE,
   title: `Task ${id}`,
   description: `Task ${id}`,
@@ -25,11 +30,12 @@ const detail = (id: number, more: Partial<TaskDetail> = {}): TaskDetail => ({
   branch: null,
   model: null,
   failureReason: null,
-  asks: [],
   docs: [],
   pullRequests: [],
   ...more,
-});
+  };
+  return { ...task, situation: more.situation ?? situationIn(task.state) };
+};
 
 let tasks: Record<string, TaskDetail>;
 let cards: TaskCard[] | undefined;

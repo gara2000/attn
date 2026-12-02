@@ -1,7 +1,8 @@
 // The API's shapes are written once, in the server code, and imported here type-only.
-import type { AskKind, Decision, TaskState } from "../../src/core/index.js";
+import type { AskKind, Decision, Situation, TaskState } from "../../src/core/index.js";
 import type {
   CloseRequest,
+  ConversationMessage,
   CreateRequest,
   DeleteDocRequest,
   DependenciesRequest,
@@ -17,6 +18,7 @@ import type {
   NewProjectRequest,
   OpenAskSummary,
   PausedSummary,
+  PauseRequest,
   ProjectActionRequest,
   ProjectDetail,
   ProjectRemoved,
@@ -34,6 +36,8 @@ import type {
 
 export type {
   AskKind,
+  ConversationMessage,
+  Situation,
   Decision,
   CreateRequest,
   DocDetail,
@@ -169,9 +173,12 @@ export const asksQuery = {
   queryFn: () => getJson<WaitingSummary[]>("/api/asks"),
 };
 
-/** Tell task `id` something: waiting on a question, it is the answer and the agent resumes; paused, it resumes the agent; with its agent at work, the agent gets it when its current action ends; otherwise it is kept for its next run. */
-export const tellTask = (id: number, text: string) =>
-  postJson<MessageResponse>(`/api/tasks/${id}/messages`, { text } satisfies MessageRequest);
+/** Tell task `id` something: waiting on a question, it is the answer and the agent resumes; paused, it resumes the agent; with its agent at work, the agent gets it when its current action ends, or with `now` at once; otherwise it is kept for its next run. */
+export const tellTask = (id: number, text: string, now = false) =>
+  postJson<MessageResponse>(`/api/tasks/${id}/messages`, { text, ...(now && { now }) } satisfies MessageRequest);
+
+/** Pause a working task: its agent is stopped, and the next message resumes it. */
+export const pauseTask = (id: number) => postJson<TaskChanged>(`/api/tasks/${id}/pause`, {} satisfies PauseRequest);
 
 /**
  * Answer the ask `ask` of task `id` by choices: an option number per decision (null: left

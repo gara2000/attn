@@ -14,6 +14,32 @@ afterEach(() => {
 const NOW = Date.parse("2026-11-27T12:00:00.000Z");
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 
+type Message = TaskDetail["conversation"][number];
+const question = (id: number, more: Partial<Extract<Message, { kind: "question" }>> = {}): Message => ({
+  id,
+  kind: "question",
+  label: "12-1",
+  askKind: "question",
+  text: "Apples or **pears**?",
+  decisions: [],
+  createdAt: ago(60),
+  status: "waiting",
+  ...more,
+});
+const yours = (id: number, text: string, more: Partial<Extract<Message, { kind: "developer" }>> = {}): Message => ({
+  id,
+  kind: "developer",
+  text,
+  createdAt: ago(50),
+  answers: null,
+  urgent: false,
+  handedOver: true,
+  handedOverAt: null,
+  ...more,
+});
+const note = (id: number, text: string, createdAt: string): Message => ({ id, kind: "note", text, createdAt });
+const line = (id: number, text: string, createdAt: string): Message => ({ id, kind: "system", text, createdAt });
+
 const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   id: 12,
   project: "demo",
@@ -21,7 +47,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   stateSince: ago(5),
   triage: false, type: null,
   filedBy: null,
-  dependsOn: [], neededBy: [], heldBy: [], paused: null, notes: [],
+  dependsOn: [], neededBy: [], heldBy: [],
   createdAt: ago(600),
   title: "Fruit",
   description: "# Fruit\n\nAsk me **apples or pears**.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nA ──▶ B\n      ▲\n```\n\n<script>alert(1)</script>\n",
@@ -30,9 +56,11 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   branch: "switch/task-12",
   model: "haiku",
   failureReason: null,
-  asks: [
-    { label: "12-1", kind: "question", decisions: [], question: "Apples or **pears**?", createdAt: ago(60), answer: "`pears`, please", answeredAt: ago(50) },
-    { label: "12-2", kind: "handback", decisions: [], question: "Done. See the *pull request*.", createdAt: ago(5), answer: null, answeredAt: null },
+  situation: "question",
+  conversation: [
+    question(1, { createdAt: ago(60), status: "answered" }),
+    yours(2, "`pears`, please", { createdAt: ago(50), answers: "12-1" }),
+    question(3, { label: "12-2", askKind: "handback", text: "Done. See the *pull request*.", createdAt: ago(5) }),
   ],
   docs: [
     { id: 4, title: "Plan", body: "## Steps\n\n1. Write the file", writtenBy: "agent", updatedAt: ago(55) },
@@ -47,7 +75,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
 });
 
 const bare = (more: Partial<TaskDetail> = {}) =>
-  detail({ dir: null, worktree: null, branch: null, model: null, asks: [], docs: [], pullRequests: [], ...more });
+  detail({ dir: null, worktree: null, branch: null, model: null, situation: "notRunning", conversation: [], docs: [], pullRequests: [], ...more });
 
 const PROJECTS = [
   { name: "default", isDefault: true, openTasks: 0 },
@@ -98,24 +126,8 @@ describe("Task", () => {
     expect(pill.textContent).toBe("Ready");
     expect(pill.className).not.toContain("border-dashed");
     cleanup();
-    renderTask(bare({ paused: { line: "Paused by you", since: ago(2) } }));
+    renderTask(bare({ state: "attention", situation: "paused" }));
     expect(document.querySelector("[data-field='state']")!.textContent).toContain("paused");
-  });
-
-  it("shows a paused task's line and the box that resumes it, even when its agent never asked", () => {
-    renderTask(bare({ paused: { line: "Paused by you", since: ago(2) } }));
-    const part = section("Conversation");
-    expect(within(part).getByText("Paused by you")).toBeTruthy();
-    expect(within(part).queryByText(/has not asked anything/)).toBeNull();
-    expect(within(part).getByRole("textbox", { name: "Your message to demo#12" })).toBeTruthy();
-    expect(within(part).getByRole("button", { name: "Send" })).toBeTruthy();
-    expect(within(part).queryByRole("button", { name: "Approve" })).toBeNull();
-  });
-
-  it("shows no such box for a task that is not paused", () => {
-    renderTask(bare({ state: "doing" }));
-    expect(document.querySelector("[data-paused]")).toBeNull();
-    expect(screen.queryByRole("textbox", { name: "Your message to demo#12" })).toBeNull();
   });
 
   it("shows a typed task's type beside its state, and nothing for an untyped one", () => {
@@ -221,96 +233,6 @@ describe("Task", () => {
     expect(description.textContent).toContain("<script>alert(1)</script>");
   });
 
-  it("shows the conversation newest first, each ask with its answer, both rendered, the open one marked as waiting for you", () => {
-    renderTask(detail());
-    const asks = within(section("Conversation")).getAllByRole("listitem");
-    expect(asks.map((li) => li.getAttribute("data-ask"))).toEqual(["12-2", "12-1"]);
-
-    const [open, answered] = asks as [HTMLElement, HTMLElement];
-    expect(within(answered).getByText("ask 12-1")).toBeTruthy();
-    expect(answered.querySelector("strong")?.textContent).toBe("pears");
-    const answer = answered.querySelector("[data-answer]")!;
-    expect(answer.querySelector("code")?.textContent).toBe("pears");
-    expect(answer.textContent).toContain("You");
-    expect(answered.querySelector("[data-waiting]")).toBeNull();
-
-    expect(open.querySelector("em")?.textContent).toBe("pull request");
-    expect(open.querySelector("[data-waiting]")?.textContent).toContain("Waiting for you");
-    expect(open.querySelector("[data-answer]")).toBeNull();
-  });
-
-  it("puts the answer box under the open ask while the task is in Attention, and nowhere else", () => {
-    renderTask(detail());
-    const [open, answered] = within(section("Conversation")).getAllByRole("listitem") as [HTMLElement, HTMLElement];
-    const box = within(open).getByRole("form", { name: "Answer ask 12-2" });
-    expect(within(box).getByRole("textbox")).toBeTruthy();
-    expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Answer", "Approve", "Close task"]);
-    expect(within(answered).queryByRole("form")).toBeNull();
-    expect(section("Conversation").querySelectorAll("ol form, ol textarea, ol button")).toHaveLength(5);
-  });
-
-  it("offers nothing to answer once the task left Attention with its ask open: it says never answered", () => {
-    for (const state of ["done", "dropped", "failed"] as const) {
-      renderTask(detail({ state }));
-      const open = document.querySelector("[data-ask='12-2']")!;
-      expect(open.querySelector("[data-unanswered]")?.textContent, state).toBe("Never answered");
-      expect(open.querySelector("[data-waiting]"), state).toBeNull();
-      expect(section("Conversation").querySelector("ol :is(button, form, input, textarea, select)"), state).toBeNull();
-      cleanup();
-    }
-  });
-
-  it("labels each ask with its kind", () => {
-    renderTask(detail());
-    expect([...document.querySelectorAll("[data-ask] [data-field=ask-kind]")].map((b) => b.textContent)).toEqual([
-      "handback", // newest first
-      "question",
-    ]);
-  });
-
-  it("reverses the conversation with its button, and back again", () => {
-    renderTask(detail());
-    const order = () => within(section("Conversation")).getAllByRole("listitem").map((li) => li.getAttribute("data-ask"));
-    const button = within(section("Conversation")).getByRole("button", { name: "Newest first ↓" });
-    fireEvent.click(button);
-    expect(order()).toEqual(["12-1", "12-2"]);
-    expect(button.textContent).toBe("Oldest first ↑");
-    fireEvent.click(button);
-    expect(order()).toEqual(["12-2", "12-1"]);
-    expect(button.textContent).toBe("Newest first ↓");
-  });
-
-  it("shows each note at its place, in both orders, lighter than a question and with nothing to answer", () => {
-    const notes = [
-      { id: 31, text: "Starting on the **pears**.", createdAt: ago(58) },
-      { id: 35, text: "Nearly there.", createdAt: ago(10) },
-    ];
-    renderTask(detail({ notes }));
-    const entries = () => within(section("Conversation")).getAllByRole("listitem");
-    const order = () => entries().map((li) => li.getAttribute("data-note") ?? li.getAttribute("data-ask"));
-    expect(order()).toEqual(["12-2", "35", "31", "12-1"]);
-    const note = entries()[2]!;
-    expect(note.querySelector("strong")?.textContent).toBe("pears");
-    expect(note.textContent).toContain("Agentnote");
-    expect(note.querySelector("[data-field=ask-kind], form, button, [data-waiting], [data-unanswered]")).toBeNull();
-    expect(note.className).toContain("border-dashed");
-    expect(entries()[0]!.className).not.toContain("border-dashed");
-    fireEvent.click(within(section("Conversation")).getByRole("button", { name: "Newest first ↓" }));
-    expect(order()).toEqual(["12-1", "31", "35", "12-2"]);
-  });
-
-  it("shows the notes of an agent that has not asked anything", () => {
-    renderTask(bare({ state: "doing", notes: [{ id: 3, text: "Starting.", createdAt: ago(1) }] }));
-    expect(within(section("Conversation")).getByText("Starting.")).toBeTruthy();
-    expect(within(section("Conversation")).queryByText("The agent has not asked anything yet.")).toBeNull();
-  });
-
-  it("says so when the agent has not asked anything, with nothing to reverse", () => {
-    renderTask(bare());
-    expect(within(section("Conversation")).getByText("The agent has not asked anything yet.")).toBeTruthy();
-    expect(section("Conversation").querySelector("button")).toBeNull();
-  });
-
   it("lists the docs newest first, each with who wrote last and when, opening rendered on the same page", () => {
     renderTask(detail());
     const docs = within(section("Docs")).getAllByRole("listitem").filter((li) => li.hasAttribute("data-doc"));
@@ -356,11 +278,107 @@ describe("Task", () => {
     ]);
   });
 
-  it("offers nothing to answer when no ask is open: the only buttons are the task's actions", async () => {
-    renderTask(bare({ state: "doing" }));
-    await screen.findByRole("button", { name: "Move to project…" });
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Move to project…", "Change model…", "Add dependency", "Edit description"]);
-    expect(document.querySelector("form, input, textarea, select")).toBeNull();
+});
+
+describe("the conversation", () => {
+  const entries = () => within(section("Conversation")).getAllByRole("listitem");
+  const kinds = () => entries().map((li) => `${li.getAttribute("data-message")} ${li.getAttribute("data-ask") ?? li.querySelector("p")?.textContent ?? ""}`.trim());
+
+  it("shows every message newest first, each kind recognisable", () => {
+    renderTask(
+      bare({
+        state: "attention",
+        situation: "question",
+        conversation: [
+          yours(1, "Use **pears**", { createdAt: ago(90), handedOverAt: ago(88) }),
+          note(2, "Got it: *pears*.", ago(80)),
+          yours(3, "Stop now", { createdAt: ago(70), urgent: true, handedOverAt: ago(70) }),
+          line(4, "Paused by you", ago(60)),
+          yours(5, "go on", { createdAt: ago(59) }),
+          question(6, { createdAt: ago(30), status: "answered" }),
+          yours(7, "pears", { createdAt: ago(20), answers: "12-1", handedOver: false }),
+          question(8, { label: "12-2", askKind: "plan", text: "A plan", createdAt: ago(5) }),
+        ],
+      }),
+    );
+    expect(entries().map((li) => li.getAttribute("data-message"))).toEqual([
+      "question", "developer", "question", "developer", "system", "developer", "note", "developer",
+    ]);
+    const [open, answer, answered, resume, paused, urgent, theNote, context] = entries() as HTMLElement[];
+    // Questions: who, which ask, its kind; the open one waits for you.
+    expect(open!.textContent).toContain("Agentask 12-2plan");
+    expect(open!.querySelector("[data-waiting]")?.textContent).toBe("Waiting for you");
+    expect(answered!.querySelector("[data-waiting], [data-unanswered]")).toBeNull();
+    // Your messages: an answer says so; each says whether the agent has it.
+    expect(answer!.getAttribute("data-answer")).toBe("12-1");
+    expect(answer!.textContent).toContain("Youanswer to ask 12-1");
+    expect(answer!.querySelector("[data-field=handed-over]")?.textContent).toBe("not handed over yet");
+    expect(resume!.querySelector("[data-field=handed-over]")?.textContent).toBe("handed over");
+    expect(urgent!.querySelector("[data-field=urgent]")?.textContent).toBe("sent now");
+    expect(context!.hasAttribute("data-answer")).toBe(false);
+    const at = context!.querySelector("[data-field=handed-over] time")!;
+    expect(at.getAttribute("datetime")).toBe(ago(88));
+    expect(at.textContent).toBe(new Date(ago(88)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+    expect(context!.querySelector("strong")?.textContent).toBe("pears");
+    // A note is lighter, Switch's line plainer still, and neither has anything to answer.
+    expect(theNote!.className).toContain("border-dashed");
+    expect(theNote!.querySelector("em")?.textContent).toBe("pears");
+    expect(paused!.textContent).toContain("Paused by you");
+    for (const li of [theNote!, paused!]) expect(li.querySelector("[data-waiting], button, form")).toBeNull();
+  });
+
+  it("gives the date of a hand-over on another day than the message", () => {
+    renderTask(bare({ conversation: [yours(1, "later", { createdAt: ago(3000), handedOverAt: ago(10) })] }));
+    expect(document.querySelector("[data-field=handed-over] time")?.textContent).toBe(new Date(ago(10)).toLocaleString());
+  });
+
+  it("reverses the order with its button, and back again", () => {
+    renderTask(detail());
+    const order = () => entries().map((li) => li.getAttribute("data-message"));
+    expect(order()).toEqual(["question", "developer", "question"]);
+    const button = within(section("Conversation")).getByRole("button", { name: "Newest first ↓" });
+    fireEvent.click(button);
+    expect(entries()[0]!.getAttribute("data-ask")).toBe("12-1");
+    expect(button.textContent).toBe("Oldest first ↑");
+    fireEvent.click(button);
+    expect(entries()[0]!.getAttribute("data-ask")).toBe("12-2");
+  });
+
+  it("puts the box above the messages, so the open question is right below it", () => {
+    renderTask(detail());
+    const box = within(section("Conversation")).getByRole("form", { name: "Message to demo#12" });
+    const list = within(section("Conversation")).getByRole("list", { name: "Messages" });
+    expect(box.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(box.querySelector("[data-field=hint]")?.textContent).toBe("Answers the question below");
+    expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Send", "Approve", "Close task"]);
+    expect(list.querySelector("form, textarea, button")).toBeNull();
+  });
+
+  it.each([
+    ["backlog", "notRunning", "Kept until the agent next runs", ["Send"]],
+    ["ready", "notRunning", "Kept until the agent next runs", ["Send"]],
+    ["failed", "notRunning", "Kept until the agent next runs", ["Send"]],
+    ["doing", "working", "The agent gets this when its current action ends", ["Send", "Send now", "Pause"]],
+    ["doing", "pausing", "Kept until the agent next runs", ["Send"]],
+    ["attention", "paused", "Resumes the paused agent", ["Send", "Close task"]],
+  ] as const)("has the box on a %s task (%s), saying what sending does", (state, situation, hint, buttons) => {
+    renderTask(bare({ state, situation }));
+    const box = within(section("Conversation")).getByRole("form", { name: "Message to demo#12" });
+    expect(box.querySelector("[data-field=hint]")?.textContent).toBe(hint);
+    expect(within(box).getByRole("textbox", { name: "Your message to demo#12" }).getAttribute("aria-describedby")).toBe(
+      box.querySelector("[data-field=hint]")?.id,
+    );
+    expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(buttons);
+    expect(within(section("Conversation")).getByText("No messages yet.")).toBeTruthy();
+  });
+
+  it("shows a closed task's conversation and no box; a question left open says it was never answered", () => {
+    for (const state of ["done", "dropped"] as const) {
+      renderTask(detail({ state, situation: "closed", conversation: [question(1, { status: "unanswered" })] }));
+      expect(entries()[0]!.querySelector("[data-unanswered]")?.textContent, state).toBe("Never answered");
+      expect(section("Conversation").querySelector("form, textarea, [data-box]"), state).toBeNull();
+      cleanup();
+    }
   });
 });
 
@@ -471,24 +489,27 @@ describe("TaskView", () => {
     expect(screen.queryByText("No such task")).toBeNull();
   });
 
-  it("follows the task: a new ask, then its answer, show when the daemon says something changed", async () => {
-    let current = bare({ state: "doing" });
+  it("follows the task: a hand-over, a note, a pause and a resume show when the daemon says something changed, and what is typed stays", async () => {
+    let current = bare({ state: "doing", situation: "working", conversation: [yours(1, "skip it", { handedOver: false })] });
     const view = renderAt("/tasks/12", () => current);
-    await screen.findByText("The agent has not asked anything yet.");
+    expect(await screen.findByText("not handed over yet")).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox", { name: "Your message to demo#12" }), { target: { value: "half a sent" } });
 
-    current = bare({ asks: [{ label: "12-1", kind: "question", decisions: [], question: "Apples or pears?", createdAt: ago(0), answer: null, answeredAt: null }] });
+    current = bare({ state: "doing", situation: "working", conversation: [yours(1, "skip it", { handedOverAt: ago(0) }), note(2, "Skipping it.", ago(0))] });
     void view.client.invalidateQueries(); // what the "changed" event does (events.test.tsx)
-    expect(await screen.findByText("Waiting for you")).toBeTruthy();
-    expect(document.querySelector("[data-field=state]")?.textContent).toBe("Attention");
+    expect(await screen.findByText("Skipping it.")).toBeTruthy();
+    expect(screen.getByText(/^handed over at/)).toBeTruthy();
 
-    current = bare({
-      state: "ready",
-      asks: [{ label: "12-1", kind: "question", decisions: [], question: "Apples or pears?", createdAt: ago(0), answer: "pears", answeredAt: ago(0) }],
-    });
+    current = { ...current, state: "attention", situation: "paused", conversation: [...current.conversation, line(3, "Paused by you", ago(0))] };
     void view.client.invalidateQueries();
-    expect(await screen.findByText("pears")).toBeTruthy();
-    expect(screen.queryByText("Waiting for you")).toBeNull();
-    expect(document.querySelector("[data-field=state]")?.textContent).toBe("Ready");
+    expect(await screen.findByText("Resumes the paused agent")).toBeTruthy();
+    expect(screen.getByText("Paused by you")).toBeTruthy();
+    expect(document.querySelector("[data-field=state]")?.textContent).toBe("Attention · paused");
+
+    current = { ...current, state: "ready", situation: "notRunning", conversation: [...current.conversation, yours(4, "go on", { handedOver: false })] };
+    void view.client.invalidateQueries();
+    expect(await screen.findByText("Kept until the agent next runs")).toBeTruthy();
+    expect((screen.getByRole("textbox", { name: "Your message to demo#12" }) as HTMLTextAreaElement).value).toBe("half a sent");
   });
 
   it("keeps an opened doc open when the task is read again", async () => {
