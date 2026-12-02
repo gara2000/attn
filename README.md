@@ -234,9 +234,11 @@ Each card's **⋯** menu opens the task's actions in the card, the same as at th
 - **Move to project…** (any state, when another active project exists): `switch task move`, choosing the project.
 - **Change model…** (any open state: Backlog, Ready, Doing, Attention, Failed): `switch task edit --model`, typing the model's name; an emptied field goes back to the default.
 
-After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said. Dragging cards between columns stays out of the page.
+After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said. Each column's title has a dot of its state's colour and each card a 3px left edge of it. Dragging cards between columns stays out of the page.
 
 ### The task page
+
+Each state has one colour, the same on the board and on the task page: Backlog slate, Ready sky, Doing indigo, Attention amber, Failed red, Done emerald, Dropped slate and struck through. The task page has a bar of it across the top of its heading and a pill of it; a Ready task that waits for its dependencies says "held" in its pill, outlined with a dashed line, and a paused task says "paused". The state's name is always beside the colour.
 
 Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`). On a window at least 1024px wide the page has two columns. The main column, on the left, holds the heading (the task's name, state, time in that state, its type when it has one, the triage badge, and under them the task's title, the first line of its description, as on the board), the description and the conversation. A rail about 20rem wide on the right stays in view while the page scrolls (and scrolls by itself when taller than the window), and holds the actions, the details, the dependencies, the pull requests and the docs. The browser tab's title names the task too: `(2) demo#12 Fruit · Switch` (the number of asks waiting stays in front; other screens say `Switch`). Below 1024px there is one column: heading, the actions, then everything else of the rail folded in one closed **Details**, then the description and the conversation.
 

@@ -39,13 +39,13 @@ test("a task created with a dependency is held until it is Done, and a dependenc
   const ready = page.getByRole("region", { name: "Ready" });
   const attention = page.getByRole("region", { name: "Attention" });
   const held = (id: number) => page.locator(`[data-task="${id}"] [data-field=held]`);
-  await expect(ready.locator("[data-task='2'] [data-field=held]")).toHaveText("depends on default#1 (backlog)");
+  await expect(ready.locator("[data-task='2'] [data-field=held]")).toHaveText("depends on default#1 Backlog");
 
   // From the held task to the one it depends on, and a circle refused there.
   await ready.getByRole("link", { name: "The next" }).click();
   await page.locator("[data-depends-on='1']").getByRole("link", { name: "default#1" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "default#1" })).toBeVisible();
-  await expect(page.locator("[data-needed-by='2']")).toHaveText("default#2 (ready)");
+  await expect(page.locator("[data-needed-by='2']")).toHaveText("default#2 Ready");
   await page.getByRole("button", { name: "Add dependency" }).click();
   await page.getByLabel("Depends on").fill("2");
   await page.getByRole("button", { name: "Add", exact: true }).click();
@@ -64,7 +64,7 @@ test("a task created with a dependency is held until it is Done, and a dependenc
   await page.getByRole("button", { name: "Menu of default#1" }).click();
   await page.getByRole("button", { name: "Make ready" }).click();
   await expect(attention.locator("[data-task='1']")).toBeVisible({ timeout: 10_000 });
-  await expect(held(2)).toHaveText("depends on default#1 (attention)");
+  await expect(held(2)).toHaveText("depends on default#1 Attention");
   await page.getByRole("button", { name: "Menu of default#1" }).click();
   await page.getByRole("button", { name: "Close as done" }).click();
   await page.getByRole("button", { name: "Yes, close as Done" }).click();
@@ -100,5 +100,5 @@ test("a dependency is picked from the suggestions, by number or by project#numbe
   await page.keyboard.press("Enter");
   await expect(field).toHaveValue(`default#${other}, `);
   await page.keyboard.press("Enter");
-  await expect(page.locator(`[data-depends-on='${other}']`)).toContainText("backlog");
+  await expect(page.locator(`[data-depends-on='${other}']`)).toContainText("Backlog");
 });
