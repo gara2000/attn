@@ -40,6 +40,21 @@ const yours = (id: number, text: string, more: Partial<Extract<Message, { kind: 
 const note = (id: number, text: string, createdAt: string): Message => ({ id, kind: "note", text, createdAt, seenBy: null });
 const line = (id: number, text: string, createdAt: string): Message => ({ id, kind: "system", text, createdAt });
 
+const HEAD = "abc1234def5678900000000000000000000000ff";
+const pr = (
+  number: number,
+  state: TaskDetail["pullRequests"][number]["state"],
+  more: Partial<TaskDetail["pullRequests"][number]> = {},
+): TaskDetail["pullRequests"][number] => ({
+  url: `https://github.com/acme/fruit/pull/${number}`,
+  number,
+  state,
+  head: HEAD,
+  approvedHead: null,
+  approvedAt: null,
+  ...more,
+});
+
 const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   id: 12,
   project: "demo",
@@ -47,7 +62,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   stateSince: ago(5),
   triage: false, type: null,
   filedBy: null, seen: 0,
-  dependsOn: [], neededBy: [], heldBy: [],
+  dependsOn: [], neededBy: [], heldBy: [], approved: false,
   createdAt: ago(600),
   title: "Fruit",
   description: "# Fruit\n\nAsk me **apples or pears**.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nA ──▶ B\n      ▲\n```\n\n<script>alert(1)</script>\n",
@@ -66,10 +81,11 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
     { id: 4, title: "Plan", body: "## Steps\n\n1. Write the file", writtenBy: "agent", updatedAt: ago(55) },
     { id: 6, title: "Notes", body: "Mine.", writtenBy: "developer", updatedAt: ago(20) },
   ],
+  dismissal: null,
   pullRequests: [
-    { url: "https://github.com/acme/fruit/pull/7", state: "merged" },
-    { url: "https://github.com/acme/fruit/pull/8", state: "open" },
-    { url: "https://github.com/acme/fruit/pull/9", state: "closed" },
+    pr(7, "merged"),
+    pr(8, "open"),
+    pr(9, "closed"),
   ],
   ...more,
 });
@@ -303,7 +319,7 @@ describe("Task", () => {
   });
 
   it("shows a pull request link that is not a GitHub pull request as it is", () => {
-    renderTask(detail({ pullRequests: [{ url: "https://example.com/merge/3", state: "open" }] }));
+    renderTask(detail({ pullRequests: [pr(3, "open", { url: "https://example.com/merge/3" })] }));
     expect(within(section("Pull requests")).getByRole("link").textContent).toBe("https://example.com/merge/3");
   });
 
@@ -648,6 +664,71 @@ describe("the rail's actions and the details' edits", () => {
   }
   const rail = () => screen.getByRole("complementary", { name: "Task rail" });
 
+  describe("approving a pull request (ADR 0009)", () => {
+    const prs = () => section("Pull requests");
+
+    it("offers Approve on an open pull request with the short hash of the head, and sends it", async () => {
+      const posts = renderWithPosts(detail());
+      const rows = within(prs()).getAllByRole("listitem");
+      expect(rows.map((li) => [...li.querySelectorAll("button")].map((b) => b.getAttribute("aria-label")))).toEqual([
+        [],
+        ["Approve acme/fruit#8 at abc1234"],
+        [],
+      ]);
+      const approve = within(prs()).getByRole("button", { name: "Approve acme/fruit#8 at abc1234" });
+      expect(approve.textContent).toBe("Approve at abc1234");
+      expect(document.querySelector("[data-field=approved]")).toBeNull();
+      expect(document.querySelector("[data-field=withdraws]")).toBeNull();
+      fireEvent.click(approve);
+      await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/approve", body: { pr: 8 } }]));
+    });
+
+    it("offers no Approve while the agent works, before a head is known, or on a closed task", () => {
+      for (const more of [
+        { state: "doing" as const, situation: "working" as const },
+        { pullRequests: [pr(8, "open", { head: null })] },
+        { state: "done" as const, situation: "closed" as const },
+      ]) {
+        renderWithPosts(detail(more));
+        expect(within(prs()).queryByRole("button", { name: /^Approve / })).toBeNull();
+        cleanup();
+      }
+    });
+
+    it("shows an approved pull request with its commit and Withdraw, the task as Approved, and that a message withdraws it", async () => {
+      const posts = renderWithPosts(
+        detail({ approved: true, pullRequests: [pr(8, "open", { approvedHead: HEAD, approvedAt: ago(2) })] }),
+      );
+      expect(prs().querySelector("[data-field=pr-approved]")?.textContent).toBe("✓ Approved at abc1234");
+      expect(within(prs()).queryByRole("button", { name: /^Approve / })).toBeNull();
+      expect(document.querySelector("header [data-field=approved]")?.textContent).toBe("✓ Approved");
+      expect(document.querySelector("[data-waiting]")?.textContent).toBe("Approved: waits to merge, not for you");
+      expect(document.querySelector("[data-field=withdraws]")?.textContent).toBe(
+        "Sending withdraws your approval of acme/fruit#8: the agent may push.",
+      );
+      fireEvent.click(within(prs()).getByRole("button", { name: "Withdraw approval of acme/fruit#8" }));
+      await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/unapprove", body: { pr: 8 } }]));
+    });
+
+    it("shows a refusal as the daemon said it", async () => {
+      renderWithPosts(detail(), () => Response.json({ error: "An agent is working on demo#12." }, { status: 409 }));
+      fireEvent.click(within(prs()).getByRole("button", { name: /^Approve / }));
+      expect((await within(prs()).findByRole("alert")).textContent).toBe("An agent is working on demo#12.");
+    });
+
+    it("shows why an approval was dismissed above the open hand-back, and above a paused task's box", () => {
+      renderWithPosts(detail({ dismissal: "the head of acme/fruit#8 moved" }));
+      const callout = document.querySelector("[data-callout=attention]")!;
+      const reason = callout.querySelector("[data-field=dismissal]")!;
+      expect(reason.textContent).toBe("Approval dismissed: the head of acme/fruit#8 moved");
+      expect(before(reason, callout.querySelector("[data-message=question]")!)).toBe(true);
+      expect(document.querySelector("[data-waiting]")?.textContent).toBe("Waiting for you");
+      cleanup();
+      renderWithPosts(detail({ situation: "paused", conversation: [line(1, "Paused by you", ago(3))], dismissal: "closed" }));
+      expect(document.querySelector("[data-callout=paused] [data-field=dismissal]")?.textContent).toBe("Approval dismissed: closed");
+    });
+  });
+
   it("puts Make ready at the top of the rail, then Close as done and Drop; Move and Change model are not buttons", async () => {
     renderWithPosts(bare({ state: "backlog" }));
     await screen.findByRole("button", { name: "Change the project" });
@@ -944,7 +1025,7 @@ describe("TaskView", () => {
 
   it("is reached by clicking a card, and goes back to the board with the project still chosen", async () => {
     const cards: TaskCard[] = [
-      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, type: null, filedBy: null, seen: 0, heldBy: [] },
+      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, type: null, filedBy: null, seen: 0, heldBy: [], approved: false },
     ];
     const view = renderAt("/?project=demo&closed=1", (url) =>
       url.pathname === "/api/projects"

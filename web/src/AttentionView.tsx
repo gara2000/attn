@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
-import { AskKindBadge, MessageBox } from "./MessageBox.js";
+import { AskKindBadge, Dismissal, MessageBox } from "./MessageBox.js";
 import { asksQuery, type AskKind, type WaitingSummary } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { Markdown } from "./Markdown.js";
@@ -29,6 +29,7 @@ export function Attention({ asks, now }: { asks: WaitingSummary[]; now: number }
             </time>
           </div>
           <div className="p-3">
+            <Dismissal reason={ask.dismissal} />
             <Markdown text={ask.label === null ? ask.line : ask.question} />
           </div>
           <div className="border-t border-slate-200 bg-slate-50 p-3">

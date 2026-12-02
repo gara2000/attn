@@ -16,10 +16,14 @@ export const ASKS_TABLE = `CREATE TABLE asks (
     delivered_at TEXT
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
-export const BACK_TO_ASKS = `ALTER TABLE tasks DROP COLUMN type; ALTER TABLE tasks DROP COLUMN pause_requested_at; DROP TABLE task_dependencies; DROP TABLE messages; ${ASKS_TABLE}`;
+/** Takes a database at the current version back to before step 27, which added the head, the base and the approval to pull requests. */
+export const BEFORE_APPROVAL = `ALTER TABLE pull_requests DROP COLUMN head; ALTER TABLE pull_requests DROP COLUMN base;
+  ALTER TABLE pull_requests DROP COLUMN approved_head; ALTER TABLE pull_requests DROP COLUMN approved_at; PRAGMA user_version = 26;`;
+
+export const BACK_TO_ASKS = `${BEFORE_APPROVAL} ALTER TABLE tasks DROP COLUMN type; ALTER TABLE tasks DROP COLUMN pause_requested_at; DROP TABLE task_dependencies; DROP TABLE messages; ${ASKS_TABLE}`;
 
 /** Takes a database at the current version back to before step 26, which added `seen_by` to messages (sightings). */
-export const BEFORE_SIGHTINGS = `DROP TRIGGER messages_fixed; ALTER TABLE messages DROP COLUMN seen_by;
+export const BEFORE_SIGHTINGS = `${BEFORE_APPROVAL} DROP TRIGGER messages_fixed; ALTER TABLE messages DROP COLUMN seen_by;
   CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions, urgent, resumes ON messages
   BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END; PRAGMA user_version = 25;`;
 

@@ -20,13 +20,19 @@ async function freePort(): Promise<number> {
 export interface Switch {
   /** The page's address. */
   url: string;
+  /** Its data directory, where a spec can put the files its fakes read. */
+  home: string;
   /** Runs a `switch` command against this daemon's data and returns what it printed. */
   sw(...args: string[]): string;
+  /** Stops the daemon and starts it again on the same data and port: what is shown afterwards was stored. */
+  restart(): Promise<void>;
   stop(): Promise<void>;
 }
 
-/** Start one. `agent` sets the fake agent's variables (FAKE_AGENT_ASK, …). */
-export async function startSwitch(agent: Record<string, string> = {}): Promise<Switch> {
+/** Start one. `agent` sets the fake agent's variables (FAKE_AGENT_ASK, …), or any other of the daemon's (SWITCH_GH_BIN, a function of its home). */
+export async function startSwitch(
+  agent: Record<string, string> | ((home: string) => Record<string, string>) = {},
+): Promise<Switch> {
   expect(existsSync(join(ROOT, "dist", "web", "index.html")), "run npm run build first").toBe(true);
   const home = realpathSync(mkdtempSync(join(process.env.SWITCH_RUN_HOME!, "switch-e2e-")));
   const work = join(home, "work");
@@ -38,26 +44,39 @@ export async function startSwitch(agent: Record<string, string> = {}): Promise<S
     SWITCH_PORT: String(await freePort()),
     SWITCH_CLAUDE_BIN: join(ROOT, "test", "fixtures", "fake-agent.mjs"),
     SWITCH_NOTIFY: "off",
-    ...agent,
+    ...(typeof agent === "function" ? agent(home) : agent),
   };
-  const daemon: ChildProcess = spawn(process.execPath, [CLI, "daemon"], { cwd: work, env, stdio: "ignore" });
-  const stop = async () => {
+  let daemon: ChildProcess;
+  const info = join(home, "daemon.json");
+  const halt = async () => {
     if (daemon.pid !== undefined) await stopProcesses([daemon.pid]);
+  };
+  const stop = async () => {
+    await halt();
     rmSync(home, { recursive: true, force: true });
   };
-  const info = join(home, "daemon.json");
-  try {
-    await expect.poll(() => existsSync(info), { timeout: 10_000 }).toBe(true);
-  } catch (err) {
-    await stop(); // the spec has nothing to stop it by
-    throw err;
-  }
+  const launch = async () => {
+    daemon = spawn(process.execPath, [CLI, "daemon"], { cwd: work, env, stdio: "ignore" });
+    try {
+      await expect.poll(() => existsSync(info), { timeout: 10_000 }).toBe(true);
+    } catch (err) {
+      await stop(); // the spec has nothing to stop it by
+      throw err;
+    }
+  };
+  await launch();
   return {
     url: (JSON.parse(readFileSync(info, "utf8")) as { pageUrl: string }).pageUrl,
+    home,
     sw(...args) {
       const r = spawnSync(process.execPath, [CLI, ...args], { cwd: work, env, encoding: "utf8" });
       expect(r.status, r.stderr).toBe(0);
       return r.stdout;
+    },
+    async restart() {
+      await halt();
+      rmSync(info, { force: true }); // a daemon stopped by a signal may leave it; the new one writes its own
+      await launch();
     },
     stop,
   };

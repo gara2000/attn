@@ -247,6 +247,7 @@ cat task.md | switch task create --file -
 - the model (the task's own, else `SWITCH_MODEL` as set where you run `task show`, else `default`)
 - worktree and branch when it has them
 - its pull requests with their state (`open`, `merged`, `closed`)
+- for an approved pull request, the commit approved (`approved at 1a2b3c4`), and `Approved: waits to merge, not for you.` when the task no longer waits for you
 - the full description
 - then the conversation in order:
   - every ask with its kind and your answer, an unanswered one marked `(waiting for your answer)`
@@ -376,6 +377,7 @@ The page's first screen shows every open task as a card in the column of its sta
 A card moves by itself as its task goes on.
 It shows the task's name (`demo#12`), the first line of its description, its type when it has one, the last folder name of its directory, its model when one was given, and how long it has been in its state (`5 min`, `3 h`, `2 d`).
 A held task's card stays in Ready and names the tasks it waits for, `depends on demo#3 (doing)`, as a warning when one was dropped; the line goes when they are Done.
+A task whose pull requests you approved stays in Attention with the mark **✓ Approved** on its card: it waits to merge, not for you (see Approving a pull request, below).
 
 - **Project** chooses between all projects (the default) and one of them.
   Archived projects are not offered, and their tasks are not shown.
@@ -443,6 +445,7 @@ The details show:
 The branch, directory and worktree each have a **Copy** button that puts the value on the clipboard.
 Under them, the tasks it depends on and those that need it (each a link, with its state; a dropped one is called out).
 The pull requests show as `owner/repo#91`, a link to the pull request that opens in a new tab, with its state as GitHub shows it: a green **Open**, purple **Merged** or red **Closed** badge with GitHub's icon.
+An open one has the button **Approve at 1a2b3c4**, and an approved one says **✓ Approved at 1a2b3c4** beside **Withdraw** (see Approving a pull request, below).
 The docs list their title, who wrote last (the agent or you) and when, newest first; a click on a title opens the doc in a viewer over the page (see Docs in the page, below).
 Directly under the heading, a callout says where the task stands, in the colour of its state, when there is something to say:
 
@@ -690,7 +693,9 @@ On a task that is not working it prints what is there and exits, saying the task
 Ctrl-C leaves it; it never changes the task or the agent.
 Colours are used only on a terminal.
 
-An agent that ends its turn without calling `ask` (the one thing it must not do) does not fail its task at once: the daemon resumes its session itself, with a prompt saying what happened, and the task stays Doing. The daemon logs `Task 4: exited without asking, retried automatically (1 of 2)`, and the task's conversation (`switch task show`, the task page) gets the line `The agent stopped without asking; Switch resumed it (1 of 2).` After 2 such retries in a row the task ends Failed (`exited without asking`) and you are notified; the count starts again once the agent asks. Nothing else is retried for you: an error from Claude Code, an exit code, an agent that could not start all fail the task at once.
+An agent that ends its turn without calling `ask` (the one thing it must not do) does not fail its task at once: the daemon resumes its session itself, with a prompt saying what happened, and the task stays Doing.
+The daemon logs `Task 4: exited without asking, retried automatically (1 of 2)`, and the task's conversation (`switch task show`, the task page) gets the line `The agent stopped without asking; Switch resumed it (1 of 2).` After 2 such retries in a row the task ends Failed (`exited without asking`) and you are notified; the count starts again once the agent asks.
+Nothing else is retried for you: an error from Claude Code, an exit code, an agent that could not start all fail the task at once.
 
 A Failed task can be put back to work:
 
@@ -719,6 +724,7 @@ A model Claude Code rejects fails the task, and `switch task list` shows Claude 
 
 You do not have to watch `switch ask list`.
 The daemon shows a system notification when an agent asks, `Switch — task 4 needs you (ask 7)` (the label `switch ask show` takes), and when a task fails, `Switch — task 4 failed`, with the first line of the question or the failure reason (cut at 120 characters).
+It shows one too when an approval is dismissed, `Switch — task 4: approval dismissed`, with the reason.
 On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default.
 Set these where you run `switch start`:
 
@@ -837,8 +843,35 @@ When a registered pull request has merge conflicts with its base (GitHub says `C
 It logs `Task 4: merge conflicts on <url>, agent nudged (1 of 3, ask 4-2)`, and the answer starts `Automatic (Switch), not written by the developer: <url> has merge conflicts with its base branch` and tells the agent to merge the base branch in, resolve, run the checks, push and report again with `ask`.
 If a check also failed in the same round, one answer covers both.
 
-Switch only reads the pull request's state, checks and mergeability.
+Switch only reads the pull request's state, head commit, base branch, checks and mergeability.
 It never merges, closes, comments or re-runs anything.
+
+### Approving a pull request
+
+When you have reviewed a task's pull request, approve it in Switch: the task then stops waiting for you.
+This is the first part of the merge queue (ADR 0009): nothing merges yet, so you still merge on GitHub.
+
+```
+switch task approve 4            # Approved acme/widgets#12 at 1a2b3c4.
+switch task approve 4 --pr 12    # which one, when the task has several open pull requests
+switch task unapprove 4          # Approval of acme/widgets#12 withdrawn.
+```
+
+- What you approve is one commit: the head the daemon last saw on GitHub, which it records with the base branch on every check, about once a minute.
+  The command prints its short hash and the page's button shows it, **Approve at 1a2b3c4**, so you can compare it with what you reviewed.
+- On the page, the button is on the task page, beside the pull request, and **Withdraw** takes the approval back.
+- It is refused, with the reason, when no head is known yet (the daemon has not asked GitHub since the pull request was registered), when the pull request is not open, and while the task's agent is working, since it may be about to push.
+- The approval belongs to the pull request, and the task keeps its state.
+  A task in Attention on a hand-back, or paused, whose open pull requests are all approved no longer waits for you: it is left out of `switch ask list`, of the Attention screen and its count, and `switch status` counts it as `approved`, not `attention`.
+  Its card stays in the Attention column, marked **✓ Approved**, and its page and `switch task show` say Approved.
+  A task waiting on a question or a plan stays listed, whatever is approved.
+- Telling the task anything withdraws the approval, since the agent may push: the reply says so (`Approval of acme/widgets#12 withdrawn.`), and the page's message box warns before you send.
+- The daemon dismisses the approval when the head is no longer the commit you approved, or when the pull request was closed without merging.
+  It adds a line to the task's conversation, `Approval dismissed: the head of acme/widgets#12 moved from 1a2b3c4, the commit approved, to 5d6e7f8`, and sends the notification `Switch — task 4: approval dismissed`.
+  The task is back among what waits for you, with that reason shown above its open hand-back in `switch ask list`, on the Attention screen and on its page, until you approve again or answer.
+  No agent runs for a dismissal.
+- Approving, withdrawing and dismissing each leave a line in the task's conversation, which is the approval's history.
+- Everything is stored: a restart of the daemon changes none of it.
 
 ### Where the time went
 

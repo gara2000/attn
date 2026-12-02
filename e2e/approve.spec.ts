@@ -1,0 +1,93 @@
+import { expect, test } from "@playwright/test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { startSwitch, type Switch } from "./switch.js";
+
+// Approving a pull request from the page (ADR 0009, first slice): the button with the commit's short hash, the
+// task leaving the Attention screen, and coming back with the reason once the head has moved. The daemon asks
+// GitHub (the fake gh) when it starts and then once a minute, so the flow restarts it to have a round now, which
+// also shows that the approval and its dismissal are stored, not remembered.
+
+const PR = "https://github.com/acme/widgets/pull/1";
+const HEAD = "abc1234" + "0".repeat(33);
+const NEXT = "def5678" + "1".repeat(33);
+
+let daemon: Switch;
+const sw = (...args: string[]) => daemon.sw(...args);
+const github = (head: string) =>
+  writeFileSync(
+    join(daemon.home, "gh.json"),
+    JSON.stringify({ [PR]: { state: "OPEN", headRefOid: head, baseRefName: "main", statusCheckRollup: [], mergeable: "MERGEABLE" } }),
+  );
+
+test.beforeAll(async () => {
+  daemon = await startSwitch((home) => ({
+    SWITCH_GH_BIN: join(import.meta.dirname, "..", "test", "fixtures", "fake-gh.mjs"),
+    FAKE_GH_STATES: join(home, "gh.json"),
+    FAKE_AGENT_RUNS: JSON.stringify([{ pullRequests: [PR], ask: "Done, **check it**.", askKind: "handback" }]),
+    FAKE_AGENT_RECORD: "agent.jsonl",
+  }));
+});
+test.afterAll(() => daemon.stop());
+
+test("a pull request is approved on the task page, leaves the Attention screen, and comes back dismissed with the reason", async ({ page }) => {
+  const problems: string[] = [];
+  page.on("pageerror", (e) => problems.push(e.message));
+  github(HEAD);
+  const id = Number(/#(\d+)/.exec(sw("task", "create", "# Widgets"))![1]);
+  await page.goto(`${daemon.url}/attention`);
+  const entry = page.locator(`[data-ask="${id}-1"]`);
+  await expect(entry).toContainText("check it", { timeout: 10_000 });
+
+  // No head is known until the daemon has asked GitHub: nothing to approve yet.
+  await page.goto(`${daemon.url}/tasks/${id}`);
+  const prs = page.getByRole("region", { name: "Pull requests" });
+  await expect(prs.getByRole("link", { name: "acme/widgets#1" })).toBeVisible();
+  await expect(prs.getByRole("button", { name: /^Approve / })).toHaveCount(0);
+
+  await daemon.restart();
+  await page.goto(`${daemon.url}/tasks/${id}`);
+  const approve = prs.getByRole("button", { name: "Approve acme/widgets#1 at abc1234" });
+  await expect(approve).toBeVisible({ timeout: 10_000 });
+  await approve.click();
+  await expect(prs.locator("[data-field=pr-approved]")).toHaveText("✓ Approved at abc1234");
+  await expect(page.locator("header [data-field=approved]")).toHaveText("✓ Approved");
+  await expect(page.locator("[data-waiting]")).toHaveText("Approved: waits to merge, not for you");
+  await expect(page.locator("[data-message=system]").first()).toContainText("Approved acme/widgets#1 at abc1234");
+  expect(sw("ask", "list")).toBe("No open asks.\n");
+  expect(sw("task", "show", String(id))).toContain("approved at abc1234");
+
+  await page.goto(`${daemon.url}/attention`);
+  await expect(page.getByText("Nothing is waiting for you.")).toBeVisible();
+  await expect(page).toHaveTitle("Switch");
+  await page.goto(daemon.url);
+  await expect(page.locator(`[data-state=attention] [data-task="${id}"] [data-field=approved]`)).toHaveText("✓ Approved");
+
+  // The branch gets another commit: on its next round the daemon dismisses the approval. After a restart, too.
+  github(NEXT);
+  await daemon.restart();
+  const reason = "Approval dismissed: the head of acme/widgets#1 moved from abc1234, the commit approved, to def5678";
+  await page.goto(`${daemon.url}/attention`);
+  await expect(entry.locator("[data-field=dismissal]")).toHaveText(reason, { timeout: 10_000 });
+  await expect(entry).toContainText("check it");
+  await expect(page).toHaveTitle("(1) Switch");
+  expect(sw("ask", "list")).toContain(reason);
+  await page.goto(daemon.url);
+  await expect(page.locator(`[data-task="${id}"]`)).toBeVisible();
+  await expect(page.locator(`[data-task="${id}"] [data-field=approved]`)).toHaveCount(0);
+
+  await page.goto(`${daemon.url}/tasks/${id}`);
+  await expect(page.locator("[data-callout=attention] [data-field=dismissal]")).toHaveText(reason);
+  await expect(page.locator("[data-message=system]").first()).toContainText(reason);
+
+  // Approved again at the new head, then withdrawn.
+  await prs.getByRole("button", { name: "Approve acme/widgets#1 at def5678" }).click();
+  await expect(prs.locator("[data-field=pr-approved]")).toHaveText("✓ Approved at def5678");
+  await expect(page.locator("[data-callout=attention] [data-field=dismissal]")).toHaveCount(0);
+  await prs.getByRole("button", { name: "Withdraw approval of acme/widgets#1" }).click();
+  await expect(prs.getByRole("button", { name: "Approve acme/widgets#1 at def5678" })).toBeVisible();
+  await expect(page.locator("header [data-field=approved]")).toHaveCount(0);
+  expect(sw("task", "show", String(id))).toContain("Approval of acme/widgets#1 withdrawn by you");
+  expect(sw("ask", "list")).toContain(`Ask ${id}-1 · handback`);
+  expect(problems).toEqual([]);
+});

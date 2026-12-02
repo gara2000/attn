@@ -23,7 +23,7 @@ const card = (id: number, state: TaskCard["state"], more: Partial<TaskCard> = {}
   stateSince: ago(5),
   triage: false, type: null,
   filedBy: null, seen: 0,
-  heldBy: [],
+  heldBy: [], approved: false,
   ...more,
 });
 
@@ -122,6 +122,12 @@ describe("Board", () => {
     const backlog = within(screen.getByRole("region", { name: "Backlog" })).getByRole("listitem");
     expect(within(backlog).getByText("demo#1")).toBeTruthy();
     expect(backlog.querySelector("[data-field=model]")).toBeNull();
+  });
+
+  it("marks the card of a task that waits to merge as Approved, in the Attention column, and no other", () => {
+    renderBoard([card(4, "attention", { approved: true }), card(5, "attention")], false);
+    const cards = within(screen.getByRole("region", { name: "Attention" })).getAllByRole("listitem");
+    expect(cards.map((c) => c.querySelector("[data-field=approved]")?.textContent ?? null)).toEqual(["✓ Approved", null]);
   });
 
   it("shows a typed task's type on its card, and nothing on an untyped one", () => {

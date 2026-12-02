@@ -32,6 +32,7 @@ const ask = (taskId: number, more: Partial<OpenAskSummary> = {}): OpenAskSummary
   question: `Question of task ${taskId}?`,
   decisions: [],
   createdAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+  dismissal: null,
   ...more,
 });
 
@@ -42,6 +43,7 @@ const paused = (taskId: number): PausedSummary => ({
   title: `Task ${taskId}`,
   line: "Paused by you",
   createdAt: new Date(Date.now() - 3 * 60_000).toISOString(),
+  dismissal: null,
 });
 
 /** The daemon, as far as these screens know it: the queue, and the two addresses that change it. */
@@ -73,7 +75,7 @@ const detail = (taskId: number): TaskDetail => {
     triage: false,
     type: null,
     filedBy: null, seen: 0,
-    dependsOn: [], neededBy: [], heldBy: [],
+    dependsOn: [], neededBy: [], heldBy: [], approved: false,
     createdAt: new Date().toISOString(),
     title: `Task ${taskId}`,
     description: `Task ${taskId}`,
@@ -91,6 +93,7 @@ const detail = (taskId: number): TaskDetail => {
             { id: 2, kind: "developer", text: "tea", createdAt: new Date().toISOString(), answers: `${taskId}-1`, urgent: false, handedOver: false, handedOverAt: null },
           ],
     docs: [],
+    dismissal: null,
     pullRequests: [],
   };
 };
@@ -182,6 +185,16 @@ describe("the Attention screen", () => {
       expect(within(item(label)).getByRole("button", { name: "Approve" })).toBeTruthy();
       expect(item(label).querySelector("[data-field=hint]")?.textContent).toBe("Answers the question above");
     }
+  });
+
+  it("shows why an approval was dismissed above the ask it came back with, and nothing on the others", async () => {
+    asks = [ask(3, { kind: "handback", dismissal: "the head of acme/fruit#8 moved" }), ask(4)];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1", "4-1"]));
+    expect(item("3-1").querySelector("[data-field=dismissal]")?.textContent).toBe(
+      "Approval dismissed: the head of acme/fruit#8 moved",
+    );
+    expect(item("4-1").querySelector("[data-field=dismissal]")).toBeNull();
   });
 
   it("lists every ask waiting, in the order given, each with its task, a link to it and the question from Markdown", async () => {

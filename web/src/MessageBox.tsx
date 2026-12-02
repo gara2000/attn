@@ -107,6 +107,15 @@ function hintFor(situation: Exclude<Situation, "closed">, where: "above" | "belo
   }
 }
 
+/** Why the task's approval was dismissed, above what it waits on (ADR 0009); nothing when there is no reason to show. */
+export function Dismissal({ reason }: { reason: string | null }) {
+  return reason === null ? null : (
+    <p data-field="dismissal" role="status" className="mb-2 rounded border border-red-200 bg-red-50 px-2 py-1 text-sm text-red-900">
+      <span className="font-semibold">Approval dismissed:</span> {reason}
+    </p>
+  );
+}
+
 /**
  * The one way to talk to a task, the same on its page and in the attention queue: a
  * message, whose hint says what sending it will do. The daemon decides what it is, from
@@ -131,6 +140,7 @@ export function MessageBox({
   question,
   where,
   draft,
+  withdraws = [],
 }: {
   task: { id: number; project: string };
   situation: Exclude<Situation, "closed">;
@@ -143,6 +153,8 @@ export function MessageBox({
    * callout or above the conversation), so that it stays while the box moves; held here otherwise.
    */
   draft?: [string, (text: string) => void];
+  /** The approved pull requests of the task, by name: a message withdraws their approval, and the box says so. */
+  withdraws?: readonly string[];
 }) {
   const queryClient = useQueryClient();
   const hintId = useId();
@@ -209,6 +221,11 @@ export function MessageBox({
       <p id={hintId} data-field="hint" className="text-xs text-slate-600">
         {hintFor(situation, where)}
       </p>
+      {withdraws.length > 0 && (
+        <p data-field="withdraws" className="text-xs text-amber-800">
+          Sending withdraws your approval of {withdraws.join(", ")}: the agent may push.
+        </p>
+      )}
       <textarea
         aria-label={choosing ? `Your comment on ask ${label}` : `Your message to ${name}`}
         aria-describedby={hintId}

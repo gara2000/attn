@@ -50,7 +50,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Run the CLI: `node dist/cli.js <command>`.
   Set `SWITCH_HOME` to a throwaway directory to keep data out of `~/.switch`.
   The commands:
-  - `task create|list|show|tell|pause|ready|move|edit|close|retry|watch`
+  - `task create|list|show|tell|pause|approve|unapprove|ready|move|edit|close|retry|watch`
   - `ask list|show`
   - `project add|list|rename|archive|restore|remove`
   - `doc add|list|show|edit|remove`
@@ -65,6 +65,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `bugfix`
   - `investigation`
   - `design`
+- A task's open pull request is approved with `task approve <task-id> [--pr <number>]` and the approval withdrawn with `task unapprove` (ADR 0009).
+  The rule that says which tasks then no longer wait for the developer is `WAITS_TO_MERGE` in `src/core/index.ts`, and nowhere else.
 - A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
   A Ready task never started is held, not started, until each is Done.
 - Run the daemon: `node dist/cli.js start [--max-agents <n>]` (background, output in `$SWITCH_HOME/daemon.log`), `node dist/cli.js status`, `node dist/cli.js stop`; or `node dist/cli.js daemon` in the foreground, where Ctrl-C stops it.
