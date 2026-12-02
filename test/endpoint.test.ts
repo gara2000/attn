@@ -40,6 +40,8 @@ import {
   createTaskDescription,
   EDIT_TASK_DESCRIPTION,
   FILE_TRIAGE_DESCRIPTION,
+  MODEL_ARGUMENT_DESCRIPTION,
+  MODEL_CHOICE,
   TRIAGE_LIST_DESCRIPTION,
   TRIAGE_READ_DESCRIPTION,
   TRIAGE_SEEN_DESCRIPTION,
@@ -169,11 +171,18 @@ describe("tool endpoint", () => {
     expect(Object.keys(tools[7]!.inputSchema.properties ?? {})).toEqual([]);
     expect(tools[7]!.inputSchema.additionalProperties).toBe(false);
     expect(tools[6]!.description).toBe(FILE_TRIAGE_DESCRIPTION);
-    expect(Object.keys(tools[6]!.inputSchema.properties ?? {})).toEqual(["description", "confirm"]);
+    expect(Object.keys(tools[6]!.inputSchema.properties ?? {})).toEqual(["description", "model", "confirm"]);
+    expect(tools[6]!.inputSchema.properties!.model).toMatchObject({ type: "string", description: MODEL_ARGUMENT_DESCRIPTION });
+    // Both tools ask the agent to choose the new task's model rather than keep the default.
+    for (const t of [tools[5]!, tools[6]!]) {
+      expect(t.description).toContain(MODEL_CHOICE);
+      expect(t.description).toMatch(/haiku.*sonnet.*opus/);
+    }
     expect(tools[6]!.inputSchema.required).toEqual(["description"]);
     expect(tools[6]!.inputSchema.additionalProperties).toBe(false);
     expect(tools[5]!.description).toBe(createTaskDescription(id));
     expect(Object.keys(tools[5]!.inputSchema.properties ?? {})).toEqual(["description", "project", "dir", "model", "depends_on", "type"]);
+    expect(tools[5]!.inputSchema.properties!.model).toMatchObject({ type: "string", description: MODEL_ARGUMENT_DESCRIPTION });
     expect(tools[5]!.inputSchema.properties!.depends_on).toMatchObject({ type: "array", items: { type: "integer" } });
     expect(tools[5]!.inputSchema.required).toEqual(["description"]);
     expect(tools[5]!.inputSchema.additionalProperties).toBe(false);
@@ -773,10 +782,23 @@ describe("tool endpoint", () => {
       await client.close();
     });
 
-    it("refuses anything but a description: no state, project, directory, model or mark to choose", async () => {
+    it("files the task on the model the agent chose, and refuses a blank one, filing nothing", async () => {
+      const client = await setUp();
+      const r = await client.callTool({ name: "file_triage", arguments: { description: "README has a typo", model: "haiku" } });
+      expect(r.isError).toBeFalsy();
+      expect(text(r)).toBe(triageFiledReply("demo#2"));
+      expect(getTask(db, 2)).toMatchObject({ triage: true, model: "haiku" });
+      const blank = await client.callTool({ name: "file_triage", arguments: { description: "other", model: " " } });
+      expect(blank.isError).toBe(true);
+      expect(text(blank)).toBe("The model is blank: give a model name, or leave model out.");
+      expect(listTasks(db, { all: true })).toHaveLength(2);
+      await client.close();
+    });
+
+    it("refuses anything but a description, a model and confirm: no state, project, directory or mark to choose", async () => {
       const client = await setUp();
       const extras: Record<string, unknown>[] = [
-        { state: "ready" }, { project: "default" }, { dir: "." }, { model: "sonnet" }, { triage: false },
+        { state: "ready" }, { project: "default" }, { dir: "." }, { triage: false },
       ];
       for (const extra of extras) {
         const r = await client.callTool({ name: "file_triage", arguments: { description: "x", ...extra } });
