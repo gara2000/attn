@@ -23,7 +23,7 @@ export function HeldLine({ heldBy }: { heldBy: TaskCard["heldBy"] }) {
 }
 
 /** A task as a link, with its state; its first line on hover. The board's own choices ride along in the address. */
-function TaskLink({ task }: { task: Ref }) {
+export function TaskLink({ task }: { task: Ref }) {
   const { search } = useLocation();
   return (
     <>
