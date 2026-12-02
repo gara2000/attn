@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { editTask, isNotFound, taskQuery, type ConversationMessage, type TaskDetail } from "./api.js";
@@ -15,12 +15,14 @@ import { TypeBadge } from "./TypeBadge.js";
 
 const local = (iso: string) => new Date(iso).toLocaleString();
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+/** A titled part of the page; `action`, when given, sits at the right of its heading. */
+function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
     <section aria-label={title} className="mt-8">
-      <h2 className="mb-3 border-b border-slate-200 pb-1 text-sm font-semibold uppercase tracking-wide text-slate-600">
-        {title}
-      </h2>
+      <div className="mb-3 flex items-end justify-between gap-2 border-b border-slate-200 pb-1">
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-600">{title}</h2>
+        {action}
+      </div>
       {children}
     </section>
   );
@@ -643,10 +645,75 @@ function PullRequestState({ state }: { state: TaskDetail["pullRequests"][number]
   );
 }
 
+/** About twelve lines of the description's text: taller than this, it can be clipped to it. */
+const CLIP_REM = 18;
+
 /**
- * The task's description, with Edit while the task is open: a text box holding it,
- * saved as `switch task edit --description` does. A refusal is shown as the daemon
- * said it, and what was typed is kept.
+ * Whether the description starts open: while the task is in Backlog or Ready and nothing has
+ * been said yet (no ask, no pause: Switch's only line is "Paused by you"), it is the subject of the page; once there is a conversation,
+ * or in any other state, it is clipped so the conversation comes up the page.
+ */
+export const descriptionOpenByDefault = (task: TaskDetail) =>
+  (task.state === "backlog" || task.state === "ready") &&
+  task.situation !== "paused" &&
+  !task.conversation.some((m) => m.kind === "question" || m.kind === "system");
+
+/** The rendered description: clipped with a fade and Show all when taller than the clip, whole otherwise. */
+function ClippedText({ task }: { task: TaskDetail }) {
+  const body = useRef<HTMLDivElement>(null);
+  const [tall, setTall] = useState(false);
+  // Null until the button is used: until then the default follows the task as it changes.
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  useLayoutEffect(() => {
+    const element = body.current;
+    if (element === null) return;
+    const measure = () => {
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      setTall(element.scrollHeight > CLIP_REM * rem);
+    };
+    measure();
+    if (typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [task.description]);
+  const shown = chosen ?? descriptionOpenByDefault(task);
+  const clipped = tall && !shown;
+  return (
+    <>
+      <div className="relative">
+        <div
+          ref={body}
+          data-field="description"
+          data-clipped={clipped ? "" : undefined}
+          className={clipped ? "overflow-hidden" : undefined}
+          style={clipped ? { maxHeight: `${CLIP_REM}rem` } : undefined}
+        >
+          <Markdown text={task.description} />
+        </div>
+        {clipped && (
+          <div
+            data-field="fade"
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-white to-transparent"
+          />
+        )}
+      </div>
+      {tall && (
+        <div className="mt-2">
+          <button type="button" className={PLAIN} aria-expanded={shown} onClick={() => setChosen(!shown)}>
+            {shown ? "Show less" : "Show all"}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * The Description section: the description, clipped when long, with Edit in the section's heading
+ * while the task is open: a text box holding the whole text, saved as `switch task edit --description`
+ * does. A refusal is shown as the daemon said it, and what was typed is kept.
  */
 function Description({ task }: { task: TaskDetail }) {
   const queryClient = useQueryClient();
@@ -659,65 +726,62 @@ function Description({ task }: { task: TaskDetail }) {
       return queryClient.invalidateQueries();
     },
   });
-  const open = task.state !== "done" && task.state !== "dropped";
   const started = task.state !== "backlog" && task.state !== "ready";
-  if (!editing) {
-    return (
-      <>
-        <Markdown text={task.description} />
-        {open && (
-          <div className="mt-3">
-            <button
-              type="button"
-              className={PLAIN}
-              onClick={() => {
-                save.reset();
-                setText(task.description);
-                setEditing(true);
-              }}
-            >
-              Edit description
-            </button>
-          </div>
-        )}
-      </>
-    );
-  }
-  const busy = save.isPending;
-  return (
-    <form
-      aria-label={`Edit the description of ${task.project}#${task.id}`}
-      className="flex flex-col gap-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        save.mutate(text);
+  const edit = open(task) && !editing && (
+    <button
+      type="button"
+      aria-label="Edit description"
+      className={PLAIN}
+      onClick={() => {
+        save.reset();
+        setText(task.description);
+        setEditing(true);
       }}
     >
-      <textarea
-        aria-label="Description"
-        className="min-h-60 w-full rounded border border-slate-300 bg-white p-2 font-mono text-sm"
-        value={text}
-        disabled={busy}
-        autoFocus
-        onChange={(e) => setText(e.target.value)}
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="submit" className={`${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`} disabled={busy}>
-          Save
-        </button>
-        <button type="button" className={PLAIN} disabled={busy} onClick={() => setEditing(false)}>
-          Cancel
-        </button>
-        {started && (
-          <span className="text-xs text-slate-500">Its agent has started and keeps the description it started with.</span>
-        )}
-      </div>
-      {save.error !== null && (
-        <p role="alert" className="text-sm text-red-700">
-          {save.error.message}
-        </p>
+      Edit
+    </button>
+  );
+  const busy = save.isPending;
+  return (
+    <Section title="Description" action={edit || undefined}>
+      {!editing ? (
+        <ClippedText task={task} />
+      ) : (
+        <form
+          aria-label={`Edit the description of ${task.project}#${task.id}`}
+          className="flex flex-col gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate(text);
+          }}
+        >
+          <textarea
+            aria-label="Description"
+            className="min-h-60 w-full rounded border border-slate-300 bg-white p-2 font-mono text-sm"
+            value={text}
+            disabled={busy}
+            autoFocus
+            onChange={(e) => setText(e.target.value)}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="submit" className={`${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`} disabled={busy}>
+              Save
+            </button>
+            <button type="button" className={PLAIN} disabled={busy} onClick={() => setEditing(false)}>
+              Cancel
+            </button>
+            {started && (
+              <span className="text-xs text-slate-500">Its agent has started and keeps the description it started with.</span>
+            )}
+          </div>
+          {save.error !== null && (
+            <p role="alert" className="text-sm text-red-700">
+              {save.error.message}
+            </p>
+          )}
+        </form>
       )}
-    </form>
+    </Section>
   );
 }
 
@@ -817,9 +881,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
         )}
       </aside>
       <div className="lg:col-start-1 lg:row-start-2">
-        <Section title="Description">
-          <Description task={task} />
-        </Section>
+        <Description task={task} />
         <Section title="Conversation">
           <Conversation task={task} now={now} draft={draft} />
         </Section>

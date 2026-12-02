@@ -5,11 +5,15 @@ import { startSwitch, type Switch } from "./switch.js";
 
 let daemon: Switch;
 let id: number;
+let asked: number;
+const SIXTY = Array.from({ length: 60 }, (_, i) => `Row ${i + 1} of sixty.`).join("\n");
 
 test.beforeAll(async () => {
-  daemon = await startSwitch();
+  daemon = await startSwitch({ FAKE_AGENT_ASK: "Ready to go?" });
   const long = Array.from({ length: 120 }, (_, i) => `Line ${i + 1} of a long description.`).join("\n\n");
   id = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--backlog", `# Long task\n\n${long}`))![1]);
+  // Started at once: its agent asks, and the task is in Attention. Each row is a paragraph's line of its own.
+  asked = Number(/#(\d+)/.exec(daemon.sw("task", "create", SIXTY.replaceAll("\n", "\n\n")))![1]);
 });
 test.afterAll(() => daemon.stop());
 
@@ -49,6 +53,41 @@ test("on a narrow window there is one column: heading, actions, folded details, 
   await expect(page.getByRole("region", { name: "Details" })).toBeHidden();
   await fold.locator("summary").first().click();
   await expect(page.getByRole("region", { name: "Details" })).toBeVisible();
+});
+
+test("a long description on an Attention task is clipped, and its open ask is on the first screen", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`${daemon.url}/tasks/${asked}`);
+  await expect(page.locator(`[data-ask="${asked}-1"]`)).toBeVisible({ timeout: 10_000 });
+  const description = page.getByRole("region", { name: "Description" });
+  await expect(description.getByText("Row 1 of sixty.")).toBeInViewport();
+  await expect(description.getByText("Row 60 of sixty.")).not.toBeInViewport();
+  await expect(description.locator("[data-field=fade]")).toBeVisible();
+  // The open ask is in the callout, above the description, so on the first screen whatever the description's length.
+  await expect(page.locator("[data-callout=attention]")).toBeInViewport();
+
+  await description.getByRole("button", { name: "Show all" }).click();
+  await expect(description.locator("[data-field=fade]")).toHaveCount(0);
+  await description.getByText("Row 60 of sixty.").scrollIntoViewIfNeeded();
+  await expect(description.getByText("Row 60 of sixty.")).toBeInViewport();
+  await description.getByRole("button", { name: "Show less" }).click();
+  await expect(description.getByRole("button", { name: "Show all" })).toBeVisible();
+  await expect(description.getByText("Row 60 of sixty.")).not.toBeInViewport();
+
+  // Edit, in the section's heading, holds the whole text.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await description.getByRole("button", { name: "Edit description" }).click();
+  await expect(description.getByRole("textbox", { name: "Description" })).toHaveValue(SIXTY.replaceAll("\n", "\n\n"));
+});
+
+test("a long description on a Backlog task is shown whole, with Show less", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`${daemon.url}/tasks/${id}`);
+  const description = page.getByRole("region", { name: "Description" });
+  await expect(description.getByRole("button", { name: "Show less" })).toBeVisible();
+  await expect(description.locator("[data-field=fade]")).toHaveCount(0);
+  await description.getByRole("button", { name: "Show less" }).click();
+  await expect(description.getByRole("button", { name: "Show all" })).toBeVisible();
 });
 
 test("actions are grouped: one filled next step, closing under it, project and model edited in the details", async ({ page }) => {
