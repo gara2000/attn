@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
@@ -321,8 +321,89 @@ describe("Task", () => {
   it("offers nothing to answer when no ask is open: the only buttons are the task's actions", async () => {
     renderTask(bare({ state: "doing" }));
     await screen.findByRole("button", { name: "Move to project…" });
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Move to project…", "Change model…", "Add dependency", "Edit description"]);
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Move to project…", "Change model…", "Add dependency", "Edit"]);
     expect(document.querySelector("form, input, textarea, select")).toBeNull();
+  });
+});
+
+describe("A long description", () => {
+  const LONG = Array.from({ length: 60 }, (_, i) => `Line ${i + 1}`).join("\n\n");
+  /** jsdom lays nothing out: the description's box says it is as tall as `px`. */
+  function tallAs(px: number) {
+    // jsdom defines it on Element; this one, on HTMLElement, shadows it until removed.
+    const real = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight")!;
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.dataset.field === "description" ? px : (real.get!.call(this) as number);
+      },
+    });
+    onTestFinished(() => {
+      delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+    });
+  }
+  const toggle = () => within(section("Description")).queryByRole("button", { name: /^Show (all|less)$/ });
+  const clipped = () => section("Description").querySelector("[data-field=description]")!.hasAttribute("data-clipped");
+  const fade = () => section("Description").querySelector("[data-field=fade]");
+
+  it("is clipped with a fade and Show all once the task has a conversation; Show all and Show less toggle it", () => {
+    tallAs(2000);
+    renderTask(detail({ description: LONG }));
+    expect(clipped()).toBe(true);
+    expect(fade()).not.toBeNull();
+    expect(toggle()?.textContent).toBe("Show all");
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle()!);
+    expect(clipped()).toBe(false);
+    expect(fade()).toBeNull();
+    expect(toggle()?.textContent).toBe("Show less");
+    fireEvent.click(toggle()!);
+    expect(clipped()).toBe(true);
+    expect(toggle()?.textContent).toBe("Show all");
+  });
+
+  it("is shown whole, with Show less, on a Backlog or Ready task nothing has been said on", () => {
+    tallAs(2000);
+    for (const state of ["backlog", "ready"] as const) {
+      renderTask(bare({ state, description: LONG }));
+      expect(clipped()).toBe(false);
+      expect(toggle()?.textContent).toBe("Show less");
+      cleanup();
+    }
+  });
+
+  it("is clipped in any other state, and on a Backlog task that was paused or asked", () => {
+    tallAs(2000);
+    for (const task of [
+      bare({ state: "doing", description: LONG }),
+      bare({ state: "failed", description: LONG }),
+      bare({ state: "done", description: LONG }),
+      bare({ state: "backlog", description: LONG, paused: { line: "Paused by you", since: ago(1) } }),
+      detail({ state: "ready", description: LONG }),
+    ]) {
+      renderTask(task);
+      expect(clipped()).toBe(true);
+      cleanup();
+    }
+  });
+
+  it("has no button and no fade when it is shorter than the clip", () => {
+    tallAs(72);
+    renderTask(detail({ description: "One\n\nTwo\n\nThree" }));
+    expect(toggle()).toBeNull();
+    expect(fade()).toBeNull();
+    expect(clipped()).toBe(false);
+  });
+
+  it("has Edit in the section's heading, which shows the whole text in the box", () => {
+    tallAs(2000);
+    renderTask(detail({ description: LONG }));
+    const edit = within(section("Description")).getByRole("button", { name: "Edit description" });
+    expect(edit.textContent).toBe("Edit");
+    expect(edit.previousElementSibling?.tagName).toBe("H2");
+    fireEvent.click(edit);
+    expect((screen.getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement).value).toBe(LONG);
+    expect(within(section("Description")).queryByRole("button", { name: "Edit description" })).toBeNull();
   });
 });
 
