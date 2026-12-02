@@ -1,0 +1,1 @@
+- 2026-12-02 — A task with no type behaves as before types (ADR 0008, decision 5): the base instruction, and the code routine when it runs in a worktree, chosen from the worktree as before; its hand-back is never checked. The type is optional everywhere, the default being none.

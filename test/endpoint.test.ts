@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,6 +32,7 @@ import {
 } from "../src/core/index.js";
 import {
   ASK_DECISIONS_DESCRIPTION,
+  ASK_IMPOSSIBLE_DESCRIPTION,
   ASK_DESCRIPTION,
   ASK_KIND_DESCRIPTION,
   ASK_RECORDED,
@@ -150,7 +152,7 @@ describe("tool endpoint", () => {
     expect(tools[6]!.inputSchema.required).toEqual(["description"]);
     expect(tools[6]!.inputSchema.additionalProperties).toBe(false);
     expect(tools[5]!.description).toBe(CREATE_TASK_DESCRIPTION);
-    expect(Object.keys(tools[5]!.inputSchema.properties ?? {})).toEqual(["description", "project", "dir", "model", "depends_on"]);
+    expect(Object.keys(tools[5]!.inputSchema.properties ?? {})).toEqual(["description", "project", "dir", "model", "depends_on", "type"]);
     expect(tools[5]!.inputSchema.properties!.depends_on).toMatchObject({ type: "array", items: { type: "integer" } });
     expect(tools[5]!.inputSchema.required).toEqual(["description"]);
     expect(tools[5]!.inputSchema.additionalProperties).toBe(false);
@@ -162,7 +164,8 @@ describe("tool endpoint", () => {
     expect(tools[4]!.description).toBe(DOC_LIST_DESCRIPTION);
     expect(Object.keys(tools[4]!.inputSchema.properties ?? {})).toEqual(["folder"]);
     expect(tools[0]!.description).toBe(ASK_DESCRIPTION);
-    expect(Object.keys(tools[0]!.inputSchema.properties ?? {})).toEqual(["question", "kind", "decisions"]);
+    expect(Object.keys(tools[0]!.inputSchema.properties ?? {})).toEqual(["question", "kind", "decisions", "impossible"]);
+    expect(tools[0]!.inputSchema.properties?.impossible).toMatchObject({ type: "string", description: ASK_IMPOSSIBLE_DESCRIPTION });
     expect(tools[0]!.inputSchema.properties?.decisions).toMatchObject({ type: "array", description: ASK_DECISIONS_DESCRIPTION });
     expect(tools[0]!.inputSchema.required).toEqual(["question"]);
     expect(tools[0]!.inputSchema.properties?.kind).toMatchObject({
@@ -448,6 +451,62 @@ describe("tool endpoint", () => {
     });
   });
 
+  describe("the hand-back check", () => {
+    // Task 1, a feature task in a git repository, Doing.
+    async function featureTask(): Promise<Client> {
+      execFileSync("git", ["init", "-q", join(home, "repo")]);
+      createTask(db, "build", join(home, "repo"), undefined, "ready", undefined, [], "feature");
+      return connect(endpoint.issueToken(claimNextReadyTask(db)!.id));
+    }
+
+    it("refuses a feature task's hand-back without a pull request as the tool's error, naming what is missing", async () => {
+      const client = await featureTask();
+      const r = await client.callTool({ name: "ask", arguments: { question: "done", kind: "handback" } });
+      expect(r.isError).toBe(true);
+      expect(text(r)).toMatch(/needs a pull request, registered with the pull_request tool, and none is/);
+      expect(text(r)).toMatch(/hand back with impossible set to why/);
+      expect(getTask(db, 1).state).toBe("doing");
+      await client.close();
+    });
+
+    it("lets it through once a pull request is registered", async () => {
+      const client = await featureTask();
+      await client.callTool({ name: "pull_request", arguments: { url: "https://github.com/o/r/pull/3" } });
+      const r = await client.callTool({ name: "ask", arguments: { question: "done", kind: "handback" } });
+      expect(text(r)).toBe(ASK_RECORDED);
+      expect(getTask(db, 1).state).toBe("attention");
+      await client.close();
+    });
+
+    it("lets it through with impossible, the reason shown with the question", async () => {
+      const client = await featureTask();
+      const r = await client.callTool({
+        name: "ask",
+        arguments: { question: "stuck", kind: "handback", impossible: "gh is not logged in" },
+      });
+      expect(text(r)).toBe(ASK_RECORDED);
+      expect(listOpenAsks(db)[0]!.question).toBe("stuck\n\nHanded back without a pull request: gh is not logged in");
+      await client.close();
+    });
+
+    it("never refuses a question or a plan, and refuses impossible on them", async () => {
+      const client = await featureTask();
+      const misused = await client.callTool({ name: "ask", arguments: { question: "which?", impossible: "x" } });
+      expect(misused.isError).toBe(true);
+      expect(text(misused)).toMatch(/goes only with kind handback/);
+      const r = await client.callTool({ name: "ask", arguments: { question: "the plan", kind: "plan" } });
+      expect(text(r)).toBe(ASK_RECORDED);
+      await client.close();
+    });
+
+    it("never checks an untyped task's hand-back", async () => {
+      const client = await connect(endpoint.issueToken(doingTask("x")));
+      const r = await client.callTool({ name: "ask", arguments: { question: "done", kind: "handback" } });
+      expect(text(r)).toBe(ASK_RECORDED);
+      await client.close();
+    });
+  });
+
   describe("create_task", () => {
     // Task 1, the caller, in demo, working in home/repo, Doing.
     async function setUp(): Promise<Client> {
@@ -481,6 +540,22 @@ describe("tool endpoint", () => {
       });
       expect(text(r)).toBe(taskCreatedReply("default#2"));
       expect(getTask(db, 2)).toMatchObject({ project: "default", dir: join(home, "repo", "sub"), model: "sonnet" });
+      await client.close();
+    });
+
+    it("takes a type, refusing an unknown one and feature outside a git repository as tool errors", async () => {
+      const client = await setUp();
+      const unknown = await client.callTool({ name: "create_task", arguments: { description: "x", type: "nonsense" } });
+      expect(unknown.isError).toBe(true);
+      expect(text(unknown)).toBe('"nonsense" is not a type of task. The types are: feature.');
+      const outside = await client.callTool({ name: "create_task", arguments: { description: "x", type: "feature" } });
+      expect(outside.isError).toBe(true);
+      expect(text(outside)).toMatch(/^A feature task works in a git worktree on its own branch, and .* is not in a git repository\./);
+      expect(listTasks(db, { all: true })).toHaveLength(1);
+      execFileSync("git", ["init", "-q", join(home, "repo")]);
+      const typed = await client.callTool({ name: "create_task", arguments: { description: "x", type: "feature" } });
+      expect(typed.isError).toBeFalsy();
+      expect(getTask(db, 2).type).toBe("feature");
       await client.close();
     });
 

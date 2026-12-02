@@ -2,10 +2,12 @@ import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { checkDecisions, composeAnswer, PicksError, type Decision, type Picks } from "./decisions.js";
+import { deliverableName, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
 
 export * from "./decisions.js";
+export * from "./task-types.js";
 
 export type TaskState = "backlog" | "ready" | "doing" | "attention" | "done" | "failed" | "dropped";
 
@@ -35,6 +37,8 @@ export interface Task {
   createdBy: number | null;
   /** Filed by an agent with `file_triage`: a problem it noticed outside its task. Set at creation, never changed. */
   triage: boolean;
+  /** The name of the task's type (see task-types.ts); null: no type, the task behaves as before types. */
+  type: string | null;
 }
 
 // Ordered schema steps. PRAGMA user_version records how many have been applied.
@@ -305,6 +309,9 @@ const MIGRATIONS: string[] = [
    DROP TRIGGER messages_fixed;
    CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions, urgent, resumes ON messages
    BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END`,
+  // The type of a task (ADR 0008): the name of one of the types built into Switch, or
+  // NULL for none. The store does not list the types, so it does not check the name.
+  `ALTER TABLE tasks ADD COLUMN type TEXT`,
 ];
 
 export function switchHome(): string {
@@ -407,6 +414,7 @@ interface TaskRow {
   state_since: string;
   created_by: number | null;
   triage: number;
+  type: string | null;
 }
 
 // The current time as SQL, in the form every timestamp column uses.
@@ -425,7 +433,7 @@ const CLAIM = `${setState("'doing'")}, started_at = COALESCE(started_at, ${NOW})
 // RETURNING. `project_id` is unqualified: projects has no such column, so it
 // names the outer task's.
 const COLUMNS =
-  "id, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, created_by, triage, state_since, " +
+  "id, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, created_by, triage, type, state_since, " +
   "(SELECT p.name FROM projects p WHERE p.id = project_id) AS project";
 
 function toTask(r: TaskRow): Task {
@@ -443,6 +451,7 @@ function toTask(r: TaskRow): Task {
     project: r.project,
     createdBy: r.created_by,
     triage: r.triage === 1,
+    type: r.type,
     stateSince: r.state_since,
   };
 }
@@ -479,11 +488,63 @@ export class EmptyDescriptionError extends Error {
   }
 }
 
+export class UnknownTaskTypeError extends Error {
+  constructor(name: string) {
+    super(`"${name}" is not a type of task. The types are: ${TASK_TYPES.map((t) => t.name).join(", ")}.`);
+    this.name = "UnknownTaskTypeError";
+  }
+}
+
+export class TypeNeedsRepositoryError extends Error {
+  constructor(type: string, dir: string) {
+    super(
+      `A ${type} task works in a git worktree on its own branch, and ${dir} is not in a git repository. Create it in a directory of a repository, or without a type.`,
+    );
+    this.name = "TypeNeedsRepositoryError";
+  }
+}
+
+export class TaskTypeFixedError extends Error {
+  constructor(taskId: number) {
+    super(`Task ${taskId} has started, so its type can no longer change: its agent follows the routine the type chose.`);
+    this.name = "TaskTypeFixedError";
+  }
+}
+
+/**
+ * Whether `dir` is inside a git repository: it or a directory above it holds a `.git`
+ * entry (a directory, or the file of a worktree). A look at the file system only: the
+ * daemon asks git itself when the task runs.
+ */
+export function inGitRepository(dir: string): boolean {
+  let current = resolve(dir);
+  for (;;) {
+    if (statSync(join(current, ".git"), { throwIfNoEntry: false }) !== undefined) return true;
+    const parent = dirname(current);
+    if (parent === current) return false;
+    current = parent;
+  }
+}
+
+// Check a type given for a task working in `dir` (absolute): undefined or null is no
+// type; a name must be a known type, and a type that works on a branch needs `dir` to
+// be in a git repository.
+function checkType(type: string | null | undefined, dir: string | null): string | null {
+  if (type === undefined || type === null) return null;
+  const known = taskType(type.trim());
+  if (known === undefined) throw new UnknownTaskTypeError(type.trim());
+  if (known.worktree === "branch" && (dir === null || !inGitRepository(dir))) {
+    throw new TypeNeedsRepositoryError(known.name, dir ?? process.cwd());
+  }
+  return known.name;
+}
+
 /** A task to insert, its fields already checked. */
 interface NewTask {
   description: string;
   dir: string;
   model: string | null;
+  type: string | null;
   state: "ready" | "backlog";
   /** undefined: the default project. */
   project: string | undefined;
@@ -494,7 +555,7 @@ interface NewTask {
 // Check a new task's fields: the description and model are trimmed (a blank one is
 // refused; undefined model means no choice), the directory is made absolute against
 // `base` and must be an existing directory.
-function checkNewTask(description: string, dir: string, model: string | undefined, base?: string) {
+function checkNewTask(description: string, dir: string, model: string | undefined, base?: string, type?: string) {
   const trimmed = description.trim();
   if (trimmed === "") throw new EmptyDescriptionError();
   const chosen = model === undefined ? null : model.trim();
@@ -503,7 +564,7 @@ function checkNewTask(description: string, dir: string, model: string | undefine
   const stat = statSync(absolute, { throwIfNoEntry: false });
   if (stat === undefined) throw new WorkingDirectoryError(absolute, "does not exist");
   if (!stat.isDirectory()) throw new WorkingDirectoryError(absolute, "is not a directory");
-  return { description: trimmed, dir: absolute, model: chosen };
+  return { description: trimmed, dir: absolute, model: chosen, type: checkType(type, absolute) };
 }
 
 // Insert a checked task; inside a transaction. An unknown or archived project is refused.
@@ -512,11 +573,11 @@ function insertTask(db: DatabaseSync, t: NewTask): Task {
   if (target.archived_at !== null) throw new ProjectArchivedError(target.name);
   const row = db
     .prepare(
-      `INSERT INTO tasks (description, dir, model, state, project_id, created_by, triage, state_since)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ${NOW})
+      `INSERT INTO tasks (description, dir, model, type, state, project_id, created_by, triage, state_since)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${NOW})
        RETURNING ${COLUMNS}`,
     )
-    .get(t.description, t.dir, t.model, t.state, target.id, t.createdBy, t.triage ? 1 : 0) as unknown as TaskRow;
+    .get(t.description, t.dir, t.model, t.type, t.state, target.id, t.createdBy, t.triage ? 1 : 0) as unknown as TaskRow;
   return toTask(row);
 }
 
@@ -528,6 +589,8 @@ function insertTask(db: DatabaseSync, t: NewTask): Task {
 // unknown or archived project is refused.
 // `dependsOn` lists the tasks it depends on (see setDependencies); one that does
 // not exist is refused and no task is created.
+// `type` names the task's type (task-types.ts); undefined: none. An unknown name is
+// refused, and so is a type that works on a branch when `dir` is not in a git repository.
 export function createTask(
   db: DatabaseSync,
   description: string,
@@ -536,8 +599,9 @@ export function createTask(
   state: "ready" | "backlog" = "ready",
   project?: string,
   dependsOn: readonly number[] = [],
+  type?: string,
 ): Task {
-  const checked = checkNewTask(description, dir, model);
+  const checked = checkNewTask(description, dir, model, undefined, type);
   return inTransaction(db, () => {
     const task = insertTask(db, { ...checked, state, project, createdBy: null, triage: false });
     if (dependsOn.length > 0) setDependencies(db, task.id, dependsOn);
@@ -570,17 +634,24 @@ export function countTasksCreatedBy(db: DatabaseSync, taskId: number): number {
 // as createTask apply, and a caller that has already created
 // MAX_TASKS_CREATED_BY_TASK tasks is refused. `dependsOn` lists the tasks it depends
 // on, in any project, the caller included, with the refusals of setDependencies; a
-// refusal creates nothing.
+// refusal creates nothing. `type` as for createTask, with its refusals.
 export function createTaskForAgent(
   db: DatabaseSync,
   callerId: number,
-  request: { description: string; project?: string; dir?: string; model?: string; dependsOn?: readonly number[] },
+  request: {
+    description: string;
+    project?: string;
+    dir?: string;
+    model?: string;
+    dependsOn?: readonly number[];
+    type?: string;
+  },
 ): Task {
   return inTransaction(db, () => {
     const caller = getTask(db, callerId);
     if (countTasksCreatedBy(db, callerId) >= MAX_TASKS_CREATED_BY_TASK) throw new TaskLimitError(callerId);
     const base = caller.dir ?? process.cwd();
-    const checked = checkNewTask(request.description, request.dir ?? base, request.model, base);
+    const checked = checkNewTask(request.description, request.dir ?? base, request.model, base, request.type);
     const task = insertTask(db, {
       ...checked,
       state: "backlog",
@@ -728,11 +799,13 @@ export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome): 
 // started keeps the one it started with (a fresh retry starts from the new one).
 // `dependsOn` replaces the list of tasks it depends on ([] clears it), with the
 // refusals of setDependencies; a refusal changes nothing else either.
+// `type` names its type (null: none), with the refusals of createTask; the type chose
+// the routine its agent follows, so it is refused once the task has first started.
 // Returns the task as changed, and the model and description it had.
 export function editTask(
   db: DatabaseSync,
   id: number,
-  changes: { model?: string | null; description?: string; dependsOn?: readonly number[] },
+  changes: { model?: string | null; description?: string; dependsOn?: readonly number[]; type?: string | null },
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   return inTransaction(db, () => {
     const current = db.prepare(`SELECT ${COLUMNS} FROM tasks WHERE id = ?`).get(id) as
@@ -747,7 +820,7 @@ export function editTask(
 function changeTask(
   db: DatabaseSync,
   current: TaskRow,
-  changes: { model?: string | null; description?: string; dependsOn?: readonly number[] },
+  changes: { model?: string | null; description?: string; dependsOn?: readonly number[]; type?: string | null },
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   const model = typeof changes.model === "string" ? changes.model.trim() : changes.model;
   if (model === "") throw new EmptyModelError();
@@ -756,14 +829,24 @@ function changeTask(
   if (current.state === "done" || current.state === "dropped") {
     throw new TaskAlreadyClosedError(current.id, current.state);
   }
+  let type = current.type;
+  if (changes.type !== undefined) {
+    const { started_at } = db.prepare("SELECT started_at FROM tasks WHERE id = ?").get(current.id) as {
+      started_at: string | null;
+    };
+    if (started_at !== null) throw new TaskTypeFixedError(current.id);
+    type = checkType(changes.type, current.dir);
+  }
   const previous = { previousModel: current.model, previousDescription: current.description };
   if (changes.dependsOn !== undefined) setDependencies(db, current.id, changes.dependsOn);
-  if (model === undefined && description === undefined) return { task: toTask(current), ...previous };
+  if (model === undefined && description === undefined && changes.type === undefined) {
+    return { task: toTask(current), ...previous };
+  }
   const row = db
     .prepare(
-      `UPDATE tasks SET model = ?, description = ? WHERE id = ? RETURNING ${COLUMNS}`,
+      `UPDATE tasks SET model = ?, description = ?, type = ? WHERE id = ? RETURNING ${COLUMNS}`,
     )
-    .get(model === undefined ? current.model : model, description ?? current.description, current.id) as unknown as TaskRow;
+    .get(model === undefined ? current.model : model, description ?? current.description, type, current.id) as unknown as TaskRow;
   return { task: toTask(row), ...previous };
 }
 
@@ -1375,6 +1458,23 @@ export class UnknownAskKindError extends Error {
   }
 }
 
+export class HandBackMissingError extends Error {
+  constructor(type: string, missing: string) {
+    super(
+      `Not recorded: this is a ${type} task, and its hand-back needs ${missing}, registered with the pull_request tool, and none is. ` +
+        `Register it, then hand back again. If it cannot be delivered, hand back with impossible set to why, and the developer will read it.`,
+    );
+    this.name = "HandBackMissingError";
+  }
+}
+
+export class ImpossibleNotHandBackError extends Error {
+  constructor() {
+    super("impossible says why a hand-back lacks what its task's type requires; it goes only with kind handback.");
+    this.name = "ImpossibleNotHandBackError";
+  }
+}
+
 export class AskAlreadyOpenError extends Error {
   constructor(taskId: number) {
     super(
@@ -1420,25 +1520,40 @@ function toAsk(r: AskRow): Ask {
 
 // Record a question for the developer, with the decisions attached to it if any, and
 // set the task to Attention, together or not at all.
+// The hand-back check (ADR 0008, decision 9): a hand-back of a typed task is refused
+// when what its type requires is missing (for a pull request: none registered on the
+// task), unless `impossible` says why it cannot be delivered; that reason is then added
+// to the question, so the developer reads it. `impossible` goes only with a hand-back.
+// A task with no type, and any other kind of ask, is never checked.
 export function askDeveloper(
   db: DatabaseSync,
   taskId: number,
   question: string,
   kind: AskKind = "question",
   decisions: readonly Decision[] = [],
+  impossible?: string,
 ): Ask {
   if (question.trim() === "") throw new EmptyQuestionError();
   if (!ASK_KINDS.includes(kind)) throw new UnknownAskKindError(kind);
+  const reason = impossible?.trim() || undefined;
+  if (impossible !== undefined && kind !== "handback") throw new ImpossibleNotHandBackError();
   const checked = checkDecisions(decisions);
   db.exec("BEGIN IMMEDIATE");
   try {
-    const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(taskId) as
-      | { state: TaskState }
+    const task = db.prepare("SELECT state, type FROM tasks WHERE id = ?").get(taskId) as
+      | { state: TaskState; type: string | null }
       | undefined;
     // The open ask first: a task that has just asked is in attention, and the
     // agent should hear that it already asked rather than that its task moved.
     if (openAskFor(db, taskId) !== undefined) throw new AskAlreadyOpenError(taskId);
     if (task?.state !== "doing") throw new TaskNotDoingError(taskId, task?.state);
+    const type = kind === "handback" && task.type !== null ? taskType(task.type) : undefined;
+    if (type !== undefined && reason === undefined && !delivered(db, taskId, type.handsBack)) {
+      throw new HandBackMissingError(type.name, deliverableName(type.handsBack));
+    }
+    // The reason, whenever given, is shown with the hand-back rather than dropped.
+    const what = type !== undefined ? deliverableName(type.handsBack) : "what was asked";
+    const body = reason === undefined ? question.trim() : `${question.trim()}\n\nHanded back without ${what}: ${reason}`;
     let row: AskRow;
     try {
       row = db
@@ -1446,7 +1561,7 @@ export function askDeveloper(
           `INSERT INTO messages (task_id, kind, body, ask_kind, decisions) VALUES (?, 'question', ?, ?, ?)
            RETURNING id, task_id, body AS question, ask_kind, decisions, created_at, 0 AS seq`,
         )
-        .get(taskId, question.trim(), kind, checked.length === 0 ? null : JSON.stringify(checked)) as unknown as AskRow;
+        .get(taskId, body, kind, checked.length === 0 ? null : JSON.stringify(checked)) as unknown as AskRow;
       row.seq = (
         db.prepare("SELECT count(*) AS n FROM messages WHERE task_id = ? AND kind = 'question'").get(taskId) as {
           n: number;
@@ -1470,6 +1585,14 @@ export function askDeveloper(
   } catch (err) {
     db.exec("ROLLBACK");
     throw err;
+  }
+}
+
+// Whether task `taskId` has what a type hands back: for a pull request, one registered on it, in any state.
+function delivered(db: DatabaseSync, taskId: number, deliverable: Deliverable): boolean {
+  switch (deliverable) {
+    case "pull-request":
+      return db.prepare("SELECT 1 FROM pull_requests WHERE task_id = ? LIMIT 1").get(taskId) !== undefined;
   }
 }
 
