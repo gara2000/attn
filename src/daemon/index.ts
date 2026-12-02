@@ -46,6 +46,7 @@ import { DEFAULT_MAX_AGENTS, isAlive, pagePortFrom, removeDaemonInfo, writeDaemo
 import type { PageListener } from "./page.js";
 import { processIdentity, removeEntry, writeEntry } from "./registry.js";
 import {
+  addDetachedWorktree,
   addWorktree,
   baseRef,
   deleteBranch,
@@ -60,6 +61,13 @@ import { agentInstructions } from "./instructions.js";
 import { RETRY_PROMPT, ciFailureAnswer, conflictAnswer, contextMessage, pauseMessage, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { askTitle, createNotifier, failureTitle } from "./notify.js";
+
+/** Where an agent runs: its directory, and whether that is a worktree, on which branch. */
+interface Place {
+  cwd: string;
+  worktree: boolean;
+  branch: string | null;
+}
 
 export interface DaemonOptions {
   /** Milliseconds between polls. Default 2000. */
@@ -349,28 +357,28 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
 
   // Where the agent of a task whose directory exists runs: in the task's worktree
   // when its directory is in a git repository, created on the first run that finds
-  // none recorded, else in the directory itself. Also the worktree's branch, if any.
+  // none recorded, else in the directory itself. Also whether it is a worktree, and the
+  // worktree's branch: none for a type that works with no branch (`detached`).
   // A task whose type works on a branch fails when its directory is in no repository.
   // Undefined when the task failed.
-  async function workingDirectory(
-    task: ClaimedTask,
-    dir: string,
-  ): Promise<{ cwd: string; branch?: string } | undefined> {
+  async function workingDirectory(task: ClaimedTask, dir: string): Promise<Place | undefined> {
     const repo = await repositoryOf(dir);
     let worktree = task.worktree;
     let branch = task.branch;
     if (worktree === null) {
+      const type = task.type !== null ? taskType(task.type) : undefined;
       if (repo === undefined) {
-        const type = task.type !== null ? taskType(task.type) : undefined;
-        if (type?.worktree !== "branch") return { cwd: dir };
+        if (type?.worktree !== "branch") return { cwd: dir, worktree: false, branch: null };
         fail(task.id, `a ${type.name} task needs a git repository: ${dir} is not in one`);
         return undefined;
       }
       worktree = join(home, "worktrees", `task-${task.id}`);
-      branch = `switch/task-${task.id}`;
+      branch = type?.worktree === "detached" ? null : `switch/task-${task.id}`;
       try {
         mkdirSync(join(home, "worktrees"), { recursive: true });
-        await addWorktree(repo.root, worktree, branch, await baseRef(repo.root));
+        const base = await baseRef(repo.root);
+        if (branch === null) await addDetachedWorktree(repo.root, worktree, base);
+        else await addWorktree(repo.root, worktree, branch, base);
       } catch (err) {
         fail(task.id, `could not create worktree: ${(err as Error).message}`);
         return undefined;
@@ -380,14 +388,14 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       fail(task.id, `worktree not found: ${worktree}`);
       return undefined;
     }
-    say(`Task ${task.id}: worktree ${worktree} on ${branch}`);
+    say(`Task ${task.id}: worktree ${worktree} ${branch === null ? "with no branch" : `on ${branch}`}`);
     // A task created in a subdirectory of the repository starts in the same one.
     const cwd = join(worktree, repo?.prefix ?? "");
     if (!isDirectory(cwd)) {
       fail(task.id, `working directory not found: ${cwd}`);
       return undefined;
     }
-    return { cwd, branch: branch ?? undefined };
+    return { cwd, worktree: true, branch };
   }
 
   // Start the task's agent. When the task fails before an agent runs, none is added to `agents`.
@@ -415,9 +423,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       fail(task.id, `working directory not found: ${dir}`);
       return;
     }
-    const place = task.dir === null ? { cwd: dir } : await workingDirectory(task, dir);
+    const place: Place | undefined =
+      task.dir === null ? { cwd: dir, worktree: false, branch: null } : await workingDirectory(task, dir);
     if (place === undefined) return;
-    const { cwd, branch } = place;
     if (stopping) {
       // No agent ran: a first start begins again from the description.
       interrupt(task.id, { forgetSession: !continues });
@@ -430,8 +438,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     run({
       task,
       dir,
-      cwd,
-      branch,
+      place,
       model,
       sessionId: task.sessionId!,
       continues,
@@ -454,8 +461,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   interface Run {
     task: ClaimedTask;
     dir: string;
-    cwd: string;
-    branch: string | undefined;
+    place: Place;
     model: string | null;
     sessionId: string;
     /** It continues an existing session, rather than starting one. */
@@ -473,7 +479,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const cutInText = (m: KeptMessage) =>
     m.resumes ? pauseMessage(m.body) : m.urgent ? urgentMessage(m.body) : contextMessage(m.body);
 
-  function run({ task, dir, cwd, branch, model, sessionId, continues, opening, inPrompt, kept }: Run): void {
+  function run({ task, dir, place, model, sessionId, continues, opening, inPrompt, kept }: Run): void {
+    const { cwd } = place;
     const { resume } = task;
     const prompt = [opening, ...inPrompt.map(cutInText)].filter((t) => t !== "").join("\n\n");
     const logPath = join(home, "logs", `task-${task.id}.log`);
@@ -494,7 +501,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     if (model) args.push("--model", model);
     // The same text on every run of the task: its type's routine, or with no type the
     // code routine when it has a worktree.
-    args.push("--append-system-prompt", agentInstructions(branch, task.type), "--mcp-config", mcpConfig);
+    args.push("--append-system-prompt", agentInstructions(place.branch, task.type, place.worktree), "--mcp-config", mcpConfig);
     args.push(continues ? "--resume" : "--session-id", sessionId);
 
     const child = spawn(process.env.SWITCH_CLAUDE_BIN || "claude", args, {
@@ -587,7 +594,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     const agent: Agent = {
       child,
       finished: Promise.resolve(),
-      busyDir: branch === undefined ? dir : undefined,
+      busyDir: place.worktree ? undefined : dir,
       told,
       asked: false,
       tell,
@@ -653,8 +660,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       run({
         task,
         dir,
-        cwd,
-        branch,
+        place,
         model,
         sessionId: knows ? sessionId : renewSession(db, task.id),
         continues: knows,
@@ -702,6 +708,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   }
 
   // Remove the worktree of each closed task, unless it has changes, then its branch.
+  // A worktree with no branch (a type that hands back a doc) holds nothing to keep: it
+  // goes with whatever is in it.
   async function cleanUpWorktrees(): Promise<void> {
     for (const task of closedTasksWithWorktree(db)) {
       const worktree = task.worktree!;
@@ -711,6 +719,12 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       }
       let kept: string | undefined;
       try {
+        if (task.branch === null) {
+          await removeWorktree(worktree, { force: true });
+          clearWorktree(db, task.id);
+          say(`Task ${task.id}: worktree ${worktree} removed`);
+          continue;
+        }
         if (await isClean(worktree)) {
           await removeWorktree(worktree);
           clearWorktree(db, task.id);

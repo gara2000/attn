@@ -62,6 +62,7 @@ import {
   type PullRequest,
   PullRequestUrlError,
   registerPullRequest,
+  PullRequestNotExpectedError,
   TaskClosedError,
   TaskNotDoingError,
   HandBackMissingError,
@@ -251,7 +252,8 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
       try {
         registered = registerPullRequest(db, taskId, url);
       } catch (err) {
-        const refused = err instanceof PullRequestUrlError || err instanceof TaskClosedError;
+        const refused =
+          err instanceof PullRequestUrlError || err instanceof TaskClosedError || err instanceof PullRequestNotExpectedError;
         if (!refused) throw err;
         return { content: [{ type: "text", text: err.message }], isError: true };
       }

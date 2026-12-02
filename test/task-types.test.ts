@@ -17,6 +17,8 @@ import {
   getTask,
   HandBackMissingError,
   ImpossibleNotHandBackError,
+  PullRequestNotExpectedError,
+  writeAgentDoc,
   inGitRepository,
   listOpenAsks,
   openDatabase,
@@ -61,9 +63,15 @@ const doing = (id: number) => {
 };
 
 describe("the types", () => {
-  it("are known to the code: feature, with the code routine, a pull request and a branch", () => {
-    expect(TASK_TYPES.map((t) => t.name)).toEqual(["feature", "bugfix"]);
+  it("are known to the code: feature, with the code routine, a pull request and a branch; bugfix, as feature with its own routine; investigation, with a Findings doc and no branch", () => {
+    expect(TASK_TYPES.map((t) => t.name)).toEqual(["feature", "bugfix", "investigation"]);
     expect(taskType("bugfix")).toEqual({ name: "bugfix", routine: "bugfix", handsBack: "pull-request", worktree: "branch" });
+    expect(taskType("investigation")).toEqual({
+      name: "investigation",
+      routine: "investigation",
+      handsBack: "findings-doc",
+      worktree: "detached",
+    });
     expect(taskType("feature")).toEqual({ name: "feature", routine: "code", handsBack: "pull-request", worktree: "branch" });
     expect(taskType("nonsense")).toBeUndefined();
   });
@@ -86,7 +94,7 @@ describe("setting the type", () => {
   it("refuses an unknown type, naming the types, and creates nothing", () => {
     expect(() => createTask(db, "x", repo, undefined, "ready", undefined, [], "nonsense")).toThrow(UnknownTaskTypeError);
     expect(() => createTask(db, "x", repo, undefined, "ready", undefined, [], "nonsense")).toThrow(
-      '"nonsense" is not a type of task. The types are: feature, bugfix.',
+      '"nonsense" is not a type of task. The types are: feature, bugfix, investigation.',
     );
     expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 0 });
   });
@@ -207,6 +215,61 @@ describe("the hand-back check", () => {
     const id = createTask(db, "untyped", repo).id;
     doing(id);
     expect(askDeveloper(db, id, "done, please check", "handback").question).toBe("done, please check");
+  });
+});
+
+describe("an investigation", () => {
+  const investigation = (dir = repo) => createTask(db, "why?", dir, undefined, "ready", undefined, [], "investigation");
+
+  it("is accepted in a directory outside any git repository, as at creation by an agent and on edit", () => {
+    expect(investigation(plain).type).toBe("investigation");
+    const caller = createTask(db, "caller", plain, undefined, "backlog").id;
+    expect(createTaskForAgent(db, caller, { description: "typed", type: "investigation" }).type).toBe("investigation");
+    expect(editTask(db, caller, { type: "investigation" }).task.type).toBe("investigation");
+  });
+
+  it("refuses a hand-back with no doc Findings on the task, naming what is missing", () => {
+    const id = investigation().id;
+    doing(id);
+    expect(() => askDeveloper(db, id, "here is what I found", "handback")).toThrow(HandBackMissingError);
+    expect(() => askDeveloper(db, id, "here is what I found", "handback")).toThrow(
+      "this is an investigation task, and its hand-back needs a doc titled Findings on the task, written with doc_write, and there is none. Write it, then hand back again.",
+    );
+    // A doc with another title, or a project doc titled Findings, is not it.
+    writeAgentDoc(db, id, "task", "Notes", "x");
+    writeAgentDoc(db, id, "project", "Findings", "x");
+    expect(() => askDeveloper(db, id, "here is what I found", "handback")).toThrow(HandBackMissingError);
+    expect(listOpenAsks(db)).toEqual([]);
+    expect(getTask(db, id).state).toBe("doing");
+  });
+
+  it("lets the hand-back through once the task has a doc Findings, and never checks a plan", () => {
+    const id = investigation().id;
+    doing(id);
+    expect(askDeveloper(db, id, "findings, with two tasks to approve", "plan").kind).toBe("plan");
+    closeTask(db, id, "done");
+    const other = investigation().id;
+    doing(other);
+    writeAgentDoc(db, other, "task", "Findings", "the answer");
+    expect(askDeveloper(db, other, "done, see Findings", "handback").kind).toBe("handback");
+    expect(getTask(db, other).state).toBe("attention");
+  });
+
+  it("lets it through without the doc when impossible says why", () => {
+    const id = investigation().id;
+    doing(id);
+    const ask = askDeveloper(db, id, "I could not", "handback", [], "the repository is gone");
+    expect(ask.question).toBe("I could not\n\nHanded back without a doc titled Findings: the repository is gone");
+  });
+
+  it("refuses a pull request at registration, registering nothing", () => {
+    const id = investigation().id;
+    doing(id);
+    expect(() => registerPullRequest(db, id, PR)).toThrow(PullRequestNotExpectedError);
+    expect(() => registerPullRequest(db, id, PR)).toThrow(
+      "Not registered: this is an investigation task, which hands back a doc titled Findings, not a pull request.",
+    );
+    expect(db.prepare("SELECT count(*) AS n FROM pull_requests").get()).toEqual({ n: 0 });
   });
 });
 

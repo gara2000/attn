@@ -87,14 +87,27 @@ export async function addWorktree(
   await git(root, ["worktree", "add", "--quiet", "-b", branch, path, base]);
 }
 
+/**
+ * Add a worktree at `path` at `base`, detached: no branch is created. For a task
+ * that hands back a doc and never commits. Throws GitError.
+ */
+export async function addDetachedWorktree(root: string, path: string, base: string): Promise<void> {
+  await git(root, ["worktree", "add", "--quiet", "--detach", path, base]);
+}
+
 /** Whether the worktree has no changes, untracked files included. Throws GitError. */
 export async function isClean(path: string): Promise<boolean> {
   return (await git(path, ["status", "--porcelain"])).trim() === "";
 }
 
-/** Remove a clean worktree; git refuses a dirty one. The branch is not touched. Throws GitError. */
-export async function removeWorktree(path: string): Promise<void> {
-  await git(path, ["worktree", "remove", path]);
+/**
+ * Remove a worktree. Without `force` git refuses a dirty one; with it, the worktree
+ * goes with whatever is in it, changes and untracked files included (and even when
+ * locked). The branch, if any, is not touched. Throws GitError.
+ */
+export async function removeWorktree(path: string, options: { force?: boolean } = {}): Promise<void> {
+  const force = options.force ? ["--force", "--force"] : [];
+  await git(path, ["worktree", "remove", ...force, path]);
 }
 
 /**
