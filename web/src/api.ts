@@ -28,6 +28,7 @@ import type {
   TaskCard,
   TaskChanged,
   TaskDetail,
+  TaskTypeSummary,
   WaitingSummary,
 } from "../../src/daemon/page.js";
 
@@ -45,6 +46,7 @@ export type {
   TaskCard,
   TaskChanged,
   TaskDetail,
+  TaskTypeSummary,
   WaitingSummary,
   TaskState,
 };
@@ -101,6 +103,13 @@ export const statusQuery = {
 export const projectsQuery = {
   queryKey: ["projects"],
   queryFn: () => getJson<ProjectSummary[]>("/api/projects"),
+};
+
+/** The types a task can have, in the order they are offered: the New task form's choices and the board's filter. */
+export const typesQuery = {
+  queryKey: ["types"],
+  queryFn: () => getJson<TaskTypeSummary[]>("/api/types"),
+  staleTime: Infinity,
 };
 
 /** Every project, archived ones too, in the order they were created: what the Projects screen lists. */

@@ -14,7 +14,7 @@ const detail = (id: number, more: Partial<TaskDetail> = {}): TaskDetail => ({
   project: "default",
   state: "backlog",
   stateSince: SINCE,
-  triage: false,
+  triage: false, type: null,
   filedBy: null,
   dependsOn: [], neededBy: [], heldBy: [], paused: null, notes: [],
   createdAt: SINCE,
@@ -191,7 +191,7 @@ describe("a task's dependencies", () => {
 
 describe("the suggestions for what a task depends on", () => {
   const card = (id: number, project = "default", state: TaskCard["state"] = "ready"): TaskCard => ({
-    id, project, state, title: `Task ${id}`, folder: null, model: null, stateSince: SINCE, triage: false, filedBy: null, heldBy: [],
+    id, project, state, title: `Task ${id}`, folder: null, model: null, stateSince: SINCE, triage: false, type: null, filedBy: null, heldBy: [],
   });
   const field = () => screen.getByLabelText("Depends on") as HTMLInputElement;
   const offered = () => screen.queryAllByRole("option").map((o) => o.querySelector("span")!.textContent);

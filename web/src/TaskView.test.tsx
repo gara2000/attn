@@ -19,7 +19,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   project: "demo",
   state: "attention",
   stateSince: ago(5),
-  triage: false,
+  triage: false, type: null,
   filedBy: null,
   dependsOn: [], neededBy: [], heldBy: [], paused: null, notes: [],
   createdAt: ago(600),
@@ -86,6 +86,14 @@ describe("Task", () => {
     renderTask(bare({ state: "doing" }));
     expect(document.querySelector("[data-paused]")).toBeNull();
     expect(screen.queryByRole("textbox", { name: "Your message to demo#12" })).toBeNull();
+  });
+
+  it("shows a typed task's type beside its state, and nothing for an untyped one", () => {
+    renderTask(detail({ type: "feature" }));
+    expect(document.querySelector("header [data-field=type]")?.textContent).toBe("feature");
+    cleanup();
+    renderTask(detail());
+    expect(document.querySelector("[data-field=type]")).toBeNull();
   });
 
   it("marks a triage task beside its state with a link to the task that filed it, and no other", () => {
@@ -346,6 +354,7 @@ function renderAt(address: string, answer: (url: URL) => unknown) {
   const fetch = vi.fn(async (path: string) => {
     const url = new URL(path, "http://127.0.0.1");
     if (url.pathname === "/api/projects") return Response.json(PROJECTS);
+    if (url.pathname === "/api/types") return Response.json([{ name: "feature", handsBack: "a pull request" }]);
     const body = answer(url);
     return body instanceof Response ? body : Response.json(body);
   });
@@ -428,7 +437,7 @@ describe("TaskView", () => {
 
   it("is reached by clicking a card, and goes back to the board with the project still chosen", async () => {
     const cards: TaskCard[] = [
-      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, filedBy: null, heldBy: [] },
+      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, type: null, filedBy: null, heldBy: [] },
     ];
     const view = renderAt("/?project=demo&closed=1", (url) =>
       url.pathname === "/api/projects"

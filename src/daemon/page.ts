@@ -85,6 +85,11 @@ import {
   type PullRequestState,
   type TaskState,
   type TaskRef,
+  TASK_TYPES,
+  deliverableName,
+  TaskTypeFixedError,
+  TypeNeedsRepositoryError,
+  UnknownTaskTypeError,
 } from "../core/index.js";
 
 // The page listener: the web page's files, its JSON API under /api, and the event
@@ -104,6 +109,13 @@ export interface StatusResponse {
   counts: { state: TaskState; count: number }[];
   /** Whether the daemon is keeping the Mac awake right now. */
   awake: AwakeState;
+}
+
+/** One entry of `GET /api/types`: a type a task can have, and what it hands back. */
+export interface TaskTypeSummary {
+  name: string;
+  /** What the type's agent must hand back, in words: "a pull request". */
+  handsBack: string;
 }
 
 /** One entry of `GET /api/projects`: an active project, as the board offers it. */
@@ -149,6 +161,8 @@ export interface TaskCard {
   folder: string | null;
   /** The model chosen for the task (`create`, `edit`); null when none is. */
   model: string | null;
+  /** The task's type (`GET /api/types`); null when it has none. */
+  type: string | null;
   /** When the task entered its state, as an ISO timestamp (UTC). */
   stateSince: string;
   /** Filed by an agent with `file_triage`. */
@@ -198,6 +212,8 @@ export interface TaskDetail {
   state: TaskState;
   /** When the task entered its state, as an ISO timestamp (UTC). */
   stateSince: string;
+  /** The task's type; null when it has none. */
+  type: string | null;
   /** Filed by an agent with `file_triage`. */
   triage: boolean;
   /** The task whose agent filed this triage task; null for a task that is not triage. */
@@ -358,13 +374,14 @@ export type DeleteDocRequest = z.infer<typeof DeleteDocRequest>;
  * The body of `POST /api/tasks`, as `switch task create` takes it. `dir` is an
  * absolute path (a leading `~/` is the developer's home); `project` left out is
  * the default project, `model` left out is no choice, `state` left out is Backlog.
- * `dependsOn` names the tasks it depends on, each `25` or `default#25`.
+ * `dependsOn` names the tasks it depends on, each `25` or `default#25`; `type` left out is no type.
  */
 export const CreateRequest = z.object({
   description: z.string(),
   dir: z.string(),
   project: z.string().optional(),
   model: z.string().optional(),
+  type: z.string().optional(),
   state: z.enum(["backlog", "ready"]).optional(),
   dependsOn: z.array(z.string()).optional(),
 });
@@ -388,11 +405,16 @@ export type MoveRequest = z.infer<typeof MoveRequest>;
 
 /**
  * The body of `POST /api/tasks/<number>/edit`, as `switch task edit`: the model to run on
- * from the next run (null for the default), the new description, or both; left out, unchanged.
+ * from the next run (null for the default), the new description, its type (null for none,
+ * only until it first starts), or several; left out, unchanged.
  */
 export const EditTaskRequest = z
-  .object({ model: z.string().nullable().optional(), description: z.string().optional() })
-  .refine((r) => r.model !== undefined || r.description !== undefined);
+  .object({
+    model: z.string().nullable().optional(),
+    description: z.string().optional(),
+    type: z.string().nullable().optional(),
+  })
+  .refine((r) => r.model !== undefined || r.description !== undefined || r.type !== undefined);
 export type EditTaskRequest = z.infer<typeof EditTaskRequest>;
 
 /**
@@ -548,7 +570,8 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof ProjectHasOpenTasksError ||
     err instanceof ProjectHasTasksError ||
     err instanceof ProjectHasDocsError ||
-    err instanceof DependencyCircleError
+    err instanceof DependencyCircleError ||
+    err instanceof TaskTypeFixedError
   ) {
     return 409;
   }
@@ -562,6 +585,8 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof DocBodyError ||
     err instanceof ProjectNameError ||
     err instanceof SelfDependencyError ||
+    err instanceof UnknownTaskTypeError ||
+    err instanceof TypeNeedsRepositoryError ||
     err instanceof TaskNameError
   ) {
     return 400;
@@ -638,6 +663,11 @@ export function pageApp(
     } satisfies StatusResponse),
   );
 
+  // The types a task can have, in the order they are offered.
+  app.get("/api/types", (c) =>
+    c.json(TASK_TYPES.map((t) => ({ name: t.name, handsBack: deliverableName(t.handsBack) })) satisfies TaskTypeSummary[]),
+  );
+
   // Active projects, in the order they were created; `?all=1` adds the archived ones, each with when it was archived.
   app.get("/api/projects", (c) =>
     c.req.query("all") === "1"
@@ -663,6 +693,7 @@ export function pageApp(
           title: taskTitle(t.description),
           folder: t.dir === null ? null : basename(t.dir),
           model: t.model,
+          type: t.type,
           stateSince: t.stateSince,
           triage: t.triage,
           filedBy: filedBy(db, t),
@@ -692,6 +723,7 @@ export function pageApp(
         project: t.project,
         state: t.state,
         stateSince: t.stateSince,
+        type: t.type,
         triage: t.triage,
         filedBy: filedBy(db, t),
         dependsOn: listDependencies(db, id),
@@ -811,13 +843,13 @@ export function pageApp(
   app.post("/api/tasks", async (c) => {
     const parsed = CreateRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
-    const { description, dir, project, model, state = "backlog", dependsOn = [] } = parsed.data;
+    const { description, dir, project, model, type, state = "backlog", dependsOn = [] } = parsed.data;
     const absolute = absoluteDir(dir);
     if (absolute === undefined) {
       return c.json({ error: `${dir.trim() || "The directory"}: give the directory as an absolute path, starting with / or ~/.` } satisfies ErrorResponse, 400);
     }
     try {
-      return changed(createTask(db, description, absolute, model, state, project, dependsOn.map((d) => namedTask(db, d))));
+      return changed(createTask(db, description, absolute, model, state, project, dependsOn.map((d) => namedTask(db, d)), type));
     } catch (err) {
       return refused(err);
     }
@@ -853,8 +885,8 @@ export function pageApp(
   taskAction("retry", RetryRequest, (id, { fresh }) => retryTask(db, id, { fresh: fresh === true }));
   // Move a task to another active project, as `switch task move` does.
   taskAction("move", MoveRequest, (id, { project }) => moveTask(db, id, project).task);
-  // Change an open task's model or description, as `switch task edit` does.
-  taskAction("edit", EditTaskRequest, (id, { model, description }) => editTask(db, id, { model, description }).task);
+  // Change an open task's model, description or type, as `switch task edit` does.
+  taskAction("edit", EditTaskRequest, (id, { model, description, type }) => editTask(db, id, { model, description, type }).task);
   // Add to and remove from the tasks an open task depends on: the list as it is now, so one set meanwhile elsewhere stays.
   taskAction("dependencies", DependenciesRequest, (id, { add = [], remove = [] }) => {
     const kept = listDependencies(db, id)

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer, type AddressInfo, type Server } from "node:net";
@@ -566,6 +567,7 @@ describe("the board's API", () => {
         folder: "my-repo",
         model: "haiku",
         stateSince: since,
+        type: null,
         triage: false,
         filedBy: null,
         heldBy: [],
@@ -578,6 +580,7 @@ describe("the board's API", () => {
         folder: "work",
         model: null,
         stateSince: expect.any(String),
+        type: null,
         triage: false,
         filedBy: null,
         heldBy: [],
@@ -679,6 +682,7 @@ describe("the task's API", () => {
       project: "demo",
       state: "attention",
       stateSince: expect.any(String),
+      type: null,
       triage: false,
       filedBy: null,
       dependsOn: [],
@@ -1250,6 +1254,43 @@ describe("the actions' API", () => {
       for (const body of [{}, { description: "x" }, { dir: work }, { description: 5, dir: work }, { description: "x", dir: work, state: "doing" }, [], "{not json"]) {
         expect((await create(body)).status, JSON.stringify(body)).toBe(400);
       }
+      expect(snapshot()).toEqual([]);
+    });
+  });
+
+  describe("the type of a task", () => {
+    it("lists the types on GET /api/types", async () => {
+      const url = await serve();
+      expect(await get(`${url}/api/types`)).toEqual({ status: 200, body: [{ name: "feature", handsBack: "a pull request" }] });
+    });
+
+    it("creates a typed task, shows the type on its card and page, and changes it until it starts", async () => {
+      const repo = join(work, "repo");
+      execFileSync("git", ["init", "-q", repo]);
+      const url = await serve();
+      expect((await post(`${url}/api/tasks`, { description: "typed", dir: repo, type: "feature" })).status).toBe(200);
+      expect((await post(`${url}/api/tasks`, { description: "untyped", dir: work })).status).toBe(200);
+      expect((await get(`${url}/api/tasks`)).body.map((t: { type: string | null }) => t.type)).toEqual(["feature", null]);
+      expect((await get(`${url}/api/tasks/1`)).body.type).toBe("feature");
+      expect((await post(`${url}/api/tasks/1/edit`, { type: null })).status).toBe(200);
+      expect(withDb((db) => getTask(db, 1).type)).toBeNull();
+      expect((await post(`${url}/api/tasks/1/edit`, { type: "feature" })).status).toBe(200);
+      withDb((db) => db.exec("UPDATE tasks SET started_at = '2026-12-02T00:00:00.000Z' WHERE id = 1"));
+      expect(await post(`${url}/api/tasks/1/edit`, { type: null })).toEqual({
+        status: 409,
+        body: { error: "Task 1 has started, so its type can no longer change: its agent follows the routine the type chose." },
+      });
+    });
+
+    it("refuses an unknown type and feature outside a repository with the core's message", async () => {
+      const url = await serve();
+      expect(await post(`${url}/api/tasks`, { description: "x", dir: work, type: "nonsense" })).toEqual({
+        status: 400,
+        body: { error: '"nonsense" is not a type of task. The types are: feature.' },
+      });
+      expect((await post(`${url}/api/tasks`, { description: "x", dir: work, type: "feature" })).body.error).toMatch(
+        /is not in a git repository/,
+      );
       expect(snapshot()).toEqual([]);
     });
   });

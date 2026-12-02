@@ -100,7 +100,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 24; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 25; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("task", "list").err).toBe("");
@@ -1783,7 +1783,7 @@ describe("cli", () => {
       expect(run("task", "edit", "99", "--model", "opus")).toMatchObject(refused("Task 99 does not exist.\n"));
       for (const args of [["1"], ["--model", "opus"], ["x", "--model", "opus"], ["1", "2", "--model", "opus"], ["1", "--model", "opus", "--default-model"]]) {
         expect(run("task", "edit", ...args), args.join(" ")).toMatchObject(
-          refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on]\n'),
+          refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name> | --no-type]\n'),
         );
       }
       run("task", "close", "1");
@@ -1819,7 +1819,7 @@ describe("cli", () => {
         refused(`Cannot read ${join(home, "nope.md")}: ENOENT\n`),
       );
       expect(run("task", "edit", "1", "--description", "x", "--description-file", empty)).toMatchObject(
-        refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on]\n'),
+        refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name> | --no-type]\n'),
       );
       expect(run("task", "show", "1").out).toContain("a");
       run("task", "close", "1");
@@ -2398,5 +2398,59 @@ Agent time includes queueing between runs, waiting for CI and time spent Failed.
     const before = dump();
     run("stats");
     expect(dump()).toBe(before);
+  });
+});
+
+describe("the type of a task", () => {
+  const ok = (out: string) => ({ out, err: "", code: 0 });
+  const refused = (err: string) => ({ out: "", err, code: 1 });
+  let repo: string;
+  let plain: string;
+  beforeEach(() => {
+    repo = join(home, "repo");
+    plain = join(home, "plain");
+    mkdirSync(plain);
+    spawnSync("git", ["init", "-q", repo]);
+  });
+
+  it("creates a task with a type, shown by list and show; an untyped one shows none", () => {
+    expect(runIn(repo, "task", "create", "--backlog", "--type", "feature", "Add hello.txt")).toMatchObject(
+      ok(`Created task default#1 (backlog, feature) in ${repo}\n`),
+    );
+    expect(runIn(plain, "task", "create", "--backlog", "untyped")).toMatchObject(ok(`Created task default#2 (backlog) in ${plain}\n`));
+    expect(run("task", "list")).toMatchObject(ok("default#1  backlog  [feature] Add hello.txt\ndefault#2  backlog  untyped\n"));
+    expect(run("task", "show", "1").out).toContain("Project: default\nType: feature\n");
+    expect(run("task", "show", "2").out).not.toContain("Type:");
+  });
+
+  it("refuses an unknown type, listing the types, and feature outside a git repository", () => {
+    expect(runIn(repo, "task", "create", "--type", "nonsense", "x")).toMatchObject(
+      refused('"nonsense" is not a type of task. The types are: feature.\n'),
+    );
+    expect(runIn(plain, "task", "create", "--type", "feature", "x")).toMatchObject(
+      refused(
+        `A feature task works in a git worktree on its own branch, and ${plain} is not in a git repository. Create it in a directory of a repository, or without a type.\n`,
+      ),
+    );
+    expect(run("task", "list", "--all")).toMatchObject(ok("No tasks.\n"));
+  });
+
+  it("changes and removes the type until the task starts, then refuses, saying why", () => {
+    runIn(repo, "task", "create", "--backlog", "--type", "feature", "x");
+    expect(run("task", "edit", "1", "--no-type")).toMatchObject(ok("Task 1 has no type now.\n"));
+    expect(run("task", "edit", "1", "--type", "feature")).toMatchObject(ok("Task 1 is a feature task now.\n"));
+    expect(run("task", "edit", "1", "--type", "nonsense")).toMatchObject(refused('"nonsense" is not a type of task. The types are: feature.\n'));
+    sql("UPDATE tasks SET state = 'doing', session_id = 's-1', started_at = '2026-12-02T00:00:00.000Z'");
+    const fixed = refused("Task 1 has started, so its type can no longer change: its agent follows the routine the type chose.\n");
+    expect(run("task", "edit", "1", "--no-type")).toMatchObject(fixed);
+    expect(run("task", "edit", "1", "--type", "feature")).toMatchObject(fixed);
+    expect(run("task", "show", "1").out).toContain("Type: feature\n");
+  });
+
+  it("refuses --type with --no-type as a usage error", () => {
+    runIn(repo, "task", "create", "--backlog", "x");
+    expect(run("task", "edit", "1", "--type", "feature", "--no-type")).toMatchObject(
+      refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name> | --no-type]\n'),
+    );
   });
 });

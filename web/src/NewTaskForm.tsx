@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BUTTON, PLAIN } from "./AnswerBox.js";
-import { createTask, dirsQuery, type ProjectSummary, type TaskChanged } from "./api.js";
+import { createTask, dirsQuery, typesQuery, type ProjectSummary, type TaskChanged } from "./api.js";
 import { taskNames, TaskNamesField } from "./TaskNamesField.js";
 
 const FIELD = "rounded border border-slate-300 bg-white px-2 py-1 text-sm";
@@ -9,8 +9,8 @@ const FIELD = "rounded border border-slate-300 bg-white px-2 py-1 text-sm";
 /**
  * The form behind the board's New task button, what `switch task create` takes:
  * the description (Markdown), the project (`project`, the board's, to begin with),
- * the directory (suggested from the project's earlier tasks), a model and the tasks
- * it depends on (both optional), and whether it starts in Ready (the default) or Backlog. A refusal by the daemon
+ * the directory (suggested from the project's earlier tasks), a model, a type (none
+ * to begin with) and the tasks it depends on (all optional), and whether it starts in Ready (the default) or Backlog. A refusal by the daemon
  * is shown as it was said, and what was typed stays.
  */
 export function NewTaskForm(props: {
@@ -24,6 +24,8 @@ export function NewTaskForm(props: {
   const [project, setProject] = useState(props.project);
   const [dir, setDir] = useState("");
   const [model, setModel] = useState("");
+  const [type, setType] = useState("");
+  const types = useQuery(typesQuery).data ?? [];
   const [dependsOn, setDependsOn] = useState("");
   const [state, setState] = useState<"backlog" | "ready">("ready");
   const suggestions = useQuery(dirsQuery(project)).data ?? [];
@@ -36,6 +38,7 @@ export function NewTaskForm(props: {
         dir,
         project,
         ...(model.trim() !== "" && { model: model.trim() }),
+        ...(type !== "" && { type }),
         state,
         ...(taskNames(dependsOn).length > 0 && { dependsOn: taskNames(dependsOn) }),
       }),
@@ -97,6 +100,17 @@ export function NewTaskForm(props: {
         <label className="flex flex-col gap-1 text-sm">
           Model (optional)
           <input className={FIELD} placeholder="default" value={model} disabled={busy} onChange={(e) => setModel(e.target.value)} />
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          Type (optional)
+          <select className={FIELD} value={type} disabled={busy} onChange={(e) => setType(e.target.value)}>
+            <option value="">None</option>
+            {types.map((t) => (
+              <option key={t.name} value={t.name}>
+                {t.name} (hands back {t.handsBack})
+              </option>
+            ))}
+          </select>
         </label>
         {/* Not inside its label: a click on a suggestion would be a click on the label. */}
         <div className="flex flex-col gap-1 text-sm">
