@@ -23,6 +23,7 @@ import {
   closedTasksWithWorktree,
   countTasksToResume,
   failTask,
+  recordAutomaticRetry,
   interruptDoingTasks,
   interruptTask,
   pauseRequested,
@@ -58,7 +59,7 @@ import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { pullRequestStatus } from "./github.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions } from "./instructions.js";
-import { RETRY_PROMPT, ciFailureAnswer, conflictAnswer, contextMessage, pauseMessage, resumePrompt, urgentMessage } from "./messages.js";
+import { NO_ASK_PROMPT, RETRY_PROMPT, ciFailureAnswer, conflictAnswer, contextMessage, pauseMessage, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { askTitle, createNotifier, failureTitle } from "./notify.js";
 
@@ -86,6 +87,8 @@ export interface DaemonOptions {
   exitGraceMs?: number;
   /** Milliseconds an interrupt (an urgent message, a pause) has to end the agent's turn, before the agent is stopped; for an urgent message it is then resumed. Default 5000. */
   interruptMs?: number;
+  /** How many times in a row an agent that ended its turn without asking is resumed before its task fails. Default 2. */
+  noAskRetries?: number;
 }
 
 export interface Daemon {
@@ -175,6 +178,11 @@ async function stopLeftoverAgents(runs: string): Promise<string[]> {
   return told;
 }
 
+// The reason of a run that ended by itself, in order, with nothing asked.
+const NO_ASK = "exited without asking";
+/** How many times in a row such a run is resumed by the daemon itself before the task fails. */
+export const NO_ASK_RETRIES = 2;
+
 // Why a run that ended without an open question failed. With a result line the
 // turn ended by itself: Claude Code's own account when the result is an error (a
 // model it rejects, for one), else its exit code if that says something, and
@@ -189,9 +197,9 @@ function describeEnd(
   if (result !== undefined) {
     if (result.error !== undefined) return result.error;
     // Stopped by the daemon after its turn: its exit code says only that.
-    return !stopped && code !== null && code !== 0 ? `exit code ${code}` : "exited without asking";
+    return !stopped && code !== null && code !== 0 ? `exit code ${code}` : NO_ASK;
   }
-  if (code === 0) return "exited without asking";
+  if (code === 0) return NO_ASK;
   if (code !== null) return `exit code ${code}`;
   return `killed by ${signal}`;
 }
@@ -334,6 +342,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   announce();
   const interruptMs = options.interruptMs ?? 5000;
   const exitGraceMs = options.exitGraceMs ?? 10_000;
+  const noAskRetries = options.noAskRetries ?? NO_ASK_RETRIES;
+  // How many times in a row each task's agent was resumed for having ended its turn
+  // without asking. Forgotten once a run of the task ends any other way (an ask, a
+  // failure, a pause, an interruption), and with the daemon.
+  const resumedWithoutAsk = new Map<number, number>();
 
   // Closed tasks whose worktree was left because it had changes, told once per run.
   const keptWorktrees = new Set<number>();
@@ -634,8 +647,33 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         } else {
           // The run ended by itself, so the agent had the answer.
           if (resume !== undefined) markDelivered(db, resume.askId);
-          fail(task.id, reason());
+          const why = reason();
+          const retry = (resumedWithoutAsk.get(task.id) ?? 0) + 1;
+          // An agent that only forgot to ask is resumed on its session, the task staying
+          // Doing in its place and directory, a few times in a row. Not while stopping,
+          // and not when another process already has the task.
+          if (
+            why === NO_ASK &&
+            !agent.asked &&
+            !stopping &&
+            retry <= noAskRetries &&
+            agents.get(task.id) === agent &&
+            recordAutomaticRetry(db, task.id, retry, noAskRetries)
+          ) {
+            resumedWithoutAsk.set(task.id, retry);
+            say(`Task ${task.id}: ${NO_ASK}, retried automatically (${retry} of ${noAskRetries})`);
+            try {
+              again(NO_ASK_PROMPT);
+              resolve();
+              return;
+            } catch (err) {
+              fail(task.id, `could not start: ${(err as Error).message}`);
+            }
+          } else {
+            fail(task.id, why);
+          }
         }
+        resumedWithoutAsk.delete(task.id);
         agents.delete(task.id);
         keepAwake.update(agents.size);
         announce();
@@ -654,17 +692,20 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // first line is every message not handed over yet, in one: a second line would
     // wait for its first action to end. An agent that never took its prompt gets that
     // again, and a session of its own if it was starting one.
-    const again = () => {
+    // It also takes over from an agent that ended its turn without asking, with a
+    // prompt (`unasked`) saying so.
+    const again = (unasked?: string) => {
       const knows = promptTaken || continues;
       const messages = undeliveredContext(db, task.id).map((m) => ({ ...m, resumes: m.resumes && knows }));
       run({
-        task,
+        // Its answer, if it carried one, is dealt with: the next run has none.
+        task: unasked === undefined ? task : { ...task, resume: undefined },
         dir,
         place,
         model,
         sessionId: knows ? sessionId : renewSession(db, task.id),
         continues: knows,
-        opening: !promptTaken ? opening : messages.length > 0 ? "" : RETRY_PROMPT,
+        opening: !promptTaken ? opening : (unasked ?? (messages.length > 0 ? "" : RETRY_PROMPT)),
         inPrompt: messages,
         kept: [],
       });

@@ -1450,6 +1450,22 @@ export function failTask(db: DatabaseSync, id: number, reason: string): boolean 
   return Number(r.changes) > 0;
 }
 
+/** The line Switch writes in a task's conversation when it resumes an agent that stopped without asking. */
+export const resumedWithoutAskLine = (retry: number, max: number): string =>
+  `The agent stopped without asking; Switch resumed it (${retry} of ${max}).`;
+
+// Record that a Doing task's agent ended its turn without asking and is being resumed
+// by Switch itself: a line in its conversation, the task staying Doing. Returns whether
+// anything was recorded: a task no longer Doing is not resumed.
+export function recordAutomaticRetry(db: DatabaseSync, id: number, retry: number, max: number): boolean {
+  return inTransaction(db, () => {
+    const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(id) as { state: TaskState } | undefined;
+    if (task?.state !== "doing") return false;
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(id, resumedWithoutAskLine(retry, max));
+    return true;
+  });
+}
+
 // Put a Doing task whose run the daemon interrupted back to Ready. Its session id
 // stays, so the next run resumes it (with the undelivered answer, if it carried
 // one); with `forgetSession` it is cleared, for a first start whose agent never
