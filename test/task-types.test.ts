@@ -63,8 +63,9 @@ const doing = (id: number) => {
 };
 
 describe("the types", () => {
-  it("are known to the code: feature, with the code routine, a pull request and a branch; investigation, with a Findings doc and no branch", () => {
-    expect(TASK_TYPES.map((t) => t.name)).toEqual(["feature", "investigation"]);
+  it("are known to the code: feature, with the code routine, a pull request and a branch; bugfix, as feature with its own routine; investigation, with a Findings doc and no branch", () => {
+    expect(TASK_TYPES.map((t) => t.name)).toEqual(["feature", "bugfix", "investigation"]);
+    expect(taskType("bugfix")).toEqual({ name: "bugfix", routine: "bugfix", handsBack: "pull-request", worktree: "branch" });
     expect(taskType("investigation")).toEqual({
       name: "investigation",
       routine: "investigation",
@@ -93,7 +94,7 @@ describe("setting the type", () => {
   it("refuses an unknown type, naming the types, and creates nothing", () => {
     expect(() => createTask(db, "x", repo, undefined, "ready", undefined, [], "nonsense")).toThrow(UnknownTaskTypeError);
     expect(() => createTask(db, "x", repo, undefined, "ready", undefined, [], "nonsense")).toThrow(
-      '"nonsense" is not a type of task. The types are: feature, investigation.',
+      '"nonsense" is not a type of task. The types are: feature, bugfix, investigation.',
     );
     expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 0 });
   });
@@ -111,6 +112,19 @@ describe("setting the type", () => {
     expect(() => createTaskForAgent(db, caller, { description: "x", type: "nonsense" })).toThrow(UnknownTaskTypeError);
     expect(() => createTaskForAgent(db, caller, { description: "x", dir: plain, type: "feature" })).toThrow(TypeNeedsRepositoryError);
     expect(fileTriageTask(db, caller, "a problem").type).toBeNull();
+  });
+});
+
+describe("the bugfix type", () => {
+  it("is accepted wherever feature is: creation, an agent's create_task, edit before start; refused outside a repository", () => {
+    const bugfix = (dir = repo) => createTask(db, "fix it", dir, undefined, "backlog", undefined, [], "bugfix");
+    expect(bugfix().type).toBe("bugfix");
+    expect(() => bugfix(plain)).toThrow(TypeNeedsRepositoryError);
+    const caller = createTask(db, "caller", repo).id;
+    expect(createTaskForAgent(db, caller, { description: "typed", type: "bugfix" }).type).toBe("bugfix");
+    const other = createTask(db, "x", repo, undefined, "backlog").id;
+    editTask(db, other, { type: "bugfix" });
+    expect(getTask(db, other).type).toBe("bugfix");
   });
 });
 

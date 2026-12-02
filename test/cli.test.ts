@@ -2425,7 +2425,7 @@ describe("the type of a task", () => {
 
   it("refuses an unknown type, listing the types, and feature outside a git repository", () => {
     expect(runIn(repo, "task", "create", "--type", "nonsense", "x")).toMatchObject(
-      refused('"nonsense" is not a type of task. The types are: feature, investigation.\n'),
+      refused('"nonsense" is not a type of task. The types are: feature, bugfix, investigation.\n'),
     );
     expect(runIn(plain, "task", "create", "--type", "feature", "x")).toMatchObject(
       refused(
@@ -2439,7 +2439,7 @@ describe("the type of a task", () => {
     runIn(repo, "task", "create", "--backlog", "--type", "feature", "x");
     expect(run("task", "edit", "1", "--no-type")).toMatchObject(ok("Task 1 has no type now.\n"));
     expect(run("task", "edit", "1", "--type", "feature")).toMatchObject(ok("Task 1 is a feature task now.\n"));
-    expect(run("task", "edit", "1", "--type", "nonsense")).toMatchObject(refused('"nonsense" is not a type of task. The types are: feature, investigation.\n'));
+    expect(run("task", "edit", "1", "--type", "nonsense")).toMatchObject(refused('"nonsense" is not a type of task. The types are: feature, bugfix, investigation.\n'));
     sql("UPDATE tasks SET state = 'doing', session_id = 's-1', started_at = '2026-12-02T00:00:00.000Z'");
     const fixed = refused("Task 1 has started, so its type can no longer change: its agent follows the routine the type chose.\n");
     expect(run("task", "edit", "1", "--no-type")).toMatchObject(fixed);

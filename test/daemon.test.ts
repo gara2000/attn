@@ -30,6 +30,7 @@ import { answerQuestion, askRows, TWO_DECISIONS } from "./asks.js";
 import { agentInstructions } from "../src/daemon/instructions.js";
 import { assembleRoutine, type Block, type Routine } from "../src/daemon/instructions/assemble.js";
 import { AGENT_INSTRUCTIONS } from "../src/daemon/instructions/base.js";
+import { BUGFIX_ROUTINE } from "../src/daemon/instructions/routines/bugfix.js";
 import { CODE_ROUTINE } from "../src/daemon/instructions/routines/code.js";
 import {
   RETRY_PROMPT,
@@ -999,6 +1000,16 @@ describe("daemon and git worktrees", () => {
     expect(starts()[0]!.cwd).toBe(worktreeOf(1));
   });
 
+  it("gives a bugfix task the bugfix routine", async () => {
+    repoWithoutRemote();
+    withDb((db) => createTask(db, "x", repo, undefined, "ready", undefined, [], "bugfix"));
+    await start();
+    await until(settled(1), "task 1 to fail");
+    const text = arg(starts()[0]!, "--append-system-prompt");
+    expect(text).toBe(`${AGENT_INSTRUCTIONS}\n\n${assembleRoutine(BUGFIX_ROUTINE, "switch/task-1")}`);
+    expect(text).toContain("**Reproduce the bug.**");
+  });
+
   it("fails a feature task whose directory is no longer in a repository, starting no agent", async () => {
     repoWithoutRemote();
     withDb((db) => createTask(db, "x", repo, undefined, "ready", undefined, [], "feature"));
@@ -1234,6 +1245,7 @@ describe("agent instructions", () => {
   it.each([
     ["base.txt", () => agentInstructions()],
     ["code-routine.txt", () => agentInstructions("switch/task-1")],
+    ["bugfix-routine.txt", () => agentInstructions("switch/task-1", "bugfix")],
     ["investigation-routine.txt", () => agentInstructions(null, "investigation", true)],
     ["investigation-routine-directory.txt", () => agentInstructions(null, "investigation", false)],
   ])("is exactly the text of test/fixtures/instructions/%s", (file, instructions) => {
@@ -1241,6 +1253,22 @@ describe("agent instructions", () => {
     const text = instructions();
     expect(text).toBe(expected.toString("utf8")); // first: it shows where they differ
     expect(Buffer.from(text, "utf8").equals(expected)).toBe(true);
+  });
+
+  it("gives the bugfix routine the code routine's shared blocks unchanged and its own steps in order", () => {
+    const code = codeRoutine("b");
+    const bugfix = assembleRoutine(BUGFIX_ROUTINE, "b");
+    // Every shared block's text appears in both, whatever its number.
+    const strip = (t: string) => t.replace(/^\d+\. /gm, "").replace(/step \d+/g, "step N");
+    for (const line of strip(code).split("\n")) expect(strip(bugfix)).toContain(line);
+    const order = ["Read the rules.", "Reproduce the bug.", "Diagnose.", "Plan first.", "Implement.", "Show the test.", "Open a pull request.", "Make it green and mergeable.", "Hand it back."];
+    const at = order.map((h) => bugfix.indexOf(`**${h}**`));
+    expect(at.every((i) => i >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(bugfix).toContain("do not guess a fix");
+    expect(bugfix).toContain("the reproducing test passes");
+    expect(bugfix).toContain("failed before the fix and passes after");
+    expect(code).not.toContain("Reproduce the bug");
   });
 
   it("numbers a routine's steps in the order it names them, references included", () => {

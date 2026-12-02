@@ -1287,6 +1287,7 @@ describe("the actions' API", () => {
       const url = await serve();
       expect(await get(`${url}/api/types`)).toEqual({ status: 200, body: [
           { name: "feature", handsBack: "a pull request" },
+          { name: "bugfix", handsBack: "a pull request" },
           { name: "investigation", handsBack: "a doc titled Findings" },
         ],
       });
@@ -1314,7 +1315,7 @@ describe("the actions' API", () => {
       const url = await serve();
       expect(await post(`${url}/api/tasks`, { description: "x", dir: work, type: "nonsense" })).toEqual({
         status: 400,
-        body: { error: '"nonsense" is not a type of task. The types are: feature, investigation.' },
+        body: { error: '"nonsense" is not a type of task. The types are: feature, bugfix, investigation.' },
       });
       expect((await post(`${url}/api/tasks`, { description: "x", dir: work, type: "feature" })).body.error).toMatch(
         /is not in a git repository/,
