@@ -17,18 +17,133 @@ Every component exists to serve one of these steps.
 
 ## Components
 
-| Component | Owns | Status |
-|---|---|---|
-| Core | The database file and every operation on it, the types a task can have (`src/core/task-types.ts`: each one's name, routine, deliverable and kind of worktree) and the check of a typed task's hand-back (a registered pull request, a task doc `Findings`, or a task doc `Decision` or titled `ADR…`) and of a pull request registered on a type that hands back none, and the turning of an agent's log lines into readable blocks (`src/core/watch.ts`, no terminal, so the page can show the same view) | working |
-| CLI | Argument parsing and output, including `task watch`, which follows a task's log file and prints its blocks, and `stats`, which prints where closed tasks' time went | working |
-| Daemon | Its own description while it runs (`daemon.json`: pid, version, start time, port, the page's address or why it is not served) and its entry in the user's list of running daemons (`src/daemon/registry.ts`: one file per daemon, outside every store, in `~/.local/state/switch/daemons`), the polling loop, the agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`, the open channel to each (`src/daemon/channel.ts`, the one module that speaks Claude Code's input protocol: the run's prompt and the developer's context messages written as lines, each stamped handed over when Claude Code echoes it, the interrupt behind which an urgent message is written, or with nothing behind it to pause the task, and the end of the run read from the result line), the agent tool endpoint (MCP over HTTP, twelve tools: `ask`, `pull_request`, the docs tools `doc_write`, `doc_read`, `doc_list`, `create_task` (with the dependencies of the task it creates), `file_triage` (which files nothing when the description is close to an open triage task, until the agent confirms), the triage tools `triage_list`, `triage_read` and `triage_seen` (the open triage tasks of every project, and a sighting added to one), `edit_task`, and `note`), the per-run tokens, each task's git worktree (created, reused, removed), on its own branch (deleted after the worktree) or, for a type that hands back a doc, detached with no branch and removed with whatever is in it, the check of registered pull requests that closes a task once its pull request is merged and nudges its agent when a check fails on it or it has merge conflicts (answering the task's open ask itself), and the system notifications (an ask recorded, a task failed), and the page listener (`src/daemon/page.ts`: Hono on 127.0.0.1, port 4747 or `SWITCH_PORT`, serving the page's files, the JSON API under `/api` (reading: `status`, `types`, `projects` (`?all=1`: archived ones too), `tasks`, `tasks/<number>`, `asks`, `dirs`, `projects/<name>/docs`, `docs/<number>`; changing, one `POST` per core operation: `tasks/<number>/messages` (with `now`), `tasks/<number>/pause`, `tasks` (create), `tasks/<number>/ready`, `tasks/<number>/close`, `tasks/<number>/retry`, `tasks/<number>/move`, `tasks/<number>/edit`, `projects` (add), `projects/<name>/rename`, `projects/<name>/archive`, `projects/<name>/restore`, `projects/<name>/remove`, `projects/<name>/docs`, `docs/<number>/edit`, `docs/<number>/delete`), and the event stream; the request checks and security headers; the database watch behind the stream) | working |
-| Web | The page's screens, in the browser: a React application in `web/`, built into `dist/web` and served by the daemon. It reads the API and fetches again when the event stream says something changed; its actions (telling a task from the one message box of its page and of the Attention screen, which answers its open ask, resumes it when paused, is handed to its working agent, at once with Send now, or is kept for its next run; pausing a working task; creating a task, making it ready, closing it as Done or Dropped, retrying it, moving it to another project, adding and removing what it depends on; adding, editing and deleting a doc; adding, renaming, archiving, restoring and deleting a project) are `POST`s to the API. Its screens: the board (`/`, tasks as cards in a column per state, for one project or all), a task (`/tasks/<number>`, a callout under its heading saying where it stands, its whole conversation and its message box, in the callout or above the conversation, whose hint says what sending will do from the situation the API gives), Attention (`/attention`, every ask waiting and every paused task, each with the box to answer or resume it), Docs (`/docs?project=<name>`, a project's docs in two groups, its own (grouped by folder) and its tasks', a task doc linking to its task; a doc at `/docs/<number>`, written at `/docs/new` and `/docs/<number>/edit`), Projects (`/projects`, every project, active then archived, each with its actions) and Status (`/status`) | working |
+Each component's status is one of: planned, skeleton, working.
 
-Status is one of: planned, skeleton, working.
+### Core
+
+Status: working.
+
+Core owns:
+
+- The database file and every operation on it.
+- The types a task can have (`src/core/task-types.ts`: each one's name, routine, deliverable and kind of worktree).
+- The check of a typed task's hand-back (a registered pull request, a task doc `Findings`, or a task doc `Decision` or titled `ADR…`) and of a pull request registered on a type that hands back none.
+- The turning of an agent's log lines into readable blocks (`src/core/watch.ts`, no terminal, so the page can show the same view).
+
+### CLI
+
+Status: working.
+
+The CLI owns:
+
+- Argument parsing and output.
+- `task watch`, which follows a task's log file and prints its blocks.
+- `stats`, which prints where closed tasks' time went.
+
+### Daemon
+
+Status: working.
+
+The daemon owns:
+
+- Its own description while it runs (`daemon.json`: pid, version, start time, port, the page's address or why it is not served).
+- Its entry in the user's list of running daemons (`src/daemon/registry.ts`: one file per daemon, outside every store, in `~/.local/state/switch/daemons`).
+- The polling loop.
+- The agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`.
+- The open channel to each (`src/daemon/channel.ts`, the one module that speaks Claude Code's input protocol: the run's prompt and the developer's context messages written as lines, each stamped handed over when Claude Code echoes it, the interrupt behind which an urgent message is written, or with nothing behind it to pause the task, and the end of the run read from the result line).
+- The agent tool endpoint (MCP over HTTP, twelve tools):
+  - `ask`
+  - `pull_request`
+  - the docs tools `doc_write`, `doc_read`, `doc_list`
+  - `create_task` (with the dependencies of the task it creates)
+  - `file_triage` (which files nothing when the description is close to an open triage task, until the agent confirms)
+  - the triage tools `triage_list`, `triage_read` and `triage_seen` (the open triage tasks of every project, and a sighting added to one)
+  - `edit_task`
+  - `note`
+- The per-run tokens.
+- Each task's git worktree (created, reused, removed), on its own branch (deleted after the worktree) or, for a type that hands back a doc, detached with no branch and removed with whatever is in it.
+- The check of registered pull requests that closes a task once its pull request is merged and nudges its agent when a check fails on it or it has merge conflicts (answering the task's open ask itself).
+- The system notifications (an ask recorded, a task failed).
+- The page listener (`src/daemon/page.ts`: Hono on 127.0.0.1, port 4747 or `SWITCH_PORT`), serving:
+  - the page's files
+  - the JSON API under `/api`, reading:
+    - `status`
+    - `types`
+    - `projects` (`?all=1`: archived ones too)
+    - `tasks`
+    - `tasks/<number>`
+    - `asks`
+    - `dirs`
+    - `projects/<name>/docs`
+    - `docs/<number>`
+  - the JSON API under `/api`, changing, one `POST` per core operation:
+    - `tasks/<number>/messages` (with `now`)
+    - `tasks/<number>/pause`
+    - `tasks` (create)
+    - `tasks/<number>/ready`
+    - `tasks/<number>/close`
+    - `tasks/<number>/retry`
+    - `tasks/<number>/move`
+    - `tasks/<number>/edit`
+    - `projects` (add)
+    - `projects/<name>/rename`
+    - `projects/<name>/archive`
+    - `projects/<name>/restore`
+    - `projects/<name>/remove`
+    - `projects/<name>/docs`
+    - `docs/<number>/edit`
+    - `docs/<number>/delete`
+  - the event stream
+  - the request checks and security headers
+  - the database watch behind the stream
+
+### Web
+
+Status: working.
+
+Web owns the page's screens, in the browser: a React application in `web/`, built into `dist/web` and served by the daemon.
+It reads the API and fetches again when the event stream says something changed.
+
+Its actions are `POST`s to the API:
+
+- telling a task from the one message box of its page and of the Attention screen, which answers its open ask, resumes it when paused, is handed to its working agent, at once with Send now, or is kept for its next run
+- pausing a working task
+- creating a task
+- making it ready
+- closing it as Done or Dropped
+- retrying it
+- moving it to another project
+- adding and removing what it depends on
+- adding, editing and deleting a doc
+- adding, renaming, archiving, restoring and deleting a project
+
+Its screens:
+
+- the board (`/`, tasks as cards in a column per state, for one project or all)
+- a task (`/tasks/<number>`, a callout under its heading saying where it stands, its whole conversation and its message box, in the callout or above the conversation, whose hint says what sending will do from the situation the API gives)
+- Attention (`/attention`, every ask waiting and every paused task, each with the box to answer or resume it)
+- Docs (`/docs?project=<name>`, a project's docs in two groups, its own (grouped by folder) and its tasks', a task doc linking to its task; a doc at `/docs/<number>`, written at `/docs/new` and `/docs/<number>/edit`)
+- Projects (`/projects`, every project, active then archived, each with its actions)
+- Status (`/status`)
 
 ## How they connect
 
-`CLI → Core → SQLite file`, `Daemon → Core`, `Daemon → claude process` (started by the daemon, then talked to through `src/daemon/channel.ts`: lines on its standard input, its output read), `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, edit_task and note tools, MCP over HTTP) → Core`, `Daemon → git` (worktrees, through `src/daemon/git.ts`), `Daemon → gh` (pull request state and checks, read only, through `src/daemon/github.ts`), `Daemon → notifier program` (through `src/daemon/notify.ts`), `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`), `CLI → daemon process` (`switch start` launches `switch daemon` in the background; `stop` signals it; `status` reads `daemon.json`; `status --all` and `stop --others` read the list of running daemons, check each process with `ps`, and open no store), `Browser (Web) → Daemon: page listener (files, /api, events over HTTP) → Core`, `Daemon: page listener → SQLite file` (a connection of its own, only watching for changes).
+- `CLI → Core → SQLite file`
+- `Daemon → Core`
+- `Daemon → claude process` (started by the daemon, then talked to through `src/daemon/channel.ts`: lines on its standard input, its output read)
+- `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, edit_task and note tools, MCP over HTTP) → Core`
+- `Daemon → git` (worktrees, through `src/daemon/git.ts`)
+- `Daemon → gh` (pull request state and checks, read only, through `src/daemon/github.ts`)
+- `Daemon → notifier program` (through `src/daemon/notify.ts`)
+- `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`)
+- `CLI → daemon process`:
+  - `switch start` launches `switch daemon` in the background
+  - `stop` signals it
+  - `status` reads `daemon.json`
+  - `status --all` and `stop --others` read the list of running daemons, check each process with `ps`, and open no store
+- `Browser (Web) → Daemon: page listener (files, /api, events over HTTP) → Core`
+- `Daemon: page listener → SQLite file` (a connection of its own, only watching for changes)
+
 The front end imports the API's types from `src/daemon/page.ts`, type-only.
 Dependencies point one way.
 

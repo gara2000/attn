@@ -47,14 +47,48 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball).
   Agents never run it: upgrading the installed copy is the developer's action.
   `switch --version` says which build is installed.
-- Run the CLI: `node dist/cli.js <command>` (`task create|list|show|tell|pause|ready|move|edit|close|retry|watch`, `ask list|show`, `project add|list|rename|archive|restore|remove`, `doc add|list|show|edit|remove`, `stats`, `start`, `stop`, `status`, `daemon`).
-  A task can have a type (`task create --type feature`; `task edit <task-id> --type <name>` or `--no-type`, until it first starts; the types are in `src/core/task-types.ts`: `feature`, `bugfix`, `investigation` and `design`, the last two working in a worktree with no branch, removed with whatever is in it when the task closes).
-  A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it); a Ready task never started is held, not started, until each is Done.
+- Run the CLI: `node dist/cli.js <command>`.
   Set `SWITCH_HOME` to a throwaway directory to keep data out of `~/.switch`.
+  The commands:
+  - `task create|list|show|tell|pause|ready|move|edit|close|retry|watch`
+  - `ask list|show`
+  - `project add|list|rename|archive|restore|remove`
+  - `doc add|list|show|edit|remove`
+  - `stats`
+  - `start`
+  - `stop`
+  - `status`
+  - `daemon`
+- A task can have a type (`task create --type feature`; `task edit <task-id> --type <name>` or `--no-type`, until it first starts).
+  The types are in `src/core/task-types.ts`, the last two working in a worktree with no branch, removed with whatever is in it when the task closes:
+  - `feature`
+  - `bugfix`
+  - `investigation`
+  - `design`
+- A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
+  A Ready task never started is held, not started, until each is Done.
 - Run the daemon: `node dist/cli.js start [--max-agents <n>]` (background, output in `$SWITCH_HOME/daemon.log`), `node dist/cli.js status`, `node dist/cli.js stop`; or `node dist/cli.js daemon` in the foreground, where Ctrl-C stops it.
   Each agent runs with full permissions in its task's directory (`task create --dir <path>`, default the directory `task create` is run in), so create test tasks in an empty scratch directory.
-- Environment variables: `SWITCH_HOME` (data directory, default `~/.switch`; `vitest.config.ts` points it at a throwaway directory for every test run, removed when the run ends, so a test that sets no home never reaches `~/.switch`, and a test that sets its own puts back `RUN_HOME` from `test/run-home.ts`, never deletes the variable); `SWITCH_DAEMONS_DIR` (the directory of the user's list of running daemons, default `~/.local/state/switch/daemons`; `vitest.config.ts` and `e2e/switch.ts` set it, and a daemon started by hand for a test sets it too, so that `stop --others` run there never stops the developer's daemon); `SWITCH_MODEL` (model for tasks created without `--model`, default: Claude Code's own); `SWITCH_PORT` (the web page's port, default 4747; `0` takes any free port, and `vitest.config.ts` sets that for every test run so tests never take 4747); `SWITCH_MAX_AGENTS` (how many agents the daemon runs at the same time, default 10; `--max-agents` on `start` and `daemon` wins over it); `SWITCH_CLAUDE_BIN` (program to run instead of `claude`; tests point it at `test/fixtures/fake-agent.mjs`); `SWITCH_GH_BIN` (program to run instead of `gh`; tests point it at `test/fixtures/fake-gh.mjs`); `SWITCH_NOTIFY=off` (the daemon sends no notifications; `vitest.config.ts` sets it for every test run); `SWITCH_KEEP_AWAKE=off` (the daemon does not keep the Mac awake; `vitest.config.ts` sets it for every test run; `SWITCH_KEEP_AWAKE_CMD` replaces `caffeinate`, tests point it at `test/fixtures/fake-keep-awake.mjs`); `SWITCH_NOTIFY_CMD` (program the daemon runs instead of the system notifier, with two arguments: the title and the message; tests point it at `test/fixtures/fake-notifier.mjs`).
-- Agent tools, served by the daemon: `ask` (`mcp__switch__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires), `pull_request` (`mcp__switch__pull_request`, registers a pull request link on the calling task), the docs tools `doc_write`, `doc_read`, `doc_list` (`mcp__switch__doc_*`, reaching the calling task's project), `create_task` (`mcp__switch__create_task`, creates a Backlog task recording the calling task as its creator; `depends_on` lists the numbers of the tasks it depends on, `type` its type), `file_triage` (`mcp__switch__file_triage`, files a Backlog task marked triage from a description alone; when the description is close to an open triage task it files nothing and names it, unless `confirm` is true), `triage_list`, `triage_read` and `triage_seen` (`mcp__switch__triage_*`: the open triage tasks of every project, one in full, and a sighting added to one, a note in its conversation recording the calling task, from which the count of sightings is worked out), `edit_task` (`mcp__switch__edit_task`, changes the description of an open task of the calling task's project), and `note` (`mcp__switch__note`, adds a line to the calling task's conversation without stopping the agent).
+- Environment variables:
+  - `SWITCH_HOME` (data directory, default `~/.switch`; `vitest.config.ts` points it at a throwaway directory for every test run, removed when the run ends, so a test that sets no home never reaches `~/.switch`, and a test that sets its own puts back `RUN_HOME` from `test/run-home.ts`, never deletes the variable)
+  - `SWITCH_DAEMONS_DIR` (the directory of the user's list of running daemons, default `~/.local/state/switch/daemons`; `vitest.config.ts` and `e2e/switch.ts` set it, and a daemon started by hand for a test sets it too, so that `stop --others` run there never stops the developer's daemon)
+  - `SWITCH_MODEL` (model for tasks created without `--model`, default: Claude Code's own)
+  - `SWITCH_PORT` (the web page's port, default 4747; `0` takes any free port, and `vitest.config.ts` sets that for every test run so tests never take 4747)
+  - `SWITCH_MAX_AGENTS` (how many agents the daemon runs at the same time, default 10; `--max-agents` on `start` and `daemon` wins over it)
+  - `SWITCH_CLAUDE_BIN` (program to run instead of `claude`; tests point it at `test/fixtures/fake-agent.mjs`)
+  - `SWITCH_GH_BIN` (program to run instead of `gh`; tests point it at `test/fixtures/fake-gh.mjs`)
+  - `SWITCH_NOTIFY=off` (the daemon sends no notifications; `vitest.config.ts` sets it for every test run)
+  - `SWITCH_KEEP_AWAKE=off` (the daemon does not keep the Mac awake; `vitest.config.ts` sets it for every test run; `SWITCH_KEEP_AWAKE_CMD` replaces `caffeinate`, tests point it at `test/fixtures/fake-keep-awake.mjs`)
+  - `SWITCH_NOTIFY_CMD` (program the daemon runs instead of the system notifier, with two arguments: the title and the message; tests point it at `test/fixtures/fake-notifier.mjs`)
+- Agent tools, served by the daemon:
+  - `ask` (`mcp__switch__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires)
+  - `pull_request` (`mcp__switch__pull_request`, registers a pull request link on the calling task)
+  - the docs tools `doc_write`, `doc_read`, `doc_list` (`mcp__switch__doc_*`, reaching the calling task's project)
+  - `create_task` (`mcp__switch__create_task`, creates a Backlog task recording the calling task as its creator; `depends_on` lists the numbers of the tasks it depends on, `type` its type)
+  - `file_triage` (`mcp__switch__file_triage`, files a Backlog task marked triage from a description alone; when the description is close to an open triage task it files nothing and names it, unless `confirm` is true)
+  - `triage_list`, `triage_read` and `triage_seen` (`mcp__switch__triage_*`: the open triage tasks of every project, one in full, and a sighting added to one, a note in its conversation recording the calling task, from which the count of sightings is worked out)
+  - `edit_task` (`mcp__switch__edit_task`, changes the description of an open task of the calling task's project)
+  - `note` (`mcp__switch__note`, adds a line to the calling task's conversation without stopping the agent)
 
 ## Conventions
 
@@ -75,6 +109,11 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A decision is recorded as a new file in `decisions/`, named `YYYY-MM-DD-short-slug.md`, holding one line: `- YYYY-MM-DD — what was chosen, and why`.
   Never add a line to the Decisions list in `ARCHITECTURE.md`: it is closed, and `npm test` fails if it grows.
   One file each, so two pull requests that both record a decision do not conflict.
+- In `README.md`, `ARCHITECTURE.md` and `CLAUDE.md`, one sentence per line, the next sentences of a bullet indented under it: git merges line by line, so two pull requests that each add a sentence to one long line conflict.
+  Add a sentence or a list item rather than rewriting an existing one.
+  Never reflow or rewrap text the task does not change.
+  What tasks keep adding to (commands, options, variables, tools, details a screen shows) is a list, one item per line.
+  `test/docs-lines.test.ts` fails on a line that holds a second sentence or more than 500 characters (tables, code blocks and the closed Decisions list of `ARCHITECTURE.md` left out).
 
 ## Keeping this file true
 

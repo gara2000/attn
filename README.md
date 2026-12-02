@@ -6,7 +6,16 @@ Switch is a task workspace for a developer who runs several Claude Code sessions
 Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue.
 Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
 
-**Status:** The full loop runs from the command line; a local web page shows the tasks on a board, each task in full on a page of its own, the asks waiting for you with a box to answer them (Cmd+Enter or Ctrl+Enter sends), each task's whole conversation with a box to talk to it, cut in or pause it, and the daemon's status, and does from the board and the task page what the CLI does to a task: create, make ready, close, drop, retry, move.
+**Status:** The full loop runs from the command line.
+A local web page shows:
+
+- the tasks on a board
+- each task in full on a page of its own
+- the asks waiting for you with a box to answer them (Cmd+Enter or Ctrl+Enter sends)
+- each task's whole conversation with a box to talk to it, cut in or pause it
+- the daemon's status
+
+It does from the board and the task page what the CLI does to a task: create, make ready, close, drop, retry, move.
 You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default).
 When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch ask list` shows the question.
 `switch task tell` gives the agent your answer, and the daemon resumes the same session with it; told to a task that is not waiting on a question, it is kept and handed to the agent at its next run.
@@ -227,7 +236,24 @@ switch task create --file task.md
 cat task.md | switch task create --file -
 ```
 
-`switch task show <task-id>` prints everything about one task: its state and when it was created, its project, its type when it has one, the task that created it if an agent did, its failure reason, directory, the model (the task's own, else `SWITCH_MODEL` as set where you run `task show`, else `default`), worktree and branch when it has them, its pull requests with their state (`open`, `merged`, `closed`), the full description, then the conversation in order: every ask with its kind and your answer, an unanswered one marked `(waiting for your answer)`, the messages you sent as context, under `Your message`, the agent's notes, under `Note from the agent`, and Switch's own lines, under `Switch` (`Paused by you`).
+`switch task show <task-id>` prints everything about one task:
+
+- its state and when it was created
+- its project
+- its type when it has one
+- the task that created it if an agent did
+- its failure reason
+- directory
+- the model (the task's own, else `SWITCH_MODEL` as set where you run `task show`, else `default`)
+- worktree and branch when it has them
+- its pull requests with their state (`open`, `merged`, `closed`)
+- the full description
+- then the conversation in order:
+  - every ask with its kind and your answer, an unanswered one marked `(waiting for your answer)`
+  - the messages you sent as context, under `Your message`
+  - the agent's notes, under `Note from the agent`
+  - Switch's own lines, under `Switch` (`Paused by you`)
+
 An answer or message the agent does not have yet is marked `(not handed over yet)`; a message it has says `(handed over at <time>)`.
 
 Every ask says what the agent wants from you, its kind: `question` (it needs a decision or information), `plan` (a plan waits for your approval) or `handback` (the work is finished: please check it).
@@ -327,7 +353,14 @@ Tasks created before Switch recorded directories run where the daemon was starte
 ### The page
 
 The daemon serves a page in your browser at `http://127.0.0.1:4747`; `switch status` prints the address (`Page: …`).
-It has five screens named in its header: the board (below), which is the first one and leads to each task's own page; Attention (below), where you answer; Docs (below), where you read and write a project's docs; Projects (below), where you add, rename, archive and delete projects; and Status, which shows what `switch status` shows: the daemon's data directory, the build it runs, since when, and how many open tasks are in each state.
+It has five screens named in its header:
+
+- the board (below), which is the first one and leads to each task's own page
+- Attention (below), where you answer
+- Docs (below), where you read and write a project's docs
+- Projects (below), where you add, rename, archive and delete projects
+- Status, which shows what `switch status` shows: the daemon's data directory, the build it runs, since when, and how many open tasks are in each state
+
 It keeps itself up to date: a task created or changed from the command line, or by an agent, shows within a few seconds without reloading.
 A mark in the header says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back.
 After an upgrade an open page reloads itself.
@@ -399,11 +432,25 @@ A rail about 20rem wide on the right stays in view while the page scrolls (and s
 The browser tab's title names the task too: `(2) demo#12 Fruit · Switch` (the number of asks waiting stays in front; other screens say `Switch`).
 Below 1024px there is one column: heading and callout, the actions, then everything else of the rail folded in one closed **Details**, then the description and the conversation.
 
-The details show the project, the model (`default` when none was given), the branch and the creation time, a ✎ beside the project and the model opening, under it, the list of the other active projects or the model's text field; the directory and the worktree are folded under a closed **Directory, Worktree**, and the branch, directory and worktree each have a **Copy** button that puts the value on the clipboard.
+The details show:
+
+- the project, a ✎ beside it opening, under it, the list of the other active projects
+- the model (`default` when none was given), a ✎ beside it opening, under it, the model's text field
+- the branch
+- the creation time
+- the directory and the worktree, folded under a closed **Directory, Worktree**
+
+The branch, directory and worktree each have a **Copy** button that puts the value on the clipboard.
 Under them, the tasks it depends on and those that need it (each a link, with its state; a dropped one is called out).
 The pull requests show as `owner/repo#91`, a link to the pull request that opens in a new tab, with its state as GitHub shows it: a green **Open**, purple **Merged** or red **Closed** badge with GitHub's icon.
 The docs list their title, who wrote last (the agent or you) and when, newest first; a click on a title opens the doc in a viewer over the page (see Docs in the page, below).
-Directly under the heading, a callout says where the task stands, in the colour of its state, when there is something to say: in Attention, the open question with the message box that answers it, marked "Waiting for you" (amber; the question is not shown a second time in the conversation); a paused task's "Paused by you" with the box that resumes it (amber); a Failed task's reason, in full (red); a held task's "Held: waits for demo#3 ● Doing", each a link with its state, a dropped one called out with ⚠ (sky; the line goes once they are Done).
+Directly under the heading, a callout says where the task stands, in the colour of its state, when there is something to say:
+
+- in Attention, the open question with the message box that answers it, marked "Waiting for you" (amber; the question is not shown a second time in the conversation)
+- a paused task's "Paused by you" with the box that resumes it (amber)
+- a Failed task's reason, in full (red)
+- a held task's "Held: waits for demo#3 ● Doing", each a link with its state, a dropped one called out with ⚠ (sky; the line goes once they are Done)
+
 Doing, Backlog, a Ready task not held, Done and Dropped have none.
 The conversation shows every message newest first, with the message box of a task that has no callout above it (see Talking to a task from the page, below).
 Descriptions, asks, answers and docs are rendered from Markdown (GitHub flavour: tables, code blocks, task lists).
