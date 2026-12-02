@@ -54,7 +54,7 @@ test("tell a working task from its page, see it handed over, cut in, pause and r
   await expect(mine("Write early instead")).toContainText("sent now");
   await expect(mine("Skip the second sleep")).toContainText(/handed over at/);
   await expect(page.locator(`[data-ask="${id}-1"]`)).toContainText("Wrote early", { timeout: 10_000 });
-  await expect(hint).toHaveText("Answers the question below");
+  await expect(hint).toHaveText("Answers the question above");
 
   await box.getByRole("button", { name: "Approve" }).click();
   await expect(page.locator(`[data-answer="${id}-1"]`)).toContainText("Approved.");

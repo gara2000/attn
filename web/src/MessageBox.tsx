@@ -130,6 +130,7 @@ export function MessageBox({
   situation,
   question,
   where,
+  draft,
 }: {
   task: { id: number; project: string };
   situation: Exclude<Situation, "closed">;
@@ -137,13 +138,19 @@ export function MessageBox({
   question?: { label: string; decisions: readonly Decision[] };
   /** Where the question is shown, from the box. */
   where: "above" | "below";
+  /**
+   * What is typed, held by the caller when the box can move on its screen (the task page puts it in its
+   * callout or above the conversation), so that it stays while the box moves; held here otherwise.
+   */
+  draft?: [string, (text: string) => void];
 }) {
   const queryClient = useQueryClient();
   const hintId = useId();
   const label = question?.label;
   const decisions = question?.decisions ?? [];
   const choosing = decisions.length > 0;
-  const [text, setText] = useState("");
+  const own = useState("");
+  const [text, setText] = draft ?? own;
   // Choices are for one question, and a confirmation for one wait: neither carries over to the next.
   const [chosenFor, setChosenFor] = useState<{ label: string; picks: (number | null)[] }>();
   const picks = decisions.map((_, i) => (chosenFor?.label === label ? (chosenFor?.picks[i] ?? null) : null));
