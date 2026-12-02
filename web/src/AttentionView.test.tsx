@@ -71,6 +71,7 @@ const detail = (taskId: number): TaskDetail => {
     state: waiting !== undefined ? "attention" : "ready",
     stateSince: new Date().toISOString(),
     triage: false,
+    type: null,
     filedBy: null,
     dependsOn: [], neededBy: [], heldBy: [],
     createdAt: new Date().toISOString(),

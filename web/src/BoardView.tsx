@@ -1,12 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useSearchParams } from "react-router";
-import { projectsQuery, tasksQuery, type ProjectSummary, type TaskCard, type TaskState } from "./api.js";
+import {
+  projectsQuery,
+  tasksQuery,
+  typesQuery,
+  type ProjectSummary,
+  type TaskCard,
+  type TaskState,
+  type TaskTypeSummary,
+} from "./api.js";
 import { HeldLine } from "./Dependencies.js";
 import { NewTaskForm } from "./NewTaskForm.js";
 import { StateDot, stateEdge } from "./stateColour.js";
 import { TaskActions, useDismiss } from "./TaskActions.js";
 import { TriageBadge } from "./TriageBadge.js";
+import { TypeBadge } from "./TypeBadge.js";
 
 const OPEN_COLUMNS: { state: TaskState; title: string }[] = [
   { state: "backlog", title: "Backlog" },
@@ -78,8 +87,9 @@ function Card({ task, now }: { task: TaskCard; now: number }) {
         </Link>
       </p>
       <HeldLine heldBy={task.heldBy} />
-      {(task.filedBy !== null || task.folder !== null || task.model !== null) && (
+      {(task.type !== null || task.filedBy !== null || task.folder !== null || task.model !== null) && (
         <div className="mt-2 flex flex-wrap gap-1 text-xs text-slate-600">
+          <TypeBadge type={task.type} className="px-1.5 py-0.5" />
           <TriageBadge filedBy={task.filedBy} className="px-1.5 py-0.5" />
           {task.folder !== null && (
             <span data-field="folder" className="rounded bg-slate-100 px-1.5 py-0.5 font-mono">
@@ -130,13 +140,25 @@ export function Board({ tasks, showClosed, now }: { tasks: TaskCard[]; showClose
   );
 }
 
+/** The board's type filter: every task, those with no type (`none`), or those of one type. */
+export function byType(tasks: TaskCard[], type: string | undefined): TaskCard[] {
+  if (type === undefined) return tasks;
+  return tasks.filter((t) => (type === "none" ? t.type === null : t.type === type));
+}
+
 function Controls(props: {
   projects: ProjectSummary[];
   project: string | undefined;
+  types: TaskTypeSummary[];
+  type: string | undefined;
   showClosed: boolean;
   onProject: (name: string | undefined) => void;
+  onType: (name: string | undefined) => void;
   onShowClosed: (on: boolean) => void;
 }) {
+  const typeNames = props.types.map((t) => t.name);
+  // A type named in the address but not known still shows as the choice.
+  if (props.type !== undefined && props.type !== "none" && !typeNames.includes(props.type)) typeNames.push(props.type);
   const names = props.projects.map((p) => p.name);
   // A project named in the address but not offered (archived, or unknown) still shows as the choice.
   if (props.project !== undefined && !names.includes(props.project)) names.push(props.project);
@@ -158,6 +180,22 @@ function Controls(props: {
         </select>
       </label>
       <label className="flex items-center gap-2">
+        Type
+        <select
+          className="rounded border border-slate-300 bg-white px-2 py-1"
+          value={props.type ?? ""}
+          onChange={(e) => props.onType(e.target.value === "" ? undefined : e.target.value)}
+        >
+          <option value="">All types</option>
+          <option value="none">No type</option>
+          {typeNames.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="flex items-center gap-2">
         <input type="checkbox" checked={props.showClosed} onChange={(e) => props.onShowClosed(e.target.checked)} />
         Show closed
       </label>
@@ -167,12 +205,15 @@ function Controls(props: {
 
 /**
  * The Board screen: every task as a card in the column of its state. The project
- * shown and whether closed tasks show are kept in the address (`?project=demo&closed=1`).
+ * shown, the type shown and whether closed tasks show are kept in the address
+ * (`?project=demo&type=feature&closed=1`; `type=none`: tasks with no type).
  */
 export function BoardView() {
   const [params, setParams] = useSearchParams();
   const project = params.get("project") ?? undefined;
   const showClosed = params.get("closed") === "1";
+  const type = params.get("type") ?? undefined;
+  const types = useQuery(typesQuery);
   const set = (name: string, value: string | undefined) =>
     setParams((current) => {
       const next = new URLSearchParams(current);
@@ -213,20 +254,24 @@ export function BoardView() {
       <Controls
         projects={projects.data ?? []}
         project={project}
+        types={types.data ?? []}
+        type={type}
         showClosed={showClosed}
         onProject={(name) => set("project", name)}
+        onType={(name) => set("type", name)}
         onShowClosed={(on) => set("closed", on ? "1" : undefined)}
       />
       {tasks.error !== null ? (
         <p className="text-red-600">Could not read the tasks: {tasks.error.message}</p>
       ) : tasks.data === undefined ? (
         <p className="text-slate-500">Loading…</p>
-      ) : tasks.data.length === 0 ? (
+      ) : byType(tasks.data, type).length === 0 ? (
         <p className="text-slate-500">
-          No {showClosed ? "" : "open "}tasks{project !== undefined ? ` in ${project}` : ""}.
+          No {showClosed ? "" : "open "}
+          {type === "none" ? "untyped " : type !== undefined ? `${type} ` : ""}tasks{project !== undefined ? ` in ${project}` : ""}.
         </p>
       ) : (
-        <Board tasks={tasks.data} showClosed={showClosed} now={now} />
+        <Board tasks={byType(tasks.data, type)} showClosed={showClosed} now={now} />
       )}
     </section>
   );
