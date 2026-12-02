@@ -6,7 +6,7 @@
 // hand back (checked when it asks with kind `handback`), and the kind of worktree.
 
 /** What a type's agent must hand back. */
-export type Deliverable = "pull-request" | "findings-doc";
+export type Deliverable = "pull-request" | "findings-doc" | "decision-doc";
 
 /**
  * The kind of worktree a type's task works in: `branch`, a worktree on a branch of its
@@ -19,7 +19,7 @@ export type WorktreeKind = "branch" | "detached";
 export interface TaskType {
   name: string;
   /** The key of the type's routine, as `src/daemon/instructions.ts` knows it. */
-  routine: "code" | "bugfix" | "investigation";
+  routine: "code" | "bugfix" | "investigation" | "design";
   handsBack: Deliverable;
   worktree: WorktreeKind;
 }
@@ -29,6 +29,7 @@ export const TASK_TYPES: readonly TaskType[] = [
   { name: "feature", routine: "code", handsBack: "pull-request", worktree: "branch" },
   { name: "bugfix", routine: "bugfix", handsBack: "pull-request", worktree: "branch" },
   { name: "investigation", routine: "investigation", handsBack: "findings-doc", worktree: "detached" },
+  { name: "design", routine: "design", handsBack: "decision-doc", worktree: "detached" },
 ];
 
 /** The type named `name`, or undefined when there is none. */
@@ -39,7 +40,17 @@ export function taskType(name: string): TaskType | undefined {
 /** The title of the doc an investigation hands back, on its task. */
 export const FINDINGS_DOC = "Findings";
 
+/** The title of the doc a design hands back, on its task. */
+export const DECISION_DOC = "Decision";
+
+/** The start of a title that also counts as a design's decision doc, once numbered as an ADR. */
+export const ADR_PREFIX = "ADR";
+
 /** What a deliverable is called in messages. */
 export function deliverableName(deliverable: Deliverable): string {
-  return { "pull-request": "a pull request", "findings-doc": `a doc titled ${FINDINGS_DOC}` }[deliverable];
+  return {
+    "pull-request": "a pull request",
+    "findings-doc": `a doc titled ${FINDINGS_DOC}`,
+    "decision-doc": `a doc titled ${DECISION_DOC} (or one whose title starts with ${ADR_PREFIX})`,
+  }[deliverable];
 }
