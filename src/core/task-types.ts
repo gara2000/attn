@@ -14,7 +14,7 @@ export type WorktreeKind = "branch";
 export interface TaskType {
   name: string;
   /** The key of the type's routine, as `src/daemon/instructions.ts` knows it. */
-  routine: "code";
+  routine: "code" | "bugfix";
   handsBack: Deliverable;
   worktree: WorktreeKind;
 }
@@ -22,6 +22,7 @@ export interface TaskType {
 /** Every type, in the order they are offered. */
 export const TASK_TYPES: readonly TaskType[] = [
   { name: "feature", routine: "code", handsBack: "pull-request", worktree: "branch" },
+  { name: "bugfix", routine: "bugfix", handsBack: "pull-request", worktree: "branch" },
 ];
 
 /** The type named `name`, or undefined when there is none. */
