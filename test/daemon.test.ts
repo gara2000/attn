@@ -31,6 +31,7 @@ import { agentInstructions } from "../src/daemon/instructions.js";
 import { assembleRoutine, type Block, type Routine } from "../src/daemon/instructions/assemble.js";
 import { AGENT_INSTRUCTIONS } from "../src/daemon/instructions/base.js";
 import { BUGFIX_ROUTINE } from "../src/daemon/instructions/routines/bugfix.js";
+import { DESIGN_ROUTINE } from "../src/daemon/instructions/routines/design.js";
 import { CODE_ROUTINE } from "../src/daemon/instructions/routines/code.js";
 import {
   RETRY_PROMPT,
@@ -1197,6 +1198,22 @@ describe("daemon and git worktrees", () => {
     expect(text).toContain("You are in the task's directory, which is the developer's own");
   });
 
+  it("starts a design in a worktree with no branch, with the design routine", async () => {
+    repoWithRemote();
+    const branches = git(repo, "branch", "--list");
+    withDb((db) => createTask(db, "design tags", repo, undefined, "ready", undefined, [], "design"));
+    await start();
+    await until(settled(1), "task 1 to fail");
+    const worktree = worktreeOf(1);
+    expect(starts()[0]!.cwd).toBe(worktree);
+    expect(stateOf(1)).toMatchObject({ worktree, branch: null });
+    expect(git(worktree, "branch", "--show-current")).toBe("");
+    expect(git(repo, "branch", "--list")).toBe(branches);
+    const text = arg(starts()[0]!, "--append-system-prompt");
+    expect(text).toBe(agentInstructions(null, "design", true));
+    expect(text).toContain("**Designing.**");
+  });
+
   it.each(["done", "dropped"] as const)(
     "removes a %s investigation's worktree with whatever is in it, leaving no branch",
     async (state) => {
@@ -1248,6 +1265,8 @@ describe("agent instructions", () => {
     ["bugfix-routine.txt", () => agentInstructions("switch/task-1", "bugfix")],
     ["investigation-routine.txt", () => agentInstructions(null, "investigation", true)],
     ["investigation-routine-directory.txt", () => agentInstructions(null, "investigation", false)],
+    ["design-routine.txt", () => agentInstructions(null, "design", true)],
+    ["design-routine-directory.txt", () => agentInstructions(null, "design", false)],
   ])("is exactly the text of test/fixtures/instructions/%s", (file, instructions) => {
     const expected = readFileSync(join(import.meta.dirname, "fixtures", "instructions", file));
     const text = instructions();
@@ -1295,6 +1314,16 @@ describe("agent instructions", () => {
     const blank: Block = { name: "blank", text: () => "Nothing." };
     const shifted = assembleRoutine({ ...CODE_ROUTINE, steps: [blank, ...CODE_ROUTINE.steps] }, "b");
     const plus = codeRoutine("b")
+      .replace(/^(\d)\. /gm, (_, n) => `${Number(n) + 1}. `)
+      .replace(/step (\d)/g, (_, n) => `step ${Number(n) + 1}`);
+    expect(shifted.replace("1. Nothing.\n", "")).toBe(plus);
+  });
+
+  it("has no step number written in the design routine's blocks or its own text", () => {
+    const blank: Block = { name: "blank", text: () => "Nothing." };
+    const place = { worktree: true, branch: null };
+    const shifted = assembleRoutine({ ...DESIGN_ROUTINE, steps: [blank, ...DESIGN_ROUTINE.steps] }, place);
+    const plus = assembleRoutine(DESIGN_ROUTINE, place)
       .replace(/^(\d)\. /gm, (_, n) => `${Number(n) + 1}. `)
       .replace(/step (\d)/g, (_, n) => `step ${Number(n) + 1}`);
     expect(shifted.replace("1. Nothing.\n", "")).toBe(plus);

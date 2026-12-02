@@ -55,7 +55,7 @@ test("on a narrow window there is one column: heading, actions, folded details, 
   await expect(page.getByRole("region", { name: "Details" })).toBeVisible();
 });
 
-test("a long description on an Attention task is clipped, and its conversation is on the first screen", async ({ page }) => {
+test("a long description on an Attention task is clipped, and its open ask is on the first screen", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`${daemon.url}/tasks/${asked}`);
   await expect(page.locator(`[data-ask="${asked}-1"]`)).toBeVisible({ timeout: 10_000 });
@@ -63,8 +63,8 @@ test("a long description on an Attention task is clipped, and its conversation i
   await expect(description.getByText("Row 1 of sixty.")).toBeInViewport();
   await expect(description.getByText("Row 60 of sixty.")).not.toBeInViewport();
   await expect(description.locator("[data-field=fade]")).toBeVisible();
-  const conversation = (await page.getByRole("region", { name: "Conversation" }).boundingBox())!;
-  expect(conversation.y).toBeLessThan(900);
+  // The open ask is in the callout, above the description, so on the first screen whatever the description's length.
+  await expect(page.locator("[data-callout=attention]")).toBeInViewport();
 
   await description.getByRole("button", { name: "Show all" }).click();
   await expect(description.locator("[data-field=fade]")).toHaveCount(0);

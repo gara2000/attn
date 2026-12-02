@@ -3,12 +3,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { editTask, isNotFound, taskQuery, type ConversationMessage, type TaskDetail } from "./api.js";
 import { age, useNow } from "./BoardView.js";
-import { AddDependency, DependsOn, NeededBy } from "./Dependencies.js";
+import { AddDependency, DependsOn, NeededBy, TaskLink } from "./Dependencies.js";
 import { AskKindBadge, BUTTON, MessageBox, PLAIN } from "./MessageBox.js";
 import { DeleteDoc } from "./DocView.js";
 import { writer } from "./DocsView.js";
 import { Markdown } from "./Markdown.js";
-import { StatePill, stateBar } from "./stateColour.js";
+import { StatePill, stateBar, stateCallout } from "./stateColour.js";
 import { actionsFor, ModelForm, MoveForm, RailActions, useOtherProjects } from "./TaskActions.js";
 import { TriageBadge } from "./TriageBadge.js";
 import { TypeBadge } from "./TypeBadge.js";
@@ -157,26 +157,81 @@ function Dependencies({ task }: { task: TaskDetail }) {
 
 type Kind<K extends ConversationMessage["kind"]> = Extract<ConversationMessage, { kind: K }>;
 
-const Time = ({ iso }: { iso: string }) => <time dateTime={iso}>{local(iso)}</time>;
-
-/** A question in its box, with whether it waits or was left without an answer. */
-function Question({ message }: { message: Kind<"question"> }) {
+/** A moment as an age ("2 h ago"), the exact time on hover. */
+function Ago({ iso, now, className }: { iso: string; now: number; className?: string }) {
+  const a = age(iso, now);
   return (
-    <li data-message="question" data-ask={message.label} className="rounded border border-slate-200">
-      <div className="p-3">
-        <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
-          <span className="font-semibold text-slate-700">Agent</span>
-          <span className="font-mono">ask {message.label}</span>
-          <AskKindBadge kind={message.askKind} />
-          <Time iso={message.createdAt} />
-        </div>
-        <Markdown text={message.text} />
+    <time className={className} dateTime={iso} title={local(iso)}>
+      {a === "now" ? "just now" : `${a} ago`}
+    </time>
+  );
+}
+
+/** The first line of a text with something in it, without a heading's `#`. */
+const firstLine = (text: string) =>
+  text
+    .split("\n")
+    .map((l) => l.trim())
+    .find((l) => l !== "")
+    ?.replace(/^#+\s*/, "") ?? "";
+
+/** The question waiting for the developer, if any: the callout shows it, and the conversation leaves it out. */
+const waitingQuestion = (task: TaskDetail) =>
+  task.situation === "question"
+    ? (task.conversation.find((m) => m.kind === "question" && m.status === "waiting") as Kind<"question"> | undefined)
+    : undefined;
+
+/** The agent's part of a question: who, which ask, its kind and when, then the question itself. */
+function QuestionText({ message, now }: { message: Kind<"question">; now: number }) {
+  return (
+    <>
+      <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
+        <span className="font-semibold text-slate-700">Agent</span>
+        <span className="font-mono">ask {message.label}</span>
+        <AskKindBadge kind={message.askKind} />
+        <Ago iso={message.createdAt} now={now} />
       </div>
-      {message.status === "waiting" && (
-        <p data-waiting className="rounded-b border-t border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
-          Waiting for you
-        </p>
+      <Markdown text={message.text} />
+    </>
+  );
+}
+
+/**
+ * A question in its box, on white, with whether it was left without an answer. An older answered one is
+ * folded to one line (kind, the question's first line, when) until a click opens it; opened, it has Fold.
+ */
+function Question({ message, now, folded, onToggle }: { message: Kind<"question">; now: number; folded: boolean | null; onToggle: () => void }) {
+  if (folded === true) {
+    return (
+      <li data-message="question" data-ask={message.label} data-folded="">
+        <button
+          type="button"
+          aria-expanded={false}
+          className="flex w-full items-baseline gap-2 rounded border border-slate-200 bg-white px-3 py-1.5 text-left text-sm hover:bg-slate-50"
+          onClick={onToggle}
+        >
+          <AskKindBadge kind={message.askKind} />
+          <span className="min-w-0 flex-1 truncate">{firstLine(message.text)}</span>
+          <Ago iso={message.createdAt} now={now} className="shrink-0 text-xs text-slate-500" />
+        </button>
+      </li>
+    );
+  }
+  return (
+    <li data-message="question" data-ask={message.label} className="rounded border border-slate-200 bg-white">
+      {folded === false && (
+        <button
+          type="button"
+          aria-expanded={true}
+          className="block w-full border-b border-slate-100 px-3 py-1 text-left text-xs text-slate-500 hover:bg-slate-50"
+          onClick={onToggle}
+        >
+          Fold
+        </button>
       )}
+      <div className="p-3">
+        <QuestionText message={message} now={now} />
+      </div>
       {message.status === "unanswered" && (
         // The task left Attention with this ask open (closed, or failed): nothing to answer any more.
         <p data-unanswered className="rounded-b border-t border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
@@ -203,13 +258,13 @@ function HandedOver({ message }: { message: Kind<"developer"> }) {
   );
 }
 
-/** What the developer said, and what became of it. */
-function Yours({ message }: { message: Kind<"developer"> }) {
+/** What the developer said, and what became of it: tinted, with a left edge, so it is told apart from the agent's at a glance. */
+function Yours({ message, now }: { message: Kind<"developer">; now: number }) {
   return (
     <li
       data-message="developer"
       {...(message.answers !== null && { "data-answer": message.answers })}
-      className="rounded border border-sky-200 bg-sky-50 p-3"
+      className="rounded border border-l-4 border-sky-200 border-l-sky-400 bg-sky-50 p-3"
     >
       <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
         <span className="font-semibold text-slate-700">You</span>
@@ -219,7 +274,7 @@ function Yours({ message }: { message: Kind<"developer"> }) {
           </span>
         )}
         {message.urgent && <span data-field="urgent">sent now</span>}
-        <Time iso={message.createdAt} />
+        <Ago iso={message.createdAt} now={now} />
         <HandedOver message={message} />
       </div>
       <Markdown text={message.text} />
@@ -228,7 +283,7 @@ function Yours({ message }: { message: Kind<"developer"> }) {
 }
 
 /** Something the agent said without stopping: no box and nothing to answer, so it is not taken for a question. */
-function Note({ message }: { message: Kind<"note"> }) {
+function Note({ message, now }: { message: Kind<"note">; now: number }) {
   return (
     <li data-message="note" data-note={message.id} className="border-l-2 border-dashed border-slate-300 pl-3 text-sm text-slate-600">
       <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
@@ -246,7 +301,7 @@ function Note({ message }: { message: Kind<"note"> }) {
             </Link>
           </span>
         )}
-        <Time iso={message.createdAt} />
+        <Ago iso={message.createdAt} now={now} />
       </div>
       <Markdown text={message.text} />
     </li>
@@ -254,57 +309,136 @@ function Note({ message }: { message: Kind<"note"> }) {
 }
 
 /** A line Switch wrote, such as a pause. */
-function Line({ message }: { message: Kind<"system"> }) {
+function Line({ message, now }: { message: Kind<"system">; now: number }) {
   return (
     <li data-message="system" className="flex flex-wrap items-baseline justify-center gap-2 text-sm text-slate-600">
       <span>{message.text}</span>
       <span className="text-xs text-slate-500">
-        <Time iso={message.createdAt} />
+        <Ago iso={message.createdAt} now={now} />
       </span>
     </li>
   );
 }
 
-function ConversationEntry({ message }: { message: ConversationMessage }) {
-  switch (message.kind) {
-    case "question":
-      return <Question message={message} />;
-    case "developer":
-      return <Yours message={message} />;
-    case "note":
-      return <Note message={message} />;
-    case "system":
-      return <Line message={message} />;
+/** The held line's tasks, each a link with its state; a dropped one in bold, as it will never be Done. */
+function HeldBy({ heldBy }: { heldBy: TaskDetail["heldBy"] }) {
+  return (
+    <>
+      {heldBy.map((t, i) => (
+        <span key={t.id} data-held-by={t.id} className={t.state === "dropped" ? "font-semibold" : undefined}>
+          {i > 0 && ", "}
+          <TaskLink task={t} />
+        </span>
+      ))}
+    </>
+  );
+}
+
+const CALLOUT = "mt-4 rounded border p-3";
+
+/** What is typed in the message box, kept by the page because the box moves between the callout and the conversation. */
+type Draft = [string, (text: string) => void];
+
+/**
+ * Where the task stands, under the heading, in its state's colour, only when there is something to say: the
+ * open question with the box that answers it, the box that resumes a paused task, the failure reason, or the
+ * tasks a held one waits for.
+ */
+function Callout({ task, now, draft }: { task: TaskDetail; now: number; draft: Draft }) {
+  const question = waitingQuestion(task);
+  if (question !== undefined) {
+    return (
+      <div data-callout="attention" className={`${CALLOUT} ${stateCallout("attention")}`}>
+        <div data-message="question" data-ask={question.label} className="rounded border border-amber-200 bg-white">
+          <div className="p-3">
+            <QuestionText message={question} now={now} />
+          </div>
+          <p data-waiting className="rounded-b border-t border-amber-200 bg-amber-100 px-3 py-2 text-sm font-medium text-amber-900">
+            Waiting for you
+          </p>
+        </div>
+        <div data-box className="mt-3">
+          {/* An open question often needs a doc read first: the task's docs, one click from the box. */}
+          <DocsToRead task={task} />
+          <MessageBox task={task} situation="question" question={question} where="above" draft={draft} />
+        </div>
+      </div>
+    );
   }
+  if (task.situation === "paused") {
+    return (
+      <div data-callout="paused" data-paused className={`${CALLOUT} ${stateCallout("attention")}`}>
+        <p className="mb-2 flex flex-wrap items-baseline gap-2 text-sm font-medium text-amber-900">
+          Paused by you
+          <Ago iso={task.stateSince} now={now} className="text-xs font-normal text-slate-500" />
+        </p>
+        <div data-box>
+          <MessageBox task={task} situation="paused" where="above" draft={draft} />
+        </div>
+      </div>
+    );
+  }
+  if (task.state === "failed" && task.failureReason !== null) {
+    return (
+      <div data-callout="failed" className={`${CALLOUT} ${stateCallout("failed")} text-red-900`}>
+        <p data-field="failed" className="whitespace-pre-wrap break-words text-sm">
+          <span className="font-semibold">Failed:</span> {task.failureReason}
+        </p>
+      </div>
+    );
+  }
+  if (task.state === "ready" && task.heldBy.length > 0) {
+    const dropped = task.heldBy.some((t) => t.state === "dropped");
+    return (
+      <div data-callout="held" data-dropped={dropped || undefined} className={`${CALLOUT} ${stateCallout("ready")} border-dashed text-sm text-sky-950`}>
+        <p data-field="held" className="break-words">
+          {dropped && "⚠ "}
+          <span className="font-semibold">Held:</span> waits for <HeldBy heldBy={task.heldBy} />
+        </p>
+        {dropped && (
+          <p className="mt-1 text-amber-900">A task it waits for was dropped, so it will not start: remove that dependency or drop this task.</p>
+        )}
+      </div>
+    );
+  }
+  return null;
 }
 
 /**
- * The message box of an open task, then the conversation, newest first unless the button
- * reverses it; the order is not remembered. The box is above the list so that the open
- * question, the newest message, is right below it.
+ * The message box of a task whose agent works or has not run (a waiting question and a pause have theirs in
+ * the callout), then the conversation, newest first unless the button reverses it; the order is not
+ * remembered. The question waiting is in the callout, not here. The latest question here is in full; the
+ * older answered ones are one line each, their answers folded with them, until opened.
  */
-function Conversation({ task }: { task: TaskDetail }) {
+function Conversation({ task, now, draft }: { task: TaskDetail; now: number; draft: Draft }) {
   const [newestFirst, setNewestFirst] = useState(true);
-  const { conversation, situation } = task;
-  const question = conversation.find((m) => m.kind === "question" && m.status === "waiting") as Kind<"question"> | undefined;
-  const waiting = situation === "question" || situation === "paused";
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const { situation } = task;
+  const waiting = waitingQuestion(task);
+  const conversation = task.conversation.filter((m) => m !== waiting);
+  const questions = conversation.filter((m): m is Kind<"question"> => m.kind === "question");
+  const latest = questions.at(-1);
+  const foldable = questions.filter((q) => q !== latest && q.status === "answered").map((q) => q.label);
+  const folded = (label: string) => foldable.includes(label) && !opened.has(label);
+  const allOpen = foldable.every((l) => opened.has(l));
+  const shown = conversation.filter((m) => !(m.kind === "developer" && m.answers !== null && folded(m.answers)));
+  const toggle = (label: string) => {
+    const next = new Set(opened);
+    if (!next.delete(label)) next.add(label);
+    setOpened(next);
+  };
   return (
     <>
-      {situation !== "closed" && (
-        <div
-          data-box
-          className={`mb-4 rounded border p-3 ${waiting ? "border-amber-200 bg-amber-50" : "border-slate-200 bg-slate-50"}`}
-        >
-          {/* An open question often needs a doc read first: the task's docs, one click from the box. */}
-          {situation === "question" && <DocsToRead task={task} />}
-          <MessageBox task={task} situation={situation} question={question} where="below" />
+      {situation !== "closed" && situation !== "question" && situation !== "paused" && (
+        <div data-box className="mb-4 rounded border border-slate-200 bg-slate-50 p-3">
+          <MessageBox task={task} situation={situation} where="below" draft={draft} />
         </div>
       )}
-      {conversation.length === 0 ? (
-        <p className="text-sm text-slate-500">No messages yet.</p>
+      {shown.length === 0 ? (
+        <p className="text-sm text-slate-500">{waiting !== undefined ? "Nothing before the question above." : "No messages yet."}</p>
       ) : (
         <>
-          <div className="mb-3">
+          <div className="mb-3 flex flex-wrap gap-2">
             <button
               type="button"
               data-order={newestFirst ? "newest" : "oldest"}
@@ -314,11 +448,33 @@ function Conversation({ task }: { task: TaskDetail }) {
             >
               {newestFirst ? "Newest first ↓" : "Oldest first ↑"}
             </button>
+            {foldable.length > 0 && (
+              <button type="button" className={PLAIN} onClick={() => setOpened(allOpen ? new Set() : new Set(foldable))}>
+                {allOpen ? "Collapse" : "Expand all"}
+              </button>
+            )}
           </div>
           <ol aria-label="Messages" className="flex flex-col gap-4">
-            {(newestFirst ? conversation.toReversed() : conversation).map((message) => (
-              <ConversationEntry key={message.id} message={message} />
-            ))}
+            {(newestFirst ? shown.toReversed() : shown).map((message) => {
+              switch (message.kind) {
+                case "question":
+                  return (
+                    <Question
+                      key={message.id}
+                      message={message}
+                      now={now}
+                      folded={foldable.includes(message.label) ? folded(message.label) : null}
+                      onToggle={() => toggle(message.label)}
+                    />
+                  );
+                case "developer":
+                  return <Yours key={message.id} message={message} now={now} />;
+                case "note":
+                  return <Note key={message.id} message={message} now={now} />;
+                case "system":
+                  return <Line key={message.id} message={message} now={now} />;
+              }
+            })}
           </ol>
         </>
       )}
@@ -676,6 +832,7 @@ function useWide(): boolean {
  */
 export function Task({ task, now }: { task: TaskDetail; now: number }) {
   const wide = useWide();
+  const draft = useState("");
   const rest = (
     <>
       <Section title="Details">
@@ -700,33 +857,32 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
   );
   return (
     <article className="grid grid-cols-1 gap-x-8 lg:max-w-[76rem] lg:grid-cols-[minmax(0,56rem)_20rem]">
-      <header className="lg:col-start-1 lg:row-start-1">
-        <div data-state-bar={task.state} className={`mb-2 h-1 rounded ${stateBar(task.state)}`} />
-        <div className="flex flex-wrap items-baseline gap-3">
-          <h1 className="font-mono text-xl font-semibold">
-            {task.project}#{task.id}
-          </h1>
-          <StatePill state={task.state} held={task.state === "ready" && task.heldBy.length > 0} paused={task.situation === "paused"} />
-          <TypeBadge type={task.type} className="px-2 py-0.5 text-sm font-medium" />
-          <TriageBadge filedBy={task.filedBy} seen={task.seen} className="px-2 py-0.5 text-sm font-medium" />
-          <time className="text-sm text-slate-500" dateTime={task.stateSince} title={local(task.stateSince)}>
-            for {age(task.stateSince, now)}
-          </time>
-        </div>
-        <p data-field="title" className="mt-1 text-lg">
-          {task.title}
-        </p>
-      </header>
+      {/* The heading and the callout together, so the callout is directly under the heading on a narrow window too. */}
+      <div className="lg:col-start-1 lg:row-start-1">
+        <header>
+          <div data-state-bar={task.state} className={`mb-2 h-1 rounded ${stateBar(task.state)}`} />
+          <div className="flex flex-wrap items-baseline gap-3">
+            <h1 className="font-mono text-xl font-semibold">
+              {task.project}#{task.id}
+            </h1>
+            <StatePill state={task.state} held={task.state === "ready" && task.heldBy.length > 0} paused={task.situation === "paused"} />
+            <TypeBadge type={task.type} className="px-2 py-0.5 text-sm font-medium" />
+            <TriageBadge filedBy={task.filedBy} seen={task.seen} className="px-2 py-0.5 text-sm font-medium" />
+            <time className="text-sm text-slate-500" dateTime={task.stateSince} title={local(task.stateSince)}>
+              for {age(task.stateSince, now)}
+            </time>
+          </div>
+          <p data-field="title" className="mt-1 text-lg">
+            {task.title}
+          </p>
+        </header>
+        <Callout task={task} now={now} draft={draft} />
+      </div>
       <aside
         aria-label="Task rail"
         className="mt-3 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-0 lg:max-h-[calc(100vh-2rem)] lg:self-start lg:overflow-y-auto lg:sticky lg:top-4"
       >
         <RailActions task={task} />
-        {task.failureReason !== null && (
-          <p data-field="failed" className="mt-3 break-words text-sm text-red-700">
-            Failed: {task.failureReason}
-          </p>
-        )}
         {wide ? (
           rest
         ) : (
@@ -739,7 +895,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
       <div className="lg:col-start-1 lg:row-start-2">
         <Description task={task} />
         <Section title="Conversation">
-          <Conversation task={task} />
+          <Conversation task={task} now={now} draft={draft} />
         </Section>
       </div>
       <DocViewer task={task} />

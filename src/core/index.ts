@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { checkDecisions, composeAnswer, PicksError, type Decision, type Picks } from "./decisions.js";
-import { deliverableName, FINDINGS_DOC, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
+import { ADR_PREFIX, DECISION_DOC, deliverableName, FINDINGS_DOC, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
 
 export * from "./decisions.js";
 export * from "./task-types.js";
@@ -1816,13 +1816,20 @@ export function askDeveloper(
 }
 
 // Whether task `taskId` has what a type hands back: for a pull request, one registered on
-// it, in any state; for findings, a doc of the task titled `Findings`.
+// it, in any state; for findings, a doc of the task titled `Findings`; for a decision, a
+// doc of the task titled `Decision`, or whose title starts with `ADR` (case counts).
 function delivered(db: DatabaseSync, taskId: number, deliverable: Deliverable): boolean {
   switch (deliverable) {
     case "pull-request":
       return db.prepare("SELECT 1 FROM pull_requests WHERE task_id = ? LIMIT 1").get(taskId) !== undefined;
     case "findings-doc":
       return db.prepare("SELECT 1 FROM docs WHERE task_id = ? AND title = ? LIMIT 1").get(taskId, FINDINGS_DOC) !== undefined;
+    case "decision-doc":
+      return (
+        db
+          .prepare("SELECT 1 FROM docs WHERE task_id = ? AND (title = ? OR substr(title, 1, ?) = ?) LIMIT 1")
+          .get(taskId, DECISION_DOC, ADR_PREFIX.length, ADR_PREFIX) !== undefined
+      );
   }
 }
 

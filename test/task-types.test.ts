@@ -63,8 +63,9 @@ const doing = (id: number) => {
 };
 
 describe("the types", () => {
-  it("are known to the code: feature, with the code routine, a pull request and a branch; bugfix, as feature with its own routine; investigation, with a Findings doc and no branch", () => {
-    expect(TASK_TYPES.map((t) => t.name)).toEqual(["feature", "bugfix", "investigation"]);
+  it("are known to the code: feature, with the code routine, a pull request and a branch; bugfix, as feature with its own routine; investigation, with a Findings doc and no branch; design, with a decision doc and no branch", () => {
+    expect(TASK_TYPES.map((t) => t.name)).toEqual(["feature", "bugfix", "investigation", "design"]);
+    expect(taskType("design")).toEqual({ name: "design", routine: "design", handsBack: "decision-doc", worktree: "detached" });
     expect(taskType("bugfix")).toEqual({ name: "bugfix", routine: "bugfix", handsBack: "pull-request", worktree: "branch" });
     expect(taskType("investigation")).toEqual({
       name: "investigation",
@@ -94,7 +95,7 @@ describe("setting the type", () => {
   it("refuses an unknown type, naming the types, and creates nothing", () => {
     expect(() => createTask(db, "x", repo, undefined, "ready", undefined, [], "nonsense")).toThrow(UnknownTaskTypeError);
     expect(() => createTask(db, "x", repo, undefined, "ready", undefined, [], "nonsense")).toThrow(
-      '"nonsense" is not a type of task. The types are: feature, bugfix, investigation.',
+      '"nonsense" is not a type of task. The types are: feature, bugfix, investigation, design.',
     );
     expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 0 });
   });
@@ -268,6 +269,65 @@ describe("an investigation", () => {
     expect(() => registerPullRequest(db, id, PR)).toThrow(PullRequestNotExpectedError);
     expect(() => registerPullRequest(db, id, PR)).toThrow(
       "Not registered: this is an investigation task, which hands back a doc titled Findings, not a pull request.",
+    );
+    expect(db.prepare("SELECT count(*) AS n FROM pull_requests").get()).toEqual({ n: 0 });
+  });
+});
+
+describe("a design", () => {
+  const design = (dir = repo) => createTask(db, "design tags", dir, undefined, "ready", undefined, [], "design");
+
+  it("is accepted in a directory outside any git repository, as at creation by an agent and on edit", () => {
+    expect(design(plain).type).toBe("design");
+    const caller = createTask(db, "caller", plain, undefined, "backlog").id;
+    expect(createTaskForAgent(db, caller, { description: "typed", type: "design" }).type).toBe("design");
+    expect(editTask(db, caller, { type: "design" }).task.type).toBe("design");
+  });
+
+  it("refuses a hand-back with no decision doc on the task, naming what is missing", () => {
+    const id = design().id;
+    doing(id);
+    expect(() => askDeveloper(db, id, "decided", "handback")).toThrow(
+      "this is a design task, and its hand-back needs a doc titled Decision (or one whose title starts with ADR) on the task, written with doc_write, and there is none. Write it, then hand back again.",
+    );
+    // Another title, a title only containing ADR or in another case, or a project doc, is not it.
+    writeAgentDoc(db, id, "task", "Plan", "x");
+    writeAgentDoc(db, id, "task", "My ADR", "x");
+    writeAgentDoc(db, id, "task", "adr 0009 tags", "x");
+    writeAgentDoc(db, id, "task", "Decisions", "x");
+    writeAgentDoc(db, id, "project", "Decision", "x");
+    writeAgentDoc(db, id, "project", "ADR 0010 tags", "x");
+    expect(() => askDeveloper(db, id, "decided", "handback")).toThrow(HandBackMissingError);
+    expect(listOpenAsks(db)).toEqual([]);
+    expect(getTask(db, id).state).toBe("doing");
+  });
+
+  it.each(["Decision", "ADR 0009 Tags"])("lets the hand-back through once the task has a doc %s, and never checks a plan", (title) => {
+    const id = design().id;
+    doing(id);
+    expect(askDeveloper(db, id, "the slices, to approve", "plan").kind).toBe("plan");
+    closeTask(db, id, "done");
+    const other = design().id;
+    doing(other);
+    writeAgentDoc(db, other, "task", title, "the decisions");
+    expect(askDeveloper(db, other, "decided, see the doc", "handback").kind).toBe("handback");
+    expect(getTask(db, other).state).toBe("attention");
+  });
+
+  it("lets it through without the doc when impossible says why", () => {
+    const id = design().id;
+    doing(id);
+    const ask = askDeveloper(db, id, "I could not", "handback", [], "the developer stopped it");
+    expect(ask.question).toBe(
+      "I could not\n\nHanded back without a doc titled Decision (or one whose title starts with ADR): the developer stopped it",
+    );
+  });
+
+  it("refuses a pull request at registration, registering nothing", () => {
+    const id = design().id;
+    doing(id);
+    expect(() => registerPullRequest(db, id, PR)).toThrow(
+      "Not registered: this is a design task, which hands back a doc titled Decision (or one whose title starts with ADR), not a pull request.",
     );
     expect(db.prepare("SELECT count(*) AS n FROM pull_requests").get()).toEqual({ n: 0 });
   });

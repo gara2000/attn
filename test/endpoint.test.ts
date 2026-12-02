@@ -579,7 +579,7 @@ describe("tool endpoint", () => {
       const client = await setUp();
       const unknown = await client.callTool({ name: "create_task", arguments: { description: "x", type: "nonsense" } });
       expect(unknown.isError).toBe(true);
-      expect(text(unknown)).toBe('"nonsense" is not a type of task. The types are: feature, bugfix, investigation.');
+      expect(text(unknown)).toBe('"nonsense" is not a type of task. The types are: feature, bugfix, investigation, design.');
       const outside = await client.callTool({ name: "create_task", arguments: { description: "x", type: "feature" } });
       expect(outside.isError).toBe(true);
       expect(text(outside)).toMatch(/^A feature task works in a git worktree on its own branch, and .* is not in a git repository\./);
