@@ -99,7 +99,7 @@ import {
 import type { AwakeState } from "./daemon/awake.js";
 import { type DaemonEntry, listEntries, readEntry, sameStore } from "./daemon/registry.js";
 import { startDaemon } from "./daemon/index.js";
-import { isAutomaticAnswer } from "./daemon/instructions.js";
+import { isAutomaticAnswer } from "./daemon/messages.js";
 import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
 import { versionString } from "./version.js";
 

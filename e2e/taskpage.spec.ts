@@ -1,0 +1,52 @@
+import { expect, test } from "@playwright/test";
+import { startSwitch, type Switch } from "./switch.js";
+
+// The task page's layout: two columns with a rail on a wide window, one column on a narrow one.
+
+let daemon: Switch;
+let id: number;
+
+test.beforeAll(async () => {
+  daemon = await startSwitch();
+  const long = Array.from({ length: 120 }, (_, i) => `Line ${i + 1} of a long description.`).join("\n\n");
+  id = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--backlog", `# Long task\n\n${long}`))![1]);
+});
+test.afterAll(() => daemon.stop());
+
+test("on a wide window the rail stays in view beside the main column, scrolled to the end", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${daemon.url}/tasks/${id}`);
+  await expect(page).toHaveTitle(`default#${id} Long task · Switch`);
+  await expect(page.locator("header [data-field=title]")).toHaveText("Long task");
+  const rail = page.getByRole("complementary", { name: "Task rail" });
+  const description = page.getByRole("region", { name: "Description" });
+  const [r, d] = [await rail.boundingBox(), await description.boundingBox()];
+  expect(r!.x).toBeGreaterThan(d!.x + d!.width - 1);
+
+  await page.getByText("Line 120 of a long description.").scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await expect(page.getByRole("region", { name: "Details" })).toBeInViewport();
+  await expect(rail.getByRole("button", { name: "Make ready" })).toBeInViewport();
+
+  // Directory is folded until opened.
+  const dir = rail.locator("details", { hasText: "Directory" });
+  await expect(dir.locator("dd").first()).toBeHidden();
+  await dir.locator("summary").click();
+  await expect(dir.locator("dd").first()).toBeVisible();
+});
+
+test("on a narrow window there is one column: heading, actions, folded details, description", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 900 });
+  await page.goto(`${daemon.url}/tasks/${id}`);
+  const y = async (l: ReturnType<typeof page.locator>) => (await l.boundingBox())!.y;
+  const heading = await y(page.locator("header h1"));
+  const actions = await y(page.getByRole("button", { name: "Make ready" }));
+  const fold = page.locator("aside > details");
+  await expect(fold).not.toHaveAttribute("open", "");
+  const details = await y(fold);
+  const description = await y(page.getByRole("region", { name: "Description" }));
+  expect([heading, actions, details, description]).toEqual([heading, actions, details, description].sort((a, b) => a - b));
+  await expect(page.getByRole("region", { name: "Details" })).toBeHidden();
+  await fold.locator("summary").first().click();
+  await expect(page.getByRole("region", { name: "Details" })).toBeVisible();
+});

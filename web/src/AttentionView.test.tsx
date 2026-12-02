@@ -379,7 +379,9 @@ describe("the number of asks waiting", () => {
     for (const address of ["/", "/status", "/attention", "/tasks/3", "/no/such/screen"]) {
       open(address);
       await waitFor(() => expect(entry().textContent, address).toBe("Attention (2)"));
-      expect(document.title, address).toBe("(2) Switch");
+      // On a task's page the title names the task, the waiting count staying in front.
+      if (address === "/tasks/3") await waitFor(() => expect(document.title).toMatch(/^\(2\) \S+#3 .+ · Switch$/));
+      else expect(document.title, address).toBe("(2) Switch");
       expect(entry().getAttribute("href")).toBe("/attention");
       cleanup();
     }
@@ -499,7 +501,7 @@ describe("the task page's answer box", () => {
     // The box stays, for what comes next, empty and saying so.
     await waitFor(() => expect(box.querySelector("[data-field=hint]")?.textContent).toBe("Kept until the agent next runs"));
     expect((within(box).getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
-    expect(document.title).toBe("Switch");
+    expect(document.title).toMatch(/^\S+#3 .+ · Switch$/);
   });
 
   it("approves and closes from the task page too", async () => {

@@ -97,7 +97,7 @@ test("Approve sends the answer Approved., and Close task closes the task as Done
   await expect(next.getByText("Never answered")).toBeVisible();
   await expect(page.getByRole("form")).toHaveCount(0);
   expect(sw("task", "list", "--all")).toContain(`default#${id}  done`);
-  await expect(page).toHaveTitle("Switch");
+  await expect(page).toHaveTitle(`default#${id} Report when done · Switch`);
   expect(problems).toEqual([]);
 });
 
