@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router";
-import { BUTTON, PLAIN } from "./AnswerBox.js";
+import { BUTTON, PLAIN } from "./MessageBox.js";
 import { changeDependencies, type TaskCard, type TaskDetail } from "./api.js";
 import { nameOf, taskNames, TaskNamesField } from "./TaskNamesField.js";
 
