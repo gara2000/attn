@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, NavLink, Route, Routes } from "react-router";
-import { asksQuery } from "./api.js";
+import { Link, NavLink, Route, Routes, useMatch } from "react-router";
+import { asksQuery, taskQuery } from "./api.js";
 import { AttentionView } from "./AttentionView.js";
 import { BoardView } from "./BoardView.js";
 import { ConnectionMark } from "./ConnectionMark.js";
@@ -34,9 +34,13 @@ export function App() {
   const connection = useEvents(useQueryClient());
   // How many asks and paused tasks wait, on every screen: beside "Attention" in the header and at the start of the tab's title.
   const waiting = useQuery(asksQuery).data?.length ?? 0;
+  // On a task's page the title names the task: `(2) demo#12 Fruit · Switch`; elsewhere `Switch`.
+  const taskId = useMatch("/tasks/:id")?.params.id;
+  const task = useQuery({ ...taskQuery(taskId ?? ""), enabled: taskId !== undefined }).data;
+  const what = taskId !== undefined && task !== undefined ? `${task.project}#${task.id} ${task.title} · Switch` : "Switch";
   useEffect(() => {
-    document.title = waiting > 0 ? `(${waiting}) Switch` : "Switch";
-  }, [waiting]);
+    document.title = waiting > 0 ? `(${waiting}) ${what}` : what;
+  }, [waiting, what]);
   return (
     <div className="min-h-screen bg-white text-slate-900">
       <header className="flex items-center gap-8 border-b border-slate-200 px-6 py-3">
