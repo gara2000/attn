@@ -100,6 +100,36 @@ const facts = () =>
   Object.fromEntries([...document.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]));
 
 describe("Task", () => {
+  const STATES = ["backlog", "ready", "doing", "attention", "failed", "done", "dropped"] as const;
+  const TONE = { backlog: "slate", ready: "sky", doing: "indigo", attention: "amber", failed: "red", done: "emerald", dropped: "slate" };
+
+  it("shows a bar and a pill of the state's colour, with its name, for each of the seven states", () => {
+    for (const state of STATES) {
+      renderTask(bare({ state }));
+      const bar = document.querySelector(`[data-state-bar="${state}"]`)!;
+      const pill = document.querySelector("[data-field='state']")!;
+      expect(bar.className).toContain(`bg-${TONE[state]}-`);
+      expect(pill.className).toContain(`bg-${TONE[state]}-`);
+      expect(pill.textContent).toBe(state[0]!.toUpperCase() + state.slice(1));
+      cleanup();
+    }
+  });
+
+  it("says held, outlined, on a Ready task waiting for others, and paused on a paused one", () => {
+    renderTask(bare({ state: "ready", heldBy: [{ id: 3, project: "demo", state: "doing", title: "Three" }] }));
+    let pill = document.querySelector("[data-field='state']")!;
+    expect(pill.textContent).toContain("held");
+    expect(pill.className).toContain("border-dashed");
+    cleanup();
+    renderTask(bare({ state: "ready" }));
+    pill = document.querySelector("[data-field='state']")!;
+    expect(pill.textContent).toBe("Ready");
+    expect(pill.className).not.toContain("border-dashed");
+    cleanup();
+    renderTask(bare({ state: "attention", situation: "paused" }));
+    expect(document.querySelector("[data-field='state']")!.textContent).toContain("paused");
+  });
+
   it("marks a triage task beside its state with a link to the task that filed it, and no other", () => {
     const view = renderTask(detail({ triage: true, filedBy: { id: 3, project: "other" } }));
     expect(document.querySelector("header [data-field=triage]")?.textContent).toBe("triage from other#3");
@@ -465,7 +495,7 @@ describe("TaskView", () => {
     void view.client.invalidateQueries();
     expect(await screen.findByText("Resumes the paused agent")).toBeTruthy();
     expect(screen.getByText("Paused by you")).toBeTruthy();
-    expect(document.querySelector("[data-field=state]")?.textContent).toBe("Attention");
+    expect(document.querySelector("[data-field=state]")?.textContent).toBe("Attention · paused");
 
     current = { ...current, state: "ready", situation: "notRunning", conversation: [...current.conversation, yours(4, "go on", { handedOver: false })] };
     void view.client.invalidateQueries();

@@ -65,7 +65,7 @@ test("tell a working task from its page, see it handed over, cut in, pause and r
   await box.getByRole("button", { name: "Pause" }).click();
   await expect(page.locator("[data-message=system]")).toHaveText(/Paused by you/, { timeout: 10_000 });
   await expect(hint).toHaveText("Resumes the paused agent");
-  await expect(page.locator("[data-field=state]")).toHaveText("Attention");
+  await expect(page.locator("[data-field=state]")).toHaveText("Attention · paused");
   expect(sw("ask", "list")).toContain(`default#${id}: Paused by you`);
   await box.getByRole("textbox").fill("go on");
   await box.getByRole("button", { name: "Send", exact: true }).click();
