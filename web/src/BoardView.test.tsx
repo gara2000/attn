@@ -22,7 +22,7 @@ const card = (id: number, state: TaskCard["state"], more: Partial<TaskCard> = {}
   model: null,
   stateSince: ago(5),
   triage: false, type: null,
-  filedBy: null,
+  filedBy: null, seen: 0,
   heldBy: [],
   ...more,
 });
@@ -133,16 +133,23 @@ describe("Board", () => {
   });
 
   it("marks a triage task's card with a link to the task that filed it, and no other", () => {
-    renderBoard([card(1, "backlog", { triage: true, filedBy: { id: 41, project: "other" }, folder: null }), card(2, "ready")], false);
+    renderBoard([card(1, "backlog", { triage: true, filedBy: { id: 41, project: "other" }, seen: 1, folder: null }), card(2, "ready")], false);
     const backlog = within(screen.getByRole("region", { name: "Backlog" })).getByRole("listitem");
     expect(backlog.querySelector("[data-field=triage]")?.textContent).toBe("triage from other#41");
     expect(within(backlog).getByRole("link", { name: "other#41" }).getAttribute("href")).toBe("/tasks/41");
     const ready = within(screen.getByRole("region", { name: "Ready" })).getByRole("listitem");
     expect(ready.querySelector("[data-field=triage]")).toBeNull();
+    expect(document.querySelector("[data-field=seen]")).toBeNull();
+  });
+
+  it("says on a triage task's card how often its problem was seen, once seen again", () => {
+    renderBoard([card(1, "backlog", { triage: true, filedBy: { id: 41, project: "other" }, seen: 3 })], false);
+    expect(document.querySelector("[data-field=triage]")?.textContent).toBe("triage from other#41 · seen 3 times");
+    expect(document.querySelector("[data-field=seen]")?.textContent).toBe(" · seen 3 times");
   });
 
   it("keeps the board's choices in the link to the task that filed a triage task", () => {
-    renderBoard([card(1, "backlog", { triage: true, filedBy: { id: 41, project: "other" } })], true, "/?project=demo&closed=1");
+    renderBoard([card(1, "backlog", { triage: true, filedBy: { id: 41, project: "other" }, seen: 1 })], true, "/?project=demo&closed=1");
     expect(screen.getByRole("link", { name: "other#41" }).getAttribute("href")).toBe("/tasks/41?project=demo&closed=1");
   });
 

@@ -1,0 +1,5 @@
+Flaky test: test/daemon.test.ts, "daemon open channel > does not mark a message the agent never echoes, and gives it again in the next run" ("Timed out waiting for the ask").
+
+Seen once in CI on pull request #77 (run 46535715974). Under CPU load (24 busy loops) it failed 2 of 12 times on main (aef1e5c) and 2 of 12 on that branch, so it is not caused by #77.
+
+Likely cause (from reading the code, not proven): the test waits with waitingOn, which needs runsOver, i.e. as many "end" as "start" records. With noEcho, lines are outstanding at the result, so the daemon closes the input and sends SIGTERM at once; if the signal reaches the fake agent before it has seen its input close, it dies without recording "end", and runsOver is never true. Waiting for the daemon's line and the task's next state instead of the "end" record would avoid it.

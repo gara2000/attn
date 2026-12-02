@@ -37,7 +37,7 @@ const yours = (id: number, text: string, more: Partial<Extract<Message, { kind: 
   handedOverAt: null,
   ...more,
 });
-const note = (id: number, text: string, createdAt: string): Message => ({ id, kind: "note", text, createdAt });
+const note = (id: number, text: string, createdAt: string): Message => ({ id, kind: "note", text, createdAt, seenBy: null });
 const line = (id: number, text: string, createdAt: string): Message => ({ id, kind: "system", text, createdAt });
 
 const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
@@ -46,7 +46,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   state: "attention",
   stateSince: ago(5),
   triage: false, type: null,
-  filedBy: null,
+  filedBy: null, seen: 0,
   dependsOn: [], neededBy: [], heldBy: [],
   createdAt: ago(600),
   title: "Fruit",
@@ -143,12 +143,28 @@ describe("Task", () => {
   });
 
   it("marks a triage task beside its state with a link to the task that filed it, and no other", () => {
-    const view = renderTask(detail({ triage: true, filedBy: { id: 3, project: "other" } }));
+    const view = renderTask(detail({ triage: true, filedBy: { id: 3, project: "other" }, seen: 1 }));
     expect(document.querySelector("header [data-field=triage]")?.textContent).toBe("triage from other#3");
     expect(screen.getByRole("link", { name: "other#3" }).getAttribute("href")).toBe("/tasks/3");
     view.unmount();
     renderTask(detail());
     expect(document.querySelector("[data-field=triage]")).toBeNull();
+  });
+
+  it("says how often a triage task was seen, and heads each sighting with a link to the task that saw it", () => {
+    renderTask(
+      detail({
+        triage: true,
+        filedBy: { id: 3, project: "other" },
+        seen: 2,
+        conversation: [{ id: 7, kind: "note", text: "Seen on main abc123.", createdAt: ago(5), seenBy: { id: 9, project: "web" } }],
+      }),
+    );
+    expect(document.querySelector("header [data-field=triage]")?.textContent).toBe("triage from other#3 · seen 2 times");
+    const sighting = document.querySelector("[data-note='7']")!;
+    expect(sighting.querySelector("[data-field=seen-by]")?.textContent).toBe("Seen again by web#9");
+    expect(within(sighting as HTMLElement).getByRole("link", { name: "web#9" }).getAttribute("href")).toBe("/tasks/9");
+    expect(sighting.textContent).toContain("Seen on main abc123.");
   });
 
   it("heads the page with the task's name, its state and how long it has been there", () => {
@@ -928,7 +944,7 @@ describe("TaskView", () => {
 
   it("is reached by clicking a card, and goes back to the board with the project still chosen", async () => {
     const cards: TaskCard[] = [
-      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, type: null, filedBy: null, heldBy: [] },
+      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, type: null, filedBy: null, seen: 0, heldBy: [] },
     ];
     const view = renderAt("/?project=demo&closed=1", (url) =>
       url.pathname === "/api/projects"

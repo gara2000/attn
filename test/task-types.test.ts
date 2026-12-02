@@ -341,7 +341,7 @@ describe("the schema step", () => {
     db.close();
 
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 25 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 26 });
     expect(db.prepare("SELECT * FROM tasks").all()).toEqual(before);
     expect(getTask(db, 1).type).toBeNull();
     const backups = readdirSync(join(home, "backups"));

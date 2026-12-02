@@ -12,6 +12,7 @@ import {
   claimNextReadyTask,
   closeTask,
   createTask,
+  fileTriageTask,
   getDoc,
   getTask,
   listDependencies,
@@ -39,6 +40,11 @@ import {
   createTaskDescription,
   EDIT_TASK_DESCRIPTION,
   FILE_TRIAGE_DESCRIPTION,
+  TRIAGE_LIST_DESCRIPTION,
+  TRIAGE_READ_DESCRIPTION,
+  TRIAGE_SEEN_DESCRIPTION,
+  closeTriageReply,
+  sightingAddedReply,
   taskEditedReply,
   triageFiledReply,
   taskCreatedReply,
@@ -134,22 +140,36 @@ describe("tool endpoint", () => {
     }
   });
 
-  it("offers nine tools, none taking the calling task's id", async () => {
+  it("offers twelve tools, none taking the calling task's id", async () => {
     const id = doingTask("x");
     const client = await connect(endpoint.issueToken(id));
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual(["ask", "pull_request", "doc_write", "doc_read", "doc_list", "create_task", "file_triage", "edit_task", "note"]);
-    expect(tools[8]!.description).toBe(NOTE_DESCRIPTION);
-    expect(Object.keys(tools[8]!.inputSchema.properties ?? {})).toEqual(["text"]);
-    expect(tools[8]!.inputSchema.required).toEqual(["text"]);
-    expect(tools[8]!.inputSchema.additionalProperties).toBe(false);
+    expect(tools.map((t) => t.name)).toEqual([
+      "ask", "pull_request", "doc_write", "doc_read", "doc_list", "create_task",
+      "file_triage", "triage_list", "triage_read", "triage_seen", "edit_task", "note",
+    ]);
+    expect(tools[11]!.description).toBe(NOTE_DESCRIPTION);
+    expect(Object.keys(tools[11]!.inputSchema.properties ?? {})).toEqual(["text"]);
+    expect(tools[11]!.inputSchema.required).toEqual(["text"]);
+    expect(tools[11]!.inputSchema.additionalProperties).toBe(false);
     // edit_task's task is the task to change, not the caller, which the token says.
-    expect(tools[7]!.description).toBe(EDIT_TASK_DESCRIPTION);
-    expect(Object.keys(tools[7]!.inputSchema.properties ?? {})).toEqual(["task", "description"]);
-    expect(tools[7]!.inputSchema.required).toEqual(["task", "description"]);
+    expect(tools[10]!.description).toBe(EDIT_TASK_DESCRIPTION);
+    expect(Object.keys(tools[10]!.inputSchema.properties ?? {})).toEqual(["task", "description"]);
+    expect(tools[10]!.inputSchema.required).toEqual(["task", "description"]);
+    expect(tools[10]!.inputSchema.additionalProperties).toBe(false);
+    // triage_seen's task is the triage task seen again, not the caller.
+    expect(tools[9]!.description).toBe(TRIAGE_SEEN_DESCRIPTION);
+    expect(Object.keys(tools[9]!.inputSchema.properties ?? {})).toEqual(["task", "text"]);
+    expect(tools[9]!.inputSchema.required).toEqual(["task", "text"]);
+    expect(tools[9]!.inputSchema.additionalProperties).toBe(false);
+    expect(tools[8]!.description).toBe(TRIAGE_READ_DESCRIPTION);
+    expect(Object.keys(tools[8]!.inputSchema.properties ?? {})).toEqual(["task"]);
+    expect(tools[8]!.inputSchema.additionalProperties).toBe(false);
+    expect(tools[7]!.description).toBe(TRIAGE_LIST_DESCRIPTION);
+    expect(Object.keys(tools[7]!.inputSchema.properties ?? {})).toEqual([]);
     expect(tools[7]!.inputSchema.additionalProperties).toBe(false);
     expect(tools[6]!.description).toBe(FILE_TRIAGE_DESCRIPTION);
-    expect(Object.keys(tools[6]!.inputSchema.properties ?? {})).toEqual(["description"]);
+    expect(Object.keys(tools[6]!.inputSchema.properties ?? {})).toEqual(["description", "confirm"]);
     expect(tools[6]!.inputSchema.required).toEqual(["description"]);
     expect(tools[6]!.inputSchema.additionalProperties).toBe(false);
     expect(tools[5]!.description).toBe(createTaskDescription(id));
@@ -789,6 +809,92 @@ describe("tool endpoint", () => {
         expect(text(r)).toMatch(`already created ${MAX_TASKS_CREATED_BY_TASK} tasks, the most one task may create`);
       }
       expect(listTasks(db)).toHaveLength(MAX_TASKS_CREATED_BY_TASK + 1);
+      await client.close();
+    });
+  });
+
+  describe("triage_list, triage_read, triage_seen and the safety net of file_triage", () => {
+    const FLAKY = "The test 'stops the daemon' in test/daemon.test.ts is flaky: it timed out once in five runs of npm test.";
+    // Task 1 in demo filed task 2 (FLAKY); task 3 in other is the caller, Doing.
+    async function setUp(): Promise<Client> {
+      mkdirSync(join(home, "repo"));
+      addProject(db, "demo");
+      addProject(db, "other");
+      createTask(db, "filer", join(home, "repo"), undefined, "backlog", "demo");
+      fileTriageTask(db, 1, FLAKY);
+      createTask(db, "caller", join(home, "repo"), undefined, "ready", "other");
+      return connect(endpoint.issueToken(claimNextReadyTask(db)!.id));
+    }
+
+    it("lists the open triage tasks of every project, and reads one in full", async () => {
+      const client = await setUp();
+      const list = await client.callTool({ name: "triage_list", arguments: {} });
+      expect(text(list)).toMatch(/^demo#2: The test 'stops the daemon' in test\/daemon\.test\.ts is flaky.* \(filed .*, seen once\)$/);
+      const read = await client.callTool({ name: "triage_read", arguments: { task: 2 } });
+      expect(text(read)).toContain(FLAKY);
+      expect(text(read)).toContain("filed by task 1");
+      const notTriage = await client.callTool({ name: "triage_read", arguments: { task: 1 } });
+      expect(notTriage.isError).toBe(true);
+      closeTask(db, 2, "dropped");
+      expect(text(await client.callTool({ name: "triage_list", arguments: {} }))).toBe("There are no open triage tasks.");
+      await client.close();
+    });
+
+    it("adds a sighting from the calling task, counted, without creating a task or changing the triage task's state", async () => {
+      const client = await setUp();
+      const r = await client.callTool({
+        name: "triage_seen",
+        arguments: { task: 2, text: "Timed out again in npm test on commit abc123." },
+      });
+      expect(r.isError).toBeFalsy();
+      expect(text(r)).toBe(sightingAddedReply("demo#2", 2));
+      expect(getTask(db, 2).state).toBe("backlog");
+      expect(listTasks(db, { all: true })).toHaveLength(3);
+      expect(listConversation(db, 2).map((m) => [m.kind, m.seenBy, m.body])).toEqual([
+        ["note", { id: 3, project: "other" }, "Timed out again in npm test on commit abc123."],
+      ]);
+      expect(text(await client.callTool({ name: "triage_list", arguments: {} }))).toMatch(/seen 2 times\)$/);
+      const read = await client.callTool({ name: "triage_read", arguments: { task: 2 } });
+      expect(text(read)).toMatch(/Seen again by other#3 \(.*\):\nTimed out again/);
+      const again = await client.callTool({ name: "triage_seen", arguments: { task: 2, text: "again" } });
+      expect(again.isError).toBe(true);
+      expect(text(again)).toMatch(/already added a sighting/);
+      for (const task of [1, 3, 99]) {
+        expect((await client.callTool({ name: "triage_seen", arguments: { task, text: "x" } })).isError).toBe(true);
+      }
+      await client.close();
+    });
+
+    it("files nothing when the description is close to an open triage task, and names it", async () => {
+      const client = await setUp();
+      const close = "test/daemon.test.ts: 'stops the daemon' is flaky, timed out in npm test";
+      const r = await client.callTool({ name: "file_triage", arguments: { description: close } });
+      expect(r.isError).toBeFalsy();
+      expect(text(r)).toMatch(/^Not filed yet: your description is close to these open triage tasks\.\n- demo#2: /);
+      expect(text(r)).toContain("triage_seen");
+      expect(text(r)).toContain("confirm true");
+      expect(listTasks(db, { all: true })).toHaveLength(3);
+      const confirmed = await client.callTool({ name: "file_triage", arguments: { description: close, confirm: true } });
+      expect(text(confirmed)).toBe(triageFiledReply("other#4"));
+      expect(getTask(db, 4)).toMatchObject({ triage: true, createdBy: 3 });
+      await client.close();
+    });
+
+    it("files at once, in one call, when nothing is close", async () => {
+      const client = await setUp();
+      const r = await client.callTool({
+        name: "file_triage",
+        arguments: { description: "README.md says the default port is 8080; src/daemon/page.ts uses 4747." },
+      });
+      expect(text(r)).toBe(triageFiledReply("other#4"));
+      await client.close();
+    });
+
+    it("names a closed triage task never: a problem filed and dropped can be filed again", async () => {
+      const client = await setUp();
+      closeTask(db, 2, "done");
+      const r = await client.callTool({ name: "file_triage", arguments: { description: FLAKY } });
+      expect(text(r)).toBe(triageFiledReply("other#4"));
       await client.close();
     });
   });

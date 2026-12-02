@@ -93,6 +93,8 @@ import {
   TaskTypeFixedError,
   TypeNeedsRepositoryError,
   UnknownTaskTypeError,
+  triageSeenCount,
+  triageSeenCounts,
 } from "../core/index.js";
 
 // The page listener: the web page's files, its JSON API under /api, and the event
@@ -172,6 +174,8 @@ export interface TaskCard {
   triage: boolean;
   /** The task whose agent filed this triage task; null for a task that is not triage. */
   filedBy: { id: number; project: string } | null;
+  /** How many times a triage task's problem was seen: 1 for the filing, plus one per sighting; 0 for a task that is not triage. */
+  seen: number;
   /**
    * What holds the task: the tasks it depends on that are not Done, when it is Ready
    * and has never started. Empty when it is not held.
@@ -199,7 +203,11 @@ export type ConversationMessage = { id: number; text: string; createdAt: string 
       /** Whether a message answered it, it waits for one, or the task left Attention without one. */
       status: "answered" | "waiting" | "unanswered";
     }
-  | { kind: "note" }
+  | {
+      kind: "note";
+      /** A sighting: the task whose agent saw this triage task's problem again; null for a note of the task's own agent. */
+      seenBy: { id: number; project: string } | null;
+    }
   | {
       kind: "developer";
       /** The label of the question it answered; null when it is context. */
@@ -244,8 +252,9 @@ function conversationOf(messages: Message[], state: TaskState, situation: Situat
           handedOverAt: m.answers === null ? m.deliveredAt : null,
         };
       case "note":
+        return { ...common, kind: "note", seenBy: m.seenBy };
       case "system":
-        return { ...common, kind: m.kind };
+        return { ...common, kind: "system" };
     }
   });
 }
@@ -263,6 +272,8 @@ export interface TaskDetail {
   triage: boolean;
   /** The task whose agent filed this triage task; null for a task that is not triage. */
   filedBy: { id: number; project: string } | null;
+  /** How many times a triage task's problem was seen: 1 for the filing, plus one per sighting; 0 for a task that is not triage. */
+  seen: number;
   /** The tasks it depends on, in any state, by number. */
   dependsOn: TaskRef[];
   /** The tasks that depend on it, in any state, by number. */
@@ -723,6 +734,7 @@ export function pageApp(
     db.exec("BEGIN");
     try {
       const held = listHeld(db);
+      const seen = triageSeenCounts(db);
       return c.json(
         listTasks(db, { project, closed }).map((t) => ({
           id: t.id,
@@ -735,6 +747,7 @@ export function pageApp(
           stateSince: t.stateSince,
           triage: t.triage,
           filedBy: filedBy(db, t),
+          seen: seen.get(t.id) ?? 0,
           heldBy: held.get(t.id) ?? [],
         })) satisfies TaskCard[],
       );
@@ -764,6 +777,7 @@ export function pageApp(
         type: t.type,
         triage: t.triage,
         filedBy: filedBy(db, t),
+        seen: triageSeenCount(db, id),
         dependsOn: listDependencies(db, id),
         neededBy: listDependents(db, id),
         heldBy: heldBy(db, id),

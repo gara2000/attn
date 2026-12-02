@@ -312,6 +312,16 @@ const MIGRATIONS: string[] = [
   // The type of a task (ADR 0008): the name of one of the types built into Switch, or
   // NULL for none. The store does not list the types, so it does not check the name.
   `ALTER TABLE tasks ADD COLUMN type TEXT`,
+  // A sighting: the agent of another task saw a triage task's problem again and said
+  // so (the triage_seen tool). It is a note in the triage task's conversation that
+  // records the task whose agent wrote it; NULL: a note by the task's own agent.
+  // How often a problem was seen is counted from these rows, never stored. Fixed once
+  // written, as the rest is.
+  `ALTER TABLE messages ADD COLUMN seen_by INTEGER REFERENCES tasks(id)
+     CHECK (seen_by IS NULL OR kind = 'note');
+   DROP TRIGGER messages_fixed;
+   CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions, urgent, resumes, seen_by ON messages
+   BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END`,
 ];
 
 export function switchHome(): string {
@@ -684,6 +694,213 @@ export function fileTriageTask(db: DatabaseSync, callerId: number, description: 
       triage: true,
     });
   });
+}
+
+// ---- Triage sightings -------------------------------------------------------------
+// Before filing, an agent looks at the open triage tasks; when its problem is already
+// there it adds a sighting to that task instead (a note recording the task whose agent
+// saw it, messages.seen_by). How often a problem was seen is counted from those notes:
+// once for the filing, once more per sighting.
+
+/** An open triage task as an agent sees it in the list. */
+export interface TriageSummary {
+  id: number;
+  project: string;
+  /** The first line of its description, as lists show it. */
+  title: string;
+  /** When it was filed (ISO, UTC). */
+  createdAt: string;
+  /** How many times its problem was seen: 1 for the filing, plus one per sighting. */
+  seen: number;
+}
+
+// The count of sightings of task `alias`.id, as SQL; the filing counts as the first.
+const SEEN = (alias: string): string =>
+  `1 + (SELECT count(*) FROM messages m WHERE m.task_id = ${alias}.id AND m.seen_by IS NOT NULL)`;
+
+// The open triage tasks (not Done or Dropped) of every project not archived, oldest first.
+export function listOpenTriage(db: DatabaseSync): TriageSummary[] {
+  const rows = db
+    .prepare(
+      `SELECT t.id, t.description, t.created_at, p.name AS project, ${SEEN("t")} AS seen
+       FROM tasks t JOIN projects p ON p.id = t.project_id
+       WHERE t.triage = 1 AND t.state NOT IN ('done','dropped') AND p.archived_at IS NULL
+       ORDER BY t.id ASC`,
+    )
+    .all() as { id: number; description: string; created_at: string; project: string; seen: number }[];
+  return rows.map((r) => ({
+    id: r.id,
+    project: r.project,
+    title: taskTitle(r.description),
+    createdAt: r.created_at,
+    seen: Number(r.seen),
+  }));
+}
+
+/**
+ * How many times each triage task's problem was seen (1 for the filing, plus one per
+ * sighting), by task id; tasks that are not triage are left out.
+ */
+export function triageSeenCounts(db: DatabaseSync): Map<number, number> {
+  const rows = db.prepare(`SELECT t.id, ${SEEN("t")} AS seen FROM tasks t WHERE t.triage = 1`).all() as {
+    id: number;
+    seen: number;
+  }[];
+  return new Map(rows.map((r) => [r.id, Number(r.seen)]));
+}
+
+/** How many times a triage task's problem was seen; 0 for a task that is not triage. */
+export function triageSeenCount(db: DatabaseSync, taskId: number): number {
+  const row = db.prepare(`SELECT t.triage, ${SEEN("t")} AS seen FROM tasks t WHERE t.id = ?`).get(taskId) as
+    | { triage: number; seen: number }
+    | undefined;
+  if (row === undefined) throw new UnknownTaskError(taskId);
+  return row.triage === 1 ? Number(row.seen) : 0;
+}
+
+export class NotOpenTriageError extends Error {
+  constructor(taskId: number, reason: "not triage" | "closed") {
+    super(
+      reason === "not triage"
+        ? `Task ${taskId} is not a triage task; sightings are added only to open triage tasks (see triage_list).`
+        : `Task ${taskId} is closed; sightings are added only to open triage tasks (see triage_list). If the problem is still there, file it again with file_triage.`,
+    );
+    this.name = "NotOpenTriageError";
+  }
+}
+
+export class OwnSightingError extends Error {
+  constructor(taskId: number, reason: "self" | "filer" | "again") {
+    super(
+      reason === "self"
+        ? `Task ${taskId} is your own task; a sighting is added to another task.`
+        : reason === "filer"
+          ? `Task ${taskId} was filed by this task; it already counts your sighting.`
+          : `This task has already added a sighting to task ${taskId}; it counts once.`,
+    );
+    this.name = "OwnSightingError";
+  }
+}
+
+/** One open triage task in full, for the agent that reads it (triage_read). */
+export interface TriageDetail extends TriageSummary {
+  description: string;
+  state: TaskState;
+  /** The task that filed it; null when the developer marked it (not possible today). */
+  filedBy: number | null;
+  /** Its sightings, oldest first. */
+  sightings: { by: { id: number; project: string }; body: string; createdAt: string }[];
+}
+
+// One open triage task in full: its description and its sightings. A task that does
+// not exist, is not triage or is closed is refused.
+export function readTriage(db: DatabaseSync, id: number): TriageDetail {
+  const task = getTask(db, id);
+  if (!task.triage) throw new NotOpenTriageError(id, "not triage");
+  if (task.state === "done" || task.state === "dropped") throw new NotOpenTriageError(id, "closed");
+  const sightings = listConversation(db, id).flatMap((m) =>
+    m.seenBy === null ? [] : [{ by: m.seenBy, body: m.body, createdAt: m.createdAt }],
+  );
+  return {
+    id,
+    project: task.project,
+    title: taskTitle(task.description),
+    createdAt: task.createdAt,
+    seen: 1 + sightings.length,
+    description: task.description,
+    state: task.state,
+    filedBy: task.createdBy,
+    sightings,
+  };
+}
+
+// The agent of task `callerId` saw the problem of open triage task `triageId` again
+// (the triage_seen tool): a note recording the caller is added to that task's
+// conversation. Nothing else changes: no state, no notification, no task created.
+// Refused: an empty text or one over MAX_NOTE characters, a task that does not exist,
+// is not triage or is closed, the caller's own task, the task the caller filed, and a
+// second sighting from the same caller, so one agent cannot inflate the count.
+export function addSighting(db: DatabaseSync, callerId: number, triageId: number, text: string): TriageDetail {
+  const body = text.trim();
+  if (body === "" || body.length > MAX_NOTE) throw new NoteTextError(body.length);
+  return inTransaction(db, () => {
+    const task = getTask(db, triageId);
+    if (!task.triage) throw new NotOpenTriageError(triageId, "not triage");
+    if (task.state === "done" || task.state === "dropped") throw new NotOpenTriageError(triageId, "closed");
+    if (triageId === callerId) throw new OwnSightingError(triageId, "self");
+    if (task.createdBy === callerId) throw new OwnSightingError(triageId, "filer");
+    const again = db.prepare("SELECT 1 FROM messages WHERE task_id = ? AND seen_by = ?").get(triageId, callerId);
+    if (again !== undefined) throw new OwnSightingError(triageId, "again");
+    db.prepare("INSERT INTO messages (task_id, kind, body, seen_by) VALUES (?, 'note', ?, ?)").run(triageId, body, callerId);
+    return readTriage(db, triageId);
+  });
+}
+
+// ---- Close descriptions: the safety net of file_triage --------------------------
+// Two descriptions are close when they share at least TRIAGE_CLOSE_MIN_SHARED
+// significant words, and those are at least TRIAGE_CLOSE_MIN_RATIO of the shorter
+// description's significant words. A significant word is a lower-cased run of
+// letters, digits and `._/-` (so a path or a test file is one word), at least three
+// characters long once trimmed of punctuation at its ends, and not a common English
+// word. Simple and explainable; it may miss, and it never blocks a confirmed filing.
+
+/** How many significant words two close descriptions share, at least. */
+export const TRIAGE_CLOSE_MIN_SHARED = 3;
+/** The share of the shorter description's significant words that two close descriptions share, at least. */
+export const TRIAGE_CLOSE_MIN_RATIO = 0.4;
+/** How many close triage tasks the reply of file_triage names, at most. */
+export const MAX_CLOSE_TRIAGE = 3;
+
+const COMMON_WORDS = new Set(
+  (
+    "the and for are but not you all any can had her was one our out has have this that with from they will would " +
+    "there their what when where which while who why how its it's into than then them these those been being were " +
+    "does did doing done also only just more most some such very should could may might must shall about after " +
+    "before because between both each few other same own over under again further once here off down upon onto " +
+    "per via etc nor yet too his him she whom your yours ours itself what's isn't doesn't don't can't won't " +
+    "is was get got gets see seen saw says said say like make makes made one two three use used uses using " +
+    "file task problem wrong instead"
+  ).split(" "),
+);
+
+/** The significant words of a description, each once. */
+export function significantWords(text: string): Set<string> {
+  const words = new Set<string>();
+  for (const raw of text.toLowerCase().match(/[a-z0-9._/-]+/g) ?? []) {
+    const word = raw.replace(/^[._/-]+|[._/-]+$/g, "");
+    if (word.length >= 3 && !COMMON_WORDS.has(word)) words.add(word);
+  }
+  return words;
+}
+
+/** How close two descriptions are: the shared significant words over the shorter one's; 0 when they share too few. */
+export function triageCloseness(a: string, b: string): number {
+  const wa = significantWords(a);
+  const wb = significantWords(b);
+  let shared = 0;
+  for (const w of wa) if (wb.has(w)) shared++;
+  if (shared < TRIAGE_CLOSE_MIN_SHARED) return 0;
+  return shared / Math.min(wa.size, wb.size);
+}
+
+// The open triage tasks (as listOpenTriage) whose description is close to
+// `description`, closest first, at most MAX_CLOSE_TRIAGE.
+export function findCloseTriage(db: DatabaseSync, description: string): TriageSummary[] {
+  const open = listOpenTriage(db);
+  if (open.length === 0) return [];
+  const descriptions = new Map(
+    (
+      db
+        .prepare(`SELECT id, description FROM tasks WHERE id IN (${open.map(() => "?").join(",")})`)
+        .all(...open.map((t) => t.id)) as { id: number; description: string }[]
+    ).map((r) => [r.id, r.description]),
+  );
+  return open
+    .map((t) => ({ t, score: triageCloseness(description, descriptions.get(t.id) ?? "") }))
+    .filter((x) => x.score >= TRIAGE_CLOSE_MIN_RATIO)
+    .sort((x, y) => y.score - x.score || x.t.id - y.t.id)
+    .slice(0, MAX_CLOSE_TRIAGE)
+    .map((x) => x.t);
 }
 
 // Open tasks oldest first; with `closed`, closed ones (Done, Dropped) too. Tasks of
@@ -1659,7 +1876,7 @@ export function addNote(db: DatabaseSync, taskId: number, text: string): void {
   inTransaction(db, () => {
     const task = getTask(db, taskId);
     if (task.state !== "doing") throw new NoteTaskNotDoingError(taskId, task.state);
-    const { n } = db.prepare("SELECT count(*) AS n FROM messages WHERE task_id = ? AND kind = 'note'").get(taskId) as {
+    const { n } = db.prepare("SELECT count(*) AS n FROM messages WHERE task_id = ? AND kind = 'note' AND seen_by IS NULL").get(taskId) as {
       n: number;
     };
     if (n >= MAX_NOTES_PER_TASK) throw new NoteLimitError(taskId);
@@ -1743,6 +1960,8 @@ export interface Message {
   deliveredAt: string | null;
   /** A context message sent to cut in on a working agent (`--now`); false for every other. */
   urgent: boolean;
+  /** A sighting: the task whose agent saw this triage task's problem again (triage_seen); null for every other message. */
+  seenBy: { id: number; project: string } | null;
 }
 
 // A task's conversation: every message, in order.
@@ -1753,6 +1972,7 @@ export function listConversation(db: DatabaseSync, taskId: number): Message[] {
   const rows = db
     .prepare(
       `SELECT q.id, q.task_id, q.kind, q.body, q.decisions, q.created_at, q.answers, q.delivered_at, q.urgent,
+              q.seen_by, (SELECT p.name FROM tasks s JOIN projects p ON p.id = s.project_id WHERE s.id = q.seen_by) AS seen_by_project,
               CASE q.kind WHEN 'question' THEN ${SEQ_Q.replace(/ AS seq$/, "")} END AS seq,
               CASE q.kind WHEN 'question' THEN COALESCE(q.ask_kind, 'question') END AS ask_kind
        FROM messages q WHERE q.task_id = ? ORDER BY q.id ASC`,
@@ -1769,6 +1989,8 @@ export function listConversation(db: DatabaseSync, taskId: number): Message[] {
     ask_kind: AskKind | null;
     decisions: string | null;
     urgent: number;
+    seen_by: number | null;
+    seen_by_project: string | null;
   }[];
   return rows.map((r) => ({
     id: r.id,
@@ -1782,6 +2004,8 @@ export function listConversation(db: DatabaseSync, taskId: number): Message[] {
     answers: r.answers,
     deliveredAt: r.delivered_at,
     urgent: r.urgent === 1,
+    seenBy:
+      r.seen_by === null ? null : { id: r.seen_by, project: r.seen_by_project! },
   }));
 }
 

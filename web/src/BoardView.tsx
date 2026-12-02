@@ -90,7 +90,7 @@ function Card({ task, now }: { task: TaskCard; now: number }) {
       {(task.type !== null || task.filedBy !== null || task.folder !== null || task.model !== null) && (
         <div className="mt-2 flex flex-wrap gap-1 text-xs text-slate-600">
           <TypeBadge type={task.type} className="px-1.5 py-0.5" />
-          <TriageBadge filedBy={task.filedBy} className="px-1.5 py-0.5" />
+          <TriageBadge filedBy={task.filedBy} seen={task.seen} className="px-1.5 py-0.5" />
           {task.folder !== null && (
             <span data-field="folder" className="rounded bg-slate-100 px-1.5 py-0.5 font-mono">
               {task.folder}

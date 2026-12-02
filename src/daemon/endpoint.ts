@@ -24,6 +24,14 @@ import {
   TaskNotInProjectError,
   UnknownTaskError,
   fileTriageTask,
+  addSighting,
+  findCloseTriage,
+  listOpenTriage,
+  NotOpenTriageError,
+  OwnSightingError,
+  readTriage,
+  type TriageDetail,
+  type TriageSummary,
   EmptyDescriptionError,
   EmptyModelError,
   MAX_TASKS_CREATED_BY_TASK,
@@ -107,7 +115,47 @@ export function taskCreatedReply(label: string, dependsOn: readonly TaskRef[] = 
   return `Created task ${label}.${depends} It waits in the backlog until the developer makes it ready; the developer has not been told, so mention it in your ask when it matters.`;
 }
 
-export const FILE_TRIAGE_DESCRIPTION = `File a problem you noticed that is outside your task (a bug, a wrong doc, something worth a look), for the developer to triage, instead of fixing it yourself. Give only the description: what is wrong, where, and how you saw it, written for someone without your context. Switch does the rest: the task is created in the developer's backlog, marked as triage filed by this task, in this task's project and directory, and does not start until the developer makes it ready. Counts towards the ${MAX_TASKS_CREATED_BY_TASK} tasks one task may create. It does not reach the developer: report with ask as usual.`;
+export const FILE_TRIAGE_DESCRIPTION = `File a problem you noticed that is outside your task (a bug, a wrong doc, something worth a look), for the developer to triage, instead of fixing it yourself. Look first: list the open triage tasks with triage_list, and when the problem is already there (the same cause, or the same symptom in the same place, not merely the same file), add what you saw to it with triage_seen instead of filing it again. Give only the description: what is wrong, where, and how you saw it, written for someone without your context. Switch does the rest: the task is created in the developer's backlog, marked as triage filed by this task, in this task's project and directory, and does not start until the developer makes it ready. When the description is close to an open triage task, nothing is filed and the reply names that task: add a sighting with triage_seen if it is the same problem, or call file_triage again with confirm true if it is not. Counts towards the ${MAX_TASKS_CREATED_BY_TASK} tasks one task may create. It does not reach the developer: report with ask as usual.`;
+
+/** What the agent is told about the `confirm` argument of `file_triage`. */
+export const FILE_TRIAGE_CONFIRM_DESCRIPTION =
+  "true: file it even though an open triage task looks close, because you checked and it is a different problem. Leave it out otherwise.";
+
+export const TRIAGE_LIST_DESCRIPTION =
+  "List the open triage tasks of every project (problems agents filed with file_triage; the same problem may have been filed from any project): for each, its number, its first line, when it was filed and how many times it was seen. Read one in full with triage_read. Call it before file_triage, to see whether your problem is already filed.";
+
+export const TRIAGE_READ_DESCRIPTION =
+  "Read one open triage task in full by its number (from triage_list): its whole description and every sighting added to it.";
+
+export const TRIAGE_SEEN_DESCRIPTION = `Say that you saw the problem of an open triage task again, instead of filing it a second time: the same cause, or the same symptom in the same place, not merely the same file. text is a short note: what you saw, where, on which commit, and anything new (a reproduction, a cause, a count), at most ${MAX_NOTE} characters. It is added to that task's conversation and counted as a sighting, which the developer sees. It starts nothing, notifies nobody and does not count towards the tasks this task may create. Once per triage task; not for a task this task filed. It does not reach the developer: mention it in your ask or pull request when it matters.`;
+
+/** The reply to a sighting added by `triage_seen`. */
+export function sightingAddedReply(label: string, seen: number): string {
+  return `Added your sighting to triage task ${label}; it has now been seen ${seen} times. Nothing was filed; the developer has not been told, so mention it in your ask or pull request when it matters.`;
+}
+
+/** The reply of `file_triage` when the description is close to open triage tasks: nothing was filed. */
+export function closeTriageReply(close: readonly TriageSummary[]): string {
+  const lines = close.map((t) => `- ${triageLine(t)}`);
+  return [
+    "Not filed yet: your description is close to these open triage tasks.",
+    ...lines,
+    "Read one with triage_read if unsure. If it is the same problem, add what you saw with triage_seen. If it is a different problem, call file_triage again with the same description and confirm true.",
+  ].join("\n");
+}
+
+/** One open triage task on one line, as triage_list gives it. */
+export function triageLine(t: TriageSummary): string {
+  const seen = t.seen === 1 ? "seen once" : `seen ${t.seen} times`;
+  return `${t.project}#${t.id}: ${t.title} (filed ${t.createdAt}, ${seen})`;
+}
+
+/** One open triage task in full, as triage_read gives it. */
+export function triageText(t: TriageDetail): string {
+  const head = `${triageLine(t)}\nState: ${t.state}${t.filedBy === null ? "" : `; filed by task ${t.filedBy}`}`;
+  const sightings = t.sightings.map((s) => `Seen again by ${s.by.project}#${s.by.id} (${s.createdAt}):\n${s.body}`);
+  return [head, t.description, ...sightings].join("\n\n");
+}
 
 export const EDIT_TASK_DESCRIPTION =
   "Change the description of a task of this task's project, this one included, by its number: the new description replaces the old one whole. Only an open task (not Done or Dropped). Its agent reads the description when the task first starts: a task that has started keeps the one it started with. It does not reach the developer: report with ask as usual.";
@@ -329,10 +377,21 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
   );
   server.registerTool(
     "file_triage",
-    // Strict: the description is all the agent gives, so a state, a project, a
-    // directory or a model is refused rather than ignored.
-    { description: FILE_TRIAGE_DESCRIPTION, inputSchema: z.object({ description: z.string() }).strict() },
-    async ({ description }) => {
+    // Strict: the description is all the agent gives (and confirm), so a state, a
+    // project, a directory or a model is refused rather than ignored.
+    {
+      description: FILE_TRIAGE_DESCRIPTION,
+      inputSchema: z
+        .object({ description: z.string(), confirm: z.boolean().optional().describe(FILE_TRIAGE_CONFIRM_DESCRIPTION) })
+        .strict(),
+    },
+    async ({ description, confirm }) => {
+      // The safety net: a description close to an open triage task files nothing
+      // until the agent confirms it is a different problem.
+      if (confirm !== true && description.trim() !== "") {
+        const close = findCloseTriage(db, description);
+        if (close.length > 0) return { content: [{ type: "text", text: closeTriageReply(close) }] };
+      }
       let task: ReturnType<typeof fileTriageTask>;
       try {
         task = fileTriageTask(db, taskId, description);
@@ -346,6 +405,51 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
         return { content: [{ type: "text", text: err.message }], isError: true };
       }
       return { content: [{ type: "text", text: triageFiledReply(`${task.project}#${task.id}`) }] };
+    },
+  );
+  server.registerTool(
+    "triage_list",
+    { description: TRIAGE_LIST_DESCRIPTION, inputSchema: z.object({}).strict() },
+    async () => {
+      const open = listOpenTriage(db);
+      const text = open.length > 0 ? open.map(triageLine).join("\n") : "There are no open triage tasks.";
+      return { content: [{ type: "text", text }] };
+    },
+  );
+  server.registerTool(
+    "triage_read",
+    { description: TRIAGE_READ_DESCRIPTION, inputSchema: z.object({ task: z.number().int() }).strict() },
+    async ({ task: id }) => {
+      let detail: TriageDetail;
+      try {
+        detail = readTriage(db, id);
+      } catch (err) {
+        if (!(err instanceof UnknownTaskError || err instanceof NotOpenTriageError)) throw err;
+        return { content: [{ type: "text", text: err.message }], isError: true };
+      }
+      return { content: [{ type: "text", text: triageText(detail) }] };
+    },
+  );
+  server.registerTool(
+    "triage_seen",
+    {
+      description: TRIAGE_SEEN_DESCRIPTION,
+      inputSchema: z.object({ task: z.number().int(), text: z.string() }).strict(),
+    },
+    async ({ task: id, text }) => {
+      let detail: TriageDetail;
+      try {
+        detail = addSighting(db, taskId, id, text);
+      } catch (err) {
+        const refused =
+          err instanceof NoteTextError ||
+          err instanceof UnknownTaskError ||
+          err instanceof NotOpenTriageError ||
+          err instanceof OwnSightingError;
+        if (!refused) throw err;
+        return { content: [{ type: "text", text: err.message }], isError: true };
+      }
+      return { content: [{ type: "text", text: sightingAddedReply(`${detail.project}#${detail.id}`, detail.seen) }] };
     },
   );
   server.registerTool(
@@ -393,7 +497,7 @@ function reply(res: ServerResponse, status: number, message: string, headers = {
   res.writeHead(status, { "Content-Type": "text/plain", ...headers }).end(`${message}\n`);
 }
 
-// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`, `edit_task`, `note`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
+// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`, `triage_list`, `triage_read`, `triage_seen`, `edit_task`, `note`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
 export async function startToolEndpoint(
   db: DatabaseSync,
   options: ToolEndpointOptions = {},

@@ -54,6 +54,7 @@ import {
   getTask,
   listAsksForTask,
   listConversation,
+  triageSeenCounts,
   listPullRequests,
   listOpenAsks,
   listPaused,
@@ -930,8 +931,10 @@ async function main(argv: string[]): Promise<number> {
     // Each creator's label; a creator may be outside the list (another project, closed).
     const creators = new Map<number, string>();
     let held;
+    let seen = new Map<number, number>();
     try {
       tasks = listTasks(db, { all, project });
+      seen = triageSeenCounts(db);
       held = listHeld(db);
       anyClosed = !all && tasks.length === 0 && listTasks(db, { all: true, project }).length > 0;
       for (const t of tasks) {
@@ -953,7 +956,10 @@ async function main(argv: string[]): Promise<number> {
     const stateWidth = Math.max(...tasks.map((t) => t.state.length));
     for (const t of tasks) {
       const reason = t.state === "failed" && t.failureReason ? `  (${t.failureReason})` : "";
-      const from = t.createdBy !== null ? `  (${t.triage ? "triage from" : "from"} ${creators.get(t.createdBy)})` : "";
+      // A triage task seen again by other agents says how often.
+      const times = seen.get(t.id) ?? 1;
+      const seenAgain = t.triage && times > 1 ? `, seen ${times} times` : "";
+      const from = t.createdBy !== null ? `  (${t.triage ? "triage from" : "from"} ${creators.get(t.createdBy)}${seenAgain})` : "";
       // A held task: Ready, not started until the tasks named here are Done.
       const holders = held.get(t.id);
       const depends = holders ? `  (depends on ${holders.map(label).join(", ")})` : "";
@@ -1073,7 +1079,9 @@ async function main(argv: string[]): Promise<number> {
     const lines = [`Task ${label(task)} · ${task.state} · created ${localMinute(task.createdAt)}`];
     lines.push(`Project: ${task.project}`);
     if (task.type !== null) lines.push(`Type: ${task.type}`);
-    if (creator) lines.push(task.triage ? `Triage: filed by ${label(creator)}` : `Created by: ${label(creator)}`);
+    const sightings = conversation.filter((m) => m.seenBy !== null).length;
+    const seenTimes = sightings > 0 ? `, seen ${sightings + 1} times` : "";
+    if (creator) lines.push(task.triage ? `Triage: filed by ${label(creator)}${seenTimes}` : `Created by: ${label(creator)}`);
     if (task.failureReason) lines.push(`Failed: ${task.failureReason}`);
     if (dependsOn.length > 0) lines.push(`Depends on: ${dependsOn.map(refWithState).join(", ")}`);
     const waiting = holders.filter((h) => h.state !== "dropped");
@@ -1119,6 +1127,9 @@ async function main(argv: string[]): Promise<number> {
         // action ended if it was at work, else at the start of its next run.
         const handed = m.deliveredAt === null ? "not handed over yet" : `handed over at ${localMinute(m.deliveredAt)}`;
         lines.push("", rule(`Your ${m.urgent ? "urgent " : ""}message (${handed})`), m.body);
+      } else if (m.seenBy !== null) {
+        // A sighting: the agent of another task saw this triage task's problem again.
+        lines.push("", rule(`Seen again by ${m.seenBy.project}#${m.seenBy.id} (${localMinute(m.createdAt)})`), m.body);
       } else {
         // The agent's notes, and Switch's lines (a pause).
         lines.push("", rule(m.kind === "note" ? "Note from the agent" : "Switch"), m.body);
