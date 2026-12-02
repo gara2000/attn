@@ -54,35 +54,45 @@ let refuseNext: { status: number; error: string } | undefined;
 let release: (() => void) | undefined;
 let held = false;
 
-const detail = (taskId: number): TaskDetail => ({
-  id: taskId,
-  project: "demo",
-  state: asks.some((a) => a.taskId === taskId) ? "attention" : "ready",
-  stateSince: new Date().toISOString(),
-  triage: false,
-  filedBy: null,
-  dependsOn: [], neededBy: [], heldBy: [], paused: null, notes: [],
-  createdAt: new Date().toISOString(),
-  title: `Task ${taskId}`,
-  description: `Task ${taskId}`,
-  dir: null,
-  worktree: null,
-  branch: null,
-  model: null,
-  failureReason: null,
-  asks: [
-    {
-      label: `${taskId}-1`,
-      kind: "question",
-      question: `Question of task ${taskId}?`,
-      decisions: asks.flatMap((a) => (a.taskId === taskId && a.label !== null ? a.decisions : [])),
-      createdAt: new Date().toISOString(),
-      ...(asks.some((a) => a.taskId === taskId) ? { answer: null, answeredAt: null } : { answer: "tea", answeredAt: new Date().toISOString() }),
-    },
-  ],
-  docs: [],
-  pullRequests: [],
-});
+const detail = (taskId: number): TaskDetail => {
+  const waiting = asks.find((a) => a.taskId === taskId);
+  const question = {
+    id: 1,
+    kind: "question" as const,
+    label: `${taskId}-1`,
+    askKind: "question" as const,
+    text: `Question of task ${taskId}?`,
+    decisions: waiting?.label != null ? waiting.decisions : [],
+    createdAt: new Date().toISOString(),
+  };
+  return {
+    id: taskId,
+    project: "demo",
+    state: waiting !== undefined ? "attention" : "ready",
+    stateSince: new Date().toISOString(),
+    triage: false,
+    filedBy: null,
+    dependsOn: [], neededBy: [], heldBy: [],
+    createdAt: new Date().toISOString(),
+    title: `Task ${taskId}`,
+    description: `Task ${taskId}`,
+    dir: null,
+    worktree: null,
+    branch: null,
+    model: null,
+    failureReason: null,
+    situation: waiting === undefined ? "notRunning" : waiting.label === null ? "paused" : "question",
+    conversation:
+      waiting !== undefined
+        ? [{ ...question, status: "waiting" }]
+        : [
+            { ...question, status: "answered" },
+            { id: 2, kind: "developer", text: "tea", createdAt: new Date().toISOString(), answers: `${taskId}-1`, urgent: false, handedOver: false, handedOverAt: null },
+          ],
+    docs: [],
+    pullRequests: [],
+  };
+};
 
 beforeEach(() => {
   asks = [];
@@ -167,7 +177,10 @@ describe("the Attention screen", () => {
     const kinds = [...queue().querySelectorAll("[data-ask] [data-field=ask-kind]")].map((b) => b.textContent);
     expect(kinds).toEqual(["question", "plan", "handback"]);
     // Approve stays on every ask, whatever its kind.
-    for (const label of ["3-1", "4-1", "5-1"]) expect(within(item(label)).getByRole("button", { name: "Approve" })).toBeTruthy();
+    for (const label of ["3-1", "4-1", "5-1"]) {
+      expect(within(item(label)).getByRole("button", { name: "Approve" })).toBeTruthy();
+      expect(item(label).querySelector("[data-field=hint]")?.textContent).toBe("Answers the question above");
+    }
   });
 
   it("lists every ask waiting, in the order given, each with its task, a link to it and the question from Markdown", async () => {
@@ -188,7 +201,7 @@ describe("the Attention screen", () => {
     expect(within(second).getByRole("link", { name: "default#7" })).toBeTruthy();
     expect([...second.querySelectorAll(".markdown li")].map((li) => li.textContent)).toEqual(["cats", "dogs"]);
     for (const li of [first, second]) {
-      expect(within(li).getAllByRole("button").map((b) => b.textContent)).toEqual(["Answer", "Approve", "Close task"]);
+      expect(within(li).getAllByRole("button").map((b) => b.textContent)).toEqual(["Send", "Approve", "Close task"]);
     }
   });
 
@@ -202,6 +215,7 @@ describe("the Attention screen", () => {
     expect(entry.querySelector("time")?.textContent).toBe("paused 3 min ago");
     expect(entry.querySelector("[data-field=ask-kind]")).toBeNull();
     expect(within(entry).getAllByRole("button").map((b) => b.textContent)).toEqual(["Send", "Close task"]);
+    expect(entry.querySelector("[data-field=hint]")?.textContent).toBe("Resumes the paused agent");
     // Counted with what waits, and under no kind.
     expect(document.title).toBe("(2) Switch");
     expect(screen.getByRole("button", { name: "All (2)" })).toBeTruthy();
@@ -238,11 +252,11 @@ describe("the Attention screen", () => {
     open();
     await waitFor(() => expect(shown()).toEqual(["3-1", "7-1"]));
     // Nothing to send yet.
-    expect((within(item("3-1")).getByRole("button", { name: "Answer" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(item("3-1")).getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
     type("3-1", "   ");
-    expect((within(item("3-1")).getByRole("button", { name: "Answer" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(item("3-1")).getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
     type("3-1", "tea");
-    press("3-1", "Answer");
+    press("3-1", "Send");
     await waitFor(() => expect(shown()).toEqual(["7-1"]));
     expect(posts).toEqual([{ path: "/api/tasks/3/messages", contentType: "application/json", body: { text: "tea" } }]);
     // The box of the next ask starts empty.
@@ -308,7 +322,7 @@ describe("the Attention screen", () => {
     await waitFor(() => expect(shown()).toEqual(["3-1"]));
     refuseNext = { status: 409, error: "default#3 is closed." };
     type("3-1", "tea, I think");
-    press("3-1", "Answer");
+    press("3-1", "Send");
     expect((await within(item("3-1")).findByRole("alert")).textContent).toBe("default#3 is closed.");
     expect((within(item("3-1")).getByRole("textbox") as HTMLTextAreaElement).value).toBe("tea, I think");
 
@@ -329,7 +343,7 @@ describe("the Attention screen", () => {
     open();
     await waitFor(() => expect(shown()).toEqual(["3-1"]));
     type("3-1", "tea");
-    press("3-1", "Answer");
+    press("3-1", "Send");
     await waitFor(() => expect(release).toBeDefined());
     const box = within(item("3-1"));
     expect((box.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(true);
@@ -478,12 +492,15 @@ describe("the task page's answer box", () => {
   it("answers the open ask from the task page; the answer then shows in the conversation", async () => {
     asks = [ask(3)];
     open("/tasks/3");
-    const box = await screen.findByRole("form", { name: "Answer ask 3-1" });
+    const box = await screen.findByRole("form", { name: "Message to demo#3" });
+    expect(box.querySelector("[data-field=hint]")?.textContent).toBe("Answers the question below");
     fireEvent.change(within(box).getByRole("textbox"), { target: { value: "tea" } });
-    fireEvent.click(within(box).getByRole("button", { name: "Answer" }));
-    await waitFor(() => expect(item("3-1").querySelector("[data-answer]")?.textContent).toContain("tea"));
+    fireEvent.click(within(box).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(document.querySelector("[data-answer='3-1']")?.textContent).toContain("tea"));
     expect(posts).toEqual([{ path: "/api/tasks/3/messages", contentType: "application/json", body: { text: "tea" } }]);
-    expect(screen.queryByRole("form")).toBeNull();
+    // The box stays, for what comes next, empty and saying so.
+    await waitFor(() => expect(box.querySelector("[data-field=hint]")?.textContent).toBe("Kept until the agent next runs"));
+    expect((within(box).getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
     expect(document.title).toMatch(/^\S+#3 .+ · Switch$/);
   });
 
@@ -617,7 +634,7 @@ describe("an ask with decisions", () => {
   it("shows the groups on the task page too", async () => {
     asks = [ask(3, { decisions: DECISIONS })];
     open("/tasks/3");
-    const box = await screen.findByRole("form", { name: "Answer ask 3-1" });
+    const box = await screen.findByRole("form", { name: "Message to demo#3" });
     expect(within(box).getAllByRole("group")).toHaveLength(2);
     fireEvent.click(within(box).getByRole("button", { name: "Accept all recommended" }));
     await waitFor(() => expect(posts).toHaveLength(1));
