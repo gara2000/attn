@@ -277,7 +277,7 @@ describe("Task", () => {
     expect(document.querySelector("[data-field=docs-to-read]")).toBeNull();
   });
 
-  it("lists the pull requests as #number links that open in a new tab, each with its state as GitHub shows it", () => {
+  it("lists the pull requests as owner/repo#number links that open in a new tab, each with its state as GitHub shows it", () => {
     renderTask(detail());
     const rows = within(section("Pull requests")).getAllByRole("listitem");
     expect(
@@ -292,14 +292,19 @@ describe("Task", () => {
         ];
       }),
     ).toEqual([
-      ["#7", "https://github.com/acme/fruit/pull/7", "Merged", "bg-[#8250df]", true],
-      ["#8", "https://github.com/acme/fruit/pull/8", "Open", "bg-[#1f883d]", true],
-      ["#9", "https://github.com/acme/fruit/pull/9", "Closed", "bg-[#cf222e]", true],
+      ["acme/fruit#7", "https://github.com/acme/fruit/pull/7", "Merged", "bg-[#8250df]", true],
+      ["acme/fruit#8", "https://github.com/acme/fruit/pull/8", "Open", "bg-[#1f883d]", true],
+      ["acme/fruit#9", "https://github.com/acme/fruit/pull/9", "Closed", "bg-[#cf222e]", true],
     ]);
     for (const a of section("Pull requests").querySelectorAll("a")) {
       expect(a.target).toBe("_blank");
       expect(a.rel).toBe("noopener noreferrer");
     }
+  });
+
+  it("shows a pull request link that is not a GitHub pull request as it is", () => {
+    renderTask(detail({ pullRequests: [{ url: "https://example.com/merge/3", state: "open" }] }));
+    expect(within(section("Pull requests")).getByRole("link").textContent).toBe("https://example.com/merge/3");
   });
 
   it("has no Docs or Pull requests section when the task has none", () => {

@@ -103,7 +103,8 @@ export const DOC_READ_DESCRIPTION =
 export const DOC_LIST_DESCRIPTION =
   "List the docs of this task's project: number, folder/title, where each belongs (this task, the project, or another task, which you can read but not write), and when it was last written. A project's own docs can be sorted into folders (for example adr for decisions); give folder to list only that folder's docs, without reading every doc.";
 
-export const CREATE_TASK_DESCRIPTION = `Create a new task for Switch: the description says what its agent is to do. It is created in the developer's backlog and does not start until the developer makes it ready. project, dir and model are optional: by default the new task is in this task's project, works in this task's directory, and runs on the default model. A relative dir is taken from this task's directory. depends_on (optional) lists the numbers of existing tasks, this one included, that must be Done before the new task starts: use it when the new task needs an earlier one merged. type (optional) is one of ${TASK_TYPES.map((t) => t.name).join(", ")}; it chooses the new task's routine (feature: plan, build with tests, pull request, in a git repository); leave it out when unsure. To order several tasks, create them in order, naming in each call the numbers earlier replies gave you. At most ${MAX_TASKS_CREATED_BY_TASK} tasks per task. It does not reach the developer: report with ask as usual.`;
+/** create_task's description for the agent of task `taskId`, which it names so that a new task can depend on it. */
+export const createTaskDescription = (taskId: number): string => `Create a new task for Switch: the description says what its agent is to do. It is created in the developer's backlog and does not start until the developer makes it ready. project, dir and model are optional: by default the new task is in this task's project, works in this task's directory, and runs on the default model. A relative dir is taken from this task's directory. depends_on (optional) lists the numbers of existing tasks, this one (number ${taskId}) included, that must be Done before the new task starts: use it when the new task needs an earlier one merged. type (optional) is one of ${TASK_TYPES.map((t) => t.name).join(", ")}; it chooses the new task's routine (feature: plan, build with tests, pull request, in a git repository); leave it out when unsure. To order several tasks, create them in order, naming in each call the numbers earlier replies gave you. At most ${MAX_TASKS_CREATED_BY_TASK} tasks per task. It does not reach the developer: report with ask as usual.`;
 
 /** The reply to a task created by `create_task`; `label` is `<project>#<number>`, `dependsOn` the tasks it depends on. */
 export function taskCreatedReply(label: string, dependsOn: readonly TaskRef[] = []): string {
@@ -336,7 +337,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
   server.registerTool(
     "create_task",
     {
-      description: CREATE_TASK_DESCRIPTION,
+      description: createTaskDescription(taskId),
       // Strict: a misspelt depends_on is refused rather than ignored, which would
       // create a task that does not wait.
       inputSchema: z

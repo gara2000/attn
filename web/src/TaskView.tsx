@@ -797,13 +797,19 @@ function Description({ task }: { task: TaskDetail }) {
   );
 }
 
+/** A pull request's name as GitHub writes it, `owner/repo#91`; any other link as it is. */
+function pullRequestLabel(url: string): string {
+  const m = url.match(/^https?:\/\/[^/]+\/([^/]+)\/([^/]+)\/pull\/(\d+)/);
+  return m ? `${m[1]}/${m[2]}#${m[3]}` : url;
+}
+
 function PullRequests({ pullRequests }: { pullRequests: TaskDetail["pullRequests"] }) {
   return (
     <ul className="flex flex-col gap-1 text-sm">
       {pullRequests.map((pr) => (
         <li key={pr.url} className="flex flex-wrap items-baseline gap-2">
           <a className="break-all text-sky-700 underline" title={pr.url} href={pr.url} target="_blank" rel="noopener noreferrer">
-            {pr.url.match(/\/pull\/(\d+)/)?.[1] !== undefined ? `#${pr.url.match(/\/pull\/(\d+)/)![1]}` : pr.url}
+            {pullRequestLabel(pr.url)}
           </a>
           <PullRequestState state={pr.state} />
         </li>
