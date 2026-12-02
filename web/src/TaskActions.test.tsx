@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
-import { actionsFor, TaskActions } from "./TaskActions.js";
+import { actionsFor, RailActions, TaskActions } from "./TaskActions.js";
 import { Board } from "./BoardView.js";
 import type { ProjectSummary, TaskCard, TaskState } from "./api.js";
 
@@ -168,6 +168,82 @@ describe("TaskActions", () => {
     click("Make ready");
     expect((await screen.findByRole("alert")).textContent).toBe(
       "Task 7 is ready, not in the backlog; only a backlog task can be made ready.",
+    );
+  });
+});
+
+function renderRail(state: TaskState) {
+  return render(
+    <QueryClientProvider client={client()}>
+      <RailActions task={{ id: 7, project: "demo", state, model: null }} />
+    </QueryClientProvider>,
+  );
+}
+
+describe("RailActions", () => {
+  const filled = () => [...document.querySelectorAll("[data-next]")].map((b) => b.textContent);
+
+  it.each([
+    ["backlog", ["Make ready"], ["Make ready", "Close as done", "Drop"]],
+    ["ready", [], ["Close as done", "Drop"]],
+    ["doing", [], []],
+    ["attention", [], ["Close as done", "Drop"]],
+    ["failed", ["Retry"], ["Retry", "Retry from scratch", "Close as done", "Drop"]],
+    ["done", [], []],
+    ["dropped", [], []],
+  ] as const)("in %s shows the filled %j, among %j", (state, next, all) => {
+    renderRail(state);
+    expect(filled()).toEqual(next);
+    expect(screen.queryAllByRole("button").map((b) => b.textContent)).toEqual(all);
+  });
+
+  it("shows Drop in red text, and Close as done quiet", () => {
+    renderRail("ready");
+    expect(screen.getByRole("button", { name: "Drop" }).className).toContain("text-red-700");
+    expect(screen.getByRole("button", { name: "Close as done" }).className).not.toContain("bg-red");
+  });
+
+  it("makes ready, retries and retries from scratch at once", async () => {
+    renderRail("backlog");
+    click("Make ready");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    cleanup();
+    renderRail("failed");
+    click("Retry");
+    await waitFor(() => expect(posts).toHaveLength(2));
+    click("Retry from scratch");
+    await waitFor(() => expect(posts).toHaveLength(3));
+    expect(posts.map((p) => [p.path, p.body])).toEqual([
+      ["/api/tasks/7/ready", {}],
+      ["/api/tasks/7/retry", {}],
+      ["/api/tasks/7/retry", { fresh: true }],
+    ]);
+  });
+
+  it("confirms closing under the button pressed, the buttons staying in place", async () => {
+    renderRail("attention");
+    click("Drop");
+    const drop = document.querySelector("[data-closing=drop]") as HTMLElement;
+    expect(within(drop).getByText("Drop demo#7? It closes as Dropped.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Close as done" })).toBeTruthy();
+    expect(within(document.querySelector("[data-closing=done]") as HTMLElement).queryByRole("group")).toBeNull();
+    click("Cancel");
+    expect(posts).toEqual([]);
+    click("Close as done");
+    const done = document.querySelector("[data-closing=done]") as HTMLElement;
+    expect(within(done).getByText("Close demo#7 as Done?")).toBeTruthy();
+    click("Yes, close as Done");
+    await waitFor(() => expect(posts.map((p) => [p.path, p.body])).toEqual([["/api/tasks/7/close", {}]]));
+  });
+
+  it("shows a refusal beside what was attempted", async () => {
+    refuseNext = { status: 409, error: "An agent is working on task 7; it can be closed once the agent hands it back." };
+    renderRail("ready");
+    click("Close as done");
+    click("Yes, close as Done");
+    const done = document.querySelector("[data-closing=done]") as HTMLElement;
+    expect((await within(done).findByRole("alert")).textContent).toBe(
+      "An agent is working on task 7; it can be closed once the agent hands it back.",
     );
   });
 });

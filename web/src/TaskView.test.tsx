@@ -164,7 +164,7 @@ describe("Task", () => {
   it("lists the details sorted by use: project, model, branch, created; directory and worktree are folded", () => {
     renderTask(detail());
     const shown = Object.fromEntries(
-      [...section("Details").querySelectorAll(":scope > dl dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent?.replace(/Copy$/, "")]),
+      [...section("Details").querySelectorAll(":scope > dl dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent?.replace(/(Copy|✎)$/, "")]),
     );
     expect(shown).toEqual({
       Project: "demo",
@@ -197,7 +197,9 @@ describe("Task", () => {
   it("leaves out the details not recorded, and gives the reason when Failed", () => {
     renderTask(bare());
     expect(section("Details").querySelector("details")).toBeNull();
-    expect([...section("Details").querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["Project", "Created"]);
+    expect([...section("Details").querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["Project", "Model", "Created"]);
+    // No model given: the default, said so.
+    expect(section("Details").querySelectorAll("dd")[1]?.textContent).toBe("default✎");
     cleanup();
     renderTask(bare({ state: "failed", failureReason: "exited without asking" }));
     expect(document.querySelector("[data-field=state]")?.textContent).toBe("Failed");
@@ -397,6 +399,92 @@ describe("the conversation", () => {
       expect(section("Conversation").querySelector("form, textarea, [data-box]"), state).toBeNull();
       cleanup();
     }
+  });
+});
+
+describe("the rail's actions and the details' edits", () => {
+  /** The task, its POSTs recorded and answered with `answer`. */
+  function renderWithPosts(task: TaskDetail, answer: () => Response = () => Response.json({ id: task.id, project: task.project, state: task.state })) {
+    const posts: { path: string; body: unknown }[] = [];
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return Response.json(PROJECTS);
+      posts.push({ path, body: JSON.parse(String(init.body)) });
+      return answer();
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <Task task={task} now={NOW} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    return posts;
+  }
+  const rail = () => screen.getByRole("complementary", { name: "Task rail" });
+
+  it("puts Make ready at the top of the rail, then Close as done and Drop; Move and Change model are not buttons", async () => {
+    renderWithPosts(bare({ state: "backlog" }));
+    await screen.findByRole("button", { name: "Change the project" });
+    const buttons = [...rail().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    expect(buttons.slice(0, 3)).toEqual(["Make ready", "Close as done", "Drop"]);
+    expect(screen.queryByRole("button", { name: "Move to project…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Change model…" })).toBeNull();
+  });
+
+  it("changes the model with the ✎ beside it, starting from the current one; emptied, back to the default", async () => {
+    const posts = renderWithPosts(bare({ state: "attention", model: "sonnet" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change the model" }));
+    const field = within(section("Details")).getByRole("textbox", { name: "Model" }) as HTMLInputElement;
+    expect(field.value).toBe("sonnet");
+    expect(screen.getByText("Used from the next run. Empty: the default model.")).toBeTruthy();
+    fireEvent.change(field, { target: { value: " opus " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/edit", body: { model: "opus" } }]));
+    fireEvent.click(await screen.findByRole("button", { name: "Change the model" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Model" }), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(posts.map((p) => p.body)).toEqual([{ model: "opus" }, { model: null }]));
+  });
+
+  it("says, for a task an agent works on, that the model changes from the next run; a closed task has no ✎ for it", () => {
+    renderWithPosts(bare({ state: "doing" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change the model" }));
+    expect(screen.getByText("The agent at work keeps its model; the new one applies from the next run.")).toBeTruthy();
+    cleanup();
+    renderWithPosts(bare({ state: "done" }));
+    expect(screen.queryByRole("button", { name: "Change the model" })).toBeNull();
+  });
+
+  it("moves the task with the ✎ beside Project, to one of the other active projects", async () => {
+    const posts = renderWithPosts(bare({ state: "done" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Change the project" }));
+    const select = within(section("Details")).getByRole("combobox", { name: "Project to move to" });
+    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["default"]);
+    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/move", body: { project: "default" } }]));
+  });
+
+  it("offers no ✎ beside Project when there is no other active project", async () => {
+    vi.stubGlobal("fetch", async () => Response.json([{ name: "demo", isDefault: true, openTasks: 1 }]));
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <Task task={bare({ state: "backlog" })} now={NOW} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await new Promise((r) => setTimeout(r, 20)); // the projects have been read
+    expect(screen.queryByRole("button", { name: "Change the project" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Change the model" })).toBeTruthy();
+  });
+
+  it("shows a refusal beside the edit that was attempted, keeping the form open", async () => {
+    renderWithPosts(bare({ state: "backlog" }), () => Response.json({ error: "Project default is archived." }, { status: 409 }));
+    fireEvent.click(await screen.findByRole("button", { name: "Change the project" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    const alert = await within(section("Details")).findByRole("alert");
+    expect(alert.textContent).toBe("Project default is archived.");
+    expect(screen.getByRole("combobox", { name: "Project to move to" })).toBeTruthy();
   });
 });
 
