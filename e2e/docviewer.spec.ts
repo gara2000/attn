@@ -41,6 +41,8 @@ async function openTask(page: Page): Promise<number> {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${daemon.url}/tasks/${id}`);
   await expect(page.locator("[data-box]")).toBeVisible({ timeout: 10_000 });
+  // The long description, clipped once the task has asked, opened whole so that the page is tall.
+  await page.getByRole("region", { name: "Description" }).getByRole("button", { name: "Show all" }).click();
   await page.evaluate(() => window.scrollTo(0, 900));
   await expect.poll(() => scrollY(page)).toBe(900);
   return 900;
