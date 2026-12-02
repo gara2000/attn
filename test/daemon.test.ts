@@ -27,12 +27,13 @@ import { ASK_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
 import { CHANNEL_ARGS } from "../src/daemon/channel.js";
 import { firstLine } from "../src/daemon/notify.js";
 import { answerQuestion, askRows, TWO_DECISIONS } from "./asks.js";
+import { agentInstructions } from "../src/daemon/instructions.js";
+import { assembleRoutine, type Block, type Routine } from "../src/daemon/instructions/assemble.js";
+import { AGENT_INSTRUCTIONS } from "../src/daemon/instructions/base.js";
+import { CODE_ROUTINE } from "../src/daemon/instructions/routines/code.js";
 import {
-  AGENT_INSTRUCTIONS,
   RETRY_PROMPT,
-  agentInstructions,
   ciFailureAnswer, conflictAnswer, isAutomaticAnswer,
-  codeRoutine,
   CONTEXT_MESSAGE_HEADING,
   URGENT_MESSAGE_HEADING,
   urgentMessage,
@@ -40,7 +41,9 @@ import {
   pauseMessage,
   contextMessage,
   resumePrompt,
-} from "../src/daemon/instructions.js";
+} from "../src/daemon/messages.js";
+
+const codeRoutine = (branch: string) => assembleRoutine(CODE_ROUTINE, branch);
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const ENV_KEYS = [
@@ -1133,6 +1136,46 @@ describe("daemon and git worktrees", () => {
 });
 
 describe("agent instructions", () => {
+  // The text as an agent reads it, byte for byte. A change of wording changes these files too.
+  it.each([
+    ["base.txt", undefined],
+    ["code-routine.txt", "switch/task-1"],
+  ])("is exactly the text of test/fixtures/instructions/%s", (file, branch) => {
+    const expected = readFileSync(join(import.meta.dirname, "fixtures", "instructions", file));
+    const text = agentInstructions(branch);
+    expect(text).toBe(expected.toString("utf8")); // first: it shows where they differ
+    expect(Buffer.from(text, "utf8").equals(expected)).toBe(true);
+  });
+
+  it("numbers a routine's steps in the order it names them, references included", () => {
+    const last: Block = { name: "last", text: ({ branch }) => `End on ${branch}.` };
+    const first: Block = { name: "first", text: ({ next, stepOf }) => `Go to ${next()}, end at ${stepOf(last)}.` };
+    const middle: Block = { name: "middle", text: () => "Work." };
+    const routine = (steps: Block[]): Routine => ({
+      opening: ({ branch }) => `On ${branch}:`,
+      steps,
+      closing: ({ stepOf }) => `Again from ${stepOf(first)}.`,
+    });
+    expect(assembleRoutine(routine([first, middle, last]), "b")).toBe(
+      "On b:\n\n1. Go to 2, end at 3.\n2. Work.\n3. End on b.\n\nAgain from 1.",
+    );
+    expect(assembleRoutine(routine([middle, first, last]), "b")).toBe(
+      "On b:\n\n1. Work.\n2. Go to 3, end at 3.\n3. End on b.\n\nAgain from 2.",
+    );
+    expect(() => assembleRoutine(routine([first, middle]), "b")).toThrow(/refers to the step "last", which it does not have/);
+    expect(() => assembleRoutine(routine([last, first]), "b")).toThrow(/"first" refers to the next step, but it is the last/);
+  });
+
+  it("has no step number written in a block or in the code routine's own text", () => {
+    // The same blocks one place later: every number in the text moves by one.
+    const blank: Block = { name: "blank", text: () => "Nothing." };
+    const shifted = assembleRoutine({ ...CODE_ROUTINE, steps: [blank, ...CODE_ROUTINE.steps] }, "b");
+    const plus = codeRoutine("b")
+      .replace(/^(\d)\. /gm, (_, n) => `${Number(n) + 1}. `)
+      .replace(/step (\d)/g, (_, n) => `step ${Number(n) + 1}`);
+    expect(shifted.replace("1. Nothing.\n", "")).toBe(plus);
+  });
+
   it("names the note tool by its real name, says when to use it, and that it is no ask", () => {
     expect(AGENT_INSTRUCTIONS).toContain("use `note` (`mcp__switch__note`): to acknowledge a message the developer sent while you worked");
     expect(AGENT_INSTRUCTIONS).toContain("for a milestone the task asked to be told about");

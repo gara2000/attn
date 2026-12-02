@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
 import { AnswerBox, AskKindBadge } from "./AnswerBox.js";
@@ -25,32 +25,97 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Facts({ task }: { task: TaskDetail }) {
-  const open = task.state !== "done" && task.state !== "dropped";
-  const facts: { name: string; value: ReactNode; mono?: boolean }[] = [
+const open = (task: TaskDetail) => task.state !== "done" && task.state !== "dropped";
+
+/** A value that can be put on the clipboard with one click. */
+function CopyButton({ what, value }: { what: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      aria-label={`Copy the ${what}`}
+      title={`Copy the ${what}`}
+      className="ml-2 rounded border border-slate-300 px-1 text-xs text-slate-600 hover:bg-slate-100"
+      onClick={() => {
+        void navigator.clipboard?.writeText(value).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        });
+      }}
+    >
+      {copied ? "Copied" : "Copy"}
+    </button>
+  );
+}
+
+type Fact = { name: string; value: ReactNode; mono?: boolean; copy?: string };
+
+function FactList({ facts }: { facts: Fact[] }) {
+  return (
+    <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
+      {facts.map(({ name, value, mono, copy }) => (
+        <div key={name} className="contents">
+          <dt className="text-slate-500">{name}</dt>
+          <dd className={`break-all ${mono ? "font-mono text-xs leading-5" : ""}`}>
+            {value}
+            {copy !== undefined && <CopyButton what={name.toLowerCase()} value={copy} />}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Sorted by use: project, model, branch and creation time show; directory and worktree are folded. */
+function Details({ task }: { task: TaskDetail }) {
+  const shown: Fact[] = [
     { name: "Project", value: task.project },
-    ...(task.dir !== null ? [{ name: "Directory", value: task.dir, mono: true }] : []),
-    ...(task.worktree !== null ? [{ name: "Worktree", value: task.worktree, mono: true }] : []),
-    ...(task.branch !== null ? [{ name: "Branch", value: task.branch, mono: true }] : []),
     ...(task.model !== null ? [{ name: "Model", value: task.model }] : []),
+    ...(task.branch !== null ? [{ name: "Branch", value: task.branch, mono: true, copy: task.branch }] : []),
     { name: "Created", value: <time dateTime={task.createdAt}>{local(task.createdAt)}</time> },
-    ...(task.dependsOn.length > 0 ? [{ name: "Depends on", value: <DependsOn task={task} open={open} /> }] : []),
-    ...(task.neededBy.length > 0 ? [{ name: "Needed by", value: <NeededBy task={task} /> }] : []),
-    ...(task.failureReason !== null ? [{ name: "Failed", value: task.failureReason }] : []),
+  ];
+  const folded: Fact[] = [
+    ...(task.dir !== null ? [{ name: "Directory", value: task.dir, mono: true, copy: task.dir }] : []),
+    ...(task.worktree !== null ? [{ name: "Worktree", value: task.worktree, mono: true, copy: task.worktree }] : []),
   ];
   return (
     <>
-      <dl className="mt-4 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
-        {facts.map(({ name, value, mono }) => (
-          <div key={name} className="contents">
-            <dt className="text-slate-500">{name}</dt>
-            <dd className={`break-all ${mono ? "font-mono text-xs leading-5" : ""} ${name === "Failed" ? "text-red-700" : ""}`}>
-              {value}
+      <FactList facts={shown} />
+      {folded.length > 0 && (
+        <details className="mt-2 text-sm">
+          <summary className="cursor-pointer text-slate-600">{folded.map((f) => f.name).join(", ")}</summary>
+          <div className="mt-1">
+            <FactList facts={folded} />
+          </div>
+        </details>
+      )}
+    </>
+  );
+}
+
+function Dependencies({ task }: { task: TaskDetail }) {
+  const isOpen = open(task);
+  return (
+    <>
+      <dl className="flex flex-col gap-2 text-sm">
+        {task.dependsOn.length > 0 && (
+          <div>
+            <dt className="text-slate-500">Depends on</dt>
+            <dd>
+              <DependsOn task={task} open={isOpen} />
             </dd>
           </div>
-        ))}
+        )}
+        {task.neededBy.length > 0 && (
+          <div>
+            <dt className="text-slate-500">Needed by</dt>
+            <dd>
+              <NeededBy task={task} />
+            </dd>
+          </div>
+        )}
       </dl>
-      {open && <AddDependency task={task} />}
+      {isOpen && <AddDependency task={task} />}
     </>
   );
 }
@@ -158,22 +223,24 @@ function Conversation({ task }: { task: TaskDetail }) {
   );
 }
 
-function Docs({ task }: { task: TaskDetail }) {
-  const { docs } = task;
+function Docs({ task, now }: { task: TaskDetail; now: number }) {
+  const docs = [...task.docs].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   return (
     <ul className="flex flex-col gap-2">
       {docs.map((doc) => (
         <li key={doc.id} data-doc={doc.id}>
           {/* Closed at first; opening shows the doc rendered, here on the page. */}
           <details className="rounded border border-slate-200">
-            <summary className="cursor-pointer px-3 py-2 text-sm">
+            <summary className="cursor-pointer px-2 py-1.5 text-sm">
               <span className="font-medium">{doc.title}</span>{" "}
               <span className="text-xs text-slate-500">
-                doc {doc.id} · last written by {doc.writtenBy === "agent" ? "the agent" : "you"},{" "}
-                <time dateTime={doc.updatedAt}>{local(doc.updatedAt)}</time>
+                {doc.writtenBy === "agent" ? "agent" : "you"} ·{" "}
+                <time dateTime={doc.updatedAt} title={local(doc.updatedAt)}>
+                  {age(doc.updatedAt, now)} ago
+                </time>
               </span>
             </summary>
-            <div className="border-t border-slate-200 p-3">
+            <div className="border-t border-slate-200 p-2">
               <Markdown text={doc.body} />
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 {/* Editing returns here: the task page goes along with the link. */}
@@ -310,8 +377,8 @@ function PullRequests({ pullRequests }: { pullRequests: TaskDetail["pullRequests
     <ul className="flex flex-col gap-1 text-sm">
       {pullRequests.map((pr) => (
         <li key={pr.url} className="flex flex-wrap items-baseline gap-2">
-          <a className="break-all text-sky-700 underline" href={pr.url} target="_blank" rel="noopener noreferrer">
-            {pr.url}
+          <a className="break-all text-sky-700 underline" title={pr.url} href={pr.url} target="_blank" rel="noopener noreferrer">
+            {pr.url.match(/\/pull\/(\d+)/)?.[1] !== undefined ? `#${pr.url.match(/\/pull\/(\d+)/)![1]}` : pr.url}
           </a>
           <PullRequestState state={pr.state} />
         </li>
@@ -320,28 +387,36 @@ function PullRequests({ pullRequests }: { pullRequests: TaskDetail["pullRequests
   );
 }
 
-/** Everything about one task, top to bottom: heading, facts, description, pull requests, docs (each with Edit and Delete), conversation. */
+/** Whether the window is at least 1024px wide, where the rail sits beside the main column. */
+const WIDE = "(min-width: 1024px)";
+function useWide(): boolean {
+  return useSyncExternalStore(
+    (notify) => {
+      const query = typeof window.matchMedia === "function" ? window.matchMedia(WIDE) : null;
+      query?.addEventListener("change", notify);
+      return () => query?.removeEventListener("change", notify);
+    },
+    () => (typeof window.matchMedia === "function" ? window.matchMedia(WIDE).matches : true),
+  );
+}
+
+/**
+ * Everything about one task, in two columns on a wide window: the main column (heading, description,
+ * conversation) and a rail that stays in view (actions, details, dependencies, pull requests, docs).
+ * Below 1024px the rail comes above the main column, its details folded in one `<details>`.
+ */
 export function Task({ task, now }: { task: TaskDetail; now: number }) {
-  return (
-    <article className="max-w-4xl">
-      <div data-state-bar={task.state} className={`h-1 rounded-t ${stateBar(task.state)}`} />
-      <header className="mt-2 flex flex-wrap items-baseline gap-3">
-        <h1 className="font-mono text-xl font-semibold">
-          {task.project}#{task.id}
-        </h1>
-        <StatePill state={task.state} held={task.state === "ready" && task.heldBy.length > 0} paused={task.paused !== null} />
-        <TriageBadge filedBy={task.filedBy} className="px-2 py-0.5 text-sm font-medium" />
-        <time className="text-sm text-slate-500" dateTime={task.stateSince} title={local(task.stateSince)}>
-          for {age(task.stateSince, now)}
-        </time>
-      </header>
-      <div className="mt-3">
-        <TaskActions task={task} />
-      </div>
-      <Facts task={task} />
-      <Section title="Description">
-        <Description task={task} />
+  const wide = useWide();
+  const rest = (
+    <>
+      <Section title="Details">
+        <Details task={task} />
       </Section>
+      {(task.dependsOn.length > 0 || task.neededBy.length > 0 || open(task)) && (
+        <Section title="Dependencies">
+          <Dependencies task={task} />
+        </Section>
+      )}
       {task.pullRequests.length > 0 && (
         <Section title="Pull requests">
           <PullRequests pullRequests={task.pullRequests} />
@@ -349,12 +424,56 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
       )}
       {task.docs.length > 0 && (
         <Section title="Docs">
-          <Docs task={task} />
+          <Docs task={task} now={now} />
         </Section>
       )}
-      <Section title="Conversation">
-        <Conversation task={task} />
-      </Section>
+    </>
+  );
+  return (
+    <article className="grid grid-cols-1 gap-x-8 lg:max-w-[76rem] lg:grid-cols-[minmax(0,56rem)_20rem]">
+      <header className="lg:col-start-1 lg:row-start-1">
+        <div data-state-bar={task.state} className={`mb-2 h-1 rounded ${stateBar(task.state)}`} />
+        <div className="flex flex-wrap items-baseline gap-3">
+          <h1 className="font-mono text-xl font-semibold">
+            {task.project}#{task.id}
+          </h1>
+          <StatePill state={task.state} held={task.state === "ready" && task.heldBy.length > 0} paused={task.paused !== null} />
+          <TriageBadge filedBy={task.filedBy} className="px-2 py-0.5 text-sm font-medium" />
+          <time className="text-sm text-slate-500" dateTime={task.stateSince} title={local(task.stateSince)}>
+            for {age(task.stateSince, now)}
+          </time>
+        </div>
+        <p data-field="title" className="mt-1 text-lg">
+          {task.title}
+        </p>
+      </header>
+      <aside
+        aria-label="Task rail"
+        className="mt-3 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-0 lg:max-h-[calc(100vh-2rem)] lg:self-start lg:overflow-y-auto lg:sticky lg:top-4"
+      >
+        <TaskActions task={task} />
+        {task.failureReason !== null && (
+          <p data-field="failed" className="mt-3 break-words text-sm text-red-700">
+            Failed: {task.failureReason}
+          </p>
+        )}
+        {wide ? (
+          rest
+        ) : (
+          <details className="mt-3 rounded border border-slate-200 px-3 py-2">
+            <summary className="cursor-pointer text-sm font-medium">Details</summary>
+            {rest}
+          </details>
+        )}
+      </aside>
+      <div className="lg:col-start-1 lg:row-start-2">
+        <Section title="Description">
+          <Description task={task} />
+        </Section>
+        <Section title="Conversation">
+          <Conversation task={task} />
+        </Section>
+      </div>
     </article>
   );
 }
