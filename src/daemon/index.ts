@@ -40,6 +40,7 @@ import {
   type ClaimedTask,
   type KeptMessage,
   type Task,
+  taskType,
 } from "../core/index.js";
 import { DEFAULT_MAX_AGENTS, isAlive, pagePortFrom, removeDaemonInfo, writeDaemonInfo } from "./control.js";
 import type { PageListener } from "./page.js";
@@ -349,6 +350,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // Where the agent of a task whose directory exists runs: in the task's worktree
   // when its directory is in a git repository, created on the first run that finds
   // none recorded, else in the directory itself. Also the worktree's branch, if any.
+  // A task whose type works on a branch fails when its directory is in no repository.
   // Undefined when the task failed.
   async function workingDirectory(
     task: ClaimedTask,
@@ -358,7 +360,12 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     let worktree = task.worktree;
     let branch = task.branch;
     if (worktree === null) {
-      if (repo === undefined) return { cwd: dir };
+      if (repo === undefined) {
+        const type = task.type !== null ? taskType(task.type) : undefined;
+        if (type?.worktree !== "branch") return { cwd: dir };
+        fail(task.id, `a ${type.name} task needs a git repository: ${dir} is not in one`);
+        return undefined;
+      }
       worktree = join(home, "worktrees", `task-${task.id}`);
       branch = `switch/task-${task.id}`;
       try {
@@ -485,8 +492,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     );
     const args = ["-p", ...CHANNEL_ARGS, "--dangerously-skip-permissions"];
     if (model) args.push("--model", model);
-    // The same text on every run of the task: the code routine too when it has a worktree.
-    args.push("--append-system-prompt", agentInstructions(branch), "--mcp-config", mcpConfig);
+    // The same text on every run of the task: its type's routine, or with no type the
+    // code routine when it has a worktree.
+    args.push("--append-system-prompt", agentInstructions(branch, task.type), "--mcp-config", mcpConfig);
     args.push(continues ? "--resume" : "--session-id", sessionId);
 
     const child = spawn(process.env.SWITCH_CLAUDE_BIN || "claude", args, {
