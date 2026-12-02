@@ -1,18 +1,25 @@
 # Working in Switch
 
-Rules and commands for agents. What Switch is: [README.md](README.md). How it is built: [ARCHITECTURE.md](ARCHITECTURE.md).
+Rules and commands for agents.
+What Switch is: [README.md](README.md).
+How it is built: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Read before working
 
-- [ARCHITECTURE.md](ARCHITECTURE.md), including the loop at its top. Every change serves one step of that loop.
-- The decisions: the list in ARCHITECTURE.md (up to 1 Dec 2026, where ADR 0001 to ADR 0007 are named) and, after it, one file each in `decisions/` (`cat decisions/*.md`). The full text of each ADR is a project doc in the folder `adr` of the default project: read it with `switch doc list --folder adr` and `switch doc show`, or, as an agent, with `doc_list` and `doc_read`.
+- [ARCHITECTURE.md](ARCHITECTURE.md), including the loop at its top.
+  Every change serves one step of that loop.
+- The decisions: the list in ARCHITECTURE.md (up to 1 Dec 2026, where ADR 0001 to ADR 0007 are named) and, after it, one file each in `decisions/` (`cat decisions/*.md`).
+  The full text of each ADR is a project doc in the folder `adr` of the default project: read it with `switch doc list --folder adr` and `switch doc show`, or, as an agent, with `doc_list` and `doc_read`.
 
 ## How work is done
 
-- One task is one vertical slice: one behaviour a person can run and see. If it cannot be demonstrated, stop and say the task is too big.
+- One task is one vertical slice: one behaviour a person can run and see.
+  If it cannot be demonstrated, stop and say the task is too big.
 - One pull request per task, small enough to review in one sitting.
-- Do not add a component, a dependency, or a tool that the task did not ask for. Propose it in the pull request description instead.
-- Do not decide architecture. Where a choice is needed (a library, a storage format, a boundary), stop and ask, with two or three options and a recommendation.
+- Do not add a component, a dependency, or a tool that the task did not ask for.
+  Propose it in the pull request description instead.
+- Do not decide architecture.
+  Where a choice is needed (a library, a storage format, a boundary), stop and ask, with two or three options and a recommendation.
 - Problems noticed outside the task are not fixed: look at the open triage tasks first (`triage_list`), add a sighting with `triage_seen` to one that is the same problem, file each new one with `file_triage` (a Backlog task marked triage), and list them in the pull request description, for information, saying that tasks were filed.
 
 ## Every pull request
@@ -29,28 +36,87 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Install: `npm install`
 - Build: `npm run build`
 - Test: `npm test` (the CLI tests run `dist/cli.js`, so build first)
-- Check Claude Code's input protocol: `npm run check:claude` (by hand, never in `npm test` or CI: it starts the real `claude` on a cheap model, `SWITCH_CHECK_MODEL` or haiku, and says which facts `src/daemon/channel.ts` relies on hold, interrupts included). Run it after every Claude Code upgrade, and before changing that module.
+- Check Claude Code's input protocol: `npm run check:claude` (by hand, never in `npm test` or CI: it starts the real `claude` on a cheap model, `SWITCH_CHECK_MODEL` or haiku, and says which facts `src/daemon/channel.ts` relies on hold, interrupts included).
+  Run it after every Claude Code upgrade, and before changing that module.
 - Typecheck: `npm run typecheck` (both tsconfigs: `tsconfig.json` for `src/`, `web/tsconfig.json` for `web/` and `e2e/`)
-- Web page: `npm run build` puts it in `dist/web`, served by the daemon. `npm run dev:web` runs Vite's server with live reload, forwarding `/api` to a daemon already running on `SWITCH_PORT` (default 4747). Component tests (`web/**/*.test.tsx`, jsdom) run in `npm test`.
-- Browser flows: `npm run test:e2e` (Playwright, Chromium; build first, and `npx playwright install chromium` once). `npm test` never needs a browser.
-- Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball). Agents never run it: upgrading the installed copy is the developer's action. `switch --version` says which build is installed.
-- Run the CLI: `node dist/cli.js <command>` (`task create|list|show|tell|pause|ready|move|edit|close|retry|watch`, `ask list|show`, `project add|list|rename|archive|restore|remove`, `doc add|list|show|edit|remove`, `stats`, `start`, `stop`, `status`, `daemon`). A task can have a type (`task create --type feature`; `task edit <task-id> --type <name>` or `--no-type`, until it first starts; the types are in `src/core/task-types.ts`: `feature`, `bugfix`, `investigation` and `design`, the last two working in a worktree with no branch, removed with whatever is in it when the task closes). A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it); a Ready task never started is held, not started, until each is Done. Set `SWITCH_HOME` to a throwaway directory to keep data out of `~/.switch`.
-- Run the daemon: `node dist/cli.js start [--max-agents <n>]` (background, output in `$SWITCH_HOME/daemon.log`), `node dist/cli.js status`, `node dist/cli.js stop`; or `node dist/cli.js daemon` in the foreground, where Ctrl-C stops it. Each agent runs with full permissions in its task's directory (`task create --dir <path>`, default the directory `task create` is run in), so create test tasks in an empty scratch directory.
-- Environment variables: `SWITCH_HOME` (data directory, default `~/.switch`; `vitest.config.ts` points it at a throwaway directory for every test run, removed when the run ends, so a test that sets no home never reaches `~/.switch`, and a test that sets its own puts back `RUN_HOME` from `test/run-home.ts`, never deletes the variable); `SWITCH_DAEMONS_DIR` (the directory of the user's list of running daemons, default `~/.local/state/switch/daemons`; `vitest.config.ts` and `e2e/switch.ts` set it, and a daemon started by hand for a test sets it too, so that `stop --others` run there never stops the developer's daemon); `SWITCH_MODEL` (model for tasks created without `--model`, default: Claude Code's own); `SWITCH_PORT` (the web page's port, default 4747; `0` takes any free port, and `vitest.config.ts` sets that for every test run so tests never take 4747); `SWITCH_MAX_AGENTS` (how many agents the daemon runs at the same time, default 10; `--max-agents` on `start` and `daemon` wins over it); `SWITCH_CLAUDE_BIN` (program to run instead of `claude`; tests point it at `test/fixtures/fake-agent.mjs`); `SWITCH_GH_BIN` (program to run instead of `gh`; tests point it at `test/fixtures/fake-gh.mjs`); `SWITCH_NOTIFY=off` (the daemon sends no notifications; `vitest.config.ts` sets it for every test run); `SWITCH_KEEP_AWAKE=off` (the daemon does not keep the Mac awake; `vitest.config.ts` sets it for every test run; `SWITCH_KEEP_AWAKE_CMD` replaces `caffeinate`, tests point it at `test/fixtures/fake-keep-awake.mjs`); `SWITCH_NOTIFY_CMD` (program the daemon runs instead of the system notifier, with two arguments: the title and the message; tests point it at `test/fixtures/fake-notifier.mjs`).
-- Agent tools, served by the daemon: `ask` (`mcp__switch__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires), `pull_request` (`mcp__switch__pull_request`, registers a pull request link on the calling task), the docs tools `doc_write`, `doc_read`, `doc_list` (`mcp__switch__doc_*`, reaching the calling task's project), `create_task` (`mcp__switch__create_task`, creates a Backlog task recording the calling task as its creator; `depends_on` lists the numbers of the tasks it depends on, `type` its type), `file_triage` (`mcp__switch__file_triage`, files a Backlog task marked triage from a description alone; when the description is close to an open triage task it files nothing and names it, unless `confirm` is true), `triage_list`, `triage_read` and `triage_seen` (`mcp__switch__triage_*`: the open triage tasks of every project, one in full, and a sighting added to one, a note in its conversation recording the calling task, from which the count of sightings is worked out), `edit_task` (`mcp__switch__edit_task`, changes the description of an open task of the calling task's project), and `note` (`mcp__switch__note`, adds a line to the calling task's conversation without stopping the agent).
+- Web page: `npm run build` puts it in `dist/web`, served by the daemon.
+  `npm run dev:web` runs Vite's server with live reload, forwarding `/api` to a daemon already running on `SWITCH_PORT` (default 4747).
+  Component tests (`web/**/*.test.tsx`, jsdom) run in `npm test`.
+- Browser flows: `npm run test:e2e` (Playwright, Chromium; build first, and `npx playwright install chromium` once).
+  `npm test` never needs a browser.
+- Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball).
+  Agents never run it: upgrading the installed copy is the developer's action.
+  `switch --version` says which build is installed.
+- Run the CLI: `node dist/cli.js <command>`.
+  Set `SWITCH_HOME` to a throwaway directory to keep data out of `~/.switch`.
+  The commands:
+  - `task create|list|show|tell|pause|ready|move|edit|close|retry|watch`
+  - `ask list|show`
+  - `project add|list|rename|archive|restore|remove`
+  - `doc add|list|show|edit|remove`
+  - `stats`
+  - `start`
+  - `stop`
+  - `status`
+  - `daemon`
+- A task can have a type (`task create --type feature`; `task edit <task-id> --type <name>` or `--no-type`, until it first starts).
+  The types are in `src/core/task-types.ts`, the last two working in a worktree with no branch, removed with whatever is in it when the task closes:
+  - `feature`
+  - `bugfix`
+  - `investigation`
+  - `design`
+- A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
+  A Ready task never started is held, not started, until each is Done.
+- Run the daemon: `node dist/cli.js start [--max-agents <n>]` (background, output in `$SWITCH_HOME/daemon.log`), `node dist/cli.js status`, `node dist/cli.js stop`; or `node dist/cli.js daemon` in the foreground, where Ctrl-C stops it.
+  Each agent runs with full permissions in its task's directory (`task create --dir <path>`, default the directory `task create` is run in), so create test tasks in an empty scratch directory.
+- Environment variables:
+  - `SWITCH_HOME` (data directory, default `~/.switch`; `vitest.config.ts` points it at a throwaway directory for every test run, removed when the run ends, so a test that sets no home never reaches `~/.switch`, and a test that sets its own puts back `RUN_HOME` from `test/run-home.ts`, never deletes the variable)
+  - `SWITCH_DAEMONS_DIR` (the directory of the user's list of running daemons, default `~/.local/state/switch/daemons`; `vitest.config.ts` and `e2e/switch.ts` set it, and a daemon started by hand for a test sets it too, so that `stop --others` run there never stops the developer's daemon)
+  - `SWITCH_MODEL` (model for tasks created without `--model`, default: Claude Code's own)
+  - `SWITCH_PORT` (the web page's port, default 4747; `0` takes any free port, and `vitest.config.ts` sets that for every test run so tests never take 4747)
+  - `SWITCH_MAX_AGENTS` (how many agents the daemon runs at the same time, default 10; `--max-agents` on `start` and `daemon` wins over it)
+  - `SWITCH_CLAUDE_BIN` (program to run instead of `claude`; tests point it at `test/fixtures/fake-agent.mjs`)
+  - `SWITCH_GH_BIN` (program to run instead of `gh`; tests point it at `test/fixtures/fake-gh.mjs`)
+  - `SWITCH_NOTIFY=off` (the daemon sends no notifications; `vitest.config.ts` sets it for every test run)
+  - `SWITCH_KEEP_AWAKE=off` (the daemon does not keep the Mac awake; `vitest.config.ts` sets it for every test run; `SWITCH_KEEP_AWAKE_CMD` replaces `caffeinate`, tests point it at `test/fixtures/fake-keep-awake.mjs`)
+  - `SWITCH_NOTIFY_CMD` (program the daemon runs instead of the system notifier, with two arguments: the title and the message; tests point it at `test/fixtures/fake-notifier.mjs`)
+- Agent tools, served by the daemon:
+  - `ask` (`mcp__switch__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires)
+  - `pull_request` (`mcp__switch__pull_request`, registers a pull request link on the calling task)
+  - the docs tools `doc_write`, `doc_read`, `doc_list` (`mcp__switch__doc_*`, reaching the calling task's project)
+  - `create_task` (`mcp__switch__create_task`, creates a Backlog task recording the calling task as its creator; `depends_on` lists the numbers of the tasks it depends on, `type` its type)
+  - `file_triage` (`mcp__switch__file_triage`, files a Backlog task marked triage from a description alone; when the description is close to an open triage task it files nothing and names it, unless `confirm` is true)
+  - `triage_list`, `triage_read` and `triage_seen` (`mcp__switch__triage_*`: the open triage tasks of every project, one in full, and a sighting added to one, a note in its conversation recording the calling task, from which the count of sightings is worked out)
+  - `edit_task` (`mcp__switch__edit_task`, changes the description of an open task of the calling task's project)
+  - `note` (`mcp__switch__note`, adds a line to the calling task's conversation without stopping the agent)
 
 ## Conventions
 
-- Everything that speaks Claude Code's input protocol (the launch arguments for it, the lines written to the agent, the reading of its output for echoes and the result line) lives in `src/daemon/channel.ts` and nowhere else. `test/fixtures/fake-agent.mjs` speaks the same protocol: a change to one is a change to the other.
-- A test stops no daemon by hand for safety's sake: `test/daemons.ts` (through `test/setup.ts`, `test/global-setup.ts` and `e2e/global-setup.ts`) finds and stops every daemon a run started, at the end of each test and of the run, however the run ends, and fails the run if one is left. A test that runs a process with an environment of its own keeps `process.env` in it, which is how its daemons are recognised.
+- Everything that speaks Claude Code's input protocol (the launch arguments for it, the lines written to the agent, the reading of its output for echoes and the result line) lives in `src/daemon/channel.ts` and nowhere else.
+  `test/fixtures/fake-agent.mjs` speaks the same protocol: a change to one is a change to the other.
+- A test stops no daemon by hand for safety's sake: `test/daemons.ts` (through `test/setup.ts`, `test/global-setup.ts` and `e2e/global-setup.ts`) finds and stops every daemon a run started, at the end of each test and of the run, however the run ends, and fails the run if one is left.
+  A test that runs a process with an environment of its own keeps `process.env` in it, which is how its daemons are recognised.
 - The daemon runs `gh` only through `src/daemon/github.ts`, as it runs `git` only through `src/daemon/git.ts`.
 - A routine's text depends only on where its agent works (`Place` in `src/daemon/instructions/assemble.ts`: a worktree or not, its branch or none), never on the task: `test/fixtures/instructions/` holds one file per routine and place (`code-routine.txt`, `investigation-routine.txt` and `design-routine.txt` in a worktree, `investigation-routine-directory.txt` and `design-routine-directory.txt` in the task's directory).
-- The types of task live in `src/core/task-types.ts`, one entry each (its name, the key of its routine, what it hands back, its kind of worktree); `src/daemon/instructions.ts` maps a routine's key to its text. The store records only a task's type's name.
-- The agent's instruction text (appended to its system prompt) lives in `src/daemon/instructions/` and nowhere else: the base every agent gets (`base.ts`), the blocks, each a step written once (`blocks/`, one file each), and one file per routine, naming its blocks in order (`routines/`). `src/daemon/instructions.ts` only chooses. A block never writes a step's number: it takes it from the assembler (`stepOf`, `next`). The prompts, automatic answers and message headings live in `src/daemon/messages.ts`.
+- The types of task live in `src/core/task-types.ts`, one entry each (its name, the key of its routine, what it hands back, its kind of worktree); `src/daemon/instructions.ts` maps a routine's key to its text.
+  The store records only a task's type's name.
+- The agent's instruction text (appended to its system prompt) lives in `src/daemon/instructions/` and nowhere else: the base every agent gets (`base.ts`), the blocks, each a step written once (`blocks/`, one file each), and one file per routine, naming its blocks in order (`routines/`).
+  `src/daemon/instructions.ts` only chooses.
+  A block never writes a step's number: it takes it from the assembler (`stepOf`, `next`).
+  The prompts, automatic answers and message headings live in `src/daemon/messages.ts`.
 - Tests import these texts rather than copying them, with one exception: `test/fixtures/instructions/` holds the assembled instruction text byte for byte, so a change of wording edits it too and its diff shows the text as the agent reads it.
 - A change to that instruction text needs the plan approved before any file is changed: every agent of every task reads it.
-- A decision is recorded as a new file in `decisions/`, named `YYYY-MM-DD-short-slug.md`, holding one line: `- YYYY-MM-DD — what was chosen, and why`. Never add a line to the Decisions list in `ARCHITECTURE.md`: it is closed, and `npm test` fails if it grows. One file each, so two pull requests that both record a decision do not conflict.
+- A decision is recorded as a new file in `decisions/`, named `YYYY-MM-DD-short-slug.md`, holding one line: `- YYYY-MM-DD — what was chosen, and why`.
+  Never add a line to the Decisions list in `ARCHITECTURE.md`: it is closed, and `npm test` fails if it grows.
+  One file each, so two pull requests that both record a decision do not conflict.
+- In `README.md`, `ARCHITECTURE.md` and `CLAUDE.md`, one sentence per line, the next sentences of a bullet indented under it: git merges line by line, so two pull requests that each add a sentence to one long line conflict.
+  Add a sentence or a list item rather than rewriting an existing one.
+  Never reflow or rewrap text the task does not change.
+  What tasks keep adding to (commands, options, variables, tools, details a screen shows) is a list, one item per line.
+  `test/docs-lines.test.ts` fails on a line that holds a second sentence or more than 500 characters (tables, code blocks and the closed Decisions list of `ARCHITECTURE.md` left out).
 
 ## Keeping this file true
 
-Add a rule when a mistake has been made twice, or when a command or convention comes into existence. Nothing speculative. When a rule stops being true, delete it in the pull request that made it untrue.
+Add a rule when a mistake has been made twice, or when a command or convention comes into existence.
+Nothing speculative.
+When a rule stops being true, delete it in the pull request that made it untrue.
