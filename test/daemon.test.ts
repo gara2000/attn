@@ -1290,9 +1290,9 @@ describe("agent instructions", () => {
     expect(AGENT_INSTRUCTIONS).toMatch(/with `kind` `handback`/);
   });
 
-  it("has a worktree agent file the problems it notices with file_triage, and still not fix them", () => {
+  it("has a worktree agent look at the open triage tasks first, add a sighting or file the problems it notices, and still not fix them", () => {
     expect(codeRoutine("b")).toContain(
-      "if you notice other problems, file each with the `file_triage` tool (`mcp__switch__file_triage`) and mention them in the pull request, instead of fixing them.",
+      "if you notice other problems, do not fix them. First list the open triage tasks with `triage_list` (`mcp__switch__triage_list`). When a problem is already there (the same cause, or the same symptom in the same place, not merely the same file), add what you saw to that task with `triage_seen` instead of filing it again; otherwise file it with the `file_triage` tool (`mcp__switch__file_triage`). Mention them in the pull request.",
     );
     expect(AGENT_INSTRUCTIONS).not.toContain("file_triage");
   });

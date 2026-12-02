@@ -72,7 +72,7 @@ const detail = (taskId: number): TaskDetail => {
     stateSince: new Date().toISOString(),
     triage: false,
     type: null,
-    filedBy: null,
+    filedBy: null, seen: 0,
     dependsOn: [], neededBy: [], heldBy: [],
     createdAt: new Date().toISOString(),
     title: `Task ${taskId}`,

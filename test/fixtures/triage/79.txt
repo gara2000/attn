@@ -1,0 +1,6 @@
+README.md, section "The task page" and "Answering from the page", no longer matches the page (seen by reading web/src/TaskView.tsx at main f42afd2 against the README):
+
+1. "The task page" says the page shows the description, then the conversation, "then its docs ... and its pull requests". The page's actual order (`Task` in web/src/TaskView.tsx) is: heading, actions, facts, Description, Pull requests, Docs, Conversation.
+2. "Answering from the page" ends a paragraph with "Dropping a task, and creating, readying, retrying and moving one, stay on the command line." The page does all of these now (New task form on the board; Make ready, Drop, Retry, Move to project… in web/src/TaskActions.tsx), and the README itself documents them a few paragraphs earlier.
+
+Fix the README text so it says what the page does.

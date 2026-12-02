@@ -230,8 +230,20 @@ function Note({ message }: { message: Kind<"note"> }) {
   return (
     <li data-message="note" data-note={message.id} className="border-l-2 border-dashed border-slate-300 pl-3 text-sm text-slate-600">
       <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
-        <span>Agent</span>
-        <span>note</span>
+        {message.seenBy === null ? (
+          <>
+            <span>Agent</span>
+            <span>note</span>
+          </>
+        ) : (
+          // A sighting: another task's agent saw this triage task's problem again.
+          <span data-field="seen-by">
+            Seen again by{" "}
+            <Link to={`/tasks/${message.seenBy.id}`} className="font-mono underline">
+              {message.seenBy.project}#{message.seenBy.id}
+            </Link>
+          </span>
+        )}
         <Time iso={message.createdAt} />
       </div>
       <Markdown text={message.text} />
@@ -632,7 +644,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
           </h1>
           <StatePill state={task.state} held={task.state === "ready" && task.heldBy.length > 0} paused={task.situation === "paused"} />
           <TypeBadge type={task.type} className="px-2 py-0.5 text-sm font-medium" />
-          <TriageBadge filedBy={task.filedBy} className="px-2 py-0.5 text-sm font-medium" />
+          <TriageBadge filedBy={task.filedBy} seen={task.seen} className="px-2 py-0.5 text-sm font-medium" />
           <time className="text-sm text-slate-500" dateTime={task.stateSince} title={local(task.stateSince)}>
             for {age(task.stateSince, now)}
           </time>

@@ -14,6 +14,7 @@ import {
   createTask,
   createTaskForAgent,
   fileTriageTask,
+  addSighting,
   failTask,
   listTasks,
   listConversation,
@@ -100,7 +101,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 25; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 26; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("task", "list").err).toBe("");
@@ -1668,6 +1669,22 @@ describe("cli", () => {
       expect(shown).toMatch(/^Task demo#5 · backlog · created .*\nProject: demo\nTriage: filed by demo#1\n/);
       expect(shown).not.toContain("Created by:");
       expect(run("task", "show", "2").out).not.toContain("Triage:");
+    });
+
+    it("says how often a triage task was seen, and shows each sighting in its conversation", () => {
+      setUp();
+      process.env.SWITCH_HOME = home;
+      const db2 = openDatabase();
+      fileTriageTask(db2, 1, "README has a typo");
+      addSighting(db2, 2, 5, "Seen in README.md line 3 on commit abc123.");
+      db2.close();
+      process.env.SWITCH_HOME = RUN_HOME;
+      expect(run("task", "list", "--project", "demo").out).toContain(
+        "demo#5  backlog  README has a typo  (triage from demo#1, seen 2 times)\n",
+      );
+      const shown = run("task", "show", "5").out;
+      expect(shown).toMatch(/\nTriage: filed by demo#1, seen 2 times\n/);
+      expect(shown).toMatch(/\n\n─* ?Seen again by demo#2 \(\d{4}-\d\d-\d\d \d\d:\d\d\).*\nSeen in README\.md line 3 on commit abc123\.\n$/);
     });
   });
 

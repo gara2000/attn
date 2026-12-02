@@ -258,7 +258,7 @@ describe("a card's menu", () => {
     model: null,
     stateSince: new Date().toISOString(),
     triage: false, type: null,
-    filedBy: null,
+    filedBy: null, seen: 0,
     heldBy: [],
   });
   function renderBoard(tasks: TaskCard[]) {

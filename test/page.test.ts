@@ -21,6 +21,7 @@ import {
   createTaskForAgent,
   failTask,
   fileTriageTask,
+  addSighting,
   recordWorktree,
   registerPullRequest,
   writeAgentDoc,
@@ -43,7 +44,7 @@ import {
 import { answerQuestion, TWO_DECISIONS } from "./asks.js";
 import { DEFAULT_PAGE_PORT, PagePortError, pagePortFrom } from "../src/daemon/control.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
-import { CONTENT_SECURITY_POLICY, startPageListener, watchDatabase, type PageListener, type TaskCard } from "../src/daemon/page.js";
+import { CONTENT_SECURITY_POLICY, startPageListener, watchDatabase, type PageListener, type TaskCard, type TaskDetail } from "../src/daemon/page.js";
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const ENV_KEYS = ["SWITCH_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_SLEEP_MS", "SWITCH_PORT"];
@@ -506,6 +507,21 @@ describe("the board's API", () => {
     expect((await get(`${daemon.pageUrl}/api/tasks/${id}`)).body).toMatchObject({ id, state: "backlog", triage: true, filedBy });
   });
 
+  it("says how often a triage task was seen, on its card and in full, and marks each sighting in its conversation", async () => {
+    const daemon = await start();
+    const made = fixture();
+    const id = withDb((db) => {
+      const filed = fileTriageTask(db, made.backlog, "README has a typo").id;
+      addSighting(db, made.other, filed, "Seen again on main.");
+      return filed;
+    });
+    const cards = (await get(`${daemon.pageUrl}/api/tasks?project=demo`)).body as TaskCard[];
+    expect(cards.map((c) => [c.id, c.seen])).toEqual(cards.map((c) => [c.id, c.id === id ? 2 : 0]));
+    const detail = (await get(`${daemon.pageUrl}/api/tasks/${id}`)).body as TaskDetail;
+    expect(detail.seen).toBe(2);
+    expect(detail.conversation).toMatchObject([{ kind: "note", text: "Seen again on main.", seenBy: { id: made.other, project: "default" } }]);
+  });
+
   it("names the task that filed a triage task when it is closed and in another project, and no creator of a task that is not triage", async () => {
     const daemon = await start();
     const made = fixture();
@@ -572,6 +588,7 @@ describe("the board's API", () => {
         type: null,
         triage: false,
         filedBy: null,
+        seen: 0,
         heldBy: [],
       },
       {
@@ -585,6 +602,7 @@ describe("the board's API", () => {
         type: null,
         triage: false,
         filedBy: null,
+        seen: 0,
         heldBy: [],
       },
     ]);
@@ -687,6 +705,7 @@ describe("the task's API", () => {
       type: null,
       triage: false,
       filedBy: null,
+      seen: 0,
       dependsOn: [],
       neededBy: [],
       heldBy: [],
@@ -720,7 +739,7 @@ describe("the task's API", () => {
           handedOver: true,
           handedOverAt: null,
         },
-        { id: expect.any(Number), kind: "note", text: "Writing the **file** now.", createdAt: expect.any(String) },
+        { id: expect.any(Number), kind: "note", text: "Writing the **file** now.", createdAt: expect.any(String), seenBy: null },
         {
           id: expect.any(Number),
           kind: "question",
@@ -2135,7 +2154,7 @@ describe("talking to a task from the page", () => {
     expect(body.conversation).toEqual([
       { id: expect.any(Number), kind: "developer", text: "early", createdAt: expect.any(String), answers: null, urgent: false, handedOver: true, handedOverAt: expect.any(String) },
       { id: expect.any(Number), kind: "developer", text: "now please", createdAt: expect.any(String), answers: null, urgent: true, handedOver: false, handedOverAt: null },
-      { id: expect.any(Number), kind: "note", text: "Understood.", createdAt: expect.any(String) },
+      { id: expect.any(Number), kind: "note", text: "Understood.", createdAt: expect.any(String), seenBy: null },
       { id: expect.any(Number), kind: "system", text: "Paused by you", createdAt: expect.any(String) },
     ]);
     expect(new Date(body.conversation[0].handedOverAt).toISOString()).toBe(body.conversation[0].handedOverAt);
