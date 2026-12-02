@@ -9,8 +9,12 @@ import { READ_RULES } from "../blocks/read-rules.js";
 // The routine for a task that runs in a git worktree on its own branch: plan (always
 // written, approval asked only when the plan calls for it), implement, pull request,
 // green and mergeable, hand back.
+export const CODE_OPENING: Routine["opening"] = ({ branch }) => `**Working on code.** You are in a git worktree made for this task, on the branch \`${branch}\`. Do all your work here. Do not switch branches, do not touch any other checkout of this repository, and do not create other worktrees.`;
+
+export const CODE_CLOSING: Routine["closing"] = ({ stepOf }) => `If the developer's answer asks for changes, make them on the same branch, push, do step ${stepOf(GREEN)} again, and report again with \`ask\`, \`kind\` \`handback\`. Never merge the pull request yourself.`;
+
 export const CODE_ROUTINE: Routine = {
-  opening: ({ branch }) => `**Working on code.** You are in a git worktree made for this task, on the branch \`${branch}\`. Do all your work here. Do not switch branches, do not touch any other checkout of this repository, and do not create other worktrees.`,
+  opening: CODE_OPENING,
   steps: [READ_RULES, PLAN, IMPLEMENT, PULL_REQUEST, GREEN, HAND_BACK],
-  closing: ({ stepOf }) => `If the developer's answer asks for changes, make them on the same branch, push, do step ${stepOf(GREEN)} again, and report again with \`ask\`, \`kind\` \`handback\`. Never merge the pull request yourself.`,
+  closing: CODE_CLOSING,
 };

@@ -9,7 +9,7 @@ import { DeleteDoc } from "./DocView.js";
 import { writer } from "./DocsView.js";
 import { Markdown } from "./Markdown.js";
 import { StatePill, stateBar, stateCallout } from "./stateColour.js";
-import { TaskActions } from "./TaskActions.js";
+import { actionsFor, ModelForm, MoveForm, RailActions, useOtherProjects } from "./TaskActions.js";
 import { TriageBadge } from "./TriageBadge.js";
 import { TypeBadge } from "./TypeBadge.js";
 
@@ -49,17 +49,30 @@ function CopyButton({ what, value }: { what: string; value: string }) {
   );
 }
 
-type Fact = { name: string; value: ReactNode; mono?: boolean; copy?: string };
+/** A fact that can be edited where it is shown: `edit` is the ✎ beside it, `editor` what it opens under it. */
+type Fact = { name: string; value: ReactNode; mono?: boolean; copy?: string; edit?: () => void; editor?: ReactNode };
 
 function FactList({ facts }: { facts: Fact[] }) {
   return (
     <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-      {facts.map(({ name, value, mono, copy }) => (
+      {facts.map(({ name, value, mono, copy, edit, editor }) => (
         <div key={name} className="contents">
           <dt className="text-slate-500">{name}</dt>
           <dd className={`break-all ${mono ? "font-mono text-xs leading-5" : ""}`}>
             {value}
             {copy !== undefined && <CopyButton what={name.toLowerCase()} value={copy} />}
+            {edit !== undefined && editor === undefined && (
+              <button
+                type="button"
+                aria-label={`Change the ${name.toLowerCase()}`}
+                title={`Change the ${name.toLowerCase()}`}
+                className="ml-2 rounded px-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                onClick={edit}
+              >
+                ✎
+              </button>
+            )}
+            {editor !== undefined && <div className="mt-1 mb-2">{editor}</div>}
           </dd>
         </div>
       ))}
@@ -67,11 +80,30 @@ function FactList({ facts }: { facts: Fact[] }) {
   );
 }
 
-/** Sorted by use: project, model, branch and creation time show; directory and worktree are folded. */
+/**
+ * Sorted by use: project, model, branch and creation time show; directory and worktree are folded.
+ * A ✎ beside Project moves the task (when there is another active project), beside Model changes
+ * its model (while the task is open), each opening its form under the value.
+ */
 function Details({ task }: { task: TaskDetail }) {
+  const [editing, setEditing] = useState<"move" | "model" | undefined>(undefined);
+  const others = useOtherProjects(task.project);
+  const offered = actionsFor(task.state);
+  const stop = () => setEditing(undefined);
+  const editForm = "flex flex-wrap items-center gap-2";
   const shown: Fact[] = [
-    { name: "Project", value: task.project },
-    ...(task.model !== null ? [{ name: "Model", value: task.model }] : []),
+    {
+      name: "Project",
+      value: task.project,
+      ...(offered.includes("move") && others.length > 0 ? { edit: () => setEditing("move") } : {}),
+      ...(editing === "move" ? { editor: <MoveForm task={task} className={editForm} onDone={stop} onCancel={stop} /> } : {}),
+    },
+    {
+      name: "Model",
+      value: task.model ?? <span className="text-slate-500">default</span>,
+      ...(offered.includes("model") ? { edit: () => setEditing("model") } : {}),
+      ...(editing === "model" ? { editor: <ModelForm task={task} className={editForm} onDone={stop} onCancel={stop} /> } : {}),
+    },
     ...(task.branch !== null ? [{ name: "Branch", value: task.branch, mono: true, copy: task.branch }] : []),
     { name: "Created", value: <time dateTime={task.createdAt}>{local(task.createdAt)}</time> },
   ];
@@ -774,7 +806,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
         aria-label="Task rail"
         className="mt-3 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-0 lg:max-h-[calc(100vh-2rem)] lg:self-start lg:overflow-y-auto lg:sticky lg:top-4"
       >
-        <TaskActions task={task} />
+        <RailActions task={task} />
         {wide ? (
           rest
         ) : (

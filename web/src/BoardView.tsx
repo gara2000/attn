@@ -105,7 +105,7 @@ function Card({ task, now }: { task: TaskCard; now: number }) {
       )}
       {open && (
         <div data-menu className="relative z-10 mt-2 border-t border-slate-200 pt-2">
-          <TaskActions task={task} layout="menu" onDone={close} />
+          <TaskActions task={task} onDone={close} />
         </div>
       )}
     </li>
