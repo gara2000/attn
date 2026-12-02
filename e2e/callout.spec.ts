@@ -28,7 +28,7 @@ test("the open ask is under the heading, once; a failure says why there; older a
     await expect(callout).toBeInViewport();
     await expect(page.locator(`[data-ask="${id}-${n + 1}"]`)).toHaveCount(1);
     await callout.getByRole("textbox").fill(`Answer ${n + 1}`);
-    await callout.getByRole("button", { name: "Answer" }).click();
+    await callout.getByRole("button", { name: "Send", exact: true }).click();
     await expect(callout).toHaveCount(0);
   }
 
@@ -39,12 +39,12 @@ test("the open ask is under the heading, once; a failure says why there; older a
   await expect(page.getByRole("complementary", { name: "Task rail" })).not.toContainText("exited without asking");
 
   const conversation = page.getByRole("region", { name: "Conversation" });
-  await expect(conversation.locator(`[data-ask="${id}-4"] [data-answer]`)).toContainText("Answer 4");
+  await expect(conversation.locator(`[data-answer="${id}-4"]`)).toContainText("Answer 4");
   const folded = conversation.locator("[data-folded]");
   await expect(folded).toHaveCount(3);
   await expect(conversation.locator("[data-answer]")).toHaveCount(1);
   await folded.filter({ hasText: "Second?" }).getByRole("button").click();
-  await expect(conversation.locator(`[data-ask="${id}-2"] [data-answer]`)).toContainText("Answer 2");
+  await expect(conversation.locator(`[data-answer="${id}-2"]`)).toContainText("Answer 2");
   await expect(folded).toHaveCount(2);
   await conversation.getByRole("button", { name: "Expand all" }).click();
   await expect(folded).toHaveCount(0);

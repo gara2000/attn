@@ -14,6 +14,32 @@ afterEach(() => {
 const NOW = Date.parse("2026-11-27T12:00:00.000Z");
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 
+type Message = TaskDetail["conversation"][number];
+const question = (id: number, more: Partial<Extract<Message, { kind: "question" }>> = {}): Message => ({
+  id,
+  kind: "question",
+  label: "12-1",
+  askKind: "question",
+  text: "Apples or **pears**?",
+  decisions: [],
+  createdAt: ago(60),
+  status: "waiting",
+  ...more,
+});
+const yours = (id: number, text: string, more: Partial<Extract<Message, { kind: "developer" }>> = {}): Message => ({
+  id,
+  kind: "developer",
+  text,
+  createdAt: ago(50),
+  answers: null,
+  urgent: false,
+  handedOver: true,
+  handedOverAt: null,
+  ...more,
+});
+const note = (id: number, text: string, createdAt: string): Message => ({ id, kind: "note", text, createdAt });
+const line = (id: number, text: string, createdAt: string): Message => ({ id, kind: "system", text, createdAt });
+
 const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   id: 12,
   project: "demo",
@@ -21,7 +47,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   stateSince: ago(5),
   triage: false,
   filedBy: null,
-  dependsOn: [], neededBy: [], heldBy: [], paused: null, notes: [],
+  dependsOn: [], neededBy: [], heldBy: [],
   createdAt: ago(600),
   title: "Fruit",
   description: "# Fruit\n\nAsk me **apples or pears**.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nA ──▶ B\n      ▲\n```\n\n<script>alert(1)</script>\n",
@@ -30,9 +56,11 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   branch: "switch/task-12",
   model: "haiku",
   failureReason: null,
-  asks: [
-    { label: "12-1", kind: "question", decisions: [], question: "Apples or **pears**?", createdAt: ago(60), answer: "`pears`, please", answeredAt: ago(50) },
-    { label: "12-2", kind: "handback", decisions: [], question: "Done. See the *pull request*.", createdAt: ago(5), answer: null, answeredAt: null },
+  situation: "question",
+  conversation: [
+    question(1, { createdAt: ago(60), status: "answered" }),
+    yours(2, "`pears`, please", { createdAt: ago(50), answers: "12-1" }),
+    question(3, { label: "12-2", askKind: "handback", text: "Done. See the *pull request*.", createdAt: ago(5) }),
   ],
   docs: [
     { id: 4, title: "Plan", body: "## Steps\n\n1. Write the file", writtenBy: "agent", updatedAt: ago(55) },
@@ -47,7 +75,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
 });
 
 const bare = (more: Partial<TaskDetail> = {}) =>
-  detail({ dir: null, worktree: null, branch: null, model: null, asks: [], docs: [], pullRequests: [], ...more });
+  detail({ dir: null, worktree: null, branch: null, model: null, situation: "notRunning", conversation: [], docs: [], pullRequests: [], ...more });
 
 const PROJECTS = [
   { name: "default", isDefault: true, openTasks: 0 },
@@ -71,15 +99,6 @@ const section = (name: string) => screen.getByRole("region", { name });
 const callouts = () => [...document.querySelectorAll("[data-callout]")].map((c) => c.getAttribute("data-callout"));
 /** Whether `a` comes before `b` in the page. */
 const before = (a: Element, b: Element) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-const answered = (n: number) => ({
-  label: `12-${n}`,
-  kind: "question" as const,
-  decisions: [],
-  question: `# Question ${n}\n\nMore about it.`,
-  createdAt: ago(100 - n * 10),
-  answer: `Answer ${n}`,
-  answeredAt: ago(95 - n * 10),
-});
 /** The facts shown, by name. */
 const facts = () =>
   Object.fromEntries([...document.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]));
@@ -111,27 +130,8 @@ describe("Task", () => {
     expect(pill.textContent).toBe("Ready");
     expect(pill.className).not.toContain("border-dashed");
     cleanup();
-    renderTask(bare({ paused: { line: "Paused by you", since: ago(2) } }));
+    renderTask(bare({ state: "attention", situation: "paused" }));
     expect(document.querySelector("[data-field='state']")!.textContent).toContain("paused");
-  });
-
-  it("shows a paused task's line and the box that resumes it under the heading, in amber, even when its agent never asked", () => {
-    renderTask(bare({ paused: { line: "Paused by you", since: ago(2) } }));
-    const part = document.querySelector<HTMLElement>("[data-callout=paused]")!;
-    expect(part.className).toContain("bg-amber-50");
-    expect(callouts()).toEqual(["paused"]);
-    expect(part.querySelector("time")?.textContent).toBe("2 min ago");
-    expect(within(part).getByText("Paused by you")).toBeTruthy();
-    expect(within(section("Conversation")).getByText("The agent has not asked anything yet.")).toBeTruthy();
-    expect(within(part).getByRole("textbox", { name: "Your message to demo#12" })).toBeTruthy();
-    expect(within(part).getByRole("button", { name: "Send" })).toBeTruthy();
-    expect(within(part).queryByRole("button", { name: "Approve" })).toBeNull();
-  });
-
-  it("shows no such box for a task that is not paused", () => {
-    renderTask(bare({ state: "doing" }));
-    expect(document.querySelector("[data-paused]")).toBeNull();
-    expect(screen.queryByRole("textbox", { name: "Your message to demo#12" })).toBeNull();
   });
 
   it("marks a triage task beside its state with a link to the task that filed it, and no other", () => {
@@ -196,52 +196,6 @@ describe("Task", () => {
     expect([...section("Details").querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["Project", "Created"]);
   });
 
-  it("gives the failure reason in full in a red block under the heading, above the description, and not in the rail", () => {
-    const reason = "exited without asking\nand a second line of the reason";
-    renderTask(bare({ state: "failed", failureReason: reason }));
-    expect(document.querySelector("[data-field=state]")?.textContent).toBe("Failed");
-    const block = document.querySelector<HTMLElement>("[data-callout=failed]")!;
-    expect(block.querySelector("[data-field=failed]")?.textContent).toBe(`Failed: ${reason}`);
-    expect(block.className).toContain("bg-red-50");
-    expect(before(document.querySelector("header")!, block)).toBe(true);
-    expect(before(block, section("Description"))).toBe(true);
-    expect(screen.getByRole("complementary", { name: "Task rail" }).textContent).not.toContain("exited without asking");
-    expect(callouts()).toEqual(["failed"]);
-  });
-
-  it("says which tasks a held task waits for, each a link with its state, under the heading, in sky", () => {
-    renderTask(
-      bare({
-        state: "ready",
-        heldBy: [
-          { id: 3, project: "demo", state: "doing", title: "Three" },
-          { id: 4, project: "demo", state: "backlog", title: "Four" },
-        ],
-      }),
-    );
-    const block = document.querySelector<HTMLElement>("[data-callout=held]")!;
-    expect(block.textContent).toBe("Held: waits for demo#3 Doing, demo#4 Backlog");
-    expect(within(block).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/tasks/3", "/tasks/4"]);
-    expect(block.className).toContain("bg-sky-50");
-    expect(block.hasAttribute("data-dropped")).toBe(false);
-  });
-
-  it("calls out a dropped task a held one waits for", () => {
-    renderTask(bare({ state: "ready", heldBy: [{ id: 3, project: "demo", state: "dropped", title: "Three" }] }));
-    const block = document.querySelector<HTMLElement>("[data-callout=held]")!;
-    expect(block.hasAttribute("data-dropped")).toBe(true);
-    expect(block.querySelector("[data-field=held]")?.textContent).toBe("⚠ Held: waits for demo#3 Dropped");
-    expect(block.textContent).toContain("will not start");
-  });
-
-  it("shows no callout when there is nothing to say: Doing, Backlog, Ready not held, Done, Dropped", () => {
-    for (const state of ["doing", "backlog", "ready", "done", "dropped"] as const) {
-      renderTask(detail({ state, asks: [answered(1)] }));
-      expect(callouts(), state).toEqual([]);
-      cleanup();
-    }
-  });
-
   it("puts the rail on one side of the main column, and folds the rail's details on a narrow window", () => {
     renderTask(detail());
     const rail = screen.getByRole("complementary", { name: "Task rail" });
@@ -269,136 +223,6 @@ describe("Task", () => {
     expect(description.querySelector("pre > code")?.textContent).toBe("A ──▶ B\n      ▲\n");
     expect(document.querySelector("script")).toBeNull();
     expect(description.textContent).toContain("<script>alert(1)</script>");
-  });
-
-  it("lifts the open ask and its box to the top, under the heading and above the description, and shows it once", () => {
-    renderTask(detail());
-    const block = document.querySelector<HTMLElement>("[data-callout=attention]")!;
-    expect(callouts()).toEqual(["attention"]);
-    expect(block.getAttribute("data-ask")).toBe("12-2");
-    expect(block.className).toContain("bg-amber-50");
-    expect(before(document.querySelector("header")!, block)).toBe(true);
-    expect(before(block, section("Description"))).toBe(true);
-    expect(block.querySelector("em")?.textContent).toBe("pull request");
-    expect(block.querySelector("[data-waiting]")?.textContent).toContain("Waiting for you");
-    const box = within(block).getByRole("form", { name: "Answer ask 12-2" });
-    expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Answer", "Approve", "Close task"]);
-    expect(document.querySelectorAll("[data-ask='12-2']")).toHaveLength(1);
-    expect(document.querySelectorAll("form[aria-label^='Answer ask']")).toHaveLength(1);
-    expect(within(section("Conversation")).getAllByRole("listitem").map((li) => li.getAttribute("data-ask"))).toEqual(["12-1"]);
-  });
-
-  it("shows the latest exchange in full, the agent's on white and your answer tinted with a left edge, times relative", () => {
-    renderTask(detail({ state: "doing" }));
-    const asks = within(section("Conversation")).getAllByRole("listitem");
-    expect(asks.map((li) => li.getAttribute("data-ask"))).toEqual(["12-2", "12-1"]);
-    const [open, earlier] = asks as [HTMLElement, HTMLElement];
-    // The newest is open but unanswered; the one before it is answered and older, so folded.
-    expect(open.querySelector("em")?.textContent).toBe("pull request");
-    expect(open.className).toContain("bg-white");
-    expect(open.querySelector("time")?.textContent).toBe("5 min ago");
-    expect(open.querySelector("time")?.getAttribute("title")).toBe(new Date(ago(5)).toLocaleString());
-    expect(earlier.hasAttribute("data-folded")).toBe(true);
-    fireEvent.click(within(earlier).getByRole("button"));
-    const opened = document.querySelector<HTMLElement>("[data-ask='12-1']")!;
-    expect(opened.querySelector("strong")?.textContent).toBe("pears");
-    const answer = opened.querySelector<HTMLElement>("[data-answer]")!;
-    expect(answer.querySelector("code")?.textContent).toBe("pears");
-    expect(answer.textContent).toContain("You");
-    expect(answer.className).toContain("bg-sky-50");
-    expect(answer.className).toContain("border-l-4");
-    expect(answer.querySelector("time")?.textContent).toBe("50 min ago");
-  });
-
-  it("folds the older answered asks to one line each, opens one on a click, and all with Expand all", () => {
-    renderTask(detail({ state: "doing", asks: [1, 2, 3, 4].map(answered) }));
-    const conversation = section("Conversation");
-    const folded = () => [...conversation.querySelectorAll("[data-folded]")].map((li) => li.getAttribute("data-ask"));
-    expect(within(conversation).getAllByRole("listitem").map((li) => li.getAttribute("data-ask"))).toEqual(["12-4", "12-3", "12-2", "12-1"]);
-    expect(folded()).toEqual(["12-3", "12-2", "12-1"]);
-    expect(conversation.querySelector("[data-ask='12-4'] [data-answer]")?.textContent).toContain("Answer 4");
-    const line = conversation.querySelector<HTMLElement>("[data-ask='12-3']")!;
-    expect(line.textContent).toBe("questionQuestion 31 h ago");
-    expect(line.querySelector("[data-answer]")).toBeNull();
-
-    fireEvent.click(within(line).getByRole("button"));
-    expect(folded()).toEqual(["12-2", "12-1"]);
-    expect(conversation.querySelector("[data-ask='12-3'] [data-answer]")?.textContent).toContain("Answer 3");
-    fireEvent.click(within(conversation).getByRole("button", { name: "Fold" }));
-    expect(folded()).toEqual(["12-3", "12-2", "12-1"]);
-
-    fireEvent.click(within(conversation).getByRole("button", { name: "Expand all" }));
-    expect(folded()).toEqual([]);
-    fireEvent.click(within(conversation).getByRole("button", { name: "Collapse" }));
-    expect(folded()).toEqual(["12-3", "12-2", "12-1"]);
-
-    // The order button works as before, the latest staying open.
-    fireEvent.click(within(conversation).getByRole("button", { name: "Newest first ↓" }));
-    expect(within(conversation).getAllByRole("listitem").map((li) => li.getAttribute("data-ask"))).toEqual(["12-1", "12-2", "12-3", "12-4"]);
-    expect(folded()).toEqual(["12-1", "12-2", "12-3"]);
-  });
-
-  it("offers nothing to answer once the task left Attention with its ask open: it says never answered", () => {
-    for (const state of ["done", "dropped", "failed"] as const) {
-      renderTask(detail({ state, failureReason: state === "failed" ? "gone" : null }));
-      const open = document.querySelector("[data-ask='12-2']")!;
-      expect(open.closest("[data-callout]"), state).toBeNull();
-      expect(open.querySelector("[data-unanswered]")?.textContent, state).toBe("Never answered");
-      expect(open.querySelector("[data-waiting]"), state).toBeNull();
-      expect(document.querySelector("form[aria-label^='Answer ask'], textarea"), state).toBeNull();
-      cleanup();
-    }
-  });
-
-  it("labels each ask with its kind", () => {
-    renderTask(detail({ state: "done" }));
-    expect([...document.querySelectorAll("[data-ask] [data-field=ask-kind]")].map((b) => b.textContent)).toEqual([
-      "handback", // newest first
-      "question",
-    ]);
-  });
-
-  it("reverses the conversation with its button, and back again", () => {
-    renderTask(detail({ state: "done" }));
-    const order = () => within(section("Conversation")).getAllByRole("listitem").map((li) => li.getAttribute("data-ask"));
-    const button = within(section("Conversation")).getByRole("button", { name: "Newest first ↓" });
-    fireEvent.click(button);
-    expect(order()).toEqual(["12-1", "12-2"]);
-    expect(button.textContent).toBe("Oldest first ↑");
-    fireEvent.click(button);
-    expect(order()).toEqual(["12-2", "12-1"]);
-    expect(button.textContent).toBe("Newest first ↓");
-  });
-
-  it("shows each note at its place, in both orders, lighter than a question and with nothing to answer", () => {
-    const notes = [
-      { id: 31, text: "Starting on the **pears**.", createdAt: ago(58) },
-      { id: 35, text: "Nearly there.", createdAt: ago(10) },
-    ];
-    renderTask(detail({ state: "done", notes }));
-    const entries = () => within(section("Conversation")).getAllByRole("listitem");
-    const order = () => entries().map((li) => li.getAttribute("data-note") ?? li.getAttribute("data-ask"));
-    expect(order()).toEqual(["12-2", "35", "31", "12-1"]);
-    const note = entries()[2]!;
-    expect(note.querySelector("strong")?.textContent).toBe("pears");
-    expect(note.textContent).toContain("Agentnote");
-    expect(note.querySelector("[data-field=ask-kind], form, button, [data-waiting], [data-unanswered]")).toBeNull();
-    expect(note.className).toContain("border-dashed");
-    expect(entries()[0]!.className).not.toContain("border-dashed");
-    fireEvent.click(within(section("Conversation")).getByRole("button", { name: "Newest first ↓" }));
-    expect(order()).toEqual(["12-1", "31", "35", "12-2"]);
-  });
-
-  it("shows the notes of an agent that has not asked anything", () => {
-    renderTask(bare({ state: "doing", notes: [{ id: 3, text: "Starting.", createdAt: ago(1) }] }));
-    expect(within(section("Conversation")).getByText("Starting.")).toBeTruthy();
-    expect(within(section("Conversation")).queryByText("The agent has not asked anything yet.")).toBeNull();
-  });
-
-  it("says so when the agent has not asked anything, with nothing to reverse", () => {
-    renderTask(bare());
-    expect(within(section("Conversation")).getByText("The agent has not asked anything yet.")).toBeTruthy();
-    expect(section("Conversation").querySelector("button")).toBeNull();
   });
 
   it("lists the docs newest first, each with who wrote last and when, opening rendered on the same page", () => {
@@ -446,11 +270,234 @@ describe("Task", () => {
     ]);
   });
 
-  it("offers nothing to answer when no ask is open: the only buttons are the task's actions", async () => {
-    renderTask(bare({ state: "doing" }));
-    await screen.findByRole("button", { name: "Move to project…" });
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Move to project…", "Change model…", "Add dependency", "Edit description"]);
-    expect(document.querySelector("form, input, textarea, select")).toBeNull();
+});
+
+describe("the callout", () => {
+  it("gives the failure reason in full in a red block under the heading, above the description, and not in the rail", () => {
+    const reason = "exited without asking\nand a second line of the reason";
+    renderTask(bare({ state: "failed", failureReason: reason }));
+    expect(document.querySelector("[data-field=state]")?.textContent).toBe("Failed");
+    const block = document.querySelector<HTMLElement>("[data-callout=failed]")!;
+    expect(block.querySelector("[data-field=failed]")?.textContent).toBe(`Failed: ${reason}`);
+    expect(block.className).toContain("bg-red-50");
+    expect(before(document.querySelector("header")!, block)).toBe(true);
+    expect(before(block, section("Description"))).toBe(true);
+    expect(screen.getByRole("complementary", { name: "Task rail" }).textContent).not.toContain("exited without asking");
+    expect(callouts()).toEqual(["failed"]);
+  });
+
+  it("lifts the open question and its box under the heading, above the description, in amber, and shows it once", () => {
+    renderTask(detail());
+    expect(callouts()).toEqual(["attention"]);
+    const block = document.querySelector<HTMLElement>("[data-callout=attention]")!;
+    expect(block.className).toContain("bg-amber-50");
+    expect(before(document.querySelector("header")!, block)).toBe(true);
+    expect(before(block, section("Description"))).toBe(true);
+    expect(block.querySelector("[data-ask='12-2'] em")?.textContent).toBe("pull request");
+    expect(block.querySelector("[data-ask='12-2'] [data-waiting]")?.textContent).toBe("Waiting for you");
+    const box = within(block).getByRole("form", { name: "Message to demo#12" });
+    expect(box.querySelector("[data-field=hint]")?.textContent).toBe("Answers the question above");
+    expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Send", "Approve", "Close task"]);
+    expect(document.querySelectorAll("[data-ask='12-2']")).toHaveLength(1);
+    expect(screen.getAllByRole("form", { name: "Message to demo#12" })).toHaveLength(1);
+  });
+
+  it("shows a paused task's line and the box that resumes it under the heading, in amber", () => {
+    renderTask(bare({ state: "attention", situation: "paused", stateSince: ago(2), conversation: [line(1, "Paused by you", ago(2))] }));
+    expect(callouts()).toEqual(["paused"]);
+    const block = document.querySelector<HTMLElement>("[data-callout=paused]")!;
+    expect(block.className).toContain("bg-amber-50");
+    expect(block.querySelector("p")?.textContent).toBe("Paused by you2 min ago");
+    const box = within(block).getByRole("form", { name: "Message to demo#12" });
+    expect(box.querySelector("[data-field=hint]")?.textContent).toBe("Resumes the paused agent");
+    expect(section("Conversation").querySelector("form")).toBeNull();
+  });
+
+  it("says which tasks a held task waits for, each a link with its state, under the heading, in sky", () => {
+    renderTask(
+      bare({
+        state: "ready",
+        heldBy: [
+          { id: 3, project: "demo", state: "doing", title: "Three" },
+          { id: 4, project: "demo", state: "backlog", title: "Four" },
+        ],
+      }),
+    );
+    expect(callouts()).toEqual(["held"]);
+    const block = document.querySelector<HTMLElement>("[data-callout=held]")!;
+    expect(block.textContent).toBe("Held: waits for demo#3 Doing, demo#4 Backlog");
+    expect(within(block).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/tasks/3", "/tasks/4"]);
+    expect(block.className).toContain("bg-sky-50");
+    expect(block.hasAttribute("data-dropped")).toBe(false);
+  });
+
+  it("calls out a dropped task a held one waits for", () => {
+    renderTask(bare({ state: "ready", heldBy: [{ id: 3, project: "demo", state: "dropped", title: "Three" }] }));
+    const block = document.querySelector<HTMLElement>("[data-callout=held]")!;
+    expect(block.hasAttribute("data-dropped")).toBe(true);
+    expect(block.querySelector("[data-field=held]")?.textContent).toBe("⚠ Held: waits for demo#3 Dropped");
+    expect(block.textContent).toContain("will not start");
+  });
+
+  it.each([
+    ["doing", "working"],
+    ["doing", "pausing"],
+    ["backlog", "notRunning"],
+    ["ready", "notRunning"],
+    ["done", "closed"],
+    ["dropped", "closed"],
+  ] as const)("shows none on a %s task (%s)", (state, situation) => {
+    renderTask(detail({ state, situation, conversation: [question(1, { status: "answered" })] }));
+    expect(callouts()).toEqual([]);
+  });
+});
+
+describe("the conversation", () => {
+  const entries = () => within(section("Conversation")).getAllByRole("listitem");
+  const kinds = () => entries().map((li) => `${li.getAttribute("data-message")} ${li.getAttribute("data-ask") ?? li.querySelector("p")?.textContent ?? ""}`.trim());
+
+  it("shows every message newest first, each kind recognisable", () => {
+    renderTask(
+      bare({
+        state: "attention",
+        situation: "question",
+        conversation: [
+          yours(1, "Use **pears**", { createdAt: ago(90), handedOverAt: ago(88) }),
+          note(2, "Got it: *pears*.", ago(80)),
+          yours(3, "Stop now", { createdAt: ago(70), urgent: true, handedOverAt: ago(70) }),
+          line(4, "Paused by you", ago(60)),
+          yours(5, "go on", { createdAt: ago(59) }),
+          question(6, { createdAt: ago(30), status: "answered" }),
+          yours(7, "pears", { createdAt: ago(20), answers: "12-1", handedOver: false }),
+          question(8, { label: "12-2", askKind: "plan", text: "A plan", createdAt: ago(5) }),
+        ],
+      }),
+    );
+    // The open question is in the callout, not here.
+    expect(entries().map((li) => li.getAttribute("data-message"))).toEqual([
+      "developer", "question", "developer", "system", "developer", "note", "developer",
+    ]);
+    const [answer, answered, resume, paused, urgent, theNote, context] = entries() as HTMLElement[];
+    // Questions: who, which ask, its kind, on white.
+    expect(document.querySelector("[data-callout] [data-ask='12-2']")!.textContent).toContain("Agentask 12-2plan");
+    expect(answered!.textContent).toContain("Agentask 12-1question");
+    expect(answered!.className).toContain("bg-white");
+    expect(answered!.querySelector("[data-waiting], [data-unanswered]")).toBeNull();
+    // Your messages: an answer says so; each says whether the agent has it.
+    expect(answer!.getAttribute("data-answer")).toBe("12-1");
+    // Yours are tinted, with a left edge.
+    expect(answer!.className).toContain("bg-sky-50");
+    expect(answer!.className).toContain("border-l-4");
+    expect(answer!.textContent).toContain("Youanswer to ask 12-1");
+    expect(answer!.querySelector("[data-field=handed-over]")?.textContent).toBe("not handed over yet");
+    expect(resume!.querySelector("[data-field=handed-over]")?.textContent).toBe("handed over");
+    expect(urgent!.querySelector("[data-field=urgent]")?.textContent).toBe("sent now");
+    expect(context!.hasAttribute("data-answer")).toBe(false);
+    const at = context!.querySelector("[data-field=handed-over] time")!;
+    expect(at.getAttribute("datetime")).toBe(ago(88));
+    expect(at.textContent).toBe(new Date(ago(88)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+    expect(context!.querySelector("strong")?.textContent).toBe("pears");
+    // A note is lighter, Switch's line plainer still, and neither has anything to answer.
+    expect(theNote!.className).toContain("border-dashed");
+    expect(theNote!.querySelector("em")?.textContent).toBe("pears");
+    expect(paused!.textContent).toContain("Paused by you");
+    for (const li of [theNote!, paused!]) expect(li.querySelector("[data-waiting], button, form")).toBeNull();
+  });
+
+  it("gives times as an age, the exact time on hover", () => {
+    renderTask(detail());
+    const time = entries()[0]!.querySelector("time")!;
+    expect(time.textContent).toBe("50 min ago");
+    expect(time.getAttribute("title")).toBe(new Date(ago(50)).toLocaleString());
+    expect(document.querySelector("[data-callout] time")?.textContent).toBe("5 min ago");
+  });
+
+  it("gives the date of a hand-over on another day than the message", () => {
+    renderTask(bare({ conversation: [yours(1, "later", { createdAt: ago(3000), handedOverAt: ago(10) })] }));
+    expect(document.querySelector("[data-field=handed-over] time")?.textContent).toBe(new Date(ago(10)).toLocaleString());
+  });
+
+  it("reverses the order with its button, and back again", () => {
+    renderTask(detail({ state: "done", situation: "closed" }));
+    const order = () => entries().map((li) => li.getAttribute("data-message"));
+    expect(order()).toEqual(["question", "question"]); // the older one folded, with its answer
+    const button = within(section("Conversation")).getByRole("button", { name: "Newest first ↓" });
+    fireEvent.click(button);
+    expect(entries()[0]!.getAttribute("data-ask")).toBe("12-1");
+    expect(button.textContent).toBe("Oldest first ↑");
+    fireEvent.click(button);
+    expect(entries()[0]!.getAttribute("data-ask")).toBe("12-2");
+  });
+
+  it("puts the box of a working task above the messages", () => {
+    renderTask(detail({ state: "doing", situation: "working", conversation: [question(1, { status: "answered" })] }));
+    const box = within(section("Conversation")).getByRole("form", { name: "Message to demo#12" });
+    const list = within(section("Conversation")).getByRole("list", { name: "Messages" });
+    expect(before(box, list)).toBe(true);
+    expect(list.querySelector("form, textarea")).toBeNull();
+  });
+
+  /** Four questions, each answered. */
+  const four = () =>
+    [1, 2, 3, 4].flatMap((n) => [
+      question(n * 10, { label: `12-${n}`, text: `# Question ${n}\n\nMore about it.`, createdAt: ago(100 - n * 20), status: "answered" }),
+      yours(n * 10 + 1, `Answer ${n}`, { createdAt: ago(95 - n * 20), answers: `12-${n}` }),
+    ]);
+
+  it("shows the latest question in full and the older answered ones as one line each, their answers folded with them", () => {
+    renderTask(bare({ state: "doing", situation: "working", conversation: four() }));
+    const conversation = section("Conversation");
+    const folded = () => [...conversation.querySelectorAll("[data-folded]")].map((li) => li.getAttribute("data-ask"));
+    expect(entries().map((li) => li.getAttribute("data-answer") ?? li.getAttribute("data-ask"))).toEqual(["12-4", "12-4", "12-3", "12-2", "12-1"]);
+    expect(folded()).toEqual(["12-3", "12-2", "12-1"]);
+    expect(entries()[0]!.textContent).toContain("Answer 4");
+    const line = conversation.querySelector<HTMLElement>("[data-ask='12-3']")!;
+    expect(line.textContent).toBe("questionQuestion 3just now".replace("just now", "40 min ago"));
+
+    fireEvent.click(within(line).getByRole("button"));
+    expect(folded()).toEqual(["12-2", "12-1"]);
+    expect(conversation.querySelector("[data-answer='12-3']")?.textContent).toContain("Answer 3");
+    fireEvent.click(within(conversation).getByRole("button", { name: "Fold" }));
+    expect(folded()).toEqual(["12-3", "12-2", "12-1"]);
+    expect(conversation.querySelector("[data-answer='12-3']")).toBeNull();
+
+    fireEvent.click(within(conversation).getByRole("button", { name: "Expand all" }));
+    expect(folded()).toEqual([]);
+    expect(conversation.querySelectorAll("[data-answer]")).toHaveLength(4);
+    fireEvent.click(within(conversation).getByRole("button", { name: "Collapse" }));
+    expect(folded()).toEqual(["12-3", "12-2", "12-1"]);
+
+    // The order button works as before, the latest staying open.
+    fireEvent.click(within(conversation).getByRole("button", { name: "Newest first ↓" }));
+    expect(folded()).toEqual(["12-1", "12-2", "12-3"]);
+    expect(entries().at(-1)!.textContent).toContain("Answer 4");
+  });
+
+  it.each([
+    ["backlog", "notRunning", "Kept until the agent next runs", ["Send"]],
+    ["ready", "notRunning", "Kept until the agent next runs", ["Send"]],
+    ["failed", "notRunning", "Kept until the agent next runs", ["Send"]],
+    ["doing", "working", "The agent gets this when its current action ends", ["Send", "Send now", "Pause"]],
+    ["doing", "pausing", "Kept until the agent next runs", ["Send"]],
+    ["attention", "paused", "Resumes the paused agent", ["Send", "Close task"]],
+  ] as const)("has the box on a %s task (%s), saying what sending does", (state, situation, hint, buttons) => {
+    renderTask(bare({ state, situation }));
+    const box = screen.getByRole("form", { name: "Message to demo#12" });
+    expect(box.querySelector("[data-field=hint]")?.textContent).toBe(hint);
+    expect(within(box).getByRole("textbox", { name: "Your message to demo#12" }).getAttribute("aria-describedby")).toBe(
+      box.querySelector("[data-field=hint]")?.id,
+    );
+    expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(buttons);
+    expect(within(section("Conversation")).getByText("No messages yet.")).toBeTruthy();
+  });
+
+  it("shows a closed task's conversation and no box; a question left open says it was never answered", () => {
+    for (const state of ["done", "dropped"] as const) {
+      renderTask(detail({ state, situation: "closed", conversation: [question(1, { status: "unanswered" })] }));
+      expect(entries()[0]!.querySelector("[data-unanswered]")?.textContent, state).toBe("Never answered");
+      expect(section("Conversation").querySelector("form, textarea, [data-box]"), state).toBeNull();
+      cleanup();
+    }
   });
 });
 
@@ -560,24 +607,29 @@ describe("TaskView", () => {
     expect(screen.queryByText("No such task")).toBeNull();
   });
 
-  it("follows the task: a new ask, then its answer, show when the daemon says something changed", async () => {
-    let current = bare({ state: "doing" });
+  it("follows the task: a hand-over, a note, a pause and a resume show when the daemon says something changed, and what is typed stays", async () => {
+    let current = bare({ state: "doing", situation: "working", conversation: [yours(1, "skip it", { handedOver: false })] });
     const view = renderAt("/tasks/12", () => current);
-    await screen.findByText("The agent has not asked anything yet.");
+    expect(await screen.findByText("not handed over yet")).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox", { name: "Your message to demo#12" }), { target: { value: "half a sent" } });
 
-    current = bare({ asks: [{ label: "12-1", kind: "question", decisions: [], question: "Apples or pears?", createdAt: ago(0), answer: null, answeredAt: null }] });
+    current = bare({ state: "doing", situation: "working", conversation: [yours(1, "skip it", { handedOverAt: ago(0) }), note(2, "Skipping it.", ago(0))] });
     void view.client.invalidateQueries(); // what the "changed" event does (events.test.tsx)
-    expect(await screen.findByText("Waiting for you")).toBeTruthy();
-    expect(document.querySelector("[data-field=state]")?.textContent).toBe("Attention");
+    expect(await screen.findByText("Skipping it.")).toBeTruthy();
+    expect(screen.getByText(/^handed over at/)).toBeTruthy();
 
-    current = bare({
-      state: "ready",
-      asks: [{ label: "12-1", kind: "question", decisions: [], question: "Apples or pears?", createdAt: ago(0), answer: "pears", answeredAt: ago(0) }],
-    });
+    current = { ...current, state: "attention", situation: "paused", conversation: [...current.conversation, line(3, "Paused by you", ago(0))] };
     void view.client.invalidateQueries();
-    expect(await screen.findByText("pears")).toBeTruthy();
-    expect(screen.queryByText("Waiting for you")).toBeNull();
-    expect(document.querySelector("[data-field=state]")?.textContent).toBe("Ready");
+    expect(await screen.findByText("Resumes the paused agent")).toBeTruthy();
+    expect(document.querySelector("[data-callout=paused]")?.textContent).toContain("Paused by you");
+    expect(document.querySelector("[data-field=state]")?.textContent).toBe("Attention · paused");
+    // The box moved to the callout, and what was typed came with it.
+    expect((screen.getByRole("textbox", { name: "Your message to demo#12" }) as HTMLTextAreaElement).value).toBe("half a sent");
+
+    current = { ...current, state: "ready", situation: "notRunning", conversation: [...current.conversation, yours(4, "go on", { handedOver: false })] };
+    void view.client.invalidateQueries();
+    expect(await screen.findByText("Kept until the agent next runs")).toBeTruthy();
+    expect((screen.getByRole("textbox", { name: "Your message to demo#12" }) as HTMLTextAreaElement).value).toBe("half a sent");
   });
 
   it("keeps an opened doc open when the task is read again", async () => {

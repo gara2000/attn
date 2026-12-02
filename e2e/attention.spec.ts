@@ -63,7 +63,7 @@ test("an answer typed in the page resumes the agent, and its next ask arrives", 
   await expect(page.getByRole("link", { name: "Attention (1)" })).toBeVisible();
 
   await first.getByRole("textbox").fill("tea");
-  await first.getByRole("button", { name: "Answer" }).click();
+  await first.getByRole("button", { name: "Send" }).click();
   await expect(first).toHaveCount(0);
   // The agent was resumed with the answer and asks again.
   await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 10_000 });
@@ -84,14 +84,15 @@ test("Approve sends the answer Approved., and Close task closes the task as Done
   await expect(first).toHaveCount(0);
   expect(sw("ask", "show", `${id}-1`)).toContain("Approved.");
 
-  // The same box on the task page, under the ask that came next.
+  // The same box on the task page, in the callout under the ask that came next.
   await page.goto(`${daemon.url}/tasks/${id}`);
   const next = ask(page, `${id}-2`);
+  const box = page.getByRole("form", { name: `Message to default#${id}` });
   await expect(next.getByText("Waiting for you")).toBeVisible({ timeout: 10_000 });
-  await next.getByRole("button", { name: "Close task" }).click();
-  await expect(next.getByText(`Close default#${id} as Done?`)).toBeVisible();
+  await box.getByRole("button", { name: "Close task" }).click();
+  await expect(box.getByText(`Close default#${id} as Done?`)).toBeVisible();
   expect(sw("task", "list")).toContain(`default#${id}  attention`);
-  await next.getByRole("button", { name: "Close as Done" }).click();
+  await box.getByRole("button", { name: "Close as Done" }).click();
   await expect(page.locator("[data-field=state]")).toHaveText("Done");
   await expect(next.getByText("Never answered")).toBeVisible();
   await expect(page.getByRole("form")).toHaveCount(0);

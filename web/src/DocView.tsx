@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
-import { BUTTON, PLAIN } from "./AnswerBox.js";
+import { BUTTON, PLAIN } from "./MessageBox.js";
 import { deleteDoc, docQuery, isNotFound, type DocDetail } from "./api.js";
 import { docName, writer } from "./DocsView.js";
 import { Markdown } from "./Markdown.js";

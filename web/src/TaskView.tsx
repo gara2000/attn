@@ -1,11 +1,10 @@
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
-import { AnswerBox, AskKindBadge } from "./AnswerBox.js";
-import { editTask, isNotFound, taskQuery, type TaskDetail } from "./api.js";
+import { editTask, isNotFound, taskQuery, type ConversationMessage, type TaskDetail } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { AddDependency, DependsOn, NeededBy, TaskLink } from "./Dependencies.js";
-import { BUTTON, PLAIN } from "./AnswerBox.js";
+import { AskKindBadge, BUTTON, MessageBox, PLAIN } from "./MessageBox.js";
 import { DeleteDoc } from "./DocView.js";
 import { Markdown } from "./Markdown.js";
 import { StatePill, stateBar, stateCallout } from "./stateColour.js";
@@ -120,9 +119,7 @@ function Dependencies({ task }: { task: TaskDetail }) {
   );
 }
 
-type Ask = TaskDetail["asks"][number];
-type Note = TaskDetail["notes"][number];
-type Entry = { ask: Ask; note: null } | { ask: null; note: Note };
+type Kind<K extends ConversationMessage["kind"]> = Extract<ConversationMessage, { kind: K }>;
 
 /** A moment as an age ("2 h ago"), the exact time on hover. */
 function Ago({ iso, now, className }: { iso: string; now: number; className?: string }) {
@@ -134,7 +131,7 @@ function Ago({ iso, now, className }: { iso: string; now: number; className?: st
   );
 }
 
-/** The first line of a question with text in it, without a heading's `#`. */
+/** The first line of a text with something in it, without a heading's `#`. */
 const firstLine = (text: string) =>
   text
     .split("\n")
@@ -142,48 +139,50 @@ const firstLine = (text: string) =>
     .find((l) => l !== "")
     ?.replace(/^#+\s*/, "") ?? "";
 
-/** The open ask of a task waiting on it: the one the callout shows, and the conversation leaves out. */
-const waitingAsk = (task: TaskDetail): Ask | null =>
-  task.state === "attention" ? (task.asks.find((a) => a.answer === null) ?? null) : null;
+/** The question waiting for the developer, if any: the callout shows it, and the conversation leaves it out. */
+const waitingQuestion = (task: TaskDetail) =>
+  task.situation === "question"
+    ? (task.conversation.find((m) => m.kind === "question" && m.status === "waiting") as Kind<"question"> | undefined)
+    : undefined;
 
-/** The agent's part of an ask: who, which ask, its kind and when, then the question. */
-function Question({ ask, now }: { ask: Ask; now: number }) {
+/** The agent's part of a question: who, which ask, its kind and when, then the question itself. */
+function QuestionText({ message, now }: { message: Kind<"question">; now: number }) {
   return (
     <>
       <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
         <span className="font-semibold text-slate-700">Agent</span>
-        <span className="font-mono">ask {ask.label}</span>
-        <AskKindBadge kind={ask.kind} />
-        <Ago iso={ask.createdAt} now={now} />
+        <span className="font-mono">ask {message.label}</span>
+        <AskKindBadge kind={message.askKind} />
+        <Ago iso={message.createdAt} now={now} />
       </div>
-      <Markdown text={ask.question} />
+      <Markdown text={message.text} />
     </>
   );
 }
 
 /**
- * An ask in the conversation, with its answer, or "Never answered" when the task left Attention with it open.
- * An older answered one is folded to one line (kind, the question's first line, when); a click opens it, and folds it again.
+ * A question in its box, on white, with whether it was left without an answer. An older answered one is
+ * folded to one line (kind, the question's first line, when) until a click opens it; opened, it has Fold.
  */
-function Ask({ ask, now, folded, onToggle }: { ask: Ask; now: number; folded: boolean | null; onToggle: () => void }) {
+function Question({ message, now, folded, onToggle }: { message: Kind<"question">; now: number; folded: boolean | null; onToggle: () => void }) {
   if (folded === true) {
     return (
-      <li data-ask={ask.label} data-folded="">
+      <li data-message="question" data-ask={message.label} data-folded="">
         <button
           type="button"
           aria-expanded={false}
           className="flex w-full items-baseline gap-2 rounded border border-slate-200 bg-white px-3 py-1.5 text-left text-sm hover:bg-slate-50"
           onClick={onToggle}
         >
-          <AskKindBadge kind={ask.kind} />
-          <span className="min-w-0 flex-1 truncate">{firstLine(ask.question)}</span>
-          <Ago iso={ask.createdAt} now={now} className="shrink-0 text-xs text-slate-500" />
+          <AskKindBadge kind={message.askKind} />
+          <span className="min-w-0 flex-1 truncate">{firstLine(message.text)}</span>
+          <Ago iso={message.createdAt} now={now} className="shrink-0 text-xs text-slate-500" />
         </button>
       </li>
     );
   }
   return (
-    <li data-ask={ask.label} className="rounded border border-slate-200 bg-white">
+    <li data-message="question" data-ask={message.label} className="rounded border border-slate-200 bg-white">
       {folded === false && (
         <button
           type="button"
@@ -195,36 +194,80 @@ function Ask({ ask, now, folded, onToggle }: { ask: Ask; now: number; folded: bo
         </button>
       )}
       <div className="p-3">
-        <Question ask={ask} now={now} />
+        <QuestionText message={message} now={now} />
       </div>
-      {ask.answer === null ? (
+      {message.status === "unanswered" && (
+        // The task left Attention with this ask open (closed, or failed): nothing to answer any more.
         <p data-unanswered className="rounded-b border-t border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
           Never answered
         </p>
-      ) : (
-        // Your voice: tinted, with a left edge, so it is told apart from the agent's at a glance.
-        <div data-answer className="rounded-b border-t border-l-4 border-t-slate-200 border-l-sky-400 bg-sky-50 p-3">
-          <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
-            <span className="font-semibold text-slate-700">You</span>
-            {ask.answeredAt !== null && <Ago iso={ask.answeredAt} now={now} />}
-          </div>
-          <Markdown text={ask.answer} />
-        </div>
       )}
     </li>
   );
 }
 
-/** Something the agent said without stopping: no box and nothing to answer, so it is not taken for a question. */
-function Note({ note, now }: { note: Note; now: number }) {
+/** Whether the agent has a message of the developer's, and when it got it: the hour alone on the day it was sent. */
+function HandedOver({ message }: { message: Kind<"developer"> }) {
+  if (!message.handedOver) return <span data-field="handed-over">not handed over yet</span>;
+  if (message.handedOverAt === null) return <span data-field="handed-over">handed over</span>;
+  const at = new Date(message.handedOverAt);
+  const sameDay = at.toDateString() === new Date(message.createdAt).toDateString();
   return (
-    <li data-note={note.id} className="border-l-2 border-dashed border-slate-300 pl-3 text-sm text-slate-600">
+    <span data-field="handed-over">
+      handed over at{" "}
+      <time dateTime={message.handedOverAt} title={local(message.handedOverAt)}>
+        {sameDay ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : local(message.handedOverAt)}
+      </time>
+    </span>
+  );
+}
+
+/** What the developer said, and what became of it: tinted, with a left edge, so it is told apart from the agent's at a glance. */
+function Yours({ message, now }: { message: Kind<"developer">; now: number }) {
+  return (
+    <li
+      data-message="developer"
+      {...(message.answers !== null && { "data-answer": message.answers })}
+      className="rounded border border-l-4 border-sky-200 border-l-sky-400 bg-sky-50 p-3"
+    >
+      <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
+        <span className="font-semibold text-slate-700">You</span>
+        {message.answers !== null && (
+          <span>
+            answer to <span className="font-mono">ask {message.answers}</span>
+          </span>
+        )}
+        {message.urgent && <span data-field="urgent">sent now</span>}
+        <Ago iso={message.createdAt} now={now} />
+        <HandedOver message={message} />
+      </div>
+      <Markdown text={message.text} />
+    </li>
+  );
+}
+
+/** Something the agent said without stopping: no box and nothing to answer, so it is not taken for a question. */
+function Note({ message, now }: { message: Kind<"note">; now: number }) {
+  return (
+    <li data-message="note" data-note={message.id} className="border-l-2 border-dashed border-slate-300 pl-3 text-sm text-slate-600">
       <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
         <span>Agent</span>
         <span>note</span>
-        <Ago iso={note.createdAt} now={now} />
+        <Ago iso={message.createdAt} now={now} />
       </div>
-      <Markdown text={note.text} />
+      <Markdown text={message.text} />
+    </li>
+  );
+}
+
+/** A line Switch wrote, such as a pause. */
+function Line({ message, now }: { message: Kind<"system">; now: number }) {
+  return (
+    <li data-message="system" className="flex flex-wrap items-baseline justify-center gap-2 text-sm text-slate-600">
+      <span>{message.text}</span>
+      <span className="text-xs text-slate-500">
+        <Ago iso={message.createdAt} now={now} />
+      </span>
     </li>
   );
 }
@@ -245,33 +288,43 @@ function HeldBy({ heldBy }: { heldBy: TaskDetail["heldBy"] }) {
 
 const CALLOUT = "mt-4 rounded border p-3";
 
+/** What is typed in the message box, kept by the page because the box moves between the callout and the conversation. */
+type Draft = [string, (text: string) => void];
+
 /**
- * Where the task stands, under the heading, only when there is something to say: the open ask with its
- * box (Attention), the box that resumes a paused task, the failure reason, or the tasks a held one waits for.
+ * Where the task stands, under the heading, in its state's colour, only when there is something to say: the
+ * open question with the box that answers it, the box that resumes a paused task, the failure reason, or the
+ * tasks a held one waits for.
  */
-function Callout({ task, now }: { task: TaskDetail; now: number }) {
-  const waiting = waitingAsk(task);
-  if (waiting !== null) {
+function Callout({ task, now, draft }: { task: TaskDetail; now: number; draft: Draft }) {
+  const question = waitingQuestion(task);
+  if (question !== undefined) {
     return (
-      <div data-callout="attention" data-ask={waiting.label} className={`${CALLOUT} ${stateCallout("attention")}`}>
-        <div className="rounded border border-amber-200 bg-white p-3">
-          <Question ask={waiting} now={now} />
+      <div data-callout="attention" className={`${CALLOUT} ${stateCallout("attention")}`}>
+        <div data-message="question" data-ask={question.label} className="rounded border border-amber-200 bg-white">
+          <div className="p-3">
+            <QuestionText message={question} now={now} />
+          </div>
+          <p data-waiting className="rounded-b border-t border-amber-200 bg-amber-100 px-3 py-2 text-sm font-medium text-amber-900">
+            Waiting for you
+          </p>
         </div>
-        <div data-waiting className="mt-3">
-          <p className="mb-2 text-sm font-medium text-amber-900">Waiting for you</p>
-          <AnswerBox ask={{ label: waiting.label, taskId: task.id, project: task.project, decisions: waiting.decisions }} />
+        <div data-box className="mt-3">
+          <MessageBox task={task} situation="question" question={question} where="above" draft={draft} />
         </div>
       </div>
     );
   }
-  if (task.state === "attention" && task.paused !== null) {
+  if (task.situation === "paused") {
     return (
       <div data-callout="paused" data-paused className={`${CALLOUT} ${stateCallout("attention")}`}>
         <p className="mb-2 flex flex-wrap items-baseline gap-2 text-sm font-medium text-amber-900">
-          {task.paused.line}
-          <Ago iso={task.paused.since} now={now} className="text-xs font-normal text-slate-500" />
+          Paused by you
+          <Ago iso={task.stateSince} now={now} className="text-xs font-normal text-slate-500" />
         </p>
-        <AnswerBox ask={{ label: null, taskId: task.id, project: task.project }} />
+        <div data-box>
+          <MessageBox task={task} situation="paused" where="above" draft={draft} />
+        </div>
       </div>
     );
   }
@@ -287,11 +340,7 @@ function Callout({ task, now }: { task: TaskDetail; now: number }) {
   if (task.state === "ready" && task.heldBy.length > 0) {
     const dropped = task.heldBy.some((t) => t.state === "dropped");
     return (
-      <div
-        data-callout="held"
-        data-dropped={dropped || undefined}
-        className={`${CALLOUT} ${stateCallout("ready")} border-dashed text-sm text-sky-950`}
-      >
+      <div data-callout="held" data-dropped={dropped || undefined} className={`${CALLOUT} ${stateCallout("ready")} border-dashed text-sm text-sky-950`}>
         <p data-field="held" className="break-words">
           {dropped && "⚠ "}
           <span className="font-semibold">Held:</span> waits for <HeldBy heldBy={task.heldBy} />
@@ -306,28 +355,23 @@ function Callout({ task, now }: { task: TaskDetail; now: number }) {
 }
 
 /**
- * The conversation, newest first unless the button reverses it; the order is not remembered. The open ask is
- * in the callout, not here. The newest ask here is open; the older answered ones are one line each until opened.
+ * The message box of a task whose agent works or has not run (a waiting question and a pause have theirs in
+ * the callout), then the conversation, newest first unless the button reverses it; the order is not
+ * remembered. The question waiting is in the callout, not here. The latest question here is in full; the
+ * older answered ones are one line each, their answers folded with them, until opened.
  */
-function Conversation({ task, now }: { task: TaskDetail; now: number }) {
+function Conversation({ task, now, draft }: { task: TaskDetail; now: number; draft: Draft }) {
   const [newestFirst, setNewestFirst] = useState(true);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
-  const waiting = waitingAsk(task);
-  const asks = task.asks.filter((a) => a !== waiting);
-  const { notes } = task;
-  if (asks.length === 0 && notes.length === 0) {
-    return (
-      <p className="text-sm text-slate-500">
-        {waiting !== null ? "Nothing before the open ask, above." : "The agent has not asked anything yet."}
-      </p>
-    );
-  }
-  const latest = asks.reduce<Ask | null>((l, a) => (l === null || Date.parse(a.createdAt) >= Date.parse(l.createdAt) ? a : l), null);
-  const foldable = asks.filter((a) => a !== latest && a.answer !== null).map((a) => a.label);
+  const { situation } = task;
+  const waiting = waitingQuestion(task);
+  const conversation = task.conversation.filter((m) => m !== waiting);
+  const questions = conversation.filter((m): m is Kind<"question"> => m.kind === "question");
+  const latest = questions.at(-1);
+  const foldable = questions.filter((q) => q !== latest && q.status === "answered").map((q) => q.label);
+  const folded = (label: string) => foldable.includes(label) && !opened.has(label);
   const allOpen = foldable.every((l) => opened.has(l));
-  const entries: Entry[] = [...notes.map((note) => ({ note, ask: null })), ...asks.map((ask) => ({ ask, note: null }))];
-  entries.sort((a, b) => Date.parse((a.ask ?? a.note).createdAt) - Date.parse((b.ask ?? b.note).createdAt));
-  const shown = newestFirst ? entries.reverse() : entries;
+  const shown = conversation.filter((m) => !(m.kind === "developer" && m.answers !== null && folded(m.answers)));
   const toggle = (label: string) => {
     const next = new Set(opened);
     if (!next.delete(label)) next.add(label);
@@ -335,37 +379,55 @@ function Conversation({ task, now }: { task: TaskDetail; now: number }) {
   };
   return (
     <>
-      <div className="mb-3 flex flex-wrap gap-2">
-        <button
-          type="button"
-          data-order={newestFirst ? "newest" : "oldest"}
-          className={PLAIN}
-          title="Reverse the order"
-          onClick={() => setNewestFirst(!newestFirst)}
-        >
-          {newestFirst ? "Newest first ↓" : "Oldest first ↑"}
-        </button>
-        {foldable.length > 0 && (
-          <button type="button" className={PLAIN} onClick={() => setOpened(allOpen ? new Set() : new Set(foldable))}>
-            {allOpen ? "Collapse" : "Expand all"}
-          </button>
-        )}
-      </div>
-      <ol className="flex flex-col gap-4">
-        {shown.map((entry) =>
-          entry.ask !== null ? (
-            <Ask
-              key={entry.ask.label}
-              ask={entry.ask}
-              now={now}
-              folded={foldable.includes(entry.ask.label) ? !opened.has(entry.ask.label) : null}
-              onToggle={() => toggle(entry.ask!.label)}
-            />
-          ) : (
-            <Note key={`note ${entry.note.id}`} note={entry.note} now={now} />
-          ),
-        )}
-      </ol>
+      {situation !== "closed" && situation !== "question" && situation !== "paused" && (
+        <div data-box className="mb-4 rounded border border-slate-200 bg-slate-50 p-3">
+          <MessageBox task={task} situation={situation} where="below" draft={draft} />
+        </div>
+      )}
+      {shown.length === 0 ? (
+        <p className="text-sm text-slate-500">{waiting !== undefined ? "Nothing before the question above." : "No messages yet."}</p>
+      ) : (
+        <>
+          <div className="mb-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              data-order={newestFirst ? "newest" : "oldest"}
+              className={PLAIN}
+              title="Reverse the order"
+              onClick={() => setNewestFirst(!newestFirst)}
+            >
+              {newestFirst ? "Newest first ↓" : "Oldest first ↑"}
+            </button>
+            {foldable.length > 0 && (
+              <button type="button" className={PLAIN} onClick={() => setOpened(allOpen ? new Set() : new Set(foldable))}>
+                {allOpen ? "Collapse" : "Expand all"}
+              </button>
+            )}
+          </div>
+          <ol aria-label="Messages" className="flex flex-col gap-4">
+            {(newestFirst ? shown.toReversed() : shown).map((message) => {
+              switch (message.kind) {
+                case "question":
+                  return (
+                    <Question
+                      key={message.id}
+                      message={message}
+                      now={now}
+                      folded={foldable.includes(message.label) ? folded(message.label) : null}
+                      onToggle={() => toggle(message.label)}
+                    />
+                  );
+                case "developer":
+                  return <Yours key={message.id} message={message} now={now} />;
+                case "note":
+                  return <Note key={message.id} message={message} now={now} />;
+                case "system":
+                  return <Line key={message.id} message={message} now={now} />;
+              }
+            })}
+          </ol>
+        </>
+      )}
     </>
   );
 }
@@ -554,6 +616,7 @@ function useWide(): boolean {
  */
 export function Task({ task, now }: { task: TaskDetail; now: number }) {
   const wide = useWide();
+  const draft = useState("");
   const rest = (
     <>
       <Section title="Details">
@@ -586,7 +649,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
             <h1 className="font-mono text-xl font-semibold">
               {task.project}#{task.id}
             </h1>
-            <StatePill state={task.state} held={task.state === "ready" && task.heldBy.length > 0} paused={task.paused !== null} />
+            <StatePill state={task.state} held={task.state === "ready" && task.heldBy.length > 0} paused={task.situation === "paused"} />
             <TriageBadge filedBy={task.filedBy} className="px-2 py-0.5 text-sm font-medium" />
             <time className="text-sm text-slate-500" dateTime={task.stateSince} title={local(task.stateSince)}>
               for {age(task.stateSince, now)}
@@ -596,7 +659,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
             {task.title}
           </p>
         </header>
-        <Callout task={task} now={now} />
+        <Callout task={task} now={now} draft={draft} />
       </div>
       <aside
         aria-label="Task rail"
@@ -617,7 +680,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
           <Description task={task} />
         </Section>
         <Section title="Conversation">
-          <Conversation task={task} now={now} />
+          <Conversation task={task} now={now} draft={draft} />
         </Section>
       </div>
     </article>

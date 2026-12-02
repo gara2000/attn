@@ -1278,11 +1278,6 @@ export function listPaused(db: DatabaseSync): PausedTask[] {
   }));
 }
 
-// One task's pause, if it is paused.
-export function pausedTask(db: DatabaseSync, id: number): PausedTask | undefined {
-  return listPaused(db).find((p) => p.taskId === id);
-}
-
 // How many Ready tasks will continue an existing session when they run: tasks
 // interrupted or retried, and tasks with an answer waiting.
 export function countTasksToResume(db: DatabaseSync): number {
@@ -1721,6 +1716,38 @@ export interface PickedAnswer {
   ask?: string;
 }
 
+/**
+ * A task's situation, which decides what a message to it is (ADR 0006): the answer
+ * (`question`), what resumes it (`paused`), context for the agent at work (`working`;
+ * `pausing`, when that agent is about to be stopped), context kept for the next run
+ * (`notRunning`), or refused (`closed`).
+ */
+export type Situation = "question" | "paused" | "working" | "pausing" | "notRunning" | "closed";
+
+/** The situation of `task`, with the question waiting when it is `question`. */
+function situationWithAsk(db: DatabaseSync, task: Task): { situation: Situation; ask: Ask | undefined } {
+  const at = (situation: Situation, ask?: Ask) => ({ situation, ask });
+  switch (task.state) {
+    case "done":
+    case "dropped":
+      return at("closed");
+    case "attention": {
+      const ask = openAskFor(db, task.id);
+      return at(ask === undefined ? "paused" : "question", ask);
+    }
+    case "doing":
+      return at(pauseRequested(db, task.id) ? "pausing" : "working");
+    case "backlog":
+    case "ready":
+    case "failed":
+      return at("notRunning");
+  }
+}
+
+export function taskSituation(db: DatabaseSync, task: Task): Situation {
+  return situationWithAsk(db, task).situation;
+}
+
 // Tell a task something. In one transaction, the task's situation decides what the
 // message is: the answer when it waits in Attention on an open question (stored as
 // before: the task goes back to Ready and is resumed first), what resumes it when it
@@ -1739,8 +1766,8 @@ export function tellTask(
   db.exec("BEGIN IMMEDIATE");
   try {
     const task = getTask(db, taskId);
-    if (task.state === "done" || task.state === "dropped") throw new TaskIsClosedError(task);
-    const ask = task.state === "attention" ? openAskFor(db, taskId) : undefined;
+    const { situation, ask } = situationWithAsk(db, task);
+    if (situation === "closed") throw new TaskIsClosedError(task);
     if (typeof message !== "string" && message.ask !== undefined && (ask === undefined || askLabel(ask) !== message.ask)) {
       throw new AskNotWaitingError(message.ask);
     }
@@ -1754,12 +1781,12 @@ export function tellTask(
     if (ask !== undefined) {
       storeAnswer(db, { id: ask.id, task_id: ask.taskId, seq: ask.seq }, body);
       result = { outcome: "answered", task: getTask(db, taskId), label: askLabel(ask), answer: body };
-    } else if (task.state === "attention") {
+    } else if (situation === "paused") {
       db.prepare("INSERT INTO messages (task_id, kind, body, resumes) VALUES (?, 'developer', ?, 1)").run(taskId, body);
       db.prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ?`).run(taskId);
       result = { outcome: "resumed", task: getTask(db, taskId) };
     } else {
-      const running = task.state === "doing";
+      const running = situation === "working" || situation === "pausing";
       const urgent = running && options.now === true;
       db.prepare("INSERT INTO messages (task_id, kind, body, urgent) VALUES (?, 'developer', ?, ?)").run(taskId, body, urgent ? 1 : 0);
       result = { outcome: "kept", task, running, urgent };
