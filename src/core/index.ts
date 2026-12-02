@@ -678,14 +678,15 @@ export function createTaskForAgent(
 // it noticed outside its own task. The agent gives the description and nothing
 // else: the task is always in Backlog, marked triage, records its creator, is in
 // the caller's project and directory (the one it was created with, never its
-// worktree) and has no model. A blank description and an archived project are
-// refused, and the tasks count towards MAX_TASKS_CREATED_BY_TASK with those of
+// worktree), and runs on `model` when the agent chose one (trimmed; undefined means
+// no choice, a blank one is refused). A blank description and an archived project
+// are refused, and the tasks count towards MAX_TASKS_CREATED_BY_TASK with those of
 // createTaskForAgent.
-export function fileTriageTask(db: DatabaseSync, callerId: number, description: string): Task {
+export function fileTriageTask(db: DatabaseSync, callerId: number, description: string, model?: string): Task {
   return inTransaction(db, () => {
     const caller = getTask(db, callerId);
     if (countTasksCreatedBy(db, callerId) >= MAX_TASKS_CREATED_BY_TASK) throw new TaskLimitError(callerId);
-    const checked = checkNewTask(description, caller.dir ?? process.cwd(), undefined);
+    const checked = checkNewTask(description, caller.dir ?? process.cwd(), model);
     return insertTask(db, {
       ...checked,
       state: "backlog",
