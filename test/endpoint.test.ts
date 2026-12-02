@@ -36,7 +36,7 @@ import {
   ASK_DESCRIPTION,
   ASK_KIND_DESCRIPTION,
   ASK_RECORDED,
-  CREATE_TASK_DESCRIPTION,
+  createTaskDescription,
   EDIT_TASK_DESCRIPTION,
   FILE_TRIAGE_DESCRIPTION,
   taskEditedReply,
@@ -135,7 +135,8 @@ describe("tool endpoint", () => {
   });
 
   it("offers nine tools, none taking the calling task's id", async () => {
-    const client = await connect(endpoint.issueToken(doingTask("x")));
+    const id = doingTask("x");
+    const client = await connect(endpoint.issueToken(id));
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual(["ask", "pull_request", "doc_write", "doc_read", "doc_list", "create_task", "file_triage", "edit_task", "note"]);
     expect(tools[8]!.description).toBe(NOTE_DESCRIPTION);
@@ -151,7 +152,7 @@ describe("tool endpoint", () => {
     expect(Object.keys(tools[6]!.inputSchema.properties ?? {})).toEqual(["description"]);
     expect(tools[6]!.inputSchema.required).toEqual(["description"]);
     expect(tools[6]!.inputSchema.additionalProperties).toBe(false);
-    expect(tools[5]!.description).toBe(CREATE_TASK_DESCRIPTION);
+    expect(tools[5]!.description).toBe(createTaskDescription(id));
     expect(Object.keys(tools[5]!.inputSchema.properties ?? {})).toEqual(["description", "project", "dir", "model", "depends_on", "type"]);
     expect(tools[5]!.inputSchema.properties!.depends_on).toMatchObject({ type: "array", items: { type: "integer" } });
     expect(tools[5]!.inputSchema.required).toEqual(["description"]);
@@ -200,6 +201,18 @@ describe("tool endpoint", () => {
     expect(text(await client.callTool({ name: "ask", arguments: { question: "q" } }))).toBe(ASK_RECORDED);
     expect(listOpenAsks(db)).toMatchObject([{ decisions: [] }]);
     await client.close();
+  });
+
+  it("tells each agent, in create_task, the number of its own task, so a new task can depend on it", async () => {
+    const one = doingTask("one");
+    const two = doingTask("two");
+    for (const [id, other] of [[one, two], [two, one]] as const) {
+      const client = await connect(endpoint.issueToken(id));
+      const description = (await client.listTools()).tools.find((t) => t.name === "create_task")!.description;
+      expect(description).toContain(`this one (number ${id}) included`);
+      expect(description).not.toContain(`number ${other}`);
+      await client.close();
+    }
   });
 
   it("registers a pull request on the token's task, leaves it doing, and does not tell the agent to stop", async () => {
