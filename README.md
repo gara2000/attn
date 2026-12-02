@@ -2,13 +2,27 @@
 
 [![ci](https://github.com/gara2000/switch/actions/workflows/ci.yml/badge.svg)](https://github.com/gara2000/switch/actions/workflows/ci.yml)
 
-Switch is a task workspace for a developer who runs several Claude Code sessions in parallel. Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue. Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
+Switch is a task workspace for a developer who runs several Claude Code sessions in parallel.
+Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue.
+Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
 
-**Status:** The full loop runs from the command line; a local web page shows the tasks on a board, each task in full on a page of its own, the asks waiting for you with a box to answer them (Cmd+Enter or Ctrl+Enter sends), each task's whole conversation with a box to talk to it, cut in or pause it, and the daemon's status, and does from the board and the task page what the CLI does to a task: create, make ready, close, drop, retry, move. You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default). When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch ask list` shows the question. `switch task tell` gives the agent your answer, and the daemon resumes the same session with it; told to a task that is not waiting on a question, it is kept and handed to the agent at its next run. `switch task pause` halts a working agent; the task then waits in Attention for your next message, which resumes it. When the work is accepted, `switch task close` ends the task as Done; `switch task close --drop` ends it as Dropped. A task whose agent opened a pull request closes by itself as Done once you merge it, and when CI fails on that pull request the agent is sent back to fix it without you. Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own. A task can be closed whenever no agent is working on it. An agent that stops without asking ends Failed (`exited without asking`); `switch task retry` puts a Failed task back to work, continuing its session. See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
+**Status:** The full loop runs from the command line; a local web page shows the tasks on a board, each task in full on a page of its own, the asks waiting for you with a box to answer them (Cmd+Enter or Ctrl+Enter sends), each task's whole conversation with a box to talk to it, cut in or pause it, and the daemon's status, and does from the board and the task page what the CLI does to a task: create, make ready, close, drop, retry, move.
+You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default).
+When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch ask list` shows the question.
+`switch task tell` gives the agent your answer, and the daemon resumes the same session with it; told to a task that is not waiting on a question, it is kept and handed to the agent at its next run.
+`switch task pause` halts a working agent; the task then waits in Attention for your next message, which resumes it.
+When the work is accepted, `switch task close` ends the task as Done; `switch task close --drop` ends it as Dropped.
+A task whose agent opened a pull request closes by itself as Done once you merge it, and when CI fails on that pull request the agent is sent back to fix it without you.
+Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own.
+A task can be closed whenever no agent is working on it.
+An agent that stops without asking ends Failed (`exited without asking`); `switch task retry` puts a Failed task back to work, continuing its session.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
 
 ## Install
 
-Needs Node 24 or newer, and the `claude` command for the daemon. The daemon uses `gh` (logged in) to see merged pull requests and failed checks; without it everything else works. From a checkout:
+Needs Node 24 or newer, and the `claude` command for the daemon.
+The daemon uses `gh` (logged in) to see merged pull requests and failed checks; without it everything else works.
+From a checkout:
 
 ```bash
 npm install
@@ -16,21 +30,31 @@ npm run install-global      # build, pack, install a copy on your PATH
 switch --version            # switch 0.1.0 (0d2c00e): the version and the commit it was built from
 ```
 
-`install-global` installs a copy of the files (from `npm pack`), not a link back to the checkout, so rebuilding `dist/` in the checkout never changes the installed `switch`. A build from a tree with uncommitted changes prints `+dirty` after the commit.
+`install-global` installs a copy of the files (from `npm pack`), not a link back to the checkout, so rebuilding `dist/` in the checkout never changes the installed `switch`.
+A build from a tree with uncommitted changes prints `+dirty` after the commit.
 
 ## Upgrade
 
-In the main clone: `git pull`, `npm install`, `npm run install-global`, then `switch stop` and `switch start`. `switch status` says which build the daemon runs.
+In the main clone: `git pull`, `npm install`, `npm run install-global`, then `switch stop` and `switch start`.
+`switch status` says which build the daemon runs.
 
-Restarting the daemon needs no retry. Stopping it puts the task an agent was working on back to Ready (`Task 4: interrupted, will resume`), and the next start resumes its session, with the same answer if the agent was receiving one. The same happens after a crash or `kill -9`: the start line says `N task(s) will resume`, and an agent the dead daemon left running is stopped first. A task that had already asked stays in Attention.
+Restarting the daemon needs no retry.
+Stopping it puts the task an agent was working on back to Ready (`Task 4: interrupted, will resume`), and the next start resumes its session, with the same answer if the agent was receiving one.
+The same happens after a crash or `kill -9`: the start line says `N task(s) will resume`, and an agent the dead daemon left running is stopped first.
+A task that had already asked stays in Attention.
 
-**Run the daemon from the installed `switch`, never from a checkout's `dist/`.** Rebuilding the checkout would change the program under a running daemon. `switch status`, and the daemon's start line in its log, say which build it runs.
+**Run the daemon from the installed `switch`, never from a checkout's `dist/`.** Rebuilding the checkout would change the program under a running daemon.
+`switch status`, and the daemon's start line in its log, say which build it runs.
 
-When an upgrade changes the database schema, the first command run against the existing database copies it aside before changing it, and says so on stderr: `Database upgraded from version 3 to 5; backup: <path>`. Backups are in `$SWITCH_HOME/backups/` (default `~/.switch/backups`), named `switch-v<old version>-<UTC time>.db`; the five newest are kept. If the copy cannot be written, the upgrade is not applied and the command fails. To restore a backup: stop the daemon, copy the backup over `switch.db` in the data directory, and delete `switch.db-wal` and `switch.db-shm` beside it.
+When an upgrade changes the database schema, the first command run against the existing database copies it aside before changing it, and says so on stderr: `Database upgraded from version 3 to 5; backup: <path>`.
+Backups are in `$SWITCH_HOME/backups/` (default `~/.switch/backups`), named `switch-v<old version>-<UTC time>.db`; the five newest are kept.
+If the copy cannot be written, the upgrade is not applied and the command fails.
+To restore a backup: stop the daemon, copy the backup over `switch.db` in the data directory, and delete `switch.db-wal` and `switch.db-shm` beside it.
 
 ## Run it
 
-The commands below use the installed `switch`. To try a checkout without installing, use `node dist/cli.js` after `npm run build`.
+The commands below use the installed `switch`.
+To try a checkout without installing, use `node dist/cli.js` after `npm run build`.
 
 ```bash
 export SWITCH_HOME=$(mktemp -d)        # optional: keep data out of ~/.switch
@@ -48,22 +72,40 @@ switch status --all               # every daemon of yours on this machine, one l
 switch stop --others              # stop those of other stores
 ```
 
-`start` and `status` also print the page's address (below): `Page: http://127.0.0.1:4747`. The `Home:` line of `status` is the data directory of the shell you run it in (`SWITCH_HOME`, else `~/.switch`): where `switch task create` there would put a task, and whose daemon the next line is about.
+`start` and `status` also print the page's address (below): `Page: http://127.0.0.1:4747`.
+The `Home:` line of `status` is the data directory of the shell you run it in (`SWITCH_HOME`, else `~/.switch`): where `switch task create` there would put a task, and whose daemon the next line is about.
 
-`start` passes your environment (`SWITCH_HOME`, `SWITCH_MODEL`, …) to the daemon and appends its output to `daemon.log` in the data directory. Starting a running daemon says `Already running (pid N).`; if the daemon fails to start, `start` prints the end of its log. There is no service manager: after a reboot, run `switch start` again. `switch daemon` runs the same daemon in the foreground instead, until Ctrl-C.
+`start` passes your environment (`SWITCH_HOME`, `SWITCH_MODEL`, …) to the daemon and appends its output to `daemon.log` in the data directory.
+Starting a running daemon says `Already running (pid N).`; if the daemon fails to start, `start` prints the end of its log.
+There is no service manager: after a reboot, run `switch start` again.
+`switch daemon` runs the same daemon in the foreground instead, until Ctrl-C.
 
-`status` and `stop` are about the daemon of the store this shell uses. Two options reach the others, such as one left by a test in a throwaway store or started from another checkout:
+`status` and `stop` are about the daemon of the store this shell uses.
+Two options reach the others, such as one left by a test in a throwaway store or started from another checkout:
 
-- `switch status --all` lists every Switch daemon of yours running on this machine, one line each: its pid, when it started, its version, its store, its page's address, how many agents it is running, and `(current)` for the one of the store this shell uses. It opens no store.
-- `switch stop --others` stops every daemon except the current store's, and says what it stopped and what it left. Unlike `switch stop`, it leaves a daemon that has agents working: it prints the command that stops it, and exits with 1. A shell's current store is `SWITCH_HOME`, else `~/.switch`, so check it with `status --all` first.
+- `switch status --all` lists every Switch daemon of yours running on this machine, one line each: its pid, when it started, its version, its store, its page's address, how many agents it is running, and `(current)` for the one of the store this shell uses.
+  It opens no store.
+- `switch stop --others` stops every daemon except the current store's, and says what it stopped and what it left.
+  Unlike `switch stop`, it leaves a daemon that has agents working: it prints the command that stops it, and exits with 1.
+  A shell's current store is `SWITCH_HOME`, else `~/.switch`, so check it with `status --all` first.
 
-Each daemon writes a small file in `~/.local/state/switch/daemons` while it runs (`SWITCH_DAEMONS_DIR` names another directory; set it for the daemons and for these commands alike). The file of a daemon that died is ignored and removed, and a process is listed or stopped only if it is yours and started when the file says. A daemon of a version older than this does not write one: it is neither listed nor stopped by `--others` until it has been restarted on this version.
+Each daemon writes a small file in `~/.local/state/switch/daemons` while it runs (`SWITCH_DAEMONS_DIR` names another directory; set it for the daemons and for these commands alike).
+The file of a daemon that died is ignored and removed, and a process is listed or stopped only if it is yours and started when the file says.
+A daemon of a version older than this does not write one: it is neither listed nor stopped by `--others` until it has been restarted on this version.
 
-The daemon runs up to 10 agents at the same time. `switch start --max-agents 4` (or `switch daemon --max-agents 4`) sets another limit for that daemon; so does `SWITCH_MAX_AGENTS=4`, and the option wins when both are given. The limit must be a whole number of 1 or more, or the daemon is not started. It is fixed while the daemon runs: to change it, `switch stop` and start again (running tasks are resumed). `switch status` shows it, and how many places are taken: `doing 2 of 4`.
+The daemon runs up to 10 agents at the same time.
+`switch start --max-agents 4` (or `switch daemon --max-agents 4`) sets another limit for that daemon; so does `SWITCH_MAX_AGENTS=4`, and the option wins when both are given.
+The limit must be a whole number of 1 or more, or the daemon is not started.
+It is fixed while the daemon runs: to change it, `switch stop` and start again (running tasks are resumed).
+`switch status` shows it, and how many places are taken: `doing 2 of 4`.
 
-Two tasks never run at the same time in the same directory. Tasks in a git repository each get a worktree of their own (below), so they run together. Tasks that share a plain directory (the same path) run one after the other; a task waiting for its directory stays Ready and does not hold up the tasks after it. The order is otherwise unchanged: tasks you have just answered first, then retried or interrupted ones, then new ones.
+Two tasks never run at the same time in the same directory.
+Tasks in a git repository each get a worktree of their own (below), so they run together.
+Tasks that share a plain directory (the same path) run one after the other; a task waiting for its directory stays Ready and does not hold up the tasks after it.
+The order is otherwise unchanged: tasks you have just answered first, then retried or interrupted ones, then new ones.
 
-Then take a task from creation to close (same `SWITCH_HOME`). Each task's agent works in the task's own directory: the one `switch task create` is run in, or the one given with `--dir`:
+Then take a task from creation to close (same `SWITCH_HOME`).
+Each task's agent works in the task's own directory: the one `switch task create` is run in, or the one given with `--dir`:
 
 ```bash
 mkdir /tmp/scratch && cd /tmp/scratch
@@ -79,9 +121,11 @@ switch task list        # open tasks only: No open tasks.
 switch task list --all  # closed tasks too: default#1  done  …
 ```
 
-To abandon a task instead, `task close <task-id> --drop` ends it as Dropped. A task can be closed whenever no agent is working on it (Attention, Ready or Failed); closing a Doing task is refused.
+To abandon a task instead, `task close <task-id> --drop` ends it as Dropped.
+A task can be closed whenever no agent is working on it (Attention, Ready or Failed); closing a Doing task is refused.
 
-To write a task down without starting it, create it in the backlog; `task ready` releases it for the daemon. Only a backlog task can be made ready, and a backlog task can be closed like any other:
+To write a task down without starting it, create it in the backlog; `task ready` releases it for the daemon.
+Only a backlog task can be made ready, and a backlog task can be closed like any other:
 
 ```bash
 switch task create --backlog "Add a --json option"  # Created task default#2 (backlog) in /tmp/scratch
@@ -89,25 +133,48 @@ switch task list                                    # default#2  backlog  Add a 
 switch task ready 2                                 # Task 2 is ready.
 ```
 
-An agent can open tasks too, with its `create_task` tool, when its task asks for follow-up work or a plan split into pieces. Such a task always waits in the backlog until you make it ready; it is in the same project and directory as the task that created it (the directory that task was created with, not its worktree), unless the agent names others, and runs on the default model unless it names one. `switch task list` marks it `(from demo#1)` and `switch task show` says `Created by: demo#1`. One task can create at most 20. The agent can give the tasks the new one depends on, its own task included (the tool's `depends_on`), so a plan split into pieces arrives in order: released together, the pieces run one after the other (dependencies, below). They are visible on the waiting tasks (`switch task show`, the page) before you release anything.
+An agent can open tasks too, with its `create_task` tool, when its task asks for follow-up work or a plan split into pieces.
+Such a task always waits in the backlog until you make it ready; it is in the same project and directory as the task that created it (the directory that task was created with, not its worktree), unless the agent names others, and runs on the default model unless it names one.
+`switch task list` marks it `(from demo#1)` and `switch task show` says `Created by: demo#1`.
+One task can create at most 20.
+The agent can give the tasks the new one depends on, its own task included (the tool's `depends_on`), so a plan split into pieces arrives in order: released together, the pieces run one after the other (dependencies, below).
+They are visible on the waiting tasks (`switch task show`, the page) before you release anything.
 
-An agent that notices a problem outside its task (a bug, a wrong doc) files it with its `file_triage` tool, instead of fixing it. The agent gives only the description; Switch does the rest, so nothing is left to the agent: the task is always in the backlog, in the same project and directory as the task that filed it, on the default model, and marked as triage. `switch task list` marks it `(triage from demo#1)`, `switch task show` says `Triage: filed by demo#1`, and the page shows a `triage from demo#1` badge on its card and its screen, where `demo#1` is a link to the task that filed it. The mark stays when you make the task ready. Triage tasks count towards the same 20.
+An agent that notices a problem outside its task (a bug, a wrong doc) files it with its `file_triage` tool, instead of fixing it.
+The agent gives only the description; Switch does the rest, so nothing is left to the agent: the task is always in the backlog, in the same project and directory as the task that filed it, on the default model, and marked as triage.
+`switch task list` marks it `(triage from demo#1)`, `switch task show` says `Triage: filed by demo#1`, and the page shows a `triage from demo#1` badge on its card and its screen, where `demo#1` is a link to the task that filed it.
+The mark stays when you make the task ready.
+Triage tasks count towards the same 20.
 
-Before filing, the agent looks at what is already filed: `triage_list` lists the open triage tasks of every project (the same problem may have been filed from any of them), with how many times each was seen, and `triage_read` reads one in full. When its problem is already there (the same cause, or the same symptom in the same place, not merely the same file), the agent adds a sighting with `triage_seen` instead of filing it again: a short note of what it saw, where and on which commit. The sighting lands in the triage task's conversation, starts nothing, notifies nobody and does not count towards the 20. You see how often the problem was seen: `(triage from demo#1, seen 3 times)` in `switch task list`, `Triage: filed by demo#1, seen 3 times` and each sighting under `Seen again by other#7` in `switch task show`, and `triage from demo#1 · seen 3 times` on the page, where each sighting is headed `Seen again by other#7` in the conversation. As a safety net, `file_triage` files nothing when the description is close to an open triage task (at least 3 significant words in common, making up at least 40% of the shorter description's); it names that task and the agent either adds a sighting or confirms (`confirm: true`) that it is a different problem. Nothing is merged or dropped for you.
+Before filing, the agent looks at what is already filed: `triage_list` lists the open triage tasks of every project (the same problem may have been filed from any of them), with how many times each was seen, and `triage_read` reads one in full.
+When its problem is already there (the same cause, or the same symptom in the same place, not merely the same file), the agent adds a sighting with `triage_seen` instead of filing it again: a short note of what it saw, where and on which commit.
+The sighting lands in the triage task's conversation, starts nothing, notifies nobody and does not count towards the 20.
+You see how often the problem was seen: `(triage from demo#1, seen 3 times)` in `switch task list`, `Triage: filed by demo#1, seen 3 times` and each sighting under `Seen again by other#7` in `switch task show`, and `triage from demo#1 · seen 3 times` on the page, where each sighting is headed `Seen again by other#7` in the conversation.
+As a safety net, `file_triage` files nothing when the description is close to an open triage task (at least 3 significant words in common, making up at least 40% of the shorter description's); it names that task and the agent either adds a sighting or confirms (`confirm: true`) that it is a different problem.
+Nothing is merged or dropped for you.
 
-A task's description can be changed while it is open (not Done or Dropped), from the command line, from the page (**Edit** in the Description heading of the task page) or by an agent with its `edit_task` tool (only for tasks of its own project). An agent reads the description when its task first starts, so change it before the task is made ready: a task that has started keeps the description it started with, and Switch says so.
+A task's description can be changed while it is open (not Done or Dropped), from the command line, from the page (**Edit** in the Description heading of the task page) or by an agent with its `edit_task` tool (only for tasks of its own project).
+An agent reads the description when its task first starts, so change it before the task is made ready: a task that has started keeps the description it started with, and Switch says so.
 
 ```bash
 switch task edit 2 --description "Add a --json option to task list"   # Task 2's description changed.
 switch task edit 2 --description-file task.md                          # or from a file (--description-file -: standard input)
 ```
 
-A task can have a **type**, which says what kind of work it is: it chooses the routine its agent follows and what the agent must hand back. Types are built into Switch, the same for every project. There are four:
+A task can have a **type**, which says what kind of work it is: it chooses the routine its agent follows and what the agent must hand back.
+Types are built into Switch, the same for every project.
+There are four:
 
 - `feature`: plan, build with tests, open a pull request, make it green and mergeable; it hands back a pull request and works in a worktree on its own branch, so it is refused in a directory that is not in a git repository.
-- `bugfix` reproduces the bug with a failing test before fixing it (or, when a test is not possible, with exact steps and what they print), diagnoses the cause, plans, fixes as small as the cause allows, and hands back a pull request that names the reproducing test and shows it failed before the fix and passes after; if it cannot reproduce the bug it asks instead of guessing. It works on a branch like `feature`.
-- `investigation`: read and measure, change nothing; it hands back a doc titled `Findings` on the task (the answer, the evidence with how each fact was found, what is not known, a recommendation, and proposed follow-up tasks). In a git repository it works in a worktree with no branch, at the tip of the remote's default branch, where it may run the code, the tests and scripts and leave scratch files: it does not commit, push or open a pull request, and the worktree is removed with everything in it when the task closes. Outside a repository it runs in its directory. When it proposes follow-up tasks it asks you to approve them (a plan); it creates in the Backlog, with their types and dependencies, only those you approve, then hands back naming them.
-- `design`: lay out the decisions a piece of work needs with their options, have you take the critical ones in rounds of questions (each a decision with at most three options and a recommendation), record them, and cut the work into slices. It hands back a doc titled `Decision` on the task (or one whose title starts with `ADR`), and works where an investigation does, changing no code. It proposes the slices as a plan, each with a type and what it depends on; it creates in the Backlog only those you approve, each depending on the slices before it, then hands back naming the doc and the tasks.
+- `bugfix` reproduces the bug with a failing test before fixing it (or, when a test is not possible, with exact steps and what they print), diagnoses the cause, plans, fixes as small as the cause allows, and hands back a pull request that names the reproducing test and shows it failed before the fix and passes after; if it cannot reproduce the bug it asks instead of guessing.
+  It works on a branch like `feature`.
+- `investigation`: read and measure, change nothing; it hands back a doc titled `Findings` on the task (the answer, the evidence with how each fact was found, what is not known, a recommendation, and proposed follow-up tasks).
+  In a git repository it works in a worktree with no branch, at the tip of the remote's default branch, where it may run the code, the tests and scripts and leave scratch files: it does not commit, push or open a pull request, and the worktree is removed with everything in it when the task closes.
+  Outside a repository it runs in its directory.
+  When it proposes follow-up tasks it asks you to approve them (a plan); it creates in the Backlog, with their types and dependencies, only those you approve, then hands back naming them.
+- `design`: lay out the decisions a piece of work needs with their options, have you take the critical ones in rounds of questions (each a decision with at most three options and a recommendation), record them, and cut the work into slices.
+  It hands back a doc titled `Decision` on the task (or one whose title starts with `ADR`), and works where an investigation does, changing no code.
+  It proposes the slices as a plan, each with a type and what it depends on; it creates in the Backlog only those you approve, each depending on the slices before it, then hands back naming the doc and the tasks.
 
 A task with no type (the default) behaves as before: the agent gets the same routine in a git repository, and nothing is checked.
 
@@ -122,9 +189,18 @@ switch task edit 5 --no-type                             # Task 5 has no type no
 switch task edit 5 --type feature                        # Task 5 is a feature task now.
 ```
 
-The type can be changed or removed until the task first starts; after that `task edit --type` and `--no-type` are refused (`Task 5 has started, so its type can no longer change: …`). An agent's `create_task` can give a type too; a triage task has none until you give it one. Switch checks a typed task's hand-back: when the agent of a `feature` or `bugfix` task hands back without having registered a pull request, that of an `investigation` without a doc `Findings` on its task, or that of a `design` without a doc `Decision` (or one whose title starts with `ADR`) on its task, the hand-back is refused and the agent is told what is missing, so you are not disturbed for it. An investigation's or a design's agent that registers a pull request is refused too. An agent that cannot deliver says why (the `ask` tool's `impossible`), and its reason is shown with the hand-back, `Handed back without a pull request: <why>`. Questions and plans are never refused.
+The type can be changed or removed until the task first starts; after that `task edit --type` and `--no-type` are refused (`Task 5 has started, so its type can no longer change: …`).
+An agent's `create_task` can give a type too; a triage task has none until you give it one.
+Switch checks a typed task's hand-back: when the agent of a `feature` or `bugfix` task hands back without having registered a pull request, that of an `investigation` without a doc `Findings` on its task, or that of a `design` without a doc `Decision` (or one whose title starts with `ADR`) on its task, the hand-back is refused and the agent is told what is missing, so you are not disturbed for it.
+An investigation's or a design's agent that registers a pull request is refused too.
+An agent that cannot deliver says why (the `ask` tool's `impossible`), and its reason is shown with the hand-back, `Handed back without a pull request: <why>`.
+Questions and plans are never refused.
 
-A task can depend on other tasks: released, it waits until each of them is Done, then starts by itself, so a chain released in one go runs in order. A Ready task waiting this way is **held**: still Ready, not started. Only Done counts (a merged pull request makes a task Done, or `task close`); a Failed task holds until it is retried and ends Done, and a Dropped one holds for good, until you remove the dependency or drop the held task. Nothing is released or dropped for you: a Backlog task stays in the backlog whatever its dependencies, and a task that has already started is never held. Tasks of different projects can depend on each other.
+A task can depend on other tasks: released, it waits until each of them is Done, then starts by itself, so a chain released in one go runs in order.
+A Ready task waiting this way is **held**: still Ready, not started.
+Only Done counts (a merged pull request makes a task Done, or `task close`); a Failed task holds until it is retried and ends Done, and a Dropped one holds for good, until you remove the dependency or drop the held task.
+Nothing is released or dropped for you: a Backlog task stays in the backlog whatever its dependencies, and a task that has already started is never held.
+Tasks of different projects can depend on each other.
 
 ```bash
 switch task create --backlog "Add the store"        # Created task default#3 (backlog) in /tmp/scratch
@@ -138,24 +214,36 @@ switch task edit 4 --depends-on 3,2                 # replaces the list (any ope
 switch task edit 4 --no-depends-on                  # clears it: Task 4 depends on nothing now.
 ```
 
-`--depends-on` takes task numbers separated by commas. Refused, with nothing changed: a task that does not exist, a task depending on itself, and a dependency that would close a circle (`That would close a circle: default#3 depends on default#4, which depends on default#3.`). `switch task list` names, on a held task's line, the tasks it still waits for; `switch task show` lists every dependency with its state, and says in words when one was dropped. The page shows and sets the same (see The board and The task page, below).
+`--depends-on` takes task numbers separated by commas.
+Refused, with nothing changed: a task that does not exist, a task depending on itself, and a dependency that would close a circle (`That would close a circle: default#3 depends on default#4, which depends on default#3.`).
+`switch task list` names, on a held task's line, the tasks it still waits for; `switch task show` lists every dependency with its state, and says in words when one was dropped.
+The page shows and sets the same (see The board and The task page, below).
 
-A longer description can come from a file, or from standard input with `--file -`; it is stored as written (line breaks kept, trimmed at both ends), and `switch task list` shows its first non-empty line without a leading `#`. Give either text or `--file`, not both; a missing file or an empty one is refused:
+A longer description can come from a file, or from standard input with `--file -`; it is stored as written (line breaks kept, trimmed at both ends), and `switch task list` shows its first non-empty line without a leading `#`.
+Give either text or `--file`, not both; a missing file or an empty one is refused:
 
 ```bash
 switch task create --file task.md
 cat task.md | switch task create --file -
 ```
 
-`switch task show <task-id>` prints everything about one task: its state and when it was created, its project, its type when it has one, the task that created it if an agent did, its failure reason, directory, the model (the task's own, else `SWITCH_MODEL` as set where you run `task show`, else `default`), worktree and branch when it has them, its pull requests with their state (`open`, `merged`, `closed`), the full description, then the conversation in order: every ask with its kind and your answer, an unanswered one marked `(waiting for your answer)`, the messages you sent as context, under `Your message`, the agent's notes, under `Note from the agent`, and Switch's own lines, under `Switch` (`Paused by you`). An answer or message the agent does not have yet is marked `(not handed over yet)`; a message it has says `(handed over at <time>)`.
+`switch task show <task-id>` prints everything about one task: its state and when it was created, its project, its type when it has one, the task that created it if an agent did, its failure reason, directory, the model (the task's own, else `SWITCH_MODEL` as set where you run `task show`, else `default`), worktree and branch when it has them, its pull requests with their state (`open`, `merged`, `closed`), the full description, then the conversation in order: every ask with its kind and your answer, an unanswered one marked `(waiting for your answer)`, the messages you sent as context, under `Your message`, the agent's notes, under `Note from the agent`, and Switch's own lines, under `Switch` (`Paused by you`).
+An answer or message the agent does not have yet is marked `(not handed over yet)`; a message it has says `(handed over at <time>)`.
 
-Every ask says what the agent wants from you, its kind: `question` (it needs a decision or information), `plan` (a plan waits for your approval) or `handback` (the work is finished: please check it). The agent chooses it when it asks; it never changes. `switch ask list` shows it after the ask's name (`Ask 3-2 · plan · task default#3 · …`), and so do `switch ask show` and `switch task show`; the page shows it as a small label on the Attention screen and the task page. Asks recorded before kinds existed show as `question`. `switch ask list --kind <kind>` lists only the asks of one kind (`switch ask list --kind plan`: every plan waiting for approval), and says `No open plan asks.` when there is none; a word that is not a kind is refused. On the page, the Attention screen has the same choice (below).
+Every ask says what the agent wants from you, its kind: `question` (it needs a decision or information), `plan` (a plan waits for your approval) or `handback` (the work is finished: please check it).
+The agent chooses it when it asks; it never changes.
+`switch ask list` shows it after the ask's name (`Ask 3-2 · plan · task default#3 · …`), and so do `switch ask show` and `switch task show`; the page shows it as a small label on the Attention screen and the task page.
+Asks recorded before kinds existed show as `question`.
+`switch ask list --kind <kind>` lists only the asks of one kind (`switch ask list --kind plan`: every plan waiting for approval), and says `No open plan asks.` when there is none; a word that is not a kind is refused.
+On the page, the Attention screen has the same choice (below).
 
 `switch ask show <ask>` prints one ask: its kind, its task with its state, when it was asked, the question, then your answer, `Waiting for your answer.` while the task is in Attention, or `Never answered.`
 
-Task commands are grouped under `switch task` and ask commands under `switch ask`. The old top-level names (`switch create`, `switch tasks`, `switch answer`, …) are refused with the command that replaces them, and so is `switch ask answer`, replaced by `switch task tell`.
+Task commands are grouped under `switch task` and ask commands under `switch ask`.
+The old top-level names (`switch create`, `switch tasks`, `switch answer`, …) are refused with the command that replaces them, and so is `switch ask answer`, replaced by `switch task tell`.
 
-You talk to a task, never to a question: `switch task tell <task-id> "<text>"`. What the message is depends on the task's situation when you send it, and the command says which in one line:
+You talk to a task, never to a question: `switch task tell <task-id> "<text>"`.
+What the message is depends on the task's situation when you send it, and the command says which in one line:
 
 | The task is … | The message … | `task tell` says |
 |---|---|---|
@@ -168,15 +256,35 @@ You talk to a task, never to a question: `switch task tell <task-id> "<text>"`. 
 
 Only the first message after a question is its answer; a second one is context for the same resumed run.
 
-A plain message to a working agent does not interrupt it: the daemon writes it to the agent within about two seconds, and the agent gets it when its current action ends (the command it is running, the file it is writing), together with that action's result, and carries on with it in mind. A message is marked as handed over at that moment, not when you send it. One that arrives too late, when the agent has no action left before its run ends, stays `(not handed over yet)` and goes first in its next run. Kept messages are given the same way at the start of the agent's next run, after its description (first start), your answer (resume) or the notice that its run was interrupted (retry). Each message reaches the agent under a line saying it is from you and not an answer to a question.
+A plain message to a working agent does not interrupt it: the daemon writes it to the agent within about two seconds, and the agent gets it when its current action ends (the command it is running, the file it is writing), together with that action's result, and carries on with it in mind.
+A message is marked as handed over at that moment, not when you send it.
+One that arrives too late, when the agent has no action left before its run ends, stays `(not handed over yet)` and goes first in its next run.
+Kept messages are given the same way at the start of the agent's next run, after its description (first start), your answer (resume) or the notice that its run was interrupted (retry).
+Each message reaches the agent under a line saying it is from you and not an answer to a question.
 
-`switch task tell <task-id> --now "<text>"` (or with `--file`) does interrupt it. The daemon sees the message within about two seconds, cancels what the agent is doing (a running command is killed, a half-written answer dropped) and hands the message over; the agent carries on in the same run, knowing you stopped it on purpose, and the task stays Doing. Use it when the agent is going the wrong way or is waiting for something pointless; use a plain message for a remark, which should not kill a long build. Messages not taken yet go with it, in the order you sent them. Urgent messages the daemon sees together cause one interrupt; one sent a moment later interrupts again. If the action cannot be stopped within five seconds, the daemon stops the agent and at once starts another that continues its session with the message. With no agent working, `--now` changes nothing and the command says so: `No agent is working on demo#4, so --now changed nothing.` It does not go with `--pick` or `--recommended`. `switch task show` marks the message `Your urgent message`.
+`switch task tell <task-id> --now "<text>"` (or with `--file`) does interrupt it.
+The daemon sees the message within about two seconds, cancels what the agent is doing (a running command is killed, a half-written answer dropped) and hands the message over; the agent carries on in the same run, knowing you stopped it on purpose, and the task stays Doing.
+Use it when the agent is going the wrong way or is waiting for something pointless; use a plain message for a remark, which should not kill a long build.
+Messages not taken yet go with it, in the order you sent them.
+Urgent messages the daemon sees together cause one interrupt; one sent a moment later interrupts again.
+If the action cannot be stopped within five seconds, the daemon stops the agent and at once starts another that continues its session with the message.
+With no agent working, `--now` changes nothing and the command says so: `No agent is working on demo#4, so --now changed nothing.` It does not go with `--pick` or `--recommended`.
+`switch task show` marks the message `Your urgent message`.
 
-An agent can also speak without stopping, with its `note` tool: to say what it understood of a message you sent while it worked, or to report a milestone its task asked to be told about. A note is a line in the task's conversation (`switch task show`, and the task page) and nothing else: the agent carries on, the task's state does not change, no notification is sent, and nothing waits for you. Questions and the final report still come as asks, and an agent that ends its turn after only a note has failed (`exited without asking`). A note is at most 2,000 characters, and a task has at most 50.
+An agent can also speak without stopping, with its `note` tool: to say what it understood of a message you sent while it worked, or to report a milestone its task asked to be told about.
+A note is a line in the task's conversation (`switch task show`, and the task page) and nothing else: the agent carries on, the task's state does not change, no notification is sent, and nothing waits for you.
+Questions and the final report still come as asks, and an agent that ends its turn after only a note has failed (`exited without asking`).
+A note is at most 2,000 characters, and a task has at most 50.
 
-`switch task pause <task-id>` halts a working agent without saying why: `Pausing demo#4.` Within about two seconds the daemon cancels what the agent is doing (commands it runs in the background are killed too) and ends the run; the task goes to Attention with the line `Paused by you`, which is not a failure and sends no notification. `switch ask list` shows it, without an ask's name (`demo#4: Paused by you · Add a --json option`; `--kind` leaves it out), and so do the Attention screen and the task page. It stays paused, through restarts of the daemon, until your next message (`switch task tell`, or the page), which resumes the agent in its session with the messages it does not have yet; or close it, as any task in Attention. If the agent asks a question at that instant, the question wins and the task waits on it instead. With no agent working, pausing is refused and nothing changes: `demo#4 is in attention, no agent is working.`
+`switch task pause <task-id>` halts a working agent without saying why: `Pausing demo#4.`
+Within about two seconds the daemon cancels what the agent is doing (commands it runs in the background are killed too) and ends the run; the task goes to Attention with the line `Paused by you`, which is not a failure and sends no notification.
+`switch ask list` shows it, without an ask's name (`demo#4: Paused by you · Add a --json option`; `--kind` leaves it out), and so do the Attention screen and the task page.
+It stays paused, through restarts of the daemon, until your next message (`switch task tell`, or the page), which resumes the agent in its session with the messages it does not have yet; or close it, as any task in Attention.
+If the agent asks a question at that instant, the question wins and the task waits on it instead.
+With no agent working, pausing is refused and nothing changes: `demo#4 is in attention, no agent is working.`
 
-When the agent needs a choice, it can attach decisions to its ask: up to 5, each with 2 to 4 options and, if it recommends one, that one marked. `switch ask list` says how many there are (`(2 decisions: switch ask show 3-1)`); `switch ask show` and `switch task show` print them numbered:
+When the agent needs a choice, it can attach decisions to its ask: up to 5, each with 2 to 4 options and, if it recommends one, that one marked.
+`switch ask list` says how many there are (`(2 decisions: switch ask show 3-1)`); `switch ask show` and `switch task show` print them numbered:
 
 ```
 1. How the agent is nudged
@@ -189,7 +297,8 @@ When the agent needs a choice, it can attach decisions to its ask: up to 5, each
    2) When all are done (recommended)
 ```
 
-Answer by picking one option number per decision, in order, or accept every recommended option at once (refused if a decision recommends none). Text or `--file` beside them is a comment:
+Answer by picking one option number per decision, in order, or accept every recommended option at once (refused if a decision recommends none).
+Text or `--file` beside them is a comment:
 
 ```bash
 switch task tell 3 --pick 1,1
@@ -197,30 +306,46 @@ switch task tell 3 --pick 1,1 "and log each nudge"
 switch task tell 3 --recommended
 ```
 
-The agent gets your choices as plain sentences (`1. How the agent is nudged: Switch answers the open ask itself`, then `Comment: …`), and `task tell` prints them, so you see at once what you picked. Nothing is chosen unless you choose it, and you can always answer in your own words instead. Picks that do not fit the question, or sent to a task that is not waiting on one, are refused. The page shows the same decisions as groups to choose from (below, under the Attention screen).
+The agent gets your choices as plain sentences (`1. How the agent is nudged: Switch answers the open ask itself`, then `Comment: …`), and `task tell` prints them, so you see at once what you picked.
+Nothing is chosen unless you choose it, and you can always answer in your own words instead.
+Picks that do not fit the question, or sent to a task that is not waiting on one, are refused.
+The page shows the same decisions as groups to choose from (below, under the Attention screen).
 
-A longer message, too, can come from a file or standard input; line breaks are kept. Give either text or `--file`, not both:
+A longer message, too, can come from a file or standard input; line breaks are kept.
+Give either text or `--file`, not both:
 
 ```bash
 switch task tell 1 --file answer.txt
 echo "thanks" | switch task tell 1 --file -
 ```
 
-`switch task create --dir <path> "<description>"` puts the task's agent in `<path>` instead; a relative path is taken from where you run the command. The directory must exist, or `task create` refuses. If it has been removed by the time the agent is about to start or resume, the task ends Failed (`working directory not found: <path>`). Tasks created before Switch recorded directories run where the daemon was started.
+`switch task create --dir <path> "<description>"` puts the task's agent in `<path>` instead; a relative path is taken from where you run the command.
+The directory must exist, or `task create` refuses.
+If it has been removed by the time the agent is about to start or resume, the task ends Failed (`working directory not found: <path>`).
+Tasks created before Switch recorded directories run where the daemon was started.
 
 ### The page
 
-The daemon serves a page in your browser at `http://127.0.0.1:4747`; `switch status` prints the address (`Page: …`). It has five screens named in its header: the board (below), which is the first one and leads to each task's own page; Attention (below), where you answer; Docs (below), where you read and write a project's docs; Projects (below), where you add, rename, archive and delete projects; and Status, which shows what `switch status` shows: the daemon's data directory, the build it runs, since when, and how many open tasks are in each state. It keeps itself up to date: a task created or changed from the command line, or by an agent, shows within a few seconds without reloading. A mark in the header says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back. After an upgrade an open page reloads itself.
+The daemon serves a page in your browser at `http://127.0.0.1:4747`; `switch status` prints the address (`Page: …`).
+It has five screens named in its header: the board (below), which is the first one and leads to each task's own page; Attention (below), where you answer; Docs (below), where you read and write a project's docs; Projects (below), where you add, rename, archive and delete projects; and Status, which shows what `switch status` shows: the daemon's data directory, the build it runs, since when, and how many open tasks are in each state.
+It keeps itself up to date: a task created or changed from the command line, or by an agent, shows within a few seconds without reloading.
+A mark in the header says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back.
+After an upgrade an open page reloads itself.
 
 - `SWITCH_PORT=<port>` (set where you run `switch start`) serves the page on another port.
 - If the port is taken, the daemon still starts and runs agents without the page, and says why: `Page not available: port 4747 is in use`, in `switch start`, `switch status` and its log.
-- The page is reachable only as `127.0.0.1` or `localhost` on this machine, and refuses requests made by other sites. Other users of the same machine can reach it.
+- The page is reachable only as `127.0.0.1` or `localhost` on this machine, and refuses requests made by other sites.
+  Other users of the same machine can reach it.
 
 ### The board
 
-The page's first screen shows every open task as a card in the column of its state: Backlog, Ready, Doing, Attention, Failed. A card moves by itself as its task goes on. It shows the task's name (`demo#12`), the first line of its description, its type when it has one, the last folder name of its directory, its model when one was given, and how long it has been in its state (`5 min`, `3 h`, `2 d`). A held task's card stays in Ready and names the tasks it waits for, `depends on demo#3 (doing)`, as a warning when one was dropped; the line goes when they are Done.
+The page's first screen shows every open task as a card in the column of its state: Backlog, Ready, Doing, Attention, Failed.
+A card moves by itself as its task goes on.
+It shows the task's name (`demo#12`), the first line of its description, its type when it has one, the last folder name of its directory, its model when one was given, and how long it has been in its state (`5 min`, `3 h`, `2 d`).
+A held task's card stays in Ready and names the tasks it waits for, `depends on demo#3 (doing)`, as a warning when one was dropped; the line goes when they are Done.
 
-- **Project** chooses between all projects (the default) and one of them. Archived projects are not offered, and their tasks are not shown.
+- **Project** chooses between all projects (the default) and one of them.
+  Archived projects are not offered, and their tasks are not shown.
 - **Type** chooses between all types (the default), tasks with no type, and one type.
 - **Show closed** adds two columns, Done and Dropped.
 - The choices are part of the address (`http://127.0.0.1:4747/?project=demo&type=feature&closed=1`; `type=none`: tasks with no type), so a view can be bookmarked.
@@ -229,31 +354,71 @@ The page's first screen shows every open task as a card in the column of its sta
 
 - **Description**, Markdown, in a large box.
 - **Project**, the one the board shows to begin with (the default project when it shows all).
-- **Directory**, an absolute path (`~/` is your home). It suggests the directories the project's tasks already use, most recent first; there is no file browser. A directory that does not exist is refused with the reason, and nothing is created.
+- **Directory**, an absolute path (`~/` is your home).
+  It suggests the directories the project's tasks already use, most recent first; there is no file browser.
+  A directory that does not exist is refused with the reason, and nothing is created.
 - **Model**, optional.
 - **Type**, optional: none by default, or one of the types, each with what it hands back (`feature (hands back a pull request)`).
-- **Depends on**, optional: the tasks it depends on, by number or as `project#number` (`25, default#30`), separated by commas or spaces. Typing suggests the open tasks whose number (`2`) or `project#number` (`def`, `default#2`) starts that way, each with its state and first line; a click, or the arrow keys and Enter, fills it in the way it was being typed (`25` or `default#25`). The down arrow in an empty field lists them all, Escape closes the list. A task not suggested (a closed one) can still be typed. A project that is not the task's own is refused (`Task 3 is default#3, not demo#3.`).
+- **Depends on**, optional: the tasks it depends on, by number or as `project#number` (`25, default#30`), separated by commas or spaces.
+  Typing suggests the open tasks whose number (`2`) or `project#number` (`def`, `default#2`) starts that way, each with its state and first line; a click, or the arrow keys and Enter, fills it in the way it was being typed (`25` or `default#25`).
+  The down arrow in an empty field lists them all, Escape closes the list.
+  A task not suggested (a closed one) can still be typed.
+  A project that is not the task's own is refused (`Task 3 is default#3, not demo#3.`).
 - **Starts in** Ready (the default) or Backlog.
 
-A refusal is shown as the daemon said it and what you typed stays. Once created, the task is on the board.
+A refusal is shown as the daemon said it and what you typed stays.
+Once created, the task is on the board.
 
 Each card's **⋯** menu opens the task's actions in the card, one under the other, only those that apply to its state; the task page (below) has the same actions, grouped by what they do, and where each is there is said after it:
 
-- **Make ready** (Backlog): `switch task ready`. On the task page: the filled button at the top of the rail.
-- **Close as done** and **Drop** (any state no agent works in: Backlog, Ready, Attention, Failed): `switch task close [--drop]`, each after a confirmation. On the task page: two quiet buttons under the next step, Drop in red text, each confirming under itself.
-- **Retry** and **Retry from scratch** (Failed): `switch task retry [--fresh]`. On the task page: Retry is the filled button at the top of the rail, Retry from scratch a quiet one beside it.
-- **Move to project…** (any state, when another active project exists): `switch task move`, choosing the project. On the task page: the ✎ beside **Project** in the details.
-- **Change model…** (any open state: Backlog, Ready, Doing, Attention, Failed): `switch task edit --model`, typing the model's name; an emptied field goes back to the default. On the task page: the ✎ beside **Model** in the details.
+- **Make ready** (Backlog): `switch task ready`.
+  On the task page: the filled button at the top of the rail.
+- **Close as done** and **Drop** (any state no agent works in: Backlog, Ready, Attention, Failed): `switch task close [--drop]`, each after a confirmation.
+  On the task page: two quiet buttons under the next step, Drop in red text, each confirming under itself.
+- **Retry** and **Retry from scratch** (Failed): `switch task retry [--fresh]`.
+  On the task page: Retry is the filled button at the top of the rail, Retry from scratch a quiet one beside it.
+- **Move to project…** (any state, when another active project exists): `switch task move`, choosing the project.
+  On the task page: the ✎ beside **Project** in the details.
+- **Change model…** (any open state: Backlog, Ready, Doing, Attention, Failed): `switch task edit --model`, typing the model's name; an emptied field goes back to the default.
+  On the task page: the ✎ beside **Model** in the details.
 
-After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said. Each column's title has a dot of its state's colour and each card a 3px left edge of it. Dragging cards between columns stays out of the page.
+After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said.
+Each column's title has a dot of its state's colour and each card a 3px left edge of it.
+Dragging cards between columns stays out of the page.
 
 ### The task page
 
-Each state has one colour, the same on the board and on the task page: Backlog slate, Ready sky, Doing indigo, Attention amber, Failed red, Done emerald, Dropped slate and struck through. The task page has a bar of it across the top of its heading, a pill of it, and its callout (below) in it; a Ready task that waits for its dependencies says "held" in its pill, outlined with a dashed line, and a paused task says "paused". The state's name is always beside the colour.
+Each state has one colour, the same on the board and on the task page: Backlog slate, Ready sky, Doing indigo, Attention amber, Failed red, Done emerald, Dropped slate and struck through.
+The task page has a bar of it across the top of its heading, a pill of it, and its callout (below) in it; a Ready task that waits for its dependencies says "held" in its pill, outlined with a dashed line, and a paused task says "paused".
+The state's name is always beside the colour.
 
-Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`). On a window at least 1024px wide the page has two columns. The main column, on the left, holds the heading (the task's name, state, time in that state, its type when it has one, the triage badge, and under them the task's title, the first line of its description, as on the board), the callout, the description and the conversation. A rail about 20rem wide on the right stays in view while the page scrolls (and scrolls by itself when taller than the window), and holds the actions, the details, the dependencies, the pull requests and the docs. The browser tab's title names the task too: `(2) demo#12 Fruit · Switch` (the number of asks waiting stays in front; other screens say `Switch`). Below 1024px there is one column: heading and callout, the actions, then everything else of the rail folded in one closed **Details**, then the description and the conversation.
+Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`).
+On a window at least 1024px wide the page has two columns.
+The main column, on the left, holds the heading (the task's name, state, time in that state, its type when it has one, the triage badge, and under them the task's title, the first line of its description, as on the board), the callout, the description and the conversation.
+A rail about 20rem wide on the right stays in view while the page scrolls (and scrolls by itself when taller than the window), and holds the actions, the details, the dependencies, the pull requests and the docs.
+The browser tab's title names the task too: `(2) demo#12 Fruit · Switch` (the number of asks waiting stays in front; other screens say `Switch`).
+Below 1024px there is one column: heading and callout, the actions, then everything else of the rail folded in one closed **Details**, then the description and the conversation.
 
-The details show the project, the model (`default` when none was given), the branch and the creation time, a ✎ beside the project and the model opening, under it, the list of the other active projects or the model's text field; the directory and the worktree are folded under a closed **Directory, Worktree**, and the branch, directory and worktree each have a **Copy** button that puts the value on the clipboard. Under them, the tasks it depends on and those that need it (each a link, with its state; a dropped one is called out). The pull requests show as `owner/repo#91`, a link to the pull request that opens in a new tab, with its state as GitHub shows it: a green **Open**, purple **Merged** or red **Closed** badge with GitHub's icon. The docs list their title, who wrote last (the agent or you) and when, newest first; a click on a title opens the doc in a viewer over the page (see Docs in the page, below). Directly under the heading, a callout says where the task stands, in the colour of its state, when there is something to say: in Attention, the open question with the message box that answers it, marked "Waiting for you" (amber; the question is not shown a second time in the conversation); a paused task's "Paused by you" with the box that resumes it (amber); a Failed task's reason, in full (red); a held task's "Held: waits for demo#3 ● Doing", each a link with its state, a dropped one called out with ⚠ (sky; the line goes once they are Done). Doing, Backlog, a Ready task not held, Done and Dropped have none. The conversation shows every message newest first, with the message box of a task that has no callout above it (see Talking to a task from the page, below). Descriptions, asks, answers and docs are rendered from Markdown (GitHub flavour: tables, code blocks, task lists). HTML written in them is shown as text, never run, and links open in a new tab. Images from other sites do not show: the page loads images only from its own address. The page follows the task like the board does: a new ask, an answer or a change of state shows within a few seconds. "Back to the board" returns to the board with the project you had chosen. A number that is not a task says "No such task". At the top of the rail are the task's actions, grouped: the next step as one filled button (**Make ready** in Backlog, **Retry** with **Retry from scratch** beside it when Failed; the other states have none), then **Close as done** and **Drop** where they apply; the confirmation opens under the button pressed, and a refusal shows beside what was attempted. A description taller than about twelve lines can be clipped to that height, with a fade at its lower edge and **Show all** (open, the button says **Show less**); a shorter one has neither. It is open while the task is in Backlog or Ready and nothing has been said on it yet, and clipped once the task has a conversation (an ask, or a pause) or is in any other state; the button's choice holds while the page stays open and is not remembered. While the task is open, **Edit**, at the right of the Description heading (so a long description need not be scrolled), opens the whole text in a box, saved as `switch task edit --description` does; a blank one is refused and what you typed stays. **Add dependency**, under the dependencies, takes task names as the New task form does, with the same suggestions (without the task itself and those it already depends on), and **Remove** beside a dependency takes it off at once, without a confirmation: a Ready task held by it alone starts. Each changes only the tasks it names, so a dependency set meanwhile in the terminal stays; a refusal (an unknown task, itself, a circle) is shown as said. While the task is open, its message box is in the callout or above the conversation (below).
+The details show the project, the model (`default` when none was given), the branch and the creation time, a ✎ beside the project and the model opening, under it, the list of the other active projects or the model's text field; the directory and the worktree are folded under a closed **Directory, Worktree**, and the branch, directory and worktree each have a **Copy** button that puts the value on the clipboard.
+Under them, the tasks it depends on and those that need it (each a link, with its state; a dropped one is called out).
+The pull requests show as `owner/repo#91`, a link to the pull request that opens in a new tab, with its state as GitHub shows it: a green **Open**, purple **Merged** or red **Closed** badge with GitHub's icon.
+The docs list their title, who wrote last (the agent or you) and when, newest first; a click on a title opens the doc in a viewer over the page (see Docs in the page, below).
+Directly under the heading, a callout says where the task stands, in the colour of its state, when there is something to say: in Attention, the open question with the message box that answers it, marked "Waiting for you" (amber; the question is not shown a second time in the conversation); a paused task's "Paused by you" with the box that resumes it (amber); a Failed task's reason, in full (red); a held task's "Held: waits for demo#3 ● Doing", each a link with its state, a dropped one called out with ⚠ (sky; the line goes once they are Done).
+Doing, Backlog, a Ready task not held, Done and Dropped have none.
+The conversation shows every message newest first, with the message box of a task that has no callout above it (see Talking to a task from the page, below).
+Descriptions, asks, answers and docs are rendered from Markdown (GitHub flavour: tables, code blocks, task lists).
+HTML written in them is shown as text, never run, and links open in a new tab.
+Images from other sites do not show: the page loads images only from its own address.
+The page follows the task like the board does: a new ask, an answer or a change of state shows within a few seconds.
+"Back to the board" returns to the board with the project you had chosen.
+A number that is not a task says "No such task".
+At the top of the rail are the task's actions, grouped: the next step as one filled button (**Make ready** in Backlog, **Retry** with **Retry from scratch** beside it when Failed; the other states have none), then **Close as done** and **Drop** where they apply; the confirmation opens under the button pressed, and a refusal shows beside what was attempted.
+A description taller than about twelve lines can be clipped to that height, with a fade at its lower edge and **Show all** (open, the button says **Show less**); a shorter one has neither.
+It is open while the task is in Backlog or Ready and nothing has been said on it yet, and clipped once the task has a conversation (an ask, or a pause) or is in any other state; the button's choice holds while the page stays open and is not remembered.
+While the task is open, **Edit**, at the right of the Description heading (so a long description need not be scrolled), opens the whole text in a box, saved as `switch task edit --description` does; a blank one is refused and what you typed stays.
+**Add dependency**, under the dependencies, takes task names as the New task form does, with the same suggestions (without the task itself and those it already depends on), and **Remove** beside a dependency takes it off at once, without a confirmation: a Ready task held by it alone starts.
+Each changes only the tasks it names, so a dependency set meanwhile in the terminal stays; a refusal (an unknown task, itself, a circle) is shown as said.
+While the task is open, its message box is in the callout or above the conversation (below).
 
 ### Talking to a task from the page
 
@@ -264,9 +429,11 @@ A task's page shows its whole conversation, newest first (**Newest first ↓** a
 - your messages, on a tinted background with a left edge: "answer to ask 3-1" when one answered a question, "sent now" when it cut in, and whether the agent has it: "not handed over yet", or "handed over at 14:02" (an answer says "handed over" with no time, as Switch knows only that the run carrying it has started);
 - Switch's lines, such as "Paused by you".
 
-The latest question is shown in full; older answered ones are one line each (kind, the question's first line, when), their answers folded with them: a click opens one (**Fold** closes it again), **Expand all** opens them all and **Collapse** folds them again. Times are relative ("2 h ago"), the exact time on hover.
+The latest question is shown in full; older answered ones are one line each (kind, the question's first line, when), their answers folded with them: a click opens one (**Fold** closes it again), **Expand all** opens them all and **Collapse** folds them again.
+Times are relative ("2 h ago"), the exact time on hover.
 
-Every open task has one message box, the same as `switch task tell`: in the callout under the heading while a question waits or the task is paused, above the conversation otherwise. Its hint says what sending will do, from the task's situation as the daemon reads it:
+Every open task has one message box, the same as `switch task tell`: in the callout under the heading while a question waits or the task is paused, above the conversation otherwise.
+Its hint says what sending will do, from the task's situation as the daemon reads it:
 
 | The task is … | The hint says |
 |---|---|
@@ -275,37 +442,63 @@ Every open task has one message box, the same as `switch task tell`: in the call
 | working | The agent gets this when its current action ends |
 | Backlog, Ready, Failed, or being paused | Kept until the agent next runs |
 
-**Send** (or Cmd+Enter, Ctrl+Enter) sends it. While the agent works, two more buttons, neither asking for confirmation: **Send now**, which is `switch task tell --now` (the agent's action is stopped and it gets your message at once; the task stays Doing), and **Pause**, which is `switch task pause` (the box says "Pausing…" until the agent has stopped, then "Paused by you" appears and the task waits under Attention). With a question open, the task's docs are named above the box, in the callout, as links ("Docs: Plan · Findings"; nothing when it has none), each opening the doc in the viewer over the page, and what you typed in the box is still there when you close it. With a question open, **Approve** and **Close task** are there, and the question's decisions, as on the Attention screen (below); a paused task has **Close task** too. What you type stays in the box while the page follows the task, even when its situation changes under it and the box moves; it is emptied only once sent (Approve sends `Approved.` and leaves it). A Done or Dropped task shows its conversation and no box. A message's hand-over, a note, a pause and a resume show within a few seconds, without reloading.
+**Send** (or Cmd+Enter, Ctrl+Enter) sends it.
+While the agent works, two more buttons, neither asking for confirmation: **Send now**, which is `switch task tell --now` (the agent's action is stopped and it gets your message at once; the task stays Doing), and **Pause**, which is `switch task pause` (the box says "Pausing…" until the agent has stopped, then "Paused by you" appears and the task waits under Attention).
+With a question open, the task's docs are named above the box, in the callout, as links ("Docs: Plan · Findings"; nothing when it has none), each opening the doc in the viewer over the page, and what you typed in the box is still there when you close it.
+With a question open, **Approve** and **Close task** are there, and the question's decisions, as on the Attention screen (below); a paused task has **Close task** too.
+What you type stays in the box while the page follows the task, even when its situation changes under it and the box moves; it is emptied only once sent (Approve sends `Approved.` and leaves it).
+A Done or Dropped task shows its conversation and no box.
+A message's hand-over, a note, a pause and a resume show within a few seconds, without reloading.
 
 ### Answering from the page
 
-**Attention** in the header opens the queue (`http://127.0.0.1:4747/attention`): every ask waiting for you and every task you paused, oldest first, across all projects. Each ask shows its task (`demo#12`, the first line of its description, a link to the task page), the ask's kind as a small label, how long ago it was asked, and the question rendered from Markdown. An empty queue says "Nothing is waiting for you." Above the queue, four choices narrow it to one kind of ask, each with how many wait: **All (5)**, **Question (2)**, **Plan (2)**, **Handback (1)**, so you can take the quick ones in a row (every plan approval, say). The queue stays oldest first, the choice is kept in the address (`/attention?kind=plan`), and a kind with nothing waiting says so ("No plan is waiting for you."). The count in the header is always of the whole queue. A paused task shows `Paused by you` in place of a question, has no kind (it is under **All** only), and a box whose **Send** resumes its agent with your message, with **Close task** beside it; the task page has the same box.
+**Attention** in the header opens the queue (`http://127.0.0.1:4747/attention`): every ask waiting for you and every task you paused, oldest first, across all projects.
+Each ask shows its task (`demo#12`, the first line of its description, a link to the task page), the ask's kind as a small label, how long ago it was asked, and the question rendered from Markdown.
+An empty queue says "Nothing is waiting for you."
+Above the queue, four choices narrow it to one kind of ask, each with how many wait: **All (5)**, **Question (2)**, **Plan (2)**, **Handback (1)**, so you can take the quick ones in a row (every plan approval, say).
+The queue stays oldest first, the choice is kept in the address (`/attention?kind=plan`), and a kind with nothing waiting says so ("No plan is waiting for you.").
+The count in the header is always of the whole queue.
+A paused task shows `Paused by you` in place of a question, has no kind (it is under **All** only), and a box whose **Send** resumes its agent with your message, with **Close task** beside it; the task page has the same box.
 
 Under each ask:
 
-- The message box, saying "Answers the question above", and **Send**: what `switch task tell` does, sending your text to the task. Waiting on this ask, the task takes it as the answer: it goes back to Ready and the daemon resumes its agent with your text. (If the ask was answered elsewhere meanwhile, your text is kept for the agent's next run instead.)
+- The message box, saying "Answers the question above", and **Send**: what `switch task tell` does, sending your text to the task.
+  Waiting on this ask, the task takes it as the answer: it goes back to Ready and the daemon resumes its agent with your text.
+  (If the ask was answered elsewhere meanwhile, your text is kept for the agent's next run instead.)
 - **Approve** sends the answer `Approved.` without typing it.
-- **Close task** closes the task as Done, as `switch task close` does, after you confirm (**Close as Done**, or **Cancel**). The ask stays unanswered and the agent is not resumed.
+- **Close task** closes the task as Done, as `switch task close` does, after you confirm (**Close as Done**, or **Cancel**).
+  The ask stays unanswered and the agent is not resumed.
 
 When the ask carries decisions, they come first in that box, and you answer by choosing:
 
-- Each decision is a numbered group with its title, its options and each option's detail; the option the agent recommends is marked `recommended`. Nothing is chosen until you choose, and clicking a chosen option again takes the choice back.
+- Each decision is a numbered group with its title, its options and each option's detail; the option the agent recommends is marked `recommended`.
+  Nothing is chosen until you choose, and clicking a chosen option again takes the choice back.
 - The text box below is an optional comment.
-- **Send** works once every decision has a choice, or once the comment has text. Words alone are a plain answer, so the options never trap you. Some choices beside a comment send those choices and the comment, which speaks for the decisions you left open.
-- **Accept all recommended** sends every recommended option in one click, with the comment if you wrote one. It is not there when a decision has no recommended option.
-- **Approve** is not there on such an ask: it would not say which options you mean. **Close task** is unchanged.
+- **Send** works once every decision has a choice, or once the comment has text.
+  Words alone are a plain answer, so the options never trap you.
+  Some choices beside a comment send those choices and the comment, which speaks for the decisions you left open.
+- **Accept all recommended** sends every recommended option in one click, with the comment if you wrote one.
+  It is not there when a decision has no recommended option.
+- **Approve** is not there on such an ask: it would not say which options you mean.
+  **Close task** is unchanged.
 
-The agent gets the same plain sentences as from `switch task tell --pick` (`1. How the agent is nudged: Switch answers the open ask itself`, then `Comment: …`), and the task page shows them as your answer. If the task has asked something else since your screen was drawn, the choices are refused and nothing is sent.
+The agent gets the same plain sentences as from `switch task tell --pick` (`1. How the agent is nudged: Switch answers the open ask itself`, then `Comment: …`), and the task page shows them as your answer.
+If the task has asked something else since your screen was drawn, the choices are refused and nothing is sent.
 
-After any of these the ask leaves the queue and the next one is in place, without reloading. The header shows how many asks and paused tasks wait on every screen, `Attention (2)`, and the browser tab's title starts with it, `(2) Switch`, so a tab left in the background says when it is your turn. A new ask appears within a few seconds; an ask answered from the command line disappears by itself.
+After any of these the ask leaves the queue and the next one is in place, without reloading.
+The header shows how many asks and paused tasks wait on every screen, `Attention (2)`, and the browser tab's title starts with it, `(2) Switch`, so a tab left in the background says when it is your turn.
+A new ask appears within a few seconds; an ask answered from the command line disappears by itself.
 
-When the daemon refuses, the page says why under the box, in the words of the command line (`Ask 3-1 is already answered.`, `An agent is working on task 3; it can be closed once the agent hands it back.`), and what you typed stays. Dropping a task, and creating, readying, retrying and moving one, stay on the command line.
+When the daemon refuses, the page says why under the box, in the words of the command line (`Ask 3-1 is already answered.`, `An agent is working on task 3; it can be closed once the agent hands it back.`), and what you typed stays.
+Dropping a task, and creating, readying, retrying and moving one, stay on the command line.
 
 Answering resumes an agent that runs with full permissions, so the daemon takes these requests only from its own page: a request made by another site, or one that does not say where it comes from, is refused and changes nothing.
 
 ### Projects
 
-Every task belongs to one project. Switch starts with one, `default`, and a task created without `--project` goes there. A task keeps its number for life, across projects; lists show it with its project, `switch#4`, and commands take the bare number.
+Every task belongs to one project.
+Switch starts with one, `default`, and a task created without `--project` goes there.
+A task keeps its number for life, across projects; lists show it with its project, `switch#4`, and commands take the bare number.
 
 ```bash
 switch project add switch            # Added project switch.
@@ -320,8 +513,10 @@ switch project rename default inbox  # the default keeps its role under the new 
 ```
 
 - A name is 1 to 32 lowercase letters, digits and hyphens, unique among all projects, archived ones included.
-- `task move` works in any state, even while an agent runs: only the project changes; number, branch, worktree, log and asks stay. Moving into an archived project is refused.
-- `project archive <name>` hides a project with no open task (only Done and Dropped ones) from `project list` and its tasks from `switch task list`; `project list --all` and `task list --all` still show them, and `project restore <name>` brings it back. Creating a task in an archived project is refused.
+- `task move` works in any state, even while an agent runs: only the project changes; number, branch, worktree, log and asks stay.
+  Moving into an archived project is refused.
+- `project archive <name>` hides a project with no open task (only Done and Dropped ones) from `project list` and its tasks from `switch task list`; `project list --all` and `task list --all` still show them, and `project restore <name>` brings it back.
+  Creating a task in an archived project is refused.
 - `project remove <name>` deletes a project that has no task and no doc at all; one with history can only be archived.
 - The default project can be renamed, never archived or removed.
 
@@ -329,19 +524,24 @@ The daemon runs Ready tasks from every project the same way; its log still says 
 
 ### Projects in the page
 
-**Projects** in the header opens `http://127.0.0.1:4747/projects`: every project, the active ones first (each with its number of open tasks and links to its board and its docs), then the archived ones. Each action is the `switch project` command of the same name, with the same rules and the same refusals, shown as said:
+**Projects** in the header opens `http://127.0.0.1:4747/projects`: every project, the active ones first (each with its number of open tasks and links to its board and its docs), then the archived ones.
+Each action is the `switch project` command of the same name, with the same rules and the same refusals, shown as said:
 
 - **Add project**, with a name typed in the box above the list: `switch project add`.
 - **Rename…**: `switch project rename`, also for the default project and for an archived one.
-- **Archive** (asks you to confirm): `switch project archive`; refused while the project has an open task. Close its tasks or move them first, with **Move to project…** on a card's menu or the ✎ beside Project on the task page.
+- **Archive** (asks you to confirm): `switch project archive`; refused while the project has an open task.
+  Close its tasks or move them first, with **Move to project…** on a card's menu or the ✎ beside Project on the task page.
 - **Restore**, on an archived project: `switch project restore`.
 - **Delete** (asks you to confirm): `switch project remove`; only a project with no task and no doc can be deleted, any other is refused and can be archived instead.
 
-The default project offers only **Rename…**. A board or docs address that names a renamed or deleted project (`/?project=old-name`) no longer finds it.
+The default project offers only **Rename…**.
+A board or docs address that names a renamed or deleted project (`/?project=old-name`) no longer finds it.
 
 ### Docs
 
-A doc is a titled Markdown text kept in Switch's database (never as a file). It belongs to a project: either among the project's own docs (rules, context, notes for every task), or attached to one of its tasks (a plan, a report). Docs have a number of their own, like tasks.
+A doc is a titled Markdown text kept in Switch's database (never as a file).
+It belongs to a project: either among the project's own docs (rules, context, notes for every task), or attached to one of its tasks (a plan, a report).
+Docs have a number of their own, like tasks.
 
 ```bash
 switch doc add --project demo --title "House rules" --file rules.md   # Added doc 1 to demo.
@@ -364,39 +564,72 @@ switch doc edit 3 --folder decisions                                  # move it 
 switch doc edit 3 --no-folder                                         # take it out of its folder
 ```
 
-- A folder is one name on a project doc: lower case letters, digits and dashes, up to 32, one level. There is no list of folders to manage: a folder exists while a doc is in it. A task doc has no folder; `--folder` with `--task` is refused.
-- A doc in a folder is shown everywhere as `<folder>/<title>`. Titles stay unique across the whole project, not per folder.
-- `doc list` shows a project's own docs with those in no folder first, then each folder in alphabetical order, then its tasks' docs. `doc show` names the folder with where the doc belongs.
+- A folder is one name on a project doc: lower case letters, digits and dashes, up to 32, one level.
+  There is no list of folders to manage: a folder exists while a doc is in it.
+  A task doc has no folder; `--folder` with `--task` is refused.
+- A doc in a folder is shown everywhere as `<folder>/<title>`.
+  Titles stay unique across the whole project, not per folder.
+- `doc list` shows a project's own docs with those in no folder first, then each folder in alphabetical order, then its tasks' docs.
+  `doc show` names the folder with where the doc belongs.
 
-- Without `--project` or `--task`, `doc add` puts the doc in the default project. `doc list` without an option lists the docs of every active project; `--project` includes its tasks' docs; `--task` only that task's.
-- A title is one line of up to 200 characters, unique among a project's own docs and among one task's docs. The text is at most 200,000 characters, stored as written (trimmed at both ends). There is no history of earlier versions.
-- `switch task show <task-id>` lists the task's docs. A task's docs move with it to another project. A project that has docs cannot be removed.
+- Without `--project` or `--task`, `doc add` puts the doc in the default project.
+  `doc list` without an option lists the docs of every active project; `--project` includes its tasks' docs; `--task` only that task's.
+- A title is one line of up to 200 characters, unique among a project's own docs and among one task's docs.
+  The text is at most 200,000 characters, stored as written (trimmed at both ends).
+  There is no history of earlier versions.
+- `switch task show <task-id>` lists the task's docs.
+  A task's docs move with it to another project.
+  A project that has docs cannot be removed.
 
-Agents use docs too, through three tools: `doc_list` and `doc_read` reach every doc of the task's project (other tasks' docs are read only), and `doc_write` writes on the agent's own task or among the project's own docs, replacing a doc of the same title there. `doc_list` gives each doc's folder and can list one folder only (for example a project's decisions), and `doc_write` can put a project doc in a folder (when it replaces a doc and names no folder, the doc keeps its own). Agents are told to put long material in a doc and keep their asks short, and to look at the project's docs before starting, so a project doc is the place for context every task should know.
+Agents use docs too, through three tools: `doc_list` and `doc_read` reach every doc of the task's project (other tasks' docs are read only), and `doc_write` writes on the agent's own task or among the project's own docs, replacing a doc of the same title there.
+`doc_list` gives each doc's folder and can list one folder only (for example a project's decisions), and `doc_write` can put a project doc in a folder (when it replaces a doc and names no folder, the doc keeps its own).
+Agents are told to put long material in a doc and keep their asks short, and to look at the project's docs before starting, so a project doc is the place for context every task should know.
 
 ### Docs in the page
 
-**Docs** in the header lists a project's docs (`http://127.0.0.1:4747/docs?project=demo`; without a project, the default project's) in two groups: **Project docs**, its own, grouped by folder as `switch doc list` orders them (those in no folder first, then each folder in alphabetical order, its docs shown as `adr/0001 Stack`), and **Task docs**, those of its tasks, each beside a link straight to its task (`demo#12` and the task's first line). Both are most recently written first, each with how long ago and whether you or an agent wrote it last. **Project** chooses another one. The list follows changes by itself: a doc written by an agent or from the command line appears within a few seconds.
+**Docs** in the header lists a project's docs (`http://127.0.0.1:4747/docs?project=demo`; without a project, the default project's) in two groups: **Project docs**, its own, grouped by folder as `switch doc list` orders them (those in no folder first, then each folder in alphabetical order, its docs shown as `adr/0001 Stack`), and **Task docs**, those of its tasks, each beside a link straight to its task (`demo#12` and the task's first line).
+Both are most recently written first, each with how long ago and whether you or an agent wrote it last.
+**Project** chooses another one.
+The list follows changes by itself: a doc written by an agent or from the command line appears within a few seconds.
 
-- A doc opens on its own page (`/docs/4`), rendered from Markdown like the task page: code blocks keep their alignment, HTML is shown as text, images from other sites do not show. A task doc names its task, with a link.
-- On a task page, a task's doc opens in a viewer over the page, about as wide as the reading column, the page dimmed behind it. Its header stays in place while the text scrolls: the title, `doc 4 · last written by …, when`, **Edit**, **Delete** and **✕**. **✕**, Escape or a click outside closes it, and the task page is where it was, scroll position included. The open doc is in the address (`/tasks/12?doc=4`, beside the board's choices): the browser's Back closes it, a reload keeps it open, and the address can be pasted; a number that is not a doc of that task shows the task page alone. **Edit** comes back to the task page with the doc open; **Delete**, once confirmed in the header, closes the viewer.
-- **New doc** writes a project doc: a title, the text as Markdown in a plain box, and **Preview** to see it rendered before saving (the preview is made in the page; nothing is sent). **Save** opens the new doc.
-- **Edit** opens the same box with the doc's title and text, a doc an agent wrote included; saving makes you its last writer. If the doc was written by anyone else after you opened it (an agent, the command line, another tab), the page says so, and **Save** is refused rather than overwriting it: your text stays in the box to copy.
+- A doc opens on its own page (`/docs/4`), rendered from Markdown like the task page: code blocks keep their alignment, HTML is shown as text, images from other sites do not show.
+  A task doc names its task, with a link.
+- On a task page, a task's doc opens in a viewer over the page, about as wide as the reading column, the page dimmed behind it.
+  Its header stays in place while the text scrolls: the title, `doc 4 · last written by …, when`, **Edit**, **Delete** and **✕**.
+  **✕**, Escape or a click outside closes it, and the task page is where it was, scroll position included.
+  The open doc is in the address (`/tasks/12?doc=4`, beside the board's choices): the browser's Back closes it, a reload keeps it open, and the address can be pasted; a number that is not a doc of that task shows the task page alone.
+  **Edit** comes back to the task page with the doc open; **Delete**, once confirmed in the header, closes the viewer.
+- **New doc** writes a project doc: a title, the text as Markdown in a plain box, and **Preview** to see it rendered before saving (the preview is made in the page; nothing is sent).
+  **Save** opens the new doc.
+- **Edit** opens the same box with the doc's title and text, a doc an agent wrote included; saving makes you its last writer.
+  If the doc was written by anyone else after you opened it (an agent, the command line, another tab), the page says so, and **Save** is refused rather than overwriting it: your text stays in the box to copy.
 - **Delete** asks you to confirm (**Delete doc**, or **Cancel**), then deletes the doc for good.
 
-The page refuses the same things as `switch doc` (an empty title or text, a title already taken in the same place, a project that is archived), in the same words, and keeps what you typed. Docs are added to tasks from the command line or by agents; the page edits and deletes them. Folders are set from the command line or by agents; editing a doc in the page keeps its folder.
+The page refuses the same things as `switch doc` (an empty title or text, a title already taken in the same place, a project that is archived), in the same words, and keeps what you typed.
+Docs are added to tasks from the command line or by agents; the page edits and deletes them.
+Folders are set from the command line or by agents; editing a doc in the page keeps its folder.
 
 ### Tasks in a git repository
 
-When a task's directory is inside a git repository, its agent never touches your checkout. The daemon gives the task a worktree of its own, `$SWITCH_HOME/worktrees/task-<id>`, on a new branch `switch/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote. The daemon logs `Task 4: worktree <path> on switch/task-4`. An `investigation` gets its worktree at the same commit but with no branch (`git worktree list` shows it `(detached HEAD)`; the daemon logs `Task 4: worktree <path> with no branch`). A task created in a subdirectory of the repository starts in the same subdirectory of the worktree.
+When a task's directory is inside a git repository, its agent never touches your checkout.
+The daemon gives the task a worktree of its own, `$SWITCH_HOME/worktrees/task-<id>`, on a new branch `switch/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote.
+The daemon logs `Task 4: worktree <path> on switch/task-4`.
+An `investigation` gets its worktree at the same commit but with no branch (`git worktree list` shows it `(detached HEAD)`; the daemon logs `Task 4: worktree <path> with no branch`).
+A task created in a subdirectory of the repository starts in the same subdirectory of the worktree.
 
-To look at the work, `cd` to the worktree, or from your checkout `git log switch/task-<id>` / `git checkout switch/task-<id>` (once the worktree is gone). When the task is closed, the daemon removes the worktree if it has no uncommitted changes, then deletes the local branch if nothing on it would be lost: every commit is pushed (or already in your checkout's `HEAD`). The pushed branch on the remote is never touched. A worktree with changes, or a branch with unpushed commits, is kept, and the daemon says so. A worktree with no branch (an investigation's) is removed with whatever is in it, changes included: nothing in it is meant to be kept. A task whose worktree could not be created ends Failed (`could not create worktree: …`); a task that ran before Switch made worktrees and is resumed in a repository gets one, and if its session is not found there, `switch task retry <id> --fresh` starts it over.
+To look at the work, `cd` to the worktree, or from your checkout `git log switch/task-<id>` / `git checkout switch/task-<id>` (once the worktree is gone).
+When the task is closed, the daemon removes the worktree if it has no uncommitted changes, then deletes the local branch if nothing on it would be lost: every commit is pushed (or already in your checkout's `HEAD`).
+The pushed branch on the remote is never touched.
+A worktree with changes, or a branch with unpushed commits, is kept, and the daemon says so.
+A worktree with no branch (an investigation's) is removed with whatever is in it, changes included: nothing in it is meant to be kept.
+A task whose worktree could not be created ends Failed (`could not create worktree: …`); a task that ran before Switch made worktrees and is resumed in a repository gets one, and if its session is not found there, `switch task retry <id> --fresh` starts it over.
 
 An answered task goes back to Ready and is resumed before any task not yet started, even if you answered while the daemon was stopped.
 
 ### Watching an agent
 
-An agent in Doing is quiet until it asks or opens a pull request. To see what it is doing, from a second terminal:
+An agent in Doing is quiet until it asks or opens a pull request.
+To see what it is doing, from a second terminal:
 
 ```bash
 switch task watch 1            # what the agent says, each action it takes, how each run ends; stays open while the task is Doing
@@ -404,7 +637,11 @@ switch task watch 1 --all      # from the task's first run, not its last
 switch task watch 1 --follow   # stay open even when the task is not working, waiting for the next run
 ```
 
-It reads the task's log (`logs/task-<id>.log` in the data directory) and prints it in a readable form: the agent's text, one line per action (the command, the file, the question), the result of an action only when it failed, and where each run starts and ends, with its duration and cost. Everything else in the log is left out. On a task that is not working it prints what is there and exits, saying the task's state. Ctrl-C leaves it; it never changes the task or the agent. Colours are used only on a terminal.
+It reads the task's log (`logs/task-<id>.log` in the data directory) and prints it in a readable form: the agent's text, one line per action (the command, the file, the question), the result of an action only when it failed, and where each run starts and ends, with its duration and cost.
+Everything else in the log is left out.
+On a task that is not working it prints what is there and exits, saying the task's state.
+Ctrl-C leaves it; it never changes the task or the agent.
+Colours are used only on a terminal.
 
 A Failed task can be put back to work:
 
@@ -414,13 +651,27 @@ switch task retry 1          # Task 1 is ready again; its session will be resume
 switch task retry 1 --fresh  # … or start over in a new session, from the description
 ```
 
-`task retry` resumes the agent's session with a prompt saying its previous run was interrupted, so it continues from what is already done. `--fresh` starts a new session instead, for when the old one cannot be resumed; the agent then does not remember earlier asks and answers. Only a Failed task can be retried. A retried task runs after tasks with a fresh answer and before tasks never started. Switch never retries by itself.
+`task retry` resumes the agent's session with a prompt saying its previous run was interrupted, so it continues from what is already done.
+`--fresh` starts a new session instead, for when the old one cannot be resumed; the agent then does not remember earlier asks and answers.
+Only a Failed task can be retried.
+A retried task runs after tasks with a fresh answer and before tasks never started.
+Switch never retries by itself.
 
-**Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the task's directory. Create tasks in an empty scratch directory, never in a real project. Each task's agent output is in `$SWITCH_HOME/logs/task-<id>.log` (default `~/.switch/logs`). `switch task create --model <name>` picks the model for that task (`opus`, `sonnet`, a full id: passed to Claude Code as written, not checked); without it `SWITCH_MODEL` is used, and without that Claude Code's default. Every run of a task, including resumes and retries, uses the task's model; `switch task show` prints it (`Model: default` when none is set). `switch task edit <task-id> --model <name>` changes it for an open task (Backlog, Ready, Doing, Attention or Failed), and `--default-model` clears it; the task's next run uses it. An agent already at work is not touched: it finishes its run on the model it started on, and the new one applies when the task resumes or is retried. A model Claude Code rejects fails the task, and `switch task list` shows Claude Code's message.
+**Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the task's directory.
+Create tasks in an empty scratch directory, never in a real project.
+Each task's agent output is in `$SWITCH_HOME/logs/task-<id>.log` (default `~/.switch/logs`).
+`switch task create --model <name>` picks the model for that task (`opus`, `sonnet`, a full id: passed to Claude Code as written, not checked); without it `SWITCH_MODEL` is used, and without that Claude Code's default.
+Every run of a task, including resumes and retries, uses the task's model; `switch task show` prints it (`Model: default` when none is set).
+`switch task edit <task-id> --model <name>` changes it for an open task (Backlog, Ready, Doing, Attention or Failed), and `--default-model` clears it; the task's next run uses it.
+An agent already at work is not touched: it finishes its run on the model it started on, and the new one applies when the task resumes or is retried.
+A model Claude Code rejects fails the task, and `switch task list` shows Claude Code's message.
 
 ### Notifications
 
-You do not have to watch `switch ask list`. The daemon shows a system notification when an agent asks, `Switch — task 4 needs you (ask 7)` (the label `switch ask show` takes), and when a task fails, `Switch — task 4 failed`, with the first line of the question or the failure reason (cut at 120 characters). On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default. Set these where you run `switch start`:
+You do not have to watch `switch ask list`.
+The daemon shows a system notification when an agent asks, `Switch — task 4 needs you (ask 7)` (the label `switch ask show` takes), and when a task fails, `Switch — task 4 failed`, with the first line of the question or the failure reason (cut at 120 characters).
+On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default.
+Set these where you run `switch start`:
 
 - `SWITCH_NOTIFY_CMD=<program>` runs your program instead, with two arguments: the title and the message.
 - `SWITCH_NOTIFY=off` sends nothing.
@@ -429,7 +680,11 @@ A notifier that fails never affects a task; the daemon's log says so once.
 
 ### Keeping the Mac awake
 
-While at least one agent is working, the daemon keeps the Mac from going to sleep by itself (it runs `caffeinate -i -w <daemon pid>`); with no agent working, the Mac sleeps as usual. Only idle sleep is prevented: the display can still go dark, the screen can be locked, and a sleep you ask for still happens. It ends with the daemon, however the daemon ends. `switch status` and the Status screen say whether it is on and for how many agents. Set where you run `switch start`:
+While at least one agent is working, the daemon keeps the Mac from going to sleep by itself (it runs `caffeinate -i -w <daemon pid>`); with no agent working, the Mac sleeps as usual.
+Only idle sleep is prevented: the display can still go dark, the screen can be locked, and a sleep you ask for still happens.
+It ends with the daemon, however the daemon ends.
+`switch status` and the Status screen say whether it is on and for how many agents.
+Set where you run `switch start`:
 
 - `SWITCH_KEEP_AWAKE=off` turns it off.
 
@@ -440,7 +695,8 @@ Where there is no `caffeinate` (not macOS), nothing changes except that `switch 
 An agent working in a worktree follows one routine:
 
 1. It reads the repository's `CLAUDE.md` (or `README.md`) and follows it; where that is stricter than the routine, it wins.
-2. Before changing any file, it writes a plan as a doc of the task titled `Plan` (what it will change, how it will test it, what it is unsure about): `switch task show <task-id>` lists the doc, `switch doc show <doc-id>` prints it. It asks for your approval, in a few lines naming the doc, only when the plan calls for it:
+2. Before changing any file, it writes a plan as a doc of the task titled `Plan` (what it will change, how it will test it, what it is unsure about): `switch task show <task-id>` lists the doc, `switch doc show <doc-id>` prints it.
+   It asks for your approval, in a few lines naming the doc, only when the plan calls for it:
    - it has an open question, or a choice between options (a library, a storage format, a boundary, a name);
    - it adds a schema step or changes stored data;
    - it adds a dependency, a component or a tool;
@@ -450,12 +706,17 @@ An agent working in a worktree follows one routine:
    - the repository's own rules ask for approval;
    - the agent is not confident the plan fits the task as written.
 
-   Otherwise it goes ahead without asking. The task description decides for it when you want: write "the plan needs approval" to always be asked, or "the plan is approved in advance" to never be asked. The plan is written either way.
+   Otherwise it goes ahead without asking.
+   The task description decides for it when you want: write "the plan needs approval" to always be asked, or "the plan is approved in advance" to never be asked.
+   The plan is written either way.
 3. Once the plan is approved, or needs no approval, it makes the change with tests on the task's branch and runs the repository's checks.
-4. It commits, pushes the branch, opens a pull request with `gh pr create` and registers it on the task. With no remote, it skips the push and the pull request and says so.
-5. It reports through `ask`: what it did, the pull request link, how to check it by hand. When it went ahead without your approval of the plan, one line says so and names the `Plan` doc.
+4. It commits, pushes the branch, opens a pull request with `gh pr create` and registers it on the task.
+   With no remote, it skips the push and the pull request and says so.
+5. It reports through `ask`: what it did, the pull request link, how to check it by hand.
+   When it went ahead without your approval of the plan, one line says so and names the `Plan` doc.
 
-If your answer asks for changes, it makes them on the same branch and reports again. It never merges the pull request; that is yours.
+If your answer asks for changes, it makes them on the same branch and reports again.
+It never merges the pull request; that is yours.
 
 ### What the agent does on an investigation
 
@@ -463,35 +724,49 @@ An `investigation` task's agent follows a routine of its own:
 
 1. It reads the repository's `CLAUDE.md` (or `README.md`).
 2. It restates the question and what would answer it.
-3. It investigates: reads, runs the code, the tests and scripts, and notes how each fact was found (the command, the file and line). It does not commit, push or open a pull request. If answering needs a change to the code (a prototype, an instrumented build), it says so and asks.
+3. It investigates: reads, runs the code, the tests and scripts, and notes how each fact was found (the command, the file and line).
+   It does not commit, push or open a pull request.
+   If answering needs a change to the code (a prototype, an instrumented build), it says so and asks.
 4. It writes the doc `Findings` on the task: the answer, the evidence, what is not known, a recommendation, and proposed follow-up tasks, each with a title, a type, what it depends on and two lines.
-5. When it proposes tasks, it asks you with a plan. Approve, or say which to strike out or change: it then creates the approved ones in the Backlog with `create_task` (`switch task list` marks them `(from default#<n>)`).
-6. It hands back, naming `Findings` and the tasks it created. Close the task when you are done with it: its worktree goes with it.
+5. When it proposes tasks, it asks you with a plan.
+   Approve, or say which to strike out or change: it then creates the approved ones in the Backlog with `create_task` (`switch task list` marks them `(from default#<n>)`).
+6. It hands back, naming `Findings` and the tasks it created.
+   Close the task when you are done with it: its worktree goes with it.
 
 ### What the agent does on a design
 
 A `design` task's agent follows a routine of its own, in the same place as an investigation (a worktree with no branch, or the task's directory), changing no code:
 
 1. It reads the repository's `CLAUDE.md` (or `README.md`).
-2. It grounds the design: the project's docs (the decisions already taken, the roadmap), then the code it touches, and states what exists and what constrains it. If the design needs facts nobody has yet, it does not guess: it records what is known and proposes one `investigation` as its only slice.
+2. It grounds the design: the project's docs (the decisions already taken, the roadmap), then the code it touches, and states what exists and what constrains it.
+   If the design needs facts nobody has yet, it does not guess: it records what is known and proposes one `investigation` as its only slice.
 3. It lists the decisions in the order they constrain each other, marking the critical ones (yours) and the minor ones (it settles them and reports them).
-4. It asks the critical ones in rounds, a few at a time, as decisions with at most three options, each saying what it costs, one recommended. `switch task tell <n> --recommended` takes its recommendations. It never asks about slices before the decisions.
+4. It asks the critical ones in rounds, a few at a time, as decisions with at most three options, each saying what it costs, one recommended.
+   `switch task tell <n> --recommended` takes its recommendations.
+   It never asks about slices before the decisions.
 5. It writes the doc `Decision` on the task: the context, the decisions numbered with why, what was rejected, the consequences, and the smaller points it settled.
 6. It cuts the slices (one task and one pull request each, with a type, what it depends on, what it adds and what you can do after it, and a diagram of their order) and asks you with a plan.
 7. Once you approve, it creates them in the Backlog with their types and dependencies; each task's description points to the doc `Decision` and carries the decisions proposed for its plan and a "Test it yourself" section.
-8. It hands back, naming the doc and the tasks. The doc stays on the task: answer `Put it among the project's docs as ADR NNNN` and it writes it there, in the folder `adr`.
+8. It hands back, naming the doc and the tasks.
+   The doc stays on the task: answer `Put it among the project's docs as ADR NNNN` and it writes it there, in the folder `adr`.
 
 ### Merging closes the task
 
-Merge the pull request on GitHub and the task closes as Done, within about a minute: the daemon logs `Task 4: done — pull request merged (<url>)` and removes the worktree as for any closed task. There is no need to run `switch task close`, which stays for work without a pull request, and for dropping a task.
+Merge the pull request on GitHub and the task closes as Done, within about a minute: the daemon logs `Task 4: done — pull request merged (<url>)` and removes the worktree as for any closed task.
+There is no need to run `switch task close`, which stays for work without a pull request, and for dropping a task.
 
 - The daemon asks GitHub about each registered pull request about once a minute, and once when it starts, so a merge made while it was stopped is seen at the next `switch start`.
-- A task closes only when no agent is working on it. If you merge while the agent is still running, the task closes when the agent stops.
-- With several pull requests on one task, it closes when at least one is merged and none is still open. A pull request closed without merging never closes the task by itself.
+- A task closes only when no agent is working on it.
+  If you merge while the agent is still running, the task closes when the agent stops.
+- With several pull requests on one task, it closes when at least one is merged and none is still open.
+  A pull request closed without merging never closes the task by itself.
 - The task closes even if its last question is unanswered: merging is the answer.
-- If `gh` is missing, not logged in, or fails, the daemon says so once (`Pull requests are not being checked: …`) and keeps trying; no task fails because of it. `switch task close` still works.
+- If `gh` is missing, not logged in, or fails, the daemon says so once (`Pull requests are not being checked: …`) and keeps trying; no task fails because of it.
+  `switch task close` still works.
 
-When a check fails on a registered pull request (a failed or timed-out GitHub Actions job, or a failed commit status), the daemon sends the agent back to work, within about a minute and without you: it answers the agent's open ask itself, and the agent resumes with that answer. The daemon logs `Task 4: CI failed on <url> (ci, e2e), agent nudged (1 of 3, ask 4-2)`, and the answer shows wherever answers show (`switch ask show`, `switch task show`, the task's page). Its first line says who wrote it:
+When a check fails on a registered pull request (a failed or timed-out GitHub Actions job, or a failed commit status), the daemon sends the agent back to work, within about a minute and without you: it answers the agent's open ask itself, and the agent resumes with that answer.
+The daemon logs `Task 4: CI failed on <url> (ci, e2e), agent nudged (1 of 3, ask 4-2)`, and the answer shows wherever answers show (`switch ask show`, `switch task show`, the task's page).
+Its first line says who wrote it:
 
 ```
 Automatic (Switch), not written by the developer: CI failed on <url> at commit 1a2b3c4.
@@ -501,17 +776,25 @@ Failed checks:
 ```
 
 - One failed check is enough, even while others still run; cancelled and skipped checks do not count.
-- Only a task waiting in Attention is nudged. If CI fails while the agent is still working, the nudge comes once it has handed back. The ask it answered leaves the Attention queue; the agent asks again when it has pushed a fix.
-- A commit is nudged about once, and a pull request three times at most. After that the daemon says `CI still failing on <url> …, not nudged again (3 of 3)` and the agent's last ask waits for you. Re-running a failed job on the same commit nudges nobody.
+- Only a task waiting in Attention is nudged.
+  If CI fails while the agent is still working, the nudge comes once it has handed back.
+  The ask it answered leaves the Attention queue; the agent asks again when it has pushed a fix.
+- A commit is nudged about once, and a pull request three times at most.
+  After that the daemon says `CI still failing on <url> …, not nudged again (3 of 3)` and the agent's last ask waits for you.
+  Re-running a failed job on the same commit nudges nobody.
 - If you were answering the same ask at that moment, your answer is refused as already answered; the next ask is yours.
 
-When a registered pull request has merge conflicts with its base (GitHub says `CONFLICTING`; `UNKNOWN` is looked at again a minute later), the daemon nudges the agent the same way, with the same conditions, one nudge per commit and the same limit of 3 per pull request, shared with the CI nudges. It logs `Task 4: merge conflicts on <url>, agent nudged (1 of 3, ask 4-2)`, and the answer starts `Automatic (Switch), not written by the developer: <url> has merge conflicts with its base branch` and tells the agent to merge the base branch in, resolve, run the checks, push and report again with `ask`. If a check also failed in the same round, one answer covers both.
+When a registered pull request has merge conflicts with its base (GitHub says `CONFLICTING`; `UNKNOWN` is looked at again a minute later), the daemon nudges the agent the same way, with the same conditions, one nudge per commit and the same limit of 3 per pull request, shared with the CI nudges.
+It logs `Task 4: merge conflicts on <url>, agent nudged (1 of 3, ask 4-2)`, and the answer starts `Automatic (Switch), not written by the developer: <url> has merge conflicts with its base branch` and tells the agent to merge the base branch in, resolve, run the checks, push and report again with `ask`.
+If a check also failed in the same round, one answer covers both.
 
-Switch only reads the pull request's state, checks and mergeability. It never merges, closes, comments or re-runs anything.
+Switch only reads the pull request's state, checks and mergeability.
+It never merges, closes, comments or re-runs anything.
 
 ### Where the time went
 
-`switch stats` shows where the time of the tasks you closed went, so you can see how much of it was spent waiting on you. It only reads, and works with the daemon stopped.
+`switch stats` shows where the time of the tasks you closed went, so you can see how much of it was spent waiting on you.
+It only reads, and works with the daemon stopped.
 
 ```
 switch stats                     # tasks closed as done in the last 7 days, every project
@@ -537,13 +820,18 @@ Median wait per ask: 30 min. Asks per task: 1.5. Answered by Switch, not counted
 Agent time includes queueing between runs, waiting for CI and time spent Failed.
 ```
 
-- **Which tasks:** those closed as Done in the period, by the time they were closed. Dropped tasks are not counted; the first line says how many there were.
-- **Lead:** from the task's creation to its close. The next three columns add up to it.
-- **Not started:** from creation to the agent's first start: time in the Backlog and in the queue. A task started before this was recorded counts as started when it was created.
+- **Which tasks:** those closed as Done in the period, by the time they were closed.
+  Dropped tasks are not counted; the first line says how many there were.
+- **Lead:** from the task's creation to its close.
+  The next three columns add up to it.
+- **Not started:** from creation to the agent's first start: time in the Backlog and in the queue.
+  A task started before this was recorded counts as started when it was created.
 - **Waiting on you:** for each ask, from the question to your answer, or to the task's close when you never answered it (a hand-back you accepted by merging).
-- **Agent:** the rest. It includes the queue between runs, the agent waiting for CI, and time a task spent Failed before a retry.
+- **Agent:** the rest.
+  It includes the queue between runs, the agent waiting for CI, and time a task spent Failed before a retry.
 - **Share:** each part in percent of the total lead time; the shares in the second table are of the same total.
-- **By ask:** the waiting by the kind the agent gave the ask. "before kinds" are asks made before asks had a kind.
+- **By ask:** the waiting by the kind the agent gave the ask.
+  "before kinds" are asks made before asks had a kind.
 - **Answered by Switch:** an ask Switch answered itself (CI failed, merge conflicts) was not waiting on you: it is in no count, and its time is in the agent's.
 
 ## More

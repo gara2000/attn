@@ -1,6 +1,8 @@
 # Architecture
 
-The map of the system: what the parts are and how they fit. Keep it to one page. How a component works inside belongs in its code, not here.
+The map of the system: what the parts are and how they fit.
+Keep it to one page.
+How a component works inside belongs in its code, not here.
 
 ## The loop
 
@@ -9,7 +11,8 @@ Every component exists to serve one of these steps.
 1. The developer creates a task and marks it Ready (a task can wait in the Backlog first).
 2. An agent starts on it without further action.
 3. When the agent needs the developer, the task appears in the attention queue with what is being asked.
-4. The developer answers. The agent resumes without further action.
+4. The developer answers.
+   The agent resumes without further action.
 5. Steps 3 and 4 repeat until the work is accepted, and the task closes.
 
 ## Components
@@ -25,13 +28,17 @@ Status is one of: planned, skeleton, working.
 
 ## How they connect
 
-`CLI → Core → SQLite file`, `Daemon → Core`, `Daemon → claude process` (started by the daemon, then talked to through `src/daemon/channel.ts`: lines on its standard input, its output read), `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, edit_task and note tools, MCP over HTTP) → Core`, `Daemon → git` (worktrees, through `src/daemon/git.ts`), `Daemon → gh` (pull request state and checks, read only, through `src/daemon/github.ts`), `Daemon → notifier program` (through `src/daemon/notify.ts`), `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`), `CLI → daemon process` (`switch start` launches `switch daemon` in the background; `stop` signals it; `status` reads `daemon.json`; `status --all` and `stop --others` read the list of running daemons, check each process with `ps`, and open no store), `Browser (Web) → Daemon: page listener (files, /api, events over HTTP) → Core`, `Daemon: page listener → SQLite file` (a connection of its own, only watching for changes). The front end imports the API's types from `src/daemon/page.ts`, type-only. Dependencies point one way.
+`CLI → Core → SQLite file`, `Daemon → Core`, `Daemon → claude process` (started by the daemon, then talked to through `src/daemon/channel.ts`: lines on its standard input, its output read), `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, edit_task and note tools, MCP over HTTP) → Core`, `Daemon → git` (worktrees, through `src/daemon/git.ts`), `Daemon → gh` (pull request state and checks, read only, through `src/daemon/github.ts`), `Daemon → notifier program` (through `src/daemon/notify.ts`), `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`), `CLI → daemon process` (`switch start` launches `switch daemon` in the background; `stop` signals it; `status` reads `daemon.json`; `status --all` and `stop --others` read the list of running daemons, check each process with `ps`, and open no store), `Browser (Web) → Daemon: page listener (files, /api, events over HTTP) → Core`, `Daemon: page listener → SQLite file` (a connection of its own, only watching for changes).
+The front end imports the API's types from `src/daemon/page.ts`, type-only.
+Dependencies point one way.
 
 ## Decisions
 
 Dated, one line each, newest last: what was chosen and why.
 
-This list is closed: it holds the decisions up to 1 Dec 2026 and no line is added to it. A later decision is a file of its own in [`decisions/`](decisions/), named `YYYY-MM-DD-short-slug.md` and holding one line of the same form, so that two pull requests never write at the same place. Read them in order with `cat decisions/*.md`.
+This list is closed: it holds the decisions up to 1 Dec 2026 and no line is added to it.
+A later decision is a file of its own in [`decisions/`](decisions/), named `YYYY-MM-DD-short-slug.md` and holding one line of the same form, so that two pull requests never write at the same place.
+Read them in order with `cat decisions/*.md`.
 
 The full text of each ADR is a project doc in the folder `adr` of the default project: read it with `switch doc list --folder adr` and `switch doc show`, or, as an agent, with `doc_list` and `doc_read`.
 
