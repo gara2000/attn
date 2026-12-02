@@ -10,6 +10,7 @@ import { Markdown } from "./Markdown.js";
 import { StatePill, stateBar, stateCallout } from "./stateColour.js";
 import { TaskActions } from "./TaskActions.js";
 import { TriageBadge } from "./TriageBadge.js";
+import { TypeBadge } from "./TypeBadge.js";
 
 const local = (iso: string) => new Date(iso).toLocaleString();
 
@@ -650,6 +651,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
               {task.project}#{task.id}
             </h1>
             <StatePill state={task.state} held={task.state === "ready" && task.heldBy.length > 0} paused={task.situation === "paused"} />
+            <TypeBadge type={task.type} className="px-2 py-0.5 text-sm font-medium" />
             <TriageBadge filedBy={task.filedBy} className="px-2 py-0.5 text-sm font-medium" />
             <time className="text-sm text-slate-500" dateTime={task.stateSince} title={local(task.stateSince)}>
               for {age(task.stateSince, now)}

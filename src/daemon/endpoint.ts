@@ -56,6 +56,11 @@ import {
   registerPullRequest,
   TaskClosedError,
   TaskNotDoingError,
+  HandBackMissingError,
+  ImpossibleNotHandBackError,
+  TASK_TYPES,
+  TypeNeedsRepositoryError,
+  UnknownTaskTypeError,
 } from "../core/index.js";
 
 export const ASK_DESCRIPTION =
@@ -67,6 +72,10 @@ export const ASK_KIND_DESCRIPTION =
 
 /** What the agent is told about the `decisions` argument of `ask`. */
 export const ASK_DECISIONS_DESCRIPTION = `At most ${MAX_DECISIONS} decisions. Each has a title (one line), ${MIN_OPTIONS} to ${MAX_OPTIONS} options (a label of one line, different from the others', and optionally a detail of at most ${MAX_DETAIL_LINES} lines), and optionally recommended: the number of the option you recommend, counted from 1.`;
+
+/** What the agent is told about the `impossible` argument of `ask`. */
+export const ASK_IMPOSSIBLE_DESCRIPTION =
+  "Only with kind handback, and only when this task's type requires a deliverable (such as a pull request) that cannot be delivered: say why. Switch refuses a hand-back that lacks the deliverable unless this says why; the developer reads it with your hand-back.";
 
 export const ASK_RECORDED =
   "Recorded: the developer has been asked. End your turn now. Do not continue working and do not call ask again.";
@@ -85,7 +94,7 @@ export const DOC_READ_DESCRIPTION =
 export const DOC_LIST_DESCRIPTION =
   "List the docs of this task's project: number, folder/title, where each belongs (this task, the project, or another task, which you can read but not write), and when it was last written. A project's own docs can be sorted into folders (for example adr for decisions); give folder to list only that folder's docs, without reading every doc.";
 
-export const CREATE_TASK_DESCRIPTION = `Create a new task for Switch: the description says what its agent is to do. It is created in the developer's backlog and does not start until the developer makes it ready. project, dir and model are optional: by default the new task is in this task's project, works in this task's directory, and runs on the default model. A relative dir is taken from this task's directory. depends_on (optional) lists the numbers of existing tasks, this one included, that must be Done before the new task starts: use it when the new task needs an earlier one merged. To order several tasks, create them in order, naming in each call the numbers earlier replies gave you. At most ${MAX_TASKS_CREATED_BY_TASK} tasks per task. It does not reach the developer: report with ask as usual.`;
+export const CREATE_TASK_DESCRIPTION = `Create a new task for Switch: the description says what its agent is to do. It is created in the developer's backlog and does not start until the developer makes it ready. project, dir and model are optional: by default the new task is in this task's project, works in this task's directory, and runs on the default model. A relative dir is taken from this task's directory. depends_on (optional) lists the numbers of existing tasks, this one included, that must be Done before the new task starts: use it when the new task needs an earlier one merged. type (optional) is one of ${TASK_TYPES.map((t) => t.name).join(", ")}; it chooses the new task's routine (feature: plan, build with tests, pull request, in a git repository); leave it out when unsure. To order several tasks, create them in order, naming in each call the numbers earlier replies gave you. At most ${MAX_TASKS_CREATED_BY_TASK} tasks per task. It does not reach the developer: report with ask as usual.`;
 
 /** The reply to a task created by `create_task`; `label` is `<project>#<number>`, `dependsOn` the tasks it depends on. */
 export function taskCreatedReply(label: string, dependsOn: readonly TaskRef[] = []): string {
@@ -164,14 +173,17 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           )
           .optional()
           .describe(ASK_DECISIONS_DESCRIPTION),
+        impossible: z.string().optional().describe(ASK_IMPOSSIBLE_DESCRIPTION),
       },
     },
-    async ({ question, kind, decisions }) => {
+    async ({ question, kind, decisions, impossible }) => {
       let ask: Ask;
       try {
-        ask = askDeveloper(db, taskId, question, kind, decisions);
+        ask = askDeveloper(db, taskId, question, kind, decisions, impossible);
       } catch (err) {
         const refused =
+          err instanceof HandBackMissingError ||
+          err instanceof ImpossibleNotHandBackError ||
           err instanceof AskAlreadyOpenError ||
           err instanceof TaskNotDoingError ||
           err instanceof EmptyQuestionError ||
@@ -284,13 +296,14 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           dir: z.string().optional(),
           model: z.string().optional(),
           depends_on: z.array(z.number().int()).optional(),
+          type: z.string().optional(),
         })
         .strict(),
     },
-    async ({ description, project, dir, model, depends_on }) => {
+    async ({ description, project, dir, model, depends_on, type }) => {
       let task: ReturnType<typeof createTaskForAgent>;
       try {
-        task = createTaskForAgent(db, taskId, { description, project, dir, model, dependsOn: depends_on });
+        task = createTaskForAgent(db, taskId, { description, project, dir, model, dependsOn: depends_on, type });
       } catch (err) {
         const refused =
           err instanceof EmptyDescriptionError ||
@@ -301,7 +314,9 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           err instanceof TaskLimitError ||
           err instanceof UnknownTaskError ||
           err instanceof SelfDependencyError ||
-          err instanceof DependencyCircleError;
+          err instanceof DependencyCircleError ||
+          err instanceof UnknownTaskTypeError ||
+          err instanceof TypeNeedsRepositoryError;
         if (!refused) throw err;
         const message = err instanceof EmptyModelError ? "The model is blank: give a model name, or leave model out." : err.message;
         return { content: [{ type: "text", text: message }], isError: true };

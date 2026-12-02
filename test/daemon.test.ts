@@ -987,6 +987,28 @@ describe("daemon and git worktrees", () => {
     expect(text).not.toContain("{branch}");
   });
 
+  it("gives a feature task its type's routine, the code routine on its branch, as an untyped task in a repository gets", async () => {
+    repoWithoutRemote();
+    withDb((db) => createTask(db, "x", repo, undefined, "ready", undefined, [], "feature"));
+    await start();
+    await until(settled(1), "task 1 to fail");
+    const text = arg(starts()[0]!, "--append-system-prompt");
+    expect(text).toBe(agentInstructions("switch/task-1", "feature"));
+    expect(text).toBe(agentInstructions("switch/task-1"));
+    expect(text).toBe(`${AGENT_INSTRUCTIONS}\n\n${codeRoutine("switch/task-1")}`);
+    expect(starts()[0]!.cwd).toBe(worktreeOf(1));
+  });
+
+  it("fails a feature task whose directory is no longer in a repository, starting no agent", async () => {
+    repoWithoutRemote();
+    withDb((db) => createTask(db, "x", repo, undefined, "ready", undefined, [], "feature"));
+    rmSync(join(repo, ".git"), { recursive: true, force: true });
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe(`a feature task needs a git repository: ${repo} is not in one`);
+    expect(starts()).toEqual([]);
+  });
+
   it("gives a task that is not in a repository only the base instruction", async () => {
     addTask("x");
     await start();
