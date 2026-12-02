@@ -102,12 +102,12 @@ test("an ask with two decisions is answered with clicks, and the agent resumes w
 
   // On the task page the answered ask shows the composed text, and the next one its groups.
   await page.goto(`${daemon.url}/tasks/${id}`);
-  const answered = ask(page, `${id}-1`).locator("[data-answer]");
+  const answered = page.locator(`[data-answer="${id}-1"]`);
   await expect(answered).toContainText("How the agent is nudged: A new nudge concept");
   await expect(answered).toContainText("Comment: and log each nudge");
-  const next = ask(page, `${id}-2`);
-  await next.getByRole("button", { name: "Accept all recommended" }).click();
-  await expect(next.locator("[data-answer]")).toContainText("When CI counts as failed: When all are done", { timeout: 5_000 });
+  await expect(ask(page, `${id}-2`)).toContainText("Waiting for you");
+  await page.getByRole("form", { name: `Message to default#${id}` }).getByRole("button", { name: "Accept all recommended" }).click();
+  await expect(page.locator(`[data-answer="${id}-2"]`)).toContainText("When CI counts as failed: When all are done", { timeout: 5_000 });
   await expect.poll(() => prompts().length, { timeout: 10_000 }).toBe(3);
   expect(prompts()[2]).toContain(
     "1. How the agent is nudged: Switch answers the open ask itself\n2. When CI counts as failed: When all are done",

@@ -79,6 +79,17 @@ describe("age", () => {
 });
 
 describe("Board", () => {
+  it("puts a dot of the state's colour by each column's title and a left edge of it on each card", () => {
+    const states = ["backlog", "ready", "doing", "attention", "failed", "done", "dropped"] as const;
+    renderBoard(states.map((s, n) => card(n + 1, s)), true);
+    for (const state of states) {
+      const column = document.querySelector(`section[data-state="${state}"]`)!;
+      const dot = column.querySelector(`h2 [data-state-dot="${state}"]`)!;
+      const colour = dot.className.match(/bg-(\w+)-/)![1];
+      expect(column.querySelector("li")!.className).toContain(`border-l-${colour}-`);
+    }
+  });
+
   it("puts each open task in the column of its state, columns in order", () => {
     renderBoard(tasks.filter((t) => t.state !== "done" && t.state !== "dropped"), false);
     expect(Object.keys(columns())).toEqual(["Backlog", "Ready", "Doing", "Attention", "Failed"]);
@@ -132,13 +143,13 @@ describe("Board", () => {
     renderBoard([card(1, "ready", { heldBy: [ref(25, "doing"), ref(26, "failed")] }), card(2, "ready")], false);
     expect(columns().Ready).toEqual([1, 2]);
     const held = document.querySelector("[data-task='1'] [data-field=held]")!;
-    expect(held.textContent).toBe("depends on demo#25 (doing), demo#26 (failed)");
+    expect(held.textContent).toBe("depends on demo#25 Doing, demo#26 Failed");
     expect(held.hasAttribute("data-dropped")).toBe(false);
     expect(document.querySelector("[data-task='2'] [data-field=held]")).toBeNull();
     cleanup();
     renderBoard([card(1, "ready", { heldBy: [ref(25, "dropped")] })], false);
     const warned = document.querySelector("[data-field=held][data-dropped]")!;
-    expect(warned.textContent).toBe("⚠ depends on demo#25 (dropped)");
+    expect(warned.textContent).toBe("⚠ depends on demo#25 Dropped");
     expect(warned.className).toContain("amber");
   });
 

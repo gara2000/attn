@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BUTTON, PLAIN } from "./AnswerBox.js";
+import { BUTTON, PLAIN } from "./MessageBox.js";
 import { closeTask, editTask, moveTask, projectsQuery, readyTask, retryTask, type TaskState } from "./api.js";
 
 /** What can be done to a task from the page, each the same as a CLI command. */

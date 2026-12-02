@@ -49,7 +49,6 @@ import {
   listDocs,
   listOpenAsks,
   listPaused,
-  pausedTask,
   listProjects,
   listPullRequests,
   listTaskDirs,
@@ -59,9 +58,11 @@ import {
   listDependents,
   heldBy,
   moveTask,
+  NoAgentWorkingError,
   ProjectArchivedError,
   removeDoc,
   readyTask,
+  requestPause,
   retryTask,
   TaskAlreadyClosedError,
   TaskAlreadyInProjectError,
@@ -70,6 +71,7 @@ import {
   TaskIsClosedError,
   tellTask,
   TaskNotInBacklogError,
+  taskSituation,
   taskTitle,
   UnknownDocError,
   UnknownProjectError,
@@ -83,6 +85,7 @@ import {
   type Message,
   type Project,
   type PullRequestState,
+  type Situation,
   type TaskState,
   type TaskRef,
 } from "../core/index.js";
@@ -169,29 +172,71 @@ function filedBy(db: DatabaseSync, t: Task): TaskCard["filedBy"] {
   return { id, project };
 }
 
-/** A task's pause, as the task page shows it. */
-function pausedOf(db: DatabaseSync, id: number): TaskDetail["paused"] {
-  const paused = pausedTask(db, id);
-  return paused === undefined ? null : { line: paused.line, since: paused.createdAt };
+/** One message of a task's conversation, as the task page shows it. */
+export type ConversationMessage = { id: number; text: string; createdAt: string } & (
+  | {
+      kind: "question";
+      /** The name `switch ask show` takes, e.g. "3-1". */
+      label: string;
+      /** What the ask wants from the developer, fixed when asked. */
+      askKind: AskKind;
+      /** The decisions attached to it, in order; empty when it has none. */
+      decisions: Decision[];
+      /** Whether a message answered it, it waits for one, or the task left Attention without one. */
+      status: "answered" | "waiting" | "unanswered";
+    }
+  | { kind: "note" }
+  | {
+      kind: "developer";
+      /** The label of the question it answered; null when it is context. */
+      answers: string | null;
+      /** Sent to cut in on a working agent. */
+      urgent: boolean;
+      /** Whether the agent has it. */
+      handedOver: boolean;
+      /**
+       * When the agent got it; null until then, and for an answer, which is stamped only
+       * when the run carrying it asks again or ends.
+       */
+      handedOverAt: string | null;
+    }
+  | { kind: "system" }
+);
+
+/** A task's messages as the task page shows them, in order; `state` and `situation` are the task's. */
+function conversationOf(messages: Message[], state: TaskState, situation: Situation): ConversationMessage[] {
+  const labels = new Map(messages.map((m) => [m.id, m.label]));
+  const answered = new Set(messages.map((m) => m.answers));
+  return messages.map((m): ConversationMessage => {
+    const common = { id: m.id, text: m.body, createdAt: m.createdAt };
+    switch (m.kind) {
+      case "question":
+        return {
+          ...common,
+          kind: "question",
+          label: m.label!,
+          askKind: m.askKind!,
+          decisions: m.decisions,
+          status: answered.has(m.id) ? "answered" : situation === "question" ? "waiting" : "unanswered",
+        };
+      case "developer":
+        return {
+          ...common,
+          kind: "developer",
+          answers: m.answers === null ? null : labels.get(m.answers)!,
+          urgent: m.urgent,
+          // An answer not stamped yet is with the agent while the run carrying it works.
+          handedOver: m.deliveredAt !== null || (m.answers !== null && state === "doing"),
+          handedOverAt: m.answers === null ? m.deliveredAt : null,
+        };
+      case "note":
+      case "system":
+        return { ...common, kind: m.kind };
+    }
+  });
 }
 
 /** `GET /api/tasks/<number>`: everything the task page shows, what `switch task show` prints and more. */
-/** A conversation's questions, each with its answer: what the task page shows until it reads the conversation itself. */
-function asksOf(conversation: Message[]): TaskDetail["asks"] {
-  const answers = new Map(conversation.filter((m) => m.answers !== null).map((m) => [m.answers, m]));
-  return conversation
-    .filter((m) => m.kind === "question")
-    .map((q) => ({
-      label: q.label!,
-      kind: q.askKind!,
-      question: q.body,
-      decisions: q.decisions,
-      createdAt: q.createdAt,
-      answer: answers.get(q.id)?.body ?? null,
-      answeredAt: answers.get(q.id)?.createdAt ?? null,
-    }));
-}
-
 export interface TaskDetail {
   id: number;
   project: string;
@@ -219,23 +264,10 @@ export interface TaskDetail {
   model: string | null;
   /** Why the task failed; null unless it is Failed. */
   failureReason: string | null;
-  /** The line shown while the developer has it paused, and since when; null when it is not paused. */
-  paused: { line: string; since: string } | null;
-  /** Every ask, oldest first. `answer` and `answeredAt` are null while it is open. */
-  asks: {
-    /** The name `switch ask show` takes, e.g. "3-1". */
-    label: string;
-    /** What the ask wants from the developer, fixed when asked. */
-    kind: AskKind;
-    question: string;
-    /** The decisions attached to it, in order; empty when it has none. */
-    decisions: Decision[];
-    createdAt: string;
-    answer: string | null;
-    answeredAt: string | null;
-  }[];
-  /** The agent's notes, oldest first: what it said without stopping. */
-  notes: { id: number; text: string; createdAt: string }[];
+  /** What a message sent to it now would be: what the message box says sending does. */
+  situation: Situation;
+  /** Its conversation: every message, oldest first. */
+  conversation: ConversationMessage[];
   /** The task's docs with their Markdown bodies, in the order they were made. */
   docs: { id: number; title: string; body: string; writtenBy: DocAuthor; updatedAt: string }[];
   /** Its registered pull requests, in the order they were registered. */
@@ -279,13 +311,14 @@ export interface OpenAskSummary {
 }
 
 /**
- * The body of `POST /api/tasks/<number>/messages`: a message to the task. With
+ * The body of `POST /api/tasks/<number>/messages`: a message to the task. `now` cuts
+ * in on the agent at work, as `switch task tell --now`; with none it changes nothing. With
  * `picks` (an option number per decision of the open question, null for one left
  * to the comment; or "recommended"), `text` is the comment beside them and may be
  * left out, and `ask` is the label of the question they were made for.
  */
 export const MessageRequest = z.union([
-  z.strictObject({ text: z.string() }),
+  z.strictObject({ text: z.string(), now: z.boolean().optional() }),
   z.strictObject({
     picks: z.union([z.array(z.number().int().nullable()), z.literal("recommended")]),
     text: z.string().optional(),
@@ -373,6 +406,10 @@ export type CreateRequest = z.infer<typeof CreateRequest>;
 /** The body of `POST /api/tasks/<number>/ready`: nothing to say. */
 export const ReadyRequest = z.object({});
 export type ReadyRequest = z.infer<typeof ReadyRequest>;
+
+/** The body of `POST /api/tasks/<number>/pause`: nothing to say. */
+export const PauseRequest = z.object({});
+export type PauseRequest = z.infer<typeof PauseRequest>;
 
 /** The body of `POST /api/tasks/<number>/close`: Done, or Dropped with `drop`, as `switch task close [--drop]`. */
 export const CloseRequest = z.object({ drop: z.boolean().optional() });
@@ -534,6 +571,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof TaskIsClosedError ||
     err instanceof AskNotWaitingError ||
     err instanceof TaskDoingError ||
+    err instanceof NoAgentWorkingError ||
     err instanceof TaskAlreadyClosedError ||
     err instanceof DocChangedError ||
     err instanceof DocTitleTakenError ||
@@ -686,7 +724,7 @@ export function pageApp(
     db.exec("BEGIN");
     try {
       const t = getTask(db, id);
-      const conversation = listConversation(db, id);
+      const situation = taskSituation(db, t);
       return c.json({
         id: t.id,
         project: t.project,
@@ -705,9 +743,8 @@ export function pageApp(
         branch: t.branch,
         model: t.model,
         failureReason: t.state === "failed" ? t.failureReason : null,
-        paused: pausedOf(db, id),
-        asks: asksOf(conversation),
-        notes: conversation.filter((m) => m.kind === "note").map(({ id, body, createdAt }) => ({ id, text: body, createdAt })),
+        situation,
+        conversation: conversationOf(listConversation(db, id), t.state, situation),
         docs: listDocs(db, { task: id }).map(({ id, title, body, writtenBy, updatedAt }) => ({
           id,
           title,
@@ -779,7 +816,7 @@ export function pageApp(
   const body = (c: { req: { json(): Promise<unknown> } }) => c.req.json().catch(() => undefined);
 
   // Tell a task something, as `switch task tell` does: the answer to its open
-  // question (the daemon resumes its agent), else context: handed to its agent when its current action ends, or kept for its next run.
+  // question (the daemon resumes its agent), else context: handed to its agent when its current action ends (with `now`, at once), or kept for its next run.
   app.post("/api/tasks/:number/messages", async (c) => {
     const parsed = MessageRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
@@ -792,6 +829,7 @@ export function pageApp(
         db,
         number,
         "picks" in said ? { picks: said.picks, comment: said.text, ask: said.ask } : said.text,
+        { now: !("picks" in said) && said.now === true },
       );
       const { id, project, state } = told.task;
       return c.json(
@@ -847,6 +885,8 @@ export function pageApp(
 
   // Release a Backlog task, as `switch task ready` does.
   taskAction("ready", ReadyRequest, (id) => readyTask(db, id));
+  // Pause a working task, as `switch task pause` does: the daemon stops its agent on its next poll.
+  taskAction("pause", PauseRequest, (id) => requestPause(db, id));
   // Close a task as Done, or Dropped with `drop`, as `switch task close [--drop]` does.
   taskAction("close", CloseRequest, (id, { drop }) => closeTask(db, id, drop === true ? "dropped" : "done"));
   // Put a Failed task back to work, as `switch task retry [--fresh]` does.

@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BUTTON, PLAIN } from "./AnswerBox.js";
+import { BUTTON, PLAIN } from "./MessageBox.js";
 import { createTask, dirsQuery, type ProjectSummary, type TaskChanged } from "./api.js";
 import { taskNames, TaskNamesField } from "./TaskNamesField.js";
 

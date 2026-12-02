@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
-import { BUTTON } from "./AnswerBox.js";
+import { BUTTON } from "./MessageBox.js";
 import { docsQuery, isNotFound, projectsQuery, type DocSummary, type ProjectSummary } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 

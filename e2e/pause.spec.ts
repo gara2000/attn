@@ -41,11 +41,12 @@ test("a paused task waits in the queue and is resumed from there, then from its 
 
   sw("task", "pause", String(id));
   await page.goto(`${daemon.url}/tasks/${id}`);
-  const box = page.locator("[data-paused]");
-  await expect(box).toContainText("Paused by you", { timeout: 10_000 });
+  const box = page.getByRole("form", { name: `Message to default#${id}` });
+  await expect(page.locator("[data-message=system]").first()).toContainText("Paused by you", { timeout: 10_000 });
+  await expect(box.locator("[data-field=hint]")).toHaveText("Resumes the paused agent");
   await box.getByRole("textbox").fill("and again");
   await box.getByRole("button", { name: "Send" }).click();
-  await expect(box).toHaveCount(0);
+  await expect(box.locator("[data-field=hint]")).not.toHaveText("Resumes the paused agent");
   await expect(page.locator(`[data-ask="${id}-1"]`)).toContainText("Resumed twice", { timeout: 10_000 });
   expect(sw("task", "show", String(id)).match(/Paused by you/g)).toHaveLength(2);
   expect(problems).toEqual([]);

@@ -9,14 +9,19 @@ const SINCE = "2026-11-27T12:00:00.000Z";
 type Ref = TaskDetail["dependsOn"][number];
 const ref = (id: number, state: Ref["state"], project = "default"): Ref => ({ id, project, state, title: `Task ${id}` });
 
-const detail = (id: number, more: Partial<TaskDetail> = {}): TaskDetail => ({
+/** The situation a task in this state is in, with no question open and no pause asked for. */
+const situationIn = (state: TaskDetail["state"]): TaskDetail["situation"] =>
+  state === "done" || state === "dropped" ? "closed" : state === "doing" ? "working" : state === "attention" ? "paused" : "notRunning";
+
+const detail = (id: number, more: Partial<TaskDetail> = {}): TaskDetail => {
+  const task: TaskDetail = {
   id,
   project: "default",
   state: "backlog",
   stateSince: SINCE,
   triage: false,
   filedBy: null,
-  dependsOn: [], neededBy: [], heldBy: [], paused: null, notes: [],
+  dependsOn: [], neededBy: [], heldBy: [], situation: "notRunning", conversation: [],
   createdAt: SINCE,
   title: `Task ${id}`,
   description: `Task ${id}`,
@@ -25,11 +30,12 @@ const detail = (id: number, more: Partial<TaskDetail> = {}): TaskDetail => ({
   branch: null,
   model: null,
   failureReason: null,
-  asks: [],
   docs: [],
   pullRequests: [],
   ...more,
-});
+  };
+  return { ...task, situation: more.situation ?? situationIn(task.state) };
+};
 
 let tasks: Record<string, TaskDetail>;
 let cards: TaskCard[] | undefined;
@@ -81,16 +87,22 @@ const startAdding = (text: string) => {
 };
 
 describe("a task's dependencies", () => {
+  it("shows a dot of the state's colour beside each dependency's state", async () => {
+    await open(detail(1, { dependsOn: [ref(3, "done")] }));
+    const dot = document.querySelector("[data-depends-on='3'] [data-state-dot='done']")!;
+    expect(dot.className).toContain("bg-emerald-");
+  });
+
   it("lists what it depends on and what needs it, each a link with its state, keeping the board's choices", async () => {
     await open(
       detail(1, { dependsOn: [ref(2, "doing"), ref(3, "done", "demo")], neededBy: [ref(4, "ready")] }),
       "?project=demo",
     );
     expect([...row("Depends on")!.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
-      "default#2 (doing)Remove",
-      "demo#3 (done)Remove",
+      "default#2 DoingRemove",
+      "demo#3 DoneRemove",
     ]);
-    expect(row("Needed by")!.textContent).toBe("default#4 (ready)");
+    expect(row("Needed by")!.textContent).toBe("default#4 Ready");
     expect(screen.getByRole("link", { name: "demo#3" }).getAttribute("href")).toBe("/tasks/3?project=demo");
     expect(screen.getByRole("link", { name: "default#4" }).getAttribute("href")).toBe("/tasks/4?project=demo");
   });
@@ -104,7 +116,7 @@ describe("a task's dependencies", () => {
 
   it.each(["done", "dropped"] as const)("can only be read on a %s task", async (state) => {
     await open(detail(1, { state, dependsOn: [ref(2, "dropped")] }));
-    expect(row("Depends on")!.textContent).toBe("default#2 (dropped)");
+    expect(row("Depends on")!.textContent).toBe("default#2 Dropped");
     expect(screen.queryByRole("button", { name: /dependency/ })).toBeNull();
   });
 
@@ -168,7 +180,7 @@ describe("a task's dependencies", () => {
     const client = await open(detail(1, { dependsOn: [ref(2, "doing")] }));
     tasks[1] = detail(1, { dependsOn: [ref(2, "done")] });
     void client.invalidateQueries(); // what the "changed" event does (events.test.tsx)
-    await waitFor(() => expect(row("Depends on")!.textContent).toContain("default#2 (done)"));
+    await waitFor(() => expect(row("Depends on")!.textContent).toContain("default#2 Done"));
   });
 
   it("carries nothing typed over to a task opened from a link, even one already read", async () => {
