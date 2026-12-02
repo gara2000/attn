@@ -2,34 +2,15 @@ import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
 import { AnswerBox, AskKindBadge } from "./AnswerBox.js";
-import { editTask, isNotFound, taskQuery, type TaskDetail, type TaskState } from "./api.js";
+import { editTask, isNotFound, taskQuery, type TaskDetail } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { AddDependency, DependsOn, NeededBy } from "./Dependencies.js";
 import { BUTTON, PLAIN } from "./AnswerBox.js";
 import { DeleteDoc } from "./DocView.js";
 import { Markdown } from "./Markdown.js";
+import { StatePill, stateBar } from "./stateColour.js";
 import { actionsFor, ModelForm, MoveForm, RailActions, useOtherProjects } from "./TaskActions.js";
 import { TriageBadge } from "./TriageBadge.js";
-
-const STATE_NAME: Record<TaskState, string> = {
-  backlog: "Backlog",
-  ready: "Ready",
-  doing: "Doing",
-  attention: "Attention",
-  failed: "Failed",
-  done: "Done",
-  dropped: "Dropped",
-};
-
-const STATE_COLOUR: Record<TaskState, string> = {
-  backlog: "bg-slate-100 text-slate-700",
-  ready: "bg-sky-100 text-sky-800",
-  doing: "bg-indigo-100 text-indigo-800",
-  attention: "bg-amber-100 text-amber-900",
-  failed: "bg-red-100 text-red-800",
-  done: "bg-emerald-100 text-emerald-800",
-  dropped: "bg-slate-200 text-slate-600",
-};
 
 const local = (iso: string) => new Date(iso).toLocaleString();
 
@@ -483,13 +464,12 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
   return (
     <article className="grid grid-cols-1 gap-x-8 lg:max-w-[76rem] lg:grid-cols-[minmax(0,56rem)_20rem]">
       <header className="lg:col-start-1 lg:row-start-1">
+        <div data-state-bar={task.state} className={`mb-2 h-1 rounded ${stateBar(task.state)}`} />
         <div className="flex flex-wrap items-baseline gap-3">
           <h1 className="font-mono text-xl font-semibold">
             {task.project}#{task.id}
           </h1>
-          <span data-field="state" className={`rounded px-2 py-0.5 text-sm font-medium ${STATE_COLOUR[task.state]}`}>
-            {STATE_NAME[task.state]}
-          </span>
+          <StatePill state={task.state} held={task.state === "ready" && task.heldBy.length > 0} paused={task.paused !== null} />
           <TriageBadge filedBy={task.filedBy} className="px-2 py-0.5 text-sm font-medium" />
           <time className="text-sm text-slate-500" dateTime={task.stateSince} title={local(task.stateSince)}>
             for {age(task.stateSince, now)}
