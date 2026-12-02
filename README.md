@@ -100,25 +100,27 @@ switch task edit 2 --description "Add a --json option to task list"   # Task 2's
 switch task edit 2 --description-file task.md                          # or from a file (--description-file -: standard input)
 ```
 
-A task can have a **type**, which says what kind of work it is: it chooses the routine its agent follows and what the agent must hand back. Types are built into Switch, the same for every project. There are three:
+A task can have a **type**, which says what kind of work it is: it chooses the routine its agent follows and what the agent must hand back. Types are built into Switch, the same for every project. There are four:
 
 - `feature`: plan, build with tests, open a pull request, make it green and mergeable; it hands back a pull request and works in a worktree on its own branch, so it is refused in a directory that is not in a git repository.
 - `bugfix` reproduces the bug with a failing test before fixing it (or, when a test is not possible, with exact steps and what they print), diagnoses the cause, plans, fixes as small as the cause allows, and hands back a pull request that names the reproducing test and shows it failed before the fix and passes after; if it cannot reproduce the bug it asks instead of guessing. It works on a branch like `feature`.
 - `investigation`: read and measure, change nothing; it hands back a doc titled `Findings` on the task (the answer, the evidence with how each fact was found, what is not known, a recommendation, and proposed follow-up tasks). In a git repository it works in a worktree with no branch, at the tip of the remote's default branch, where it may run the code, the tests and scripts and leave scratch files: it does not commit, push or open a pull request, and the worktree is removed with everything in it when the task closes. Outside a repository it runs in its directory. When it proposes follow-up tasks it asks you to approve them (a plan); it creates in the Backlog, with their types and dependencies, only those you approve, then hands back naming them.
+- `design`: lay out the decisions a piece of work needs with their options, have you take the critical ones in rounds of questions (each a decision with at most three options and a recommendation), record them, and cut the work into slices. It hands back a doc titled `Decision` on the task (or one whose title starts with `ADR`), and works where an investigation does, changing no code. It proposes the slices as a plan, each with a type and what it depends on; it creates in the Backlog only those you approve, each depending on the slices before it, then hands back naming the doc and the tasks.
 
 A task with no type (the default) behaves as before: the agent gets the same routine in a git repository, and nothing is checked.
 
 ```bash
 switch task create --type feature "Add a --json option"  # Created task default#5 (ready, feature) in /work/app
 switch task create --type investigation "Why is the test suite slow?"  # Created task default#6 (ready, investigation) in /work/app
-switch task create --type nonsense "x"                   # "nonsense" is not a type of task. The types are: feature, bugfix, investigation.
+switch task create --type design "Design tags for tasks"  # Created task default#7 (ready, design) in /work/app
+switch task create --type nonsense "x"                   # "nonsense" is not a type of task. The types are: feature, bugfix, investigation, design.
 switch task list                                         # default#5  ready  [feature] Add a --json option
 switch task show 5                                       # Type: feature
 switch task edit 5 --no-type                             # Task 5 has no type now.
 switch task edit 5 --type feature                        # Task 5 is a feature task now.
 ```
 
-The type can be changed or removed until the task first starts; after that `task edit --type` and `--no-type` are refused (`Task 5 has started, so its type can no longer change: …`). An agent's `create_task` can give a type too; a triage task has none until you give it one. Switch checks a typed task's hand-back: when the agent of a `feature` or `bugfix` task hands back without having registered a pull request, or that of an `investigation` without a doc `Findings` on its task, the hand-back is refused and the agent is told what is missing, so you are not disturbed for it. An investigation's agent that registers a pull request is refused too. An agent that cannot deliver says why (the `ask` tool's `impossible`), and its reason is shown with the hand-back, `Handed back without a pull request: <why>`. Questions and plans are never refused.
+The type can be changed or removed until the task first starts; after that `task edit --type` and `--no-type` are refused (`Task 5 has started, so its type can no longer change: …`). An agent's `create_task` can give a type too; a triage task has none until you give it one. Switch checks a typed task's hand-back: when the agent of a `feature` or `bugfix` task hands back without having registered a pull request, that of an `investigation` without a doc `Findings` on its task, or that of a `design` without a doc `Decision` (or one whose title starts with `ADR`) on its task, the hand-back is refused and the agent is told what is missing, so you are not disturbed for it. An investigation's or a design's agent that registers a pull request is refused too. An agent that cannot deliver says why (the `ask` tool's `impossible`), and its reason is shown with the hand-back, `Handed back without a pull request: <why>`. Questions and plans are never refused.
 
 A task can depend on other tasks: released, it waits until each of them is Done, then starts by itself, so a chain released in one go runs in order. A Ready task waiting this way is **held**: still Ready, not started. Only Done counts (a merged pull request makes a task Done, or `task close`); a Failed task holds until it is retried and ends Done, and a Dropped one holds for good, until you remove the dependency or drop the held task. Nothing is released or dropped for you: a Backlog task stays in the backlog whatever its dependencies, and a task that has already started is never held. Tasks of different projects can depend on each other.
 
@@ -461,6 +463,19 @@ An `investigation` task's agent follows a routine of its own:
 4. It writes the doc `Findings` on the task: the answer, the evidence, what is not known, a recommendation, and proposed follow-up tasks, each with a title, a type, what it depends on and two lines.
 5. When it proposes tasks, it asks you with a plan. Approve, or say which to strike out or change: it then creates the approved ones in the Backlog with `create_task` (`switch task list` marks them `(from default#<n>)`).
 6. It hands back, naming `Findings` and the tasks it created. Close the task when you are done with it: its worktree goes with it.
+
+### What the agent does on a design
+
+A `design` task's agent follows a routine of its own, in the same place as an investigation (a worktree with no branch, or the task's directory), changing no code:
+
+1. It reads the repository's `CLAUDE.md` (or `README.md`).
+2. It grounds the design: the project's docs (the decisions already taken, the roadmap), then the code it touches, and states what exists and what constrains it. If the design needs facts nobody has yet, it does not guess: it records what is known and proposes one `investigation` as its only slice.
+3. It lists the decisions in the order they constrain each other, marking the critical ones (yours) and the minor ones (it settles them and reports them).
+4. It asks the critical ones in rounds, a few at a time, as decisions with at most three options, each saying what it costs, one recommended. `switch task tell <n> --recommended` takes its recommendations. It never asks about slices before the decisions.
+5. It writes the doc `Decision` on the task: the context, the decisions numbered with why, what was rejected, the consequences, and the smaller points it settled.
+6. It cuts the slices (one task and one pull request each, with a type, what it depends on, what it adds and what you can do after it, and a diagram of their order) and asks you with a plan.
+7. Once you approve, it creates them in the Backlog with their types and dependencies; each task's description points to the doc `Decision` and carries the decisions proposed for its plan and a "Test it yourself" section.
+8. It hands back, naming the doc and the tasks. The doc stays on the task: answer `Put it among the project's docs as ADR NNNN` and it writes it there, in the folder `adr`.
 
 ### Merging closes the task
 
