@@ -118,3 +118,37 @@ export async function removeWorktree(path: string, options: { force?: boolean } 
 export async function deleteBranch(root: string, branch: string): Promise<void> {
   await git(root, ["branch", "-d", "--quiet", branch]);
 }
+
+/**
+ * Whether `head` is the shape of a resolution of conflicts (ADR 0009, task 103): one
+ * merge commit whose first parent is `approved`, the commit the developer approved, and
+ * whose second parent is a commit of the base branch `base` on the remote. Fetches the
+ * remote first, in the repository at `root`, so the commits pushed are there to read.
+ * Returns undefined when it is, else why not. Throws GitError when git fails (the
+ * fetch, a commit not there yet): nothing is decided then.
+ */
+export async function resolutionShape(
+  root: string,
+  head: string,
+  approved: string,
+  base: string,
+): Promise<string | undefined> {
+  await git(root, ["fetch", "--quiet", "origin"], FETCH_TIMEOUT_MS);
+  const [, ...parents] = (await git(root, ["rev-list", "--parents", "-n", "1", head])).trim().split(/\s+/);
+  const short = (commit: string) => commit.slice(0, 7);
+  if (parents.length !== 2) {
+    return parents.length < 2
+      ? `${short(head)} is not a merge commit`
+      : `${short(head)} is a merge of ${parents.length} commits, not of two`;
+  }
+  const [first, second] = parents as [string, string];
+  if (first !== approved) return `the first parent of ${short(head)} is ${short(first)}, not ${short(approved)}, the commit approved`;
+  try {
+    await git(root, ["merge-base", "--is-ancestor", second, `refs/remotes/origin/${base}`]);
+  } catch (err) {
+    // Exit 1 is "not an ancestor"; a missing branch is git failing.
+    if (!(await resolves(root, `refs/remotes/origin/${base}`))) throw err;
+    return `the second parent of ${short(head)}, ${short(second)}, is not a commit of ${base}`;
+  }
+  return undefined;
+}

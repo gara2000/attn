@@ -52,6 +52,7 @@ const pr = (
   head: HEAD,
   approvedHead: null,
   approvedAt: null,
+  queue: null,
   ...more,
 });
 
@@ -711,6 +712,20 @@ describe("the rail's actions and the details' edits", () => {
       await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/unapprove", body: { pr: 8 } }]));
     });
 
+    it("says where each approved pull request is in its merge queue, and nothing of one not approved", () => {
+      renderWithPosts(
+        detail({
+          approved: false,
+          pullRequests: [
+            pr(8, "open", { approvedHead: HEAD, approvedAt: ago(2), queue: { place: 2, wait: null, words: "2nd to merge" } }),
+            pr(9, "open"),
+          ],
+        }),
+      );
+      const items = prs().querySelectorAll("[data-pr]");
+      expect([...items].map((li) => li.querySelector("[data-field=pr-queue]")?.textContent ?? null)).toEqual(["2nd to merge", null]);
+    });
+
     it("shows a refusal as the daemon said it", async () => {
       renderWithPosts(detail(), () => Response.json({ error: "An agent is working on demo#12." }, { status: 409 }));
       fireEvent.click(within(prs()).getByRole("button", { name: /^Approve / }));
@@ -1059,7 +1074,7 @@ describe("TaskView", () => {
 
   it("is reached by clicking a card, and goes back to the board with the project still chosen", async () => {
     const cards: TaskCard[] = [
-      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, type: null, filedBy: null, seen: 0, heldBy: [], approved: false },
+      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, type: null, filedBy: null, seen: 0, heldBy: [], approved: false, mergeQueue: null },
     ];
     const view = renderAt("/?project=demo&closed=1", (url) =>
       url.pathname === "/api/projects"

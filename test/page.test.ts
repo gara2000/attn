@@ -591,6 +591,7 @@ describe("the board's API", () => {
         seen: 0,
         heldBy: [],
         approved: false,
+        mergeQueue: null,
       },
       {
         id: made.other,
@@ -606,6 +607,7 @@ describe("the board's API", () => {
         seen: 0,
         heldBy: [],
         approved: false,
+        mergeQueue: null,
       },
     ]);
   });
@@ -759,7 +761,7 @@ describe("the task's API", () => {
       docs: [
         { id: expect.any(Number), title: "Plan", body: "## Steps\n\n1. Write the file", writtenBy: "agent", updatedAt: expect.any(String) },
       ],
-      pullRequests: [{ url: "https://github.com/acme/fruit/pull/7", number: 7, state: "open", head: null, approvedHead: null, approvedAt: null }],
+      pullRequests: [{ url: "https://github.com/acme/fruit/pull/7", number: 7, state: "open", head: null, approvedHead: null, approvedAt: null, queue: null }],
     });
     for (const time of [body.stateSince, body.createdAt, body.conversation[1].createdAt]) {
       expect(new Date(time).toISOString()).toBe(time);

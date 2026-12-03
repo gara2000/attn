@@ -338,6 +338,16 @@ const MIGRATIONS: string[] = [
   // after a restart (NULL: none). It goes with the approval: approving, withdrawing
   // and dismissing each clear it.
   `ALTER TABLE pull_requests ADD COLUMN merge_refused TEXT`,
+  // The resolution of a conflicting head of queue (ADR 0009, task 103): the approved
+  // commit its agent was sent to resolve from, and when. Resolving while it is still
+  // the approved commit; resolved once the approval was carried to the merge commit.
+  // One attempt per approval: they go with the approval, as merge_refused does.
+  `ALTER TABLE pull_requests ADD COLUMN resolution_from TEXT;
+   ALTER TABLE pull_requests ADD COLUMN resolution_asked_at TEXT`,
+  // The merge queue on the page (ADR 0009): what the head of its queue waits for, as
+  // the daemon last saw it on GitHub (a MergeWait; NULL: not seen at the head yet).
+  // It goes with the approval: approving, withdrawing and dismissing each clear it.
+  `ALTER TABLE pull_requests ADD COLUMN merge_wait TEXT`,
   // The title of a task: a short name for lists and the board, on one line, at most
   // MAX_TASK_TITLE characters. NULL: none was given, and the task is named by the
   // first line of its description (taskName).
@@ -1381,8 +1391,14 @@ export interface BusyDirectories {
   defaultDir?: string;
 }
 
+// Whether task `t` has a pull request whose agent was sent to resolve its conflicts and
+// has not yet had its resolution accepted (ADR 0009, task 103): its run holds a merge
+// queue, so its answer is claimed before every other.
+const RESOLVING = `EXISTS (SELECT 1 FROM pull_requests r WHERE r.task_id = t.id AND r.state = 'open'
+  AND r.resolution_from IS NOT NULL AND r.resolution_from = r.approved_head)`;
+
 // Take the next Ready task and set it Doing. Tasks with an answered, undelivered
-// ask go first (oldest answer first), then retried tasks (oldest first), then
+// ask go first (a resolution's first, then oldest answer first), then retried tasks (oldest first), then
 // tasks never started (oldest first). A resumed task keeps its session id. Its
 // answer is not stamped delivered here: that waits until the run ends by itself or
 // asks again (`markDelivered`, `askDeveloper`), so a run interrupted before the
@@ -1412,7 +1428,7 @@ export function claimNextReadyTask(
          FROM messages d JOIN messages q ON q.id = d.answers JOIN tasks t ON t.id = d.task_id
          WHERE t.state = 'ready' AND d.delivered_at IS NULL
            AND ${free}
-         ORDER BY d.created_at ASC, d.id ASC LIMIT 1`,
+         ORDER BY ${RESOLVING} DESC, d.created_at ASC, d.id ASC LIMIT 1`,
       )
       .get(...busyArgs) as
       | { id: number; task_id: number; seq: number; question: string; answer: string }
@@ -2333,6 +2349,10 @@ export interface PullRequest {
   approvedHead: string | null;
   /** When the approval was given; null when it is not approved. */
   approvedAt: string | null;
+  /** The approved commit a resolution of conflicts started from, at this approval; null when none was asked. */
+  resolutionFrom: string | null;
+  /** When that resolution was asked of the agent; null when none was. */
+  resolutionAskedAt: string | null;
 }
 
 interface PullRequestRow {
@@ -2345,9 +2365,23 @@ interface PullRequestRow {
   base: string | null;
   approved_head: string | null;
   approved_at: string | null;
+  resolution_from: string | null;
+  resolution_asked_at: string | null;
 }
 
-const PR_COLUMN_NAMES = ["id", "task_id", "url", "state", "created_at", "head", "base", "approved_head", "approved_at"];
+const PR_COLUMN_NAMES = [
+  "id",
+  "task_id",
+  "url",
+  "state",
+  "created_at",
+  "head",
+  "base",
+  "approved_head",
+  "approved_at",
+  "resolution_from",
+  "resolution_asked_at",
+];
 const PR_COLUMNS = PR_COLUMN_NAMES.join(", ");
 
 function toPullRequest(r: PullRequestRow): PullRequest {
@@ -2362,6 +2396,8 @@ function toPullRequest(r: PullRequestRow): PullRequest {
     base: r.base,
     approvedHead: r.approved_head,
     approvedAt: r.approved_at,
+    resolutionFrom: r.resolution_from,
+    resolutionAskedAt: r.resolution_asked_at,
   };
 }
 
@@ -2575,7 +2611,7 @@ export function approvePullRequest(
       );
     }
     if (pr.approvedHead === pr.head) return { task, pullRequest: pr, added: false };
-    db.prepare(`UPDATE pull_requests SET approved_head = ?, approved_at = ${NOW}, merge_refused = NULL WHERE id = ?`).run(pr.head, pr.id);
+    db.prepare(`UPDATE pull_requests SET approved_head = ?, approved_at = ${NOW}, merge_refused = NULL, merge_wait = NULL, resolution_from = NULL, resolution_asked_at = NULL WHERE id = ?`).run(pr.head, pr.id);
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(taskId, approvedLine(name, pr.head));
     return { task, pullRequest: listPullRequests(db, taskId).find((p) => p.id === pr.id)!, added: true };
   });
@@ -2588,7 +2624,7 @@ function withdrawApprovals(db: DatabaseSync, taskId: number, number: number | un
     (p) => p.approvedHead !== null && (number === undefined || p.number === number),
   );
   for (const pr of approved) {
-    db.prepare("UPDATE pull_requests SET approved_head = NULL, approved_at = NULL, merge_refused = NULL WHERE id = ?").run(pr.id);
+    db.prepare("UPDATE pull_requests SET approved_head = NULL, approved_at = NULL, merge_refused = NULL, merge_wait = NULL, resolution_from = NULL, resolution_asked_at = NULL WHERE id = ?").run(pr.id);
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(
       taskId,
       withdrawnLine(pullRequestName(pr.url), why),
@@ -2616,7 +2652,7 @@ export function withdrawApproval(
     );
     if (pr.approvedHead === null) throw new ApprovalRefusedError(`${pullRequestName(pr.url)} is not approved.`);
     withdrawApprovals(db, taskId, pr.number, " by you");
-    return { task, pullRequest: { ...pr, approvedHead: null, approvedAt: null } };
+    return { task, pullRequest: { ...pr, approvedHead: null, approvedAt: null, resolutionFrom: null, resolutionAskedAt: null } };
   });
 }
 
@@ -2635,7 +2671,7 @@ export function dismissApproval(
   return inTransaction(db, () => {
     const row = db
       .prepare(
-        `UPDATE pull_requests SET approved_head = NULL, approved_at = NULL, merge_refused = NULL
+        `UPDATE pull_requests SET approved_head = NULL, approved_at = NULL, merge_refused = NULL, merge_wait = NULL, resolution_from = NULL, resolution_asked_at = NULL
          WHERE id = ? AND approved_head IS NOT NULL AND (? IS NULL OR approved_head = ?) RETURNING task_id`,
       )
       .get(pullRequestId, approvedHead, approvedHead) as { task_id: number } | undefined;
@@ -2707,6 +2743,159 @@ export function recordMergeRefusal(
     db.prepare("UPDATE pull_requests SET merge_refused = ? WHERE id = ?").run(approvedHead, pullRequestId);
     return "first";
   });
+}
+
+/** Why the agent of a conflicting head of queue could not be sent to resolve it, or was not yet. */
+export type ResolutionRefusal =
+  /** The approval is no longer of that commit, the pull request is not open, or a resolution was already asked at this approval. */
+  | "gone"
+  /** The task's agent is at work: asked again on a later round. */
+  | "working"
+  /** The task failed: its agent cannot be sent. */
+  | "failed"
+  /** The task has no open ask to answer (paused, or not waiting): its agent cannot be sent. */
+  | "no-open-ask";
+
+// Send the agent of an approved pull request that conflicts at the head of its queue
+// to resolve it (ADR 0009, task 103): answer the task's open ask with `answer`, the
+// task going to Ready as for any answer, and record the approved commit the resolution
+// starts from and when, together or not at all. One attempt per approval: refused once
+// asked at this approval. The CI nudges' count is not touched.
+export function askResolution(
+  db: DatabaseSync,
+  pullRequestId: number,
+  approvedHead: string,
+  answer: string,
+): { asked: true; label: string } | { asked: false; reason: ResolutionRefusal } {
+  return inTransaction(db, () => {
+    const pr = db
+      .prepare(
+        `SELECT p.task_id, p.resolution_from, t.state AS task_state FROM pull_requests p JOIN tasks t ON t.id = p.task_id
+         WHERE p.id = ? AND p.state = 'open' AND p.approved_head = ?`,
+      )
+      .get(pullRequestId, approvedHead) as
+      | { task_id: number; resolution_from: string | null; task_state: TaskState }
+      | undefined;
+    if (pr === undefined || pr.resolution_from !== null) return { asked: false, reason: "gone" };
+    if (pr.task_state === "doing") return { asked: false, reason: "working" };
+    if (pr.task_state === "failed") return { asked: false, reason: "failed" };
+    const ask =
+      pr.task_state === "attention"
+        ? (db
+            .prepare(`SELECT q.id, q.task_id, ${SEQ_Q} FROM messages q WHERE q.task_id = ? AND ${OPEN_Q}`)
+            .get(pr.task_id) as { id: number; task_id: number; seq: number } | undefined)
+        : undefined;
+    if (ask === undefined) return { asked: false, reason: "no-open-ask" };
+    const text = answer.trim();
+    if (text === "") throw new EmptyAnswerError();
+    storeAnswer(db, ask, text);
+    db.prepare(`UPDATE pull_requests SET resolution_from = ?, resolution_asked_at = ${NOW} WHERE id = ?`).run(
+      approvedHead,
+      pullRequestId,
+    );
+    return { asked: true, label: `${ask.task_id}-${ask.seq}` };
+  });
+}
+
+/** The line Switch writes in a task's conversation when it accepts a resolution and carries the approval to it. */
+const carriedLine = (name: string, from: string, to: string, base: string): string =>
+  `Resolution of ${name} accepted: merge commit ${shortHash(to)} of ${base} on ${shortHash(from)}, the commit approved; the approval is carried to it`;
+
+// Carry the approval of a pull request from `from`, the approved commit its resolution
+// started from, to `to`, the merge commit the daemon checked (ADR 0009, decision 1: the
+// only way a new head keeps an approval), with a line in the task's conversation. Its
+// time of approval, and so its place in the queue, is kept; the resolution stays
+// recorded, so a second one is not asked at this approval. Returns false, changing
+// nothing, when the approval is no longer that resolution's.
+export function carryApproval(db: DatabaseSync, pullRequestId: number, from: string, to: string, base: string): boolean {
+  return inTransaction(db, () => {
+    const row = db
+      .prepare(
+        `UPDATE pull_requests SET approved_head = ?, merge_refused = NULL
+         WHERE id = ? AND state = 'open' AND approved_head = ? AND resolution_from = ? RETURNING task_id, url`,
+      )
+      .get(to, pullRequestId, from, from) as { task_id: number; url: string } | undefined;
+    if (row === undefined) return false;
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(
+      row.task_id,
+      carriedLine(pullRequestName(row.url), from, to, base),
+    );
+    return true;
+  });
+}
+
+/**
+ * What the head of a merge queue waits for, as the daemon last saw it on GitHub:
+ * `checks` (a check is running), `github` (GitHub has not said whether it can be
+ * merged), `conflict` (it conflicts with its base), `resolving` (its agent was sent
+ * to resolve the conflict, task 103), `agent` (its task's agent is running),
+ * `merging` (the merge was asked of GitHub).
+ */
+export const MERGE_WAITS = ["checks", "github", "conflict", "resolving", "agent", "merging"] as const;
+export type MergeWait = (typeof MERGE_WAITS)[number];
+
+// Record what the head of a queue waits for, at the approval of `approvedHead`: an
+// approval withdrawn or given again meanwhile is left alone. Writes only a change, so
+// the page hears of it once.
+export function recordMergeWait(db: DatabaseSync, pullRequestId: number, approvedHead: string, wait: MergeWait): void {
+  db.prepare(
+    `UPDATE pull_requests SET merge_wait = ?
+     WHERE id = ? AND state = 'open' AND approved_head = ? AND merge_wait IS NOT ?`,
+  ).run(wait, pullRequestId, approvedHead, wait);
+}
+
+/** Where an approved pull request is in its merge queue: its place, 1 at the head, and at the head what it waits for (null: not seen there yet). */
+export interface QueuePlace {
+  taskId: number;
+  place: number;
+  wait: MergeWait | null;
+}
+
+// The place of every approved open pull request of an open task in its merge queue
+// (`mergeQueues`), by the pull request's id, with the head's wait: the one source of
+// what the page, the card and `task show` say. A pull request that is not approved
+// has none.
+export function mergeQueuePlaces(db: DatabaseSync): Map<number, QueuePlace> {
+  const waits = new Map(
+    (
+      db.prepare("SELECT id, merge_wait FROM pull_requests WHERE state = 'open' AND approved_head IS NOT NULL").all() as {
+        id: number;
+        merge_wait: string | null;
+      }[]
+    ).map((r) => [r.id, (MERGE_WAITS as readonly string[]).includes(r.merge_wait ?? "") ? (r.merge_wait as MergeWait) : null]),
+  );
+  const places = new Map<number, QueuePlace>();
+  for (const queue of mergeQueues(db)) {
+    queue.forEach((pr, i) => places.set(pr.id, { taskId: pr.taskId, place: i + 1, wait: i === 0 ? (waits.get(pr.id) ?? null) : null }));
+  }
+  return places;
+}
+
+const ORDINAL_SUFFIX: Record<string, string> = { one: "st", two: "nd", few: "rd", other: "th" };
+const ordinalRules = new Intl.PluralRules("en", { type: "ordinal" });
+
+/** "2nd", "3rd", "11th": a place in a queue as it is written. */
+export const ordinal = (n: number): string => `${n}${ORDINAL_SUFFIX[ordinalRules.select(n)]}`;
+
+/** What a place in a merge queue is called, on the page, the card and in `task show`: its place behind the head, its wait at the head. */
+export function queuePlaceWords({ place, wait }: Pick<QueuePlace, "place" | "wait">): string {
+  if (place > 1) return `${ordinal(place)} to merge`;
+  switch (wait) {
+    case "checks":
+      return "waiting for CI";
+    case "github":
+      return "waiting for GitHub";
+    case "conflict":
+      return "conflicts with its base";
+    case "resolving":
+      return "resolving conflicts";
+    case "agent":
+      return "waiting for its agent";
+    case "merging":
+      return "merging";
+    case null:
+      return "next to merge";
+  }
 }
 
 // Why a task's approval was dismissed, to show above what it waits on: the reason of
@@ -2808,7 +2997,7 @@ export interface TaskTimes {
   leadMs: number;
   /** Creation to the first start: Backlog and queue. Zero when the start was not recorded. */
   notStartedMs: number;
-  /** What is left: the agent at work, queueing between runs, waiting for CI, time spent Failed. */
+  /** What is left: the agent at work, queueing between runs, waiting for CI, time spent Failed or approved. */
   agentMs: number;
   /** The sum of the waits of the asks counted. */
   waitingMs: number;
@@ -2850,7 +3039,8 @@ function median(values: number[]): number {
 // Where the time of closed tasks went. Reads only. Counts the tasks closed as Done
 // in the last `days` days before `now` (by closing time), of one project or all.
 // An ask's wait runs from its question to its answer, or to the task's close when
-// it was never answered. An ask whose answer `isAutomatic` says Switch wrote (the
+// it was never answered, less the time the task stood approved while a hand-back
+// waited (ADR 0009: it waits to merge, not for the developer). An ask whose answer `isAutomatic` says Switch wrote (the
 // caller knows the text; the core does not) is not the developer's: it is left out
 // of the asks, the waits and the medians. Kinds are read as stored, so an ask from
 // before kinds existed is its own group, not a `question`.
@@ -2899,7 +3089,34 @@ export function flowStats(
     }
   ).n;
 
+  const approvalLines = db
+    .prepare(
+      `SELECT m.task_id, m.body, m.created_at FROM messages m JOIN tasks t ON t.id = m.task_id
+       WHERE m.kind = 'system' AND (m.body LIKE 'Approved %' OR m.body LIKE 'Approval %')
+         AND t.state = 'done' AND ${closed} ORDER BY m.id ASC`,
+    )
+    .all(...args) as unknown as { task_id: number; body: string; created_at: string }[];
+
+  const sum = (values: number[]): number => values.reduce((a, b) => a + b, 0);
   const closedAt = new Map(rows.map((r) => [r.id, Date.parse(r.state_since)]));
+  // The times each task stood approved: from an `Approved …` line to the next
+  // `Approval …` line (withdrawn or dismissed), or to its close. Task by task, as
+  // `dismissalReason` reads where an approval stands: a dismissal names no pull request.
+  const approvedOfTask = new Map<number, [number, number][]>();
+  const approvedSince = new Map<number, number>();
+  for (const line of approvalLines) {
+    const time = Date.parse(line.created_at);
+    const since = approvedSince.get(line.task_id);
+    if (line.body.startsWith("Approved ")) {
+      if (since === undefined) approvedSince.set(line.task_id, time);
+    } else if (since !== undefined) {
+      approvedOfTask.set(line.task_id, [...(approvedOfTask.get(line.task_id) ?? []), [since, time]]);
+      approvedSince.delete(line.task_id);
+    }
+  }
+  for (const [taskId, since] of approvedSince) {
+    approvedOfTask.set(taskId, [...(approvedOfTask.get(taskId) ?? []), [since, closedAt.get(taskId)!]]);
+  }
   const waitsOfTask = new Map<number, number[]>();
   const waitsOfKind = new Map<AskKind | null, number[]>();
   let automatic = 0;
@@ -2909,12 +3126,17 @@ export function flowStats(
       continue;
     }
     const end = q.answered_at !== null ? Date.parse(q.answered_at) : closedAt.get(q.task_id)!;
-    const wait = Math.max(0, end - Date.parse(q.created_at));
+    const asked = Date.parse(q.created_at);
+    // A hand-back approved waits to merge, not for the developer (ADR 0009).
+    const approved =
+      q.ask_kind === "handback"
+        ? sum((approvedOfTask.get(q.task_id) ?? []).map(([from, to]) => Math.max(0, Math.min(to, end) - Math.max(from, asked))))
+        : 0;
+    const wait = Math.max(0, end - asked - approved);
     waitsOfTask.set(q.task_id, [...(waitsOfTask.get(q.task_id) ?? []), wait]);
     waitsOfKind.set(q.ask_kind, [...(waitsOfKind.get(q.ask_kind) ?? []), wait]);
   }
 
-  const sum = (values: number[]): number => values.reduce((a, b) => a + b, 0);
   const tasks = rows.map((r): TaskTimes => {
     const created = Date.parse(r.created_at);
     const leadMs = Math.max(0, Date.parse(r.state_since) - created);

@@ -39,6 +39,10 @@ import {
   dismissalReason,
   tasksWaitingToMerge,
   waitsToMerge,
+  mergeQueuePlaces,
+  queuePlaceWords,
+  type MergeWait,
+  type QueuePlace,
   type PullRequest,
   DocBodyError,
   DocChangedError,
@@ -191,10 +195,34 @@ export interface TaskCard {
   heldBy: TaskRef[];
   /** Waits to merge, not for the developer (ADR 0009): in Attention on a hand-back or paused, every open pull request approved. */
   approved: boolean;
+  /** Where its approved pull request is in its merge queue, in words ("2nd to merge", "waiting for CI"); the first in the queue of several; null when none is approved. */
+  mergeQueue: string | null;
 }
 
-function pullRequestSummary({ url, number, state, head, approvedHead, approvedAt }: PullRequest): PullRequestSummary {
-  return { url, number, state, head, approvedHead, approvedAt };
+function pullRequestSummary(
+  { id, url, number, state, head, approvedHead, approvedAt }: PullRequest,
+  places: Map<number, QueuePlace>,
+): PullRequestSummary {
+  const place = places.get(id);
+  return {
+    url,
+    number,
+    state,
+    head,
+    approvedHead,
+    approvedAt,
+    queue: place === undefined ? null : { place: place.place, wait: place.wait, words: queuePlaceWords(place) },
+  };
+}
+
+// Each task's approved pull request nearest the merge, in words: what its card says.
+function queueWordsByTask(places: Map<number, QueuePlace>): Map<number, string> {
+  const nearest = new Map<number, QueuePlace>();
+  for (const p of places.values()) {
+    const had = nearest.get(p.taskId);
+    if (had === undefined || p.place < had.place) nearest.set(p.taskId, p);
+  }
+  return new Map([...nearest].map(([taskId, p]) => [taskId, queuePlaceWords(p)]));
 }
 
 /** The task that filed a triage task, named as it is now: it may be closed, or in another project. */
@@ -333,6 +361,12 @@ export interface PullRequestSummary {
   /** The commit the developer approved, and when; null when it is not approved. */
   approvedHead: string | null;
   approvedAt: string | null;
+  /**
+   * Where it is in its merge queue (ADR 0009: one per repository and base branch, oldest
+   * approval first): its place, 1 at the head; at the head what it waits for; and both
+   * in words, as the card and `task show` say them. Null when it is not approved.
+   */
+  queue: { place: number; wait: MergeWait | null; words: string } | null;
 }
 
 /** The body of `POST /api/tasks/<number>/approve` and `/unapprove`: `pr`, the pull request's number, when the task has several. */
@@ -793,6 +827,7 @@ export function pageApp(
       const held = listHeld(db);
       const seen = triageSeenCounts(db);
       const approved = tasksWaitingToMerge(db);
+      const queued = queueWordsByTask(mergeQueuePlaces(db));
       return c.json(
         listTasks(db, { project, closed }).map((t) => ({
           id: t.id,
@@ -808,6 +843,7 @@ export function pageApp(
           seen: seen.get(t.id) ?? 0,
           heldBy: held.get(t.id) ?? [],
           approved: approved.has(t.id),
+          mergeQueue: queued.get(t.id) ?? null,
         })) satisfies TaskCard[],
       );
     } catch (err) {
@@ -828,6 +864,7 @@ export function pageApp(
     try {
       const t = getTask(db, id);
       const situation = taskSituation(db, t);
+      const places = mergeQueuePlaces(db);
       return c.json({
         id: t.id,
         project: t.project,
@@ -858,7 +895,7 @@ export function pageApp(
           writtenBy,
           updatedAt,
         })),
-        pullRequests: listPullRequests(db, id).map(pullRequestSummary),
+        pullRequests: listPullRequests(db, id).map((pr) => pullRequestSummary(pr, places)),
         approved: waitsToMerge(db, id),
         dismissal: dismissalReason(db, id),
       } satisfies TaskDetail);
@@ -966,7 +1003,7 @@ export function pageApp(
       if (number === undefined) return c.json({ error: `No such task: ${text}` } satisfies ErrorResponse, 404);
       try {
         const { task, pullRequest } = change(db, number, parsed.data.pr);
-        return c.json({ id: task.id, project: task.project, pullRequest: pullRequestSummary(pullRequest) } satisfies ApprovalResponse);
+        return c.json({ id: task.id, project: task.project, pullRequest: pullRequestSummary(pullRequest, mergeQueuePlaces(db)) } satisfies ApprovalResponse);
       } catch (err) {
         return refused(err);
       }

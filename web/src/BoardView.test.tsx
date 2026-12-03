@@ -23,7 +23,7 @@ const card = (id: number, state: TaskCard["state"], more: Partial<TaskCard> = {}
   stateSince: ago(5),
   triage: false, type: null,
   filedBy: null, seen: 0,
-  heldBy: [], approved: false,
+  heldBy: [], approved: false, mergeQueue: null,
   ...more,
 });
 
@@ -128,6 +128,24 @@ describe("Board", () => {
     renderBoard([card(4, "attention", { approved: true }), card(5, "attention")], false);
     const cards = within(screen.getByRole("region", { name: "Attention" })).getAllByRole("listitem");
     expect(cards.map((c) => c.querySelector("[data-field=approved]")?.textContent ?? null)).toEqual(["✓ Approved", null]);
+  });
+
+  it("says on an approved task's card where its pull request is in its merge queue, and nothing on another", () => {
+    renderBoard(
+      [
+        card(4, "attention", { approved: true, mergeQueue: "waiting for CI" }),
+        card(5, "attention", { approved: true, mergeQueue: "2nd to merge" }),
+        card(6, "attention"),
+      ],
+      false,
+    );
+    const cards = within(screen.getByRole("region", { name: "Attention" })).getAllByRole("listitem");
+    expect(cards.map((c) => c.querySelector("[data-field=queue]")?.textContent ?? null)).toEqual([
+      "waiting for CI",
+      "2nd to merge",
+      null,
+    ]);
+    expect(cards[1]!.querySelector("[data-field=approved]")?.parentElement?.textContent).toBe("✓ Approved · 2nd to merge");
   });
 
   it("shows a typed task's type on its card, and nothing on an untyped one", () => {

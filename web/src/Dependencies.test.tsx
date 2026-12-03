@@ -205,7 +205,7 @@ describe("a task's dependencies", () => {
 
 describe("the suggestions for what a task depends on", () => {
   const card = (id: number, project = "default", state: TaskCard["state"] = "ready"): TaskCard => ({
-    id, project, state, title: `Task ${id}`, folder: null, model: null, stateSince: SINCE, triage: false, type: null, filedBy: null, seen: 0, heldBy: [], approved: false,
+    id, project, state, title: `Task ${id}`, folder: null, model: null, stateSince: SINCE, triage: false, type: null, filedBy: null, seen: 0, heldBy: [], approved: false, mergeQueue: null,
   });
   const field = () => screen.getByLabelText("Depends on") as HTMLInputElement;
   const offered = () => screen.queryAllByRole("option").map((o) => o.querySelector("span")!.textContent);
