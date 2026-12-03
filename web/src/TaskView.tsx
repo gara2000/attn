@@ -841,6 +841,15 @@ function PullRequests({ task }: { task: TaskDetail }) {
                   >
                     ✓ Approved at <span className="font-mono">{pr.approvedHead.slice(0, 7)}</span>
                   </span>
+                  {pr.queue !== null && (
+                    <span
+                      data-field="pr-queue"
+                      className="text-xs font-medium text-emerald-800"
+                      title="Its place in the merge queue of its repository and base branch, oldest approval first"
+                    >
+                      {pr.queue.words}
+                    </span>
+                  )}
                   <button
                     type="button"
                     className={PLAIN}

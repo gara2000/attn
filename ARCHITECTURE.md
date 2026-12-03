@@ -29,6 +29,7 @@ Core owns:
 - The types a task can have (`src/core/task-types.ts`: each one's name, routine, deliverable and kind of worktree).
 - The check of a typed task's hand-back (a registered pull request, a task doc `Findings`, or a task doc `Decision` or titled `ADR…`) and of a pull request registered on a type that hands back none.
 - The merge queues, worked out from the approvals on each read, and the first refusal of a merge, remembered on the pull request's row.
+  The place of each approved pull request in its queue and, at the head, what it waits for (`pull_requests.merge_wait`, written by the daemon), in the words the page, the card and `task show` all use (`mergeQueuePlaces`, `queuePlaceWords`).
 - The approval of a pull request (ADR 0009): on the pull request's row, the head commit and base branch last seen and the commit approved, with what refuses, withdraws and dismisses it, each a `system` line in the task's conversation.
 - The Attention rule, decided in one place (`WAITS_TO_MERGE` in `src/core/index.ts`): a task in Attention on a hand-back, or paused, whose open pull requests are all approved waits to merge, and every list and count of what waits for the developer leaves it out.
 - The turning of an agent's log lines into readable blocks (`src/core/watch.ts`, no terminal, so the page can show the same view).

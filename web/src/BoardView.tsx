@@ -87,9 +87,19 @@ function Card({ task, now }: { task: TaskCard; now: number }) {
         </Link>
       </p>
       <HeldLine heldBy={task.heldBy} />
-      {task.approved && (
-        <p data-field="approved" className="mt-1 text-xs font-medium text-emerald-800" title="Its pull request is approved: it waits to merge, not for you">
-          ✓ Approved
+      {(task.approved || task.mergeQueue !== null) && (
+        <p className="mt-1 text-xs font-medium text-emerald-800">
+          {task.approved && (
+            <span data-field="approved" title="Its pull request is approved: it waits to merge, not for you">
+              ✓ Approved
+            </span>
+          )}
+          {task.approved && task.mergeQueue !== null && " · "}
+          {task.mergeQueue !== null && (
+            <span data-field="queue" title="Its place in the merge queue of its repository and base branch, oldest approval first">
+              {task.mergeQueue}
+            </span>
+          )}
         </p>
       )}
       {(task.type !== null || task.filedBy !== null || task.folder !== null || task.model !== null) && (

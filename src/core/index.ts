@@ -336,6 +336,10 @@ const MIGRATIONS: string[] = [
   // after a restart (NULL: none). It goes with the approval: approving, withdrawing
   // and dismissing each clear it.
   `ALTER TABLE pull_requests ADD COLUMN merge_refused TEXT`,
+  // The merge queue on the page (ADR 0009): what the head of its queue waits for, as
+  // the daemon last saw it on GitHub (a MergeWait; NULL: not seen at the head yet).
+  // It goes with the approval: approving, withdrawing and dismissing each clear it.
+  `ALTER TABLE pull_requests ADD COLUMN merge_wait TEXT`,
 ];
 
 export function switchHome(): string {
@@ -2507,7 +2511,7 @@ export function approvePullRequest(
       );
     }
     if (pr.approvedHead === pr.head) return { task, pullRequest: pr, added: false };
-    db.prepare(`UPDATE pull_requests SET approved_head = ?, approved_at = ${NOW}, merge_refused = NULL WHERE id = ?`).run(pr.head, pr.id);
+    db.prepare(`UPDATE pull_requests SET approved_head = ?, approved_at = ${NOW}, merge_refused = NULL, merge_wait = NULL WHERE id = ?`).run(pr.head, pr.id);
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(taskId, approvedLine(name, pr.head));
     return { task, pullRequest: listPullRequests(db, taskId).find((p) => p.id === pr.id)!, added: true };
   });
@@ -2520,7 +2524,7 @@ function withdrawApprovals(db: DatabaseSync, taskId: number, number: number | un
     (p) => p.approvedHead !== null && (number === undefined || p.number === number),
   );
   for (const pr of approved) {
-    db.prepare("UPDATE pull_requests SET approved_head = NULL, approved_at = NULL, merge_refused = NULL WHERE id = ?").run(pr.id);
+    db.prepare("UPDATE pull_requests SET approved_head = NULL, approved_at = NULL, merge_refused = NULL, merge_wait = NULL WHERE id = ?").run(pr.id);
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(
       taskId,
       withdrawnLine(pullRequestName(pr.url), why),
@@ -2567,7 +2571,7 @@ export function dismissApproval(
   return inTransaction(db, () => {
     const row = db
       .prepare(
-        `UPDATE pull_requests SET approved_head = NULL, approved_at = NULL, merge_refused = NULL
+        `UPDATE pull_requests SET approved_head = NULL, approved_at = NULL, merge_refused = NULL, merge_wait = NULL
          WHERE id = ? AND approved_head IS NOT NULL AND (? IS NULL OR approved_head = ?) RETURNING task_id`,
       )
       .get(pullRequestId, approvedHead, approvedHead) as { task_id: number } | undefined;
@@ -2639,6 +2643,77 @@ export function recordMergeRefusal(
     db.prepare("UPDATE pull_requests SET merge_refused = ? WHERE id = ?").run(approvedHead, pullRequestId);
     return "first";
   });
+}
+
+/**
+ * What the head of a merge queue waits for, as the daemon last saw it on GitHub:
+ * `checks` (a check is running), `github` (GitHub has not said whether it can be
+ * merged), `conflict` (it conflicts with its base), `agent` (its task's agent is
+ * running), `merging` (the merge was asked of GitHub).
+ */
+export const MERGE_WAITS = ["checks", "github", "conflict", "agent", "merging"] as const;
+export type MergeWait = (typeof MERGE_WAITS)[number];
+
+// Record what the head of a queue waits for, at the approval of `approvedHead`: an
+// approval withdrawn or given again meanwhile is left alone. Writes only a change, so
+// the page hears of it once.
+export function recordMergeWait(db: DatabaseSync, pullRequestId: number, approvedHead: string, wait: MergeWait): void {
+  db.prepare(
+    `UPDATE pull_requests SET merge_wait = ?
+     WHERE id = ? AND state = 'open' AND approved_head = ? AND merge_wait IS NOT ?`,
+  ).run(wait, pullRequestId, approvedHead, wait);
+}
+
+/** Where an approved pull request is in its merge queue: its place, 1 at the head, and at the head what it waits for (null: not seen there yet). */
+export interface QueuePlace {
+  taskId: number;
+  place: number;
+  wait: MergeWait | null;
+}
+
+// The place of every approved open pull request of an open task in its merge queue
+// (`mergeQueues`), by the pull request's id, with the head's wait: the one source of
+// what the page, the card and `task show` say. A pull request that is not approved
+// has none.
+export function mergeQueuePlaces(db: DatabaseSync): Map<number, QueuePlace> {
+  const waits = new Map(
+    (
+      db.prepare("SELECT id, merge_wait FROM pull_requests WHERE state = 'open' AND approved_head IS NOT NULL").all() as {
+        id: number;
+        merge_wait: string | null;
+      }[]
+    ).map((r) => [r.id, (MERGE_WAITS as readonly string[]).includes(r.merge_wait ?? "") ? (r.merge_wait as MergeWait) : null]),
+  );
+  const places = new Map<number, QueuePlace>();
+  for (const queue of mergeQueues(db)) {
+    queue.forEach((pr, i) => places.set(pr.id, { taskId: pr.taskId, place: i + 1, wait: i === 0 ? (waits.get(pr.id) ?? null) : null }));
+  }
+  return places;
+}
+
+const ORDINAL_SUFFIX: Record<string, string> = { one: "st", two: "nd", few: "rd", other: "th" };
+const ordinalRules = new Intl.PluralRules("en", { type: "ordinal" });
+
+/** "2nd", "3rd", "11th": a place in a queue as it is written. */
+export const ordinal = (n: number): string => `${n}${ORDINAL_SUFFIX[ordinalRules.select(n)]}`;
+
+/** What a place in a merge queue is called, on the page, the card and in `task show`: its place behind the head, its wait at the head. */
+export function queuePlaceWords({ place, wait }: Pick<QueuePlace, "place" | "wait">): string {
+  if (place > 1) return `${ordinal(place)} to merge`;
+  switch (wait) {
+    case "checks":
+      return "waiting for CI";
+    case "github":
+      return "waiting for GitHub";
+    case "conflict":
+      return "conflicts with its base";
+    case "agent":
+      return "waiting for its agent";
+    case "merging":
+      return "merging";
+    case null:
+      return "next to merge";
+  }
 }
 
 // Why a task's approval was dismissed, to show above what it waits on: the reason of

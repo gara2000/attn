@@ -22,6 +22,8 @@ import {
   listPullRequests,
   recordMerged,
   recordMergeRefusal,
+  recordMergeWait,
+  type MergeWait,
   pullRequestName,
   shortHash,
   tasksClosableByMerge,
@@ -852,6 +854,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     const now = listPullRequests(db, pr.taskId).find((p) => p.id === pr.id);
     if (now === undefined || now.state !== "open" || now.approvedHead !== head) return undefined;
     if (agents.has(pr.taskId) || getTask(db, pr.taskId).state === "doing") return undefined;
+    recordMergeWait(db, pr.id, head, "merging");
     try {
       await mergePullRequest(pr.url, head, ghCalls.signal);
     } catch (err) {
@@ -917,18 +920,20 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           );
         } else if (heads.has(pr.id)) {
           // `pr` was read before this round recorded the head: the same head means an earlier round saw it.
-          const wait = conflicting
-            ? "it conflicts with its base"
+          const [kind, wait]: [MergeWait, string] | [undefined, undefined] = conflicting
+            ? ["conflict", "it conflicts with its base"]
             : mergeable !== "mergeable"
-              ? "GitHub has not said yet whether it can be merged"
+              ? ["github", "GitHub has not said yet whether it can be merged"]
               : pendingChecks.length > 0
-                ? `checks are running (${pendingChecks.join(", ")})`
+                ? ["checks", `checks are running (${pendingChecks.join(", ")})`]
                 : pr.head !== head
-                  ? undefined // First seen: merged on the next round at the earliest, and not worth a line.
+                  ? [undefined, undefined] // First seen: merged on the next round at the earliest, and not worth a line.
                   : agents.has(pr.taskId)
-                    ? "its task's agent is running"
-                    : undefined;
-          if (wait !== undefined) {
+                    ? ["agent", "its task's agent is running"]
+                    : [undefined, undefined];
+          if (kind !== undefined) {
+            // Recorded for the page, the card and `task show`: what the head of its queue waits for.
+            recordMergeWait(db, pr.id, head, kind);
             if (waitingFor.get(pr.id) !== wait) say(`Task ${pr.taskId}: ${name} waits to merge: ${wait}`);
             waitingFor.set(pr.id, wait);
           } else if (pr.head === head) {

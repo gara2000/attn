@@ -249,6 +249,7 @@ cat task.md | switch task create --file -
 - worktree and branch when it has them
 - its pull requests with their state (`open`, `merged`, `closed`)
 - for an approved pull request, the commit approved (`approved at 1a2b3c4`), and `Approved: waits to merge, not for you.` when the task no longer waits for you
+- for an approved open pull request, its place in its merge queue after the commit (`approved at 1a2b3c4, 2nd to merge`, or at the head what it waits for, `approved at 1a2b3c4, waiting for CI`)
 - the full description
 - then the conversation in order:
   - every ask with its kind and your answer, an unanswered one marked `(waiting for your answer)`
@@ -379,6 +380,7 @@ A card moves by itself as its task goes on.
 It shows the task's name (`demo#12`), the first line of its description, its type when it has one, the last folder name of its directory, its model when one was given, and how long it has been in its state (`5 min`, `3 h`, `2 d`).
 A held task's card stays in Ready and names the tasks it waits for, `depends on demo#3 (doing)`, as a warning when one was dropped; the line goes when they are Done.
 A task whose pull requests you approved stays in Attention with the mark **✓ Approved** on its card: it waits to merge, not for you (see Approving a pull request, below).
+The card of a task with an approved pull request also says where it is in its merge queue, **✓ Approved · 2nd to merge** or **✓ Approved · waiting for CI** (see The merge queue, below), and follows the queue as it moves.
 
 - **Project** chooses between all projects (the default) and one of them.
   Archived projects are not offered, and their tasks are not shown.
@@ -447,6 +449,7 @@ The branch, directory and worktree each have a **Copy** button that puts the val
 Under them, the tasks it depends on and those that need it (each a link, with its state; a dropped one is called out).
 The pull requests show as `owner/repo#91`, a link to the pull request that opens in a new tab, with its state as GitHub shows it: a green **Open**, purple **Merged** or red **Closed** badge with GitHub's icon.
 An open one has the button **Approve at 1a2b3c4**, and an approved one says **✓ Approved at 1a2b3c4** beside **Withdraw** (see Approving a pull request, below).
+An approved open one also says where it is in its merge queue, **2nd to merge** or **waiting for CI**, and the words change by themselves as the queue moves (see The merge queue, below).
 The docs list their title, who wrote last (the agent or you) and when, newest first; a click on a title opens the doc in a viewer over the page (see Docs in the page, below).
 Directly under the heading, a callout says where the task stands, in the colour of its state, when there is something to say:
 
@@ -908,6 +911,12 @@ tail -f ~/.switch/daemon.log
 - The daemon never deletes the branch: GitHub does when the repository's setting "Automatically delete head branches" is on.
 - The queue is read from the store on every check, so a daemon stopped and started carries on where it was.
 - You can still merge on GitHub yourself at any time: the task closes the same way.
+- Where each approved pull request is in its queue is shown on its task page, on its task's card and in `switch task show`, in the same words:
+  - behind the head, its place: `2nd to merge`, `3rd to merge`;
+  - at the head, what it waits for as the daemon last saw it: `waiting for CI`, `waiting for GitHub` (it has not said whether it can be merged), `conflicts with its base`, `waiting for its agent`, or `merging`;
+  - `next to merge` at the head before the daemon's next check of it.
+  The places move up as each pull request merges, or as an approval ahead is withdrawn or dismissed, and the page follows without a reload.
+  A pull request that is not approved has no place.
 
 ### Where the time went
 
