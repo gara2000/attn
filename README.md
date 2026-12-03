@@ -698,7 +698,8 @@ Ctrl-C leaves it; it never changes the task or the agent.
 Colours are used only on a terminal.
 
 An agent that ends its turn without calling `ask` (the one thing it must not do) does not fail its task at once: the daemon resumes its session itself, with a prompt saying what happened, and the task stays Doing.
-The daemon logs `Task 4: exited without asking, retried automatically (1 of 2)`, and the task's conversation (`switch task show`, the task page) gets the line `The agent stopped without asking; Switch resumed it (1 of 2).` After 2 such retries in a row the task ends Failed (`exited without asking`) and you are notified; the count starts again once the agent asks.
+The daemon logs `Task 4: exited without asking, retried automatically (1 of 2)`, and the task's conversation (`switch task show`, the task page) gets the line `The agent stopped without asking; Switch resumed it (1 of 2).`
+After 2 such retries in a row the task ends Failed (`exited without asking`) and you are notified; the count starts again once the agent asks.
 Nothing else is retried for you: an error from Claude Code, an exit code, an agent that could not start all fail the task at once.
 
 A Failed task can be put back to work:
@@ -843,9 +844,8 @@ Failed checks:
   Re-running a failed job on the same commit nudges nobody.
 - If you were answering the same ask at that moment, your answer is refused as already answered; the next ask is yours.
 
-When a registered pull request has merge conflicts with its base (GitHub says `CONFLICTING`; `UNKNOWN` is looked at again a minute later), the daemon nudges the agent the same way, with the same conditions, one nudge per commit and the same limit of 3 per pull request, shared with the CI nudges.
-It logs `Task 4: merge conflicts on <url>, agent nudged (1 of 3, ask 4-2)`, and the answer starts `Automatic (Switch), not written by the developer: <url> has merge conflicts with its base branch` and tells the agent to merge the base branch in, resolve, run the checks, push and report again with `ask`.
-If a check also failed in the same round, one answer covers both.
+A pull request that has merge conflicts with its base is not sent back for them, unless it is approved and at the head of its merge queue (The merge queue, below).
+If a check also failed on it, the CI nudge goes out as above, about the failed checks alone.
 
 Switch reads the pull request's state, head commit, base branch, checks and mergeability.
 The one thing it writes to GitHub is the merge of a pull request you approved, at the commit you approved (The merge queue, below).
@@ -899,8 +899,16 @@ tail -f ~/.switch/daemon.log
 - A commit is never merged on the check that first sees it, since its checks take a few seconds to appear.
   A repository with no checks at all is merged on the second check.
 - The head of a queue waits, and the daemon says for what once (`Task 4: acme/widgets#12 waits to merge: checks are running (ci, e2e)`), while checks run, while GitHub has not said whether it can be merged, and while its task's agent is running.
-- A pull request that conflicts with its base is not merged and keeps its approval and its place, so the pull requests behind it wait.
-  Its agent is nudged for the conflict as described above, and the push that resolves it moves the head, which dismisses the approval and frees the queue.
+- A pull request at the head of its queue that conflicts with its base is resolved, and the pull requests behind it wait.
+  Switch answers its task's open ask itself (`Automatic (Switch), not written by the developer: the developer approved <url> at commit 1a2b3c4 and it is next to merge, but it conflicts with its base branch main.`), sending its agent to merge the base branch in as exactly one merge commit, resolve the conflicts, change nothing else, run the checks, push and hand back.
+  The daemon logs `Task 4: acme/widgets#12 conflicts with its base at 1a2b3c4: agent sent to resolve it (ask 4-3)`, and that run is started before any other waiting run.
+  Once the agent has handed back, the daemon fetches the new head in the task's repository and checks that it is one merge commit whose first parent is the commit you approved and whose second parent is a commit of the base branch.
+  If so, the approval is carried to it, with a line in the task's conversation (`Resolution of acme/widgets#12 accepted: merge commit 5d6e7f8 of main on 1a2b3c4, the commit approved; the approval is carried to it`), and it is merged once its checks are green, the task staying out of what waits for you meanwhile.
+  If not, the approval is dismissed with the reason, for example `… is not a merge commit`.
+  The agent is sent once per approval: a resolved commit that conflicts again dismisses the approval, and so does a conflict when the agent cannot be sent (the task failed, or it has no open question).
+  A resolution is not one of the 3 CI nudges and is not limited by them.
+  An approved pull request further back in its queue, and one that is not approved, are left alone however much they conflict.
+  Until task 104, nothing checks what the merge commit changes besides the conflict, and a resolution whose agent asks a question instead of handing back keeps its place at the head: look at such merge commits.
 - A branch that does not conflict is never brought up to date with its base before merging.
 - A check that failed on the approved commit dismisses the approval, wherever the pull request is in its queue: `Approval dismissed: CI failed on acme/widgets#12 at 1a2b3c4, the commit approved (ci)`.
   The agent is then sent back for the failed check as for any pull request.
@@ -959,7 +967,7 @@ Agent time includes queueing between runs, waiting for CI and time spent Failed.
 - **Share:** each part in percent of the total lead time; the shares in the second table are of the same total.
 - **By ask:** the waiting by the kind the agent gave the ask.
   "before kinds" are asks made before asks had a kind.
-- **Answered by Switch:** an ask Switch answered itself (CI failed, merge conflicts) was not waiting on you: it is in no count, and its time is in the agent's.
+- **Answered by Switch:** an ask Switch answered itself (CI failed, a resolution of conflicts) was not waiting on you: it is in no count, and its time is in the agent's.
 
 ## More
 

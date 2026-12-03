@@ -40,7 +40,7 @@ import { CODE_ROUTINE } from "../src/daemon/instructions/routines/code.js";
 import {
   NO_ASK_PROMPT,
   RETRY_PROMPT,
-  ciFailureAnswer, conflictAnswer, isAutomaticAnswer,
+  ciFailureAnswer, isAutomaticAnswer, resolutionAnswer,
   CONTEXT_MESSAGE_HEADING,
   URGENT_MESSAGE_HEADING,
   urgentMessage,
@@ -1834,20 +1834,80 @@ describe("daemon and pull requests", () => {
         expect(places()).toEqual([null, null, null]);
       });
 
-      it("leaves a conflicting head of queue approved, the pull request behind it waiting, and merges another repository's meanwhile", async () => {
+      it("leaves a pull request behind a conflicting head of queue waiting, and merges another repository's meanwhile", async () => {
         await handedBackEach(ONE, TWO, OTHER);
-        runs({ ask: "still conflicting", askKind: "handback" }); // The run of the conflict nudge, which stays as it is until task 103.
+        runs({ ask: "still resolving", askKind: "question" }); // The resolution's run, which asks a question: it stays at the head (task 104).
         await approve(1, 2, 3);
-        github({ [ONE]: green(HEAD, { mergeable: "CONFLICTING" }), [TWO]: green(HEAD), [OTHER]: green(HEAD) });
+        github({ [ONE]: green(HEAD, { mergeable: "CONFLICTING" }), [TWO]: green(HEAD, { mergeable: "CONFLICTING" }), [OTHER]: green(HEAD) });
         await until(() => stateOf(3).state === "done", "task 3 to be done");
-        await until(says("Task 1: acme/widgets#1 waits to merge: it conflicts with its base"), "the head to wait");
+        await until(says("Task 1: acme/widgets#1 conflicts with its base at abc1234: agent sent to resolve it (ask 1-1)"), "the head to be resolved");
         await rounds(10);
         expect(merges()).toEqual([["pr", "merge", OTHER, "--merge", "--match-head-commit", HEAD]]);
-        expect(prOf(1)).toMatchObject({ state: "open", approvedHead: HEAD });
-        expect(prOf(2)).toMatchObject({ state: "open", approvedHead: HEAD });
+        expect(prOf(1)).toMatchObject({ state: "open", approvedHead: HEAD, resolutionFrom: HEAD });
+        expect(prOf(2)).toMatchObject({ state: "open", approvedHead: HEAD, resolutionFrom: null });
+        expect(said("Task 2:").filter((l) => l.includes("resolve"))).toEqual([]);
         expect(said("approval dismissed")).toEqual([]);
+        // What the page, the card and `task show` say of the queue.
+        const words = inDb((db) => {
+          const places = mergeQueuePlaces(db);
+          return [1, 2].map((id) => queuePlaceWords(places.get(prOf(id).id)!));
+        });
+        expect(words).toEqual(["resolving conflicts", "2nd to merge"]);
       });
 
+      it("dismisses for the failed check, and nudges for it alone, when the approved head of queue also conflicts", async () => {
+        await handedBackEach(ONE);
+        runs({ ask: "fixed", askKind: "handback" });
+        await approve(1);
+        const failed = [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }];
+        github({ [ONE]: open(HEAD, { statusCheckRollup: failed, mergeable: "CONFLICTING" }) });
+        await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
+        expect(linesOf(1).at(-1)).toBe("Approval dismissed: CI failed on acme/widgets#1 at abc1234, the commit approved (test)");
+        await until(says(`Task 1: CI failed on ${ONE} (test), agent nudged (1 of 3`), "the nudge");
+        expect(said("resolve")).toEqual([]);
+        expect(prOf(1).resolutionFrom).toBeNull();
+      });
+
+      it("dismisses the approval of a conflicting head of queue whose agent cannot be sent: the task failed", async () => {
+        await handedBackEach(ONE);
+        await approve(1);
+        await daemons.pop()!.stop();
+        inDb((db) => db.prepare("UPDATE tasks SET state = 'failed', failure_reason = 'x' WHERE id = 1").run());
+        github({ [ONE]: green(HEAD, { mergeable: "CONFLICTING" }) });
+        await start();
+        await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
+        const reason = "acme/widgets#1 conflicts with its base at abc1234, and its agent cannot be sent to resolve it: the task failed";
+        expect(linesOf(1).at(-1)).toBe(`Approval dismissed: ${reason}`);
+        await until(() => notifications().some(([, body]) => body === reason), "the notification");
+        expect(records().filter((r) => r.event === "start")).toHaveLength(1);
+      });
+
+      it("claims a resolution's run before an older answer and a new Ready task when a slot frees", async () => {
+        github({ [ONE]: open(HEAD) });
+        runs(
+          { pullRequests: [ONE], ask: "ready to check", askKind: "handback" },
+          { ask: "which one?" },
+          { sleepMs: 1500, ask: "slow" },
+          { ask: "resolved", askKind: "handback" },
+        );
+        addTask("x");
+        addTask("y");
+        addTask("z");
+        await start(1);
+        await until(waiting(2), "task 2 to ask");
+        await until(() => stateOf(3).state === "doing", "task 3 to work");
+        await until(() => prOf(1).head === HEAD, "the head to be recorded");
+        // The slot is busy: an answer to task 2, a new task 4, then the head of queue conflicts.
+        inDb((db) => tellTask(db, 2, "the first"));
+        addTask("w");
+        await approve(1);
+        github({ [ONE]: green(HEAD, { mergeable: "CONFLICTING" }) });
+        await until(says("Task 1: acme/widgets#1 conflicts with its base at abc1234: agent sent to resolve it"), "the resolution to be asked");
+        expect(stateOf(3).state).toBe("doing");
+        await until(() => records().filter((r) => r.event === "start").length >= 4, "the fourth run");
+        const fourth = records().filter((r) => r.event === "start")[3]!;
+        expect(fourth.prompt).toBe(resumePrompt("ready to check", resolutionAnswer(ONE, HEAD, "develop")));
+      });
       it("waits while GitHub has not said whether it can be merged", async () => {
         await handedBackEach(ONE);
         await approve(1);
@@ -1929,6 +1989,240 @@ describe("daemon and pull requests", () => {
         await until(() => stateOf(1).state === "done", "task 1 to be done");
         expect(said("Pull requests are being checked again")).toHaveLength(1);
         expect(said("approval dismissed")).toEqual([]);
+      });
+    });
+
+    describe("the resolution of a conflicting head of queue (task 103)", () => {
+      const THREE = "https://github.com/acme/widgets/pull/3";
+      const merges = () => ghCalls().filter((c) => c[1] === "merge");
+      const prOf = (id: number) => inDb((db) => listPullRequests(db, id)[0]!);
+      const linesOf = (id: number) =>
+        inDb((db) => listConversation(db, id).filter((m) => m.kind === "system").map((m) => m.body));
+      const resolutionsOf = (id: number) =>
+        inDb((db) => askRows(db, `q.task_id = ${id}`).map((r) => r.answer).filter((a) => a?.includes("next to merge")));
+      let origin: string;
+      let scratch: string;
+      const git = (dir: string, ...args: string[]): string =>
+        execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+        }).trim();
+      // A commit on `branch`, from `from`, writing `text` to f.txt; returns its hash.
+      const commit = (branch: string, from: string, text: string): string => {
+        git(scratch, "checkout", "-q", "-B", branch, from);
+        writeFileSync(join(scratch, "f.txt"), text);
+        git(scratch, "commit", "-q", "-am", text);
+        git(scratch, "push", "-q", "-f", "origin", branch);
+        return git(scratch, "rev-parse", "HEAD");
+      };
+      // GitHub's merge of `head` into develop.
+      const mergeIntoDevelop = (head: string) => {
+        git(scratch, "fetch", "-q", "origin");
+        git(scratch, "checkout", "-q", "-B", "develop", "origin/develop");
+        git(scratch, "merge", "-q", "--no-ff", "-X", "theirs", "-m", "merge", head);
+        git(scratch, "push", "-q", "origin", "develop");
+      };
+      // What the agent sent to resolve does: one merge commit of develop on `approved`, pushed to `branch`.
+      const resolve = (branch: string, approved: string): string => {
+        git(scratch, "fetch", "-q", "origin");
+        git(scratch, "checkout", "-q", "-B", branch, approved);
+        try {
+          git(scratch, "merge", "-q", "origin/develop", "-m", "resolve");
+        } catch {
+          writeFileSync(join(scratch, "f.txt"), "both\n");
+          git(scratch, "commit", "-q", "-am", "resolve");
+        }
+        git(scratch, "push", "-q", "-f", "origin", branch);
+        return git(scratch, "rev-parse", "HEAD");
+      };
+      const RUNNING = [{ __typename: "CheckRun", name: "ci", status: "IN_PROGRESS", conclusion: "" }];
+      const PASSED = [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }];
+      const at = (headRefOid: string, more: object = {}) => ({
+        state: "OPEN",
+        headRefOid,
+        baseRefName: "develop",
+        statusCheckRollup: PASSED,
+        mergeable: "MERGEABLE",
+        ...more,
+      });
+      let base: string;
+
+      beforeEach(() => {
+        origin = join(home, "origin.git");
+        scratch = join(home, "scratch");
+        execFileSync("git", ["init", "-q", "--bare", "-b", "develop", origin]);
+        execFileSync("git", ["clone", "-q", origin, scratch], { stdio: "ignore" });
+        git(scratch, "checkout", "-q", "-b", "develop");
+        writeFileSync(join(scratch, "f.txt"), "base\n");
+        git(scratch, "add", "f.txt");
+        git(scratch, "commit", "-q", "-m", "base");
+        git(scratch, "push", "-q", "origin", "develop");
+        base = git(scratch, "rev-parse", "HEAD");
+        rmSync(work, { recursive: true });
+        execFileSync("git", ["clone", "-q", origin, work], { stdio: "ignore" });
+      });
+
+      // One task per link, each handed back with its pull request at its own commit, all
+      // editing the same line, then approved in order: they conflict with each other.
+      async function approvedEach(...links: string[]): Promise<string[]> {
+        const heads = links.map((_, i) => commit(`pr${i + 1}`, base, `change ${i + 1}\n`));
+        github(Object.fromEntries(links.map((l, i) => [l, at(heads[i]!, { statusCheckRollup: RUNNING })])));
+        runs(
+          ...links.map((l) => ({ pullRequests: [l], ask: "ready to check", askKind: "handback" })),
+          ...links.map(() => ({ ask: "resolved", askKind: "handback" })),
+        );
+        for (const _ of links) addTask("x");
+        await start();
+        for (let id = 1; id <= links.length; id++) {
+          await until(waiting(id), `task ${id} to wait`);
+          await until(() => prOf(id).head === heads[id - 1], `the head of task ${id} to be recorded`);
+        }
+        for (let id = 1; id <= links.length; id++) {
+          inDb((db) => approvePullRequest(db, id));
+          await new Promise((r) => setTimeout(r, 5));
+        }
+        return heads;
+      }
+
+      it("merges three approved pull requests that conflict with each other, each agent sent once to resolve", async () => {
+        const [h1, h2, h3] = await approvedEach(ONE, TWO, THREE);
+        github({ [ONE]: at(h1!), [TWO]: at(h2!), [THREE]: at(h3!) });
+        await until(() => stateOf(1).state === "done", "task 1 to be done");
+        mergeIntoDevelop(h1!);
+        github({ [ONE]: "MERGED", [TWO]: at(h2!, { mergeable: "CONFLICTING" }), [THREE]: at(h3!, { mergeable: "CONFLICTING" }) });
+
+        await until(says("Task 2: acme/widgets#2 conflicts with its base at " + h2!.slice(0, 7) + ": agent sent to resolve it"), "task 2's resolution");
+        await until(waiting(2), "task 2 to hand back");
+        expect(resolutionsOf(2)).toEqual([resolutionAnswer(TWO, h2!, "develop")]);
+        expect(resolutionsOf(3)).toEqual([]); // Behind the head: left alone.
+        const m2 = resolve("pr2", h2!);
+        github({ [ONE]: "MERGED", [TWO]: at(m2, { statusCheckRollup: RUNNING }), [THREE]: at(h3!, { mergeable: "CONFLICTING" }) });
+        await until(() => prOf(2).approvedHead === m2, "the approval to be carried");
+        expect(linesOf(2).at(-1)).toBe(
+          `Resolution of acme/widgets#2 accepted: merge commit ${m2.slice(0, 7)} of develop on ${h2!.slice(0, 7)}, the commit approved; the approval is carried to it`,
+        );
+        // Its checks are waited for, out of the Attention queue.
+        await until(says(`Task 2: acme/widgets#2 waits to merge: checks are running (ci)`), "the checks to be waited for");
+        expect(stateOf(2).state).toBe("attention");
+        expect(waitingForYou()).toEqual([]);
+        github({ [ONE]: "MERGED", [TWO]: at(m2), [THREE]: at(h3!, { mergeable: "CONFLICTING" }) });
+        await until(() => stateOf(2).state === "done", "task 2 to be done");
+        mergeIntoDevelop(m2);
+
+        await until(says("Task 3: acme/widgets#3 conflicts with its base"), "task 3's resolution");
+        await until(waiting(3), "task 3 to hand back");
+        const m3 = resolve("pr3", h3!);
+        github({ [ONE]: "MERGED", [TWO]: "MERGED", [THREE]: at(m3) });
+        await until(() => stateOf(3).state === "done", "task 3 to be done");
+
+        expect(merges().map((c) => [c[2], c[5]])).toEqual([[ONE, h1], [TWO, m2], [THREE, m3]]);
+        expect(resolutionsOf(1)).toEqual([]);
+        expect(resolutionsOf(2)).toHaveLength(1);
+        expect(resolutionsOf(3)).toHaveLength(1);
+        expect(records().filter((r) => r.event === "start")).toHaveLength(5);
+        expect(said("approval dismissed")).toEqual([]);
+        expect(said("agent nudged")).toEqual([]);
+      });
+
+      // Task 1 approved at its commit, develop moved under it, its agent sent to resolve and handed back.
+      async function sentToResolve(): Promise<string> {
+        const [h1] = await approvedEach(ONE);
+        const other = commit("other", base, "other\n");
+        mergeIntoDevelop(other);
+        github({ [ONE]: at(h1!, { mergeable: "CONFLICTING" }) });
+        await until(says("Task 1: acme/widgets#1 conflicts with its base"), "the resolution to be asked");
+        await until(waiting(1), "task 1 to hand back");
+        return h1!;
+      }
+      const dismissedWith = async (reason: string) => {
+        await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
+        expect(linesOf(1).at(-1)).toBe(`Approval dismissed: ${reason}`);
+        await until(() => notifications().some(([title]) => title === "Switch — task 1: approval dismissed"), "the notification");
+        expect(waitingForYou()).toEqual([[1, reason]]);
+        expect(merges()).toEqual([]);
+      };
+
+      it("dismisses the approval when the new head is not a merge commit", async () => {
+        const h1 = await sentToResolve();
+        const m = resolve("pr1", h1);
+        git(scratch, "commit", "-q", "--allow-empty", "-m", "more");
+        git(scratch, "push", "-q", "origin", "pr1");
+        const after = git(scratch, "rev-parse", "HEAD");
+        github({ [ONE]: at(after) });
+        await dismissedWith(
+          `the resolution of acme/widgets#1 is not one merge commit of develop on ${h1.slice(0, 7)}, the commit approved: ${after.slice(0, 7)} is not a merge commit`,
+        );
+        expect(m).not.toBe(after);
+      });
+
+      it("dismisses the approval when the merge's second parent is not a commit of the base branch", async () => {
+        const h1 = await sentToResolve();
+        const stray = commit("stray", base, "stray\n");
+        git(scratch, "checkout", "-q", "-B", "pr1", h1);
+        try {
+          git(scratch, "merge", "-q", stray, "-m", "wrong merge");
+        } catch {
+          writeFileSync(join(scratch, "f.txt"), "both\n");
+          git(scratch, "commit", "-q", "-am", "wrong merge");
+        }
+        git(scratch, "push", "-q", "-f", "origin", "pr1");
+        const wrong = git(scratch, "rev-parse", "HEAD");
+        github({ [ONE]: at(wrong) });
+        await dismissedWith(
+          `the resolution of acme/widgets#1 is not one merge commit of develop on ${h1.slice(0, 7)}, the commit approved: the second parent of ${wrong.slice(0, 7)}, ${stray.slice(0, 7)}, is not a commit of develop`,
+        );
+      });
+
+      it("dismisses the approval when the merge is not on the approved commit", async () => {
+        const h1 = await sentToResolve();
+        const before = commit("pr1", h1, "extra\n");
+        const m = resolve("pr1", before);
+        github({ [ONE]: at(m) });
+        await dismissedWith(
+          `the resolution of acme/widgets#1 is not one merge commit of develop on ${h1.slice(0, 7)}, the commit approved: the first parent of ${m.slice(0, 7)} is ${before.slice(0, 7)}, not ${h1.slice(0, 7)}, the commit approved`,
+        );
+      });
+
+      it("dismisses the approval when the resolved commit conflicts again: one resolution per approval", async () => {
+        const h1 = await sentToResolve();
+        const m = resolve("pr1", h1);
+        github({ [ONE]: at(m, { statusCheckRollup: RUNNING }) });
+        await until(() => prOf(1).approvedHead === m, "the approval to be carried");
+        github({ [ONE]: at(m, { mergeable: "CONFLICTING" }) });
+        await dismissedWith(
+          `acme/widgets#1 conflicts with its base again at ${m.slice(0, 7)}, after its resolution: one resolution per approval`,
+        );
+        expect(resolutionsOf(1)).toHaveLength(1);
+      });
+
+      it("carries on after a restart in the middle of a resolution", async () => {
+        const [h1] = await approvedEach(ONE);
+        runs(
+          { pullRequests: [ONE], ask: "ready to check", askKind: "handback" },
+          { awaitLine: true, ask: "never" }, // The resolution's first run: it hangs until the daemon stops it.
+          { ask: "resolved", askKind: "handback" },
+        );
+        const other = commit("other", base, "other\n");
+        mergeIntoDevelop(other);
+        github({ [ONE]: at(h1!, { mergeable: "CONFLICTING" }) });
+        await until(says("Task 1: acme/widgets#1 conflicts with its base"), "the resolution to be asked");
+        await until(() => records().filter((r) => r.event === "start").length === 2, "the resolution's run");
+        await daemons.pop()!.stop();
+        await start();
+        await until(
+          () => records().filter((r) => r.event === "ask").length === 2 && stateOf(1).state === "attention",
+          "task 1 to hand back",
+        );
+        const m = resolve("pr1", h1!);
+        github({ [ONE]: at(m) });
+        await until(() => stateOf(1).state === "done", "task 1 to be done");
+        expect(merges().map((c) => c[5])).toEqual([m]);
+        expect(resolutionsOf(1)).toHaveLength(1);
+        expect(records().filter((r) => r.event === "start").map((r) => r.prompt)).toEqual([
+          expect.any(String),
+          resumePrompt("ready to check", resolutionAnswer(ONE, h1!, "develop")),
+          resumePrompt("ready to check", resolutionAnswer(ONE, h1!, "develop")),
+        ]);
       });
     });
   });
@@ -2193,47 +2487,31 @@ describe("daemon and pull requests", () => {
         mergeable,
       });
 
-      it("answers the open ask itself when the pull request conflicts, once per commit", async () => {
+      it("never sends a pull request that is not approved back for conflicts (ADR 0009, decision 6)", async () => {
         github({ [ONE]: conflicting(A, "CONFLICTING") });
-        runs({ pullRequests: [ONE], ask: "ready to check" }, { ask: "merged" });
-        addTask("x");
-        await start();
-        await until(waitingOn("1-2"), "the nudged agent to ask again");
-        const nudge = conflictAnswer(ONE, A, [], 1, 3);
-        expect(nudge).toMatch(/^Automatic \(Switch\), not written by the developer: .*pull\/1 has merge conflicts/);
-        expect(isAutomaticAnswer(nudge)).toBe(true);
-        expect(said(`Task 1: merge conflicts on ${ONE}, agent nudged (1 of 3, ask 1-1)`)).toHaveLength(1);
-        expect(answers()).toEqual([nudge, null]);
-        expect(starts()[1]!.prompt).toBe(resumePrompt("ready to check", nudge));
-        await rounds(8);
-        expect(said("agent nudged")).toHaveLength(1);
-        expect(starts()).toHaveLength(2);
-      });
-
-      it("does not nudge for an unknown or mergeable state, and nudges when it turns conflicting", async () => {
-        github({ [ONE]: conflicting(A, "UNKNOWN") });
         runs({ pullRequests: [ONE], ask: "ready to check" }, { ask: "merged" });
         addTask("x");
         await start();
         await until(() => records().some((r) => r.event === "ask"), "the agent to ask");
+        await until(() => ghCalls().length > 3, "a few rounds of the check");
         await rounds(8);
         expect(said("agent nudged")).toEqual([]);
-        github({ [ONE]: conflicting(A, "CONFLICTING") });
-        await until(waitingOn("1-2"), "the nudged agent to ask again");
-        expect(said("agent nudged")).toHaveLength(1);
+        expect(said("resolve")).toEqual([]);
+        expect(answers()).toEqual([null]);
+        expect(starts()).toHaveLength(1);
+        expect(stateOf(1).state).toBe("attention");
       });
 
-      it("sends one nudge naming the failed checks when the pull request also fails one", async () => {
+      it("sends the CI nudge alone, about the failed checks, when the pull request also conflicts", async () => {
         github({ [ONE]: conflicting(A, "CONFLICTING", check("ci", "FAILURE")) });
         runs({ pullRequests: [ONE], ask: "ready to check" }, { ask: "fixed" });
         addTask("x");
         await start();
         await until(waitingOn("1-2"), "the nudged agent to ask again");
-        expect(said(`Task 1: merge conflicts and CI failed (ci) on ${ONE}, agent nudged (1 of 3, ask 1-1)`)).toHaveLength(1);
+        expect(said(`Task 1: CI failed on ${ONE} (ci), agent nudged (1 of 3, ask 1-1)`)).toHaveLength(1);
         expect(answers()[0]).toBe(
-          conflictAnswer(ONE, A, [{ name: "ci", link: "https://github.com/acme/widgets/actions/runs/1/job/ci" }], 1, 3),
+          ciFailureAnswer(ONE, A, [{ name: "ci", link: "https://github.com/acme/widgets/actions/runs/1/job/ci" }], 1, 3),
         );
-        expect(answers()[0]).toContain("- ci: https://github.com/acme/widgets/actions/runs/1/job/ci");
         await rounds(8);
         expect(starts()).toHaveLength(2);
       });
