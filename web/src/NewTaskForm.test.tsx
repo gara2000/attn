@@ -121,6 +121,24 @@ describe("the New task form", () => {
     expect(within(ready).getByText("demo#1")).toBeTruthy();
   });
 
+  it("sends the title when one is typed, trimmed", async () => {
+    renderBoard("/?project=demo");
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    expect(field("Title (optional)").value).toBe("");
+    type("Title (optional)", "  Ask me a colour ");
+    type("Description (Markdown)", "Then tell me which I chose");
+    type("Directory", "/tmp/C6");
+    fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.body).toEqual({
+      title: "Ask me a colour",
+      description: "Then tell me which I chose",
+      dir: "/tmp/C6",
+      project: "demo",
+      state: "ready",
+    });
+  });
+
   it("sends the model and Backlog when chosen", async () => {
     renderBoard("/?project=demo");
     fireEvent.click(screen.getByRole("button", { name: "New task" }));

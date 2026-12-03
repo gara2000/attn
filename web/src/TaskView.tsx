@@ -729,6 +729,82 @@ function ClippedText({ task }: { task: TaskDetail }) {
 }
 
 /**
+ * The task's name under its heading, with a ✎ while the task is open: a box holding its title
+ * (empty when it has none and is named by its description), saved as `switch task edit --title`
+ * does, or `--no-title` when emptied. A refusal is shown as the daemon said it, and what was typed is kept.
+ */
+function Title({ task }: { task: TaskDetail }) {
+  const queryClient = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState("");
+  const save = useMutation({
+    mutationFn: (title: string) => editTask(task.id, { title: title.trim() === "" ? null : title.trim() }),
+    onSuccess: () => {
+      setEditing(false);
+      return queryClient.invalidateQueries();
+    },
+  });
+  const busy = save.isPending;
+  if (!editing) {
+    return (
+      <div className="mt-1 flex items-baseline">
+        <p data-field="title" className="text-lg">
+          {task.title}
+        </p>
+        {open(task) && (
+          <button
+            type="button"
+            aria-label="Change the title"
+            title="Change the title"
+            className="ml-2 rounded px-1 text-sm text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            onClick={() => {
+              save.reset();
+              setText(task.givenTitle ?? "");
+              setEditing(true);
+            }}
+          >
+            ✎
+          </button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <form
+      aria-label={`Change the title of ${task.project}#${task.id}`}
+      className="mt-1 flex flex-col gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate(text);
+      }}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          aria-label="Title"
+          className="min-w-80 flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-sm"
+          value={text}
+          disabled={busy}
+          autoFocus
+          onChange={(e) => setText(e.target.value)}
+        />
+        <button type="submit" className={`${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`} disabled={busy}>
+          Save
+        </button>
+        <button type="button" className={PLAIN} disabled={busy} onClick={() => setEditing(false)}>
+          Cancel
+        </button>
+      </div>
+      <span className="text-xs text-slate-500">Empty: the first line of the description, cut.</span>
+      {save.error !== null && (
+        <p role="alert" className="text-sm text-red-700">
+          {save.error.message}
+        </p>
+      )}
+    </form>
+  );
+}
+
+/**
  * The Description section: the description, clipped when long, with Edit in the section's heading
  * while the task is open: a text box holding the whole text, saved as `switch task edit --description`
  * does. A refusal is shown as the daemon said it, and what was typed is kept.
@@ -955,9 +1031,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
               for {age(task.stateSince, now)}
             </time>
           </div>
-          <p data-field="title" className="mt-1 text-lg">
-            {task.title}
-          </p>
+          <Title task={task} />
         </header>
         <Callout task={task} now={now} draft={draft} />
       </div>

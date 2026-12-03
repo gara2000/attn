@@ -16,6 +16,8 @@ export type CloseOutcome = "done" | "dropped";
 
 export interface Task {
   id: number;
+  /** Its short name, as given; null: none, and lists name it by the first line of its description (`taskName`). */
+  title: string | null;
   description: string;
   state: TaskState;
   createdAt: string;
@@ -346,6 +348,11 @@ const MIGRATIONS: string[] = [
   // the daemon last saw it on GitHub (a MergeWait; NULL: not seen at the head yet).
   // It goes with the approval: approving, withdrawing and dismissing each clear it.
   `ALTER TABLE pull_requests ADD COLUMN merge_wait TEXT`,
+  // The title of a task: a short name for lists and the board, on one line, at most
+  // MAX_TASK_TITLE characters. NULL: none was given, and the task is named by the
+  // first line of its description (taskName).
+  `ALTER TABLE tasks ADD COLUMN title TEXT
+     CHECK (title IS NULL OR (length(trim(title)) > 0 AND length(title) <= 80))`,
 ];
 
 export function switchHome(): string {
@@ -435,6 +442,7 @@ function pruneBackups(dir: string): void {
 
 interface TaskRow {
   id: number;
+  title: string | null;
   description: string;
   state: TaskState;
   created_at: string;
@@ -467,12 +475,13 @@ const CLAIM = `${setState("'doing'")}, started_at = COALESCE(started_at, ${NOW})
 // RETURNING. `project_id` is unqualified: projects has no such column, so it
 // names the outer task's.
 const COLUMNS =
-  "id, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, created_by, triage, type, state_since, " +
+  "id, title, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, created_by, triage, type, state_since, " +
   "(SELECT p.name FROM projects p WHERE p.id = project_id) AS project";
 
 function toTask(r: TaskRow): Task {
   return {
     id: r.id,
+    title: r.title,
     description: r.description,
     state: r.state,
     createdAt: r.created_at,
@@ -490,10 +499,41 @@ function toTask(r: TaskRow): Task {
   };
 }
 
-/** How a task is named in a list: the first non-empty line of its description, without a leading `#`, on one line. */
+/** The first non-empty line of a description, without a leading `#`, on one line: how a task with no title is named, once cut (`taskName`). */
 export function taskTitle(description: string): string {
   const first = description.split("\n").find((line) => line.trim() !== "") ?? "";
   return first.replace(/^\s*#+\s*/, "").replace(/\s+/g, " ").trim();
+}
+
+/** The most characters a task's title holds (the same number is in the store's CHECK). */
+export const MAX_TASK_TITLE = 80;
+
+/**
+ * How a task is named in a list, on a card and in a heading: its title, or, when it has
+ * none, the first line of its description cut at MAX_TASK_TITLE characters, `…` included.
+ */
+export function taskName(task: { title: string | null; description: string }): string {
+  if (task.title !== null) return task.title;
+  const first = taskTitle(task.description);
+  return first.length > MAX_TASK_TITLE ? first.slice(0, MAX_TASK_TITLE - 1).trimEnd() + "…" : first;
+}
+
+export class TaskTitleError extends Error {
+  constructor(problem: string) {
+    super(`${problem} A task's title is one line of at most ${MAX_TASK_TITLE} characters.`);
+    this.name = "TaskTitleError";
+  }
+}
+
+// Check a title given for a task: trimmed; undefined or null is none. A blank one, one
+// over MAX_TASK_TITLE characters and one holding a line break are refused.
+function checkTaskTitle(title: string | null | undefined): string | null {
+  if (title === undefined || title === null) return null;
+  const t = title.trim();
+  if (t === "") throw new TaskTitleError("The title is blank.");
+  if (/[\r\n]/.test(t)) throw new TaskTitleError("The title holds a line break.");
+  if (t.length > MAX_TASK_TITLE) throw new TaskTitleError(`The title has ${t.length} characters.`);
+  return t;
 }
 
 export class WorkingDirectoryError extends Error {
@@ -575,6 +615,7 @@ function checkType(type: string | null | undefined, dir: string | null): string 
 
 /** A task to insert, its fields already checked. */
 interface NewTask {
+  title: string | null;
   description: string;
   dir: string;
   model: string | null;
@@ -589,16 +630,24 @@ interface NewTask {
 // Check a new task's fields: the description and model are trimmed (a blank one is
 // refused; undefined model means no choice), the directory is made absolute against
 // `base` and must be an existing directory.
-function checkNewTask(description: string, dir: string, model: string | undefined, base?: string, type?: string) {
+function checkNewTask(
+  description: string,
+  dir: string,
+  model: string | undefined,
+  base?: string,
+  type?: string,
+  title?: string,
+) {
   const trimmed = description.trim();
   if (trimmed === "") throw new EmptyDescriptionError();
+  const named = checkTaskTitle(title);
   const chosen = model === undefined ? null : model.trim();
   if (chosen === "") throw new EmptyModelError();
   const absolute = base === undefined ? resolve(dir) : resolve(base, dir);
   const stat = statSync(absolute, { throwIfNoEntry: false });
   if (stat === undefined) throw new WorkingDirectoryError(absolute, "does not exist");
   if (!stat.isDirectory()) throw new WorkingDirectoryError(absolute, "is not a directory");
-  return { description: trimmed, dir: absolute, model: chosen, type: checkType(type, absolute) };
+  return { title: named, description: trimmed, dir: absolute, model: chosen, type: checkType(type, absolute) };
 }
 
 // Insert a checked task; inside a transaction. An unknown or archived project is refused.
@@ -607,11 +656,11 @@ function insertTask(db: DatabaseSync, t: NewTask): Task {
   if (target.archived_at !== null) throw new ProjectArchivedError(target.name);
   const row = db
     .prepare(
-      `INSERT INTO tasks (description, dir, model, type, state, project_id, created_by, triage, state_since)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${NOW})
+      `INSERT INTO tasks (title, description, dir, model, type, state, project_id, created_by, triage, state_since)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${NOW})
        RETURNING ${COLUMNS}`,
     )
-    .get(t.description, t.dir, t.model, t.type, t.state, target.id, t.createdBy, t.triage ? 1 : 0) as unknown as TaskRow;
+    .get(t.title, t.description, t.dir, t.model, t.type, t.state, target.id, t.createdBy, t.triage ? 1 : 0) as unknown as TaskRow;
   return toTask(row);
 }
 
@@ -625,6 +674,7 @@ function insertTask(db: DatabaseSync, t: NewTask): Task {
 // not exist is refused and no task is created.
 // `type` names the task's type (task-types.ts); undefined: none. An unknown name is
 // refused, and so is a type that works on a branch when `dir` is not in a git repository.
+// `title` is its short name (checkTaskTitle); undefined: none.
 export function createTask(
   db: DatabaseSync,
   description: string,
@@ -634,8 +684,9 @@ export function createTask(
   project?: string,
   dependsOn: readonly number[] = [],
   type?: string,
+  title?: string,
 ): Task {
-  const checked = checkNewTask(description, dir, model, undefined, type);
+  const checked = checkNewTask(description, dir, model, undefined, type, title);
   return inTransaction(db, () => {
     const task = insertTask(db, { ...checked, state, project, createdBy: null, triage: false });
     if (dependsOn.length > 0) setDependencies(db, task.id, dependsOn);
@@ -668,11 +719,12 @@ export function countTasksCreatedBy(db: DatabaseSync, taskId: number): number {
 // as createTask apply, and a caller that has already created
 // MAX_TASKS_CREATED_BY_TASK tasks is refused. `dependsOn` lists the tasks it depends
 // on, in any project, the caller included, with the refusals of setDependencies; a
-// refusal creates nothing. `type` as for createTask, with its refusals.
+// refusal creates nothing. `type` and `title` as for createTask, with their refusals.
 export function createTaskForAgent(
   db: DatabaseSync,
   callerId: number,
   request: {
+    title?: string;
     description: string;
     project?: string;
     dir?: string;
@@ -685,7 +737,7 @@ export function createTaskForAgent(
     const caller = getTask(db, callerId);
     if (countTasksCreatedBy(db, callerId) >= MAX_TASKS_CREATED_BY_TASK) throw new TaskLimitError(callerId);
     const base = caller.dir ?? process.cwd();
-    const checked = checkNewTask(request.description, request.dir ?? base, request.model, base, request.type);
+    const checked = checkNewTask(request.description, request.dir ?? base, request.model, base, request.type, request.title);
     const task = insertTask(db, {
       ...checked,
       state: "backlog",
@@ -705,12 +757,18 @@ export function createTaskForAgent(
 // worktree), and runs on `model` when the agent chose one (trimmed; undefined means
 // no choice, a blank one is refused). A blank description and an archived project
 // are refused, and the tasks count towards MAX_TASKS_CREATED_BY_TASK with those of
-// createTaskForAgent.
-export function fileTriageTask(db: DatabaseSync, callerId: number, description: string, model?: string): Task {
+// createTaskForAgent. `title` as for createTask.
+export function fileTriageTask(
+  db: DatabaseSync,
+  callerId: number,
+  description: string,
+  model?: string,
+  title?: string,
+): Task {
   return inTransaction(db, () => {
     const caller = getTask(db, callerId);
     if (countTasksCreatedBy(db, callerId) >= MAX_TASKS_CREATED_BY_TASK) throw new TaskLimitError(callerId);
-    const checked = checkNewTask(description, caller.dir ?? process.cwd(), model);
+    const checked = checkNewTask(description, caller.dir ?? process.cwd(), model, undefined, undefined, title);
     return insertTask(db, {
       ...checked,
       state: "backlog",
@@ -731,7 +789,7 @@ export function fileTriageTask(db: DatabaseSync, callerId: number, description: 
 export interface TriageSummary {
   id: number;
   project: string;
-  /** The first line of its description, as lists show it. */
+  /** Its name, as lists show it (`taskName`). */
   title: string;
   /** When it was filed (ISO, UTC). */
   createdAt: string;
@@ -747,16 +805,16 @@ const SEEN = (alias: string): string =>
 export function listOpenTriage(db: DatabaseSync): TriageSummary[] {
   const rows = db
     .prepare(
-      `SELECT t.id, t.description, t.created_at, p.name AS project, ${SEEN("t")} AS seen
+      `SELECT t.id, t.title, t.description, t.created_at, p.name AS project, ${SEEN("t")} AS seen
        FROM tasks t JOIN projects p ON p.id = t.project_id
        WHERE t.triage = 1 AND t.state NOT IN ('done','dropped') AND p.archived_at IS NULL
        ORDER BY t.id ASC`,
     )
-    .all() as { id: number; description: string; created_at: string; project: string; seen: number }[];
+    .all() as { id: number; title: string | null; description: string; created_at: string; project: string; seen: number }[];
   return rows.map((r) => ({
     id: r.id,
     project: r.project,
-    title: taskTitle(r.description),
+    title: taskName(r),
     createdAt: r.created_at,
     seen: Number(r.seen),
   }));
@@ -829,7 +887,7 @@ export function readTriage(db: DatabaseSync, id: number): TriageDetail {
   return {
     id,
     project: task.project,
-    title: taskTitle(task.description),
+    title: taskName(task),
     createdAt: task.createdAt,
     seen: 1 + sightings.length,
     description: task.description,
@@ -908,17 +966,17 @@ export function triageCloseness(a: string, b: string): number {
   return shared / Math.min(wa.size, wb.size);
 }
 
-// The open triage tasks (as listOpenTriage) whose description is close to
-// `description`, closest first, at most MAX_CLOSE_TRIAGE.
+// The open triage tasks (as listOpenTriage) whose title and description are close to
+// `description` (the text of a problem: a title and a description, or either), closest first, at most MAX_CLOSE_TRIAGE.
 export function findCloseTriage(db: DatabaseSync, description: string): TriageSummary[] {
   const open = listOpenTriage(db);
   if (open.length === 0) return [];
   const descriptions = new Map(
     (
       db
-        .prepare(`SELECT id, description FROM tasks WHERE id IN (${open.map(() => "?").join(",")})`)
-        .all(...open.map((t) => t.id)) as { id: number; description: string }[]
-    ).map((r) => [r.id, r.description]),
+        .prepare(`SELECT id, title, description FROM tasks WHERE id IN (${open.map(() => "?").join(",")})`)
+        .all(...open.map((t) => t.id)) as { id: number; title: string | null; description: string }[]
+    ).map((r) => [r.id, r.title === null ? r.description : `${r.title}\n${r.description}`]),
   );
   return open
     .map((t) => ({ t, score: triageCloseness(description, descriptions.get(t.id) ?? "") }))
@@ -1049,11 +1107,13 @@ export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome): 
 // refusals of setDependencies; a refusal changes nothing else either.
 // `type` names its type (null: none), with the refusals of createTask; the type chose
 // the routine its agent follows, so it is refused once the task has first started.
+// `title` is its short name (null: none), with the refusals of createTask; it names the
+// task and is no part of what its agent was told, so it changes at any time.
 // Returns the task as changed, and the model and description it had.
 export function editTask(
   db: DatabaseSync,
   id: number,
-  changes: { model?: string | null; description?: string; dependsOn?: readonly number[]; type?: string | null },
+  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string | null },
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   return inTransaction(db, () => {
     const current = db.prepare(`SELECT ${COLUMNS} FROM tasks WHERE id = ?`).get(id) as
@@ -1068,12 +1128,13 @@ export function editTask(
 function changeTask(
   db: DatabaseSync,
   current: TaskRow,
-  changes: { model?: string | null; description?: string; dependsOn?: readonly number[]; type?: string | null },
+  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string | null },
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   const model = typeof changes.model === "string" ? changes.model.trim() : changes.model;
   if (model === "") throw new EmptyModelError();
   const description = changes.description?.trim();
   if (description === "") throw new EmptyDescriptionError();
+  const title = changes.title === undefined ? current.title : checkTaskTitle(changes.title);
   if (current.state === "done" || current.state === "dropped") {
     throw new TaskAlreadyClosedError(current.id, current.state);
   }
@@ -1087,14 +1148,14 @@ function changeTask(
   }
   const previous = { previousModel: current.model, previousDescription: current.description };
   if (changes.dependsOn !== undefined) setDependencies(db, current.id, changes.dependsOn);
-  if (model === undefined && description === undefined && changes.type === undefined) {
+  if (model === undefined && description === undefined && changes.type === undefined && changes.title === undefined) {
     return { task: toTask(current), ...previous };
   }
   const row = db
     .prepare(
-      `UPDATE tasks SET model = ?, description = ?, type = ? WHERE id = ? RETURNING ${COLUMNS}`,
+      `UPDATE tasks SET model = ?, title = ?, description = ?, type = ? WHERE id = ? RETURNING ${COLUMNS}`,
     )
-    .get(model === undefined ? current.model : model, description ?? current.description, type, current.id) as unknown as TaskRow;
+    .get(model === undefined ? current.model : model, title, description ?? current.description, type, current.id) as unknown as TaskRow;
   return { task: toTask(row), ...previous };
 }
 
@@ -1131,7 +1192,7 @@ export interface TaskRef {
   id: number;
   project: string;
   state: TaskState;
-  /** The first line of its description, as lists show it. */
+  /** Its name, as lists show it (`taskName`). */
   title: string;
 }
 
@@ -1163,16 +1224,17 @@ const HELD = `(t.state = 'ready' AND t.started_at IS NULL AND t.session_id IS NU
 
 // The columns of a TaskRef, for the task `b`.
 const REF_COLUMNS =
-  "b.id, b.state, b.description, (SELECT p.name FROM projects p WHERE p.id = b.project_id) AS project";
+  "b.id, b.state, b.title, b.description, (SELECT p.name FROM projects p WHERE p.id = b.project_id) AS project";
 
 interface RefRow {
   id: number;
   state: TaskState;
+  title: string | null;
   description: string;
   project: string;
 }
 
-const toRef = (r: RefRow): TaskRef => ({ id: r.id, project: r.project, state: r.state, title: taskTitle(r.description) });
+const toRef = (r: RefRow): TaskRef => ({ id: r.id, project: r.project, state: r.state, title: taskName(r) });
 
 // Replace the list of tasks `taskId` depends on; inside a transaction, the task
 // known to exist. A task listed twice counts once. Refused, nothing changed: a task
@@ -1603,6 +1665,8 @@ function recordPause(db: DatabaseSync, id: number, forgetSession: boolean): void
 /** A task the developer paused, waiting for their next message. */
 export interface PausedTask {
   taskId: number;
+  /** How the task is named (`taskName`). */
+  taskName: string;
   taskDescription: string;
   /** The name of the task's project. */
   taskProject: string;
@@ -1620,15 +1684,16 @@ export interface PausedTask {
 export function listPaused(db: DatabaseSync): PausedTask[] {
   const rows = db
     .prepare(
-      `SELECT t.id, t.description, t.state_since, p.name AS project
+      `SELECT t.id, t.title, t.description, t.state_since, p.name AS project
        FROM tasks t JOIN projects p ON p.id = t.project_id
        WHERE t.state = 'attention' AND NOT EXISTS (SELECT 1 FROM messages q WHERE q.task_id = t.id AND ${OPEN_Q})
          AND NOT (${WAITS_TO_MERGE})
        ORDER BY t.state_since ASC, t.id ASC`,
     )
-    .all() as { id: number; description: string; state_since: string; project: string }[];
+    .all() as { id: number; title: string | null; description: string; state_since: string; project: string }[];
   return rows.map((r) => ({
     taskId: r.id,
+    taskName: taskName(r),
     taskDescription: r.description,
     taskProject: r.project,
     line: PAUSED_LINE,
@@ -1704,6 +1769,8 @@ export interface Ask {
 }
 
 export interface OpenAsk extends Ask {
+  /** How the task is named (`taskName`). */
+  taskName: string;
   taskDescription: string;
   /** The name of the task's project. */
   taskProject: string;
@@ -1962,14 +2029,15 @@ export function listOpenAsks(db: DatabaseSync, kind?: AskKind): OpenAsk[] {
   if (kind !== undefined && !ASK_KINDS.includes(kind)) throw new UnknownAskKindError(kind);
   const rows = db
     .prepare(
-      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, t.description, p.name AS project
+      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, t.title, t.description, p.name AS project
        FROM messages q JOIN tasks t ON t.id = q.task_id JOIN projects p ON p.id = t.project_id
        WHERE ${OPEN_Q} AND t.state = 'attention' AND NOT (${WAITS_TO_MERGE})
          AND (? IS NULL OR COALESCE(q.ask_kind, 'question') = ?) ORDER BY q.id ASC`,
     )
-    .all(kind ?? null, kind ?? null) as unknown as (AskRow & { description: string; project: string })[];
+    .all(kind ?? null, kind ?? null) as unknown as (AskRow & { title: string | null; description: string; project: string })[];
   return rows.map((r) => ({
     ...toAsk(r),
+    taskName: taskName(r),
     taskDescription: r.description,
     taskProject: r.project,
     dismissal: dismissalReason(db, r.task_id),
@@ -2988,12 +3056,13 @@ export function flowStats(
   const args = [since, projectId, projectId];
   const rows = db
     .prepare(
-      `SELECT t.id, t.description, t.created_at, t.state_since, t.started_at, t.session_id, p.name AS project
+      `SELECT t.id, t.title, t.description, t.created_at, t.state_since, t.started_at, t.session_id, p.name AS project
        FROM tasks t JOIN projects p ON p.id = t.project_id
        WHERE t.state = 'done' AND ${closed} ORDER BY t.state_since ASC, t.id ASC`,
     )
     .all(...args) as unknown as {
     id: number;
+    title: string | null;
     description: string;
     created_at: string;
     state_since: string;
@@ -3080,7 +3149,7 @@ export function flowStats(
     return {
       id: r.id,
       project: r.project,
-      title: taskTitle(r.description),
+      title: taskName(r),
       leadMs,
       notStartedMs,
       agentMs: leadMs - notStartedMs - waitingMs,

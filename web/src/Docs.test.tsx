@@ -58,6 +58,7 @@ const task = (): TaskDetail => ({
   dependsOn: [], neededBy: [], heldBy: [], approved: false, situation: "notRunning", conversation: [],
   createdAt: minutesAgo(600),
   title: "Fruit",
+  givenTitle: null,
   description: "Fruit",
   dir: null,
   worktree: null,

@@ -12,6 +12,13 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  listDependencies,
+  MAX_TASK_TITLE,
+  TaskTitleError,
+  taskName,
+  flowStats,
+  listOpenTriage,
+  readTriage,
   NoteLimitError,
   MAX_NOTES_PER_TASK,
   MAX_NOTE,
@@ -128,7 +135,7 @@ import {
   PicksError,
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
-import { answerQuestion, askRows, ASKS_TABLE, BACK_TO_ASKS, BEFORE_PAUSE, BEFORE_URGENT, TWO_DECISIONS } from "./asks.js";
+import { answerQuestion, askRows, ASKS_TABLE, BACK_TO_ASKS, BEFORE_PAUSE, BEFORE_TITLE, BEFORE_URGENT, TWO_DECISIONS } from "./asks.js";
 
 let home: string;
 beforeEach(() => {
@@ -150,7 +157,8 @@ const version = (db: ReturnType<typeof openDatabase>) =>
 // have no first start recorded (step 20), no pause asked for (step 24) and no type (step 25).
 const tasksWithoutProject = (db: ReturnType<typeof openDatabase>) =>
   (db.prepare("SELECT * FROM tasks ORDER BY id").all() as Record<string, unknown>[]).map(
-    ({ project_id, created_by, state_since, triage, started_at, pause_requested_at, type, ...rest }) => {
+    ({ project_id, created_by, state_since, triage, started_at, pause_requested_at, type, title, ...rest }) => {
+      expect(title).toBeNull();
       expect(type).toBeNull();
       expect(pause_requested_at).toBeNull();
       expect(project_id).toBe(1);
@@ -165,7 +173,7 @@ const tasksWithoutProject = (db: ReturnType<typeof openDatabase>) =>
 describe("core", () => {
   it("creates the tables and sets user_version 26 on a new database", () => {
     const db = openDatabase();
-    expect(version(db)).toBe(30);
+    expect(version(db)).toBe(31);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'tasks'").get()).toBeTruthy();
     db.close();
   });
@@ -173,7 +181,7 @@ describe("core", () => {
   it("does not re-apply steps when opened twice", () => {
     openDatabase().close();
     const db = openDatabase();
-    expect(version(db)).toBe(30);
+    expect(version(db)).toBe(31);
     db.close();
   });
 
@@ -224,7 +232,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 7");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(30);
+    expect(version(db)).toBe(31);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old task", model: null }]);
     db.close();
   });
@@ -278,7 +286,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 5");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(30);
+    expect(version(db)).toBe(31);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", dir: null, worktree: null, branch: null },
     ]);
@@ -341,7 +349,7 @@ describe("core", () => {
     old.exec("PRAGMA user_version = 1");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(30);
+    expect(version(db)).toBe(31);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", state: "ready", sessionId: null, failureReason: null },
     ]);
@@ -434,7 +442,7 @@ describe("asks", () => {
     old.exec("PRAGMA user_version = 2");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(30);
+    expect(version(db)).toBe(31);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", failureReason: "boom" }]);
     expect(asksRows(db)).toEqual([]);
     db.close();
@@ -566,7 +574,7 @@ describe("answers", () => {
     old.exec("PRAGMA user_version = 3");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(30);
+    expect(version(db)).toBe(31);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", state: "attention", sessionId: "s-1" }]);
     expect(asksRows(db)).toMatchObject([
       { id: 1, task_id: 1, question: "old question", answer: null, delivered_at: null },
@@ -693,7 +701,7 @@ describe("answers", () => {
     const before = db.prepare("SELECT * FROM messages ORDER BY id").all();
     db.close();
     db = openDatabase();
-    expect(version(db)).toBe(30);
+    expect(version(db)).toBe(31);
     expect(db.prepare("SELECT * FROM messages ORDER BY id").all()).toEqual(before.map((r) => ({ ...r, urgent: 0, resumes: 0, seen_by: null })));
     expect(() => db.exec("UPDATE messages SET urgent = 1 WHERE answers IS NULL AND kind = 'developer'")).toThrow(/keeps its task/);
     db.close();
@@ -889,9 +897,9 @@ describe("answers", () => {
       const tasks = db.prepare("SELECT * FROM tasks").all();
       db.close();
       db = openDatabase();
-      expect(version(db)).toBe(30);
+      expect(version(db)).toBe(31);
       expect(db.prepare("SELECT * FROM messages ORDER BY id").all()).toEqual(messages.map((r) => ({ ...r, resumes: 0, seen_by: null })));
-      expect(db.prepare("SELECT * FROM tasks").all()).toEqual(tasks.map((r) => ({ ...r, pause_requested_at: null, type: null })));
+      expect(db.prepare("SELECT * FROM tasks").all()).toEqual(tasks.map((r) => ({ ...r, pause_requested_at: null, type: null, title: null })));
       expect(readdirSync(join(home, "backups"))).toHaveLength(1);
       db.close();
     });
@@ -1139,7 +1147,7 @@ describe("closing", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(30);
+    expect(version(db)).toBe(31);
     // Step 18 moved the asks into messages, each question taking id 2·ask − 1.
     const moved = before.asks.map((a) => ({ ...a, id: 2 * (a.id as number) - 1 }));
     expect({ ...snapshot(db), tasks: tasksWithoutProject(db) }).toEqual({ ...before, asks: moved });
@@ -1446,7 +1454,7 @@ describe("backup before a schema change", () => {
   it("copies an older database aside before upgrading it", () => {
     makeV1Database();
     const db = openDatabase();
-    expect(version(db)).toBe(30);
+    expect(version(db)).toBe(31);
     db.close();
     const files = backups();
     expect(files).toHaveLength(1);
@@ -1683,7 +1691,7 @@ describe("backlog", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(30);
+    expect(version(db)).toBe(31);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
     expect(askRows(db)).toEqual(before.asks); // one ask, id 1: its question keeps id 1
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -1713,7 +1721,7 @@ describe("pull requests", () => {
     first.exec("INSERT INTO tasks (description) VALUES ('kept'); PRAGMA user_version = 9");
     first.close();
     const db = openDatabase();
-    expect(version(db)).toBe(30);
+    expect(version(db)).toBe(31);
     expect(listTasks(db).map((t) => t.description)).toEqual(["kept"]);
     expect(listPullRequests(db, 1)).toEqual([]);
     db.close();
@@ -1835,7 +1843,7 @@ describe("pull requests", () => {
     const before = old.prepare("SELECT * FROM pull_requests").all();
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(30);
+    expect(version(db)).toBe(31);
     expect(db.prepare("SELECT * FROM pull_requests").all()).toEqual(
       before.map((row) => ({ ...row, nudged_head: null, nudges: 0, head: null, base: null, approved_head: null, approved_at: null, merge_refused: null, resolution_from: null, resolution_asked_at: null, merge_wait: null })),
     );
@@ -2070,7 +2078,7 @@ describe("projects", () => {
     };
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(30);
+    expect(version(db)).toBe(31);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
     expect(askRows(db)).toEqual(before.asks); // one ask, id 1: its question keeps id 1
     expect(db.prepare("SELECT * FROM pull_requests ORDER BY id").all()).toEqual(
@@ -2514,7 +2522,7 @@ describe("docs", () => {
     const before = old.prepare("SELECT * FROM docs ORDER BY id").all();
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(30);
+    expect(version(db)).toBe(31);
     const after = db.prepare("SELECT * FROM docs ORDER BY id").all() as Record<string, unknown>[];
     expect(after.map(({ folder, ...rest }) => (expect(folder).toBeNull(), rest))).toEqual(before);
     expect(listDocs(db, { project: "demo" }).map((d) => [d.title, d.folder])).toEqual([["Rules", null], ["Plan", null]]);
@@ -2852,9 +2860,9 @@ describe("tasks created by agents", () => {
     const before = old.prepare("SELECT * FROM tasks ORDER BY id").all();
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(30);
+    expect(version(db)).toBe(31);
     const after = db.prepare("SELECT * FROM tasks ORDER BY id").all() as Record<string, unknown>[];
-    expect(after.map(({ triage, started_at, pause_requested_at, type, ...rest }) => (expect(type).toBeNull(), expect(pause_requested_at).toBeNull(), expect(triage).toBe(0), expect(started_at).toBeNull(), rest))).toEqual(before);
+    expect(after.map(({ triage, started_at, pause_requested_at, type, title, ...rest }) => (expect(title).toBeNull(), expect(type).toBeNull(), expect(pause_requested_at).toBeNull(), expect(triage).toBe(0), expect(started_at).toBeNull(), rest))).toEqual(before);
     expect(listTasks(db).map((t) => t.triage)).toEqual([false, false]);
     expect(() => db.exec("UPDATE tasks SET triage = 2 WHERE id = 1")).toThrow();
     db.close();
@@ -2963,6 +2971,102 @@ describe("listTaskDirs", () => {
   });
 });
 
+describe("the title of a task", () => {
+  const LONG = "A sentence that goes on well past the eighty characters a title may hold, and then some more.";
+  let db: ReturnType<typeof openDatabase>;
+  beforeEach(() => {
+    db = openDatabase();
+  });
+  afterEach(() => db.close());
+
+  it("is kept as given, trimmed, and names the task; without one the first line of the description does, cut at 80", () => {
+    const titled = createTask(db, `${LONG}\n\nmore`, home, undefined, "ready", undefined, [], undefined, "  Short name ");
+    const untitled = createTask(db, `# ${LONG}\n\nmore`, home);
+    const short = createTask(db, "Fix the build\nmore", home);
+    expect(titled.title).toBe("Short name");
+    expect(titled.description).toBe(`${LONG}\n\nmore`);
+    expect(untitled.title).toBeNull();
+    expect(taskName(titled)).toBe("Short name");
+    expect(taskName(untitled)).toBe(`${LONG.slice(0, 79)}…`);
+    expect(taskName(untitled)).toHaveLength(MAX_TASK_TITLE);
+    expect(taskName(short)).toBe("Fix the build");
+    expect(getTask(db, titled.id).title).toBe("Short name");
+    expect(listTasks(db).map((t) => t.title)).toEqual(["Short name", null, null]);
+  });
+
+  it("takes exactly 80 characters, and refuses a blank one, one over 80 and one with a line break, creating nothing", () => {
+    const make = (title: string) => createTask(db, "d", home, undefined, "ready", undefined, [], undefined, title);
+    expect(make("x".repeat(80)).title).toHaveLength(80);
+    expect(() => make("   ")).toThrow(new TaskTitleError("The title is blank."));
+    expect(() => make("x".repeat(81))).toThrow("The title has 81 characters. A task's title is one line of at most 80 characters.");
+    expect(() => make("two\nlines")).toThrow("The title holds a line break. A task's title is one line of at most 80 characters.");
+    expect(listTasks(db)).toHaveLength(1);
+    // The store refuses what the check would let through.
+    expect(() => db.prepare("UPDATE tasks SET title = ? WHERE id = 1").run("x".repeat(81))).toThrow(/CHECK/);
+    expect(() => db.prepare("UPDATE tasks SET title = ' ' WHERE id = 1").run()).toThrow(/CHECK/);
+  });
+
+  it("names the task in dependency lists, the open asks, the paused tasks and the stats", () => {
+    const a = createTask(db, LONG, home, undefined, "ready", undefined, [], undefined, "First");
+    const b = createTask(db, "second", home, undefined, "ready", undefined, [a.id]);
+    expect(listDependencies(db, b.id).map((d) => d.title)).toEqual(["First"]);
+    claimNextReadyTask(db);
+    askDeveloper(db, a.id, "q?");
+    expect(listOpenAsks(db).map((q) => q.taskName)).toEqual(["First"]);
+    closeTask(db, a.id, "done");
+    const c = createTask(db, LONG, home, undefined, "ready", undefined, [], undefined, "Third");
+    expect(claimNextReadyTask(db)?.id).toBe(b.id);
+    expect(claimNextReadyTask(db)?.id).toBe(c.id);
+    requestPause(db, c.id);
+    pauseTask(db, c.id);
+    expect(listPaused(db).map((p) => p.taskName)).toEqual(["Third"]);
+    expect(flowStats(db).tasks.map((t) => t.title)).toEqual(["First"]);
+  });
+
+  it("changes at any time while the task is open, the description and the agent untouched; null removes it", () => {
+    const task = createTask(db, "First line\nrest", home);
+    claimNextReadyTask(db);
+    const named = editTask(db, task.id, { title: " Named " }).task;
+    expect(named).toMatchObject({ title: "Named", description: "First line\nrest", state: "doing", sessionId: getTask(db, task.id).sessionId });
+    expect(() => editTask(db, task.id, { title: "x".repeat(81) })).toThrow(TaskTitleError);
+    expect(() => editTask(db, task.id, { title: "" })).toThrow(TaskTitleError);
+    expect(getTask(db, task.id).title).toBe("Named");
+    // Another change leaves it as it is.
+    expect(editTask(db, task.id, { model: "haiku" }).task.title).toBe("Named");
+    expect(editTask(db, task.id, { title: null }).task.title).toBeNull();
+    expect(taskName(getTask(db, task.id))).toBe("First line");
+    failTask(db, task.id, "x");
+    closeTask(db, task.id, "dropped");
+    expect(() => editTask(db, task.id, { title: "Late" })).toThrow(TaskAlreadyClosedError);
+  });
+
+  it("is given by an agent creating a task or filing a triage task, and listed with the open triage tasks", () => {
+    const caller = createTask(db, "caller", home);
+    const made = createTaskForAgent(db, caller.id, { title: "Made", description: LONG });
+    const filed = fileTriageTask(db, caller.id, LONG, undefined, "Filed");
+    expect(made.title).toBe("Made");
+    expect(filed).toMatchObject({ title: "Filed", triage: true });
+    expect(listOpenTriage(db).map((t) => t.title)).toEqual(["Filed"]);
+    expect(readTriage(db, filed.id)).toMatchObject({ title: "Filed", description: LONG });
+    expect(() => createTaskForAgent(db, caller.id, { title: "x".repeat(81), description: "d" })).toThrow(TaskTitleError);
+    expect(() => fileTriageTask(db, caller.id, "d", undefined, "x".repeat(81))).toThrow(TaskTitleError);
+    expect(listTasks(db)).toHaveLength(3);
+  });
+
+  it("is added to an existing store by step 31: every task kept, none titled, a backup taken", () => {
+    createTask(db, "old one", home);
+    createTask(db, LONG, home);
+    db.exec(BEFORE_TITLE);
+    const before = db.prepare("SELECT * FROM tasks ORDER BY id").all();
+    db.close();
+    db = openDatabase();
+    expect(version(db)).toBe(31);
+    expect(db.prepare("SELECT * FROM tasks ORDER BY id").all()).toEqual(before.map((r) => ({ ...r, title: null })));
+    expect(listTasks(db).map(taskName)).toEqual(["old one", `${LONG.slice(0, 79)}…`]);
+    expect(readdirSync(join(home, "backups"))).toHaveLength(1);
+  });
+});
+
 describe("taskTitle", () => {
   it("is the first non-empty line, without a leading #, on one line", () => {
     expect(taskTitle("Fix the build")).toBe("Fix the build");
@@ -3009,7 +3113,7 @@ describe("the conversation", () => {
     const before = old.prepare("SELECT * FROM asks ORDER BY id").all() as Record<string, unknown>[];
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(30);
+    expect(version(db)).toBe(31);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'asks'").get()).toBeUndefined();
     // Every ask is there, as its question and its answer, the question's id 2·ask − 1.
     expect(askRows(db)).toEqual(before.map((a) => ({ ...a, id: 2 * (a.id as number) - 1 })));
@@ -3331,7 +3435,7 @@ describe("decisions on an ask", () => {
     const before = db.prepare("SELECT * FROM messages ORDER BY id").all();
     db.close();
     db = openDatabase();
-    expect(version(db)).toBe(30);
+    expect(version(db)).toBe(31);
     expect(db.prepare("SELECT * FROM messages ORDER BY id").all()).toEqual(before.map((r) => ({ ...r, decisions: null, urgent: 0, resumes: 0, seen_by: null })));
     expect(listAsksForTask(db, id)).toMatchObject([
       { kind: "plan", question: "see the Plan", answer: "Approved.", decisions: [] },

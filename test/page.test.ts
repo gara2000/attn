@@ -717,6 +717,7 @@ describe("the task's API", () => {
       dismissal: null,
       createdAt: expect.any(String),
       title: "Fruit",
+      givenTitle: null,
       description: DESCRIPTION,
       dir: work,
       worktree: join(home, "worktrees", `task-${id}`),
@@ -1258,6 +1259,35 @@ describe("the actions' API", () => {
         { id: 1, project: "demo", state: "backlog", dir: work, model: null, description: "# First\n\nDo it.", sessionId: null },
         { id: 2, project: "default", state: "ready", dir: work, model: "haiku", description: "Second", sessionId: null },
       ]);
+    });
+
+    it("takes a title, which names the task on the board, its page and the Attention screen; refuses one too long", async () => {
+      const url = await serve();
+      const long = "A sentence that goes on well past the eighty characters a title may hold, and then some more.";
+      expect((await post(`${url}/api/tasks`, { title: "  Short name ", description: `${long}\n\nDo it.`, dir: work })).status).toBe(200);
+      expect((await post(`${url}/api/tasks`, { description: `${long}\n\nDo it.`, dir: work })).status).toBe(200);
+      const cards = (await get(`${url}/api/tasks`)).body as { id: number; title: string }[];
+      expect(cards.map((c) => c.title)).toEqual(["Short name", `${long.slice(0, 79)}…`]);
+      expect((await get(`${url}/api/tasks/1`)).body).toMatchObject({ title: "Short name", givenTitle: "Short name" });
+      expect((await get(`${url}/api/tasks/2`)).body).toMatchObject({ title: `${long.slice(0, 79)}…`, givenTitle: null });
+      expect(await post(`${url}/api/tasks`, { title: "x".repeat(81), description: "d", dir: work })).toEqual({
+        status: 400,
+        body: { error: "The title has 81 characters. A task's title is one line of at most 80 characters." },
+      });
+      expect((await get(`${url}/api/tasks`)).body).toHaveLength(2);
+    });
+
+    it("changes and removes the title of a task with POST /api/tasks/<number>/edit, started or not", async () => {
+      const url = await serve();
+      await post(`${url}/api/tasks`, { description: "First line\n\nrest", dir: work, state: "ready" });
+      withDb((db) => claimNextReadyTask(db));
+      expect((await post(`${url}/api/tasks/1/edit`, { title: "Named" })).status).toBe(200);
+      expect((await get(`${url}/api/tasks/1`)).body).toMatchObject({ title: "Named", givenTitle: "Named", description: "First line\n\nrest" });
+      expect((await post(`${url}/api/tasks/1/edit`, { title: "two\nlines" })).body).toEqual({
+        error: "The title holds a line break. A task's title is one line of at most 80 characters.",
+      });
+      expect((await post(`${url}/api/tasks/1/edit`, { title: null })).status).toBe(200);
+      expect((await get(`${url}/api/tasks/1`)).body).toMatchObject({ title: "First line", givenTitle: null });
     });
 
     it("takes ~/ as the developer's home", async () => {

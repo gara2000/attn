@@ -24,6 +24,7 @@ const detail = (id: number, more: Partial<TaskDetail> = {}): TaskDetail => {
   dependsOn: [], neededBy: [], heldBy: [], approved: false, situation: "notRunning", conversation: [],
   createdAt: SINCE,
   title: `Task ${id}`,
+  givenTitle: null,
   description: `Task ${id}`,
   dir: null,
   worktree: null,

@@ -78,6 +78,7 @@ const detail = (taskId: number): TaskDetail => {
     dependsOn: [], neededBy: [], heldBy: [], approved: false,
     createdAt: new Date().toISOString(),
     title: `Task ${taskId}`,
+    givenTitle: null,
     description: `Task ${taskId}`,
     dir: null,
     worktree: null,
