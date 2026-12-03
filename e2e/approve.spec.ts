@@ -12,12 +12,15 @@ const PR = "https://github.com/acme/widgets/pull/1";
 const HEAD = "abc1234" + "0".repeat(33);
 const NEXT = "def5678" + "1".repeat(33);
 
+// A check still runs on the pull request, so the daemon merges nothing here (the merge is in test/daemon.test.ts).
+const RUNNING = [{ __typename: "CheckRun", name: "ci", status: "IN_PROGRESS", conclusion: "" }];
+
 let daemon: Switch;
 const sw = (...args: string[]) => daemon.sw(...args);
 const github = (head: string) =>
   writeFileSync(
     join(daemon.home, "gh.json"),
-    JSON.stringify({ [PR]: { state: "OPEN", headRefOid: head, baseRefName: "main", statusCheckRollup: [], mergeable: "MERGEABLE" } }),
+    JSON.stringify({ [PR]: { state: "OPEN", headRefOid: head, baseRefName: "main", statusCheckRollup: RUNNING, mergeable: "MERGEABLE" } }),
   );
 
 test.beforeAll(async () => {

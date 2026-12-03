@@ -21,7 +21,7 @@ export interface FailedCheck {
   link?: string;
 }
 
-/** What GitHub says of a pull request: its state, its head commit, and the checks that failed on it. */
+/** What GitHub says of a pull request: its state, its head commit, the checks that failed on it and those still running. */
 export interface PullRequestStatus {
   state: PullRequestState;
   /** The head commit, or undefined when gh did not say. */
@@ -29,6 +29,10 @@ export interface PullRequestStatus {
   /** The base branch, or undefined when gh did not say. */
   base?: string;
   failedChecks: FailedCheck[];
+  /** The names of the checks that have not finished on the head commit: with none, and none failed, it is green. */
+  pendingChecks: string[];
+  /** What GitHub says of merging it into its base; "unknown" while GitHub works it out, and is asked again next round. */
+  mergeable: "mergeable" | "conflicting" | "unknown";
   /** True only when GitHub says the pull request conflicts with its base; "unknown" is false and is asked again next round. */
   conflicting: boolean;
 }
@@ -56,6 +60,67 @@ function failedChecksOf(rollup: unknown): FailedCheck[] {
     });
   }
   return failed;
+}
+
+// The entries of gh's statusCheckRollup that have not finished: a check run whose
+// status is not COMPLETED (queued, in progress, waiting), or that gives neither a
+// status nor a conclusion, and a commit status still PENDING or EXPECTED.
+function pendingChecksOf(rollup: unknown): string[] {
+  if (!Array.isArray(rollup)) return [];
+  const pending: string[] = [];
+  for (const entry of rollup as Record<string, unknown>[]) {
+    if (entry === null || typeof entry !== "object") continue;
+    const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);
+    const isStatus = entry.__typename === "StatusContext";
+    const finished = isStatus
+      ? text(entry.state) !== undefined && entry.state !== "PENDING" && entry.state !== "EXPECTED"
+      : text(entry.status) !== undefined
+        ? entry.status === "COMPLETED"
+        : text(entry.conclusion) !== undefined;
+    if (!finished) pending.push(text(isStatus ? entry.context : entry.name) ?? "(unnamed check)");
+  }
+  return pending;
+}
+
+/** GitHub refused to merge a pull request; the message is GitHub's. Not a failing gh, which is a GhError. */
+export class MergeRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "MergeRefusedError";
+  }
+}
+
+// How gh says that GitHub refused a merge, as tried on 2 Dec 2026 (gh 2.105, the task
+// doc "Trial of gh pr merge" of task 102): the refused call, `GraphQL: … (mergePullRequest)`,
+// or gh's own check before it, `X Pull request … is not mergeable: …`. Anything else
+// that fails is gh failing (the network, a timeout), and says nothing of the pull request.
+const REFUSED_CALL = /^GraphQL: (.*) \(mergePullRequest\)$/;
+const NOT_MERGEABLE = /^(?:X )?(Pull request .* is not mergeable.*)$/;
+
+/**
+ * Merge a pull request, only if its head is `commit` (ADR 0009, decision 1), by
+ * `gh pr merge <url> --merge --match-head-commit <commit>`: a merge commit, and never
+ * `--delete-branch`, the branch being GitHub's setting's business. The one call by
+ * which the daemon writes to GitHub. Resolves when gh succeeds (a pull request already
+ * merged included). Throws MergeRefusedError with GitHub's message when GitHub refuses,
+ * and GhError when gh is missing or fails otherwise. `signal` abandons the call.
+ */
+export function mergePullRequest(url: string, commit: string, signal?: AbortSignal): Promise<void> {
+  const program = process.env.SWITCH_GH_BIN || "gh";
+  return new Promise((resolve, reject) => {
+    execFile(
+      program,
+      ["pr", "merge", url, "--merge", "--match-head-commit", commit],
+      { env: { ...process.env, GH_PROMPT_DISABLED: "1" }, timeout: GH_TIMEOUT_MS, signal },
+      (err, _stdout, stderr) => {
+        if (!err) return resolve();
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") return reject(new GhError(`${program} was not found`));
+        const line = (stderr.trim() || err.message).split("\n")[0]!;
+        const refused = REFUSED_CALL.exec(line) ?? NOT_MERGEABLE.exec(line);
+        reject(refused !== null ? new MergeRefusedError(refused[1]!) : new GhError(line));
+      },
+    );
+  });
 }
 
 /**
@@ -97,6 +162,8 @@ export function pullRequestStatus(url: string, signal?: AbortSignal): Promise<Pu
           head: typeof answer.headRefOid === "string" && answer.headRefOid !== "" ? answer.headRefOid : undefined,
           base: typeof answer.baseRefName === "string" && answer.baseRefName !== "" ? answer.baseRefName : undefined,
           failedChecks: failedChecksOf(answer.statusCheckRollup),
+          pendingChecks: pendingChecksOf(answer.statusCheckRollup),
+          mergeable: answer.mergeable === "MERGEABLE" ? "mergeable" : answer.mergeable === "CONFLICTING" ? "conflicting" : "unknown",
           conflicting: answer.mergeable === "CONFLICTING",
         });
       },

@@ -7,23 +7,48 @@
 //   {"<url>": {"state": "OPEN", "headRefOid": "…", "statusCheckRollup": [...], "mergeable": "CONFLICTING"}}
 //   A url that is absent, or the file itself being absent, makes it fail like gh
 //   does (a line on stderr, exit 1)
+// and `pr merge <url> --merge --match-head-commit <sha>` from the same file, answering
+// as gh did when tried on 2 Dec 2026: refused (a line on stderr, exit 1) when the head
+// is not <sha> or the pull request conflicts, else the url's state becomes MERGED in
+// the file and nothing is printed; an answer with "mergeFails": "<line>" fails the
+// merge with that line on stderr instead, a refusal or not by what the line says.
 //   FAKE_GH_RECORD   file to append each call's arguments to, one JSON line each
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
 if (process.env.FAKE_GH_RECORD) appendFileSync(process.env.FAKE_GH_RECORD, JSON.stringify(args) + "\n");
 
 const [pr, view, url, json, fields] = args;
 let state;
+let states = {};
 try {
-  state = JSON.parse(readFileSync(process.env.FAKE_GH_STATES, "utf8"))[url];
+  states = JSON.parse(readFileSync(process.env.FAKE_GH_STATES, "utf8"));
+  state = states[url];
 } catch {
   // No file: fail below.
+}
+const whole = (s) =>
+  typeof s === "string" ? { state: s, headRefOid: "0".repeat(40), baseRefName: "main", statusCheckRollup: [], mergeable: "MERGEABLE" } : s;
+if (pr === "pr" && view === "merge" && state !== undefined) {
+  const [, , , method, match, sha] = args;
+  const now = whole(state);
+  const refuse = (line) => {
+    process.stderr.write(line + "\nsecond line\n");
+    process.exit(1);
+  };
+  if (method !== "--merge" || match !== "--match-head-commit" || args.length !== 6) refuse("fake gh: unexpected merge arguments");
+  if (now.state === "MERGED") process.exit(0);
+  if (now.mergeFails !== undefined) refuse(now.mergeFails);
+  if (now.state !== "OPEN") refuse("GraphQL: Pull Request is closed (mergePullRequest)");
+  if (now.headRefOid !== sha) refuse("GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)");
+  if (now.mergeable === "CONFLICTING") refuse("GraphQL: Pull Request has merge conflicts (mergePullRequest)");
+  states[url] = typeof state === "string" ? "MERGED" : { ...state, state: "MERGED" };
+  writeFileSync(process.env.FAKE_GH_STATES, JSON.stringify(states));
+  process.exit(0);
 }
 if (pr !== "pr" || view !== "view" || json !== "--json" || fields !== "state,headRefOid,baseRefName,statusCheckRollup,mergeable" || state === undefined) {
   process.stderr.write("fake gh: could not resolve to a PullRequest\nsecond line\n");
   process.exit(1);
 }
-const answer =
-  typeof state === "string" ? { state, headRefOid: "0".repeat(40), baseRefName: "main", statusCheckRollup: [], mergeable: "MERGEABLE" } : state;
+const answer = whole(state);
 process.stdout.write(JSON.stringify(answer) + "\n");

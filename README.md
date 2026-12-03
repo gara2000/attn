@@ -22,6 +22,7 @@ When the agent needs you, or believes the work is done, it asks: the task moves 
 `switch task pause` halts a working agent; the task then waits in Attention for your next message, which resumes it.
 When the work is accepted, `switch task close` ends the task as Done; `switch task close --drop` ends it as Dropped.
 A task whose agent opened a pull request closes by itself as Done once you merge it, and when CI fails on that pull request the agent is sent back to fix it without you.
+A pull request you approve in Switch is merged by the daemon once its checks are green, so you need not merge it yourself.
 Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own.
 A task can be closed whenever no agent is working on it.
 An agent that stops without asking ends Failed (`exited without asking`); `switch task retry` puts a Failed task back to work, continuing its session.
@@ -30,7 +31,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
 ## Install
 
 Needs Node 24 or newer, and the `claude` command for the daemon.
-The daemon uses `gh` (logged in) to see merged pull requests and failed checks; without it everything else works.
+The daemon uses `gh` (logged in) to see merged pull requests and failed checks, and to merge the pull requests you approved; without it everything else works.
 From a checkout:
 
 ```bash
@@ -843,13 +844,14 @@ When a registered pull request has merge conflicts with its base (GitHub says `C
 It logs `Task 4: merge conflicts on <url>, agent nudged (1 of 3, ask 4-2)`, and the answer starts `Automatic (Switch), not written by the developer: <url> has merge conflicts with its base branch` and tells the agent to merge the base branch in, resolve, run the checks, push and report again with `ask`.
 If a check also failed in the same round, one answer covers both.
 
-Switch only reads the pull request's state, head commit, base branch, checks and mergeability.
-It never merges, closes, comments or re-runs anything.
+Switch reads the pull request's state, head commit, base branch, checks and mergeability.
+The one thing it writes to GitHub is the merge of a pull request you approved, at the commit you approved (The merge queue, below).
+It never pushes, opens, closes, comments or re-runs anything, and deletes no branch.
 
 ### Approving a pull request
 
 When you have reviewed a task's pull request, approve it in Switch: the task then stops waiting for you.
-This is the first part of the merge queue (ADR 0009): nothing merges yet, so you still merge on GitHub.
+The daemon then merges it for you, at the commit you approved, once it is green (The merge queue, below).
 
 ```
 switch task approve 4            # Approved acme/widgets#12 at 1a2b3c4.
@@ -872,6 +874,40 @@ switch task unapprove 4          # Approval of acme/widgets#12 withdrawn.
   No agent runs for a dismissal.
 - Approving, withdrawing and dismissing each leave a line in the task's conversation, which is the approval's history.
 - Everything is stored: a restart of the daemon changes none of it.
+
+### The merge queue
+
+The daemon merges an approved pull request itself, as a merge commit, and its task closes as Done as for any merge (ADR 0009).
+
+```
+switch task approve 4 ; switch task approve 5
+tail -f ~/.switch/daemon.log
+# Task 4: merged acme/widgets#12 at 1a2b3c4, the commit approved
+# Task 4: done — pull request merged (https://github.com/acme/widgets/pull/12)
+# Task 5: merged acme/widgets#13 at 5d6e7f8, the commit approved
+```
+
+- There is one queue per repository and base branch, oldest approval first: you set the order by the order you approve in.
+  An approval given again after a dismissal or a withdrawal is a new one and goes to the back.
+  Two repositories, or two base branches, merge independently.
+- Only the pull request at the head of its queue is merged, one per queue on each check of the pull requests (about once a minute).
+- It is merged when GitHub says it can be and every check on the approved commit has finished with none failed.
+  The call is `gh pr merge <url> --merge --match-head-commit <the commit approved>`: GitHub refuses it if the head is any other commit.
+- A commit is never merged on the check that first sees it, since its checks take a few seconds to appear.
+  A repository with no checks at all is merged on the second check.
+- The head of a queue waits, and the daemon says for what once (`Task 4: acme/widgets#12 waits to merge: checks are running (ci, e2e)`), while checks run, while GitHub has not said whether it can be merged, and while its task's agent is running.
+- A pull request that conflicts with its base is not merged and keeps its approval and its place, so the pull requests behind it wait.
+  Its agent is nudged for the conflict as described above, and the push that resolves it moves the head, which dismisses the approval and frees the queue.
+- A branch that does not conflict is never brought up to date with its base before merging.
+- A check that failed on the approved commit dismisses the approval, wherever the pull request is in its queue: `Approval dismissed: CI failed on acme/widgets#12 at 1a2b3c4, the commit approved (ci)`.
+  The agent is then sent back for the failed check as for any pull request.
+- A merge GitHub refuses is tried again on the next check, and a second refusal in a row dismisses the approval with GitHub's message: `Approval dismissed: GitHub refused twice to merge acme/widgets#12 at 1a2b3c4: At least 1 approving review is required.`
+  A repository that requires a review on GitHub therefore cannot use the queue.
+- A `gh` that is missing or fails dismisses nothing: it is said once and tried again.
+- The merge leaves a line in the task's conversation, `Merged acme/widgets#12 at 1a2b3c4, the commit approved`.
+- The daemon never deletes the branch: GitHub does when the repository's setting "Automatically delete head branches" is on.
+- The queue is read from the store on every check, so a daemon stopped and started carries on where it was.
+- You can still merge on GitHub yourself at any time: the task closes the same way.
 
 ### Where the time went
 

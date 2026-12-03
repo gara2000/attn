@@ -17,7 +17,7 @@ export const ASKS_TABLE = `CREATE TABLE asks (
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
 /** Takes a database at the current version back to before step 27, which added the head, the base and the approval to pull requests. */
-export const BEFORE_APPROVAL = `ALTER TABLE pull_requests DROP COLUMN head; ALTER TABLE pull_requests DROP COLUMN base;
+export const BEFORE_APPROVAL = `ALTER TABLE pull_requests DROP COLUMN merge_refused; ALTER TABLE pull_requests DROP COLUMN head; ALTER TABLE pull_requests DROP COLUMN base;
   ALTER TABLE pull_requests DROP COLUMN approved_head; ALTER TABLE pull_requests DROP COLUMN approved_at; PRAGMA user_version = 26;`;
 
 export const BACK_TO_ASKS = `${BEFORE_APPROVAL} ALTER TABLE tasks DROP COLUMN type; ALTER TABLE tasks DROP COLUMN pause_requested_at; DROP TABLE task_dependencies; DROP TABLE messages; ${ASKS_TABLE}`;

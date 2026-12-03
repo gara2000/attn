@@ -17,6 +17,11 @@ import {
   openPullRequestsOfOpenTasks,
   recordPullRequestStatus,
   dismissApproval,
+  mergeQueues,
+  getTask,
+  listPullRequests,
+  recordMerged,
+  recordMergeRefusal,
   pullRequestName,
   shortHash,
   tasksClosableByMerge,
@@ -60,7 +65,7 @@ import {
   repositoryOf,
 } from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
-import { pullRequestStatus } from "./github.js";
+import { GhError, MergeRefusedError, mergePullRequest, pullRequestStatus } from "./github.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions } from "./instructions.js";
 import { NO_ASK_PROMPT, RETRY_PROMPT, ciFailureAnswer, conflictAnswer, contextMessage, pauseMessage, resumePrompt, urgentMessage } from "./messages.js";
@@ -827,11 +832,53 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // the task's open ask itself, once per head commit and MAX_CI_NUDGES times at most.
   // A task whose agent is at work, or still running after asking, is passed over and
   // seen again on a later round.
+  // An approved pull request at the head of its queue (ADR 0009: one queue per
+  // repository and base branch, oldest approval first, read from the database on every
+  // round) is merged at the approved commit once GitHub says it can be and every check
+  // has finished with none failed, and never on the round its head is first seen: an
+  // empty list of checks seconds after a push is not green. One merge per queue per
+  // round at most. A check that failed on the approved commit dismisses the approval,
+  // at any place in the queue; so does a merge GitHub refuses twice in a row. A
+  // conflicting head of queue is left approved, and its queue waits behind it.
   let ghFailing = false;
+  // What each head of queue was last said to wait for: said when it changes, not every round.
+  const waitingFor = new Map<number, string>();
+
+  // Merge `pr`, the head of its queue, whose head on GitHub is `head`, the approved
+  // commit, mergeable and green. Returns gh's failure when gh itself failed.
+  async function merge(pr: PullRequest, head: string): Promise<string | undefined> {
+    const name = pullRequestName(pr.url);
+    // Read again: an approval withdrawn, or an agent started, while GitHub was being asked.
+    const now = listPullRequests(db, pr.taskId).find((p) => p.id === pr.id);
+    if (now === undefined || now.state !== "open" || now.approvedHead !== head) return undefined;
+    if (agents.has(pr.taskId) || getTask(db, pr.taskId).state === "doing") return undefined;
+    try {
+      await mergePullRequest(pr.url, head, ghCalls.signal);
+    } catch (err) {
+      if (stopping) return undefined;
+      if (err instanceof MergeRefusedError) {
+        const refusal = recordMergeRefusal(db, pr.id, head);
+        if (refusal === "first") {
+          say(`Task ${pr.taskId}: GitHub refused to merge ${name} at ${shortHash(head)} (${err.message}); tried again on the next round`);
+        } else if (refusal === "second") {
+          dismiss(pr, head, `GitHub refused twice to merge ${name} at ${shortHash(head)}: ${err.message}`);
+        }
+        return undefined;
+      }
+      if (err instanceof GhError) return err.message;
+      throw err;
+    }
+    recordMerged(db, pr.id, head);
+    say(`Task ${pr.taskId}: merged ${name} at ${shortHash(head)}, the commit approved`);
+    return undefined;
+  }
+
   const ghCalls = new AbortController();
   async function checkPullRequests(): Promise<void> {
     let failure: string | undefined;
     let answered = false;
+    const heads = new Set(mergeQueues(db).map((queue) => queue[0]!.id));
+    for (const id of waitingFor.keys()) if (!heads.has(id)) waitingFor.delete(id);
     for (const pr of openPullRequestsOfOpenTasks(db)) {
       let status;
       try {
@@ -843,7 +890,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       }
       if (stopping) return;
       answered = true;
-      const { state, head, base, failedChecks, conflicting } = status;
+      const { state, head, base, failedChecks, pendingChecks, mergeable, conflicting } = status;
       recordPullRequestStatus(db, pr.id, { state, head, base });
       if (state !== "open") {
         say(
@@ -859,6 +906,39 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           pr.approvedHead,
           `the head of ${pullRequestName(pr.url)} moved from ${shortHash(pr.approvedHead)}, the commit approved, to ${shortHash(head)}`,
         );
+      }
+      if (pr.approvedHead !== null && head === pr.approvedHead) {
+        const name = pullRequestName(pr.url);
+        if (failedChecks.length > 0) {
+          dismiss(
+            pr,
+            pr.approvedHead,
+            `CI failed on ${name} at ${shortHash(head)}, the commit approved (${failedChecks.map((c) => c.name).join(", ")})`,
+          );
+        } else if (heads.has(pr.id)) {
+          // `pr` was read before this round recorded the head: the same head means an earlier round saw it.
+          const wait = conflicting
+            ? "it conflicts with its base"
+            : mergeable !== "mergeable"
+              ? "GitHub has not said yet whether it can be merged"
+              : pendingChecks.length > 0
+                ? `checks are running (${pendingChecks.join(", ")})`
+                : pr.head !== head
+                  ? undefined // First seen: merged on the next round at the earliest, and not worth a line.
+                  : agents.has(pr.taskId)
+                    ? "its task's agent is running"
+                    : undefined;
+          if (wait !== undefined) {
+            if (waitingFor.get(pr.id) !== wait) say(`Task ${pr.taskId}: ${name} waits to merge: ${wait}`);
+            waitingFor.set(pr.id, wait);
+          } else if (pr.head === head) {
+            waitingFor.delete(pr.id);
+            const ghFailure = await merge(pr, head);
+            if (stopping) return;
+            failure ??= ghFailure;
+            continue;
+          }
+        }
       }
       if (head === undefined || (failedChecks.length === 0 && !conflicting)) continue;
       // An agent that has just asked may still be running: answering now would start

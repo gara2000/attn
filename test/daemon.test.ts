@@ -1656,7 +1656,18 @@ describe("daemon and pull requests", () => {
     const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
     const HEAD = "abc1234" + "0".repeat(33);
     const NEXT = "def5678" + "1".repeat(33);
-    const open = (headRefOid: string) => ({ state: "OPEN", headRefOid, baseRefName: "develop", statusCheckRollup: [], mergeable: "MERGEABLE" });
+    // A check still runs on it, so nothing merges it; `green` says the check finished.
+    const RUNNING = [{ __typename: "CheckRun", name: "ci", status: "IN_PROGRESS", conclusion: "" }];
+    const PASSED = [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }];
+    const open = (headRefOid: string, more: object = {}) => ({
+      state: "OPEN",
+      headRefOid,
+      baseRefName: "develop",
+      statusCheckRollup: RUNNING,
+      mergeable: "MERGEABLE",
+      ...more,
+    });
+    const green = (headRefOid: string, more: object = {}) => open(headRefOid, { statusCheckRollup: PASSED, ...more });
     let notified: string;
     const notifications = (): string[][] =>
       existsSync(notified)
@@ -1749,6 +1760,151 @@ describe("daemon and pull requests", () => {
       github({ [ONE]: "MERGED" });
       await until(() => stateOf(1).state === "done", "task 1 to be done");
       expect(systemLines()).toEqual(["Approved acme/widgets#1 at abc1234"]);
+    });
+
+    describe("the merge (ADR 0009, decisions 1, 3 and 4)", () => {
+      const OTHER = "https://github.com/acme/gadgets/pull/1";
+      const merges = () => ghCalls().filter((c) => c[1] === "merge");
+      const prOf = (id: number) => inDb((db) => listPullRequests(db, id)[0]!);
+      const linesOf = (id: number) =>
+        inDb((db) => listConversation(db, id).filter((m) => m.kind === "system").map((m) => m.body));
+      const pause = () => new Promise((r) => setTimeout(r, 5));
+      // One task per link, each handed back with its pull request seen at HEAD, a check running on it.
+      async function handedBackEach(...links: string[]): Promise<void> {
+        github(Object.fromEntries(links.map((l) => [l, open(HEAD)])));
+        runs(...links.map((l) => ({ pullRequests: [l], ask: "ready to check", askKind: "handback" })));
+        for (const _ of links) addTask("x");
+        await start();
+        for (let id = 1; id <= links.length; id++) {
+          await until(waiting(id), `task ${id} to wait`);
+          await until(() => prOf(id).head === HEAD, `the head of task ${id} to be recorded`);
+        }
+      }
+      async function approve(...ids: number[]): Promise<void> {
+        for (const id of ids) {
+          inDb((db) => approvePullRequest(db, id));
+          await pause(); // Approvals a few milliseconds apart: their order is the queue's.
+        }
+      }
+
+      it("merges two approved green pull requests of one repository one after the other, oldest approval first, and closes their tasks", async () => {
+        await handedBackEach(ONE, TWO);
+        await approve(2, 1);
+        await until(says("Task 2: acme/widgets#2 waits to merge: checks are running (ci)"), "the head of the queue to wait");
+        expect(merges()).toEqual([]);
+        github({ [ONE]: green(HEAD), [TWO]: green(HEAD) });
+        await until(() => stateOf(1).state === "done" && stateOf(2).state === "done", "both tasks to be done");
+        expect(merges()).toEqual([
+          ["pr", "merge", TWO, "--merge", "--match-head-commit", HEAD],
+          ["pr", "merge", ONE, "--merge", "--match-head-commit", HEAD],
+        ]);
+        // One merge per round at most: the second pull request is asked about again between the two.
+        const calls = ghCalls();
+        const [first, second] = [calls.findIndex((c) => c[1] === "merge"), calls.findLastIndex((c) => c[1] === "merge")];
+        expect(calls.slice(first, second).some((c) => c[1] === "view" && c[2] === ONE)).toBe(true);
+        expect(linesOf(2)).toEqual(["Approved acme/widgets#2 at abc1234", "Merged acme/widgets#2 at abc1234, the commit approved"]);
+        expect(said("Task 2: merged acme/widgets#2 at abc1234, the commit approved")).toHaveLength(1);
+        expect(said(`Task 1: done — pull request merged (${ONE})`)).toHaveLength(1);
+        expect(said("Task 1: acme/widgets#1 waits to merge")).toEqual([]); // Never said of one behind the head while it waited.
+        expect(said("approval dismissed")).toEqual([]);
+      });
+
+      it("leaves a conflicting head of queue approved, the pull request behind it waiting, and merges another repository's meanwhile", async () => {
+        await handedBackEach(ONE, TWO, OTHER);
+        runs({ ask: "still conflicting", askKind: "handback" }); // The run of the conflict nudge, which stays as it is until task 103.
+        await approve(1, 2, 3);
+        github({ [ONE]: green(HEAD, { mergeable: "CONFLICTING" }), [TWO]: green(HEAD), [OTHER]: green(HEAD) });
+        await until(() => stateOf(3).state === "done", "task 3 to be done");
+        await until(says("Task 1: acme/widgets#1 waits to merge: it conflicts with its base"), "the head to wait");
+        await rounds(10);
+        expect(merges()).toEqual([["pr", "merge", OTHER, "--merge", "--match-head-commit", HEAD]]);
+        expect(prOf(1)).toMatchObject({ state: "open", approvedHead: HEAD });
+        expect(prOf(2)).toMatchObject({ state: "open", approvedHead: HEAD });
+        expect(said("approval dismissed")).toEqual([]);
+      });
+
+      it("waits while GitHub has not said whether it can be merged", async () => {
+        await handedBackEach(ONE);
+        await approve(1);
+        github({ [ONE]: green(HEAD, { mergeable: "UNKNOWN" }) });
+        await until(says("Task 1: acme/widgets#1 waits to merge: GitHub has not said yet whether it can be merged"), "the wait to be said");
+        await rounds(5);
+        expect(merges()).toEqual([]);
+        github({ [ONE]: green(HEAD) });
+        await until(() => stateOf(1).state === "done", "task 1 to be done");
+        expect(said("waits to merge: GitHub has not said yet")).toHaveLength(1);
+      });
+
+      it("never merges a commit on the round it is first seen, and merges one with no checks at all on the second", async () => {
+        await handedBackEach(ONE);
+        await approve(1);
+        await daemons.pop()!.stop();
+        // As after a resolution (task 103): the approval is of a commit the check has not seen yet.
+        inDb((db) => db.prepare("UPDATE pull_requests SET approved_head = ? WHERE task_id = 1").run(NEXT));
+        github({ [ONE]: open(NEXT, { statusCheckRollup: [] }) });
+        const before = ghCalls().length;
+        await start();
+        await until(() => stateOf(1).state === "done", "task 1 to be done");
+        expect(ghCalls().slice(before).map((c) => c[1])).toEqual(["view", "view", "merge"]);
+        expect(merges()).toEqual([["pr", "merge", ONE, "--merge", "--match-head-commit", NEXT]]);
+      });
+
+      it("carries on with the queue after a restart", async () => {
+        await handedBackEach(ONE, TWO);
+        await approve(1, 2);
+        github({ [ONE]: green(HEAD), [TWO]: open(HEAD) });
+        await until(() => stateOf(1).state === "done", "task 1 to be done");
+        await daemons.pop()!.stop();
+        expect(prOf(2)).toMatchObject({ state: "open", approvedHead: HEAD });
+        github({ [ONE]: "MERGED", [TWO]: green(HEAD) });
+        await start();
+        await until(() => stateOf(2).state === "done", "task 2 to be done");
+        expect(merges().map((c) => c[2])).toEqual([ONE, TWO]);
+      });
+
+      it("dismisses the approval when a check failed on the approved commit, at any place in the queue, and nudges as before", async () => {
+        await handedBackEach(ONE, TWO);
+        runs({ ask: "fixed", askKind: "handback" });
+        await approve(1, 2);
+        const failed = [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://ci/1" }];
+        github({ [ONE]: open(HEAD), [TWO]: open(HEAD, { statusCheckRollup: failed }) });
+        const reason = "CI failed on acme/widgets#2 at abc1234, the commit approved (test)";
+        await until(() => prOf(2).approvedHead === null, "the approval to be dismissed");
+        expect(linesOf(2)).toEqual(["Approved acme/widgets#2 at abc1234", `Approval dismissed: ${reason}`]);
+        await until(() => notifications().some(([, body]) => body === reason), "the notification");
+        await until(says("Task 2: CI failed on https://github.com/acme/widgets/pull/2 (test), agent nudged (1 of 3"), "the nudge");
+        expect(prOf(1)).toMatchObject({ state: "open", approvedHead: HEAD });
+        expect(merges()).toEqual([]);
+      });
+
+      it("dismisses the approval when GitHub refuses the merge twice in a row, with GitHub's message", async () => {
+        await handedBackEach(ONE);
+        await approve(1);
+        github({ [ONE]: green(HEAD, { mergeFails: "GraphQL: At least 1 approving review is required. (mergePullRequest)" }) });
+        await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
+        const reason = "GitHub refused twice to merge acme/widgets#1 at abc1234: At least 1 approving review is required.";
+        expect(linesOf(1)).toEqual(["Approved acme/widgets#1 at abc1234", `Approval dismissed: ${reason}`]);
+        expect(said("Task 1: GitHub refused to merge acme/widgets#1 at abc1234 (At least 1 approving review is required.); tried again on the next round")).toHaveLength(1);
+        await until(() => notifications().some(([, body]) => body === reason), "the notification");
+        await rounds(5);
+        expect(merges()).toHaveLength(2);
+        expect(stateOf(1).state).toBe("attention");
+        expect(waitingForYou()).toEqual([[1, reason]]);
+      });
+
+      it("dismisses nothing when gh itself fails to merge: said once, and merged once gh works", async () => {
+        await handedBackEach(ONE);
+        await approve(1);
+        github({ [ONE]: green(HEAD, { mergeFails: "error connecting to api.github.com" }) });
+        await until(says("Pull requests are not being checked: error connecting to api.github.com"), "the failure to be said");
+        await until(() => merges().length >= 3, "the merge to be tried again");
+        expect(said("Pull requests are not being checked")).toHaveLength(1);
+        expect(prOf(1)).toMatchObject({ state: "open", approvedHead: HEAD });
+        github({ [ONE]: green(HEAD) });
+        await until(() => stateOf(1).state === "done", "task 1 to be done");
+        expect(said("Pull requests are being checked again")).toHaveLength(1);
+        expect(said("approval dismissed")).toEqual([]);
+      });
     });
   });
 
