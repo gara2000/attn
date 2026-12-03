@@ -148,6 +148,15 @@ describe("Board", () => {
     expect(cards[1]!.querySelector("[data-field=approved]")?.parentElement?.textContent).toBe("✓ Approved · 2nd to merge");
   });
 
+  it("marks the card of a task in Doing whose approval stands as Approved, with its place in the merge queue", () => {
+    renderBoard([card(3, "doing", { mergeQueue: "resolving conflicts" }), card(9, "doing")], false);
+    const cards = within(screen.getByRole("region", { name: "Doing" })).getAllByRole("listitem");
+    expect(cards.map((c) => c.querySelector("[data-field=approved]")?.parentElement?.textContent ?? null)).toEqual([
+      "✓ Approved · resolving conflicts",
+      null,
+    ]);
+  });
+
   it("shows a typed task's type on its card, and nothing on an untyped one", () => {
     renderBoard([card(1, "backlog", { type: "feature", folder: null }), card(2, "ready", { folder: null })], false);
     const backlog = within(screen.getByRole("region", { name: "Backlog" })).getByRole("listitem");
