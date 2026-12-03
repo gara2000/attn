@@ -167,7 +167,7 @@ This list is closed: it holds the decisions up to 1 Dec 2026 and no line is adde
 A later decision is a file of its own in [`decisions/`](decisions/), named `YYYY-MM-DD-short-slug.md` and holding one line of the same form, so that two pull requests never write at the same place.
 Read them in order with `cat decisions/*.md`.
 
-The full text of each ADR is a project doc in the folder `adr` of the default project: read it with `switch doc list --folder adr` and `switch doc show`, or, as an agent, with `doc_list` and `doc_read`.
+The full text of each ADR is a file in [`docs/adr/`](docs/adr/), named `NNNN-short-slug.md`.
 
 - 2026-11-25 — Language (ADR 0001): TypeScript on Node (current LTS), because one language serves the CLI, the daemon and later the GUI.
 - 2026-11-25 — Store: SQLite through Node's built-in `node:sqlite` with plain SQL, because two tables need no ORM and no database server.

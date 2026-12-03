@@ -9,7 +9,9 @@ How it is built: [ARCHITECTURE.md](ARCHITECTURE.md).
 - [ARCHITECTURE.md](ARCHITECTURE.md), including the loop at its top.
   Every change serves one step of that loop.
 - The decisions: the list in ARCHITECTURE.md (up to 1 Dec 2026, where ADR 0001 to ADR 0007 are named) and, after it, one file each in `decisions/` (`cat decisions/*.md`).
-  The full text of each ADR is a project doc in the folder `adr` of the default project: read it with `switch doc list --folder adr` and `switch doc show`, or, as an agent, with `doc_list` and `doc_read`.
+  The full text of each ADR is a file in [`docs/adr/`](docs/adr/), named `NNNN-short-slug.md`.
+- The rest of Switch's own design docs, in [`docs/`](docs/): `roadmap/` (what comes next), `product/` (what Switch is for), `explorations/` (options weighed before a decision).
+  They are files in git, not Switch project docs, because Switch's own work is split across several Switch projects and an agent reads and writes only its own project's docs.
 
 ## How work is done
 
@@ -111,6 +113,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The prompts, automatic answers and message headings live in `src/daemon/messages.ts`.
 - Tests import these texts rather than copying them, with one exception: `test/fixtures/instructions/` holds the assembled instruction text byte for byte, so a change of wording edits it too and its diff shows the text as the agent reads it.
 - A change to that instruction text needs the plan approved before any file is changed: every agent of every task reads it.
+- A new ADR, roadmap or other design doc of Switch is a Markdown file in `docs/<folder>/` (lower-case slug, an ADR numbered `NNNN-`), added by a pull request, never a Switch project doc.
+  A `design` task cannot commit: it hands back its doc `Decision`, and making it an ADR is a pull request adding it to `docs/adr/`.
 - A decision is recorded as a new file in `decisions/`, named `YYYY-MM-DD-short-slug.md`, holding one line: `- YYYY-MM-DD — what was chosen, and why`.
   Never add a line to the Decisions list in `ARCHITECTURE.md`: it is closed, and `npm test` fails if it grows.
   One file each, so two pull requests that both record a decision do not conflict.
