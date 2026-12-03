@@ -25,6 +25,10 @@ import {
   listPaused,
   listPullRequests,
   mergeQueues,
+  mergeQueuePlaces,
+  ordinal,
+  queuePlaceWords,
+  recordMergeWait,
   recordMerged,
   recordMergeRefusal,
   openDatabase,
@@ -90,7 +94,7 @@ describe("the schema step", () => {
     const before = db.prepare("SELECT * FROM pull_requests").all();
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 29 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 30 });
     expect(db.prepare("SELECT * FROM pull_requests").all()).toEqual(
       before.map((row) => ({
         ...row,
@@ -101,6 +105,7 @@ describe("the schema step", () => {
         merge_refused: null,
         resolution_from: null,
         resolution_asked_at: null,
+        merge_wait: null,
       })),
     );
     expect(pr(id)).toMatchObject({ number: 1, head: null, base: null, approvedHead: null, approvedAt: null });
@@ -136,6 +141,58 @@ describe("the merge queues (ADR 0009, decision 3)", () => {
     closeTask(db, five, "dropped");
     recordMerged(db, pr(three).id, HEAD);
     expect(queues()).toEqual([[ONE, TWO], ["https://github.com/acme/widgets/pull/4"]]);
+  });
+
+  it("give each approved pull request its place, and the head what it waits for, in words", () => {
+    const one = handedBack([ONE]);
+    const two = handedBack([TWO]);
+    const three = handedBack([THREE]);
+    const four = handedBack(["https://github.com/acme/widgets/pull/4"]);
+    handedBack(["https://github.com/acme/widgets/pull/5"]); // Not approved: no place.
+    approveAt(one, "2026-12-02T10:00:00.000Z");
+    approveAt(two, "2026-12-02T10:00:01.000Z");
+    approveAt(three, "2026-12-02T10:00:02.000Z");
+    approveAt(four, "2026-12-02T10:00:03.000Z");
+    const words = () => {
+      const places = mergeQueuePlaces(db);
+      return [one, two, three, four, 5].map((id) => {
+        const place = places.get(pr(id).id);
+        return place === undefined ? null : queuePlaceWords(place);
+      });
+    };
+    expect(words()).toEqual(["next to merge", "2nd to merge", "next to merge", "3rd to merge", null]);
+    // A wait is of the approval of that commit only.
+    recordMergeWait(db, pr(one).id, NEXT, "checks");
+    expect(words()).toEqual(["next to merge", "2nd to merge", "next to merge", "3rd to merge", null]);
+    for (const [wait, said] of [
+      ["checks", "waiting for CI"],
+      ["github", "waiting for GitHub"],
+      ["conflict", "conflicts with its base"],
+      ["resolving", "resolving conflicts"],
+      ["agent", "waiting for its agent"],
+      ["merging", "merging"],
+    ] as const) {
+      recordMergeWait(db, pr(one).id, HEAD, wait);
+      expect(words()[0]).toBe(said);
+    }
+    expect(mergeQueuePlaces(db).get(pr(one).id)).toEqual({ taskId: one, place: 1, wait: "merging" });
+    // Merged: the others move up, and what the old second waited for is not known yet.
+    recordMerged(db, pr(one).id, HEAD);
+    expect(words()).toEqual([null, "next to merge", "next to merge", "2nd to merge", null]);
+    // Withdrawn and approved again: to the back, its wait forgotten; dismissed: no place.
+    recordMergeWait(db, pr(two).id, HEAD, "checks");
+    withdrawApproval(db, two);
+    approvePullRequest(db, two);
+    expect(words()).toEqual([null, "2nd to merge", "next to merge", "next to merge", null]);
+    expect(db.prepare("SELECT merge_wait FROM pull_requests WHERE id = ?").get(pr(two).id)).toEqual({ merge_wait: null });
+    dismissApproval(db, pr(four).id, HEAD, "why");
+    expect(words()).toEqual([null, "next to merge", "next to merge", null, null]);
+  });
+
+  it("write a place as it is said", () => {
+    expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101].map(ordinal)).toEqual([
+      "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "101st",
+    ]);
   });
 
   it("records a merge with a line in the conversation, once", () => {
@@ -408,7 +465,7 @@ describe("the command line", () => {
     expect(run("task", "approve", String(id))).toEqual({ out: "Approved acme/widgets#1 at abc1234.\n", err: "", code: 0 });
     expect(run("task", "approve", String(id)).out).toBe("Already approved: acme/widgets#1 at abc1234.\n");
     const shown = run("task", "show", String(id)).out;
-    expect(shown).toContain(`  ${ONE}  open  approved at abc1234\n`);
+    expect(shown).toContain(`  ${ONE}  open  approved at abc1234, next to merge\n`);
     expect(shown).toContain("Approved: waits to merge, not for you.\n");
     expect(shown).toContain("Approved acme/widgets#1 at abc1234");
     expect(run("ask", "list").out).toBe("No open asks.\n");
@@ -420,6 +477,19 @@ describe("the command line", () => {
     expect(run("ask", "list").out).toContain(`Ask ${id}-1 · handback`);
     expect(run("task", "show", String(id)).out).not.toContain("approved at");
     expect(run("status").out).toContain("attention 1\n");
+  });
+
+  it("shows in task show each approved pull request's place in its queue, and the head's wait", () => {
+    const one = handedBack([ONE]);
+    const two = handedBack([TWO]);
+    run("task", "approve", String(one));
+    run("task", "approve", String(two));
+    recordMergeWait(db, pr(one).id, HEAD, "checks");
+    expect(run("task", "show", String(one)).out).toContain(`  ${ONE}  open  approved at abc1234, waiting for CI\n`);
+    expect(run("task", "show", String(two)).out).toContain(`  ${TWO}  open  approved at abc1234, 2nd to merge\n`);
+    recordMerged(db, pr(one).id, HEAD);
+    expect(run("task", "show", String(one)).out).toContain(`  ${ONE}  merged  approved at abc1234\n`); // No place once merged.
+    expect(run("task", "show", String(two)).out).toContain(`  ${TWO}  open  approved at abc1234, next to merge\n`);
   });
 
   it("says a message withdrew the approval, and shows a dismissal's reason above the ask", () => {
@@ -494,30 +564,44 @@ describe("the page's API", () => {
     expect(await get(`${url}/api/tasks/${id}`)).toMatchObject({
       approved: false,
       dismissal: null,
-      pullRequests: [{ url: ONE, number: 1, state: "open", head: HEAD, approvedHead: null, approvedAt: null }],
+      pullRequests: [{ url: ONE, number: 1, state: "open", head: HEAD, approvedHead: null, approvedAt: null, queue: null }],
     });
+    expect(await get(`${url}/api/tasks`)).toMatchObject([{ id, approved: false, mergeQueue: null }]);
 
     expect(await post(`${url}/api/tasks/${id}/approve`, {})).toEqual({
       status: 200,
       body: {
         id,
         project: "default",
-        pullRequest: { url: ONE, number: 1, state: "open", head: HEAD, approvedHead: HEAD, approvedAt: expect.any(String) },
+        pullRequest: {
+          url: ONE,
+          number: 1,
+          state: "open",
+          head: HEAD,
+          approvedHead: HEAD,
+          approvedAt: expect.any(String),
+          queue: { place: 1, wait: null, words: "next to merge" },
+        },
       },
     });
     expect(await get(`${url}/api/asks`)).toEqual([]);
-    expect(await get(`${url}/api/tasks`)).toMatchObject([{ id, state: "attention", approved: true }]);
-    expect(await get(`${url}/api/tasks/${id}`)).toMatchObject({ approved: true, pullRequests: [{ approvedHead: HEAD }] });
+    recordMergeWait(db, pr(id).id, HEAD, "checks");
+    expect(await get(`${url}/api/tasks`)).toMatchObject([{ id, state: "attention", approved: true, mergeQueue: "waiting for CI" }]);
+    expect(await get(`${url}/api/tasks/${id}`)).toMatchObject({
+      approved: true,
+      pullRequests: [{ approvedHead: HEAD, queue: { place: 1, wait: "checks", words: "waiting for CI" } }],
+    });
     expect((await get(`${url}/api/status`)).counts).toEqual([{ state: "approved", count: 1 }]);
 
     dismissApproval(db, pr(id).id, HEAD, "the head moved");
     expect(await get(`${url}/api/asks`)).toMatchObject([{ taskId: id, dismissal: "the head moved" }]);
-    expect(await get(`${url}/api/tasks/${id}`)).toMatchObject({ approved: false, dismissal: "the head moved" });
+    expect(await get(`${url}/api/tasks/${id}`)).toMatchObject({ approved: false, dismissal: "the head moved", pullRequests: [{ queue: null }] });
+    expect(await get(`${url}/api/tasks`)).toMatchObject([{ id, mergeQueue: null }]);
 
     expect((await post(`${url}/api/tasks/${id}/approve`, { pr: 1 })).status).toBe(200);
     expect(await post(`${url}/api/tasks/${id}/unapprove`, { pr: 1 })).toMatchObject({
       status: 200,
-      body: { pullRequest: { approvedHead: null, approvedAt: null } },
+      body: { pullRequest: { approvedHead: null, approvedAt: null, queue: null } },
     });
     expect(await get(`${url}/api/tasks`)).toMatchObject([{ id, approved: false }]);
   });

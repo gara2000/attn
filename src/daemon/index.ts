@@ -22,6 +22,8 @@ import {
   listPullRequests,
   recordMerged,
   recordMergeRefusal,
+  recordMergeWait,
+  type MergeWait,
   askResolution,
   carryApproval,
   openAskFor,
@@ -861,6 +863,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     const now = listPullRequests(db, pr.taskId).find((p) => p.id === pr.id);
     if (now === undefined || now.state !== "open" || now.approvedHead !== head) return undefined;
     if (agents.has(pr.taskId) || getTask(db, pr.taskId).state === "doing") return undefined;
+    recordMergeWait(db, pr.id, head, "merging");
     try {
       await mergePullRequest(pr.url, head, ghCalls.signal);
     } catch (err) {
@@ -883,7 +886,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   }
 
   // Say once per change what the head of a queue waits for.
-  function waitAtHead(pr: PullRequest, wait: string): void {
+  function waitAtHead(pr: PullRequest, kind: MergeWait, wait: string): void {
+    // Recorded for the page, the card and `task show`: what the head of its queue waits for.
+    if (pr.approvedHead !== null) recordMergeWait(db, pr.id, pr.approvedHead, kind);
     if (waitingFor.get(pr.id) !== wait) say(`Task ${pr.taskId}: ${pullRequestName(pr.url)} waits to merge: ${wait}`);
     waitingFor.set(pr.id, wait);
   }
@@ -895,19 +900,20 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // be sent; a resolution already accepted at this approval that conflicts again dismisses it.
   function resolveAtHead(pr: PullRequest, head: string, base: string | undefined): void {
     const name = pullRequestName(pr.url);
-    if (pr.resolutionFrom === head) return waitAtHead(pr, RESOLVING);
+    if (pr.resolutionFrom === head) return waitAtHead(pr, "resolving", RESOLVING);
     if (pr.resolutionFrom !== null) {
       dismiss(pr, head, `${name} conflicts with its base again at ${shortHash(head)}, after its resolution: one resolution per approval`);
       return;
     }
-    if (base === undefined) return waitAtHead(pr, "it conflicts with its base, which GitHub has not named");
-    if (agents.has(pr.taskId)) return waitAtHead(pr, "it conflicts with its base, and its task's agent is running");
+    if (base === undefined) return waitAtHead(pr, "conflict", "it conflicts with its base, which GitHub has not named");
+    if (agents.has(pr.taskId)) return waitAtHead(pr, "conflict", "it conflicts with its base, and its task's agent is running");
     const result = askResolution(db, pr.id, head, resolutionAnswer(pr.url, head, base));
     if (result.asked) {
+      if (pr.approvedHead !== null) recordMergeWait(db, pr.id, pr.approvedHead, "resolving");
       waitingFor.set(pr.id, RESOLVING);
       say(`Task ${pr.taskId}: ${name} conflicts with its base at ${shortHash(head)}: agent sent to resolve it (ask ${result.label})`);
     } else if (result.reason === "working") {
-      waitAtHead(pr, "it conflicts with its base, and its task's agent is working");
+      waitAtHead(pr, "conflict", "it conflicts with its base, and its task's agent is working");
     } else if (result.reason !== "gone") {
       const why = result.reason === "failed" ? "the task failed" : "the task has no open question to answer";
       dismiss(pr, head, `${name} conflicts with its base at ${shortHash(head)}, and its agent cannot be sent to resolve it: ${why}`);
@@ -924,13 +930,13 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   async function checkResolution(pr: PullRequest, approved: string, head: string, base: string | undefined): Promise<string | undefined> {
     const name = pullRequestName(pr.url);
     if (agents.has(pr.taskId) || base === undefined) {
-      waitAtHead(pr, RESOLVING);
+      waitAtHead(pr, "resolving", RESOLVING);
       return undefined;
     }
     const task = getTask(db, pr.taskId);
     const ask = task.state === "attention" ? openAskFor(db, pr.taskId) : undefined;
     if (ask === undefined || ask.kind !== "handback") {
-      waitAtHead(pr, RESOLVING);
+      waitAtHead(pr, "resolving", RESOLVING);
       return undefined;
     }
     const dir = task.dir ?? process.cwd();
@@ -1010,18 +1016,18 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           continue;
         } else if (heads.has(pr.id)) {
           // `pr` was read before this round recorded the head: the same head means an earlier round saw it.
-          const wait =
+          const [kind, wait]: [MergeWait, string] | [undefined, undefined] =
             mergeable !== "mergeable"
-              ? "GitHub has not said yet whether it can be merged"
+              ? ["github", "GitHub has not said yet whether it can be merged"]
               : pendingChecks.length > 0
-                ? `checks are running (${pendingChecks.join(", ")})`
+                ? ["checks", `checks are running (${pendingChecks.join(", ")})`]
                 : pr.head !== head
-                  ? undefined // First seen: merged on the next round at the earliest, and not worth a line.
+                  ? [undefined, undefined] // First seen: merged on the next round at the earliest, and not worth a line.
                   : agents.has(pr.taskId)
-                    ? "its task's agent is running"
-                    : undefined;
-          if (wait !== undefined) {
-            waitAtHead(pr, wait);
+                    ? ["agent", "its task's agent is running"]
+                    : [undefined, undefined];
+          if (kind !== undefined) {
+            waitAtHead(pr, kind, wait);
           } else if (pr.head === head) {
             waitingFor.delete(pr.id);
             const ghFailure = await merge(pr, head);
