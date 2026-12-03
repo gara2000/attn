@@ -7,6 +7,8 @@ import {
   tellTask,
   listConversation,
   approvePullRequest,
+  mergeQueuePlaces,
+  queuePlaceWords,
   readyTask,
   claimNextReadyTask,
   closeTask,
@@ -1812,6 +1814,29 @@ describe("daemon and pull requests", () => {
         expect(said("approval dismissed")).toEqual([]);
       });
 
+      it("records what the head of the queue waits for, and the places move up as each merges", async () => {
+        const THREE = "https://github.com/acme/widgets/pull/3";
+        const places = () =>
+          inDb((db) => {
+            const all = mergeQueuePlaces(db);
+            return [1, 2, 3].map((id) => {
+              const place = all.get(prOf(id).id);
+              return place === undefined ? null : queuePlaceWords(place);
+            });
+          });
+        await handedBackEach(ONE, TWO, THREE);
+        await approve(1, 2, 3);
+        await until(() => places()[0] === "waiting for CI", "the head to wait for CI");
+        expect(places()).toEqual(["waiting for CI", "2nd to merge", "3rd to merge"]);
+        github({ [ONE]: green(HEAD), [TWO]: open(HEAD), [THREE]: open(HEAD) });
+        await until(() => stateOf(1).state === "done", "task 1 to be done");
+        await until(() => places()[1] === "waiting for CI", "the second to reach the head");
+        expect(places()).toEqual([null, "waiting for CI", "2nd to merge"]);
+        github({ [TWO]: green(HEAD), [THREE]: green(HEAD) });
+        await until(() => stateOf(3).state === "done", "task 3 to be done");
+        expect(places()).toEqual([null, null, null]);
+      });
+
       it("leaves a pull request behind a conflicting head of queue waiting, and merges another repository's meanwhile", async () => {
         await handedBackEach(ONE, TWO, OTHER);
         // The resolution's run, still at work: the head waits for it.
@@ -1826,6 +1851,12 @@ describe("daemon and pull requests", () => {
         expect(prOf(2)).toMatchObject({ state: "open", approvedHead: HEAD, resolutionFrom: null });
         expect(said("Task 2:").filter((l) => l.includes("resolve"))).toEqual([]);
         expect(said("approval dismissed")).toEqual([]);
+        // What the page, the card and `task show` say of the queue.
+        const words = inDb((db) => {
+          const places = mergeQueuePlaces(db);
+          return [1, 2].map((id) => queuePlaceWords(places.get(prOf(id).id)!));
+        });
+        expect(words).toEqual(["resolving conflicts", "2nd to merge"]);
       });
 
       it("dismisses for the failed check, and nudges for it alone, when the approved head of queue also conflicts", async () => {

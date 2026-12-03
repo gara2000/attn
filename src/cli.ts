@@ -37,6 +37,9 @@ import {
   pullRequestName,
   shortHash,
   waitsToMerge,
+  mergeQueuePlaces,
+  queuePlaceWords,
+  type QueuePlace,
   createTask,
   DefaultProjectError,
   EmptyMessageError,
@@ -1089,6 +1092,7 @@ async function main(argv: string[]): Promise<number> {
     let conversation;
     let pullRequests;
     let approved;
+    let places: Map<number, QueuePlace> = new Map();
     let docs;
     let creator;
     let dependsOn;
@@ -1103,6 +1107,7 @@ async function main(argv: string[]): Promise<number> {
       conversation = listConversation(db, task.id);
       pullRequests = listPullRequests(db, task.id);
       approved = waitsToMerge(db, task.id);
+      places = mergeQueuePlaces(db);
       docs = listDocs(db, { task: task.id });
     } catch (err) {
       if (!(err instanceof UnknownTaskError)) throw err;
@@ -1144,7 +1149,11 @@ async function main(argv: string[]): Promise<number> {
       lines.push(
         "Pull requests:",
         ...pullRequests.map(
-          (p) => `  ${p.url}  ${p.state}${p.approvedHead === null ? "" : `  approved at ${shortHash(p.approvedHead)}`}`,
+          (p) => {
+            const place = places.get(p.id);
+            const approval = p.approvedHead === null ? "" : `  approved at ${shortHash(p.approvedHead)}`;
+            return `  ${p.url}  ${p.state}${approval}${place === undefined ? "" : `, ${queuePlaceWords(place)}`}`;
+          },
         ),
       );
       if (approved) lines.push("Approved: waits to merge, not for you.");
