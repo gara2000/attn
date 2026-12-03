@@ -11,6 +11,8 @@ import {
   ApprovalRefusedError,
   approvePullRequest,
   askDeveloper,
+  askResolution,
+  carryApproval,
   claimNextReadyTask,
   closeTask,
   countOpenTasks,
@@ -88,9 +90,18 @@ describe("the schema step", () => {
     const before = db.prepare("SELECT * FROM pull_requests").all();
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 28 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 29 });
     expect(db.prepare("SELECT * FROM pull_requests").all()).toEqual(
-      before.map((row) => ({ ...row, head: null, base: null, approved_head: null, approved_at: null, merge_refused: null })),
+      before.map((row) => ({
+        ...row,
+        head: null,
+        base: null,
+        approved_head: null,
+        approved_at: null,
+        merge_refused: null,
+        resolution_from: null,
+        resolution_asked_at: null,
+      })),
     );
     expect(pr(id)).toMatchObject({ number: 1, head: null, base: null, approvedHead: null, approvedAt: null });
     expect(readdirSync(join(home, "backups"))[0]).toMatch(/^switch-v26-/);
@@ -151,6 +162,54 @@ describe("the merge queues (ADR 0009, decision 3)", () => {
     dismissApproval(db, pr(id).id, HEAD, "why");
     approvePullRequest(db, id);
     expect(recordMergeRefusal(db, pr(id).id, HEAD)).toBe("first");
+  });
+});
+
+describe("the resolution of a conflicting head of queue (task 103)", () => {
+  it("answers the open ask once per approval, carries the approval to the merge commit, and forgets with the approval", () => {
+    const id = handedBack();
+    expect(askResolution(db, pr(id).id, HEAD, "resolve")).toEqual({ asked: false, reason: "gone" }); // Not approved.
+    approvePullRequest(db, id);
+    expect(askResolution(db, pr(id).id, HEAD, "resolve")).toEqual({ asked: true, label: `${id}-1` });
+    expect(getTask(db, id).state).toBe("ready");
+    expect(pr(id)).toMatchObject({ approvedHead: HEAD, resolutionFrom: HEAD });
+    expect(pr(id).resolutionAskedAt).not.toBeNull();
+    expect(askResolution(db, pr(id).id, HEAD, "resolve")).toEqual({ asked: false, reason: "gone" }); // One attempt.
+    expect(carryApproval(db, pr(id).id, NEXT, HEAD, "main")).toBe(false); // Not the commit it started from.
+    expect(carryApproval(db, pr(id).id, HEAD, NEXT, "main")).toBe(true);
+    const approvedAt = pr(id).approvedAt;
+    expect(pr(id)).toMatchObject({ approvedHead: NEXT, resolutionFrom: HEAD, approvedAt });
+    expect(systemLines(id).at(-1)).toBe(
+      "Resolution of acme/widgets#1 accepted: merge commit def5678 of main on abc1234, the commit approved; the approval is carried to it",
+    );
+    expect(askResolution(db, pr(id).id, NEXT, "resolve")).toEqual({ asked: false, reason: "gone" });
+    dismissApproval(db, pr(id).id, NEXT, "why");
+    expect(pr(id)).toMatchObject({ approvedHead: null, resolutionFrom: null, resolutionAskedAt: null });
+  });
+
+  it("says why the agent cannot be sent: at work, failed, or no open question", () => {
+    const id = handedBack();
+    approvePullRequest(db, id);
+    db.prepare("UPDATE tasks SET state = 'doing' WHERE id = ?").run(id);
+    expect(askResolution(db, pr(id).id, HEAD, "resolve")).toEqual({ asked: false, reason: "working" });
+    db.prepare("UPDATE tasks SET state = 'failed' WHERE id = ?").run(id);
+    expect(askResolution(db, pr(id).id, HEAD, "resolve")).toEqual({ asked: false, reason: "failed" });
+    db.prepare("UPDATE tasks SET state = 'attention' WHERE id = ?").run(id);
+    tellTask(db, id, "an answer"); // Answers the open ask, and withdraws the approval.
+    approvePullRequest(db, id);
+    db.prepare("UPDATE tasks SET state = 'attention' WHERE id = ?").run(id);
+    expect(askResolution(db, pr(id).id, HEAD, "resolve")).toEqual({ asked: false, reason: "no-open-ask" });
+  });
+
+  it("claims the run of a resolution before an older answer and a new task", () => {
+    const other = handedBack([TWO], "question");
+    const id = handedBack();
+    createTask(db, "new", work);
+    tellTask(db, other, "an older answer");
+    approvePullRequest(db, id);
+    askResolution(db, pr(id).id, HEAD, "resolve");
+    expect(claimNextReadyTask(db)).toMatchObject({ id, resume: { answer: "resolve" } });
+    expect(claimNextReadyTask(db)).toMatchObject({ id: other });
   });
 });
 

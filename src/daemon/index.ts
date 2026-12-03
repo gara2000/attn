@@ -22,6 +22,9 @@ import {
   listPullRequests,
   recordMerged,
   recordMergeRefusal,
+  askResolution,
+  carryApproval,
+  openAskFor,
   pullRequestName,
   shortHash,
   tasksClosableByMerge,
@@ -63,12 +66,13 @@ import {
   isClean,
   removeWorktree,
   repositoryOf,
+  resolutionShape,
 } from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { GhError, MergeRefusedError, mergePullRequest, pullRequestStatus } from "./github.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions } from "./instructions.js";
-import { NO_ASK_PROMPT, RETRY_PROMPT, ciFailureAnswer, conflictAnswer, contextMessage, pauseMessage, resumePrompt, urgentMessage } from "./messages.js";
+import { NO_ASK_PROMPT, RETRY_PROMPT, ciFailureAnswer, contextMessage, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { askTitle, createNotifier, dismissalTitle, failureTitle } from "./notify.js";
 
@@ -838,8 +842,13 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // has finished with none failed, and never on the round its head is first seen: an
   // empty list of checks seconds after a push is not green. One merge per queue per
   // round at most. A check that failed on the approved commit dismisses the approval,
-  // at any place in the queue; so does a merge GitHub refuses twice in a row. A
-  // conflicting head of queue is left approved, and its queue waits behind it.
+  // at any place in the queue; so does a merge GitHub refuses twice in a row.
+  // A conflicting head of queue is resolved (task 103), and its queue waits for it: its
+  // agent is sent once per approval, by an automatic answer to its open ask, to merge
+  // the base in as one merge commit and hand back; the approval is then carried to that
+  // commit if it is one merge commit of the base on the approved commit, and dismissed
+  // if not. A pull request further back is left alone, whatever its conflicts, and one
+  // that is not approved is never sent back for conflicts.
   let ghFailing = false;
   // What each head of queue was last said to wait for: said when it changes, not every round.
   const waitingFor = new Map<number, string>();
@@ -873,6 +882,79 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     return undefined;
   }
 
+  // Say once per change what the head of a queue waits for.
+  function waitAtHead(pr: PullRequest, wait: string): void {
+    if (waitingFor.get(pr.id) !== wait) say(`Task ${pr.taskId}: ${pullRequestName(pr.url)} waits to merge: ${wait}`);
+    waitingFor.set(pr.id, wait);
+  }
+
+  const RESOLVING = "its agent is resolving the conflict";
+
+  // The head of its queue conflicts with its base at the approved commit `head`: send
+  // its agent to resolve it, once per approval, or dismiss the approval when it cannot
+  // be sent; a resolution already accepted at this approval that conflicts again dismisses it.
+  function resolveAtHead(pr: PullRequest, head: string, base: string | undefined): void {
+    const name = pullRequestName(pr.url);
+    if (pr.resolutionFrom === head) return waitAtHead(pr, RESOLVING);
+    if (pr.resolutionFrom !== null) {
+      dismiss(pr, head, `${name} conflicts with its base again at ${shortHash(head)}, after its resolution: one resolution per approval`);
+      return;
+    }
+    if (base === undefined) return waitAtHead(pr, "it conflicts with its base, which GitHub has not named");
+    if (agents.has(pr.taskId)) return waitAtHead(pr, "it conflicts with its base, and its task's agent is running");
+    const result = askResolution(db, pr.id, head, resolutionAnswer(pr.url, head, base));
+    if (result.asked) {
+      waitingFor.set(pr.id, RESOLVING);
+      say(`Task ${pr.taskId}: ${name} conflicts with its base at ${shortHash(head)}: agent sent to resolve it (ask ${result.label})`);
+    } else if (result.reason === "working") {
+      waitAtHead(pr, "it conflicts with its base, and its task's agent is working");
+    } else if (result.reason !== "gone") {
+      const why = result.reason === "failed" ? "the task failed" : "the task has no open question to answer";
+      dismiss(pr, head, `${name} conflicts with its base at ${shortHash(head)}, and its agent cannot be sent to resolve it: ${why}`);
+    }
+  }
+
+  // The head of a pull request whose agent was sent to resolve its conflicts moved to
+  // `head`: once the agent has handed back (its task in Attention on a hand-back, which
+  // is newer than the answer that sent it, and no agent process left), check that `head`
+  // is one merge commit of the base on the approved commit, fetched in the task's
+  // repository, and carry the approval to it, or dismiss it with the reason. Until then,
+  // and while the agent asks something else (task 104), it waits. Returns git's failure,
+  // said like gh's and tried again on the next round.
+  async function checkResolution(pr: PullRequest, approved: string, head: string, base: string | undefined): Promise<string | undefined> {
+    const name = pullRequestName(pr.url);
+    if (agents.has(pr.taskId) || base === undefined) {
+      waitAtHead(pr, RESOLVING);
+      return undefined;
+    }
+    const task = getTask(db, pr.taskId);
+    const ask = task.state === "attention" ? openAskFor(db, pr.taskId) : undefined;
+    if (ask === undefined || ask.kind !== "handback") {
+      waitAtHead(pr, RESOLVING);
+      return undefined;
+    }
+    const dir = task.dir ?? process.cwd();
+    const repo = await repositoryOf(dir);
+    if (repo === undefined) {
+      dismiss(pr, approved, `the resolution of ${name} cannot be checked: ${dir} is not in a git repository`);
+      return undefined;
+    }
+    let wrong: string | undefined;
+    try {
+      wrong = await resolutionShape(repo.root, head, approved, base);
+    } catch (err) {
+      return `git in ${repo.root}: ${(err as Error).message}`;
+    }
+    if (stopping) return undefined;
+    if (wrong !== undefined) {
+      dismiss(pr, approved, `the resolution of ${name} is not one merge commit of ${base} on ${shortHash(approved)}, the commit approved: ${wrong}`);
+    } else if (carryApproval(db, pr.id, approved, head, base)) {
+      waitingFor.delete(pr.id);
+      say(`Task ${pr.taskId}: resolution of ${name} accepted, merge commit ${shortHash(head)} of ${base} on ${shortHash(approved)}: the approval is carried to it`);
+    }
+    return undefined;
+  }
+
   const ghCalls = new AbortController();
   async function checkPullRequests(): Promise<void> {
     let failure: string | undefined;
@@ -901,6 +983,13 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         continue;
       }
       if (pr.approvedHead !== null && head !== undefined && head !== pr.approvedHead) {
+        if (pr.resolutionFrom === pr.approvedHead) {
+          // Pushed by the agent sent to resolve its conflicts: checked, not a move.
+          const gitFailure = await checkResolution(pr, pr.approvedHead, head, base ?? pr.base ?? undefined);
+          if (stopping) return;
+          failure ??= gitFailure;
+          continue;
+        }
         dismiss(
           pr,
           pr.approvedHead,
@@ -910,16 +999,19 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       if (pr.approvedHead !== null && head === pr.approvedHead) {
         const name = pullRequestName(pr.url);
         if (failedChecks.length > 0) {
+          // A conflict in the same round included: the failed check dismisses (ADR 0009).
           dismiss(
             pr,
             pr.approvedHead,
             `CI failed on ${name} at ${shortHash(head)}, the commit approved (${failedChecks.map((c) => c.name).join(", ")})`,
           );
+        } else if (heads.has(pr.id) && conflicting) {
+          resolveAtHead(pr, head, base ?? pr.base ?? undefined);
+          continue;
         } else if (heads.has(pr.id)) {
           // `pr` was read before this round recorded the head: the same head means an earlier round saw it.
-          const wait = conflicting
-            ? "it conflicts with its base"
-            : mergeable !== "mergeable"
+          const wait =
+            mergeable !== "mergeable"
               ? "GitHub has not said yet whether it can be merged"
               : pendingChecks.length > 0
                 ? `checks are running (${pendingChecks.join(", ")})`
@@ -929,8 +1021,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
                     ? "its task's agent is running"
                     : undefined;
           if (wait !== undefined) {
-            if (waitingFor.get(pr.id) !== wait) say(`Task ${pr.taskId}: ${name} waits to merge: ${wait}`);
-            waitingFor.set(pr.id, wait);
+            waitAtHead(pr, wait);
           } else if (pr.head === head) {
             waitingFor.delete(pr.id);
             const ghFailure = await merge(pr, head);
@@ -940,31 +1031,18 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           }
         }
       }
-      if (head === undefined || (failedChecks.length === 0 && !conflicting)) continue;
+      // A conflict alone sends nobody back (ADR 0009, decision 6): only failed checks nudge.
+      if (head === undefined || failedChecks.length === 0) continue;
       // An agent that has just asked may still be running: answering now would start
       // a second run on its session before the first is gone. The next round nudges.
       if (agents.has(pr.taskId)) continue;
-      // One nudge covers both problems when a pull request has them in the same round.
-      const result = nudgeForFailedChecks(db, pr.id, head, (n) =>
-        conflicting
-          ? conflictAnswer(pr.url, head, failedChecks, n, MAX_CI_NUDGES)
-          : ciFailureAnswer(pr.url, head, failedChecks, n, MAX_CI_NUDGES),
-      );
+      const result = nudgeForFailedChecks(db, pr.id, head, (n) => ciFailureAnswer(pr.url, head, failedChecks, n, MAX_CI_NUDGES));
       const names = failedChecks.map((c) => c.name).join(", ");
-      const problem = conflicting
-        ? `merge conflicts${failedChecks.length > 0 ? ` and CI failed (${names})` : ""} on ${pr.url}`
-        : `CI failed on ${pr.url} (${names})`;
       if (result.nudged) {
-        say(
-          `Task ${pr.taskId}: ${problem}, agent nudged (${result.nudge} of ${MAX_CI_NUDGES}, ask ${result.label})`,
-        );
+        say(`Task ${pr.taskId}: CI failed on ${pr.url} (${names}), agent nudged (${result.nudge} of ${MAX_CI_NUDGES}, ask ${result.label})`);
       } else if (result.reason === "limit-reached" && !leftFailing.has(pr.id)) {
         leftFailing.add(pr.id);
-        say(
-          conflicting
-            ? `Task ${pr.taskId}: still conflicting on ${pr.url}${failedChecks.length > 0 ? ` (CI failing: ${names})` : ""}, not nudged again (${MAX_CI_NUDGES} of ${MAX_CI_NUDGES})`
-            : `Task ${pr.taskId}: CI still failing on ${pr.url} (${names}), not nudged again (${MAX_CI_NUDGES} of ${MAX_CI_NUDGES})`,
-        );
+        say(`Task ${pr.taskId}: CI still failing on ${pr.url} (${names}), not nudged again (${MAX_CI_NUDGES} of ${MAX_CI_NUDGES})`);
       }
     }
     if (failure !== undefined && !ghFailing) {

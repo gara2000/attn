@@ -21,7 +21,7 @@ export const RETRY_PROMPT = `Your previous run on this task was interrupted befo
 // The prompt of the run Switch starts itself when the agent ended its turn without asking.
 export const NO_ASK_PROMPT = `Your turn ended without a call to the \`ask\` tool, so the developer was told nothing and Switch resumed you. If the work is not finished, continue it. If you were waiting for something (a background command, a check), wait for it inside your turn. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
 
-// How every answer Switch writes itself begins (the CI and conflict nudges). The
+// How every answer Switch writes itself begins (the CI nudge, the resolution of conflicts). The
 // store marks such an answer only by this text, so it is also how one is recognised.
 export const AUTOMATIC_ANSWER_START = "Automatic (Switch), not written by the developer:";
 
@@ -48,23 +48,14 @@ ${list}
 Read the failing logs (\`gh pr checks ${url}\`, then \`gh run view <run id> --log-failed\`), fix the cause on the same branch and push. Other checks may still have been running when this was sent, and you will not be told again about this commit, so wait for all of them to finish and fix every failure. Then report again with \`ask\`. This is automatic nudge ${nudge} of ${max} for this pull request${nudge >= max ? ": there will be no other, so if CI still fails, say so in your ask" : ""}.`;
 }
 
-// The answer Switch itself gives when a pull request conflicts with its base (the
-// conflict nudge), also naming the failed checks when some failed in the same round.
-// Its first line says the developer did not write it.
-export function conflictAnswer(
-  url: string,
-  head: string,
-  checks: { name: string; link?: string }[],
-  nudge: number,
-  max: number,
-): string {
-  const failed =
-    checks.length === 0
-      ? ""
-      : `\nChecks also failed on this commit:\n${checks.map((c) => `- ${c.name}${c.link ? `: ${c.link}` : ""}`).join("\n")}\nFix them too (\`gh pr checks ${url}\`, then \`gh run view <run id> --log-failed\`).\n`;
-  return `${AUTOMATIC_ANSWER_START} ${url} has merge conflicts with its base branch, at commit ${head.slice(0, 7)}.
-${failed}
-Merge the base branch into your branch (\`git fetch\`, then \`git merge origin/<base>\`), resolve the conflicts keeping both sides' intent, run the repository's checks, and push. Then report again with \`ask\`. You will not be told again about this commit. This is automatic nudge ${nudge} of ${max} for this pull request${nudge >= max ? ": there will be no other, so if the conflicts remain, say so in your ask" : ""}.`;
+// The answer Switch itself gives to the task's open ask when its approved pull request
+// conflicts with its base at the head of its merge queue (ADR 0009, task 103): resolve
+// it as one merge commit and hand back. Its first line says the developer did not write it.
+export function resolutionAnswer(url: string, approved: string, base: string): string {
+  const commit = approved.slice(0, 7);
+  return `${AUTOMATIC_ANSWER_START} the developer approved ${url} at commit ${commit} and it is next to merge, but it conflicts with its base branch ${base}.
+
+Merge the base branch into your branch as exactly one merge commit on top of ${commit}: \`git fetch origin\`, then \`git merge origin/${base}\`, with no other commit before or after it (no rebase, no squash, no separate fix-up commit: if a check fails because of the merge, amend the merge commit before pushing). Resolve the conflicts keeping both sides' intent, and change nothing else. Run the repository's checks, push, wait for the pull request's checks, then hand back with \`ask\`, kind \`handback\`, saying how you resolved each conflict. Switch then checks that the new head is one merge commit of ${base} on ${commit}, carries the approval to it and merges it once its checks are green; anything else dismisses the approval. This is the one attempt for this approval: if you cannot resolve it that way, push nothing and say so with \`ask\`.`;
 }
 
 // The fixed line over each message the developer sent as context (not an answer),
