@@ -65,10 +65,12 @@ The daemon owns:
   - `note`
 - The per-run tokens.
 - Each task's git worktree (created, reused, removed), on its own branch (deleted after the worktree) or, for a type that hands back a doc, detached with no branch and removed with whatever is in it.
-- The check of registered pull requests that closes a task once its pull request is merged and nudges its agent when a check fails on it or it has merge conflicts (answering the task's open ask itself).
+- The check of registered pull requests that closes a task once its pull request is merged and nudges its agent when a check fails on it (answering the task's open ask itself).
 - The dismissal of an approval, in that check and written once (`dismiss` in `src/daemon/index.ts`): when the head is no longer the approved commit, or the pull request was closed without merging, the core removes the approval and writes the line, and the daemon notifies.
 - The merge of an approved pull request (ADR 0009), in that check: the head of each queue (`mergeQueues` in the core: one per repository and base branch, oldest approval first, read from the database on every round) is merged at the approved commit once GitHub says it can be and every check on it has finished with none failed, never on the round its head is first seen.
-  A failed check on the approved commit, or a merge GitHub refused twice in a row, dismisses the approval; a conflicting head of queue waits.
+  A failed check on the approved commit, or a merge GitHub refused twice in a row, dismisses the approval.
+- The resolution of a conflicting head of queue (task 103), in that check: its agent is sent once per approval by an automatic answer to its open ask (`askResolution` in the core, `resolutionAnswer` in `src/daemon/messages.ts`), and its run is claimed before every other.
+  Once it has handed back, the new head is fetched and read in the task's repository (`resolutionShape` in `src/daemon/git.ts`); one merge commit of the base on the approved commit has the approval carried to it (`carryApproval`), anything else dismisses it.
 - The system notifications (an ask recorded, a task failed, an approval dismissed).
 - The page listener (`src/daemon/page.ts`: Hono on 127.0.0.1, port 4747 or `SWITCH_PORT`), serving:
   - the page's files
@@ -141,7 +143,7 @@ Its screens:
 - `Daemon → Core`
 - `Daemon → claude process` (started by the daemon, then talked to through `src/daemon/channel.ts`: lines on its standard input, its output read)
 - `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, edit_task and note tools, MCP over HTTP) → Core`
-- `Daemon → git` (worktrees, through `src/daemon/git.ts`)
+- `Daemon → git` (worktrees, and the fetch and reading of a resolution's merge commit, through `src/daemon/git.ts`)
 - `Daemon → gh` (pull request state, head, base branch and checks, read, and one call that writes, the merge of an approved pull request at the approved commit, all through `src/daemon/github.ts`)
 - `Daemon → notifier program` (through `src/daemon/notify.ts`)
 - `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`)

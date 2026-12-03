@@ -336,6 +336,12 @@ const MIGRATIONS: string[] = [
   // after a restart (NULL: none). It goes with the approval: approving, withdrawing
   // and dismissing each clear it.
   `ALTER TABLE pull_requests ADD COLUMN merge_refused TEXT`,
+  // The resolution of a conflicting head of queue (ADR 0009, task 103): the approved
+  // commit its agent was sent to resolve from, and when. Resolving while it is still
+  // the approved commit; resolved once the approval was carried to the merge commit.
+  // One attempt per approval: they go with the approval, as merge_refused does.
+  `ALTER TABLE pull_requests ADD COLUMN resolution_from TEXT;
+   ALTER TABLE pull_requests ADD COLUMN resolution_asked_at TEXT`,
 ];
 
 export function switchHome(): string {
@@ -1319,8 +1325,14 @@ export interface BusyDirectories {
   defaultDir?: string;
 }
 
+// Whether task `t` has a pull request whose agent was sent to resolve its conflicts and
+// has not yet had its resolution accepted (ADR 0009, task 103): its run holds a merge
+// queue, so its answer is claimed before every other.
+const RESOLVING = `EXISTS (SELECT 1 FROM pull_requests r WHERE r.task_id = t.id AND r.state = 'open'
+  AND r.resolution_from IS NOT NULL AND r.resolution_from = r.approved_head)`;
+
 // Take the next Ready task and set it Doing. Tasks with an answered, undelivered
-// ask go first (oldest answer first), then retried tasks (oldest first), then
+// ask go first (a resolution's first, then oldest answer first), then retried tasks (oldest first), then
 // tasks never started (oldest first). A resumed task keeps its session id. Its
 // answer is not stamped delivered here: that waits until the run ends by itself or
 // asks again (`markDelivered`, `askDeveloper`), so a run interrupted before the
@@ -1350,7 +1362,7 @@ export function claimNextReadyTask(
          FROM messages d JOIN messages q ON q.id = d.answers JOIN tasks t ON t.id = d.task_id
          WHERE t.state = 'ready' AND d.delivered_at IS NULL
            AND ${free}
-         ORDER BY d.created_at ASC, d.id ASC LIMIT 1`,
+         ORDER BY ${RESOLVING} DESC, d.created_at ASC, d.id ASC LIMIT 1`,
       )
       .get(...busyArgs) as
       | { id: number; task_id: number; seq: number; question: string; answer: string }
@@ -2265,6 +2277,10 @@ export interface PullRequest {
   approvedHead: string | null;
   /** When the approval was given; null when it is not approved. */
   approvedAt: string | null;
+  /** The approved commit a resolution of conflicts started from, at this approval; null when none was asked. */
+  resolutionFrom: string | null;
+  /** When that resolution was asked of the agent; null when none was. */
+  resolutionAskedAt: string | null;
 }
 
 interface PullRequestRow {
@@ -2277,9 +2293,23 @@ interface PullRequestRow {
   base: string | null;
   approved_head: string | null;
   approved_at: string | null;
+  resolution_from: string | null;
+  resolution_asked_at: string | null;
 }
 
-const PR_COLUMN_NAMES = ["id", "task_id", "url", "state", "created_at", "head", "base", "approved_head", "approved_at"];
+const PR_COLUMN_NAMES = [
+  "id",
+  "task_id",
+  "url",
+  "state",
+  "created_at",
+  "head",
+  "base",
+  "approved_head",
+  "approved_at",
+  "resolution_from",
+  "resolution_asked_at",
+];
 const PR_COLUMNS = PR_COLUMN_NAMES.join(", ");
 
 function toPullRequest(r: PullRequestRow): PullRequest {
@@ -2294,6 +2324,8 @@ function toPullRequest(r: PullRequestRow): PullRequest {
     base: r.base,
     approvedHead: r.approved_head,
     approvedAt: r.approved_at,
+    resolutionFrom: r.resolution_from,
+    resolutionAskedAt: r.resolution_asked_at,
   };
 }
 
@@ -2507,7 +2539,7 @@ export function approvePullRequest(
       );
     }
     if (pr.approvedHead === pr.head) return { task, pullRequest: pr, added: false };
-    db.prepare(`UPDATE pull_requests SET approved_head = ?, approved_at = ${NOW}, merge_refused = NULL WHERE id = ?`).run(pr.head, pr.id);
+    db.prepare(`UPDATE pull_requests SET approved_head = ?, approved_at = ${NOW}, merge_refused = NULL, resolution_from = NULL, resolution_asked_at = NULL WHERE id = ?`).run(pr.head, pr.id);
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(taskId, approvedLine(name, pr.head));
     return { task, pullRequest: listPullRequests(db, taskId).find((p) => p.id === pr.id)!, added: true };
   });
@@ -2520,7 +2552,7 @@ function withdrawApprovals(db: DatabaseSync, taskId: number, number: number | un
     (p) => p.approvedHead !== null && (number === undefined || p.number === number),
   );
   for (const pr of approved) {
-    db.prepare("UPDATE pull_requests SET approved_head = NULL, approved_at = NULL, merge_refused = NULL WHERE id = ?").run(pr.id);
+    db.prepare("UPDATE pull_requests SET approved_head = NULL, approved_at = NULL, merge_refused = NULL, resolution_from = NULL, resolution_asked_at = NULL WHERE id = ?").run(pr.id);
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(
       taskId,
       withdrawnLine(pullRequestName(pr.url), why),
@@ -2548,7 +2580,7 @@ export function withdrawApproval(
     );
     if (pr.approvedHead === null) throw new ApprovalRefusedError(`${pullRequestName(pr.url)} is not approved.`);
     withdrawApprovals(db, taskId, pr.number, " by you");
-    return { task, pullRequest: { ...pr, approvedHead: null, approvedAt: null } };
+    return { task, pullRequest: { ...pr, approvedHead: null, approvedAt: null, resolutionFrom: null, resolutionAskedAt: null } };
   });
 }
 
@@ -2567,7 +2599,7 @@ export function dismissApproval(
   return inTransaction(db, () => {
     const row = db
       .prepare(
-        `UPDATE pull_requests SET approved_head = NULL, approved_at = NULL, merge_refused = NULL
+        `UPDATE pull_requests SET approved_head = NULL, approved_at = NULL, merge_refused = NULL, resolution_from = NULL, resolution_asked_at = NULL
          WHERE id = ? AND approved_head IS NOT NULL AND (? IS NULL OR approved_head = ?) RETURNING task_id`,
       )
       .get(pullRequestId, approvedHead, approvedHead) as { task_id: number } | undefined;
@@ -2638,6 +2670,85 @@ export function recordMergeRefusal(
     if (row.merge_refused === approvedHead) return "second";
     db.prepare("UPDATE pull_requests SET merge_refused = ? WHERE id = ?").run(approvedHead, pullRequestId);
     return "first";
+  });
+}
+
+/** Why the agent of a conflicting head of queue could not be sent to resolve it, or was not yet. */
+export type ResolutionRefusal =
+  /** The approval is no longer of that commit, the pull request is not open, or a resolution was already asked at this approval. */
+  | "gone"
+  /** The task's agent is at work: asked again on a later round. */
+  | "working"
+  /** The task failed: its agent cannot be sent. */
+  | "failed"
+  /** The task has no open ask to answer (paused, or not waiting): its agent cannot be sent. */
+  | "no-open-ask";
+
+// Send the agent of an approved pull request that conflicts at the head of its queue
+// to resolve it (ADR 0009, task 103): answer the task's open ask with `answer`, the
+// task going to Ready as for any answer, and record the approved commit the resolution
+// starts from and when, together or not at all. One attempt per approval: refused once
+// asked at this approval. The CI nudges' count is not touched.
+export function askResolution(
+  db: DatabaseSync,
+  pullRequestId: number,
+  approvedHead: string,
+  answer: string,
+): { asked: true; label: string } | { asked: false; reason: ResolutionRefusal } {
+  return inTransaction(db, () => {
+    const pr = db
+      .prepare(
+        `SELECT p.task_id, p.resolution_from, t.state AS task_state FROM pull_requests p JOIN tasks t ON t.id = p.task_id
+         WHERE p.id = ? AND p.state = 'open' AND p.approved_head = ?`,
+      )
+      .get(pullRequestId, approvedHead) as
+      | { task_id: number; resolution_from: string | null; task_state: TaskState }
+      | undefined;
+    if (pr === undefined || pr.resolution_from !== null) return { asked: false, reason: "gone" };
+    if (pr.task_state === "doing") return { asked: false, reason: "working" };
+    if (pr.task_state === "failed") return { asked: false, reason: "failed" };
+    const ask =
+      pr.task_state === "attention"
+        ? (db
+            .prepare(`SELECT q.id, q.task_id, ${SEQ_Q} FROM messages q WHERE q.task_id = ? AND ${OPEN_Q}`)
+            .get(pr.task_id) as { id: number; task_id: number; seq: number } | undefined)
+        : undefined;
+    if (ask === undefined) return { asked: false, reason: "no-open-ask" };
+    const text = answer.trim();
+    if (text === "") throw new EmptyAnswerError();
+    storeAnswer(db, ask, text);
+    db.prepare(`UPDATE pull_requests SET resolution_from = ?, resolution_asked_at = ${NOW} WHERE id = ?`).run(
+      approvedHead,
+      pullRequestId,
+    );
+    return { asked: true, label: `${ask.task_id}-${ask.seq}` };
+  });
+}
+
+/** The line Switch writes in a task's conversation when it accepts a resolution and carries the approval to it. */
+const carriedLine = (name: string, from: string, to: string, base: string): string =>
+  `Resolution of ${name} accepted: merge commit ${shortHash(to)} of ${base} on ${shortHash(from)}, the commit approved; the approval is carried to it`;
+
+// Carry the approval of a pull request from `from`, the approved commit its resolution
+// started from, to `to`, the merge commit the daemon checked (ADR 0009, decision 1: the
+// only way a new head keeps an approval), with a line in the task's conversation. Its
+// time of approval, and so its place in the queue, is kept; the resolution stays
+// recorded, so a second one is not asked at this approval. Returns false, changing
+// nothing, when the approval is no longer that resolution's.
+export function carryApproval(db: DatabaseSync, pullRequestId: number, from: string, to: string, base: string): boolean {
+  return inTransaction(db, () => {
+    const row = db
+      .prepare(
+        `UPDATE pull_requests SET approved_head = ?, merge_refused = NULL
+         WHERE id = ? AND state = 'open' AND approved_head = ? AND resolution_from = ? RETURNING task_id, url`,
+      )
+      .get(to, pullRequestId, from, from) as { task_id: number; url: string } | undefined;
+    if (row === undefined) return false;
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(
+      row.task_id,
+      carriedLine(pullRequestName(row.url), from, to, base),
+    );
+    return true;
   });
 }
 
