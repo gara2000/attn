@@ -900,12 +900,24 @@ tail -f ~/.switch/daemon.log
   Switch answers its task's open ask itself (`Automatic (Switch), not written by the developer: the developer approved <url> at commit 1a2b3c4 and it is next to merge, but it conflicts with its base branch main.`), sending its agent to merge the base branch in as exactly one merge commit, resolve the conflicts, change nothing else, run the checks, push and hand back.
   The daemon logs `Task 4: acme/widgets#12 conflicts with its base at 1a2b3c4: agent sent to resolve it (ask 4-3)`, and that run is started before any other waiting run.
   Once the agent has handed back, the daemon fetches the new head in the task's repository and checks that it is one merge commit whose first parent is the commit you approved and whose second parent is a commit of the base branch.
-  If so, the approval is carried to it, with a line in the task's conversation (`Resolution of acme/widgets#12 accepted: merge commit 5d6e7f8 of main on 1a2b3c4, the commit approved; the approval is carried to it`), and it is merged once its checks are green, the task staying out of what waits for you meanwhile.
+  It then compares that merge commit with git's own merge of its two parents (`git merge-tree --write-tree`): outside the files git reports as conflicted, they must be the same.
+  If so, the approval is carried to it, and it is merged once its checks are green, the task staying out of what waits for you meanwhile.
+  The line this leaves in the task's conversation links the merge commit, since what the agent did inside the conflicted files is not checked: `Resolution of acme/widgets#12 accepted: merge commit 5d6e7f8 of main on 1a2b3c4, the commit approved; the approval is carried to it. Outside the conflicted files (src/a.ts) it is git's own merge; inside them it was not checked: https://github.com/acme/widgets/commit/5d6e7f8…`
   If not, the approval is dismissed with the reason, for example `… is not a merge commit`.
   The agent is sent once per approval: a resolved commit that conflicts again dismisses the approval, and so does a conflict when the agent cannot be sent (the task failed, or it has no open question).
   A resolution is not one of the 3 CI nudges and is not limited by them.
   An approved pull request further back in its queue, and one that is not approved, are left alone however much they conflict.
-  Until task 104, nothing checks what the merge commit changes besides the conflict, and a resolution whose agent asks a question instead of handing back keeps its place at the head: look at such merge commits.
+- A resolution that changes a file outside the conflicted ones is dismissed, showing the difference in the task's conversation: the files on the first line (which the notification and `switch ask list` show), then the merge commit's link and the diff from git's own merge, cut past 3000 characters with the `git diff` command that shows all of it in the task's repository.
+  For example `Approval dismissed: the resolution of acme/widgets#12 changes 1 file outside the conflict: test/a.test.ts`.
+  Look at the diff, then approve again (the merge commit is now the head) or answer the agent.
+  On this repository's history about 1 resolution in 4 does this, mostly a test adapted to both sides.
+- An agent sent to resolve that does not hand back a resolution has the approval dismissed, the question it asked staying open for you: `Approval dismissed: its agent did not hand back a resolution of acme/widgets#12: it asked a question instead, left open for you (ask 4-5)`.
+  So do a task that failed or was paused during the resolution, and a hand-back that pushed nothing while the pull request still conflicts.
+- Checks that have not finished 30 minutes after the pull request reached the head of its queue with nothing else to wait for dismiss the approval: `Approval dismissed: checks on acme/widgets#12 have not finished 30 minutes after it reached the head of its queue, at 1a2b3c4 (ci)`.
+  The time is kept in the store, so a restart does not reset it, and it starts again on a resolution's merge commit.
+  A flaky or stuck CI therefore dismisses like a failure: approving again is one action, and nothing is re-run for you.
+- After any dismissal the next approved pull request of the queue is its head, and is merged or resolved on the same or the next check.
+- How often resolutions are dismissed is recorded only in those lines; to count them, run `sqlite3 ~/.switch/switch.db "SELECT body LIKE 'Approval dismissed: the resolution of % outside the conflict%', count(*) FROM messages WHERE kind = 'system' AND (body LIKE 'Resolution of % accepted:%' OR body LIKE 'Approval dismissed: the resolution of % outside the conflict%') GROUP BY 1"` (1: dismissed for a change outside the conflict, 0: accepted).
 - A branch that does not conflict is never brought up to date with its base before merging.
 - A check that failed on the approved commit dismisses the approval, wherever the pull request is in its queue: `Approval dismissed: CI failed on acme/widgets#12 at 1a2b3c4, the commit approved (ci)`.
   The agent is then sent back for the failed check as for any pull request.

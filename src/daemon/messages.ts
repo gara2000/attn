@@ -1,6 +1,7 @@
 // Every text Switch writes to an agent besides its instructions (instructions.ts):
 // the prompts of resumed and retried runs, the answers Switch gives itself, and the
-// lines over the developer's messages.
+// lines over the developer's messages; and the reason of a dismissal too long to write inline.
+import { commitLink, pullRequestName } from "../core/index.js";
 
 // The prompt of a resumed run: the question the agent asked, then the developer's answer.
 export function resumePrompt(question: string, answer: string): string {
@@ -89,4 +90,34 @@ export function pauseMessage(body: string): string {
 // prompt: the heading, then what the developer wrote.
 export function contextMessage(body: string): string {
   return `${CONTEXT_MESSAGE_HEADING}\n\n${body}`;
+}
+
+/** How much of the diff outside the conflict a dismissal shows, in characters. */
+export const OUTSIDE_DIFF_MAX = 3000;
+
+// The reason of the dismissal of a resolution that differs from git's automatic merge
+// of its parents outside the files git reports as conflicted (ADR 0009, decision 5):
+// on its first line, which a notification shows, the files; then the merge commit's
+// link, and the diff from git's merge to the resolution, cut at a line past
+// OUTSIDE_DIFF_MAX characters with the command that shows all of it, in the repository.
+export function outsideConflictReason(
+  url: string,
+  merge: string,
+  difference: { tree: string; conflicted: string[]; outside: string[]; diff: string },
+): string {
+  const { tree, conflicted, outside, diff } = difference;
+  const files = `${outside.length} file${outside.length === 1 ? "" : "s"}`;
+  const where = conflicted.length === 0 ? "git merges cleanly" : `the conflicted files are ${conflicted.join(", ")}`;
+  let shown = diff.trimEnd();
+  let cut = "";
+  if (shown.length > OUTSIDE_DIFF_MAX) {
+    const end = shown.lastIndexOf("\n", OUTSIDE_DIFF_MAX);
+    shown = shown.slice(0, end > 0 ? end : OUTSIDE_DIFF_MAX);
+    cut = `\n… cut at ${OUTSIDE_DIFF_MAX} characters; all of it, in the task's repository: git diff ${tree} ${merge}`;
+  }
+  return (
+    `the resolution of ${pullRequestName(url)} changes ${files} outside the conflict: ${outside.join(", ")}\n` +
+    `Compared with git's own merge of its parents (${where}), merge commit ${commitLink(url, merge) ?? merge}:\n` +
+    `${shown}${cut}`
+  );
 }

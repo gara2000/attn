@@ -16,8 +16,11 @@ export const ASKS_TABLE = `CREATE TABLE asks (
     delivered_at TEXT
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
+/** Takes a database at the current version back to before step 30, which added the time a head of queue started waiting for its checks. */
+export const BEFORE_CHECKS_WAIT = `ALTER TABLE pull_requests DROP COLUMN checks_wait_from; PRAGMA user_version = 29;`;
+
 /** Takes a database at the current version back to before step 29, which added the resolution of conflicts to pull requests. */
-export const BEFORE_RESOLUTION = `ALTER TABLE pull_requests DROP COLUMN resolution_from; ALTER TABLE pull_requests DROP COLUMN resolution_asked_at; PRAGMA user_version = 28;`;
+export const BEFORE_RESOLUTION = `${BEFORE_CHECKS_WAIT} ALTER TABLE pull_requests DROP COLUMN resolution_from; ALTER TABLE pull_requests DROP COLUMN resolution_asked_at; PRAGMA user_version = 28;`;
 
 /** Takes a database at the current version back to before step 27, which added the head, the base and the approval to pull requests. */
 export const BEFORE_APPROVAL = `${BEFORE_RESOLUTION} ALTER TABLE pull_requests DROP COLUMN merge_refused; ALTER TABLE pull_requests DROP COLUMN head; ALTER TABLE pull_requests DROP COLUMN base;

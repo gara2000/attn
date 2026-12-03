@@ -20,6 +20,7 @@ import {
   openAskFor,
   openDatabase,
   retryTask,
+  CHECKS_TIME_LIMIT_MS,
   resumedWithoutAskLine,
   type Task,
 } from "../src/core/index.js";
@@ -46,6 +47,8 @@ import {
   pauseMessage,
   contextMessage,
   resumePrompt,
+  outsideConflictReason,
+  OUTSIDE_DIFF_MAX,
 } from "../src/daemon/messages.js";
 
 const codeRoutine = (branch: string) => assembleRoutine(CODE_ROUTINE, branch);
@@ -1811,7 +1814,8 @@ describe("daemon and pull requests", () => {
 
       it("leaves a pull request behind a conflicting head of queue waiting, and merges another repository's meanwhile", async () => {
         await handedBackEach(ONE, TWO, OTHER);
-        runs({ ask: "still resolving", askKind: "question" }); // The resolution's run, which asks a question: it stays at the head (task 104).
+        // The resolution's run, still at work: the head waits for it.
+        runs(...[ONE, TWO, OTHER].map((l) => ({ pullRequests: [l], ask: "ready to check", askKind: "handback" })), { sleepMs: 30_000 });
         await approve(1, 2, 3);
         github({ [ONE]: green(HEAD, { mergeable: "CONFLICTING" }), [TWO]: green(HEAD, { mergeable: "CONFLICTING" }), [OTHER]: green(HEAD) });
         await until(() => stateOf(3).state === "done", "task 3 to be done");
@@ -1946,6 +1950,35 @@ describe("daemon and pull requests", () => {
         expect(waitingForYou()).toEqual([[1, reason]]);
       });
 
+      it("dismisses the approval when its checks have not finished 30 minutes after it reached the head, and merges the next (task 104)", async () => {
+        await handedBackEach(ONE, TWO);
+        await approve(1, 2);
+        github({ [ONE]: open(HEAD), [TWO]: green(HEAD) });
+        await until(says("Task 1: acme/widgets#1 waits to merge: checks are running (ci)"), "the head to wait for its checks");
+        const since = prOf(1).checksWaitFrom!;
+        expect(Date.now() - Date.parse(since)).toBeLessThan(CHECKS_TIME_LIMIT_MS);
+        await rounds(10);
+        // Recorded once: later rounds keep the time it reached the head.
+        expect(prOf(1)).toMatchObject({ approvedHead: HEAD, checksWaitFrom: since });
+        expect(prOf(2).checksWaitFrom).toBeNull(); // Behind the head: no clock.
+        // Just under the limit: still waiting.
+        const ago = (ms: number) => inDb((db) =>
+          db.prepare("UPDATE pull_requests SET checks_wait_from = ? WHERE id = ?").run(new Date(Date.now() - ms).toISOString(), prOf(1).id),
+        );
+        ago(CHECKS_TIME_LIMIT_MS - 60_000);
+        await rounds(10);
+        expect(prOf(1).approvedHead).toBe(HEAD);
+        ago(CHECKS_TIME_LIMIT_MS + 60_000);
+        const reason = "checks on acme/widgets#1 have not finished 30 minutes after it reached the head of its queue, at abc1234 (ci)";
+        await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
+        expect(linesOf(1).at(-1)).toBe(`Approval dismissed: ${reason}`);
+        expect(prOf(1).checksWaitFrom).toBeNull();
+        await until(() => notifications().some(([title]) => title === "Switch — task 1: approval dismissed"), "the notification");
+        expect(waitingForYou()).toEqual([[1, reason]]);
+        await until(() => stateOf(2).state === "done", "task 2, next in the queue, to be merged");
+        expect(merges()).toEqual([["pr", "merge", TWO, "--merge", "--match-head-commit", HEAD]]);
+      });
+
       it("dismisses nothing when gh itself fails to merge: said once, and merged once gh works", async () => {
         await handedBackEach(ONE);
         await approve(1);
@@ -2061,14 +2094,17 @@ describe("daemon and pull requests", () => {
         github({ [ONE]: "MERGED", [TWO]: at(h2!, { mergeable: "CONFLICTING" }), [THREE]: at(h3!, { mergeable: "CONFLICTING" }) });
 
         await until(says("Task 2: acme/widgets#2 conflicts with its base at " + h2!.slice(0, 7) + ": agent sent to resolve it"), "task 2's resolution");
+        // What the agent does before it hands back: push its merge commit.
+        const m2 = resolve("pr2", h2!);
+        github({ [ONE]: "MERGED", [TWO]: at(m2, { statusCheckRollup: RUNNING }), [THREE]: at(h3!, { mergeable: "CONFLICTING" }) });
         await until(waiting(2), "task 2 to hand back");
         expect(resolutionsOf(2)).toEqual([resolutionAnswer(TWO, h2!, "develop")]);
         expect(resolutionsOf(3)).toEqual([]); // Behind the head: left alone.
-        const m2 = resolve("pr2", h2!);
-        github({ [ONE]: "MERGED", [TWO]: at(m2, { statusCheckRollup: RUNNING }), [THREE]: at(h3!, { mergeable: "CONFLICTING" }) });
         await until(() => prOf(2).approvedHead === m2, "the approval to be carried");
+        // Shown after the fact: what was not checked, and where to look at it.
         expect(linesOf(2).at(-1)).toBe(
-          `Resolution of acme/widgets#2 accepted: merge commit ${m2.slice(0, 7)} of develop on ${h2!.slice(0, 7)}, the commit approved; the approval is carried to it`,
+          `Resolution of acme/widgets#2 accepted: merge commit ${m2.slice(0, 7)} of develop on ${h2!.slice(0, 7)}, the commit approved; the approval is carried to it. ` +
+            `Outside the conflicted files (f.txt) it is git's own merge; inside them it was not checked: https://github.com/acme/widgets/commit/${m2}`,
         );
         // Its checks are waited for, out of the Attention queue.
         await until(says(`Task 2: acme/widgets#2 waits to merge: checks are running (ci)`), "the checks to be waited for");
@@ -2079,9 +2115,9 @@ describe("daemon and pull requests", () => {
         mergeIntoDevelop(m2);
 
         await until(says("Task 3: acme/widgets#3 conflicts with its base"), "task 3's resolution");
-        await until(waiting(3), "task 3 to hand back");
         const m3 = resolve("pr3", h3!);
         github({ [ONE]: "MERGED", [TWO]: "MERGED", [THREE]: at(m3) });
+        await until(waiting(3), "task 3 to hand back");
         await until(() => stateOf(3).state === "done", "task 3 to be done");
 
         expect(merges().map((c) => [c[2], c[5]])).toEqual([[ONE, h1], [TWO, m2], [THREE, m3]]);
@@ -2093,15 +2129,18 @@ describe("daemon and pull requests", () => {
         expect(said("agent nudged")).toEqual([]);
       });
 
-      // Task 1 approved at its commit, develop moved under it, its agent sent to resolve and handed back.
-      async function sentToResolve(): Promise<string> {
+      // Task 1 approved at its commit, develop moved under it, its agent sent to resolve,
+      // pushing what `push` returns (from the approved commit), then handing back.
+      async function sentToResolve(push: (approved: string) => string): Promise<{ h1: string; pushed: string }> {
         const [h1] = await approvedEach(ONE);
         const other = commit("other", base, "other\n");
         mergeIntoDevelop(other);
         github({ [ONE]: at(h1!, { mergeable: "CONFLICTING" }) });
         await until(says("Task 1: acme/widgets#1 conflicts with its base"), "the resolution to be asked");
+        const pushed = push(h1!);
+        github({ [ONE]: at(pushed, pushed === h1 ? { mergeable: "CONFLICTING" } : {}) });
         await until(waiting(1), "task 1 to hand back");
-        return h1!;
+        return { h1: h1!, pushed };
       }
       const dismissedWith = async (reason: string) => {
         await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
@@ -2112,56 +2151,146 @@ describe("daemon and pull requests", () => {
       };
 
       it("dismisses the approval when the new head is not a merge commit", async () => {
-        const h1 = await sentToResolve();
-        const m = resolve("pr1", h1);
-        git(scratch, "commit", "-q", "--allow-empty", "-m", "more");
-        git(scratch, "push", "-q", "origin", "pr1");
-        const after = git(scratch, "rev-parse", "HEAD");
-        github({ [ONE]: at(after) });
+        const { h1, pushed } = await sentToResolve((h1) => {
+          resolve("pr1", h1);
+          git(scratch, "commit", "-q", "--allow-empty", "-m", "more");
+          git(scratch, "push", "-q", "origin", "pr1");
+          return git(scratch, "rev-parse", "HEAD");
+        });
         await dismissedWith(
-          `the resolution of acme/widgets#1 is not one merge commit of develop on ${h1.slice(0, 7)}, the commit approved: ${after.slice(0, 7)} is not a merge commit`,
+          `the resolution of acme/widgets#1 is not one merge commit of develop on ${h1.slice(0, 7)}, the commit approved: ${pushed.slice(0, 7)} is not a merge commit`,
         );
-        expect(m).not.toBe(after);
       });
 
       it("dismisses the approval when the merge's second parent is not a commit of the base branch", async () => {
-        const h1 = await sentToResolve();
-        const stray = commit("stray", base, "stray\n");
-        git(scratch, "checkout", "-q", "-B", "pr1", h1);
-        try {
-          git(scratch, "merge", "-q", stray, "-m", "wrong merge");
-        } catch {
-          writeFileSync(join(scratch, "f.txt"), "both\n");
-          git(scratch, "commit", "-q", "-am", "wrong merge");
-        }
-        git(scratch, "push", "-q", "-f", "origin", "pr1");
-        const wrong = git(scratch, "rev-parse", "HEAD");
-        github({ [ONE]: at(wrong) });
+        let stray = "";
+        const { h1, pushed } = await sentToResolve((h1) => {
+          stray = commit("stray", base, "stray\n");
+          git(scratch, "checkout", "-q", "-B", "pr1", h1);
+          try {
+            git(scratch, "merge", "-q", stray, "-m", "wrong merge");
+          } catch {
+            writeFileSync(join(scratch, "f.txt"), "both\n");
+            git(scratch, "commit", "-q", "-am", "wrong merge");
+          }
+          git(scratch, "push", "-q", "-f", "origin", "pr1");
+          return git(scratch, "rev-parse", "HEAD");
+        });
         await dismissedWith(
-          `the resolution of acme/widgets#1 is not one merge commit of develop on ${h1.slice(0, 7)}, the commit approved: the second parent of ${wrong.slice(0, 7)}, ${stray.slice(0, 7)}, is not a commit of develop`,
+          `the resolution of acme/widgets#1 is not one merge commit of develop on ${h1.slice(0, 7)}, the commit approved: the second parent of ${pushed.slice(0, 7)}, ${stray.slice(0, 7)}, is not a commit of develop`,
         );
       });
 
       it("dismisses the approval when the merge is not on the approved commit", async () => {
-        const h1 = await sentToResolve();
-        const before = commit("pr1", h1, "extra\n");
-        const m = resolve("pr1", before);
-        github({ [ONE]: at(m) });
+        let before = "";
+        const { h1, pushed } = await sentToResolve((h1) => {
+          before = commit("pr1", h1, "extra\n");
+          return resolve("pr1", before);
+        });
         await dismissedWith(
-          `the resolution of acme/widgets#1 is not one merge commit of develop on ${h1.slice(0, 7)}, the commit approved: the first parent of ${m.slice(0, 7)} is ${before.slice(0, 7)}, not ${h1.slice(0, 7)}, the commit approved`,
+          `the resolution of acme/widgets#1 is not one merge commit of develop on ${h1.slice(0, 7)}, the commit approved: the first parent of ${pushed.slice(0, 7)} is ${before.slice(0, 7)}, not ${h1.slice(0, 7)}, the commit approved`,
         );
       });
 
       it("dismisses the approval when the resolved commit conflicts again: one resolution per approval", async () => {
-        const h1 = await sentToResolve();
-        const m = resolve("pr1", h1);
-        github({ [ONE]: at(m, { statusCheckRollup: RUNNING }) });
+        const { pushed: m } = await sentToResolve((h1) => resolve("pr1", h1));
         await until(() => prOf(1).approvedHead === m, "the approval to be carried");
         github({ [ONE]: at(m, { mergeable: "CONFLICTING" }) });
         await dismissedWith(
           `acme/widgets#1 conflicts with its base again at ${m.slice(0, 7)}, after its resolution: one resolution per approval`,
         );
         expect(resolutionsOf(1)).toHaveLength(1);
+      });
+
+      describe("its guardrails (task 104)", () => {
+        // Tasks 1 and 2 approved in that order, 2 green behind 1, whose resolution run does
+        // what `resolutionRun` says; develop moved under 1 so it conflicts, and its agent sent.
+        async function headSentToResolve(resolutionRun: object): Promise<{ h1: string; h2: string }> {
+          const [h1, h2] = await approvedEach(ONE, TWO);
+          runs(
+            { pullRequests: [ONE], ask: "ready to check", askKind: "handback" },
+            { pullRequests: [TWO], ask: "ready to check", askKind: "handback" },
+            resolutionRun,
+          );
+          mergeIntoDevelop(commit("other", base, "other\n"));
+          github({ [ONE]: at(h1!, { mergeable: "CONFLICTING" }), [TWO]: at(h2!) });
+          await until(says("Task 1: acme/widgets#1 conflicts with its base"), "the resolution to be asked");
+          return { h1: h1!, h2: h2! };
+        }
+        // The approval of task 1 dismissed with `reason` (its line, a notification), and the
+        // next of its queue, task 2, merged meanwhile.
+        const dismissedThenNext = async (reason: string, h2: string) => {
+          await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
+          expect(linesOf(1).filter((l) => l.startsWith("Approval dismissed"))).toEqual([`Approval dismissed: ${reason}`]);
+          await until(() => notifications().some(([title]) => title === "Switch — task 1: approval dismissed"), "the notification");
+          await until(() => stateOf(2).state === "done", "task 2, next in the queue, to be merged");
+          expect(merges().map((c) => [c[2], c[5]])).toEqual([[TWO, h2]]);
+          expect(prOf(1).state).toBe("open");
+        };
+
+        it("dismisses a resolution that changes a file outside the conflict, showing the files, the diff and the merge commit", async () => {
+          const { h2 } = await headSentToResolve({ ask: "resolved", askKind: "handback" });
+          // The agent merges, then also edits g.txt, outside the conflict, in the same merge commit.
+          git(scratch, "fetch", "-q", "origin");
+          git(scratch, "checkout", "-q", "-B", "pr1", prOf(1).approvedHead!);
+          try {
+            git(scratch, "merge", "-q", "--no-commit", "origin/develop");
+          } catch {
+            writeFileSync(join(scratch, "f.txt"), "both\n");
+          }
+          writeFileSync(join(scratch, "g.txt"), "not asked for\n");
+          git(scratch, "add", "f.txt", "g.txt");
+          git(scratch, "commit", "-q", "-m", "resolve, and more");
+          git(scratch, "push", "-q", "-f", "origin", "pr1");
+          const m = git(scratch, "rev-parse", "HEAD");
+          github({ [ONE]: at(m), [TWO]: at(h2) });
+          await until(waiting(1), "task 1 to hand back");
+          await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
+          const reason = linesOf(1).at(-1)!.slice("Approval dismissed: ".length);
+          const [first, second, ...diff] = reason.split("\n");
+          expect(first).toBe("the resolution of acme/widgets#1 changes 1 file outside the conflict: g.txt");
+          expect(second).toBe(
+            `Compared with git's own merge of its parents (the conflicted files are f.txt), merge commit https://github.com/acme/widgets/commit/${m}:`,
+          );
+          expect(diff).toContain("+++ b/g.txt");
+          expect(diff).toContain("+not asked for");
+          expect(diff.join("\n")).not.toContain("f.txt");
+          expect(waitingForYou()).toEqual([[1, reason]]);
+          await dismissedThenNext(reason, h2);
+          // The notification says the first line: the files.
+          expect(notifications().find(([title]) => title === "Switch — task 1: approval dismissed")![1]).toBe(firstLine(reason));
+        });
+
+        it("dismisses when the agent asks a question instead of handing back, the question left open", async () => {
+          const { h2 } = await headSentToResolve({ ask: "Which side should win?" });
+          const reason = "its agent did not hand back a resolution of acme/widgets#1: it asked a question instead, left open for you (ask 1-2)";
+          await dismissedThenNext(reason, h2);
+          expect(stateOf(1).state).toBe("attention");
+          expect(inDb((db) => listOpenAsks(db).map((a) => [a.taskId, a.question, a.dismissal]))).toEqual([
+            [1, "Which side should win?", reason],
+          ]);
+        });
+
+        it("dismisses when the task fails during the resolution", async () => {
+          const { h2 } = await headSentToResolve({ exit: 3 });
+          await dismissedThenNext("its agent did not hand back a resolution of acme/widgets#1: the task failed (exit code 3)", h2);
+          expect(stateOf(1).state).toBe("failed");
+        });
+
+        it("dismisses when the agent hands back with nothing pushed and the conflict still there", async () => {
+          const { h1, h2 } = await headSentToResolve({ ask: "could not", askKind: "handback" });
+          await dismissedThenNext(
+            `its agent handed back, but acme/widgets#1 still conflicts with its base at ${h1.slice(0, 7)}, the commit approved: no resolution was pushed`,
+            h2,
+          );
+        });
+
+        it("dismisses when the task is paused during the resolution", async () => {
+          const { h2 } = await headSentToResolve({ sleepMs: 30_000 });
+          await until(() => stateOf(1).state === "doing", "the resolution's run");
+          inDb((db) => requestPause(db, 1));
+          await dismissedThenNext("its agent did not hand back a resolution of acme/widgets#1: the task was paused", h2);
+        });
       });
 
       it("carries on after a restart in the middle of a resolution", async () => {
@@ -2175,15 +2304,15 @@ describe("daemon and pull requests", () => {
         mergeIntoDevelop(other);
         github({ [ONE]: at(h1!, { mergeable: "CONFLICTING" }) });
         await until(says("Task 1: acme/widgets#1 conflicts with its base"), "the resolution to be asked");
-        await until(() => records().filter((r) => r.event === "start").length === 2, "the resolution's run");
+        await until(() => records().filter((r) => r.event === "start")[1]?.prompt !== undefined, "the resolution's run to take its prompt");
         await daemons.pop()!.stop();
+        const m = resolve("pr1", h1!); // Pushed before the run that hands back.
+        github({ [ONE]: at(m) });
         await start();
         await until(
           () => records().filter((r) => r.event === "ask").length === 2 && stateOf(1).state === "attention",
           "task 1 to hand back",
         );
-        const m = resolve("pr1", h1!);
-        github({ [ONE]: at(m) });
         await until(() => stateOf(1).state === "done", "task 1 to be done");
         expect(merges().map((c) => c[5])).toEqual([m]);
         expect(resolutionsOf(1)).toHaveLength(1);
@@ -3706,5 +3835,37 @@ describe("daemon and an agent that stops without asking", () => {
     expect(starts()).toHaveLength(1);
     expect(stateOf(1).state).toBe("attention");
     expect(said("retried automatically")).toBe(0);
+  });
+});
+
+describe("the reason of a resolution dismissed for a change outside the conflict (task 104)", () => {
+  const MERGE = "def5678" + "1".repeat(33);
+  const TREE = "0123456" + "2".repeat(33);
+  it("cuts a long diff at a line past OUTSIDE_DIFF_MAX characters, with the command that shows all of it", () => {
+    const line = "+" + "x".repeat(99);
+    const diff = Array.from({ length: 100 }, () => line).join("\n") + "\n";
+    const reason = outsideConflictReason("https://github.com/acme/widgets/pull/1", MERGE, {
+      tree: TREE,
+      conflicted: [],
+      outside: ["a.ts", "b.ts"],
+      diff,
+    });
+    const [first, second, ...rest] = reason.split("\n");
+    expect(first).toBe("the resolution of acme/widgets#1 changes 2 files outside the conflict: a.ts, b.ts");
+    expect(second).toBe(`Compared with git's own merge of its parents (git merges cleanly), merge commit https://github.com/acme/widgets/commit/${MERGE}:`);
+    expect(rest.slice(0, -1).every((l) => l === line)).toBe(true);
+    expect(rest.slice(0, -1).join("\n").length).toBeLessThanOrEqual(OUTSIDE_DIFF_MAX);
+    expect(rest.length - 1).toBe(Math.floor((OUTSIDE_DIFF_MAX + 1) / 101));
+    expect(rest.at(-1)).toBe(`… cut at ${OUTSIDE_DIFF_MAX} characters; all of it, in the task's repository: git diff ${TREE} ${MERGE}`);
+  });
+
+  it("keeps a short diff whole", () => {
+    const reason = outsideConflictReason("https://github.com/acme/widgets/pull/1", MERGE, {
+      tree: TREE,
+      conflicted: ["f.txt"],
+      outside: ["g.txt"],
+      diff: "+one\n",
+    });
+    expect(reason.split("\n").slice(2)).toEqual(["+one"]);
   });
 });

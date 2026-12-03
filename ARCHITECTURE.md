@@ -30,6 +30,7 @@ Core owns:
 - The check of a typed task's hand-back (a registered pull request, a task doc `Findings`, or a task doc `Decision` or titled `ADR…`) and of a pull request registered on a type that hands back none.
 - The merge queues, worked out from the approvals on each read, and the first refusal of a merge, remembered on the pull request's row.
 - The approval of a pull request (ADR 0009): on the pull request's row, the head commit and base branch last seen and the commit approved, with what refuses, withdraws and dismisses it, each a `system` line in the task's conversation.
+  The row also keeps when the approved commit first waited at the head of its queue for its checks alone (`checks_wait_from`).
 - The Attention rule, decided in one place (`WAITS_TO_MERGE` in `src/core/index.ts`): a task in Attention on a hand-back, or paused, whose open pull requests are all approved waits to merge, and every list and count of what waits for the developer leaves it out.
 - The turning of an agent's log lines into readable blocks (`src/core/watch.ts`, no terminal, so the page can show the same view).
 
@@ -71,6 +72,9 @@ The daemon owns:
   A failed check on the approved commit, or a merge GitHub refused twice in a row, dismisses the approval.
 - The resolution of a conflicting head of queue (task 103), in that check: its agent is sent once per approval by an automatic answer to its open ask (`askResolution` in the core, `resolutionAnswer` in `src/daemon/messages.ts`), and its run is claimed before every other.
   Once it has handed back, the new head is fetched and read in the task's repository (`resolutionShape` in `src/daemon/git.ts`); one merge commit of the base on the approved commit has the approval carried to it (`carryApproval`), anything else dismisses it.
+  Before the approval is carried, the merge commit is compared with git's automatic merge of its parents (`resolutionDifference` in `src/daemon/git.ts`, `git merge-tree --write-tree`): a file changed outside the conflicted ones dismisses it, the reason holding the diff (`outsideConflictReason` in `src/daemon/messages.ts`).
+  An agent that does not hand back a resolution (it asked something else, its task failed or was paused, or the conflict is still there) dismisses it too (task 104).
+- The time limit on a head of queue's checks (task 104): the time it first waited for its checks alone is kept on the pull request's row (`startChecksWait` in the core), and checks still running `CHECKS_TIME_LIMIT_MS` (30 minutes) after it dismiss the approval.
 - The system notifications (an ask recorded, a task failed, an approval dismissed).
 - The page listener (`src/daemon/page.ts`: Hono on 127.0.0.1, port 4747 or `SWITCH_PORT`), serving:
   - the page's files
@@ -143,7 +147,7 @@ Its screens:
 - `Daemon → Core`
 - `Daemon → claude process` (started by the daemon, then talked to through `src/daemon/channel.ts`: lines on its standard input, its output read)
 - `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, edit_task and note tools, MCP over HTTP) → Core`
-- `Daemon → git` (worktrees, and the fetch and reading of a resolution's merge commit, through `src/daemon/git.ts`)
+- `Daemon → git` (worktrees, and the fetch and reading of a resolution's merge commit and its comparison with `git merge-tree`, through `src/daemon/git.ts`)
 - `Daemon → gh` (pull request state, head, base branch and checks, read, and one call that writes, the merge of an approved pull request at the approved commit, all through `src/daemon/github.ts`)
 - `Daemon → notifier program` (through `src/daemon/notify.ts`)
 - `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`)

@@ -410,6 +410,14 @@ function parseDependsOn(text: string): number[] | undefined {
 
 const MAX_DESCRIPTION = 60;
 
+// The line of `ask list` saying why a task's approval was dismissed: the reason's first
+// line, and where the rest is when it has more (the diff of a resolution, task 104).
+function dismissalLine(reason: string | null, task: string): string {
+  if (reason === null) return "";
+  const [first, ...rest] = reason.split("\n");
+  return `    Approval dismissed: ${first}${rest.length > 0 ? ` (the rest: switch task show ${task})` : ""}\n`;
+}
+
 function oneLine(text: string): string {
   const flat = taskTitle(text);
   return flat.length > MAX_DESCRIPTION ? flat.slice(0, MAX_DESCRIPTION - 1) + "…" : flat;
@@ -1017,12 +1025,12 @@ async function main(argv: string[]): Promise<number> {
       const question = a.question.replace(/^(?=.)/gm, "    ");
       const n = a.decisions.length;
       const more = n === 0 ? "" : `    (${n} decision${n === 1 ? "" : "s"}: switch ask show ${askLabel(a)})\n`;
-      const dismissed = a.dismissal === null ? "" : `    Approval dismissed: ${a.dismissal}\n`;
+      const dismissed = dismissalLine(a.dismissal, label({ id: a.taskId, project: a.taskProject }));
       const text = `Ask ${askLabel(a)} · ${a.kind} · task ${label({ id: a.taskId, project: a.taskProject })} · ${oneLine(a.taskDescription)}\n${dismissed}${question}\n${more}`;
       return { createdAt: a.createdAt, text };
     });
     for (const p of paused) {
-      const dismissed = p.dismissal === null ? "" : `    Approval dismissed: ${p.dismissal}\n`;
+      const dismissed = dismissalLine(p.dismissal, label({ id: p.taskId, project: p.taskProject }));
       const text = `${label({ id: p.taskId, project: p.taskProject })}: ${p.line} · ${oneLine(p.taskDescription)}\n${dismissed}`;
       entries.push({ createdAt: p.createdAt, text });
     }

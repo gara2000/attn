@@ -727,6 +727,17 @@ describe("the rail's actions and the details' edits", () => {
       renderWithPosts(detail({ situation: "paused", conversation: [line(1, "Paused by you", ago(3))], dismissal: "closed" }));
       expect(document.querySelector("[data-callout=paused] [data-field=dismissal]")?.textContent).toBe("Approval dismissed: closed");
     });
+
+    it("keeps the line breaks of a dismissal holding a diff, in the callout and in the conversation (task 104)", () => {
+      const reason = "the resolution of acme/fruit#8 changes 1 file outside the conflict: g.txt\nCompared with git's own merge:\n+one\n-two";
+      renderWithPosts(detail({ dismissal: reason, conversation: [...detail().conversation, line(99, `Approval dismissed: ${reason}`, ago(3))] }));
+      const callout = document.querySelector("[data-field=dismissal]")!;
+      expect(callout.textContent).toBe(`Approval dismissed: ${reason}`);
+      expect(callout.className).toContain("whitespace-pre-wrap");
+      const system = document.querySelector("[data-message=system] span")!;
+      expect(system.textContent).toBe(`Approval dismissed: ${reason}`);
+      expect(system.className).toContain("whitespace-pre-wrap");
+    });
   });
 
   it("puts Make ready at the top of the rail, then Close as done and Drop; Move and Change model are not buttons", async () => {
