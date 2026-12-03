@@ -946,8 +946,10 @@ Agent time includes queueing between runs, waiting for CI and time spent Failed.
 - **Not started:** from creation to the agent's first start: time in the Backlog and in the queue.
   A task started before this was recorded counts as started when it was created.
 - **Waiting on you:** for each ask, from the question to your answer, or to the task's close when you never answered it (a hand-back you accepted by merging).
+  The time a hand-back spends approved, waiting to merge, is not counted: from your approval to its withdrawal or dismissal, or to the task's close.
 - **Agent:** the rest.
   It includes the queue between runs, the agent waiting for CI, and time a task spent Failed before a retry.
+  It includes the time a task spent approved, waiting to merge.
 - **Share:** each part in percent of the total lead time; the shares in the second table are of the same total.
 - **By ask:** the waiting by the kind the agent gave the ask.
   "before kinds" are asks made before asks had a kind.

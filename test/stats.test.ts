@@ -7,6 +7,7 @@ import {
   type AskKind,
   claimNextReadyTask,
   createTask,
+  DISMISSED_LINE_START,
   failTask,
   flowStats,
   openDatabase,
@@ -72,6 +73,11 @@ function ask(taskId: number, kind: AskKind | null, asked: number, answered?: num
   }
 }
 
+/** A line of Switch's in the task's conversation at `minutes`, such as an approval's. */
+function system(taskId: number, minutes: number, body: string): void {
+  db.prepare("INSERT INTO messages (task_id, kind, body, created_at) VALUES (?, 'system', ?, ?)").run(taskId, body, at(minutes));
+}
+
 const stats = (options: Parameters<typeof flowStats>[1] = {}) => flowStats(db, { now: NOW, ...options });
 
 describe("flowStats", () => {
@@ -127,6 +133,40 @@ describe("flowStats", () => {
     expect(s.medianWaitMs).toBe(25 * MIN);
     expect(s.total.asks).toBe(8);
     expect(s.total.waitingMs).toBe(265 * MIN);
+  });
+
+  it("does not count the time a hand-back spends approved as waiting: it goes to the agent", () => {
+    // Handed back at -100, approved at -90, merged and closed at -70: 10 min waiting, not 30.
+    const id = closed({ created: -200, closed: -70 });
+    ask(id, "handback", -100);
+    system(id, -90, "Approved acme/widgets#12 at 1a2b3c4");
+    const s = stats();
+    expect(s.tasks[0]).toMatchObject({ waitingMs: 10 * MIN, agentMs: 120 * MIN, asks: 1 });
+    expect(s.byKind).toEqual([{ kind: "handback", asks: 1, waitMs: 10 * MIN, medianMs: 10 * MIN }]);
+    expect(s.medianWaitMs).toBe(10 * MIN);
+  });
+
+  it("counts the wait again once an approval is dismissed or withdrawn", () => {
+    const id = closed({ created: -200, closed: -10 });
+    ask(id, "handback", -100, -20); // 80 min in all
+    system(id, -90, "Approved acme/widgets#12 at 1a2b3c4");
+    system(id, -80, "Approved acme/widgets#13 at 5d6e7f8"); // a second one: still one approved time
+    system(id, -70, DISMISSED_LINE_START + "a check failed on 1a2b3c4"); // 20 min approved
+    system(id, -60, "Approved acme/widgets#12 at 9a8b7c6");
+    system(id, -50, "Approval of acme/widgets#12 withdrawn by you"); // 10 min approved
+    // An approval before the question, after the answer, or on another task changes nothing.
+    system(id, -15, "Approved acme/widgets#12 at 0f0f0f0");
+    const other = closed({ created: -200, closed: -10 });
+    system(other, -95, "Approved acme/widgets#14 at 1111111");
+    expect(stats().tasks.find((t) => t.id === id)).toMatchObject({ waitingMs: 50 * MIN });
+  });
+
+  it("still counts a question or a plan as waiting, whatever is approved", () => {
+    const id = closed({ created: -200, closed: -10 });
+    system(id, -150, "Approved acme/widgets#12 at 1a2b3c4");
+    ask(id, "question", -100, -60);
+    ask(id, "plan", -50, -40);
+    expect(stats().tasks[0]).toMatchObject({ waitingMs: 50 * MIN });
   });
 
   it("does not count an ask Switch answered: not in the asks, the waits or the medians", () => {

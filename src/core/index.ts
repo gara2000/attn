@@ -2740,7 +2740,7 @@ export interface TaskTimes {
   leadMs: number;
   /** Creation to the first start: Backlog and queue. Zero when the start was not recorded. */
   notStartedMs: number;
-  /** What is left: the agent at work, queueing between runs, waiting for CI, time spent Failed. */
+  /** What is left: the agent at work, queueing between runs, waiting for CI, time spent Failed or approved. */
   agentMs: number;
   /** The sum of the waits of the asks counted. */
   waitingMs: number;
@@ -2782,7 +2782,8 @@ function median(values: number[]): number {
 // Where the time of closed tasks went. Reads only. Counts the tasks closed as Done
 // in the last `days` days before `now` (by closing time), of one project or all.
 // An ask's wait runs from its question to its answer, or to the task's close when
-// it was never answered. An ask whose answer `isAutomatic` says Switch wrote (the
+// it was never answered, less the time the task stood approved while a hand-back
+// waited (ADR 0009: it waits to merge, not for the developer). An ask whose answer `isAutomatic` says Switch wrote (the
 // caller knows the text; the core does not) is not the developer's: it is left out
 // of the asks, the waits and the medians. Kinds are read as stored, so an ask from
 // before kinds existed is its own group, not a `question`.
@@ -2830,7 +2831,34 @@ export function flowStats(
     }
   ).n;
 
+  const approvalLines = db
+    .prepare(
+      `SELECT m.task_id, m.body, m.created_at FROM messages m JOIN tasks t ON t.id = m.task_id
+       WHERE m.kind = 'system' AND (m.body LIKE 'Approved %' OR m.body LIKE 'Approval %')
+         AND t.state = 'done' AND ${closed} ORDER BY m.id ASC`,
+    )
+    .all(...args) as unknown as { task_id: number; body: string; created_at: string }[];
+
+  const sum = (values: number[]): number => values.reduce((a, b) => a + b, 0);
   const closedAt = new Map(rows.map((r) => [r.id, Date.parse(r.state_since)]));
+  // The times each task stood approved: from an `Approved …` line to the next
+  // `Approval …` line (withdrawn or dismissed), or to its close. Task by task, as
+  // `dismissalReason` reads where an approval stands: a dismissal names no pull request.
+  const approvedOfTask = new Map<number, [number, number][]>();
+  const approvedSince = new Map<number, number>();
+  for (const line of approvalLines) {
+    const time = Date.parse(line.created_at);
+    const since = approvedSince.get(line.task_id);
+    if (line.body.startsWith("Approved ")) {
+      if (since === undefined) approvedSince.set(line.task_id, time);
+    } else if (since !== undefined) {
+      approvedOfTask.set(line.task_id, [...(approvedOfTask.get(line.task_id) ?? []), [since, time]]);
+      approvedSince.delete(line.task_id);
+    }
+  }
+  for (const [taskId, since] of approvedSince) {
+    approvedOfTask.set(taskId, [...(approvedOfTask.get(taskId) ?? []), [since, closedAt.get(taskId)!]]);
+  }
   const waitsOfTask = new Map<number, number[]>();
   const waitsOfKind = new Map<AskKind | null, number[]>();
   let automatic = 0;
@@ -2840,12 +2868,17 @@ export function flowStats(
       continue;
     }
     const end = q.answered_at !== null ? Date.parse(q.answered_at) : closedAt.get(q.task_id)!;
-    const wait = Math.max(0, end - Date.parse(q.created_at));
+    const asked = Date.parse(q.created_at);
+    // A hand-back approved waits to merge, not for the developer (ADR 0009).
+    const approved =
+      q.ask_kind === "handback"
+        ? sum((approvedOfTask.get(q.task_id) ?? []).map(([from, to]) => Math.max(0, Math.min(to, end) - Math.max(from, asked))))
+        : 0;
+    const wait = Math.max(0, end - asked - approved);
     waitsOfTask.set(q.task_id, [...(waitsOfTask.get(q.task_id) ?? []), wait]);
     waitsOfKind.set(q.ask_kind, [...(waitsOfKind.get(q.ask_kind) ?? []), wait]);
   }
 
-  const sum = (values: number[]): number => values.reduce((a, b) => a + b, 0);
   const tasks = rows.map((r): TaskTimes => {
     const created = Date.parse(r.created_at);
     const leadMs = Math.max(0, Date.parse(r.state_since) - created);
