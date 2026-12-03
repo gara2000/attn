@@ -8,7 +8,8 @@ const FIELD = "rounded border border-slate-300 bg-white px-2 py-1 text-sm";
 
 /**
  * The form behind the board's New task button, what `switch task create` takes:
- * the description (Markdown), the project (`project`, the board's, to begin with),
+ * a title (optional: a short name for the board; without one the first line of the description
+ * serves, cut), the description (Markdown), the project (`project`, the board's, to begin with),
  * the directory (suggested from the project's earlier tasks), a model, a type (none
  * to begin with) and the tasks it depends on (all optional), and whether it starts in Ready (the default) or Backlog. A refusal by the daemon
  * is shown as it was said, and what was typed stays.
@@ -20,6 +21,7 @@ export function NewTaskForm(props: {
   onCancel: () => void;
 }) {
   const queryClient = useQueryClient();
+  const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [project, setProject] = useState(props.project);
   const [dir, setDir] = useState("");
@@ -34,6 +36,7 @@ export function NewTaskForm(props: {
   const create = useMutation({
     mutationFn: () =>
       createTask({
+        ...(title.trim() !== "" && { title: title.trim() }),
         description,
         dir,
         project,
@@ -61,6 +64,16 @@ export function NewTaskForm(props: {
       }}
     >
       <h2 className="text-base font-semibold">New task</h2>
+      <label className="flex flex-col gap-1 text-sm">
+        Title (optional)
+        <input
+          className={FIELD}
+          placeholder="A short name for the board; default: the first line of the description"
+          value={title}
+          disabled={busy}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+      </label>
       <label className="flex flex-col gap-1 text-sm">
         Description (Markdown)
         <textarea

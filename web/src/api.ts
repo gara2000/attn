@@ -228,7 +228,7 @@ export const retryTask = (id: number, fresh = false) =>
 export const moveTask = (id: number, project: string) =>
   postJson<TaskChanged>(`/api/tasks/${id}/move`, { project } satisfies MoveRequest);
 
-/** Change an open task's model (null: the default), its description, or both, as `switch task edit` does. */
+/** Change an open task's model (null: the default), its title (null: none), its description, or several, as `switch task edit` does. */
 export const editTask = (id: number, changes: EditTaskRequest) =>
   postJson<TaskChanged>(`/api/tasks/${id}/edit`, changes satisfies EditTaskRequest);
 

@@ -101,7 +101,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 28; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 29; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+an old task/);
     expect(run("task", "list").err).toBe("");
@@ -1800,7 +1800,7 @@ describe("cli", () => {
       expect(run("task", "edit", "99", "--model", "opus")).toMatchObject(refused("Task 99 does not exist.\n"));
       for (const args of [["1"], ["--model", "opus"], ["x", "--model", "opus"], ["1", "2", "--model", "opus"], ["1", "--model", "opus", "--default-model"]]) {
         expect(run("task", "edit", ...args), args.join(" ")).toMatchObject(
-          refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name> | --no-type]\n'),
+          refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name> | --no-type] [--title "<title>" | --no-title]\n'),
         );
       }
       run("task", "close", "1");
@@ -1836,7 +1836,7 @@ describe("cli", () => {
         refused(`Cannot read ${join(home, "nope.md")}: ENOENT\n`),
       );
       expect(run("task", "edit", "1", "--description", "x", "--description-file", empty)).toMatchObject(
-        refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name> | --no-type]\n'),
+        refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name> | --no-type] [--title "<title>" | --no-title]\n'),
       );
       expect(run("task", "show", "1").out).toContain("a");
       run("task", "close", "1");
@@ -2418,6 +2418,42 @@ Agent time includes queueing between runs, waiting for CI and time spent Failed.
   });
 });
 
+describe("the title of a task", () => {
+  const ok = (out: string) => ({ out, err: "", code: 0 });
+  const refused = (err: string) => ({ out: "", err, code: 1 });
+  const LONG = "A sentence that goes on well past the eighty characters a title may hold, and then some more.";
+  const LIMIT = "A task's title is one line of at most 80 characters.";
+
+  it("creates a task with --title, shown by list and show; without it the first line of the description names it", () => {
+    expect(run("task", "create", "--backlog", "--title", "Short name", `${LONG}\n\nDo it.`).code).toBe(0);
+    expect(run("task", "create", "--backlog", "Fix the build\n\nDo it.").code).toBe(0);
+    expect(run("task", "list")).toMatchObject(ok("default#1  backlog  Short name\ndefault#2  backlog  Fix the build\n"));
+    expect(run("task", "show", "1").out).toContain("Project: default\nTitle: Short name\n");
+    expect(run("task", "show", "1").out).toContain(LONG);
+    expect(run("task", "show", "2").out).not.toContain("Title:");
+  });
+
+  it("refuses a title over 80 characters, a blank one and one with a line break, creating nothing", () => {
+    expect(run("task", "create", "--title", "x".repeat(81), "d")).toMatchObject(refused(`The title has 81 characters. ${LIMIT}\n`));
+    expect(run("task", "create", "--title", " ", "d")).toMatchObject(refused(`The title is blank. ${LIMIT}\n`));
+    expect(run("task", "create", "--title", "two\nlines", "d")).toMatchObject(refused(`The title holds a line break. ${LIMIT}\n`));
+    expect(run("task", "list")).toMatchObject(ok("No open tasks.\n"));
+  });
+
+  it("changes the title with task edit --title and removes it with --no-title, the description untouched", () => {
+    run("task", "create", "--backlog", "First line\n\nrest");
+    expect(run("task", "edit", "1", "--title", "Named")).toMatchObject(ok('Task 1 is titled "Named" now.\n'));
+    expect(run("task", "list")).toMatchObject(ok("default#1  backlog  Named\n"));
+    expect(run("task", "show", "1").out).toContain("First line\n\nrest");
+    expect(run("task", "edit", "1", "--title", "x".repeat(81))).toMatchObject(refused(`The title has 81 characters. ${LIMIT}\n`));
+    expect(run("task", "edit", "1", "--no-title")).toMatchObject(
+      ok("Task 1 has no title now: it is named by the first line of its description.\n"),
+    );
+    expect(run("task", "list")).toMatchObject(ok("default#1  backlog  First line\n"));
+    expect(run("task", "edit", "1", "--title", "a", "--no-title").err).toMatch(/^Usage: switch task edit /);
+  });
+});
+
 describe("the type of a task", () => {
   const ok = (out: string) => ({ out, err: "", code: 0 });
   const refused = (err: string) => ({ out: "", err, code: 1 });
@@ -2467,7 +2503,7 @@ describe("the type of a task", () => {
   it("refuses --type with --no-type as a usage error", () => {
     runIn(repo, "task", "create", "--backlog", "x");
     expect(run("task", "edit", "1", "--type", "feature", "--no-type")).toMatchObject(
-      refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name> | --no-type]\n'),
+      refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name> | --no-type] [--title "<title>" | --no-title]\n'),
     );
   });
 });

@@ -79,7 +79,7 @@ import {
   tellTask,
   TaskNotInBacklogError,
   taskSituation,
-  taskTitle,
+  taskName,
   UnknownDocError,
   UnknownProjectError,
   UnknownTaskError,
@@ -99,6 +99,7 @@ import {
   deliverableName,
   TaskTypeFixedError,
   TypeNeedsRepositoryError,
+  TaskTitleError,
   UnknownTaskTypeError,
   triageSeenCount,
   triageSeenCounts,
@@ -167,7 +168,7 @@ export interface TaskCard {
   id: number;
   project: string;
   state: TaskState;
-  /** The first non-empty line of the description, without a leading `#`. */
+  /** How the task is named: its title, or the first line of its description, cut (`taskName` in the core). */
   title: string;
   /** The last folder name of the directory the agent works in; null when none is recorded. */
   folder: string | null;
@@ -294,7 +295,10 @@ export interface TaskDetail {
   /** Those of `dependsOn` that hold it (not Done), when it is Ready and has never started; empty when it is not held. */
   heldBy: TaskRef[];
   createdAt: string;
+  /** How the task is named: its title, or the first line of its description, cut. */
   title: string;
+  /** The title as given; null when it has none and `title` comes from its description. */
+  givenTitle: string | null;
   /** The full description, Markdown as written. */
   description: string;
   /** The directory given to `create`, the agent's worktree and its branch; each null when not recorded. */
@@ -470,6 +474,7 @@ export type DeleteDocRequest = z.infer<typeof DeleteDocRequest>;
  * `dependsOn` names the tasks it depends on, each `25` or `default#25`; `type` left out is no type.
  */
 export const CreateRequest = z.object({
+  title: z.string().optional(),
   description: z.string(),
   dir: z.string(),
   project: z.string().optional(),
@@ -508,10 +513,11 @@ export type MoveRequest = z.infer<typeof MoveRequest>;
 export const EditTaskRequest = z
   .object({
     model: z.string().nullable().optional(),
+    title: z.string().nullable().optional(),
     description: z.string().optional(),
     type: z.string().nullable().optional(),
   })
-  .refine((r) => r.model !== undefined || r.description !== undefined || r.type !== undefined);
+  .refine((r) => r.model !== undefined || r.title !== undefined || r.description !== undefined || r.type !== undefined);
 export type EditTaskRequest = z.infer<typeof EditTaskRequest>;
 
 /**
@@ -686,6 +692,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof SelfDependencyError ||
     err instanceof UnknownTaskTypeError ||
     err instanceof TypeNeedsRepositoryError ||
+    err instanceof TaskTitleError ||
     err instanceof TaskNameError
   ) {
     return 400;
@@ -791,7 +798,7 @@ export function pageApp(
           id: t.id,
           project: t.project,
           state: t.state,
-          title: taskTitle(t.description),
+          title: taskName(t),
           folder: t.dir === null ? null : basename(t.dir),
           model: t.model,
           type: t.type,
@@ -834,7 +841,8 @@ export function pageApp(
         neededBy: listDependents(db, id),
         heldBy: heldBy(db, id),
         createdAt: t.createdAt,
-        title: taskTitle(t.description),
+        title: taskName(t),
+        givenTitle: t.title,
         description: t.description,
         dir: t.dir,
         worktree: t.worktree,
@@ -885,7 +893,7 @@ export function pageApp(
         label: askLabel(a),
         taskId: a.taskId,
         project: a.taskProject,
-        title: taskTitle(a.taskDescription),
+        title: a.taskName,
         kind: a.kind,
         question: a.question,
         decisions: a.decisions,
@@ -896,7 +904,7 @@ export function pageApp(
         label: null,
         taskId: p.taskId,
         project: p.taskProject,
-        title: taskTitle(p.taskDescription),
+        title: p.taskName,
         line: p.line,
         createdAt: p.createdAt,
         dismissal: p.dismissal,
@@ -972,13 +980,13 @@ export function pageApp(
   app.post("/api/tasks", async (c) => {
     const parsed = CreateRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
-    const { description, dir, project, model, type, state = "backlog", dependsOn = [] } = parsed.data;
+    const { title, description, dir, project, model, type, state = "backlog", dependsOn = [] } = parsed.data;
     const absolute = absoluteDir(dir);
     if (absolute === undefined) {
       return c.json({ error: `${dir.trim() || "The directory"}: give the directory as an absolute path, starting with / or ~/.` } satisfies ErrorResponse, 400);
     }
     try {
-      return changed(createTask(db, description, absolute, model, state, project, dependsOn.map((d) => namedTask(db, d)), type));
+      return changed(createTask(db, description, absolute, model, state, project, dependsOn.map((d) => namedTask(db, d)), type, title));
     } catch (err) {
       return refused(err);
     }
@@ -1016,8 +1024,8 @@ export function pageApp(
   taskAction("retry", RetryRequest, (id, { fresh }) => retryTask(db, id, { fresh: fresh === true }));
   // Move a task to another active project, as `switch task move` does.
   taskAction("move", MoveRequest, (id, { project }) => moveTask(db, id, project).task);
-  // Change an open task's model, description or type, as `switch task edit` does.
-  taskAction("edit", EditTaskRequest, (id, { model, description, type }) => editTask(db, id, { model, description, type }).task);
+  // Change an open task's model, title, description or type, as `switch task edit` does.
+  taskAction("edit", EditTaskRequest, (id, { model, title, description, type }) => editTask(db, id, { model, title, description, type }).task);
   // Add to and remove from the tasks an open task depends on: the list as it is now, so one set meanwhile elsewhere stays.
   taskAction("dependencies", DependenciesRequest, (id, { add = [], remove = [] }) => {
     const kept = listDependencies(db, id)
@@ -1068,7 +1076,7 @@ export function pageApp(
     try {
       const titles = new Map<number, string>();
       const taskOf = (id: number) => {
-        if (!titles.has(id)) titles.set(id, taskTitle(getTask(db, id).description));
+        if (!titles.has(id)) titles.set(id, taskName(getTask(db, id)));
         return { id, title: titles.get(id)! };
       };
       const docs = listDocs(db, { project: c.req.param("name") })

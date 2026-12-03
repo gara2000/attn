@@ -151,7 +151,7 @@ The agent can give the tasks the new one depends on, its own task included (the 
 They are visible on the waiting tasks (`switch task show`, the page) before you release anything.
 
 An agent that notices a problem outside its task (a bug, a wrong doc) files it with its `file_triage` tool, instead of fixing it.
-The agent gives the description and the model suited to the fix (the default model if it names none); Switch does the rest: the task is always in the backlog, in the same project and directory as the task that filed it, and marked as triage.
+The agent gives a title, the description and the model suited to the fix (the default model if it names none); Switch does the rest: the task is always in the backlog, in the same project and directory as the task that filed it, and marked as triage.
 `switch task list` marks it `(triage from demo#1)`, `switch task show` says `Triage: filed by demo#1`, and the page shows a `triage from demo#1` badge on its card and its screen, where `demo#1` is a link to the task that filed it.
 The mark stays when you make the task ready.
 Triage tasks count towards the same 20.
@@ -169,6 +169,22 @@ An agent reads the description when its task first starts, so change it before t
 ```bash
 switch task edit 2 --description "Add a --json option to task list"   # Task 2's description changed.
 switch task edit 2 --description-file task.md                          # or from a file (--description-file -: standard input)
+```
+
+A task can have a **title**: a short name, one line of at most 80 characters, shown on its card on the board and wherever tasks are listed.
+Give it with `--title` when you create the task, or in the **Title** field of the page's New task form.
+Without one, the task is named by the first line of its description, cut at 80 characters with `…`.
+A title that is blank, longer than 80 characters or on two lines is refused, and nothing is created or changed.
+It can be changed or removed while the task is open, started or not: it names the task and is no part of what the running agent was told.
+The agent of a titled task reads the title above the description when it first starts.
+An agent always gives a title to the tasks it creates and the problems it files: `title` is required by `create_task` and `file_triage`.
+
+```bash
+switch task create --title "JSON output for task list" "Add a --json option to task list, printing one object per task."
+switch task list                                       # default#3  ready  JSON output for task list
+switch task show 3                                     # Title: JSON output for task list
+switch task edit 3 --title "task list --json"          # Task 3 is titled "task list --json" now.
+switch task edit 3 --no-title                          # Task 3 has no title now: it is named by the first line of its description.
 ```
 
 A task can have a **type**, which says what kind of work it is: it chooses the routine its agent follows and what the agent must hand back.
@@ -376,7 +392,7 @@ After an upgrade an open page reloads itself.
 
 The page's first screen shows every open task as a card in the column of its state: Backlog, Ready, Doing, Attention, Failed.
 A card moves by itself as its task goes on.
-It shows the task's name (`demo#12`), the first line of its description, its type when it has one, the last folder name of its directory, its model when one was given, and how long it has been in its state (`5 min`, `3 h`, `2 d`).
+It shows the task's name (`demo#12`), its title (or, when it has none, the first line of its description, cut at 80 characters), its type when it has one, the last folder name of its directory, its model when one was given, and how long it has been in its state (`5 min`, `3 h`, `2 d`).
 A held task's card stays in Ready and names the tasks it waits for, `depends on demo#3 (doing)`, as a warning when one was dropped; the line goes when they are Done.
 A task whose pull requests you approved stays in Attention with the mark **✓ Approved** on its card: it waits to merge, not for you (see Approving a pull request, below).
 
@@ -388,6 +404,7 @@ A task whose pull requests you approved stays in Attention with the mark **✓ A
 
 **New task** opens a form above the board, what `switch task create` takes:
 
+- **Title**, optional: a short name for the card, at most 80 characters.
 - **Description**, Markdown, in a large box.
 - **Project**, the one the board shows to begin with (the default project when it shows all).
 - **Directory**, an absolute path (`~/` is your home).
@@ -396,7 +413,7 @@ A task whose pull requests you approved stays in Attention with the mark **✓ A
 - **Model**, optional.
 - **Type**, optional: none by default, or one of the types, each with what it hands back (`feature (hands back a pull request)`).
 - **Depends on**, optional: the tasks it depends on, by number or as `project#number` (`25, default#30`), separated by commas or spaces.
-  Typing suggests the open tasks whose number (`2`) or `project#number` (`def`, `default#2`) starts that way, each with its state and first line; a click, or the arrow keys and Enter, fills it in the way it was being typed (`25` or `default#25`).
+  Typing suggests the open tasks whose number (`2`) or `project#number` (`def`, `default#2`) starts that way, each with its state and title; a click, or the arrow keys and Enter, fills it in the way it was being typed (`25` or `default#25`).
   The down arrow in an empty field lists them all, Escape closes the list.
   A task not suggested (a closed one) can still be typed.
   A project that is not the task's own is refused (`Task 3 is default#3, not demo#3.`).
@@ -430,7 +447,7 @@ The state's name is always beside the colour.
 
 Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`).
 On a window at least 1024px wide the page has two columns.
-The main column, on the left, holds the heading (the task's name, state, time in that state, its type when it has one, the triage badge, and under them the task's title, the first line of its description, as on the board), the callout, the description and the conversation.
+The main column, on the left, holds the heading (the task's name, state, time in that state, its type when it has one, the triage badge, and under them the task's title, as on the board, with a ✎ beside it while the task is open, which opens a box to change it, emptied to remove it), the callout, the description and the conversation.
 A rail about 20rem wide on the right stays in view while the page scrolls (and scrolls by itself when taller than the window), and holds the actions, the details, the dependencies, the pull requests and the docs.
 The browser tab's title names the task too: `(2) demo#12 Fruit · Switch` (the number of asks waiting stays in front; other screens say `Switch`).
 Below 1024px there is one column: heading and callout, the actions, then everything else of the rail folded in one closed **Details**, then the description and the conversation.
@@ -504,7 +521,7 @@ A message's hand-over, a note, a pause and a resume show within a few seconds, w
 ### Answering from the page
 
 **Attention** in the header opens the queue (`http://127.0.0.1:4747/attention`): every ask waiting for you and every task you paused, oldest first, across all projects.
-Each ask shows its task (`demo#12`, the first line of its description, a link to the task page), the ask's kind as a small label, how long ago it was asked, and the question rendered from Markdown.
+Each ask shows its task (`demo#12`, its title as on the board, a link to the task page), the ask's kind as a small label, how long ago it was asked, and the question rendered from Markdown.
 An empty queue says "Nothing is waiting for you."
 Above the queue, four choices narrow it to one kind of ask, each with how many wait: **All (5)**, **Question (2)**, **Plan (2)**, **Handback (1)**, so you can take the quick ones in a row (every plan approval, say).
 The queue stays oldest first, the choice is kept in the address (`/attention?kind=plan`), and a kind with nothing waiting says so ("No plan is waiting for you.").

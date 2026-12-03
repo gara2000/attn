@@ -68,7 +68,7 @@ import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { GhError, MergeRefusedError, mergePullRequest, pullRequestStatus } from "./github.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions } from "./instructions.js";
-import { NO_ASK_PROMPT, RETRY_PROMPT, ciFailureAnswer, conflictAnswer, contextMessage, pauseMessage, resumePrompt, urgentMessage } from "./messages.js";
+import { NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, conflictAnswer, contextMessage, pauseMessage, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { askTitle, createNotifier, dismissalTitle, failureTitle } from "./notify.js";
 
@@ -468,7 +468,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         resume !== undefined
           ? resumePrompt(resume.question, resume.answer)
           : !retry
-            ? task.description
+            ? firstPrompt(task)
             : afterPause
               ? ""
               : RETRY_PROMPT,
