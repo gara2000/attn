@@ -2225,7 +2225,7 @@ describe("task watch", () => {
     const task = createTask(db, "watch me", home);
     if (state === "doing") claimNextReadyTask(db);
     db.close();
-    delete process.env.SWITCH_HOME;
+    process.env.SWITCH_HOME = RUN_HOME;
     mkdirSync(join(home, "logs"), { recursive: true });
     return task.id;
   }
@@ -2301,7 +2301,7 @@ describe("task watch", () => {
     const db = openDatabase();
     failTask(db, id, "boom");
     db.close();
-    delete process.env.SWITCH_HOME;
+    process.env.SWITCH_HOME = RUN_HOME;
     expect(await exited).toBe(0);
     expect(out).toContain("last words");
     expect(out).toContain(`Task ${id} is failed.`);
