@@ -110,7 +110,11 @@ function hintFor(situation: Exclude<Situation, "closed">, where: "above" | "belo
 /** Why the task's approval was dismissed, above what it waits on (ADR 0009); nothing when there is no reason to show. */
 export function Dismissal({ reason }: { reason: string | null }) {
   return reason === null ? null : (
-    <p data-field="dismissal" role="status" className="mb-2 rounded border border-red-200 bg-red-50 px-2 py-1 text-sm text-red-900">
+    <p
+      data-field="dismissal"
+      role="status"
+      className="mb-2 whitespace-pre-wrap break-words rounded border border-red-200 bg-red-50 px-2 py-1 text-sm text-red-900"
+    >
       <span className="font-semibold">Approval dismissed:</span> {reason}
     </p>
   );

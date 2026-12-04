@@ -353,6 +353,11 @@ const MIGRATIONS: string[] = [
   // first line of its description (taskName).
   `ALTER TABLE tasks ADD COLUMN title TEXT
      CHECK (title IS NULL OR (length(trim(title)) > 0 AND length(title) <= 80))`,
+  // When the approved commit, at the head of its merge queue, first waited for its
+  // checks alone (ADR 0009, task 104): CHECKS_TIME_LIMIT_MS after it, checks still
+  // running dismiss the approval. It goes with the approval, and starts afresh when the
+  // approval is carried to a resolution's merge commit.
+  `ALTER TABLE pull_requests ADD COLUMN checks_wait_from TEXT`,
 ];
 
 export function switchHome(): string {
@@ -2353,6 +2358,8 @@ export interface PullRequest {
   resolutionFrom: string | null;
   /** When that resolution was asked of the agent; null when none was. */
   resolutionAskedAt: string | null;
+  /** When the approved commit first waited at the head of its queue for its checks alone; null when it has not. */
+  checksWaitFrom: string | null;
 }
 
 interface PullRequestRow {
@@ -2367,6 +2374,7 @@ interface PullRequestRow {
   approved_at: string | null;
   resolution_from: string | null;
   resolution_asked_at: string | null;
+  checks_wait_from: string | null;
 }
 
 const PR_COLUMN_NAMES = [
@@ -2381,6 +2389,7 @@ const PR_COLUMN_NAMES = [
   "approved_at",
   "resolution_from",
   "resolution_asked_at",
+  "checks_wait_from",
 ];
 const PR_COLUMNS = PR_COLUMN_NAMES.join(", ");
 
@@ -2398,6 +2407,7 @@ function toPullRequest(r: PullRequestRow): PullRequest {
     approvedAt: r.approved_at,
     resolutionFrom: r.resolution_from,
     resolutionAskedAt: r.resolution_asked_at,
+    checksWaitFrom: r.checks_wait_from,
   };
 }
 
@@ -2405,6 +2415,12 @@ function toPullRequest(r: PullRequestRow): PullRequest {
 export function pullRequestName(url: string): string {
   const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/.exec(url);
   return m === null ? url : `${m[1]}#${m[2]}`;
+}
+
+/** The page of a commit on GitHub, in the repository of the pull request `url`; undefined when `url` is not a GitHub pull request. */
+export function commitLink(url: string, commit: string): string | undefined {
+  const m = /^(https:\/\/github\.com\/[^/]+\/[^/]+)\/pull\/\d+$/.exec(url);
+  return m === null ? undefined : `${m[1]}/commit/${commit}`;
 }
 
 /** A commit's short hash: its first seven characters. */
@@ -2611,7 +2627,7 @@ export function approvePullRequest(
       );
     }
     if (pr.approvedHead === pr.head) return { task, pullRequest: pr, added: false };
-    db.prepare(`UPDATE pull_requests SET approved_head = ?, approved_at = ${NOW}, merge_refused = NULL, merge_wait = NULL, resolution_from = NULL, resolution_asked_at = NULL WHERE id = ?`).run(pr.head, pr.id);
+    db.prepare(`UPDATE pull_requests SET approved_head = ?, approved_at = ${NOW}, merge_refused = NULL, merge_wait = NULL, resolution_from = NULL, resolution_asked_at = NULL, checks_wait_from = NULL WHERE id = ?`).run(pr.head, pr.id);
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(taskId, approvedLine(name, pr.head));
     return { task, pullRequest: listPullRequests(db, taskId).find((p) => p.id === pr.id)!, added: true };
   });
@@ -2624,7 +2640,7 @@ function withdrawApprovals(db: DatabaseSync, taskId: number, number: number | un
     (p) => p.approvedHead !== null && (number === undefined || p.number === number),
   );
   for (const pr of approved) {
-    db.prepare("UPDATE pull_requests SET approved_head = NULL, approved_at = NULL, merge_refused = NULL, merge_wait = NULL, resolution_from = NULL, resolution_asked_at = NULL WHERE id = ?").run(pr.id);
+    db.prepare("UPDATE pull_requests SET approved_head = NULL, approved_at = NULL, merge_refused = NULL, merge_wait = NULL, resolution_from = NULL, resolution_asked_at = NULL, checks_wait_from = NULL WHERE id = ?").run(pr.id);
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(
       taskId,
       withdrawnLine(pullRequestName(pr.url), why),
@@ -2652,7 +2668,7 @@ export function withdrawApproval(
     );
     if (pr.approvedHead === null) throw new ApprovalRefusedError(`${pullRequestName(pr.url)} is not approved.`);
     withdrawApprovals(db, taskId, pr.number, " by you");
-    return { task, pullRequest: { ...pr, approvedHead: null, approvedAt: null, resolutionFrom: null, resolutionAskedAt: null } };
+    return { task, pullRequest: { ...pr, approvedHead: null, approvedAt: null, resolutionFrom: null, resolutionAskedAt: null, checksWaitFrom: null } };
   });
 }
 
@@ -2671,7 +2687,7 @@ export function dismissApproval(
   return inTransaction(db, () => {
     const row = db
       .prepare(
-        `UPDATE pull_requests SET approved_head = NULL, approved_at = NULL, merge_refused = NULL, merge_wait = NULL, resolution_from = NULL, resolution_asked_at = NULL
+        `UPDATE pull_requests SET approved_head = NULL, approved_at = NULL, merge_refused = NULL, merge_wait = NULL, resolution_from = NULL, resolution_asked_at = NULL, checks_wait_from = NULL
          WHERE id = ? AND approved_head IS NOT NULL AND (? IS NULL OR approved_head = ?) RETURNING task_id`,
       )
       .get(pullRequestId, approvedHead, approvedHead) as { task_id: number } | undefined;
@@ -2798,27 +2814,40 @@ export function askResolution(
 }
 
 /** The line Switch writes in a task's conversation when it accepts a resolution and carries the approval to it. */
-const carriedLine = (name: string, from: string, to: string, base: string): string =>
-  `Resolution of ${name} accepted: merge commit ${shortHash(to)} of ${base} on ${shortHash(from)}, the commit approved; the approval is carried to it`;
+const carriedLine = (url: string, from: string, to: string, base: string, conflicted: string[]): string =>
+  `Resolution of ${pullRequestName(url)} accepted: merge commit ${shortHash(to)} of ${base} on ${shortHash(from)}, the commit approved; the approval is carried to it. ` +
+  (conflicted.length === 0
+    ? "It is git's own merge, which reports no conflicted file: "
+    : `Outside the conflicted files (${conflicted.join(", ")}) it is git's own merge; inside them it was not checked: `) +
+  (commitLink(url, to) ?? to);
 
 // Carry the approval of a pull request from `from`, the approved commit its resolution
 // started from, to `to`, the merge commit the daemon checked (ADR 0009, decision 1: the
 // only way a new head keeps an approval), with a line in the task's conversation. Its
 // time of approval, and so its place in the queue, is kept; the resolution stays
-// recorded, so a second one is not asked at this approval. Returns false, changing
-// nothing, when the approval is no longer that resolution's.
-export function carryApproval(db: DatabaseSync, pullRequestId: number, from: string, to: string, base: string): boolean {
+// recorded, so a second one is not asked at this approval; the wait for checks starts
+// afresh, on the merge commit's. `conflicted` names the files git reported as
+// conflicted, whose content was not checked. Returns false, changing nothing, when the
+// approval is no longer that resolution's.
+export function carryApproval(
+  db: DatabaseSync,
+  pullRequestId: number,
+  from: string,
+  to: string,
+  base: string,
+  conflicted: string[] = [],
+): boolean {
   return inTransaction(db, () => {
     const row = db
       .prepare(
-        `UPDATE pull_requests SET approved_head = ?, merge_refused = NULL
+        `UPDATE pull_requests SET approved_head = ?, merge_refused = NULL, checks_wait_from = NULL
          WHERE id = ? AND state = 'open' AND approved_head = ? AND resolution_from = ? RETURNING task_id, url`,
       )
       .get(to, pullRequestId, from, from) as { task_id: number; url: string } | undefined;
     if (row === undefined) return false;
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(
       row.task_id,
-      carriedLine(pullRequestName(row.url), from, to, base),
+      carriedLine(row.url, from, to, base, conflicted),
     );
     return true;
   });
@@ -2916,6 +2945,29 @@ export function dismissalReason(db: DatabaseSync, taskId: number): string | null
 
 /** How many times one pull request's failed checks may nudge its task's agent. */
 export const MAX_CI_NUDGES = 3;
+
+/**
+ * How long the approved commit at the head of its merge queue may wait for its checks
+ * alone before its approval is dismissed (ADR 0009, task 104): this repository's CI
+ * takes about 6 minutes, 7.3 at most.
+ */
+export const CHECKS_TIME_LIMIT_MS = 30 * 60_000;
+
+// Record that the approved commit `approvedHead` of a pull request, at the head of its
+// queue, waits for its checks alone, unless it already did at this approval. Returns
+// when it started waiting, or undefined when the approval is no longer of that commit.
+export function startChecksWait(db: DatabaseSync, pullRequestId: number, approvedHead: string): string | undefined {
+  return inTransaction(db, () => {
+    db.prepare(
+      `UPDATE pull_requests SET checks_wait_from = ${NOW}
+       WHERE id = ? AND state = 'open' AND approved_head = ? AND checks_wait_from IS NULL`,
+    ).run(pullRequestId, approvedHead);
+    const row = db
+      .prepare("SELECT checks_wait_from FROM pull_requests WHERE id = ? AND state = 'open' AND approved_head = ?")
+      .get(pullRequestId, approvedHead) as { checks_wait_from: string | null } | undefined;
+    return row?.checks_wait_from ?? undefined;
+  });
+}
 
 export type CiNudge =
   | { nudged: true; taskId: number; label: string; nudge: number }

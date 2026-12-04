@@ -312,7 +312,8 @@ function Note({ message, now }: { message: Kind<"note">; now: number }) {
 function Line({ message, now }: { message: Kind<"system">; now: number }) {
   return (
     <li data-message="system" className="flex flex-wrap items-baseline justify-center gap-2 text-sm text-slate-600">
-      <span>{message.text}</span>
+      {/* Its line breaks kept: a dismissal can hold a diff (task 104). */}
+      <span className="whitespace-pre-wrap break-words">{message.text}</span>
       <span className="text-xs text-slate-500">
         <Ago iso={message.createdAt} now={now} />
       </span>

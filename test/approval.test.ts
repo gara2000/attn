@@ -13,6 +13,7 @@ import {
   askDeveloper,
   askResolution,
   carryApproval,
+  CHECKS_TIME_LIMIT_MS,
   claimNextReadyTask,
   closeTask,
   countOpenTasks,
@@ -37,6 +38,7 @@ import {
   recordPullRequestStatus,
   registerPullRequest,
   requestPause,
+  startChecksWait,
   TaskIsClosedError,
   tasksWaitingToMerge,
   tellTask,
@@ -94,7 +96,7 @@ describe("the schema step", () => {
     const before = db.prepare("SELECT * FROM pull_requests").all();
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 31 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 32 });
     expect(db.prepare("SELECT * FROM pull_requests").all()).toEqual(
       before.map((row) => ({
         ...row,
@@ -106,6 +108,7 @@ describe("the schema step", () => {
         resolution_from: null,
         resolution_asked_at: null,
         merge_wait: null,
+        checks_wait_from: null,
       })),
     );
     expect(pr(id)).toMatchObject({ number: 1, head: null, base: null, approvedHead: null, approvedAt: null });
@@ -237,11 +240,20 @@ describe("the resolution of a conflicting head of queue (task 103)", () => {
     const approvedAt = pr(id).approvedAt;
     expect(pr(id)).toMatchObject({ approvedHead: NEXT, resolutionFrom: HEAD, approvedAt });
     expect(systemLines(id).at(-1)).toBe(
-      "Resolution of acme/widgets#1 accepted: merge commit def5678 of main on abc1234, the commit approved; the approval is carried to it",
+      "Resolution of acme/widgets#1 accepted: merge commit def5678 of main on abc1234, the commit approved; the approval is carried to it. " +
+        `It is git's own merge, which reports no conflicted file: https://github.com/acme/widgets/commit/${NEXT}`,
     );
     expect(askResolution(db, pr(id).id, NEXT, "resolve")).toEqual({ asked: false, reason: "gone" });
     dismissApproval(db, pr(id).id, NEXT, "why");
     expect(pr(id)).toMatchObject({ approvedHead: null, resolutionFrom: null, resolutionAskedAt: null });
+  });
+
+  it("names the conflicted files in the line of a carried resolution", () => {
+    const id = handedBack();
+    approvePullRequest(db, id);
+    askResolution(db, pr(id).id, HEAD, "resolve");
+    expect(carryApproval(db, pr(id).id, HEAD, NEXT, "main", ["a.ts", "b.ts"])).toBe(true);
+    expect(systemLines(id).at(-1)).toMatch(/Outside the conflicted files \(a\.ts, b\.ts\) it is git's own merge; inside them it was not checked: /);
   });
 
   it("says why the agent cannot be sent: at work, failed, or no open question", () => {
@@ -479,6 +491,17 @@ describe("the command line", () => {
     expect(run("status").out).toContain("attention 1\n");
   });
 
+  it("lists only the first line of a dismissal holding a diff, the whole of it in task show (task 104)", () => {
+    const id = handedBack();
+    run("task", "approve", String(id));
+    const reason = "the resolution of acme/widgets#1 changes 1 file outside the conflict: g.txt\nCompared with git's own merge:\n+one";
+    dismissApproval(db, pr(id).id, HEAD, reason);
+    expect(run("ask", "list").out).toContain(
+      `Ask ${id}-1 · handback · task default#${id} · Widgets\n    Approval dismissed: the resolution of acme/widgets#1 changes 1 file outside the conflict: g.txt (the rest: switch task show default#${id})\n    Done, please check.\n`,
+    );
+    expect(run("task", "show", String(id)).out).toContain(`Approval dismissed: ${reason}`);
+  });
+
   it("shows in task show each approved pull request's place in its queue, and the head's wait", () => {
     const one = handedBack([ONE]);
     const two = handedBack([TWO]);
@@ -624,5 +647,32 @@ describe("the page's API", () => {
       status: 200,
       body: { outcome: "answered", label: `${id}-1`, id, project: "default", state: "ready", withdrawn: ["acme/widgets#1", "acme/widgets#2"] },
     });
+  });
+});
+
+describe("the time an approved head of queue waits for its checks (task 104)", () => {
+  it("is recorded once per approval, cleared with it, and starts afresh on a carried resolution", () => {
+    const id = handedBack();
+    expect(startChecksWait(db, pr(id).id, HEAD)).toBeUndefined(); // Not approved.
+    approvePullRequest(db, id);
+    const since = startChecksWait(db, pr(id).id, HEAD)!;
+    expect(pr(id).checksWaitFrom).toBe(since);
+    expect(startChecksWait(db, pr(id).id, NEXT)).toBeUndefined(); // Not the approved commit.
+    db.prepare("UPDATE pull_requests SET checks_wait_from = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(pr(id).id);
+    expect(startChecksWait(db, pr(id).id, HEAD)).toBe("2026-01-01T00:00:00.000Z"); // Kept.
+    askResolution(db, pr(id).id, HEAD, "resolve");
+    carryApproval(db, pr(id).id, HEAD, NEXT, "main");
+    expect(pr(id).checksWaitFrom).toBeNull();
+    expect(startChecksWait(db, pr(id).id, NEXT)).not.toBe("2026-01-01T00:00:00.000Z");
+    dismissApproval(db, pr(id).id, NEXT, "why");
+    expect(pr(id).checksWaitFrom).toBeNull();
+    approvePullRequest(db, id);
+    startChecksWait(db, pr(id).id, NEXT);
+    withdrawApproval(db, id);
+    expect(pr(id).checksWaitFrom).toBeNull();
+  });
+
+  it("is 30 minutes", () => {
+    expect(CHECKS_TIME_LIMIT_MS).toBe(30 * 60_000);
   });
 });

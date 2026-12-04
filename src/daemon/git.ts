@@ -19,7 +19,7 @@ function git(dir: string, args: string[], timeout = 0): Promise<string> {
       "git",
       ["-C", dir, ...args],
       // Never wait on a credential prompt: there is nobody to answer it.
-      { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, timeout },
+      { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, timeout, maxBuffer: 64 * 1024 * 1024 },
       (err, stdout, stderr) => {
         if (err) {
           const message = stderr.trim() || err.message;
@@ -151,4 +151,56 @@ export async function resolutionShape(
     return `the second parent of ${short(head)}, ${short(second)}, is not a commit of ${base}`;
   }
   return undefined;
+}
+
+// Run git and return its exit code and output, for the commands whose exit code 1 is an
+// answer rather than a failure. Throws GitError for any other failure.
+function gitCode(dir: string, args: string[]): Promise<{ code: number; stdout: string }> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      "git",
+      ["-C", dir, ...args],
+      { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, maxBuffer: 64 * 1024 * 1024 },
+      (err, stdout, stderr) => {
+        if (err === null) return resolve({ code: 0, stdout });
+        if (err.code === 1) return resolve({ code: 1, stdout });
+        reject(new GitError((stderr.trim() || err.message).split("\n")[0]!));
+      },
+    );
+  });
+}
+
+/** How a resolution's merge commit compares with git's automatic merge of its two parents. */
+export interface ResolutionDifference {
+  /** The tree of git's automatic merge (`git merge-tree --write-tree`), conflict markers included. */
+  tree: string;
+  /** The files git reports as conflicted: the resolution's content there is not checked. */
+  conflicted: string[];
+  /** The files the resolution changes outside the conflicted ones; empty when it is git's own merge there. */
+  outside: string[];
+  /** The diff of those files from git's automatic merge to the resolution; empty when there are none. */
+  diff: string;
+}
+
+/**
+ * Compare the merge commit `merge`, a resolution whose shape `resolutionShape` accepted,
+ * with git's automatic merge of its two parents (ADR 0009, decision 5): the files git
+ * reports as conflicted, and those the resolution changes outside them, with their diff.
+ * The commits must be in the repository at `root` (fetched by `resolutionShape`).
+ * Needs git 2.38 or newer. Throws GitError when git fails.
+ */
+export async function resolutionDifference(root: string, merge: string): Promise<ResolutionDifference> {
+  // Exit 1: the merge has conflicts, still written as a tree; with --name-only the
+  // conflicted files follow the tree, each once, NUL-separated with -z.
+  const merged = await gitCode(root, ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", `${merge}^1`, `${merge}^2`]);
+  const [tree, ...rest] = merged.stdout.split("\0").filter((l) => l !== "");
+  if (tree === undefined) throw new GitError(`git merge-tree gave no tree for ${merge}`);
+  const conflicted = merged.code === 1 ? rest : [];
+  const changed = (await git(root, ["diff", "--no-renames", "--name-only", "-z", tree, merge])).split("\0").filter((f) => f !== "");
+  const outside = changed.filter((f) => !conflicted.includes(f));
+  const diff =
+    outside.length === 0
+      ? ""
+      : await git(root, ["diff", "--no-color", "--no-ext-diff", "--no-renames", tree, merge, "--", ...outside.map((f) => `:(literal)${f}`)]);
+  return { tree, conflicted, outside, diff };
 }

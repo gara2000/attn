@@ -26,6 +26,8 @@ import {
   type MergeWait,
   askResolution,
   carryApproval,
+  CHECKS_TIME_LIMIT_MS,
+  startChecksWait,
   openAskFor,
   pullRequestName,
   shortHash,
@@ -68,13 +70,15 @@ import {
   isClean,
   removeWorktree,
   repositoryOf,
+  resolutionDifference,
   resolutionShape,
+  type ResolutionDifference,
 } from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { GhError, MergeRefusedError, mergePullRequest, pullRequestStatus } from "./github.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions } from "./instructions.js";
-import { NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
+import { NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { askTitle, createNotifier, dismissalTitle, failureTitle } from "./notify.js";
 
@@ -851,6 +855,10 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // commit if it is one merge commit of the base on the approved commit, and dismissed
   // if not. A pull request further back is left alone, whatever its conflicts, and one
   // that is not approved is never sent back for conflicts.
+  // The guardrails of a resolution (task 104): one that differs from git's automatic
+  // merge outside the conflicted files, or an agent that does not hand one back, dismisses
+  // the approval; so do checks still running CHECKS_TIME_LIMIT_MS after the head of a
+  // queue first waited for them alone. The next of the queue is then its head.
   let ghFailing = false;
   // What each head of queue was last said to wait for: said when it changes, not every round.
   const waitingFor = new Map<number, string>();
@@ -920,25 +928,63 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     }
   }
 
+  // What became of the resolution asked of a task's agent at this approval (ADR 0009,
+  // task 104): "waiting" while its agent has not finished (running, Doing or Ready),
+  // "handed back" once its task is in Attention on a hand-back (any open ask is newer
+  // than the answer that sent it, since that answer closed the one before), else why
+  // the agent did not hand back a resolution: it asked something else (left open), the
+  // task failed, or it was paused.
+  function resolutionOutcome(pr: PullRequest): "waiting" | "handed back" | { notHandedBack: string } {
+    if (agents.has(pr.taskId)) return "waiting";
+    const task = getTask(db, pr.taskId);
+    if (task.state === "failed") return { notHandedBack: `the task failed${task.failureReason ? ` (${task.failureReason})` : ""}` };
+    if (task.state !== "attention") return "waiting";
+    const ask = openAskFor(db, pr.taskId);
+    if (ask === undefined) return { notHandedBack: "the task was paused" };
+    if (ask.kind !== "handback") return { notHandedBack: `it asked a question instead, left open for you (ask ${pr.taskId}-${ask.seq})` };
+    return "handed back";
+  }
+
+  // The agent sent to resolve the conflicts of the head of its queue has pushed nothing:
+  // its head is still `head`, the approved commit. Returns true when that is settled
+  // here: waiting while its agent has not finished, or the approval dismissed because it
+  // did not hand back, or handed back with the conflict still there. False once it has
+  // handed back and GitHub no longer says it conflicts (the base moved): the approved
+  // commit then merges as any other.
+  function unresolved(pr: PullRequest, head: string, conflicting: boolean): boolean {
+    const name = pullRequestName(pr.url);
+    const outcome = resolutionOutcome(pr);
+    if (typeof outcome === "object") {
+      dismiss(pr, head, `its agent did not hand back a resolution of ${name}: ${outcome.notHandedBack}`);
+    } else if (outcome === "waiting") {
+      waitAtHead(pr, "resolving", RESOLVING);
+    } else if (conflicting) {
+      dismiss(pr, head, `its agent handed back, but ${name} still conflicts with its base at ${shortHash(head)}, the commit approved: no resolution was pushed`);
+    } else {
+      return false;
+    }
+    return true;
+  }
+
   // The head of a pull request whose agent was sent to resolve its conflicts moved to
-  // `head`: once the agent has handed back (its task in Attention on a hand-back, which
-  // is newer than the answer that sent it, and no agent process left), check that `head`
-  // is one merge commit of the base on the approved commit, fetched in the task's
-  // repository, and carry the approval to it, or dismiss it with the reason. Until then,
-  // and while the agent asks something else (task 104), it waits. Returns git's failure,
-  // said like gh's and tried again on the next round.
+  // `head`, a commit the agent pushed on `approved`: once the agent has
+  // finished, the resolution is checked and the approval carried to it, or dismissed
+  // with the reason (ADR 0009, decision 5, task 104): the agent did not hand back, the
+  // new head is not one merge commit of the base on the approved commit, or it differs from git's automatic merge of its parents outside the files
+  // git reports as conflicted. Until the agent has finished, it waits. Returns git's
+  // failure, said like gh's and tried again on the next round.
   async function checkResolution(pr: PullRequest, approved: string, head: string, base: string | undefined): Promise<string | undefined> {
     const name = pullRequestName(pr.url);
-    if (agents.has(pr.taskId) || base === undefined) {
+    const outcome = resolutionOutcome(pr);
+    if (typeof outcome === "object") {
+      dismiss(pr, approved, `its agent did not hand back a resolution of ${name}: ${outcome.notHandedBack}`);
+      return undefined;
+    }
+    if (outcome === "waiting" || base === undefined) {
       waitAtHead(pr, "resolving", RESOLVING);
       return undefined;
     }
     const task = getTask(db, pr.taskId);
-    const ask = task.state === "attention" ? openAskFor(db, pr.taskId) : undefined;
-    if (ask === undefined || ask.kind !== "handback") {
-      waitAtHead(pr, "resolving", RESOLVING);
-      return undefined;
-    }
     const dir = task.dir ?? process.cwd();
     const repo = await repositoryOf(dir);
     if (repo === undefined) {
@@ -946,19 +992,37 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       return undefined;
     }
     let wrong: string | undefined;
+    let difference: ResolutionDifference | undefined;
     try {
       wrong = await resolutionShape(repo.root, head, approved, base);
+      if (wrong === undefined && !stopping) difference = await resolutionDifference(repo.root, head);
     } catch (err) {
       return `git in ${repo.root}: ${(err as Error).message}`;
     }
     if (stopping) return undefined;
     if (wrong !== undefined) {
       dismiss(pr, approved, `the resolution of ${name} is not one merge commit of ${base} on ${shortHash(approved)}, the commit approved: ${wrong}`);
-    } else if (carryApproval(db, pr.id, approved, head, base)) {
+    } else if (difference!.outside.length > 0) {
+      dismiss(pr, approved, outsideConflictReason(pr.url, head, difference!));
+    } else if (carryApproval(db, pr.id, approved, head, base, difference!.conflicted)) {
       waitingFor.delete(pr.id);
       say(`Task ${pr.taskId}: resolution of ${name} accepted, merge commit ${shortHash(head)} of ${base} on ${shortHash(approved)}: the approval is carried to it`);
     }
     return undefined;
+  }
+
+  // Dismiss the approval of a pull request at the head of its queue whose checks are still
+  // running CHECKS_TIME_LIMIT_MS after it first waited for them alone (ADR 0009, task
+  // 104), the time recorded on its row so a restart keeps it. Returns true when dismissed.
+  function checksTimedOut(pr: PullRequest, head: string, pending: string[]): boolean {
+    const since = startChecksWait(db, pr.id, head);
+    if (since === undefined || Date.now() - Date.parse(since) < CHECKS_TIME_LIMIT_MS) return false;
+    dismiss(
+      pr,
+      head,
+      `checks on ${pullRequestName(pr.url)} have not finished ${CHECKS_TIME_LIMIT_MS / 60_000} minutes after it reached the head of its queue, at ${shortHash(head)} (${pending.join(", ")})`,
+    );
+    return true;
   }
 
   const ghCalls = new AbortController();
@@ -1011,6 +1075,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             pr.approvedHead,
             `CI failed on ${name} at ${shortHash(head)}, the commit approved (${failedChecks.map((c) => c.name).join(", ")})`,
           );
+        } else if (heads.has(pr.id) && pr.resolutionFrom === head && unresolved(pr, head, conflicting)) {
+          continue;
         } else if (heads.has(pr.id) && conflicting) {
           resolveAtHead(pr, head, base ?? pr.base ?? undefined);
           continue;
@@ -1026,7 +1092,10 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
                   : agents.has(pr.taskId)
                     ? ["agent", "its task's agent is running"]
                     : [undefined, undefined];
-          if (kind !== undefined) {
+          if (kind === "checks" && !agents.has(pr.taskId)) {
+            // Waiting for its checks alone: for CHECKS_TIME_LIMIT_MS at most.
+            if (!checksTimedOut(pr, head, pendingChecks)) waitAtHead(pr, kind, wait);
+          } else if (kind !== undefined) {
             waitAtHead(pr, kind, wait);
           } else if (pr.head === head) {
             waitingFor.delete(pr.id);
