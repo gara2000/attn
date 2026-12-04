@@ -13,6 +13,9 @@ const OK_RESULT = `{"type":"user","message":{"role":"user","content":[{"type":"t
 const FAILED = `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"<tool_use_error>Blocked: sleep 60</tool_use_error>\\nl2\\nl3\\nl4\\nl5\\nl6\\nl7","is_error":true,"tool_use_id":"toolu_1"}]}}`;
 const SUCCESS = `{"type":"result","subtype":"success","is_error":false,"duration_ms":152580,"num_turns":13,"result":"All done.","total_cost_usd":0.6219116,"usage":{"input_tokens":22}}`;
 const ERROR = `{"type":"result","subtype":"error_during_execution","is_error":true,"duration_ms":0,"total_cost_usd":0}`;
+// Claude Code acknowledging the daemon's interrupt, and the result of the turn it cancels.
+const ACK = `{"type":"control_response","response":{"subtype":"success","request_id":"r1","response":{"still_queued":[]}}}`;
+const INTERRUPTED = `{"type":"result","subtype":"error_during_execution","is_error":true,"duration_ms":12400,"total_cost_usd":0.1,"terminal_reason":"aborted_tools"}`;
 const NOISE = [
   `{"type":"system","subtype":"thinking_tokens","estimated_tokens":50}`,
   `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}`,
@@ -68,6 +71,20 @@ describe("renderer", () => {
     expect(render(ERROR)).toEqual([
       { kind: "run-end", text: "Run failed: error_during_execution · 0s · $0.00", ok: false },
     ]);
+  });
+
+  it("shows a turn ended by our own interrupt as interrupted, not failed", () => {
+    const blocks = render(BASH, ACK, INTERRUPTED);
+    expect(blocks[1]).toEqual({ kind: "interrupted", text: "Interrupted by you · 12s · $0.10" });
+    expect(formatBlock(blocks[1]!, false)).toBe("⏸ Interrupted by you · 12s · $0.10");
+    expect(formatBlock(blocks[1]!, true)).not.toContain("31m");
+  });
+
+  it("still shows a cancelled turn with no interrupt acknowledged as failed", () => {
+    expect(render(INTERRUPTED)[0]).toMatchObject({ kind: "run-end", ok: false });
+    // An interrupt acknowledged once its turn was over explains no later result.
+    expect(render(ACK, SUCCESS, INTERRUPTED).map((b) => b.kind)).toEqual(["run-end", "run-end"]);
+    expect(render(ACK, INIT, INTERRUPTED)[1]).toMatchObject({ kind: "run-end", ok: false });
   });
 
   it("leaves out bookkeeping and lines it does not understand", () => {
