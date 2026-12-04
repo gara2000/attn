@@ -766,6 +766,8 @@ describe("the task's API", () => {
     for (const time of [body.stateSince, body.createdAt, body.conversation[1].createdAt]) {
       expect(new Date(time).toISOString()).toBe(time);
     }
+      // The queue gives the hand-back the same pull requests, which the Attention screen approves from.
+    expect((await get(`${url}/api/asks`)).body).toMatchObject([{ label: `${id}-2`, kind: "handback", pullRequests: body.pullRequests }]);
   });
 
   it("answers empty lists for a task with no ask, doc or pull request, and the reason for a Failed one", async () => {
@@ -902,8 +904,8 @@ describe("the attention queue's API", () => {
     const { status, body } = await get(`${url}/api/asks`);
     expect(status).toBe(200);
     expect(body).toEqual([
-      { label: `${ids.first}-1`, taskId: ids.first, project: "demo", title: "Drinks", kind: "question", question: "Tea or **coffee**?", decisions: [], createdAt: expect.any(String), dismissal: null },
-      { label: `${ids.second}-1`, taskId: ids.second, project: "default", title: "Pets", kind: "question", question: "Cats or dogs?", decisions: [], createdAt: expect.any(String), dismissal: null },
+      { label: `${ids.first}-1`, taskId: ids.first, project: "demo", title: "Drinks", kind: "question", question: "Tea or **coffee**?", decisions: [], createdAt: expect.any(String), dismissal: null, pullRequests: [] },
+      { label: `${ids.second}-1`, taskId: ids.second, project: "default", title: "Pets", kind: "question", question: "Cats or dogs?", decisions: [], createdAt: expect.any(String), dismissal: null, pullRequests: [] },
     ]);
   });
 

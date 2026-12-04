@@ -33,6 +33,7 @@ const ask = (taskId: number, more: Partial<OpenAskSummary> = {}): OpenAskSummary
   decisions: [],
   createdAt: new Date(Date.now() - 5 * 60_000).toISOString(),
   dismissal: null,
+  pullRequests: [],
   ...more,
 });
 
@@ -125,8 +126,10 @@ beforeEach(() => {
         }
         const told = /^\/api\/tasks\/(\d+)\/messages$/.exec(pathname);
         const closed = /^\/api\/tasks\/(\d+)\/close$/.exec(pathname);
+        const approved = /^\/api\/tasks\/(\d+)\/approve$/.exec(pathname);
         if (told) asks = asks.filter((a) => a.taskId !== Number(told[1]));
         else if (closed) asks = asks.filter((a) => a.taskId !== Number(closed[1]));
+        else if (approved) asks = asks.filter((a) => a.taskId !== Number(approved[1]));
         else return Response.json({ error: "Not found" }, { status: 404 });
         return Response.json({});
       }
@@ -175,6 +178,52 @@ const type = (label: string, text: string) =>
 const press = (label: string, name: string) => fireEvent.click(within(item(label)).getByRole("button", { name }));
 
 describe("the Attention screen", () => {
+  const HEAD = "abc1234def5678";
+  const pr = (number: number, more: Partial<OpenAskSummary["pullRequests"][number]> = {}): OpenAskSummary["pullRequests"][number] => ({
+    url: `https://github.com/acme/fruit/pull/${number}`,
+    number,
+    state: "open",
+    head: HEAD,
+    approvedHead: null,
+    approvedAt: null,
+    queue: null,
+    ...more,
+  });
+
+  it("approves a hand-back's open pull request from the queue, and the task leaves it", async () => {
+    asks = [ask(3, { kind: "handback", pullRequests: [pr(8)] }), ask(4)];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1", "4-1"]));
+    const approve = within(item("3-1")).getByRole("button", { name: "Approve acme/fruit#8 at abc1234" });
+    expect(approve.textContent).toBe("Approve PR at abc1234");
+    expect(within(item("3-1")).getByRole("link", { name: "acme/fruit#8" }).getAttribute("href")).toBe("https://github.com/acme/fruit/pull/8");
+    fireEvent.click(approve);
+    await waitFor(() => expect(shown()).toEqual(["4-1"]));
+    expect(posts).toEqual([{ path: "/api/tasks/3/approve", contentType: "application/json", body: { pr: 8 } }]);
+  });
+
+  it("says why an approval from the queue was refused, and keeps the ask", async () => {
+    asks = [ask(3, { kind: "handback", pullRequests: [pr(8)] })];
+    refuseNext = { status: 409, error: "The head of acme/fruit#8 moved." };
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1"]));
+    press("3-1", "Approve acme/fruit#8 at abc1234");
+    await waitFor(() => expect(within(item("3-1")).getByRole("alert").textContent).toBe("The head of acme/fruit#8 moved."));
+    expect(shown()).toEqual(["3-1"]);
+  });
+
+  it("offers no pull request approval on a question, a plan, or a hand-back with nothing to approve", async () => {
+    asks = [
+      ask(3, { pullRequests: [pr(8)] }),
+      ask(4, { kind: "plan", pullRequests: [pr(9)] }),
+      ask(5, { kind: "handback", pullRequests: [pr(10, { head: null }), pr(11, { approvedHead: HEAD }), pr(12, { state: "merged" })] }),
+      ask(6, { kind: "handback" }),
+    ];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1", "4-1", "5-1", "6-1"]));
+    expect(document.querySelector("[data-field=approvals]")).toBeNull();
+  });
+
   it("labels each ask with its kind", async () => {
     asks = [ask(3), ask(4, { kind: "plan" }), ask(5, { kind: "handback" })];
     open();
