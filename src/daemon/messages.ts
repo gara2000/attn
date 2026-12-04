@@ -3,6 +3,11 @@
 // lines over the developer's messages; and the reason of a dismissal too long to write inline.
 import { commitLink, pullRequestName } from "../core/index.js";
 
+/** The prompt of a task's first run: its description, under its title when it has one, which may say what the description does not repeat. */
+export function firstPrompt(task: { title: string | null; description: string }): string {
+  return task.title === null ? task.description : `${task.title}\n\n${task.description}`;
+}
+
 // The prompt of a resumed run: the question the agent asked, then the developer's answer.
 export function resumePrompt(question: string, answer: string): string {
   return `You asked the developer:

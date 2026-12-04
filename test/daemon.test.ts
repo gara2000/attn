@@ -244,6 +244,15 @@ describe("daemon", () => {
     expect(lines.some((l) => l.endsWith(`Task 1: doing (session ${task.sessionId}) in ${work}`))).toBe(true);
   });
 
+  it("gives the agent of a titled task the title, a blank line, then the description", async () => {
+    const db = openDatabase();
+    createTask(db, "The page shows the wrong port.", work, undefined, "ready", undefined, [], undefined, "Fix the port shown");
+    db.close();
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(records()[0]!.prompt).toBe("Fix the port shown\n\nThe page shows the wrong port.");
+  });
+
   it("starts each task's agent in that task's own directory", async () => {
     const other = join(home, "other");
     mkdirSync(other);

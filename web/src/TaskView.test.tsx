@@ -66,6 +66,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   dependsOn: [], neededBy: [], heldBy: [], approved: false,
   createdAt: ago(600),
   title: "Fruit",
+  givenTitle: null,
   description: "# Fruit\n\nAsk me **apples or pears**.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nA ──▶ B\n      ▲\n```\n\n<script>alert(1)</script>\n",
   dir: "/Users/me/work/fruit",
   worktree: "/Users/me/.switch/worktrees/task-12",
@@ -854,6 +855,39 @@ describe("Edit description", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/edit", body: { description: "New text" } }]));
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Description" })).toBeNull());
+  });
+
+  it("changes the title from the one given, at any time while the task is open, and removes it when emptied", async () => {
+    const posts = renderEditable(bare({ state: "doing", title: "Fruit", givenTitle: "Fruit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change the title" }));
+    const box = screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement;
+    expect(box.value).toBe("Fruit");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(posts).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Change the title" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "  Vegetables " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/edit", body: { title: "Vegetables" } }]));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Change the title" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(posts[1]).toEqual({ path: "/api/tasks/12/edit", body: { title: null } }));
+  });
+
+  it("starts the title box empty for a task named by its description, shows a refusal as said, and offers nothing on a closed task", async () => {
+    renderEditable(bare({ state: "backlog", title: "Fruit", givenTitle: null }), () =>
+      Response.json({ error: "The title has 81 characters. A task's title is one line of at most 80 characters." }, { status: 400 }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Change the title" }));
+    expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("");
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "x".repeat(81) } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("The title has 81 characters. A task's title is one line of at most 80 characters.");
+    expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("x".repeat(81));
+    cleanup();
+    renderEditable(bare({ state: "done" }));
+    expect(screen.queryByRole("button", { name: "Change the title" })).toBeNull();
   });
 
   it("shows a refusal and keeps what was typed", async () => {

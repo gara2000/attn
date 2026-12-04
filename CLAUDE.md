@@ -9,7 +9,9 @@ How it is built: [ARCHITECTURE.md](ARCHITECTURE.md).
 - [ARCHITECTURE.md](ARCHITECTURE.md), including the loop at its top.
   Every change serves one step of that loop.
 - The decisions: the list in ARCHITECTURE.md (up to 1 Dec 2026, where ADR 0001 to ADR 0007 are named) and, after it, one file each in `decisions/` (`cat decisions/*.md`).
-  The full text of each ADR is a project doc in the folder `adr` of the default project: read it with `switch doc list --folder adr` and `switch doc show`, or, as an agent, with `doc_list` and `doc_read`.
+  The full text of each ADR is a file in [`docs/adr/`](docs/adr/), named `NNNN-short-slug.md`.
+- The rest of Switch's own design docs, in [`docs/`](docs/): `roadmap/` (what comes next), `product/` (what Switch is for), `explorations/` (options weighed before a decision).
+  They are files in git, not Switch project docs, because Switch's own work is split across several Switch projects and an agent reads and writes only its own project's docs.
 
 ## How work is done
 
@@ -59,6 +61,9 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `stop`
   - `status`
   - `daemon`
+- A task can have a title (`task create --title "<title>"`; `task edit <task-id> --title "<title>"` or `--no-title`, at any time while it is open).
+  The limit is `MAX_TASK_TITLE` in `src/core/index.ts`, and the same number in the store's CHECK.
+  What names a task in every list, card and heading is `taskName` in `src/core/index.ts`: its title, else the first line of its description, cut.
 - A task can have a type (`task create --type feature`; `task edit <task-id> --type <name>` or `--no-type`, until it first starts).
   The types are in `src/core/task-types.ts`, the last two working in a worktree with no branch, removed with whatever is in it when the task closes:
   - `feature`
@@ -86,8 +91,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `ask` (`mcp__switch__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires)
   - `pull_request` (`mcp__switch__pull_request`, registers a pull request link on the calling task)
   - the docs tools `doc_write`, `doc_read`, `doc_list` (`mcp__switch__doc_*`, reaching the calling task's project)
-  - `create_task` (`mcp__switch__create_task`, creates a Backlog task recording the calling task as its creator; `depends_on` lists the numbers of the tasks it depends on, `type` its type)
-  - `file_triage` (`mcp__switch__file_triage`, files a Backlog task marked triage from a description alone; when the description is close to an open triage task it files nothing and names it, unless `confirm` is true)
+  - `create_task` (`mcp__switch__create_task`, creates a Backlog task recording the calling task as its creator; `title` names it, required; `depends_on` lists the numbers of the tasks it depends on, `type` its type)
+  - `file_triage` (`mcp__switch__file_triage`, files a Backlog task marked triage from a title and a description alone; when the description is close to an open triage task it files nothing and names it, unless `confirm` is true)
   - `triage_list`, `triage_read` and `triage_seen` (`mcp__switch__triage_*`: the open triage tasks of every project, one in full, and a sighting added to one, a note in its conversation recording the calling task, from which the count of sightings is worked out)
   - `edit_task` (`mcp__switch__edit_task`, changes the description of an open task of the calling task's project)
   - `note` (`mcp__switch__note`, adds a line to the calling task's conversation without stopping the agent)
@@ -108,6 +113,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The prompts, automatic answers and message headings live in `src/daemon/messages.ts`.
 - Tests import these texts rather than copying them, with one exception: `test/fixtures/instructions/` holds the assembled instruction text byte for byte, so a change of wording edits it too and its diff shows the text as the agent reads it.
 - A change to that instruction text needs the plan approved before any file is changed: every agent of every task reads it.
+- A new ADR, roadmap or other design doc of Switch is a Markdown file in `docs/<folder>/` (lower-case slug, an ADR numbered `NNNN-`), added by a pull request, never a Switch project doc.
+  A `design` task cannot commit: it hands back its doc `Decision`, and making it an ADR is a pull request adding it to `docs/adr/`.
 - A decision is recorded as a new file in `decisions/`, named `YYYY-MM-DD-short-slug.md`, holding one line: `- YYYY-MM-DD — what was chosen, and why`.
   Never add a line to the Decisions list in `ARCHITECTURE.md`: it is closed, and `npm test` fails if it grows.
   One file each, so two pull requests that both record a decision do not conflict.
