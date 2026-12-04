@@ -692,7 +692,6 @@ async function watchTask(id: number, opts: { all: boolean; follow: boolean }): P
   }
   const logPath = join(switchHome(), "logs", `task-${id}.log`);
   const colour = process.stdout.isTTY === true && !process.env.NO_COLOR;
-  process.stdout.on("error", () => process.exit(0)); // the reader of a pipe went away
   const renderer = createRenderer();
   let offset = 0;
   let pending = Buffer.alloc(0);
@@ -1810,6 +1809,14 @@ async function docCommand(
     db.close();
   }
 }
+
+// The reader of a pipe went away (`switch status | head -1`): whatever was
+// written is all it wanted, so stop quietly rather than print a stack trace.
+process.stdout.on("error", (err: NodeJS.ErrnoException) => {
+  if (err.code === "EPIPE") process.exit(0);
+  process.stderr.write(`switch: ${err.message}\n`);
+  process.exit(1);
+});
 
 try {
   process.exitCode = await main(process.argv.slice(2));

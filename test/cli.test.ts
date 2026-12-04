@@ -2507,3 +2507,25 @@ describe("the type of a task", () => {
     );
   });
 });
+
+describe("a reader that closes the pipe early", () => {
+  /** Run the CLI with its stdout's read end closed at once, as `| head` does once it has its lines. */
+  function runClosed(...args: string[]): Promise<{ err: string; code: number | null }> {
+    return new Promise((resolve) => {
+      const child = spawn(process.execPath, [CLI, ...args], {
+        env: { ...process.env, SWITCH_HOME: home },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      child.stdout.destroy();
+      let err = "";
+      child.stderr.setEncoding("utf8").on("data", (d: string) => (err += d));
+      child.on("close", (code) => resolve({ err, code }));
+    });
+  }
+
+  it.each([["status"], ["task", "list"], ["--help"]])("ends `%s` quietly, with no stack trace", async (...args) => {
+    const r = await runClosed(...args);
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+  });
+});
