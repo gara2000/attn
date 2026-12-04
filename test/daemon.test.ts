@@ -1900,7 +1900,8 @@ describe("daemon and pull requests", () => {
         runs(
           { pullRequests: [ONE], ask: "ready to check", askKind: "handback" },
           { ask: "which one?" },
-          { sleepMs: 1500, ask: "slow" },
+          // Task 3 holds the slot until the test cuts its action short.
+          { sleepMs: 30_000, askAfter: "slow" },
           { ask: "resolved", askKind: "handback" },
         );
         addTask("x");
@@ -1917,7 +1918,9 @@ describe("daemon and pull requests", () => {
         github({ [ONE]: green(HEAD, { mergeable: "CONFLICTING" }) });
         await until(says("Task 1: acme/widgets#1 conflicts with its base at abc1234: agent sent to resolve it"), "the resolution to be asked");
         expect(stateOf(3).state).toBe("doing");
-        await until(() => records().filter((r) => r.event === "start").length >= 4, "the fourth run");
+        // The slot frees: task 3 is interrupted and asks.
+        inDb((db) => tellTask(db, 3, "stop there", { now: true }));
+        await until(() => records().filter((r) => r.event === "start")[3]?.prompt !== undefined, "the fourth run to take its prompt");
         const fourth = records().filter((r) => r.event === "start")[3]!;
         expect(fourth.prompt).toBe(resumePrompt("ready to check", resolutionAnswer(ONE, HEAD, "develop")));
       });
