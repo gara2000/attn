@@ -1,7 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
-import { AskKindBadge, Dismissal, MessageBox } from "./MessageBox.js";
-import { asksQuery, type AskKind, type WaitingSummary } from "./api.js";
+import { AskKindBadge, Dismissal, MessageBox, PLAIN } from "./MessageBox.js";
+import { approvePullRequest, asksQuery, type AskKind, type OpenAskSummary, type WaitingSummary } from "./api.js";
+import { pullRequestLabel } from "./TaskView.js";
 import { age, useNow } from "./BoardView.js";
 import { Markdown } from "./Markdown.js";
 
@@ -32,6 +33,7 @@ export function Attention({ asks, now }: { asks: WaitingSummary[]; now: number }
             <Dismissal reason={ask.dismissal} />
             <Markdown text={ask.label === null ? ask.line : ask.question} />
           </div>
+          {ask.label !== null && ask.kind === "handback" && <Approvals ask={ask} />}
           <div className="border-t border-slate-200 bg-slate-50 p-3">
             <MessageBox
               task={{ id: ask.taskId, project: ask.project }}
@@ -43,6 +45,51 @@ export function Attention({ asks, now }: { asks: WaitingSummary[]; now: number }
         </li>
       ))}
     </ol>
+  );
+}
+
+/**
+ * A hand-back's open pull requests that can be approved, each with the task page's button, approving it
+ * at the head commit the daemon last saw (ADR 0009). Once every one is approved the task waits to merge and leaves the queue.
+ * Nothing is shown when none can be approved.
+ */
+function Approvals({ ask }: { ask: OpenAskSummary }) {
+  const queryClient = useQueryClient();
+  const action = useMutation({
+    mutationFn: (pr: number) => approvePullRequest(ask.taskId, pr),
+    onSuccess: () => queryClient.invalidateQueries(),
+  });
+  const approvable = ask.pullRequests.filter((pr) => pr.state === "open" && pr.approvedHead === null && pr.head !== null);
+  if (approvable.length === 0) return null;
+  return (
+    <div data-field="approvals" className="flex flex-col gap-2 border-t border-slate-200 px-3 py-2 text-sm">
+      {approvable.map((pr) => {
+        const name = pullRequestLabel(pr.url);
+        const head = pr.head!;
+        return (
+          <div key={pr.url} data-pr={pr.number} className="flex flex-wrap items-baseline gap-2">
+            <a className="break-all text-sky-700 underline" title={pr.url} href={pr.url} target="_blank" rel="noopener noreferrer">
+              {name}
+            </a>
+            <button
+              type="button"
+              className={PLAIN}
+              disabled={action.isPending}
+              aria-label={`Approve ${name} at ${head.slice(0, 7)}`}
+              title={`Approve commit ${head}: it may then merge without waiting for you`}
+              onClick={() => action.mutate(pr.number)}
+            >
+              Approve PR at <span className="font-mono">{head.slice(0, 7)}</span>
+            </button>
+          </div>
+        );
+      })}
+      {action.error !== null && (
+        <p role="alert" className="text-sm text-red-700">
+          {action.error.message}
+        </p>
+      )}
+    </div>
   );
 }
 

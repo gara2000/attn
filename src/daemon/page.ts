@@ -418,6 +418,8 @@ export interface OpenAskSummary {
   createdAt: string;
   /** Why the task's approval was dismissed, shown above the ask; null when none was, or something happened since. */
   dismissal: string | null;
+  /** Its task's registered pull requests, as the task page gives them: what a hand-back can be approved by from the queue. */
+  pullRequests: PullRequestSummary[];
 }
 
 /**
@@ -926,6 +928,7 @@ export function pageApp(
     let waiting: WaitingSummary[];
     db.exec("BEGIN");
     try {
+      const places = mergeQueuePlaces(db);
       const asks = listOpenAsks(db).map((a): OpenAskSummary => ({
         label: askLabel(a),
         taskId: a.taskId,
@@ -936,6 +939,7 @@ export function pageApp(
         decisions: a.decisions,
         createdAt: a.createdAt,
         dismissal: a.dismissal,
+        pullRequests: listPullRequests(db, a.taskId).map((pr) => pullRequestSummary(pr, places)),
       }));
       const paused = listPaused(db).map((p): PausedSummary => ({
         label: null,

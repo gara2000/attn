@@ -539,6 +539,9 @@ Under each ask:
 - **Approve** sends the answer `Approved.` without typing it.
 - **Close task** closes the task as Done, as `switch task close` does, after you confirm (**Close as Done**, or **Cancel**).
   The ask stays unanswered and the agent is not resumed.
+- On a hand-back, each open pull request of the task not yet approved is shown (`acme/fruit#8`, a link) with **Approve PR at abc1234**: what `switch task approve --pr 8` does, the same as the button on the task page (see Approving a pull request, below).
+  Once every open pull request of the task is approved it waits to merge, not for you, and leaves the queue.
+  A refusal, such as a head that moved since, is shown under the ask.
 
 When the ask carries decisions, they come first in that box, and you answer by choosing:
 

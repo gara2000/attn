@@ -881,7 +881,7 @@ function Description({ task }: { task: TaskDetail }) {
 }
 
 /** A pull request's name as GitHub writes it, `owner/repo#91`; any other link as it is. */
-function pullRequestLabel(url: string): string {
+export function pullRequestLabel(url: string): string {
   const m = url.match(/^https?:\/\/[^/]+\/([^/]+)\/([^/]+)\/pull\/(\d+)/);
   return m ? `${m[1]}/${m[2]}#${m[3]}` : url;
 }
