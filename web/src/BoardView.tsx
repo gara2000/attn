@@ -87,14 +87,17 @@ function Card({ task, now }: { task: TaskCard; now: number }) {
         </Link>
       </p>
       <HeldLine heldBy={task.heldBy} />
+      {/* An approval still recorded puts the pull request in its merge queue, whatever the task's state: */}
+      {/* a task whose agent resolves conflicts, in Doing, is approved too. */}
       {(task.approved || task.mergeQueue !== null) && (
         <p className="mt-1 text-xs font-medium text-emerald-800">
-          {task.approved && (
-            <span data-field="approved" title="Its pull request is approved: it waits to merge, not for you">
-              ✓ Approved
-            </span>
-          )}
-          {task.approved && task.mergeQueue !== null && " · "}
+          <span
+            data-field="approved"
+            title={task.approved ? "Its pull request is approved: it waits to merge, not for you" : "Its pull request is approved"}
+          >
+            ✓ Approved
+          </span>
+          {task.mergeQueue !== null && " · "}
           {task.mergeQueue !== null && (
             <span data-field="queue" title="Its place in the merge queue of its repository and base branch, oldest approval first">
               {task.mergeQueue}
