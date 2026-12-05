@@ -8,6 +8,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import {
   addDoc,
   addProject,
+  addNote,
+  editTask,
   archiveProject,
   claimNextReadyTask,
   closeTask,
@@ -39,6 +41,9 @@ import {
   ASK_RECORDED,
   createTaskDescription,
   EDIT_TASK_DESCRIPTION,
+  TASK_LIST_DESCRIPTION,
+  TASK_READ_DESCRIPTION,
+  noTasksReply,
   FILE_TRIAGE_DESCRIPTION,
   MODEL_ARGUMENT_DESCRIPTION,
   TITLE_ARGUMENT_DESCRIPTION,
@@ -143,22 +148,30 @@ describe("tool endpoint", () => {
     }
   });
 
-  it("offers twelve tools, none taking the calling task's id", async () => {
+  it("offers fourteen tools, none taking the calling task's id", async () => {
     const id = doingTask("x");
     const client = await connect(endpoint.issueToken(id));
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual([
       "ask", "pull_request", "doc_write", "doc_read", "doc_list", "create_task",
-      "file_triage", "triage_list", "triage_read", "triage_seen", "edit_task", "note",
+      "file_triage", "triage_list", "triage_read", "triage_seen", "task_list", "task_read", "edit_task", "note",
     ]);
-    expect(tools[11]!.description).toBe(NOTE_DESCRIPTION);
-    expect(Object.keys(tools[11]!.inputSchema.properties ?? {})).toEqual(["text"]);
-    expect(tools[11]!.inputSchema.required).toEqual(["text"]);
-    expect(tools[11]!.inputSchema.additionalProperties).toBe(false);
+    expect(tools[13]!.description).toBe(NOTE_DESCRIPTION);
+    expect(Object.keys(tools[13]!.inputSchema.properties ?? {})).toEqual(["text"]);
+    expect(tools[13]!.inputSchema.required).toEqual(["text"]);
+    expect(tools[13]!.inputSchema.additionalProperties).toBe(false);
     // edit_task's task is the task to change, not the caller, which the token says.
-    expect(tools[10]!.description).toBe(EDIT_TASK_DESCRIPTION);
-    expect(Object.keys(tools[10]!.inputSchema.properties ?? {})).toEqual(["task", "description"]);
-    expect(tools[10]!.inputSchema.required).toEqual(["task", "description"]);
+    expect(tools[12]!.description).toBe(EDIT_TASK_DESCRIPTION);
+    expect(Object.keys(tools[12]!.inputSchema.properties ?? {})).toEqual(["task", "description", "title", "model", "type", "depends_on"]);
+    expect(tools[12]!.inputSchema.required).toEqual(["task"]);
+    expect(tools[12]!.inputSchema.additionalProperties).toBe(false);
+    expect(tools[12]!.inputSchema.properties!.depends_on).toMatchObject({ type: "array", items: { type: "integer" } });
+    // task_read's task is the task to read; task_list takes no task at all.
+    expect(tools[11]!.description).toBe(TASK_READ_DESCRIPTION);
+    expect(Object.keys(tools[11]!.inputSchema.properties ?? {})).toEqual(["task"]);
+    expect(tools[11]!.inputSchema.additionalProperties).toBe(false);
+    expect(tools[10]!.description).toBe(TASK_LIST_DESCRIPTION);
+    expect(Object.keys(tools[10]!.inputSchema.properties ?? {})).toEqual(["closed"]);
     expect(tools[10]!.inputSchema.additionalProperties).toBe(false);
     // triage_seen's task is the triage task seen again, not the caller.
     expect(tools[9]!.description).toBe(TRIAGE_SEEN_DESCRIPTION);
@@ -760,16 +773,11 @@ describe("tool endpoint", () => {
       await client.close();
     });
 
-    it("is create_task's alone: file_triage and edit_task refuse it", async () => {
+    it("is refused by file_triage, which files a problem and nothing else", async () => {
       const client = await setUp();
-      for (const [name, args] of [
-        ["file_triage", { description: "x", depends_on: [2] }],
-        ["edit_task", { task: 1, description: "x", depends_on: [2] }],
-      ] as const) {
-        const r = await client.callTool({ name, arguments: args });
-        expect(r.isError, name).toBe(true);
-        expect(text(r)).toContain("depends_on");
-      }
+      const r = await client.callTool({ name: "file_triage", arguments: { title: "x", description: "x", depends_on: [2] } });
+      expect(r.isError).toBe(true);
+      expect(text(r)).toContain("depends_on");
       expect(dependencies(1)).toEqual([]);
       await client.close();
     });
@@ -1026,13 +1034,38 @@ describe("tool endpoint", () => {
       const client = await setUp();
       const r = await client.callTool({ name: "edit_task", arguments: { task: 2, description: "  sibling, clearer \n" } });
       expect(r.isError).toBeFalsy();
-      expect(text(r)).toBe(taskEditedReply("demo#2", false));
+      expect(text(r)).toBe(taskEditedReply(getTask(db, 2), ["description"]));
       expect(text(r)).not.toMatch(/end your turn|stop/i);
       expect(getTask(db, 2)).toMatchObject({ description: "sibling, clearer", state: "backlog" });
       const own = await client.callTool({ name: "edit_task", arguments: { task: 1, description: "caller, clearer" } });
-      expect(text(own)).toBe(taskEditedReply("demo#1", true));
+      expect(text(own)).toBe(taskEditedReply(getTask(db, 1), ["description"]));
       expect(text(own)).toMatch(/keeps the description it started with/);
       expect(getTask(db, 1)).toMatchObject({ description: "caller, clearer", state: "doing" });
+      await client.close();
+    });
+
+    it("changes the title, model, type and dependencies, and clears them with null and []", async () => {
+      const client = await setUp();
+      const r = await client.callTool({
+        name: "edit_task",
+        arguments: { task: 2, title: "Sibling", model: "haiku", type: "investigation", depends_on: [1] },
+      });
+      expect(r.isError).toBeFalsy();
+      expect(text(r)).toBe(
+        'Changed task demo#2. Its title is now "Sibling". It runs on model haiku now. It is a investigation task now. It depends on demo#1 (doing) now. The developer has not been told, so mention it in your ask when it matters.',
+      );
+      expect(getTask(db, 2)).toMatchObject({ title: "Sibling", model: "haiku", type: "investigation", description: "sibling" });
+      expect(listDependencies(db, 2).map((d) => d.id)).toEqual([1]);
+      const cleared = await client.callTool({
+        name: "edit_task",
+        arguments: { task: 2, title: null, model: null, type: null, depends_on: [] },
+      });
+      expect(text(cleared)).toMatch(/It has no title now\. It runs on the default model now\. It has no type now\. It depends on nothing now\./);
+      expect(getTask(db, 2)).toMatchObject({ title: null, model: null, type: null });
+      expect(listDependencies(db, 2)).toEqual([]);
+      // A working agent keeps its model until its next run.
+      const own = await client.callTool({ name: "edit_task", arguments: { task: 1, model: "opus" } });
+      expect(text(own)).toMatch(/keeps its model until its next run/);
       await client.close();
     });
 
@@ -1040,22 +1073,111 @@ describe("tool endpoint", () => {
       const client = await setUp();
       createTask(db, "closed", home, undefined, "backlog", "demo");
       closeTask(db, 4, "done");
+      // Task 5 depends on task 2, so task 2 depending on 5 closes a circle.
+      createTask(db, "after", home, undefined, "backlog", "demo", [2]);
       const cases: [Record<string, unknown>, RegExp][] = [
         [{ task: 3, description: "x" }, /Task 3 is not in this task's project/],
         [{ task: 99, description: "x" }, /Task 99 does not exist/],
         [{ task: 4, description: "x" }, /Task 4 is already closed \(done\)/],
         [{ task: 2, description: " " }, /description is required/],
+        [{ task: 2 }, /Nothing to change/],
+        [{ task: 1, type: "investigation" }, /Task 1 has started, so its type can no longer change/],
+        [{ task: 2, type: "nonsense" }, /nonsense/],
+        [{ task: 2, title: "x".repeat(81) }, /at most 80 characters/],
+        [{ task: 2, title: "two\nlines" }, /line break/],
+        [{ task: 2, model: " " }, /model is blank/],
+        [{ task: 2, depends_on: [2] }, /cannot depend on itself/],
+        [{ task: 2, depends_on: [99] }, /Task 99 does not exist/],
+        [{ task: 2, description: "changed?", depends_on: [5] }, /close a circle/],
       ];
       for (const [args, message] of cases) {
         const r = await client.callTool({ name: "edit_task", arguments: args });
         expect(r.isError, JSON.stringify(args)).toBe(true);
-        expect(text(r)).toMatch(message);
+        expect(text(r), JSON.stringify(args)).toMatch(message);
       }
-      for (const args of [{ task: 2 }, { description: "x" }, { task: 2, description: "x", model: "opus" }]) {
+      for (const args of [{ description: "x" }, { task: 2, description: "x", state: "ready" }]) {
         expect((await client.callTool({ name: "edit_task", arguments: args })).isError, JSON.stringify(args)).toBe(true);
       }
-      expect(listTasks(db, { all: true }).map((t) => t.description)).toEqual(["caller", "sibling", "elsewhere", "closed"]);
+      expect(listTasks(db, { all: true }).map((t) => t.description)).toEqual(["caller", "sibling", "elsewhere", "closed", "after"]);
+      expect(getTask(db, 2)).toMatchObject({ title: null, model: null, type: null });
+      expect(listDependencies(db, 2)).toEqual([]);
       await client.close();
     });
   });
+
+  describe("task_list and task_read", () => {
+    // Task 1, the caller, in demo, Doing; task 2 in demo, Backlog; task 3 in default, Backlog.
+    async function setUp(): Promise<Client> {
+      addProject(db, "demo");
+      createTask(db, "caller", home, undefined, "ready", "demo");
+      const caller = claimNextReadyTask(db)!.id;
+      createTask(db, "# Sibling\n\nThe longer text.", home, undefined, "backlog", "demo");
+      createTask(db, "elsewhere", home, undefined, "backlog");
+      return connect(endpoint.issueToken(caller));
+    }
+
+    it("lists the open tasks of the caller's project only, and the closed ones with closed true", async () => {
+      const client = await setUp();
+      createTask(db, "closed one", home, undefined, "backlog", "demo");
+      closeTask(db, 4, "dropped");
+      // Task 5 is Ready and held by task 2.
+      createTask(db, "held one", home, undefined, "ready", "demo", [2]);
+      const open = await client.callTool({ name: "task_list", arguments: {} });
+      expect(open.isError).toBeFalsy();
+      expect(text(open)).toBe(
+        ["demo#1  doing  caller", "demo#2  backlog  Sibling", "demo#5  ready  held one  (depends on demo#2)"].join("\n"),
+      );
+      const all = await client.callTool({ name: "task_list", arguments: { closed: true } });
+      expect(text(all).split("\n").map((l) => l.split("  ")[0])).toEqual(["demo#1", "demo#2", "demo#4", "demo#5"]);
+      expect(text(all)).toMatch(/demo#4  dropped  closed one/);
+      expect(text(all)).not.toMatch(/elsewhere/);
+      await client.close();
+    });
+
+    it("says so when the project has no open task", async () => {
+      addProject(db, "empty");
+      createTask(db, "only", home, undefined, "backlog", "empty");
+      const client = await connect(endpoint.issueToken(1));
+      closeTask(db, 1, "done");
+      expect(text(await client.callTool({ name: "task_list", arguments: {} }))).toBe(noTasksReply(false));
+      expect(text(await client.callTool({ name: "task_list", arguments: { closed: true } }))).toBe("empty#1  done  only");
+      await client.close();
+    });
+
+    it("reads a task of its project in full: its fields, dependencies, docs, pull requests and conversation", async () => {
+      const client = await setUp();
+      editTaskForCli(2);
+      addDoc(db, { task: 2 }, "Findings", "body");
+      addNote(db, 1, "working on it");
+      const r = await client.callTool({ name: "task_read", arguments: { task: 2 } });
+      expect(r.isError).toBeFalsy();
+      const t = text(r);
+      expect(t).toMatch(/^Task demo#2: Sib\nState: backlog \(since /);
+      expect(t).toMatch(/\nTitle: Sib\nType: investigation\nModel: haiku\n/);
+      expect(t).toMatch(/\nDepends on: demo#1 \(doing\)\n/);
+      expect(t).toMatch(/\nDirectory: /);
+      expect(t).toMatch(/\nDocs:\n  \d+\. Findings\n/);
+      expect(t).toMatch(/\nDescription:\n# Sibling\n\nThe longer text\.$/);
+      // Its own task: Needed by, and the conversation with a note.
+      const own = text(await client.callTool({ name: "task_read", arguments: { task: 1 } }));
+      expect(own).toMatch(/\nNeeded by: demo#2 \(backlog\)\n/);
+      expect(own).toMatch(/\n--- Note from the agent, [^\n]+\nworking on it$/);
+      await client.close();
+    });
+
+    it("refuses a task of another project and an unknown one as tool errors", async () => {
+      const client = await setUp();
+      const other = await client.callTool({ name: "task_read", arguments: { task: 3 } });
+      expect(other.isError).toBe(true);
+      expect(text(other)).toMatch(/Task 3 is not in this task's project; an agent can only read tasks of its own project/);
+      const unknown = await client.callTool({ name: "task_read", arguments: { task: 99 } });
+      expect(unknown.isError).toBe(true);
+      expect(text(unknown)).toMatch(/Task 99 does not exist/);
+      await client.close();
+    });
+  });
+
+  function editTaskForCli(id: number): void {
+    editTask(db, id, { title: "Sib", model: "haiku", type: "investigation", dependsOn: [1] });
+  }
 });

@@ -165,6 +165,8 @@ Nothing is merged or dropped for you.
 
 A task's description can be changed while it is open (not Done or Dropped), from the command line, from the page (**Edit** in the Description heading of the task page) or by an agent with its `edit_task` tool (only for tasks of its own project).
 An agent reads the description when its task first starts, so change it before the task is made ready: a task that has started keeps the description it started with, and Switch says so.
+The same tool changes the title, the model, the type and the dependencies of a task of the agent's project, under the rules of `switch task edit` (the type only until the task first starts, the title's limit, no circle of dependencies).
+An agent reads its project's tasks with its `task_list` tool (the open ones, or all with `closed`) and one in full with `task_read`, as `switch task list` and `switch task show` print them: it never needs the `switch` command for them.
 
 ```bash
 switch task edit 2 --description "Add a --json option to task list"   # Task 2's description changed.
