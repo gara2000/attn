@@ -286,32 +286,25 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   } catch (err) {
     pageError = (err as Error).message;
   }
-  // Written once the daemon is up, so `switch start` can wait for it.
-  publish = () => {
-    try {
-      writeDaemonInfo(
-        { pid: process.pid, version, startedAt, port: endpoint.port, maxAgents, pageUrl: page?.url, pageError, awake: keepAwake.state() },
-        home,
-      );
-    } catch {
-      // The next change writes it again.
-    }
-  };
-  try {
-    writeDaemonInfo(
-      { pid: process.pid, version, startedAt, port: endpoint.port, maxAgents, pageUrl: page?.url, pageError, awake: keepAwake.state() },
-      home,
-    );
-  } catch (err) {
-    await page?.close();
-    await endpoint.close();
-    db.close();
-    rmSync(pidFile, { force: true });
-    throw err;
+  // The running agents, by task id. `busyDir` is the directory a task without a
+  // worktree works in: no other such task may run there until this one ends.
+  // `tell` hands a context message to the agent over its channel; `told` holds the
+  // ids of those written in this run, echoed or not, so none is written twice.
+  // `cutIn` hands over several at once, in order, stopping the agent's action first.
+  // `asked`: its turn is ending, so nothing more is cut short for it.
+  // `pause` stops its action with nothing to carry on with, ending the run; from then
+  // on nothing more is told to it.
+  interface Agent {
+    child: ChildProcess;
+    finished: Promise<void>;
+    busyDir?: string;
+    told: Set<number>;
+    asked: boolean;
+    tell(message: KeptMessage): void;
+    cutIn(messages: readonly KeptMessage[]): void;
+    pause(): void;
   }
-  say(`${version} started (tool endpoint on port ${endpoint.port}, up to ${maxAgents} agent${maxAgents === 1 ? "" : "s"}${left})`);
-  say(page !== undefined ? `Page: ${page.url}` : `Page not available: ${pageError}`);
-  for (const line of leftovers) say(line);
+  const agents = new Map<number, Agent>();
 
   // Its entry in the user's list of daemons (`switch status --all`), rewritten when the
   // number of agents changes. Without it the daemon works all the same.
@@ -338,27 +331,39 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     }
   };
 
-  let stopping = false;
-  // The running agents, by task id. `busyDir` is the directory a task without a
-  // worktree works in: no other such task may run there until this one ends.
-  // `tell` hands a context message to the agent over its channel; `told` holds the
-  // ids of those written in this run, echoed or not, so none is written twice.
-  // `cutIn` hands over several at once, in order, stopping the agent's action first.
-  // `asked`: its turn is ending, so nothing more is cut short for it.
-  // `pause` stops its action with nothing to carry on with, ending the run; from then
-  // on nothing more is told to it.
-  interface Agent {
-    child: ChildProcess;
-    finished: Promise<void>;
-    busyDir?: string;
-    told: Set<number>;
-    asked: boolean;
-    tell(message: KeptMessage): void;
-    cutIn(messages: readonly KeptMessage[]): void;
-    pause(): void;
-  }
-  const agents = new Map<number, Agent>();
+  // Listed before the info file is written: `switch start` returns once that file is
+  // there, and `switch status --all` run next must find this daemon.
   announce();
+
+  // Written once the daemon is up, so `switch start` can wait for it.
+  publish = () => {
+    try {
+      writeDaemonInfo(
+        { pid: process.pid, version, startedAt, port: endpoint.port, maxAgents, pageUrl: page?.url, pageError, awake: keepAwake.state() },
+        home,
+      );
+    } catch {
+      // The next change writes it again.
+    }
+  };
+  try {
+    writeDaemonInfo(
+      { pid: process.pid, version, startedAt, port: endpoint.port, maxAgents, pageUrl: page?.url, pageError, awake: keepAwake.state() },
+      home,
+    );
+  } catch (err) {
+    removeEntry(process.pid);
+    await page?.close();
+    await endpoint.close();
+    db.close();
+    rmSync(pidFile, { force: true });
+    throw err;
+  }
+  say(`${version} started (tool endpoint on port ${endpoint.port}, up to ${maxAgents} agent${maxAgents === 1 ? "" : "s"}${left})`);
+  say(page !== undefined ? `Page: ${page.url}` : `Page not available: ${pageError}`);
+  for (const line of leftovers) say(line);
+
+  let stopping = false;
   const interruptMs = options.interruptMs ?? 5000;
   const exitGraceMs = options.exitGraceMs ?? 10_000;
   const noAskRetries = options.noAskRetries ?? NO_ASK_RETRIES;
