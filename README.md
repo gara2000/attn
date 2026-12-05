@@ -449,8 +449,8 @@ The state's name is always beside the colour.
 
 Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`).
 On a window at least 1024px wide the page has two columns.
-The main column, on the left, holds the heading (the task's name, state, time in that state, its type when it has one, the triage badge, and under them the task's title, as on the board, with a ✎ beside it while the task is open, which opens a box to change it, emptied to remove it), the callout, the description and the conversation.
-A rail about 20rem wide on the right stays in view while the page scrolls (and scrolls by itself when taller than the window), and holds the actions, the details, the dependencies, the pull requests and the docs.
+The main column, on the left, holds the heading (the task's name, state, the mark **✓ Approved** when its pull requests are approved, its type when it has one, the triage badge, time in that state, and under them the task's title, as on the board, with a ✎ beside it while the task is open, which opens a box to change it, emptied to remove it), the callout, the description and the conversation.
+A rail about 20rem wide on the right stays in view while the page scrolls (and scrolls by itself when taller than the window), and holds the actions, the details, the dependencies (while the task is open, or when it has any), the pull requests and the docs (each when it has any).
 The browser tab's title names the task too: `(2) demo#12 Fruit · Switch` (the number of asks waiting stays in front; other screens say `Switch`).
 Below 1024px there is one column: heading and callout, the actions, then everything else of the rail folded in one closed **Details**, then the description and the conversation.
 
@@ -564,7 +564,6 @@ The header shows how many asks and paused tasks wait on every screen, `Attention
 A new ask appears within a few seconds; an ask answered from the command line disappears by itself.
 
 When the daemon refuses, the page says why under the box, in the words of the command line (`Ask 3-1 is already answered.`, `An agent is working on task 3; it can be closed once the agent hands it back.`), and what you typed stays.
-Dropping a task, and creating, readying, retrying and moving one, stay on the command line.
 
 Answering resumes an agent that runs with full permissions, so the daemon takes these requests only from its own page: a request made by another site, or one that does not say where it comes from, is refused and changes nothing.
 
