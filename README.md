@@ -713,6 +713,7 @@ switch task watch 1 --follow   # stay open even when the task is not working, wa
 
 It reads the task's log (`logs/task-<id>.log` in the data directory) and prints it in a readable form: the agent's text, one line per action (the command, the file, the question), the result of an action only when it failed, and where each run starts and ends, with its duration and cost.
 Everything else in the log is left out.
+A turn you cut short yourself, by pausing the task or sending an urgent message (`--now`), shows as `⏸ Interrupted by you`, not as a failed run.
 On a task that is not working it prints what is there and exits, saying the task's state.
 Ctrl-C leaves it; it never changes the task or the agent.
 Colours are used only on a terminal.

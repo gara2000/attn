@@ -3,7 +3,7 @@
 // page can show the same view later. The format belongs to Claude Code and changes between its
 // versions: a line that is not understood gives no block, never an error.
 
-export type BlockKind = "run-start" | "text" | "action" | "failure" | "run-end";
+export type BlockKind = "run-start" | "text" | "action" | "failure" | "run-end" | "interrupted";
 
 export interface Block {
   kind: BlockKind;
@@ -11,7 +11,7 @@ export interface Block {
   text: string;
   /** For an `action`: the tool's name, without the `mcp__switch__` prefix. */
   tool?: string;
-  /** For a `run-end`: false when the run ended in an error. */
+  /** For a `run-end`: false when the run ended in an error. An `interrupted` block is a turn our own interrupt ended. */
   ok?: boolean;
 }
 
@@ -111,10 +111,13 @@ function content(o: Json): unknown[] {
 
 /**
  * One reader of a log: feed it the lines in order, it gives the blocks of each. It remembers the
- * actions it has shown, so a failed result can say which action failed.
+ * actions it has shown, so a failed result can say which action failed, and whether an interrupt
+ * was just acknowledged: only the daemon writes interrupts to an agent, for a pause or an urgent
+ * message, so the cancelled turn that follows one was ended by the developer, not by a failure.
  */
 export function createRenderer(): { render(line: string): Block[] } {
   const actions = new Map<string, string>();
+  let acknowledged = false;
 
   function render(line: string): Block[] {
     const o = parse(line);
@@ -122,6 +125,7 @@ export function createRenderer(): { render(line: string): Block[] } {
     try {
       if (o.type === "system") {
         if (o.subtype !== "init") return [];
+        acknowledged = false;
         const model = typeof o.model === "string" && o.model !== "" ? ` on ${o.model}` : "";
         return [{ kind: "run-start", text: `Run started${model}` }];
       }
@@ -156,12 +160,19 @@ export function createRenderer(): { render(line: string): Block[] } {
         }
         return blocks;
       }
+      if (o.type === "control_response") {
+        if (isObject(o.response) && o.response.subtype === "success") acknowledged = true;
+        return [];
+      }
       if (o.type === "result") {
+        const interrupted = acknowledged && o.subtype === "error_during_execution";
+        acknowledged = false;
         const failed = o.is_error === true || (typeof o.subtype === "string" && o.subtype !== "success");
         const facts: string[] = [];
         if (typeof o.duration_ms === "number") facts.push(duration(o.duration_ms));
         if (typeof o.total_cost_usd === "number") facts.push(`$${o.total_cost_usd.toFixed(2)}`);
         let head = "Run ended";
+        if (interrupted) return [{ kind: "interrupted", text: ["Interrupted by you", ...facts].join(" · ") }];
         if (failed) {
           const why = typeof o.result === "string" && o.result.trim() !== "" ? oneLine(o.result, 200) : "";
           const kind = typeof o.subtype === "string" && o.subtype !== "success" ? o.subtype : "error";
@@ -184,6 +195,7 @@ const COLOURS: Record<BlockKind, string> = {
   action: "2",
   failure: "31",
   "run-end": "1;36",
+  interrupted: "1;36",
 };
 
 /** A block as the terminal shows it, with colour codes only when `colour` is true. */
@@ -195,6 +207,9 @@ export function formatBlock(block: Block, colour: boolean): string {
       break;
     case "run-end":
       text = `${block.ok === false ? "✗" : "■"} ${block.text}`;
+      break;
+    case "interrupted":
+      text = `⏸ ${block.text}`;
       break;
     case "action":
       text = `  → ${block.text}`;
