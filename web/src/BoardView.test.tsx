@@ -165,6 +165,19 @@ describe("Board", () => {
     expect(ready.querySelector("[data-field=type]")).toBeNull();
   });
 
+  it("puts the type's emoji before its name on the card, once the types are known", () => {
+    render(
+      <MemoryRouter>
+        <Board tasks={[card(1, "backlog", { type: "feature", folder: null }), card(2, "ready", { folder: null })]} showClosed={false} now={NOW} types={TYPES} />
+      </MemoryRouter>,
+    );
+    const backlog = within(screen.getByRole("region", { name: "Backlog" })).getByRole("listitem");
+    expect(backlog.querySelector("[data-field=type]")?.textContent).toBe("👷feature");
+    expect(backlog.querySelector("[data-field=type-icon]")?.getAttribute("aria-hidden")).toBe("true");
+    const ready = within(screen.getByRole("region", { name: "Ready" })).getByRole("listitem");
+    expect(ready.querySelector("[data-field=type-icon]")).toBeNull();
+  });
+
   it("marks a triage task's card with a link to the task that filed it, and no other", () => {
     renderBoard([card(1, "backlog", { triage: true, filedBy: { id: 41, project: "other" }, seen: 1, folder: null }), card(2, "ready")], false);
     const backlog = within(screen.getByRole("region", { name: "Backlog" })).getByRole("listitem");
@@ -223,7 +236,7 @@ describe("Board", () => {
   });
 });
 
-const TYPES = [{ name: "feature", handsBack: "a pull request" }];
+const TYPES = [{ name: "feature", icon: "👷", handsBack: "a pull request" }];
 
 /** Renders the Board screen at `address`, the API answered from `answers` by path (the types always). */
 function renderView(address: string, answer: (url: URL) => unknown) {
@@ -284,7 +297,7 @@ describe("BoardView", () => {
     const view = renderView("/", typed);
     await screen.findByText("Task 1");
     const select = screen.getByRole("combobox", { name: "Type" }) as HTMLSelectElement;
-    await waitFor(() => expect([...select.options].map((o) => o.textContent)).toEqual(["All types", "No type", "feature"]));
+    await waitFor(() => expect([...select.options].map((o) => o.textContent)).toEqual(["All types", "No type", "👷 feature"]));
     expect(columns()).toMatchObject({ Backlog: [1], Ready: [2] });
     fireEvent.change(select, { target: { value: "feature" } });
     await waitFor(() => expect(columns()).toMatchObject({ Backlog: [1], Ready: [] }));

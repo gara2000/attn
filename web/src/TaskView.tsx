@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
-import { approvePullRequest, editTask, isNotFound, taskQuery, withdrawApproval, type ConversationMessage, type TaskDetail } from "./api.js";
+import { approvePullRequest, editTask, isNotFound, taskQuery, typesQuery, withdrawApproval, type ConversationMessage, type TaskDetail } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { AddDependency, DependsOn, NeededBy, TaskLink } from "./Dependencies.js";
 import { AskKindBadge, BUTTON, Dismissal, MessageBox, PLAIN } from "./MessageBox.js";
@@ -11,7 +11,7 @@ import { Markdown } from "./Markdown.js";
 import { StatePill, stateBar, stateCallout } from "./stateColour.js";
 import { actionsFor, ModelForm, MoveForm, RailActions, useOtherProjects } from "./TaskActions.js";
 import { TriageBadge } from "./TriageBadge.js";
-import { TypeBadge } from "./TypeBadge.js";
+import { iconOf, TypeBadge } from "./TypeBadge.js";
 
 const local = (iso: string) => new Date(iso).toLocaleString();
 
@@ -983,6 +983,7 @@ function useWide(): boolean {
  */
 export function Task({ task, now }: { task: TaskDetail; now: number }) {
   const wide = useWide();
+  const types = useQuery(typesQuery).data;
   const draft = useState("");
   const rest = (
     <>
@@ -1026,7 +1027,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
                 ✓ Approved
               </span>
             )}
-            <TypeBadge type={task.type} className="px-2 py-0.5 text-sm font-medium" />
+            <TypeBadge type={task.type} icon={iconOf(types, task.type)} className="px-2 py-0.5 text-sm font-medium" />
             <TriageBadge filedBy={task.filedBy} seen={task.seen} className="px-2 py-0.5 text-sm font-medium" />
             <time className="text-sm text-slate-500" dateTime={task.stateSince} title={local(task.stateSince)}>
               for {age(task.stateSince, now)}

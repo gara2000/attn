@@ -15,7 +15,7 @@ import { NewTaskForm } from "./NewTaskForm.js";
 import { StateDot, stateEdge } from "./stateColour.js";
 import { TaskActions, useDismiss } from "./TaskActions.js";
 import { TriageBadge } from "./TriageBadge.js";
-import { TypeBadge } from "./TypeBadge.js";
+import { iconOf, TypeBadge } from "./TypeBadge.js";
 
 const OPEN_COLUMNS: { state: TaskState; title: string }[] = [
   { state: "backlog", title: "Backlog" },
@@ -48,7 +48,7 @@ export function useNow(ms = 30_000): number {
   return now;
 }
 
-function Card({ task, now }: { task: TaskCard; now: number }) {
+function Card({ task, now, types }: { task: TaskCard; now: number; types?: TaskTypeSummary[] }) {
   // The board's own choices (project, closed) ride along in the task's address, so the way back keeps them.
   const { search } = useLocation();
   // The card's menu opens inside the card, above its stretched link, and closes on Escape or a click elsewhere.
@@ -107,7 +107,7 @@ function Card({ task, now }: { task: TaskCard; now: number }) {
       )}
       {(task.type !== null || task.filedBy !== null || task.folder !== null || task.model !== null) && (
         <div className="mt-2 flex flex-wrap gap-1 text-xs text-slate-600">
-          <TypeBadge type={task.type} className="px-1.5 py-0.5" />
+          <TypeBadge type={task.type} icon={iconOf(types, task.type)} className="px-1.5 py-0.5" />
           <TriageBadge filedBy={task.filedBy} seen={task.seen} className="px-1.5 py-0.5" />
           {task.folder !== null && (
             <span data-field="folder" className="rounded bg-slate-100 px-1.5 py-0.5 font-mono">
@@ -131,7 +131,18 @@ function Card({ task, now }: { task: TaskCard; now: number }) {
 }
 
 /** The tasks given, each as a card in the column of its state. */
-export function Board({ tasks, showClosed, now }: { tasks: TaskCard[]; showClosed: boolean; now: number }) {
+export function Board({
+  tasks,
+  showClosed,
+  now,
+  types,
+}: {
+  tasks: TaskCard[];
+  showClosed: boolean;
+  now: number;
+  /** The types known (`GET /api/types`), for their emoji; a badge without them shows the name alone. */
+  types?: TaskTypeSummary[];
+}) {
   const columns = showClosed ? [...OPEN_COLUMNS, ...CLOSED_COLUMNS] : OPEN_COLUMNS;
   return (
     <div className="grid grid-flow-col auto-cols-[minmax(11rem,1fr)] gap-4 overflow-x-auto pb-2">
@@ -148,7 +159,7 @@ export function Board({ tasks, showClosed, now }: { tasks: TaskCard[]; showClose
             </h2>
             <ul className="flex flex-col gap-2">
               {cards.map((task) => (
-                <Card key={task.id} task={task} now={now} />
+                <Card key={task.id} task={task} now={now} types={types} />
               ))}
             </ul>
           </section>
@@ -208,7 +219,7 @@ function Controls(props: {
           <option value="none">No type</option>
           {typeNames.map((name) => (
             <option key={name} value={name}>
-              {name}
+              {iconOf(props.types, name) !== undefined ? `${iconOf(props.types, name)} ${name}` : name}
             </option>
           ))}
         </select>
@@ -289,7 +300,7 @@ export function BoardView() {
           {type === "none" ? "untyped " : type !== undefined ? `${type} ` : ""}tasks{project !== undefined ? ` in ${project}` : ""}.
         </p>
       ) : (
-        <Board tasks={byType(tasks.data, type)} showClosed={showClosed} now={now} />
+        <Board tasks={byType(tasks.data, type)} showClosed={showClosed} now={now} types={types.data} />
       )}
     </section>
   );

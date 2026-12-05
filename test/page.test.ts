@@ -1343,10 +1343,10 @@ describe("the actions' API", () => {
     it("lists the types on GET /api/types", async () => {
       const url = await serve();
       expect(await get(`${url}/api/types`)).toEqual({ status: 200, body: [
-          { name: "feature", handsBack: "a pull request" },
-          { name: "bugfix", handsBack: "a pull request" },
-          { name: "investigation", handsBack: "a doc titled Findings" },
-          { name: "design", handsBack: "a doc titled Decision (or one whose title starts with ADR)" },
+          { name: "feature", icon: "👷", handsBack: "a pull request" },
+          { name: "bugfix", icon: "🧑‍🚒", handsBack: "a pull request" },
+          { name: "investigation", icon: "🕵️", handsBack: "a doc titled Findings" },
+          { name: "design", icon: "🧙", handsBack: "a doc titled Decision (or one whose title starts with ADR)" },
         ],
       });
     });

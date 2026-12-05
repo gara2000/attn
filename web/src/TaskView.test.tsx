@@ -913,7 +913,7 @@ function renderAt(address: string, answer: (url: URL) => unknown) {
   const fetch = vi.fn(async (path: string) => {
     const url = new URL(path, "http://127.0.0.1");
     if (url.pathname === "/api/projects") return Response.json(PROJECTS);
-    if (url.pathname === "/api/types") return Response.json([{ name: "feature", handsBack: "a pull request" }]);
+    if (url.pathname === "/api/types") return Response.json([{ name: "feature", icon: "👷", handsBack: "a pull request" }]);
     const body = answer(url);
     return body instanceof Response ? body : Response.json(body);
   });
@@ -945,7 +945,13 @@ describe("TaskView", () => {
   it("shows the task its address names", async () => {
     const view = renderAt("/tasks/12", () => detail());
     expect(await screen.findByRole("heading", { level: 1, name: "demo#12" })).toBeTruthy();
-    expect(view.requests().filter((p) => p !== "/api/projects")).toEqual(["/api/tasks/12"]);
+    expect(view.requests().filter((p) => p !== "/api/projects" && p !== "/api/types")).toEqual(["/api/tasks/12"]);
+  });
+
+  it("puts the type's emoji before its name in the header", async () => {
+    renderAt("/tasks/12", () => detail({ type: "feature" }));
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    await waitFor(() => expect(document.querySelector("header [data-field=type]")?.textContent).toBe("👷feature"));
   });
 
   it("says clearly that there is no such task, without asking again, and still offers the way back", async () => {

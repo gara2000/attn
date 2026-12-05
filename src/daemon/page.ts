@@ -131,6 +131,8 @@ export interface StatusResponse {
 /** One entry of `GET /api/types`: a type a task can have, and what it hands back. */
 export interface TaskTypeSummary {
   name: string;
+  /** The emoji shown before the name: "👷". */
+  icon: string;
   /** What the type's agent must hand back, in words: "a pull request". */
   handsBack: string;
 }
@@ -807,7 +809,7 @@ export function pageApp(
 
   // The types a task can have, in the order they are offered.
   app.get("/api/types", (c) =>
-    c.json(TASK_TYPES.map((t) => ({ name: t.name, handsBack: deliverableName(t.handsBack) })) satisfies TaskTypeSummary[]),
+    c.json(TASK_TYPES.map((t) => ({ name: t.name, icon: t.icon, handsBack: deliverableName(t.handsBack) })) satisfies TaskTypeSummary[]),
   );
 
   // Active projects, in the order they were created; `?all=1` adds the archived ones, each with when it was archived.

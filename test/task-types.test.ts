@@ -29,6 +29,7 @@ import {
   TaskAlreadyClosedError,
   TaskTypeFixedError,
   taskType,
+  typeLabel,
   TypeNeedsRepositoryError,
   UnknownTaskTypeError,
 } from "../src/core/index.js";
@@ -65,16 +66,22 @@ const doing = (id: number) => {
 describe("the types", () => {
   it("are known to the code: feature, with the code routine, a pull request and a branch; bugfix, as feature with its own routine; investigation, with a Findings doc and no branch; design, with a decision doc and no branch", () => {
     expect(TASK_TYPES.map((t) => t.name)).toEqual(["feature", "bugfix", "investigation", "design"]);
-    expect(taskType("design")).toEqual({ name: "design", routine: "design", handsBack: "decision-doc", worktree: "detached" });
-    expect(taskType("bugfix")).toEqual({ name: "bugfix", routine: "bugfix", handsBack: "pull-request", worktree: "branch" });
+    expect(taskType("design")).toEqual({ name: "design", routine: "design", handsBack: "decision-doc", worktree: "detached", icon: "🧙" });
+    expect(taskType("bugfix")).toEqual({ name: "bugfix", routine: "bugfix", handsBack: "pull-request", worktree: "branch", icon: "🧑‍🚒" });
     expect(taskType("investigation")).toEqual({
       name: "investigation",
       routine: "investigation",
       handsBack: "findings-doc",
       worktree: "detached",
+      icon: "🕵️",
     });
-    expect(taskType("feature")).toEqual({ name: "feature", routine: "code", handsBack: "pull-request", worktree: "branch" });
+    expect(taskType("feature")).toEqual({ name: "feature", routine: "code", handsBack: "pull-request", worktree: "branch", icon: "👷" });
     expect(taskType("nonsense")).toBeUndefined();
+  });
+
+  it("put each type's emoji before its name, and leave a name not known as it is", () => {
+    expect(TASK_TYPES.map((t) => typeLabel(t.name))).toEqual(["👷 feature", "🧑‍🚒 bugfix", "🕵️ investigation", "🧙 design"]);
+    expect(typeLabel("nonsense")).toBe("nonsense");
   });
 
   it("tells a directory in a git repository, a subdirectory or a worktree's, from one in none", () => {

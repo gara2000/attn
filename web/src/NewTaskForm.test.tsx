@@ -45,7 +45,7 @@ beforeEach(() => {
       return Response.json({ id: task.id, project: task.project, state: task.state });
     }
     if (url.pathname === "/api/projects") return Response.json(projects);
-    if (url.pathname === "/api/types") return Response.json([{ name: "feature", handsBack: "a pull request" }]);
+    if (url.pathname === "/api/types") return Response.json([{ name: "feature", icon: "👷", handsBack: "a pull request" }]);
     if (url.pathname === "/api/dirs") return Response.json(DIRS[url.searchParams.get("project")!] ?? []);
     const project = url.searchParams.get("project");
     return Response.json(tasks.filter((t) => project === null || t.project === project));
@@ -157,7 +157,7 @@ describe("the New task form", () => {
     const select = within(form()).getByRole("combobox", { name: "Type (optional)" }) as HTMLSelectElement;
     expect(select.value).toBe("");
     await waitFor(() =>
-      expect([...select.options].map((o) => o.textContent)).toEqual(["None", "feature (hands back a pull request)"]),
+      expect([...select.options].map((o) => o.textContent)).toEqual(["None", "👷 feature (hands back a pull request)"]),
     );
     type("Description (Markdown)", "Go");
     type("Directory", "/tmp/C6");
