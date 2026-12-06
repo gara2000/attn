@@ -32,10 +32,12 @@ Core owns:
   A `lead`'s hand-back needs a task doc `Brief`.
 - How many notes a task's agent may write: 50, or 500 for a `lead` (`maxNotes`).
 - What only a lead may do, read from one field of its type's entry (`leads`, `isLead`): the note limit, the ask of kind `waiting`, the two operations below, and not being a type a slice can have.
-- The rule of an ask that is with its task's lead, decided in one place (`WAITS_FOR_LEAD` in `src/core/index.ts`): the task is in Attention with an open ask not passed on, and was created by a lead that is Doing, Ready, or waiting for its slices.
+- The rule of an ask that is with its task's lead, decided in one place (`WAITS_FOR_LEAD` in `src/core/index.ts`): the task is in Attention with an open ask not passed on, does not wait to merge, and was created by a lead that is Doing, Ready, or in Attention on an ask of its own of kind `waiting`, `question` or `plan`.
   Every list and count of what waits for the developer leaves it out, and a lead's own `waiting` ask too.
 - A lead's answer to a task it created and the passing on of its ask (`answerTaskForLead`, `passToDeveloper`): the answer's row records the lead's task, the question's row when it was passed on and the lead's recommendation.
 - What a lead is told at its next wake (the table `lead_events`, written where each thing happens: a task it created asked, the developer answered one themselves), and the wake itself (`leadsToWake`, `wakeLead`), which answers the lead's `waiting` ask with them.
+  The other things written there: a task it created was merged (`closeTask` called by the daemon for a merge), failed (`failTask`), or was closed or dropped (`closeTask` otherwise); each wakes the lead, the developer's own answer does not.
+  A lead's `waiting` ask is refused while one of those it was told of still needs it and it has not asked the developer since.
 - The merge queues, worked out from the approvals on each read, and the first refusal of a merge, remembered on the pull request's row.
   The place of each approved pull request in its queue and, at the head, what it waits for (`pull_requests.merge_wait`, written by the daemon), in the words the page, the card and `task show` all use (`mergeQueuePlaces`, `queuePlaceWords`).
 - The approval of a pull request (ADR 0009): on the pull request's row, the head commit and base branch last seen and the commit approved, with what refuses, withdraws and dismisses it, each a `system` line in the task's conversation.

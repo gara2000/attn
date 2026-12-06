@@ -210,6 +210,7 @@ There are five:
   It hands back a doc titled `Brief` on the task, and works where an investigator does, changing no code.
   Once you approve the Brief, it creates the slices, makes Ready those that depend on nothing (the others wait in the Backlog), then hands back naming them.
   Then it stays: each ask of a slice's agent reaches the lead before you, and it answers it or passes it on to you with a recommendation (below, "A lead answers its slices first").
+  After each merge it revises the slices left and releases those the merge unblocked, and once every slice is Done it hands back (below, "A lead follows its slices to the end").
 
 Each type has its emoji, a person doing its job, shown before its name in `task list`, `task show` and on the page (its card, its screen, the board's Type filter and the new-task form):
 
@@ -881,9 +882,12 @@ It adds a note to the task at each step it reaches and for each slice it release
 10. It rehearses: under each contract, the questions that slice's agent is expected to ask, answered from the Brief; those it cannot answer it asks you now.
     Then it asks you to approve the Brief (a plan).
 11. Once you approve, it creates the slices, each description being its contract and naming the doc `Brief`, and makes Ready those that depend on nothing.
-12. It waits for its slices, on an ask of kind `waiting` that is never in your queue, and Switch wakes it when a slice's agent asks.
+12. It waits for its slices, on an ask of kind `waiting` that is never in your queue, and Switch wakes it when a slice's agent asks, or a slice is merged, fails, or is closed or dropped by you.
 13. It answers each ask, or passes it on to you, with one note per answer saying what it rests on, then waits again.
-    It hands back when you ask it to.
+14. After a merge it reads what was merged, revises the contracts of the slices that depend on it, and releases those whose dependencies are all Done.
+    A revision that changes what was agreed comes to you first, as a plan.
+15. It reports a failed slice to you, and asks what to do with the slices that depend on one you dropped.
+16. It hands back once every slice is Done, or earlier when you ask it to.
 
 ### A lead answers its slices first
 
@@ -910,11 +914,36 @@ An ask passed on is in your queue from then, and you are notified then: `switch 
 You answer the slice directly, as any task (`switch task tell 9 …`), and the lead is told your answer the next time it is woken.
 
 - You can always answer a slice yourself, even while its ask is with its lead: the lead's later answer is refused, and it is told yours.
-- A lead that failed, is paused, waits for you on an ask of its own, or is closed, cannot answer: its slices' asks are in your queue at once.
+- A lead that failed, is paused, hands back, or is closed, cannot answer: its slices' asks are in your queue at once.
+- While a lead waits for you on a question or a plan of its own, its slices' asks stay with it, out of your queue, and it is told them when it next waits.
+- A slice whose pull request you approved, and which waits to merge, is not its lead's: when the merge queue sends it to resolve a conflict and it hands back again, the lead is not woken and your approval stays.
 - A message to a lead that waits (`switch task tell 8 …`) answers its `waiting` ask and resumes it.
 - The lead never approves a pull request and never closes a slice.
-- It does not release the slices that depend on others yet: you do (`switch task ready`), or you tell the lead to.
+- It releases the slices that depend on others itself, after the merge that unblocks them (below).
 - On the board, a slice with its lead and a waiting lead still show in the Attention column for now.
+
+### A lead follows its slices to the end
+
+From your approval of the Brief to its hand-back, you answer what the lead passes on and approve pull requests; the lead does the rest.
+Switch wakes the waiting lead when a slice is merged (closed Done by its pull request), fails, or is closed or dropped by you, as it does when a slice asks.
+What happens while the lead is at work, paused or waiting on you is kept, and told at its next wait.
+
+```
+switch task show 8            # notes: Merge read: default#9 …; Contract of default#10 revised: …; Released default#10
+switch task list              # default#10  ready  Second slice  (from default#8)
+switch ask list               # default#8  handback  Built: … (once every slice is Done)
+```
+
+- After a merge, the lead brings its worktree to the tip of the default branch, reads what was merged, revises the contracts of the slices that depend on it (`edit_task`, possible because they have not started) and the Brief, with one note per contract revised.
+- A revision that changes an acceptance criterion, the scope, a decision or the list of slices is asked of you as a plan on the lead's task, and nothing is released before your answer; a change of detail is a note.
+- Then it makes Ready each slice whose dependencies are all Done, with one note per slice: a slice is never Ready before the lead's run, whatever its dependencies.
+- A failed slice is reported to you by an ask on the lead's task, with what the lead read in its conversation; the lead does not retry it.
+- A slice you drop makes the lead ask what to do with the slices that depend on it.
+- A slice you close as Done is treated as a merge.
+- The lead cannot wait again while a merge, a failure or a drop it was told of still needs it (a slice unblocked and not released, a slice still Failed, a slice depending on a dropped one) and it has not asked you since.
+- If you edit or release a slice behind its back, the lead is told nothing: it reads each slice's state before revising or releasing it.
+- If you close the lead, its open slices are untouched, and their asks come to you.
+- Once every slice is Done, the lead hands back with what was built, the Brief's "reached when", and each slice's criteria with their evidence; you close it.
 
 ### Merging closes the task
 

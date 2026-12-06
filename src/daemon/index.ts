@@ -853,7 +853,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   function closeMergedTasks(): void {
     for (const { taskId, url } of tasksClosableByMerge(db)) {
       try {
-        closeTask(db, taskId, "done");
+        closeTask(db, taskId, "done", { merged: true });
       } catch (err) {
         // Claimed or closed by someone else since the list was read.
         if (err instanceof TaskDoingError || err instanceof TaskAlreadyClosedError) continue;
