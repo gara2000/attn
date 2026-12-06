@@ -33,6 +33,7 @@ const yours = (id: number, text: string, more: Partial<Extract<Message, { kind: 
   kind: "developer",
   text,
   answeredBy: null,
+  automatic: false,
   createdAt: ago(50),
   answers: null,
   urgent: false,
@@ -457,6 +458,7 @@ describe("the conversation", () => {
     expect(answer!.className).toContain("bg-sky-50");
     expect(answer!.className).toContain("border-l-4");
     expect(answer!.textContent).toContain("Youanswer to ask 12-1");
+    expect(answer!.hasAttribute("data-automatic")).toBe(false);
     expect(answer!.querySelector("[data-field=handed-over]")?.textContent).toBe("not handed over yet");
     expect(resume!.querySelector("[data-field=handed-over]")?.textContent).toBe("handed over");
     expect(urgent!.querySelector("[data-field=urgent]")?.textContent).toBe("sent now");
@@ -470,6 +472,20 @@ describe("the conversation", () => {
     expect(theNote!.querySelector("em")?.textContent).toBe("pears");
     expect(paused!.textContent).toContain("Paused by you");
     for (const li of [theNote!, paused!]) expect(li.querySelector("[data-waiting], button, form")).toBeNull();
+  });
+
+  it("heads an answer Switch wrote itself \"Switch\", not \"You\"", () => {
+    renderTask(
+      bare({
+        state: "doing",
+        situation: "working",
+        conversation: [question(1, { status: "answered" }), yours(2, "Automatic (Switch), not written by the developer: CI failed", { answers: "12-1", automatic: true })],
+      }),
+    );
+    const [auto] = entries() as HTMLElement[];
+    expect(auto!.hasAttribute("data-automatic")).toBe(true);
+    expect(auto!.textContent).toContain("Switchanswer to ask 12-1");
+    expect(auto!.textContent).not.toContain("You");
   });
 
   it("gives times as an age, the exact time on hover", () => {

@@ -271,10 +271,15 @@ function Yours({ message, now }: { message: Kind<"developer">; now: number }) {
     <li
       data-message="developer"
       {...(message.answers !== null && { "data-answer": message.answers })}
-      className="rounded border border-l-4 border-sky-200 border-l-sky-400 bg-sky-50 p-3"
+      {...(message.automatic && { "data-automatic": "" })}
+      className={
+        message.automatic
+          ? "rounded border border-l-4 border-violet-200 border-l-violet-400 bg-violet-50 p-3"
+          : "rounded border border-l-4 border-sky-200 border-l-sky-400 bg-sky-50 p-3"
+      }
     >
       <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
-        <span className="font-semibold text-slate-700">You</span>
+        <span className="font-semibold text-slate-700">{message.automatic ? "Switch" : "You"}</span>
         {message.answers !== null && (
           <span>
             answer to <span className="font-mono">ask {message.answers}</span>
