@@ -167,6 +167,8 @@ A task's description can be changed while it is open (not Done or Dropped), from
 An agent reads the description when its task first starts, so change it before the task is made ready: a task that has started keeps the description it started with, and Switch says so.
 The same tool changes the title, the model, the type and the dependencies of a task of the agent's project, under the rules of `switch task edit` (the type only until the task first starts, the title's limit, no circle of dependencies).
 An agent reads its project's tasks with its `task_list` tool (the open ones, or all with `closed`) and one in full with `task_read`, as `switch task list` and `switch task show` print them: it never needs the `switch` command for them.
+When you ask it to, in the task's description or in an answer, an agent makes a Backlog task of its project Ready with its `ready_task` tool, as `switch task ready` does, and closes one as Done or as Dropped with `close_task` (`drop: true`), as `switch task close [--drop]` does.
+Both refuse a task of another project and the agent's own task, and `close_task` refuses a task an agent is working on; each tool's description tells the agent to use it only when you asked for it, and its reply tells it to mention what it did in its ask.
 
 ```bash
 switch task edit 2 --description "Add a --json option to task list"   # Task 2's description changed.

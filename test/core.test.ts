@@ -88,6 +88,9 @@ import {
   listProjects,
   editTask,
   editTaskForAgent,
+  readyTaskForAgent,
+  closeTaskForAgent,
+  OwnTaskError,
   readTaskForAgent,
   listTasksForAgent,
   NothingToEditError,
@@ -2380,6 +2383,29 @@ describe("projects", () => {
     expect(() => editTaskForAgent(db, 1, 3, { description: "x" })).toThrow(TaskNotInProjectError);
     expect(() => editTaskForAgent(db, 1, 99, { description: "x" })).toThrow(UnknownTaskError);
     expect(getTask(db, 3).description).toBe("elsewhere");
+    db.close();
+  });
+
+  it("lets an agent make Ready and close a task of its own project only, never its own", () => {
+    const db = openDatabase();
+    addProject(db, "demo");
+    createTask(db, "caller", home, undefined, "backlog", "demo");
+    createTask(db, "sibling", home, undefined, "backlog", "demo");
+    createTask(db, "elsewhere", home, undefined, "backlog");
+    createTask(db, "another", home, undefined, "backlog", "demo");
+    expect(readyTaskForAgent(db, 1, 2).state).toBe("ready");
+    expect(() => readyTaskForAgent(db, 1, 2)).toThrow(TaskNotInBacklogError);
+    expect(() => readyTaskForAgent(db, 1, 3)).toThrow(TaskNotInProjectError);
+    expect(() => readyTaskForAgent(db, 1, 1)).toThrow(OwnTaskError);
+    expect(() => readyTaskForAgent(db, 1, 99)).toThrow(UnknownTaskError);
+    expect(closeTaskForAgent(db, 1, 2, "done").state).toBe("done");
+    expect(closeTaskForAgent(db, 1, 4, "dropped").state).toBe("dropped");
+    expect(() => closeTaskForAgent(db, 1, 4, "done")).toThrow(TaskAlreadyClosedError);
+    expect(() => closeTaskForAgent(db, 1, 3, "done")).toThrow(/an agent can only close tasks of its own project/);
+    // Its own task is refused even when it is not Doing.
+    expect(() => closeTaskForAgent(db, 1, 1, "dropped")).toThrow(OwnTaskError);
+    expect(getTask(db, 1).state).toBe("backlog");
+    expect(getTask(db, 3).state).toBe("backlog");
     db.close();
   });
 

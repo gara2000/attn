@@ -20,6 +20,11 @@ import {
   SelfDependencyError,
   type TaskRef,
   editTaskForAgent,
+  readyTaskForAgent,
+  closeTaskForAgent,
+  OwnTaskError,
+  TaskDoingError,
+  TaskNotInBacklogError,
   readTaskForAgent,
   listTasksForAgent,
   NothingToEditError,
@@ -130,7 +135,7 @@ export const MODEL_ARGUMENT_DESCRIPTION =
 export const TITLE_ARGUMENT_DESCRIPTION = `The new task's title: a short name for the board and the lists, on one line, at most ${MAX_TASK_TITLE} characters. It names the task; the description says the rest.`;
 
 /** create_task's description for the agent of task `taskId`, which it names so that a new task can depend on it. */
-export const createTaskDescription = (taskId: number): string => `Create a new task for Switch: the title names it in a few words, and the description says what its agent is to do. It is created in the developer's backlog and does not start until the developer makes it ready. project and dir are optional: by default the new task is in this task's project and works in this task's directory; a relative dir is taken from this task's directory. Choose its model: ${MODEL_CHOICE} depends_on (optional) lists the numbers of existing tasks, this one (number ${taskId}) included, that must be Done before the new task starts: use it when the new task needs an earlier one merged. type (optional) is one of ${TASK_TYPES.map((t) => t.name).join(", ")}; it chooses the new task's routine (feature: plan, build with tests, pull request, in a git repository); leave it out when unsure. To order several tasks, create them in order, naming in each call the numbers earlier replies gave you. At most ${MAX_TASKS_CREATED_BY_TASK} tasks per task. It does not reach the developer: report with ask as usual.`;
+export const createTaskDescription = (taskId: number): string => `Create a new task for Switch: the title names it in a few words, and the description says what its agent is to do. It is created in the developer's backlog and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. project and dir are optional: by default the new task is in this task's project and works in this task's directory; a relative dir is taken from this task's directory. Choose its model: ${MODEL_CHOICE} depends_on (optional) lists the numbers of existing tasks, this one (number ${taskId}) included, that must be Done before the new task starts: use it when the new task needs an earlier one merged. type (optional) is one of ${TASK_TYPES.map((t) => t.name).join(", ")}; it chooses the new task's routine (feature: plan, build with tests, pull request, in a git repository); leave it out when unsure. To order several tasks, create them in order, naming in each call the numbers earlier replies gave you. At most ${MAX_TASKS_CREATED_BY_TASK} tasks per task. It does not reach the developer: report with ask as usual.`;
 
 /** The reply to a task created by `create_task`; `label` is `<project>#<number>`, `dependsOn` the tasks it depends on. */
 export function taskCreatedReply(label: string, dependsOn: readonly TaskRef[] = []): string {
@@ -138,10 +143,10 @@ export function taskCreatedReply(label: string, dependsOn: readonly TaskRef[] = 
     dependsOn.length > 0
       ? ` It depends on ${dependsOn.map((d) => `${d.project}#${d.id} (${d.state})`).join(", ")}.`
       : "";
-  return `Created task ${label}.${depends} It waits in the backlog until the developer makes it ready; the developer has not been told, so mention it in your ask when it matters.`;
+  return `Created task ${label}.${depends} It waits in the backlog until it is made ready (by the developer, or with ready_task when the developer asked for it); the developer has not been told, so mention it in your ask when it matters.`;
 }
 
-export const FILE_TRIAGE_DESCRIPTION = `File a problem you noticed that is outside your task (a bug, a wrong doc, something worth a look), for the developer to triage, instead of fixing it yourself. Look first: list the open triage tasks with triage_list, and when the problem is already there (the same cause, or the same symptom in the same place, not merely the same file), add what you saw to it with triage_seen instead of filing it again. Give the title, the problem in a few words, and the description: what is wrong, where, and how you saw it, written for someone without your context. Choose its model: ${MODEL_CHOICE} Switch does the rest: the task is created in the developer's backlog, marked as triage filed by this task, in this task's project and directory, and does not start until the developer makes it ready. When the description is close to an open triage task, nothing is filed and the reply names that task: add a sighting with triage_seen if it is the same problem, or call file_triage again with confirm true if it is not. Counts towards the ${MAX_TASKS_CREATED_BY_TASK} tasks one task may create. It does not reach the developer: report with ask as usual.`;
+export const FILE_TRIAGE_DESCRIPTION = `File a problem you noticed that is outside your task (a bug, a wrong doc, something worth a look), for the developer to triage, instead of fixing it yourself. Look first: list the open triage tasks with triage_list, and when the problem is already there (the same cause, or the same symptom in the same place, not merely the same file), add what you saw to it with triage_seen instead of filing it again. Give the title, the problem in a few words, and the description: what is wrong, where, and how you saw it, written for someone without your context. Choose its model: ${MODEL_CHOICE} Switch does the rest: the task is created in the developer's backlog, marked as triage filed by this task, in this task's project and directory, and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. When the description is close to an open triage task, nothing is filed and the reply names that task: add a sighting with triage_seen if it is the same problem, or call file_triage again with confirm true if it is not. Counts towards the ${MAX_TASKS_CREATED_BY_TASK} tasks one task may create. It does not reach the developer: report with ask as usual.`;
 
 /** What the agent is told about the `confirm` argument of `file_triage`. */
 export const FILE_TRIAGE_CONFIRM_DESCRIPTION =
@@ -192,6 +197,31 @@ export const EDIT_TASK_ARGUMENTS = {
   type: "Its new type, or null for none; only until it first starts.",
   depends_on: "The numbers of the tasks it is to depend on, replacing the list; [] clears it.",
 };
+
+/** The condition every tool that starts or discards work states, in its description. */
+export const ONLY_WHEN_ASKED =
+  "Use it only when the developer asked for it, in this task's description or in an answer to one of your asks; never on your own initiative.";
+
+export const READY_TASK_DESCRIPTION = `Make a Backlog task of this task's project Ready, by its number, as the developer does with switch task ready: the daemon then starts its agent, or holds it until each task it depends on is Done. Only a task in the Backlog, and never this task itself. ${ONLY_WHEN_ASKED} It does not reach the developer: mention it in your ask.`;
+
+export const CLOSE_TASK_DESCRIPTION = `Close a task of this task's project, by its number, as the developer does with switch task close: as Done (the work is accepted, or not needed any more), or with drop true as Dropped (abandoned). A task an agent is working on (Doing) is refused, and so is one already closed, and this task itself: hand it back with ask instead. Closing cannot be undone. ${ONLY_WHEN_ASKED} It does not reach the developer: mention it in your ask.`;
+
+/** What the agent is told about the `drop` argument of `close_task`. */
+export const CLOSE_TASK_DROP_DESCRIPTION = "true: close it as Dropped (abandoned). Left out: as Done.";
+
+/** The reply to a task made Ready by `ready_task`; `holders` are the tasks it waits for. */
+export function taskReadiedReply(task: Pick<Task, "id" | "project">, holders: readonly TaskRef[] = []): string {
+  const start =
+    holders.length === 0
+      ? "The daemon starts its agent when it has room."
+      : `It is held until ${holders.map(label).join(", ")} ${holders.length === 1 ? "is" : "are"} Done.`;
+  return `Task ${label(task)} is Ready. ${start} The developer has not been told, so mention it in your ask.`;
+}
+
+/** The reply to a task closed by `close_task`. */
+export function taskClosedReply(task: Pick<Task, "id" | "project" | "state">): string {
+  return `Closed task ${label(task)} as ${task.state === "dropped" ? "Dropped" : "Done"}. The developer has not been told, so mention it in your ask.`;
+}
 
 export const TASK_READ_DESCRIPTION =
   "Read one task of this task's project, this one included, by its number (from task_list), in any state: its state, title, type, model, who created it, what it depends on and what needs it, its directory, worktree and branch, its pull requests, its docs (read them with doc_read), its description and its whole conversation (questions, answers, the developer's messages, notes, sightings, Switch's lines). Tasks of other projects cannot be read.";
@@ -673,6 +703,50 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
     },
   );
   server.registerTool(
+    "ready_task",
+    { description: READY_TASK_DESCRIPTION, inputSchema: z.object({ task: z.number().int() }).strict() },
+    async ({ task: id }) => {
+      let task: Task;
+      try {
+        task = readyTaskForAgent(db, taskId, id);
+      } catch (err) {
+        const refused =
+          err instanceof UnknownTaskError ||
+          err instanceof TaskNotInProjectError ||
+          err instanceof OwnTaskError ||
+          err instanceof TaskNotInBacklogError;
+        if (!refused) throw err;
+        return { content: [{ type: "text", text: err.message }], isError: true };
+      }
+      return { content: [{ type: "text", text: taskReadiedReply(task, heldBy(db, task.id)) }] };
+    },
+  );
+  server.registerTool(
+    "close_task",
+    {
+      description: CLOSE_TASK_DESCRIPTION,
+      inputSchema: z
+        .object({ task: z.number().int(), drop: z.boolean().optional().describe(CLOSE_TASK_DROP_DESCRIPTION) })
+        .strict(),
+    },
+    async ({ task: id, drop }) => {
+      let task: Task;
+      try {
+        task = closeTaskForAgent(db, taskId, id, drop === true ? "dropped" : "done");
+      } catch (err) {
+        const refused =
+          err instanceof UnknownTaskError ||
+          err instanceof TaskNotInProjectError ||
+          err instanceof OwnTaskError ||
+          err instanceof TaskDoingError ||
+          err instanceof TaskAlreadyClosedError;
+        if (!refused) throw err;
+        return { content: [{ type: "text", text: err.message }], isError: true };
+      }
+      return { content: [{ type: "text", text: taskClosedReply(task) }] };
+    },
+  );
+  server.registerTool(
     "note",
     { description: NOTE_DESCRIPTION, inputSchema: z.object({ text: z.string() }).strict() },
     async ({ text }) => {
@@ -694,7 +768,7 @@ function reply(res: ServerResponse, status: number, message: string, headers = {
   res.writeHead(status, { "Content-Type": "text/plain", ...headers }).end(`${message}\n`);
 }
 
-// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`, `triage_list`, `triage_read`, `triage_seen`, `task_list`, `task_read`, `edit_task`, `note`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
+// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`, `triage_list`, `triage_read`, `triage_seen`, `task_list`, `task_read`, `edit_task`, `ready_task`, `close_task`, `note`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
 export async function startToolEndpoint(
   db: DatabaseSync,
   options: ToolEndpointOptions = {},
