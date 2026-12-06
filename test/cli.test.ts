@@ -2517,6 +2517,7 @@ describe("the type of a task", () => {
   it("changes and removes the type until the task starts, then refuses, saying why", () => {
     runIn(repo, "task", "create", "--backlog", "--type", "builder", "x");
     expect(run("task", "edit", "1", "--no-type")).toMatchObject(ok("Task 1 has no type now.\n"));
+    expect(run("task", "edit", "1", "--type", "investigator")).toMatchObject(ok("Task 1 is an investigator task now.\n"));
     expect(run("task", "edit", "1", "--type", "builder")).toMatchObject(ok("Task 1 is a builder task now.\n"));
     expect(run("task", "edit", "1", "--type", "nonsense")).toMatchObject(refused('"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer, lead.\n'));
     sql("UPDATE tasks SET state = 'doing', session_id = 's-1', started_at = '2026-12-02T00:00:00.000Z'");
