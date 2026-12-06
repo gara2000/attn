@@ -193,7 +193,7 @@ switch task edit 3 --no-title                          # Task 3 has no title now
 
 A task can have a **type**, which says what kind of work it is: it chooses the routine its agent follows and what the agent must hand back.
 Types are built into Switch, the same for every project.
-There are four:
+There are five:
 
 - `feature`: plan, build with tests, open a pull request, make it green and mergeable; it hands back a pull request and works in a worktree on its own branch, so it is refused in a directory that is not in a git repository.
 - `bugfix` reproduces the bug with a failing test before fixing it (or, when a test is not possible, with exact steps and what they print), diagnoses the cause, plans, fixes as small as the cause allows, and hands back a pull request that names the reproducing test and shows it failed before the fix and passes after; if it cannot reproduce the bug it asks instead of guessing.
@@ -205,6 +205,10 @@ There are four:
 - `design`: lay out the decisions a piece of work needs with their options, have you take the critical ones in rounds of questions (each a decision with at most three options and a recommendation), record them, and cut the work into slices.
   It hands back a doc titled `Decision` on the task (or one whose title starts with `ADR`), and works where an investigation does, changing no code.
   It proposes the slices as a plan, each with a type and what it depends on; it creates in the Backlog only those you approve, each depending on the slices before it, then hands back naming the doc and the tasks.
+- `lead`: scope a feature with you and create its slices, each with a contract (acceptance criteria, "Test it yourself", out of scope, and the decisions its plan would have asked, answered up front).
+  It hands back a doc titled `Brief` on the task, and works where an investigation does, changing no code.
+  Once you approve the Brief, it creates the slices, makes Ready those that depend on nothing (the others wait in the Backlog), then hands back naming them.
+  For now you still answer each slice yourself.
 
 Each type has its emoji, a person doing its job, shown before its name in `task list`, `task show` and on the page (its card, its screen, the board's Type filter and the new-task form):
 
@@ -212,6 +216,7 @@ Each type has its emoji, a person doing its job, shown before its name in `task 
 - 🧑‍🚒 `bugfix`, the firefighter who puts out what is burning
 - 🕵️ `investigation`, the detective who finds out
 - 🧙 `design`, the mage who weighs and decides
+- 🧑‍✈️ `lead`, the captain who leads the crew without owning the ship
 
 A task with no type (the default) behaves as before: the agent gets the same routine in a git repository, and nothing is checked.
 
@@ -219,7 +224,8 @@ A task with no type (the default) behaves as before: the agent gets the same rou
 switch task create --type feature "Add a --json option"  # Created task default#5 (ready, feature) in /work/app
 switch task create --type investigation "Why is the test suite slow?"  # Created task default#6 (ready, investigation) in /work/app
 switch task create --type design "Design tags for tasks"  # Created task default#7 (ready, design) in /work/app
-switch task create --type nonsense "x"                   # "nonsense" is not a type of task. The types are: feature, bugfix, investigation, design.
+switch task create --type lead "Add a --json option to task list"  # Created task default#8 (ready, lead) in /work/app
+switch task create --type nonsense "x"                   # "nonsense" is not a type of task. The types are: feature, bugfix, investigation, design, lead.
 switch task list                                         # default#5  ready  [👷 feature] Add a --json option
 switch task show 5                                       # Type: 👷 feature
 switch task edit 5 --no-type                             # Task 5 has no type now.
@@ -229,7 +235,9 @@ switch task edit 5 --type feature                        # Task 5 is a feature t
 The type can be changed or removed until the task first starts; after that `task edit --type` and `--no-type` are refused (`Task 5 has started, so its type can no longer change: …`).
 An agent's `create_task` can give a type too; a triage task has none until you give it one.
 Switch checks a typed task's hand-back: when the agent of a `feature` or `bugfix` task hands back without having registered a pull request, that of an `investigation` without a doc `Findings` on its task, or that of a `design` without a doc `Decision` (or one whose title starts with `ADR`) on its task, the hand-back is refused and the agent is told what is missing, so you are not disturbed for it.
+A `lead`'s hand-back is refused in the same way while its task has no doc `Brief`.
 An investigation's or a design's agent that registers a pull request is refused too.
+A lead's is refused too.
 An agent that cannot deliver says why (the `ask` tool's `impossible`), and its reason is shown with the hand-back, `Handed back without a pull request: <why>`.
 Questions and plans are never refused.
 
@@ -331,6 +339,7 @@ An agent can also speak without stopping, with its `note` tool: to say what it u
 A note is a line in the task's conversation (`switch task show`, and the task page) and nothing else: the agent carries on, the task's state does not change, no notification is sent, and nothing waits for you.
 Questions and the final report still come as asks, and an agent that ends its turn after only a note has failed (`exited without asking`).
 A note is at most 2,000 characters, and a task has at most 50.
+A `lead` task may have 500, since it notes each step of its scoping and each slice it releases.
 
 `switch task pause <task-id>` halts a working agent without saying why: `Pausing demo#4.`
 Within about two seconds the daemon cancels what the agent is doing (commands it runs in the background are killed too) and ends the run; the task goes to Attention with the line `Paused by you`, which is not a failure and sends no notification.
@@ -842,6 +851,25 @@ A `design` task's agent follows a routine of its own, in the same place as an in
 7. Once you approve, it creates them in the Backlog with their types and dependencies; each task's description points to the doc `Decision` and carries the decisions proposed for its plan and a "Test it yourself" section.
 8. It hands back, naming the doc and the tasks.
    The doc stays on the task: answer `Put it among the project's docs as ADR NNNN` and it writes it there, in the folder `adr`.
+
+### What the agent does on a lead
+
+A `lead` task's agent scopes a feature with you, in the same place as a design, changing no code.
+It records everything in a doc `Brief` on the task, in this order: `Outcome`, `Context`, `Boundaries`, `Decisions`, `Slices`, `Contracts`, `Delegation`, `Unknowns and assumptions`.
+It adds a note to the task at each step it reaches and for each slice it releases.
+
+1. It reads the repository's `CLAUDE.md` (or `README.md`).
+2. It grounds the feature as a design does.
+3. It restates the outcome, with the one demonstration that shows the feature done ("Reached when: you have …"), and asks you to confirm it.
+4. It draws the boundaries (what is in, what is out, what must not change) and asks you to confirm them.
+5. It lists the decisions and asks the critical ones in rounds, as a design does, then records each with why and what was rejected.
+6. It cuts the slices, each with a type, a model and what it depends on.
+7. It writes a contract per slice: acceptance criteria, "Test it yourself", out of scope, and the decisions its plan would need your approval for (a schema step, a dependency, a name you type or see, …), which it asks you now, once.
+8. It agrees with you what it may answer in your place; whatever is agreed, it never approves a pull request, closes a slice, widens the scope or reverses a recorded decision.
+9. It lists the unknowns; a blocking one becomes an `investigation` slice that runs first.
+10. It rehearses: under each contract, the questions that slice's agent is expected to ask, answered from the Brief; those it cannot answer it asks you now.
+    Then it asks you to approve the Brief (a plan).
+11. Once you approve, it creates the slices, each description being its contract and naming the doc `Brief`, makes Ready those that depend on nothing, and hands back naming them.
 
 ### Merging closes the task
 

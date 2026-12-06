@@ -2485,11 +2485,15 @@ describe("the type of a task", () => {
     expect(run("task", "list")).toMatchObject(ok("default#1  backlog  [👷 feature] Add hello.txt\ndefault#2  backlog  untyped\n"));
     expect(run("task", "show", "1").out).toContain("Project: default\nType: 👷 feature\n");
     expect(run("task", "show", "2").out).not.toContain("Type:");
+    expect(runIn(plain, "task", "create", "--backlog", "--type", "lead", "--title", "Try the lead", "Add a --json option to task list")).toMatchObject(
+      ok(`Created task default#3 (backlog, lead) in ${plain}\n`),
+    );
+    expect(run("task", "show", "3").out).toContain("Type: 🧑‍✈️ lead\n");
   });
 
   it("refuses an unknown type, listing the types, and feature outside a git repository", () => {
     expect(runIn(repo, "task", "create", "--type", "nonsense", "x")).toMatchObject(
-      refused('"nonsense" is not a type of task. The types are: feature, bugfix, investigation, design.\n'),
+      refused('"nonsense" is not a type of task. The types are: feature, bugfix, investigation, design, lead.\n'),
     );
     expect(runIn(plain, "task", "create", "--type", "feature", "x")).toMatchObject(
       refused(
@@ -2503,7 +2507,7 @@ describe("the type of a task", () => {
     runIn(repo, "task", "create", "--backlog", "--type", "feature", "x");
     expect(run("task", "edit", "1", "--no-type")).toMatchObject(ok("Task 1 has no type now.\n"));
     expect(run("task", "edit", "1", "--type", "feature")).toMatchObject(ok("Task 1 is a feature task now.\n"));
-    expect(run("task", "edit", "1", "--type", "nonsense")).toMatchObject(refused('"nonsense" is not a type of task. The types are: feature, bugfix, investigation, design.\n'));
+    expect(run("task", "edit", "1", "--type", "nonsense")).toMatchObject(refused('"nonsense" is not a type of task. The types are: feature, bugfix, investigation, design, lead.\n'));
     sql("UPDATE tasks SET state = 'doing', session_id = 's-1', started_at = '2026-12-02T00:00:00.000Z'");
     const fixed = refused("Task 1 has started, so its type can no longer change: its agent follows the routine the type chose.\n");
     expect(run("task", "edit", "1", "--no-type")).toMatchObject(fixed);

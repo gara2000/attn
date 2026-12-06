@@ -20,6 +20,7 @@ import {
   listOpenTriage,
   readTriage,
   NoteLimitError,
+  MAX_NOTES_PER_LEAD,
   MAX_NOTES_PER_TASK,
   MAX_NOTE,
   addNote,
@@ -3665,6 +3666,24 @@ describe("notes", () => {
     expect(notesOf(db, id)).toHaveLength(MAX_NOTES_PER_TASK);
     addNote(db, doing(db), "mine");
     db.close();
+  });
+
+  it(`lets a lead write ${MAX_NOTES_PER_LEAD} notes, not one more, while another type still stops at ${MAX_NOTES_PER_TASK}`, () => {
+    const db = openDatabase();
+    const dir = mkdtempSync(join(tmpdir(), "switch-lead-"));
+    const lead = createTask(db, "lead it", dir, undefined, "ready", undefined, [], "lead").id;
+    expect(claimNextReadyTask(db)?.id).toBe(lead);
+    for (let i = 0; i < MAX_NOTES_PER_TASK; i++) addNote(db, lead, `n${i}`);
+    addNote(db, lead, "the 51st");
+    for (let i = MAX_NOTES_PER_TASK + 1; i < MAX_NOTES_PER_LEAD; i++) addNote(db, lead, `n${i}`);
+    expect(() => addNote(db, lead, "one more")).toThrow(`already has ${MAX_NOTES_PER_LEAD} notes`);
+    expect(notesOf(db, lead)).toHaveLength(MAX_NOTES_PER_LEAD);
+    const design = createTask(db, "design it", dir, undefined, "ready", undefined, [], "design").id;
+    expect(claimNextReadyTask(db)?.id).toBe(design);
+    for (let i = 0; i < MAX_NOTES_PER_TASK; i++) addNote(db, design, `n${i}`);
+    expect(() => addNote(db, design, "the 51st")).toThrow(`already has ${MAX_NOTES_PER_TASK} notes`);
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
   });
 
   it("is refused unless the task is doing", () => {

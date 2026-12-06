@@ -6,7 +6,7 @@
 // hand back (checked when it asks with kind `handback`), and the kind of worktree.
 
 /** What a type's agent must hand back. */
-export type Deliverable = "pull-request" | "findings-doc" | "decision-doc";
+export type Deliverable = "pull-request" | "findings-doc" | "decision-doc" | "brief-doc";
 
 /**
  * The kind of worktree a type's task works in: `branch`, a worktree on a branch of its
@@ -19,7 +19,7 @@ export type WorktreeKind = "branch" | "detached";
 export interface TaskType {
   name: string;
   /** The key of the type's routine, as `src/daemon/instructions.ts` knows it. */
-  routine: "code" | "bugfix" | "investigation" | "design";
+  routine: "code" | "bugfix" | "investigation" | "design" | "lead";
   handsBack: Deliverable;
   worktree: WorktreeKind;
   /** The emoji shown before the type's name, on the page and in the CLI: a person doing the type's job. */
@@ -28,12 +28,17 @@ export interface TaskType {
 
 /** Every type, in the order they are offered. */
 export const TASK_TYPES: readonly TaskType[] = [
-  // A construction worker builds; a firefighter puts out what is burning; a detective finds out; a mage weighs and decides.
+  // A construction worker builds; a firefighter puts out what is burning; a detective finds out; a mage weighs and decides;
+  // a captain leads the crew without owning the ship.
   { name: "feature", routine: "code", handsBack: "pull-request", worktree: "branch", icon: "\u{1F477}" },
   { name: "bugfix", routine: "bugfix", handsBack: "pull-request", worktree: "branch", icon: "\u{1F9D1}\u200D\u{1F692}" },
   { name: "investigation", routine: "investigation", handsBack: "findings-doc", worktree: "detached", icon: "\u{1F575}\uFE0F" },
   { name: "design", routine: "design", handsBack: "decision-doc", worktree: "detached", icon: "\u{1F9D9}" },
+  { name: "lead", routine: "lead", handsBack: "brief-doc", worktree: "detached", icon: "\u{1F9D1}\u200D\u2708\uFE0F" },
 ];
+
+/** The types a slice or a follow-up task can have: every type but `lead`, which leads slices rather than being one. */
+export const SLICE_TYPES: readonly TaskType[] = TASK_TYPES.filter((t) => t.name !== "lead");
 
 /** The type named `name`, or undefined when there is none. */
 export function taskType(name: string): TaskType | undefined {
@@ -52,6 +57,9 @@ export const FINDINGS_DOC = "Findings";
 /** The title of the doc a design hands back, on its task. */
 export const DECISION_DOC = "Decision";
 
+/** The title of the doc a lead hands back, on its task: the scoping it agreed with the developer. */
+export const BRIEF_DOC = "Brief";
+
 /** The start of a title that also counts as a design's decision doc, once numbered as an ADR. */
 export const ADR_PREFIX = "ADR";
 
@@ -61,5 +69,6 @@ export function deliverableName(deliverable: Deliverable): string {
     "pull-request": "a pull request",
     "findings-doc": `a doc titled ${FINDINGS_DOC}`,
     "decision-doc": `a doc titled ${DECISION_DOC} (or one whose title starts with ${ADR_PREFIX})`,
+    "brief-doc": `a doc titled ${BRIEF_DOC}`,
   }[deliverable];
 }

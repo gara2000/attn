@@ -64,8 +64,9 @@ const doing = (id: number) => {
 };
 
 describe("the types", () => {
-  it("are known to the code: feature, with the code routine, a pull request and a branch; bugfix, as feature with its own routine; investigation, with a Findings doc and no branch; design, with a decision doc and no branch", () => {
-    expect(TASK_TYPES.map((t) => t.name)).toEqual(["feature", "bugfix", "investigation", "design"]);
+  it("are known to the code: feature, with the code routine, a pull request and a branch; bugfix, as feature with its own routine; investigation, with a Findings doc and no branch; design, with a decision doc and no branch; lead, with a Brief and no branch", () => {
+    expect(TASK_TYPES.map((t) => t.name)).toEqual(["feature", "bugfix", "investigation", "design", "lead"]);
+    expect(taskType("lead")).toEqual({ name: "lead", routine: "lead", handsBack: "brief-doc", worktree: "detached", icon: "🧑‍✈️" });
     expect(taskType("design")).toEqual({ name: "design", routine: "design", handsBack: "decision-doc", worktree: "detached", icon: "🧙" });
     expect(taskType("bugfix")).toEqual({ name: "bugfix", routine: "bugfix", handsBack: "pull-request", worktree: "branch", icon: "🧑‍🚒" });
     expect(taskType("investigation")).toEqual({
@@ -80,7 +81,7 @@ describe("the types", () => {
   });
 
   it("put each type's emoji before its name, and leave a name not known as it is", () => {
-    expect(TASK_TYPES.map((t) => typeLabel(t.name))).toEqual(["👷 feature", "🧑‍🚒 bugfix", "🕵️ investigation", "🧙 design"]);
+    expect(TASK_TYPES.map((t) => typeLabel(t.name))).toEqual(["👷 feature", "🧑‍🚒 bugfix", "🕵️ investigation", "🧙 design", "🧑‍✈️ lead"]);
     expect(typeLabel("nonsense")).toBe("nonsense");
   });
 
@@ -102,7 +103,7 @@ describe("setting the type", () => {
   it("refuses an unknown type, naming the types, and creates nothing", () => {
     expect(() => createTask(db, "x", repo, undefined, "ready", undefined, [], "nonsense")).toThrow(UnknownTaskTypeError);
     expect(() => createTask(db, "x", repo, undefined, "ready", undefined, [], "nonsense")).toThrow(
-      '"nonsense" is not a type of task. The types are: feature, bugfix, investigation, design.',
+      '"nonsense" is not a type of task. The types are: feature, bugfix, investigation, design, lead.',
     );
     expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 0 });
   });
@@ -335,6 +336,47 @@ describe("a design", () => {
     doing(id);
     expect(() => registerPullRequest(db, id, PR)).toThrow(
       "Not registered: this is a design task, which hands back a doc titled Decision (or one whose title starts with ADR), not a pull request.",
+    );
+    expect(db.prepare("SELECT count(*) AS n FROM pull_requests").get()).toEqual({ n: 0 });
+  });
+});
+
+describe("a lead", () => {
+  const lead = (dir = repo) => createTask(db, "lead tags", dir, undefined, "ready", undefined, [], "lead");
+
+  it("is accepted in a directory outside any git repository, as at creation by an agent and on edit", () => {
+    expect(lead(plain).type).toBe("lead");
+    const caller = createTask(db, "caller", plain, undefined, "backlog").id;
+    expect(createTaskForAgent(db, caller, { description: "typed", type: "lead" }).type).toBe("lead");
+    expect(editTask(db, caller, { type: "lead" }).task.type).toBe("lead");
+  });
+
+  it("refuses a hand-back with no doc Brief on the task, naming it, and never checks a plan", () => {
+    const id = lead().id;
+    doing(id);
+    expect(askDeveloper(db, id, "the Brief, to approve", "plan").kind).toBe("plan");
+    closeTask(db, id, "done");
+    const other = lead().id;
+    doing(other);
+    expect(() => askDeveloper(db, other, "scoped", "handback")).toThrow(
+      "this is a lead task, and its hand-back needs a doc titled Brief on the task, written with doc_write, and there is none. Write it, then hand back again.",
+    );
+    // Another title, another case, or a project doc, is not it.
+    writeAgentDoc(db, other, "task", "Decision", "x");
+    writeAgentDoc(db, other, "task", "brief", "x");
+    writeAgentDoc(db, other, "project", "Brief", "x");
+    expect(() => askDeveloper(db, other, "scoped", "handback")).toThrow(HandBackMissingError);
+    expect(getTask(db, other).state).toBe("doing");
+    writeAgentDoc(db, other, "task", "Brief", "the scope");
+    expect(askDeveloper(db, other, "scoped, see the doc", "handback").kind).toBe("handback");
+    expect(getTask(db, other).state).toBe("attention");
+  });
+
+  it("refuses a pull request at registration, registering nothing", () => {
+    const id = lead().id;
+    doing(id);
+    expect(() => registerPullRequest(db, id, PR)).toThrow(
+      "Not registered: this is a lead task, which hands back a doc titled Brief, not a pull request.",
     );
     expect(db.prepare("SELECT count(*) AS n FROM pull_requests").get()).toEqual({ n: 0 });
   });
