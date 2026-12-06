@@ -2366,7 +2366,8 @@ hand-back               1     20 min  1%     20 min
 before kinds            1     2 h     8%     2 h
 
 Median wait per ask: 30 min. Asks per task: 1.5. Answered by Switch, not counted: 1.
-Agent time includes queueing between runs, waiting for CI and time spent Failed.
+Agent time includes queueing between runs and waiting for CI.
+Waiting on you includes time paused and time Failed before a retry.
 `,
     });
   });

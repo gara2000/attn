@@ -24,6 +24,7 @@ import {
   retryTask,
   CHECKS_TIME_LIMIT_MS,
   resumedWithoutAskLine,
+  FAILED_LINE_START,
   type Task,
 } from "../src/core/index.js";
 import { NO_ASK_RETRIES, startDaemon, type Daemon } from "../src/daemon/index.js";
@@ -2849,7 +2850,7 @@ describe("notifications", () => {
       }
     };
     expect(said(1)).toEqual([["note", "Starting."], ["note", "Half done."], ["question", "Done?"]]);
-    expect(said(2)).toEqual([["note", "hi"]]);
+    expect(said(2)).toEqual([["note", "hi"], ["system", `${FAILED_LINE_START}exited without asking`]]);
   });
 
   it("notifies once per ask, with the first non-empty line of the question", async () => {
@@ -3831,7 +3832,11 @@ describe("daemon and an agent that stops without asking", () => {
     expect(stateOf(1)).toMatchObject({ state: "failed", failureReason: "exited without asking" });
     expect(said(retried(1)) + said(retried(2))).toBe(2);
     expect(said("Task 1: failed — exited without asking")).toBe(1);
-    expect(switchLines(1)).toEqual([resumedWithoutAskLine(1, 2), resumedWithoutAskLine(2, 2)]);
+    expect(switchLines(1)).toEqual([
+      resumedWithoutAskLine(1, 2),
+      resumedWithoutAskLine(2, 2),
+      `${FAILED_LINE_START}exited without asking`,
+    ]);
 
     withDb((db) => retryTask(db, 1));
     await until(() => said("Task 1: failed — exited without asking") === 2, "task 1 to fail again");
@@ -3882,7 +3887,8 @@ describe("daemon and an agent that stops without asking", () => {
     await until(settled(1), "task 1 to fail");
     expect(stateOf(1).failureReason).toBe(reason);
     expect(starts()).toHaveLength(1);
-    expect(switchLines(1)).toEqual([]);
+    // No automatic retry line: only the failure's.
+    expect(switchLines(1)).toEqual([`${FAILED_LINE_START}${reason}`]);
   });
 
   it("does not retry a task being paused", async () => {

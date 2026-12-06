@@ -1563,7 +1563,8 @@ export class TaskNotFailedError extends Error {
   }
 }
 
-// Put a Failed task back to Ready and clear its failure reason. Its session id
+// Put a Failed task back to Ready and clear its failure reason, with Switch's line in
+// its conversation (the end of the time it spent Failed, for `flowStats`). Its session id
 // stays, so the next run resumes that session; with `fresh` it is cleared, so the
 // next run starts a new session from the description, like a task never started.
 export function retryTask(db: DatabaseSync, id: number, options: { fresh?: boolean } = {}): Task {
@@ -1581,6 +1582,7 @@ export function retryTask(db: DatabaseSync, id: number, options: { fresh?: boole
          WHERE id = ? RETURNING ${COLUMNS}`,
       )
       .get(id) as unknown as TaskRow;
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(id, retriedLine(options.fresh === true));
     db.exec("COMMIT");
     return toTask(row);
   } catch (err) {
@@ -1616,12 +1618,23 @@ export function closedTasksWithWorktree(db: DatabaseSync): Task[] {
   return rows.map(toTask);
 }
 
-// Fail a task only if it is Doing. Returns whether anything changed.
+/** How the line Switch writes in a task's conversation when it fails starts; the reason follows. */
+export const FAILED_LINE_START = "Failed: ";
+
+/** The line Switch writes in a task's conversation when the developer retries it. */
+export const retriedLine = (fresh: boolean): string => (fresh ? "Retried by you, fresh" : "Retried by you");
+
+// Fail a task only if it is Doing, with Switch's line in its conversation (from which
+// `flowStats` measures the time it spent Failed). Returns whether anything changed.
 export function failTask(db: DatabaseSync, id: number, reason: string): boolean {
-  const r = db
-    .prepare(`UPDATE tasks SET ${setState("'failed'")}, failure_reason = ? WHERE id = ? AND state = 'doing'`)
-    .run(reason, id);
-  return Number(r.changes) > 0;
+  return inTransaction(db, () => {
+    const r = db
+      .prepare(`UPDATE tasks SET ${setState("'failed'")}, failure_reason = ? WHERE id = ? AND state = 'doing'`)
+      .run(reason, id);
+    if (Number(r.changes) === 0) return false;
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(id, FAILED_LINE_START + reason);
+    return true;
+  });
 }
 
 /** The line Switch writes in a task's conversation when it resumes an agent that stopped without asking. */
@@ -3120,9 +3133,9 @@ export interface TaskTimes {
   leadMs: number;
   /** Creation to the first start: Backlog and queue. Zero when the start was not recorded. */
   notStartedMs: number;
-  /** What is left: the agent at work, queueing between runs, waiting for CI, time spent Failed or approved. */
+  /** What is left: the agent at work, queueing between runs, waiting for CI, time spent approved. */
   agentMs: number;
-  /** The sum of the waits of the asks counted. */
+  /** The time the task waited on the developer: its asks counted, its pauses and its time Failed, each moment once. */
   waitingMs: number;
   /** Asks left to the developer: those Switch answered itself are not counted. */
   asks: number;
@@ -3153,6 +3166,37 @@ export interface FlowStats {
   automatic: number;
 }
 
+/** Spans of time, `[from, to]` in milliseconds. */
+type Spans = [number, number][];
+
+/** `spans` less every moment that is in one of `cuts`. */
+function without(spans: Spans, cuts: Spans): Spans {
+  let left = spans;
+  for (const [cutFrom, cutTo] of cuts) {
+    left = left.flatMap(([from, to]): Spans => {
+      if (cutTo <= from || cutFrom >= to) return [[from, to]];
+      const kept: Spans = [];
+      if (cutFrom > from) kept.push([from, cutFrom]);
+      if (cutTo < to) kept.push([cutTo, to]);
+      return kept;
+    });
+  }
+  return left;
+}
+
+/** How long `spans` last together, a moment in two of them counted once. */
+function coveredMs(spans: Spans): number {
+  const sorted = spans.filter(([from, to]) => to > from).sort((a, b) => a[0] - b[0]);
+  let total = 0;
+  let end = -Infinity;
+  for (const [from, to] of sorted) {
+    if (to <= end) continue;
+    total += to - Math.max(from, end);
+    end = to;
+  }
+  return total;
+}
+
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
@@ -3163,7 +3207,12 @@ function median(values: number[]): number {
 // in the last `days` days before `now` (by closing time), of one project or all.
 // An ask's wait runs from its question to its answer, or to the task's close when
 // it was never answered, less the time the task stood approved while a hand-back
-// waited (ADR 0009: it waits to merge, not for the developer). An ask whose answer `isAutomatic` says Switch wrote (the
+// waited (ADR 0009: it waits to merge, not for the developer). A task's time paused
+// (from Switch's `Paused by you` line to the developer's message that resumes it, or
+// to the close), less the time it stood approved, and its time Failed (from Switch's
+// `Failed: …` line to its `Retried by you` line, or to the close) wait on the developer
+// too: a task's waiting is every moment of these, counted once. A failure from before
+// those lines were written is not seen, and stays the agent's. An ask whose answer `isAutomatic` says Switch wrote (the
 // caller knows the text; the core does not) is not the developer's: it is left out
 // of the asks, the waits and the medians. Kinds are read as stored, so an ask from
 // before kinds existed is its own group, not a `question`.
@@ -3220,6 +3269,20 @@ export function flowStats(
     )
     .all(...args) as unknown as { task_id: number; body: string; created_at: string }[];
 
+  const pauseLines = db
+    .prepare(
+      `SELECT m.task_id, m.kind, m.body, m.created_at FROM messages m JOIN tasks t ON t.id = m.task_id
+       WHERE ((m.kind = 'system' AND (m.body IN (?, ?, ?) OR m.body LIKE ? || '%'))
+              OR (m.kind = 'developer' AND m.resumes = 1))
+         AND t.state = 'done' AND ${closed} ORDER BY m.id ASC`,
+    )
+    .all(PAUSED_LINE, retriedLine(false), retriedLine(true), FAILED_LINE_START, ...args) as unknown as {
+    task_id: number;
+    kind: "system" | "developer";
+    body: string;
+    created_at: string;
+  }[];
+
   const sum = (values: number[]): number => values.reduce((a, b) => a + b, 0);
   const closedAt = new Map(rows.map((r) => [r.id, Date.parse(r.state_since)]));
   // The times each task stood approved: from an `Approved …` line to the next
@@ -3240,6 +3303,40 @@ export function flowStats(
   for (const [taskId, since] of approvedSince) {
     approvedOfTask.set(taskId, [...(approvedOfTask.get(taskId) ?? []), [since, closedAt.get(taskId)!]]);
   }
+  // The times each task stood paused or Failed, task by task: a pause ends at the
+  // message that resumes it, a failure at its retry, either at the close if nothing did.
+  const pausedOfTask = new Map<number, Spans>();
+  const failedOfTask = new Map<number, Spans>();
+  const pausedSince = new Map<number, number>();
+  const failedSince = new Map<number, number>();
+  const add = (spans: Map<number, Spans>, taskId: number, span: [number, number]) =>
+    spans.set(taskId, [...(spans.get(taskId) ?? []), span]);
+  for (const line of pauseLines) {
+    const time = Date.parse(line.created_at);
+    if (line.kind === "developer") {
+      const since = pausedSince.get(line.task_id);
+      if (since !== undefined) add(pausedOfTask, line.task_id, [since, time]);
+      pausedSince.delete(line.task_id);
+    } else if (line.body === PAUSED_LINE) {
+      if (!pausedSince.has(line.task_id)) pausedSince.set(line.task_id, time);
+    } else if (line.body.startsWith(FAILED_LINE_START)) {
+      if (!failedSince.has(line.task_id)) failedSince.set(line.task_id, time);
+    } else {
+      const since = failedSince.get(line.task_id);
+      if (since !== undefined) add(failedOfTask, line.task_id, [since, time]);
+      failedSince.delete(line.task_id);
+    }
+  }
+  for (const [taskId, since] of pausedSince) add(pausedOfTask, taskId, [since, closedAt.get(taskId)!]);
+  for (const [taskId, since] of failedSince) add(failedOfTask, taskId, [since, closedAt.get(taskId)!]);
+
+  // Every moment each task waited on the developer, as spans, overlapping or not.
+  const waitedOfTask = new Map<number, Spans>();
+  for (const [taskId, spans] of pausedOfTask) {
+    // Paused with every pull request approved, it waits to merge (ADR 0009).
+    waitedOfTask.set(taskId, without(spans, approvedOfTask.get(taskId) ?? []));
+  }
+  for (const [taskId, spans] of failedOfTask) waitedOfTask.set(taskId, [...(waitedOfTask.get(taskId) ?? []), ...spans]);
   const waitsOfTask = new Map<number, number[]>();
   const waitsOfKind = new Map<AskKind | null, number[]>();
   let automatic = 0;
@@ -3251,11 +3348,9 @@ export function flowStats(
     const end = q.answered_at !== null ? Date.parse(q.answered_at) : closedAt.get(q.task_id)!;
     const asked = Date.parse(q.created_at);
     // A hand-back approved waits to merge, not for the developer (ADR 0009).
-    const approved =
-      q.ask_kind === "handback"
-        ? sum((approvedOfTask.get(q.task_id) ?? []).map(([from, to]) => Math.max(0, Math.min(to, end) - Math.max(from, asked))))
-        : 0;
-    const wait = Math.max(0, end - asked - approved);
+    const waited = without([[asked, end]], q.ask_kind === "handback" ? (approvedOfTask.get(q.task_id) ?? []) : []);
+    const wait = coveredMs(waited);
+    waitedOfTask.set(q.task_id, [...(waitedOfTask.get(q.task_id) ?? []), ...waited]);
     waitsOfTask.set(q.task_id, [...(waitsOfTask.get(q.task_id) ?? []), wait]);
     waitsOfKind.set(q.ask_kind, [...(waitsOfKind.get(q.ask_kind) ?? []), wait]);
   }
@@ -3264,7 +3359,7 @@ export function flowStats(
     const created = Date.parse(r.created_at);
     const leadMs = Math.max(0, Date.parse(r.state_since) - created);
     const waits = waitsOfTask.get(r.id) ?? [];
-    const waitingMs = Math.min(leadMs, sum(waits));
+    const waitingMs = Math.min(leadMs, coveredMs(waitedOfTask.get(r.id) ?? []));
     // No start recorded: a task never claimed (no session either) was not started
     // at all; one started before the column existed counts as started at creation.
     const start = r.started_at !== null ? Date.parse(r.started_at) - created : r.session_id === null ? leadMs : 0;

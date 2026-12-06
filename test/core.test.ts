@@ -809,7 +809,9 @@ describe("answers", () => {
       requestPause(db, id);
       interruptTask(db, id);
       expect(requested(db, id)).toBeNull();
-      expect(listConversation(db, id).map((m) => m.kind)).toEqual(["question", "developer"]);
+      // No pause line: only the failure's and the retry's.
+      expect(listConversation(db, id).map((m) => m.kind)).toEqual(["question", "developer", "system", "system"]);
+      expect(listConversation(db, id).map((m) => m.body).slice(2)).toEqual(["Failed: boom", "Retried by you"]);
       db.close();
     });
 

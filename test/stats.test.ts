@@ -8,9 +8,12 @@ import {
   claimNextReadyTask,
   createTask,
   DISMISSED_LINE_START,
+  FAILED_LINE_START,
   failTask,
   flowStats,
   openDatabase,
+  PAUSED_LINE,
+  retriedLine,
   retryTask,
   UnknownProjectError,
 } from "../src/core/index.js";
@@ -77,6 +80,16 @@ function ask(taskId: number, kind: AskKind | null, asked: number, answered?: num
 function system(taskId: number, minutes: number, body: string): void {
   db.prepare("INSERT INTO messages (task_id, kind, body, created_at) VALUES (?, 'system', ?, ?)").run(taskId, body, at(minutes));
 }
+
+/** A message of the developer's at `minutes`; with `resumes`, the one that resumes a paused task. */
+function developer(taskId: number, minutes: number, resumes = false): void {
+  db.prepare("INSERT INTO messages (task_id, kind, body, resumes, created_at) VALUES (?, 'developer', 'go on', ?, ?)").run(
+    taskId,
+    resumes ? 1 : 0,
+    at(minutes),
+  );
+}
+const resume = (taskId: number, minutes: number): void => developer(taskId, minutes, true);
 
 const stats = (options: Parameters<typeof flowStats>[1] = {}) => flowStats(db, { now: NOW, ...options });
 
@@ -219,6 +232,61 @@ describe("flowStats", () => {
     expect(() => stats({ project: "nope" })).toThrow(UnknownProjectError);
   });
 
+  it("counts the time a task stood paused as waiting, until the message that resumes it or the close", () => {
+    const id = closed({ created: -200, closed: -10 });
+    system(id, -150, PAUSED_LINE);
+    resume(id, -120); // 30 min paused
+    developer(id, -110); // context, not a resume: ends nothing
+    system(id, -100, PAUSED_LINE);
+    system(id, -95, PAUSED_LINE); // already paused: changes nothing
+    resume(id, -90); // 10 min
+    system(id, -40, PAUSED_LINE); // never resumed: 30 min, until the close
+    const s = stats();
+    expect(s.tasks[0]).toMatchObject({ waitingMs: 70 * MIN, agentMs: 120 * MIN, asks: 0 });
+    // Pauses are no asks: the asks, kinds and medians do not change.
+    expect(s).toMatchObject({ byKind: [], medianWaitMs: null, total: { asks: 0, waitingMs: 70 * MIN } });
+  });
+
+  it("does not count a pause while every pull request is approved: it waits to merge", () => {
+    const id = closed({ created: -200, closed: -10 });
+    system(id, -100, PAUSED_LINE);
+    system(id, -80, "Approved acme/widgets#12 at 1a2b3c4");
+    system(id, -60, "Approval of acme/widgets#12 withdrawn by you"); // 20 min approved
+    resume(id, -50); // 50 min paused, 30 of them waiting
+    expect(stats().tasks[0]).toMatchObject({ waitingMs: 30 * MIN });
+  });
+
+  it("counts the time a task stood Failed as waiting, until its retry or the close", () => {
+    const id = closed({ created: -200, closed: -10 });
+    system(id, -150, FAILED_LINE_START + "boom");
+    system(id, -130, retriedLine(false)); // 20 min
+    system(id, -125, retriedLine(true)); // no failure open: changes nothing
+    system(id, -100, FAILED_LINE_START + "boom again");
+    system(id, -90, retriedLine(true)); // 10 min
+    system(id, -30, FAILED_LINE_START + "and again"); // closed while Failed: 20 min
+    expect(stats().tasks[0]).toMatchObject({ waitingMs: 50 * MIN, agentMs: 140 * MIN, asks: 0 });
+  });
+
+  it("counts every moment once when asks, pauses and failures overlap", () => {
+    const id = closed({ created: -200, closed: -10 });
+    ask(id, "question", -150, -100); // 50 min
+    system(id, -120, PAUSED_LINE);
+    resume(id, -80); // overlaps the question by 20: 20 min more
+    system(id, -60, FAILED_LINE_START + "boom");
+    system(id, -40, retriedLine(false)); // 20 min
+    const s = stats();
+    expect(s.tasks[0]).toMatchObject({ waitingMs: 90 * MIN, agentMs: 100 * MIN, asks: 1 });
+    const t = s.tasks[0]!;
+    expect(t.notStartedMs + t.agentMs + t.waitingMs).toBe(t.leadMs);
+    expect(s.byKind).toEqual([{ kind: "question", asks: 1, waitMs: 50 * MIN, medianMs: 50 * MIN }]);
+  });
+
+  it("leaves a failure from before the lines were written to the agent", () => {
+    const id = closed({ created: -100, closed: -10 });
+    system(id, -50, retriedLine(false)); // a retry with no failure line before it
+    expect(stats().tasks[0]).toMatchObject({ waitingMs: 0, agentMs: 90 * MIN });
+  });
+
   it("changes nothing in the store", () => {
     const id = closed({ created: -100, closed: -10 });
     ask(id, "plan", -90, -80);
@@ -228,6 +296,31 @@ describe("flowStats", () => {
     stats();
     expect(changes()).toBe(written);
     expect((db.prepare("PRAGMA data_version").get() as { data_version: number }).data_version).toBe(before);
+  });
+});
+
+describe("a failure and its retry", () => {
+  const lines = (id: number) =>
+    db.prepare("SELECT body FROM messages WHERE task_id = ? AND kind = 'system' ORDER BY id").all(id).map((r) => r.body);
+
+  it("each write Switch's line in the task's conversation, a failure that changes nothing none", () => {
+    const task = createTask(db, "x", home);
+    expect(failTask(db, task.id, "not doing")).toBe(false);
+    claimNextReadyTask(db);
+    expect(failTask(db, task.id, "boom")).toBe(true);
+    retryTask(db, task.id);
+    claimNextReadyTask(db);
+    failTask(db, task.id, "boom again");
+    retryTask(db, task.id, { fresh: true });
+    expect(lines(task.id)).toEqual([
+      `${FAILED_LINE_START}boom`,
+      retriedLine(false),
+      `${FAILED_LINE_START}boom again`,
+      retriedLine(true),
+    ]);
+    expect(retriedLine(false)).toBe("Retried by you");
+    expect(() => retryTask(db, task.id)).toThrow();
+    expect(lines(task.id)).toHaveLength(4);
   });
 });
 

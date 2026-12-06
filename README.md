@@ -996,7 +996,8 @@ hand-back               1     20 min  1%     20 min
 before kinds            1     2 h     8%     2 h
 
 Median wait per ask: 30 min. Asks per task: 1.5. Answered by Switch, not counted: 1.
-Agent time includes queueing between runs, waiting for CI and time spent Failed.
+Agent time includes queueing between runs and waiting for CI.
+Waiting on you includes time paused and time Failed before a retry.
 ```
 
 - **Which tasks:** those closed as Done in the period, by the time they were closed.
@@ -1007,8 +1008,12 @@ Agent time includes queueing between runs, waiting for CI and time spent Failed.
   A task started before this was recorded counts as started when it was created.
 - **Waiting on you:** for each ask, from the question to your answer, or to the task's close when you never answered it (a hand-back you accepted by merging).
   The time a hand-back spends approved, waiting to merge, is not counted: from your approval to its withdrawal or dismissal, or to the task's close.
+  It includes the time a task stood paused, from your pause to the message that resumes it, or to the close; time paused while every pull request is approved is not counted.
+  It includes the time a task stood Failed, from its failure to your retry, or to the close.
+  Switch writes a line in the task's conversation when a task fails (`Failed: <reason>`) and when you retry it (`Retried by you`): a failure from before these lines is not seen, and its time stays in the agent's.
+  A moment that is in two of these waits is counted once.
 - **Agent:** the rest.
-  It includes the queue between runs, the agent waiting for CI, and time a task spent Failed before a retry.
+  It includes the queue between runs and the agent waiting for CI.
   It includes the time a task spent approved, waiting to merge.
 - **Share:** each part in percent of the total lead time; the shares in the second table are of the same total.
 - **By ask:** the waiting by the kind the agent gave the ask.
