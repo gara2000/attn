@@ -1925,7 +1925,7 @@ export class UnknownAskKindError extends Error {
 }
 
 // "a" or "an", before a type's name.
-function article(word: string): string {
+export function article(word: string): string {
   return /^[aeiou]/i.test(word) ? "an" : "a";
 }
 

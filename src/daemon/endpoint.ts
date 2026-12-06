@@ -90,6 +90,7 @@ import {
   TaskTitleError,
   MAX_TASK_TITLE,
   UnknownTaskTypeError,
+  article,
 } from "../core/index.js";
 
 export const ASK_DESCRIPTION =
@@ -320,7 +321,7 @@ export function taskEditedReply(
         `It runs on ${task.model === null ? "the default model" : `model ${task.model}`} now.${task.state === "doing" ? " Its working agent keeps its model until its next run." : ""}`,
       );
     } else if (field === "type") {
-      parts.push(task.type === null ? "It has no type now." : `It is a ${task.type} task now.`);
+      parts.push(task.type === null ? "It has no type now." : `It is ${article(task.type)} ${task.type} task now.`);
     } else {
       parts.push(dependsOn.length === 0 ? "It depends on nothing now." : `It depends on ${dependsOn.map(refWithState).join(", ")} now.`);
     }
