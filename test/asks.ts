@@ -16,8 +16,11 @@ export const ASKS_TABLE = `CREATE TABLE asks (
     delivered_at TEXT
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
+/** Takes a database at the current version back to before step 34, which gave every task a type and refuses a task without one. */
+export const BEFORE_EVERY_TYPED = `DROP TRIGGER tasks_type_insert; DROP TRIGGER tasks_type_update; PRAGMA user_version = 33;`;
+
 /** Takes a database at the current version back to before step 33, which renamed the types after roles: its tasks get the old names back. */
-export const BEFORE_ROLE_NAMES = `UPDATE tasks SET type = CASE type
+export const BEFORE_ROLE_NAMES = `${BEFORE_EVERY_TYPED} UPDATE tasks SET type = CASE type
     WHEN 'builder' THEN 'feature' WHEN 'fixer' THEN 'bugfix' WHEN 'investigator' THEN 'investigation' WHEN 'designer' THEN 'design' END
   WHERE type IN ('builder', 'fixer', 'investigator', 'designer'); PRAGMA user_version = 32;`;
 

@@ -20,7 +20,7 @@ test("a paused task waits in the queue and is resumed from there, then from its 
   page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
   page.on("pageerror", (e) => problems.push(e.message));
   await page.goto(`${daemon.url}/attention`);
-  const id = Number(/#(\d+)/.exec(sw("task", "create", "# Long work"))![1]);
+  const id = Number(/#(\d+)/.exec(sw("task", "create", "--type", "investigator", "# Long work"))![1]);
   const doing = () => expect.poll(() => sw("task", "list"), { timeout: 10_000 }).toContain(`default#${id}  doing`);
   await doing();
   await page.waitForTimeout(500);

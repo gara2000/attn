@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startSwitch, type Switch } from "./switch.js";
+import { gitRepository, startSwitch, type Switch } from "./switch.js";
 
 // Approving a pull request from the page (ADR 0009, first slice): the button with the commit's short hash, the
 // task leaving the Attention screen, and coming back with the reason once the head has moved. The daemon asks
@@ -17,6 +17,7 @@ const RUNNING = [{ __typename: "CheckRun", name: "ci", status: "IN_PROGRESS", co
 
 let daemon: Switch;
 const sw = (...args: string[]) => daemon.sw(...args);
+const repo = () => gitRepository(daemon.home);
 const github = (head: string) =>
   writeFileSync(
     join(daemon.home, "gh.json"),
@@ -28,7 +29,8 @@ test.beforeAll(async () => {
     SWITCH_GH_BIN: join(import.meta.dirname, "..", "test", "fixtures", "fake-gh.mjs"),
     FAKE_GH_STATES: join(home, "gh.json"),
     FAKE_AGENT_RUNS: JSON.stringify([{ pullRequests: [PR], ask: "Done, **check it**.", askKind: "handback" }]),
-    FAKE_AGENT_RECORD: "agent.jsonl",
+    // Absolute: each builder task runs in a worktree of its own, and the runs are counted from this one file.
+    FAKE_AGENT_RECORD: join(home, "agent.jsonl"),
   }));
 });
 test.afterAll(() => daemon.stop());
@@ -37,7 +39,7 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
   const problems: string[] = [];
   page.on("pageerror", (e) => problems.push(e.message));
   github(HEAD);
-  const id = Number(/#(\d+)/.exec(sw("task", "create", "# Widgets"))![1]);
+  const id = Number(/#(\d+)/.exec(sw("task", "create", "--type", "builder", "--dir", repo(), "# Widgets"))![1]);
   await page.goto(`${daemon.url}/attention`);
   const entry = page.locator(`[data-ask="${id}-1"]`);
   await expect(entry).toContainText("check it", { timeout: 10_000 });

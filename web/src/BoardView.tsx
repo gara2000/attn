@@ -108,22 +108,20 @@ function Card({ task, now, types }: { task: TaskCard; now: number; types?: TaskT
           )}
         </p>
       )}
-      {(task.type !== null || task.filedBy !== null || task.folder !== null || task.model !== null) && (
-        <div className="mt-2 flex flex-wrap gap-1 text-xs text-slate-600">
-          <TypeBadge type={task.type} icon={iconOf(types, task.type)} className="px-1.5 py-0.5" />
-          <TriageBadge filedBy={task.filedBy} seen={task.seen} className="px-1.5 py-0.5" />
-          {task.folder !== null && (
-            <span data-field="folder" className="rounded bg-slate-100 px-1.5 py-0.5 font-mono">
-              {task.folder}
-            </span>
-          )}
-          {task.model !== null && (
-            <span data-field="model" className="rounded bg-indigo-50 px-1.5 py-0.5 text-indigo-700">
-              {task.model}
-            </span>
-          )}
-        </div>
-      )}
+      <div className="mt-2 flex flex-wrap gap-1 text-xs text-slate-600">
+        <TypeBadge type={task.type} icon={iconOf(types, task.type)} className="px-1.5 py-0.5" />
+        <TriageBadge filedBy={task.filedBy} seen={task.seen} className="px-1.5 py-0.5" />
+        {task.folder !== null && (
+          <span data-field="folder" className="rounded bg-slate-100 px-1.5 py-0.5 font-mono">
+            {task.folder}
+          </span>
+        )}
+        {task.model !== null && (
+          <span data-field="model" className="rounded bg-indigo-50 px-1.5 py-0.5 text-indigo-700">
+            {task.model}
+          </span>
+        )}
+      </div>
       {open && (
         <div data-menu className="relative z-10 mt-2 border-t border-slate-200 pt-2">
           <TaskActions task={task} onDone={close} />
@@ -180,10 +178,10 @@ export function Board({
   );
 }
 
-/** The board's type filter: every task, those with no type (`none`), or those of one type. */
+/** The board's type filter: every task, or those of one type. */
 export function byType(tasks: TaskCard[], type: string | undefined): TaskCard[] {
   if (type === undefined) return tasks;
-  return tasks.filter((t) => (type === "none" ? t.type === null : t.type === type));
+  return tasks.filter((t) => t.type === type);
 }
 
 function Controls(props: {
@@ -198,7 +196,7 @@ function Controls(props: {
 }) {
   const typeNames = props.types.map((t) => t.name);
   // A type named in the address but not known still shows as the choice.
-  if (props.type !== undefined && props.type !== "none" && !typeNames.includes(props.type)) typeNames.push(props.type);
+  if (props.type !== undefined && !typeNames.includes(props.type)) typeNames.push(props.type);
   const names = props.projects.map((p) => p.name);
   // A project named in the address but not offered (archived, or unknown) still shows as the choice.
   if (props.project !== undefined && !names.includes(props.project)) names.push(props.project);
@@ -227,7 +225,6 @@ function Controls(props: {
           onChange={(e) => props.onType(e.target.value === "" ? undefined : e.target.value)}
         >
           <option value="">All types</option>
-          <option value="none">No type</option>
           {typeNames.map((name) => (
             <option key={name} value={name}>
               {iconOf(props.types, name) !== undefined ? `${iconOf(props.types, name)} ${name}` : name}
@@ -246,7 +243,7 @@ function Controls(props: {
 /**
  * The Board screen: every task as a card in the column of its state. The project
  * shown, the type shown and whether closed tasks show are kept in the address
- * (`?project=demo&type=builder&closed=1`; `type=none`: tasks with no type).
+ * (`?project=demo&type=builder&closed=1`).
  */
 export function BoardView() {
   const [params, setParams] = useSearchParams();
@@ -306,7 +303,7 @@ export function BoardView() {
       ) : byType(tasks.data, type).length === 0 ? (
         <p className="text-slate-500">
           No {showClosed ? "" : "open "}
-          {type === "none" ? "untyped " : type !== undefined ? `${type} ` : ""}tasks{project !== undefined ? ` in ${project}` : ""}.
+          {type !== undefined ? `${type} ` : ""}tasks{project !== undefined ? ` in ${project}` : ""}.
         </p>
       ) : (
         <Board tasks={byType(tasks.data, type)} showClosed={showClosed} now={now} types={types.data} />

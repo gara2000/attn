@@ -19,7 +19,7 @@ const state = (page: Page) => page.locator("[data-field=state]");
 test("the open ask is under the heading, once; a failure says why there; older asks are one line each", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const long = Array.from({ length: 80 }, (_, i) => `Line ${i + 1} of a long description.`).join("\n\n");
-  const id = Number(/#(\d+)/.exec(daemon.sw("task", "create", `# Four asks\n\n${long}`))![1]);
+  const id = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--type", "investigator", `# Four asks\n\n${long}`))![1]);
   await page.goto(`${daemon.url}/tasks/${id}`);
 
   for (const [n, question] of ["First?", "Second?", "Third?", "Fourth?"].entries()) {
@@ -54,8 +54,8 @@ test("the open ask is under the heading, once; a failure says why there; older a
 });
 
 test("a held task says what it waits for under its heading, until that is done", async ({ page }) => {
-  const first = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--backlog", "# Before"))![1]);
-  const held = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--depends-on", String(first), "# After"))![1]);
+  const first = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--type", "investigator", "--backlog", "# Before"))![1]);
+  const held = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--type", "investigator", "--depends-on", String(first), "# After"))![1]);
   await page.goto(`${daemon.url}/tasks/${held}`);
   const callout = page.locator("[data-callout=held]");
   await expect(callout).toHaveText(`Held: waits for default#${first} Backlog`);

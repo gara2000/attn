@@ -26,6 +26,7 @@ import {
   resumedWithoutAskLine,
   FAILED_LINE_START,
   type Task,
+  inGitRepository,
 } from "../src/core/index.js";
 import { NO_ASK_RETRIES, startDaemon, type Daemon } from "../src/daemon/index.js";
 import { daemonsDir, readEntry } from "../src/daemon/registry.js";
@@ -117,9 +118,10 @@ async function start(maxAgents: number | undefined = 1, noAskRetries = 0): Promi
   return started.daemon;
 }
 
+// A builder in a git repository, an investigator elsewhere: the type that works there.
 function addTask(description: string, dir = work, model?: string): void {
   const db = openDatabase();
-  createTask(db, description, dir, model);
+  createTask(db, description, dir, inGitRepository(dir) ? "builder" : "investigator", model);
   db.close();
 }
 
@@ -249,7 +251,7 @@ describe("daemon", () => {
 
   it("gives the agent of a titled task the title, a blank line, then the description", async () => {
     const db = openDatabase();
-    createTask(db, "The page shows the wrong port.", work, undefined, "ready", undefined, [], undefined, "Fix the port shown");
+    createTask(db, "The page shows the wrong port.", work, "investigator", undefined, "ready", undefined, [], "Fix the port shown");
     db.close();
     await start();
     await until(settled(1), "task 1 to fail");
@@ -411,7 +413,7 @@ describe("daemon", () => {
     const [first] = records();
     const args = first!.args;
     expect(first!.prompt).toBe("fix the login bug");
-    expect(args[args.indexOf("--append-system-prompt") + 1]).toBe(AGENT_INSTRUCTIONS);
+    expect(args[args.indexOf("--append-system-prompt") + 1]).toBe(agentInstructions("investigator", null, false));
     expect(args).not.toContain("--strict-mcp-config");
     const configPath = args[args.indexOf("--mcp-config") + 1]!;
     expect(configPath).toBe(join(home, "runs", "task-1.mcp.json"));
@@ -536,7 +538,7 @@ describe("daemon resume", () => {
     expect(second!.prompt).toBe(resumePrompt("apples or pears?", "pears"));
     expect(second!.prompt).toContain("apples or pears?");
     expect(second!.prompt).toContain("pears");
-    expect(arg(second!, "--append-system-prompt")).toBe(AGENT_INSTRUCTIONS);
+    expect(arg(second!, "--append-system-prompt")).toBe(agentInstructions("investigator", null, false));
     expect(stateOf(1)).toMatchObject({ state: "attention", sessionId: session, failureReason: null });
     expect(openAsks()).toMatchObject([{ seq: 2, taskId: 1, question: "done, check fruit.txt" }]);
     expect(lines.some((l) => l.includes(`Task 1: doing (resumed with the answer to ask 1-1) in ${work}`))).toBe(true);
@@ -840,7 +842,7 @@ describe("daemon retry", () => {
     expect(second!.prompt).toBe(RETRY_PROMPT);
     expect(arg(second!, "--resume")).toBe(session);
     expect(second!.args).not.toContain("--session-id");
-    expect(arg(second!, "--append-system-prompt")).toBe(AGENT_INSTRUCTIONS);
+    expect(arg(second!, "--append-system-prompt")).toBe(agentInstructions("investigator", null, false));
     expect(lines.some((l) => l.includes(`Task 1: doing (retry, session resumed) in ${work}`))).toBe(true);
     expect(stateOf(1)).toMatchObject({ state: "attention", sessionId: session, failureReason: null });
   });
@@ -1037,7 +1039,7 @@ describe("daemon and git worktrees", () => {
     await start();
     await until(settled(1), "task 1 to fail");
     const text = arg(starts()[0]!, "--append-system-prompt");
-    expect(text).toBe(agentInstructions("switch/task-1"));
+    expect(text).toBe(agentInstructions("builder", "switch/task-1"));
     expect(text.startsWith(AGENT_INSTRUCTIONS)).toBe(true);
     expect(text).toContain(codeRoutine("switch/task-1"));
     expect(text).toContain("on the branch `switch/task-1`");
@@ -1046,19 +1048,19 @@ describe("daemon and git worktrees", () => {
 
   it("gives a feature task its type's routine, the code routine on its branch, as an untyped task in a repository gets", async () => {
     repoWithoutRemote();
-    withDb((db) => createTask(db, "x", repo, undefined, "ready", undefined, [], "builder"));
+    withDb((db) => createTask(db, "x", repo, "builder", undefined, "ready"));
     await start();
     await until(settled(1), "task 1 to fail");
     const text = arg(starts()[0]!, "--append-system-prompt");
-    expect(text).toBe(agentInstructions("switch/task-1", "builder"));
-    expect(text).toBe(agentInstructions("switch/task-1"));
+    expect(text).toBe(agentInstructions("builder", "switch/task-1"));
+    expect(text).toBe(agentInstructions("builder", "switch/task-1"));
     expect(text).toBe(`${AGENT_INSTRUCTIONS}\n\n${codeRoutine("switch/task-1")}`);
     expect(starts()[0]!.cwd).toBe(worktreeOf(1));
   });
 
   it("gives a bugfix task the bugfix routine", async () => {
     repoWithoutRemote();
-    withDb((db) => createTask(db, "x", repo, undefined, "ready", undefined, [], "fixer"));
+    withDb((db) => createTask(db, "x", repo, "fixer", undefined, "ready"));
     await start();
     await until(settled(1), "task 1 to fail");
     const text = arg(starts()[0]!, "--append-system-prompt");
@@ -1068,7 +1070,7 @@ describe("daemon and git worktrees", () => {
 
   it("fails a feature task whose directory is no longer in a repository, starting no agent", async () => {
     repoWithoutRemote();
-    withDb((db) => createTask(db, "x", repo, undefined, "ready", undefined, [], "builder"));
+    withDb((db) => createTask(db, "x", repo, "builder", undefined, "ready"));
     rmSync(join(repo, ".git"), { recursive: true, force: true });
     await start();
     await until(settled(1), "task 1 to fail");
@@ -1076,11 +1078,11 @@ describe("daemon and git worktrees", () => {
     expect(starts()).toEqual([]);
   });
 
-  it("gives a task that is not in a repository only the base instruction", async () => {
+  it("gives an investigator that is not in a repository its routine in its directory", async () => {
     addTask("x");
     await start();
     await until(settled(1), "task 1 to fail");
-    expect(arg(starts()[0]!, "--append-system-prompt")).toBe(AGENT_INSTRUCTIONS);
+    expect(arg(starts()[0]!, "--append-system-prompt")).toBe(agentInstructions("investigator", null, false));
   });
 
   it("gives a resumed and a retried worktree task the same text as its first start", async () => {
@@ -1094,7 +1096,7 @@ describe("daemon and git worktrees", () => {
     withDb((db) => retryTask(db, 1));
     await until(() => starts().length === 3 && settled(1)(), "the retried run to fail");
     const texts = starts().map((r) => arg(r, "--append-system-prompt"));
-    expect(texts).toEqual(Array(3).fill(agentInstructions("switch/task-1")));
+    expect(texts).toEqual(Array(3).fill(agentInstructions("builder", "switch/task-1")));
   });
 
   it("gives a task whose directory is not in a repository no worktree", async () => {
@@ -1207,7 +1209,7 @@ describe("daemon and git worktrees", () => {
   });
 
   const investigation = (dir = repo) =>
-    withDb((db) => createTask(db, "why?", dir, undefined, "ready", undefined, [], "investigator"));
+    withDb((db) => createTask(db, "why?", dir, "investigator", undefined, "ready"));
 
   it("starts an investigation in a worktree with no branch, detached at the remote's default branch", async () => {
     const { remoteMain } = repoWithRemote();
@@ -1225,7 +1227,7 @@ describe("daemon and git worktrees", () => {
     expect(lines.some((l) => l.endsWith(`Task 1: worktree ${worktree} with no branch`))).toBe(true);
     // Its routine, told it is in a worktree with no branch.
     const text = arg(starts()[0]!, "--append-system-prompt");
-    expect(text).toBe(agentInstructions(null, "investigator", true));
+    expect(text).toBe(agentInstructions("investigator", null, true));
     expect(text).toContain("with no branch (a detached HEAD)");
     // The main checkout is untouched.
     expect(git(repo, "branch", "--show-current")).toBe("feature");
@@ -1249,14 +1251,14 @@ describe("daemon and git worktrees", () => {
     expect(starts()[0]!.cwd).toBe(work);
     expect(stateOf(1)).toMatchObject({ worktree: null, branch: null });
     const text = arg(starts()[0]!, "--append-system-prompt");
-    expect(text).toBe(agentInstructions(null, "investigator", false));
+    expect(text).toBe(agentInstructions("investigator", null, false));
     expect(text).toContain("You are in the task's directory, which is the developer's own");
   });
 
   it("starts a design in a worktree with no branch, with the design routine", async () => {
     repoWithRemote();
     const branches = git(repo, "branch", "--list");
-    withDb((db) => createTask(db, "design tags", repo, undefined, "ready", undefined, [], "designer"));
+    withDb((db) => createTask(db, "design tags", repo, "designer", undefined, "ready"));
     await start();
     await until(settled(1), "task 1 to fail");
     const worktree = worktreeOf(1);
@@ -1265,7 +1267,7 @@ describe("daemon and git worktrees", () => {
     expect(git(worktree, "branch", "--show-current")).toBe("");
     expect(git(repo, "branch", "--list")).toBe(branches);
     const text = arg(starts()[0]!, "--append-system-prompt");
-    expect(text).toBe(agentInstructions(null, "designer", true));
+    expect(text).toBe(agentInstructions("designer", null, true));
     expect(text).toContain("**Designing.**");
   });
 
@@ -1315,15 +1317,15 @@ describe("daemon and git worktrees", () => {
 describe("agent instructions", () => {
   // The text as an agent reads it, byte for byte. A change of wording changes these files too.
   it.each([
-    ["base.txt", () => agentInstructions()],
-    ["code-routine.txt", () => agentInstructions("switch/task-1")],
-    ["bugfix-routine.txt", () => agentInstructions("switch/task-1", "fixer")],
-    ["investigation-routine.txt", () => agentInstructions(null, "investigator", true)],
-    ["investigation-routine-directory.txt", () => agentInstructions(null, "investigator", false)],
-    ["design-routine.txt", () => agentInstructions(null, "designer", true)],
-    ["design-routine-directory.txt", () => agentInstructions(null, "designer", false)],
-    ["lead-routine.txt", () => agentInstructions(null, "lead", true)],
-    ["lead-routine-directory.txt", () => agentInstructions(null, "lead", false)],
+    ["base.txt", () => agentInstructions("builder", null)],
+    ["code-routine.txt", () => agentInstructions("builder", "switch/task-1")],
+    ["bugfix-routine.txt", () => agentInstructions("fixer", "switch/task-1")],
+    ["investigation-routine.txt", () => agentInstructions("investigator", null, true)],
+    ["investigation-routine-directory.txt", () => agentInstructions("investigator", null, false)],
+    ["design-routine.txt", () => agentInstructions("designer", null, true)],
+    ["design-routine-directory.txt", () => agentInstructions("designer", null, false)],
+    ["lead-routine.txt", () => agentInstructions("lead", null, true)],
+    ["lead-routine-directory.txt", () => agentInstructions("lead", null, false)],
   ])("is exactly the text of test/fixtures/instructions/%s", (file, instructions) => {
     const expected = readFileSync(join(import.meta.dirname, "fixtures", "instructions", file));
     const text = instructions();
@@ -1393,12 +1395,12 @@ describe("agent instructions", () => {
   });
 
   it("is the base instruction alone without a branch", () => {
-    expect(agentInstructions()).toBe(AGENT_INSTRUCTIONS);
-    expect(agentInstructions(null)).toBe(AGENT_INSTRUCTIONS);
+    expect(agentInstructions("builder", null)).toBe(AGENT_INSTRUCTIONS);
+    expect(agentInstructions("fixer", null)).toBe(AGENT_INSTRUCTIONS);
   });
 
   it("appends the code routine with the branch filled in everywhere", () => {
-    const text = agentInstructions("switch/task-7");
+    const text = agentInstructions("builder", "switch/task-7");
     expect(text).toBe(`${AGENT_INSTRUCTIONS}\n\n${codeRoutine("switch/task-7")}`);
     expect(text.match(/`switch\/task-7`/g)).toHaveLength(2);
     expect(text).toMatch(/gh pr create`, then register it with the `pull_request` tool \(`mcp__switch__pull_request`\)/);
@@ -1659,6 +1661,9 @@ describe("daemon and pull requests", () => {
   let ghRecord: string;
 
   beforeEach(() => {
+    // The tasks open pull requests, so they are features, in a git repository of one commit.
+    execFileSync("git", ["init", "-q", "-b", "main", work]);
+    execFileSync("git", ["-C", work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
     states = join(home, "gh-states.json");
     ghRecord = join(home, "gh-record.jsonl");
     process.env.SWITCH_GH_BIN = FAKE_GH;
@@ -3126,7 +3131,7 @@ describe("daemon open channel", () => {
 
   it("gives a first start its kept messages as lines after the description, in order", async () => {
     runs({ ask: "done" });
-    withDb((db) => createTask(db, "write hello", work, undefined, "backlog"));
+    withDb((db) => createTask(db, "write hello", work, "investigator", undefined, "backlog"));
     expect(tell(1, "in capitals")).toMatchObject({ outcome: "kept", running: false });
     tell(1, "and twice");
     await start();
@@ -3654,7 +3659,7 @@ describe("daemon and dependencies", () => {
   function task(name: string, dependsOn: number[] = [], state: "ready" | "backlog" = "ready"): number {
     const dir = join(home, name);
     mkdirSync(dir);
-    return core((db) => createTask(db, name, dir, undefined, state, undefined, dependsOn).id);
+    return core((db) => createTask(db, name, dir, "investigator", undefined, state, undefined, dependsOn).id);
   }
   function core<T>(use: (db: ReturnType<typeof openDatabase>) => T): T {
     const db = openDatabase();

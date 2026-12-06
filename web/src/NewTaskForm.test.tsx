@@ -37,7 +37,7 @@ beforeEach(() => {
         folder: null,
         model: null,
         stateSince: new Date().toISOString(),
-        triage: false, type: null,
+        triage: false, type: "builder",
         filedBy: null, seen: 0,
         heldBy: [], approved: false, mergeQueue: null, mergePlace: null,
       };
@@ -70,6 +70,11 @@ const form = () => screen.getByRole("form", { name: "New task" });
 const field = (name: string | RegExp) => within(form()).getByLabelText(name) as HTMLInputElement;
 const suggestions = () => [...form().querySelectorAll("[data-field=dir-suggestions] option")].map((o) => o.getAttribute("value"));
 const type = (name: string | RegExp, value: string) => fireEvent.change(field(name), { target: { value } });
+// The types come from the daemon: choose one once they are offered.
+async function chooseType(name = "builder") {
+  await waitFor(() => expect(within(form()).getByRole("option", { name: new RegExp(name) })).toBeTruthy());
+  type("Type", name);
+}
 
 describe("the New task form", () => {
   it("opens from the board on the project it shows, in Ready, with the project's directories suggested", async () => {
@@ -93,7 +98,7 @@ describe("the New task form", () => {
     await waitFor(() => expect(suggestions()).toEqual(["/tmp/C6", "/work/demo"]));
   });
 
-  it("cannot be sent without a description and a directory", () => {
+  it("cannot be sent without a description, a directory and a type", async () => {
     renderBoard("/?project=demo");
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     const create = within(form()).getByRole("button", { name: "Create task" }) as HTMLButtonElement;
@@ -101,6 +106,8 @@ describe("the New task form", () => {
     type("Description (Markdown)", "Do it");
     expect(create.disabled).toBe(true);
     type("Directory", "/tmp/C6");
+    expect(create.disabled).toBe(true);
+    await chooseType();
     expect(create.disabled).toBe(false);
   });
 
@@ -109,12 +116,13 @@ describe("the New task form", () => {
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     type("Description (Markdown)", "# Ask me a colour\n\nThen tell me which I chose");
     type("Directory", "/tmp/C6");
+    await chooseType();
     fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
     await waitFor(() => expect(screen.queryByRole("form", { name: "New task" })).toBeNull());
     expect(posts).toEqual([
       {
         path: "/api/tasks",
-        body: { description: "# Ask me a colour\n\nThen tell me which I chose", dir: "/tmp/C6", project: "demo", state: "ready" },
+        body: { description: "# Ask me a colour\n\nThen tell me which I chose", dir: "/tmp/C6", project: "demo", type: "builder", state: "ready" },
       },
     ]);
     const ready = await screen.findByRole("region", { name: "Ready" });
@@ -128,6 +136,7 @@ describe("the New task form", () => {
     type("Title (optional)", "  Ask me a colour ");
     type("Description (Markdown)", "Then tell me which I chose");
     type("Directory", "/tmp/C6");
+    await chooseType();
     fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]!.body).toEqual({
@@ -135,6 +144,7 @@ describe("the New task form", () => {
       description: "Then tell me which I chose",
       dir: "/tmp/C6",
       project: "demo",
+      type: "builder",
       state: "ready",
     });
   });
@@ -144,24 +154,27 @@ describe("the New task form", () => {
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     type("Description (Markdown)", "Go");
     type("Directory", "/tmp/C6");
+    await chooseType();
     type("Model (optional)", " haiku ");
     fireEvent.click(within(form()).getByLabelText("Backlog"));
     fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
     await waitFor(() => expect(posts).toHaveLength(1));
-    expect(posts[0]!.body).toEqual({ description: "Go", dir: "/tmp/C6", project: "demo", model: "haiku", state: "backlog" });
+    expect(posts[0]!.body).toEqual({ description: "Go", dir: "/tmp/C6", project: "demo", model: "haiku", type: "builder", state: "backlog" });
   });
 
-  it("offers the types, none by default, and sends the one chosen", async () => {
+  it("offers the types, with no None among them and none chosen to begin with, and sends the one chosen", async () => {
     renderBoard("/?project=demo");
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
-    const select = within(form()).getByRole("combobox", { name: "Type (optional)" }) as HTMLSelectElement;
+    const select = within(form()).getByRole("combobox", { name: "Type" }) as HTMLSelectElement;
     expect(select.value).toBe("");
+    expect(select.required).toBe(true);
     await waitFor(() =>
-      expect([...select.options].map((o) => o.textContent)).toEqual(["None", "👷 builder (hands back a pull request)"]),
+      expect([...select.options].map((o) => o.textContent)).toEqual(["Choose a type", "👷 builder (hands back a pull request)"]),
     );
+    expect(select.options[0]!.disabled).toBe(true);
     type("Description (Markdown)", "Go");
     type("Directory", "/tmp/C6");
-    type("Type (optional)", "builder");
+    type("Type", "builder");
     fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]!.body).toEqual({ description: "Go", dir: "/tmp/C6", project: "demo", type: "builder", state: "ready" });
@@ -172,6 +185,7 @@ describe("the New task form", () => {
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     type("Description (Markdown)", "Go");
     type("Directory", "/tmp/C6");
+    await chooseType();
     type("Depends on (optional)", " 1, default#2 3,");
     fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
     await waitFor(() => expect(posts).toHaveLength(1));
@@ -181,13 +195,14 @@ describe("the New task form", () => {
   it("suggests tasks of the form's project first for what it depends on, and sends the one taken", async () => {
     const card = (id: number, project: string): TaskCard => ({
       id, project, state: "doing", title: `Task ${id}`, folder: null, model: null,
-      stateSince: new Date().toISOString(), triage: false, type: null, filedBy: null, seen: 0, heldBy: [], approved: false, mergeQueue: null, mergePlace: null,
+      stateSince: new Date().toISOString(), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, mergeQueue: null, mergePlace: null,
     });
     tasks = [card(1, "default"), card(10, "demo"), card(11, "default"), card(12, "demo")];
     renderBoard("/?project=demo");
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     type("Description (Markdown)", "Go");
     type("Directory", "/tmp/C6");
+    await chooseType();
     type("Depends on (optional)", "1");
     const options = within(await within(form()).findByRole("listbox", { name: "Suggested tasks" })).getAllByRole("option");
     expect(options.map((o) => o.textContent)).toEqual([
@@ -210,6 +225,7 @@ describe("the New task form", () => {
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     type("Description (Markdown)", "Keep me");
     type("Directory", "/nope");
+    await chooseType();
     type("Depends on (optional)", "99");
     fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
     expect((await within(form()).findByRole("alert")).textContent).toBe(

@@ -53,7 +53,7 @@ const task = (): TaskDetail => ({
   project: "demo",
   state: "ready",
   stateSince: minutesAgo(5),
-  triage: false, type: null,
+  triage: false, type: "builder",
   filedBy: null, seen: 0,
   dependsOn: [], neededBy: [], heldBy: [], approved: false, situation: "notRunning", conversation: [],
   createdAt: minutesAgo(600),

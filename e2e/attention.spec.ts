@@ -18,7 +18,7 @@ test.describe.configure({ mode: "serial" });
 
 /** Creates a task and returns its number; its agent asks at once. */
 function create(description: string): number {
-  const said = /#(\d+)/.exec(sw("task", "create", description));
+  const said = /#(\d+)/.exec(sw("task", "create", "--type", "investigator", description));
   expect(said, "task create prints the task's name").not.toBeNull();
   return Number(said![1]);
 }

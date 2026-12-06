@@ -20,7 +20,7 @@ export interface TaskType {
   name: string;
   /**
    * The key of the type's routine, as `src/daemon/instructions.ts` knows it. A routine
-   * names the work (the code routine also serves tasks with no type); a type names who
+   * names the work; a type names who
    * does it, so the two differ.
    */
   routine: "code" | "bugfix" | "investigation" | "design" | "lead";
