@@ -2616,6 +2616,16 @@ describe("a lead and its slices (ADR 0010, task 137)", () => {
     expect(run("ask", "list", "--kind", "waiting").code).toBe(1);
   });
 
+  it("says Switch's automatic answer over an answer Switch wrote itself, in task show and ask show", () => {
+    led((db, _id, slice) => {
+      lead.tellTask(db, slice, `${AUTOMATIC_ANSWER_START} CI failed on a pull request.`);
+    });
+    const shown = run("task", "show", "2").out;
+    expect(shown).toContain("Switch's automatic answer");
+    expect(shown).not.toContain("Your answer");
+    expect(run("ask", "show", "2-1").out).toContain("Switch's automatic answer:\nAutomatic (Switch)");
+  });
+
   it("says Answered by lead over a lead's answer, in task show and ask show", () => {
     led((db, id, slice) => {
       woken(db, id);

@@ -99,7 +99,7 @@ const detail = (taskId: number): TaskDetail => {
         ? [{ ...question, status: "waiting" }]
         : [
             { ...question, status: "answered" },
-            { id: 2, kind: "developer", text: "tea", createdAt: new Date().toISOString(), answers: `${taskId}-1`, answeredBy: null, urgent: false, handedOver: false, handedOverAt: null },
+            { id: 2, kind: "developer", text: "tea", createdAt: new Date().toISOString(), answers: `${taskId}-1`, answeredBy: null, automatic: false, urgent: false, handedOver: false, handedOverAt: null },
           ],
     docs: [],
     dismissal: null,

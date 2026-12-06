@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { AwakeState } from "./awake.js";
+import { isAutomaticAnswer } from "./messages.js";
 import {
   addDoc,
   addProject,
@@ -288,6 +289,8 @@ export type ConversationMessage = { id: number; text: string; createdAt: string 
       answers: string | null;
       /** The lead whose agent wrote this answer (`Answered by lead <project>#<n>`); null for the developer's and Switch's own. */
       answeredBy: { id: number; project: string } | null;
+      /** Whether Switch wrote this answer itself (the CI nudge, a merge resolution, a lead's wake), not the developer. */
+      automatic: boolean;
       /** Sent to cut in on a working agent. */
       urgent: boolean;
       /** Whether the agent has it. */
@@ -325,6 +328,7 @@ function conversationOf(messages: Message[], state: TaskState, situation: Situat
           kind: "developer",
           answers: m.answers === null ? null : labels.get(m.answers)!,
           answeredBy: m.answeredBy,
+          automatic: m.answers !== null && isAutomaticAnswer(m.body),
           urgent: m.urgent,
           // An answer not stamped yet is with the agent while the run carrying it works.
           handedOver: m.deliveredAt !== null || (m.answers !== null && state === "doing"),

@@ -312,10 +312,19 @@ function Yours({ message, now }: { message: Kind<"developer">; now: number }) {
       data-message="developer"
       {...(message.answers !== null && { "data-answer": message.answers })}
       {...(lead !== null && { "data-answered-by": lead.id })}
-      className={`rounded border border-l-4 p-3 ${lead === null ? "border-sky-200 border-l-sky-400 bg-sky-50" : "border-violet-200 border-l-violet-400 bg-violet-50"}`}
+      {...(message.automatic && { "data-automatic": "" })}
+      className={`rounded border border-l-4 p-3 ${
+        message.automatic
+          ? "border-amber-200 border-l-amber-400 bg-amber-50"
+          : lead === null
+            ? "border-sky-200 border-l-sky-400 bg-sky-50"
+            : "border-violet-200 border-l-violet-400 bg-violet-50"
+      }`}
     >
       <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
-        {lead === null ? (
+        {message.automatic ? (
+          <span className="font-semibold text-slate-700">Switch</span>
+        ) : lead === null ? (
           <span className="font-semibold text-slate-700">You</span>
         ) : (
           <span data-field="answered-by" className="font-semibold text-slate-700">
