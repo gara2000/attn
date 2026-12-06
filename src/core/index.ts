@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { checkDecisions, composeAnswer, PicksError, type Decision, type Picks } from "./decisions.js";
-import { ADR_PREFIX, DECISION_DOC, deliverableName, FINDINGS_DOC, RENAMED_TYPES, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
+import { ADR_PREFIX, BRIEF_DOC, DECISION_DOC, deliverableName, FINDINGS_DOC, RENAMED_TYPES, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
 
 export * from "./decisions.js";
 export * from "./task-types.js";
@@ -2065,7 +2065,8 @@ export function askDeveloper(
 
 // Whether task `taskId` has what a type hands back: for a pull request, one registered on
 // it, in any state; for findings, a doc of the task titled `Findings`; for a decision, a
-// doc of the task titled `Decision`, or whose title starts with `ADR` (case counts).
+// doc of the task titled `Decision`, or whose title starts with `ADR` (case counts); for
+// a brief, a doc of the task titled `Brief`.
 function delivered(db: DatabaseSync, taskId: number, deliverable: Deliverable): boolean {
   switch (deliverable) {
     case "pull-request":
@@ -2078,6 +2079,8 @@ function delivered(db: DatabaseSync, taskId: number, deliverable: Deliverable): 
           .prepare("SELECT 1 FROM docs WHERE task_id = ? AND (title = ? OR substr(title, 1, ?) = ?) LIMIT 1")
           .get(taskId, DECISION_DOC, ADR_PREFIX.length, ADR_PREFIX) !== undefined
       );
+    case "brief-doc":
+      return db.prepare("SELECT 1 FROM docs WHERE task_id = ? AND title = ? LIMIT 1").get(taskId, BRIEF_DOC) !== undefined;
   }
 }
 
@@ -2085,6 +2088,13 @@ function delivered(db: DatabaseSync, taskId: number, deliverable: Deliverable): 
 export const MAX_NOTE = 2000;
 /** How many notes one task's agent may write, over the task's whole life. */
 export const MAX_NOTES_PER_TASK = 50;
+/** How many notes a lead's agent may write: it notes each scoping step and each slice it releases. */
+export const MAX_NOTES_PER_LEAD = 500;
+
+/** How many notes the agent of a task of type `type` may write. */
+export function maxNotes(type: string | null): number {
+  return type !== null && taskType(type)?.routine === "lead" ? MAX_NOTES_PER_LEAD : MAX_NOTES_PER_TASK;
+}
 
 /** A note that is empty or too long. */
 export class NoteTextError extends Error {
@@ -2099,9 +2109,9 @@ export class NoteTextError extends Error {
 }
 
 export class NoteLimitError extends Error {
-  constructor(taskId: number) {
+  constructor(taskId: number, limit: number = MAX_NOTES_PER_TASK) {
     super(
-      `Task ${taskId} already has ${MAX_NOTES_PER_TASK} notes, the most one task may have; the note was not recorded. Carry on without notes: what the developer must know goes in your ask.`,
+      `Task ${taskId} already has ${limit} notes, the most one task may have; the note was not recorded. Carry on without notes: what the developer must know goes in your ask.`,
     );
     this.name = "NoteLimitError";
   }
@@ -2117,7 +2127,7 @@ export class NoteTaskNotDoingError extends Error {
 // Add a note by the agent of task `taskId` to its conversation (the note tool). The
 // task must be Doing, as for an ask; nothing but the message is written, so no state,
 // pause request or delivery mark changes. Refused: an empty note, one over MAX_NOTE
-// characters, and one more than MAX_NOTES_PER_TASK.
+// characters, and one more than its type allows (maxNotes).
 export function addNote(db: DatabaseSync, taskId: number, text: string): void {
   const body = text.trim();
   if (body === "" || body.length > MAX_NOTE) throw new NoteTextError(body.length);
@@ -2127,7 +2137,8 @@ export function addNote(db: DatabaseSync, taskId: number, text: string): void {
     const { n } = db.prepare("SELECT count(*) AS n FROM messages WHERE task_id = ? AND kind = 'note' AND seen_by IS NULL").get(taskId) as {
       n: number;
     };
-    if (n >= MAX_NOTES_PER_TASK) throw new NoteLimitError(taskId);
+    const limit = maxNotes(task.type);
+    if (n >= limit) throw new NoteLimitError(taskId, limit);
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'note', ?)").run(taskId, body);
   });
 }

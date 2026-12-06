@@ -5,6 +5,7 @@ import { BUGFIX_ROUTINE } from "./instructions/routines/bugfix.js";
 import { CODE_ROUTINE } from "./instructions/routines/code.js";
 import { DESIGN_ROUTINE } from "./instructions/routines/design.js";
 import { INVESTIGATION_ROUTINE } from "./instructions/routines/investigation.js";
+import { LEAD_ROUTINE } from "./instructions/routines/lead.js";
 
 /** Each routine a type can name, by its key. */
 const ROUTINES: Record<TaskType["routine"], Routine> = {
@@ -12,6 +13,7 @@ const ROUTINES: Record<TaskType["routine"], Routine> = {
   bugfix: BUGFIX_ROUTINE,
   investigation: INVESTIGATION_ROUTINE,
   design: DESIGN_ROUTINE,
+  lead: LEAD_ROUTINE,
 };
 
 // The full text appended to the agent's system prompt: the base instruction, then the
