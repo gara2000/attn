@@ -11,7 +11,7 @@ import {
   type TaskTypeSummary,
 } from "./api.js";
 import { HeldLine } from "./Dependencies.js";
-import { NewTaskForm } from "./NewTaskForm.js";
+import { NewTaskDialog } from "./NewTaskForm.js";
 import { StateDot, stateEdge } from "./stateColour.js";
 import { TaskActions, useDismiss } from "./TaskActions.js";
 import { TriageBadge } from "./TriageBadge.js";
@@ -262,18 +262,16 @@ export function BoardView() {
     <section>
       <div className="mb-4 flex items-center gap-4">
         <h1 className="text-xl font-semibold">Board</h1>
-        {!creating && (
-          <button
-            type="button"
-            className="rounded border border-sky-700 bg-sky-700 px-3 py-1 text-sm font-medium text-white hover:bg-sky-800"
-            onClick={() => setCreating(true)}
-          >
-            New task
-          </button>
-        )}
+        <button
+          type="button"
+          className="rounded border border-sky-700 bg-sky-700 px-3 py-1 text-sm font-medium text-white hover:bg-sky-800"
+          onClick={() => setCreating(true)}
+        >
+          New task
+        </button>
       </div>
       {creating && (
-        <NewTaskForm
+        <NewTaskDialog
           projects={projects.data ?? []}
           project={formProject}
           onCreated={() => setCreating(false)}
