@@ -2530,6 +2530,7 @@ describe("the type of a task", () => {
   it("changes the type until the task starts, then refuses, saying why", () => {
     runIn(repo, "task", "create", "--backlog", "--type", "builder", "x");
     expect(run("task", "edit", "1", "--type", "fixer")).toMatchObject(ok("Task 1 is a fixer task now.\n"));
+    expect(run("task", "edit", "1", "--type", "investigator")).toMatchObject(ok("Task 1 is an investigator task now.\n"));
     expect(run("task", "edit", "1", "--type", "builder")).toMatchObject(ok("Task 1 is a builder task now.\n"));
     expect(run("task", "edit", "1", "--type", "nonsense")).toMatchObject(refused('"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer, lead.\n'));
     expect(run("task", "edit", "1", "--type", " ")).toMatchObject(refused("A task needs a type. The types are: builder, fixer, investigator, designer, lead.\n"));

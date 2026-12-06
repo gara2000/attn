@@ -104,6 +104,7 @@ import {
   UnknownProjectError,
   UnknownTaskError,
   WorkingDirectoryError,
+  article,
 } from "./core/index.js";
 import {
   daemonLogPath,
@@ -1515,7 +1516,7 @@ async function main(argv: string[]): Promise<number> {
         );
       }
       if (changesType) {
-        process.stdout.write(`Task ${task.id} is a ${task.type} task now.\n`);
+        process.stdout.write(`Task ${task.id} is ${article(task.type)} ${task.type} task now.\n`);
       }
       if (changesDependencies) {
         const now = listDependencies(db, task.id);

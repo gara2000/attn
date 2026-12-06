@@ -1088,7 +1088,7 @@ describe("tool endpoint", () => {
       });
       expect(r.isError).toBeFalsy();
       expect(text(r)).toBe(
-        'Changed task demo#2. Its title is now "Sibling". It runs on model haiku now. It is a investigator task now. It depends on demo#1 (doing) now. The developer has not been told, so mention it in your ask when it matters.',
+        'Changed task demo#2. Its title is now "Sibling". It runs on model haiku now. It is an investigator task now. It depends on demo#1 (doing) now. The developer has not been told, so mention it in your ask when it matters.',
       );
       expect(getTask(db, 2)).toMatchObject({ title: "Sibling", model: "haiku", type: "investigator", description: "sibling" });
       expect(listDependencies(db, 2).map((d) => d.id)).toEqual([1]);
