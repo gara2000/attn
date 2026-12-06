@@ -397,7 +397,8 @@ function statsText(stats: FlowStats): string {
   const perTask = (total.asks / stats.tasks.length).toFixed(1);
   const medianWait = stats.medianWaitMs === null ? "" : `Median wait per ask: ${duration(stats.medianWaitMs)}. `;
   text += `\n${medianWait}Asks per task: ${perTask}. Answered by Switch, not counted: ${stats.automatic}.\n`;
-  text += "Agent time includes queueing between runs, waiting for CI and time spent Failed.\n";
+  text += "Agent time includes queueing between runs and waiting for CI.\n";
+  text += "Waiting on you includes time paused and time Failed before a retry.\n";
   return text;
 }
 
