@@ -11,6 +11,7 @@ import {
   addNote,
   answerTaskForLead,
   approvePullRequest,
+  askResolution,
   askDeveloper,
   AskPassedOnError,
   claimNextReadyTask,
@@ -43,13 +44,17 @@ import {
   passToDeveloper,
   pauseTask,
   readyTask,
+  readyTaskForAgent,
   recordPullRequestStatus,
   registerPullRequest,
   requestPause,
   retryTask,
   SLICE_TYPES,
+  SliceApprovedError,
+  SlicesLeftWaitingError,
   SlicesUnansweredError,
   TASK_TYPES,
+  tasksClosableByMerge,
   tasksWithLead,
   tellTask,
   UnknownAskKindError,
@@ -199,7 +204,7 @@ describe("a slice's ask", () => {
     expect(listAsksForTask(db, lead)[0]!.answer).toContain("Event 1 of 2.");
   });
 
-  it("reaches the developer at once when its lead failed, is paused, waits on the developer or is closed, and is with it again when it can act", () => {
+  it("reaches the developer at once when its lead failed, is paused, hands back or is closed, and is with it again when it can act", () => {
     const { lead, slice } = leadWithSlice();
     readyTask(db, slice);
     doing(slice);
@@ -220,10 +225,19 @@ describe("a slice's ask", () => {
     tellTask(db, lead, "carry on");
     expect(queue()).toEqual([]);
     doing(lead);
-    // Waiting on the developer for an ask of its own.
-    askDeveloper(db, lead, "Which colour?");
+    // Waiting on the developer for a question or a plan of its own: the slice's ask stays with it.
+    for (const kind of ["question", "plan"] as const) {
+      askDeveloper(db, lead, "Which colour?", kind);
+      expect(queue()).toEqual([lead]);
+      expect(waitsForLead(db, slice)).toEqual({ id: lead, project: "default" });
+      tellTask(db, lead, "blue");
+      doing(lead);
+    }
+    // Handing back: the slice's ask is the developer's.
+    writeAgentDoc(db, lead, "task", "Brief", "the brief");
+    askDeveloper(db, lead, "Here it is.", "handback");
     expect(queue()).toEqual([slice, lead]);
-    tellTask(db, lead, "blue");
+    tellTask(db, lead, "one more thing");
     expect(queue()).toEqual([]);
     doing(lead);
     // Closed.
@@ -273,7 +287,7 @@ describe("answer_task", () => {
     expect(prompt).not.toContain("The developer answered");
   });
 
-  it("withdraws the approval of the slice's pull request, as any answer does", () => {
+  it("is refused once the developer approved the slice's pull request: it waits to merge, and the approval stays", () => {
     const { lead, slice } = leadWithSlice("builder");
     askDeveloper(db, lead, "waiting", "waiting");
     readyTask(db, slice);
@@ -283,10 +297,14 @@ describe("answer_task", () => {
     askDeveloper(db, slice, "done", "handback");
     recordPullRequestStatus(db, pr.id, { state: "open", head: "a".repeat(40), base: "main" });
     approvePullRequest(db, slice);
-    wake(lead);
-    expect(answerTaskForLead(db, lead, slice, "criterion 2 is unproved").withdrawn).toEqual(["o/r#1"]);
-    expect(listPullRequests(db, slice)[0]!.approvedHead).toBeNull();
-    expect(listConversation(db, slice).map((m) => m.body)).toContain("Approval of o/r#1 withdrawn: its lead answered its agent");
+    expect(waitsForLead(db, slice)).toBeUndefined();
+    const [event] = wake(lead);
+    expect(leadWakeAnswer([event!])).toContain("The developer approved its pull request meanwhile, and it waits to merge: there is nothing to answer.");
+    expect(() => answerTaskForLead(db, lead, slice, "criterion 2 is unproved")).toThrow(SliceApprovedError);
+    expect(() => passToDeveloper(db, lead, slice, "approve")).toThrow(SliceApprovedError);
+    expect(listPullRequests(db, slice)[0]!.approvedHead).toBe("a".repeat(40));
+    // Nothing is left for the lead to answer: it may wait again.
+    expect(askDeveloper(db, lead, "waiting", "waiting").kind).toBe("waiting");
   });
 
   it("is refused for a caller that is not a lead, for a task the lead did not create, and for an empty answer", () => {
@@ -551,5 +569,189 @@ describe("the schema step", () => {
     expect(() => db.prepare("INSERT INTO messages (task_id, kind, body, ask_kind) VALUES (?, 'question', 'w', 'waiting')").run(two)).not.toThrow();
     expect(() => db.prepare("INSERT INTO messages (task_id, kind, body, ask_kind) VALUES (?, 'question', 'w', 'nonsense')").run(createTask(db, "three", work, "investigator").id)).toThrow("CHECK");
     expect(listOpenAsks(db).map((a) => [a.taskId, a.question, a.decisions.length])).toEqual([[one, "open?", 1]]);
+  });
+});
+
+// M3 (task 138): the lead follows merges, failures, closes and drops to the end.
+describe("a lead follows its slices to the end", () => {
+  /** A lead at work with two slices, the second depending on the first, the first Ready. */
+  function leadWithTwo(): { lead: number; first: number; second: number } {
+    const lead = createTask(db, "lead the tags", work, "lead").id;
+    doing(lead);
+    const first = createTaskForAgent(db, lead, { title: "First", description: "contract 1", type: "builder" }).id;
+    const second = createTaskForAgent(db, lead, { title: "Second", description: "contract 2", type: "investigator", dependsOn: [first] }).id;
+    readyTaskForAgent(db, lead, first);
+    return { lead, first, second };
+  }
+  /**
+   * A slice of the waiting lead opens a pull request and hands back; the lead is woken with
+   * it and passes it on; the developer approves it, it is merged and the daemon closes it.
+   */
+  function merges(lead: number, slice: number, url = "https://github.com/o/r/pull/1"): void {
+    if (getTask(db, slice).state === "ready") doing(slice);
+    const pr = registerPullRequest(db, slice, url).pullRequest;
+    askDeveloper(db, slice, "done", "handback");
+    expect(wake(lead).map((e) => e.kind)).toEqual(["asked"]);
+    passToDeveloper(db, lead, slice, "every criterion is met");
+    askDeveloper(db, lead, "waiting", "waiting");
+    recordPullRequestStatus(db, pr.id, { state: "open", head: "a".repeat(40), base: "main" });
+    approvePullRequest(db, slice);
+    recordPullRequestStatus(db, pr.id, { state: "merged", head: "a".repeat(40), base: "main" });
+    for (const { taskId } of tasksClosableByMerge(db)) closeTask(db, taskId, "done", { merged: true });
+  }
+
+  it("is woken by a merge, told the pull request; the slice it unblocks stays in the Backlog until the lead releases it", () => {
+    const { lead, first, second } = leadWithTwo();
+    askDeveloper(db, lead, "waiting for #2", "waiting");
+    merges(lead, first);
+    expect(getTask(db, first).state).toBe("done");
+    // The approved slice's hand-back was never the lead's: it woke nobody before the merge.
+    expect(leadsToWake(db)).toEqual([lead]);
+    expect(getTask(db, second).state).toBe("backlog");
+    const events = wake(lead);
+    expect(events.map((e) => [e.kind, e.slice.id, e.merged])).toEqual([["merged", first, ["https://github.com/o/r/pull/1"]]]);
+    expect(leadWakeAnswer(events)).toContain(`default#${first} (First) was merged (https://github.com/o/r/pull/1) and is Done.`);
+    expect(getTask(db, second).state).toBe("backlog");
+    // It may not wait past it…
+    expect(() => askDeveloper(db, lead, "waiting", "waiting")).toThrow(SlicesLeftWaitingError);
+    expect(() => askDeveloper(db, lead, "waiting", "waiting")).toThrow(`default#${first} merged, and a slice that depends on it is unblocked but not released`);
+    // …until it releases the slice it unblocked.
+    readyTaskForAgent(db, lead, second);
+    expect(askDeveloper(db, lead, "waiting", "waiting").kind).toBe("waiting");
+  });
+
+  it("asks the developer for a revision that changes what was agreed, and may then wait without releasing", () => {
+    const { lead, first, second } = leadWithTwo();
+    askDeveloper(db, lead, "waiting", "waiting");
+    merges(lead, first);
+    wake(lead);
+    askDeveloper(db, lead, "The merge changes criterion 2 of the second slice: approve?", "plan");
+    expect(queue()).toEqual([lead]);
+    tellTask(db, lead, "Hold it for now.");
+    doing(lead);
+    expect(askDeveloper(db, lead, "waiting", "waiting").kind).toBe("waiting");
+    expect(getTask(db, second).state).toBe("backlog");
+  });
+
+  it("is woken by a slice that failed, must report it, and is not refused once the slice was retried", () => {
+    const { lead, first } = leadWithTwo();
+    askDeveloper(db, lead, "waiting", "waiting");
+    doing(first);
+    failTask(db, first, "the agent crashed");
+    expect(leadsToWake(db)).toEqual([lead]);
+    const events = wake(lead);
+    expect(events.map((e) => e.kind)).toEqual(["failed"]);
+    expect(leadWakeAnswer(events)).toContain(`default#${first} (First) failed: the agent crashed.`);
+    expect(leadWakeAnswer(events)).toContain("Do not retry it");
+    expect(() => askDeveloper(db, lead, "waiting", "waiting")).toThrow("failed and is still Failed");
+    // One ask on the lead's own task reports it; the slice is not retried.
+    askDeveloper(db, lead, `default#${first} failed: the agent crashed. Retry it?`);
+    expect(queue()).toEqual([lead]);
+    expect(getTask(db, first).state).toBe("failed");
+    tellTask(db, lead, "I retried it.");
+    retryTask(db, first);
+    doing(lead);
+    expect(askDeveloper(db, lead, "waiting", "waiting").kind).toBe("waiting");
+  });
+
+  it("is woken when the developer closes a slice as Done or drops one, and must ask about the slices left on a drop", () => {
+    const { lead, first, second } = leadWithTwo();
+    askDeveloper(db, lead, "waiting", "waiting");
+    closeTask(db, first, "dropped");
+    let events = wake(lead);
+    expect(events.map((e) => e.kind)).toEqual(["dropped"]);
+    expect(leadWakeAnswer(events)).toContain(`The developer dropped default#${first} (First).`);
+    expect(() => askDeveloper(db, lead, "waiting", "waiting")).toThrow("dropped, and a slice still in the Backlog depends on it");
+    askDeveloper(db, lead, "The first slice was dropped: drop the second too?");
+    tellTask(db, lead, "No: make it depend on nothing.");
+    doing(lead);
+    askDeveloper(db, lead, "waiting", "waiting");
+    closeTask(db, second, "done");
+    events = wake(lead);
+    expect(events.map((e) => e.kind)).toEqual(["closed"]);
+    expect(leadWakeAnswer(events)).toContain(`The developer closed default#${second} (Second) as Done, with no pull request merged.`);
+  });
+
+  it("keeps an event that happens while it cannot be woken, and is told it when it next waits", () => {
+    const { lead, first } = leadWithTwo();
+    doing(first);
+    failTask(db, first, "crashed");
+    // The lead is at work: nothing wakes it, the event waits.
+    expect(leadsToWake(db)).toEqual([]);
+    expect(wakeLead(db, lead, leadWakeAnswer)).toBeUndefined();
+    askDeveloper(db, lead, "waiting", "waiting");
+    expect(leadsToWake(db)).toEqual([lead]);
+    expect(wake(lead).map((e) => e.kind)).toEqual(["failed"]);
+  });
+
+  it("records nothing for a closed lead", () => {
+    const { lead, first } = leadWithTwo();
+    askDeveloper(db, lead, "waiting", "waiting");
+    closeTask(db, lead, "done");
+    closeTask(db, first, "dropped");
+    expect(db.prepare("SELECT count(*) AS n FROM lead_events").get()).toEqual({ n: 0 });
+  });
+
+  it("does not get the hand-back of an approved slice (the merge queue's resolution), while its own question keeps its slices' asks", () => {
+    // Rule 1 and rule 2 of 6 Dec 2026, together.
+    const { lead, first } = leadWithTwo();
+    const second = createTaskForAgent(db, lead, { title: "Third", description: "contract 3", type: "investigator" }).id;
+    readyTaskForAgent(db, lead, second);
+    doing(first);
+    const pr = registerPullRequest(db, first, "https://github.com/o/r/pull/1").pullRequest;
+    askDeveloper(db, first, "done", "handback");
+    recordPullRequestStatus(db, pr.id, { state: "open", head: "a".repeat(40), base: "main" });
+    // The lead asks the developer a question of its own: the slice's hand-back stays with it.
+    askDeveloper(db, lead, "Which colour?");
+    expect(queue()).toEqual([lead]);
+    expect(waitsForLead(db, first)).toEqual({ id: lead, project: "default" });
+    // The developer approves the slice from its page; Switch sends it to resolve a conflict.
+    approvePullRequest(db, first);
+    expect(waitsForLead(db, first)).toBeUndefined();
+    expect(askResolution(db, pr.id, "a".repeat(40), `${AUTOMATIC_ANSWER_START} resolve the conflict`)).toMatchObject({ asked: true });
+    doing(first);
+    const before = db.prepare("SELECT count(*) AS n FROM lead_events WHERE slice_id = ?").get(first);
+    askDeveloper(db, first, "resolved", "handback");
+    // It hands back again: no event, not with its lead, and the approval stays.
+    expect(db.prepare("SELECT count(*) AS n FROM lead_events WHERE slice_id = ?").get(first)).toEqual(before);
+    expect(waitsForLead(db, first)).toBeUndefined();
+    expect(listPullRequests(db, first)[0]!.approvedHead).toBe("a".repeat(40));
+    // Meanwhile the other slice asks: with the lead, not in the developer's queue.
+    doing(second);
+    askDeveloper(db, second, "Tabs or spaces?");
+    expect(queue()).toEqual([lead]);
+    expect(counts()).toMatchObject({ "with lead": 1, approved: 1 });
+    // The lead is answered and waits: it is told the other slice's ask, and the first's first
+    // hand-back only as answered meanwhile; never the hand-back after the resolution.
+    tellTask(db, lead, "blue");
+    doing(lead);
+    askDeveloper(db, lead, "waiting", "waiting");
+    const told = wake(lead);
+    const text = leadWakeAnswer(told);
+    expect(told.filter((e) => e.slice.id === second).map((e) => e.kind)).toEqual(["asked"]);
+    expect(text).toContain("Tabs or spaces?");
+    expect(text).not.toContain("resolved");
+    expect(text).toContain("It was answered meanwhile by Switch itself, so there is nothing to answer");
+  });
+
+  it("hands back once every slice is Done, its Brief passing the check", () => {
+    const { lead, first, second } = leadWithTwo();
+    askDeveloper(db, lead, "waiting", "waiting");
+    merges(lead, first);
+    wake(lead);
+    readyTaskForAgent(db, lead, second);
+    askDeveloper(db, lead, "waiting", "waiting");
+    doing(second);
+    writeAgentDoc(db, second, "task", "Findings", "found");
+    askDeveloper(db, second, "here", "handback");
+    wake(lead);
+    passToDeveloper(db, lead, second, "criteria met");
+    askDeveloper(db, lead, "waiting", "waiting");
+    closeTask(db, second, "done");
+    wake(lead);
+    expect(() => askDeveloper(db, lead, "Built: both slices.", "handback")).toThrow();
+    writeAgentDoc(db, lead, "task", "Brief", "the brief");
+    expect(askDeveloper(db, lead, "Built: both slices.", "handback").kind).toBe("handback");
+    expect(queue()).toEqual([lead]);
   });
 });

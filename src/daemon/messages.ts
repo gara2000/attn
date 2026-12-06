@@ -78,10 +78,25 @@ export function resolutionAnswer(url: string, approved: string, base: string): s
 Merge the base branch into your branch as exactly one merge commit on top of ${commit}: \`git fetch origin\`, then \`git merge origin/${base}\`, with no other commit before or after it (no rebase, no squash, no separate fix-up commit: if a check fails because of the merge, amend the merge commit before pushing). Resolve the conflicts keeping both sides' intent, and change nothing else. Run the repository's checks, push, wait for the pull request's checks, then hand back with \`ask\`, kind \`handback\`, saying how you resolved each conflict. Switch then checks that the new head is one merge commit of ${base} on ${commit}, carries the approval to it and merges it once its checks are green; anything else dismisses the approval. This is the one attempt for this approval: if you cannot resolve it that way, push nothing and say so with \`ask\`.`;
 }
 
-// One event as a lead is told it: a task of its asked, or the developer answered one themselves.
+// One event as a lead is told it: a task of its asked, the developer answered one
+// themselves, one was merged, failed, or was closed or dropped by the developer.
 function leadEventText(event: LeadEvent): string {
   const { slice, ask, answer } = event;
   const task = `${slice.project}#${slice.id} (${slice.title})`;
+  const now = slice.state === "done" || slice.state === "dropped" ? "" : ` It is ${slice.state} now.`;
+  switch (event.kind) {
+    case "merged":
+      return `${task} was merged (${event.merged.join(", ")}) and is Done. Read what was merged, revise the contracts of the slices that depend on it, then release those whose dependencies are all Done, as your routine says.`;
+    case "closed":
+      return `The developer closed ${task} as Done${event.merged.length === 0 ? ", with no pull request merged" : ` (merged: ${event.merged.join(", ")})`}.${now} Treat it as a merge: read what it delivered, revise the slices that depend on it, and release those whose dependencies are all Done.`;
+    case "failed":
+      return slice.state === "failed"
+        ? `${task} failed: ${slice.failureReason ?? "no reason recorded"}. Read its conversation with \`task_read\` and report it to the developer with \`ask\` on your own task. Do not retry it: retrying is the developer's.`
+        : `${task} failed, and was retried meanwhile.${now} Nothing to report.`;
+    case "dropped":
+      return `The developer dropped ${task}. Ask the developer with \`ask\` on your own task what to do with the slices that depend on it, if any.`;
+  }
+  if (ask === null) return `${task}: ${event.kind}.${now}`;
   if (event.kind === "answered") {
     return `The developer answered ask ${ask.label} (${ask.kind}) of ${task} themselves${ask.passedAt === null ? "" : ", which you had passed on"}. Nothing to answer: take it into account, and correct the Brief if it changes what was agreed.
 
@@ -104,6 +119,7 @@ The answer:
 ${answer}`;
   }
   if (ask.passedAt !== null) return `${asked}\n\nYou already passed it on to the developer: there is nothing to answer.`;
+  if (slice.waitsToMerge) return `${asked}\n\nThe developer approved its pull request meanwhile, and it waits to merge: there is nothing to answer.`;
   if (slice.state !== "attention") return `${asked}\n\nThe task is ${slice.state} now and no longer waits for an answer: there is nothing to answer.`;
   return `${asked}
 

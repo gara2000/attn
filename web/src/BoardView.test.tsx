@@ -23,7 +23,7 @@ const card = (id: number, state: TaskCard["state"], more: Partial<TaskCard> = {}
   stateSince: ago(5),
   triage: false, type: "builder",
   filedBy: null, seen: 0,
-  heldBy: [], approved: false, withLead: null, leadWaiting: false, mergeQueue: null, mergePlace: null,
+  heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null,
   ...more,
 });
 
@@ -133,6 +133,39 @@ describe("Board", () => {
     expect(attention.map((c) => c.getAttribute("data-task"))).toEqual(["5"]);
     const merging = within(screen.getByRole("region", { name: "Merging" })).getAllByRole("listitem");
     expect(merging.map((c) => [c.getAttribute("data-task"), c.querySelector("[data-field=approved]")?.textContent])).toEqual([["4", "✓ Approved"]]);
+  });
+
+  it("draws a task whose ask is with its lead in the With lead column, between Doing and Attention, its card naming the lead (task 139)", () => {
+    const lead = { id: 9, project: "demo" };
+    renderBoard([card(3, "doing"), card(4, "attention", { withLead: lead, lead }), card(5, "attention")], false);
+    expect(Object.keys(columns())).toEqual(["Backlog", "Ready", "Doing", "With lead", "Attention", "Merging", "Failed"]);
+    expect(columns()).toMatchObject({ Doing: [3], "With lead": [4], Attention: [5] });
+    const withLead = screen.getByRole("region", { name: "With lead" });
+    expect(within(withLead).getByRole("heading").textContent).toContain("1");
+    const line = within(withLead).getByText(/with its lead/);
+    expect(line.textContent).toBe("with its lead demo#9");
+    expect(within(line).getByRole("link", { name: "demo#9" }).getAttribute("href")).toBe("/tasks/9");
+  });
+
+  it("leaves the With lead column out when no ask is with a lead", () => {
+    renderBoard([card(5, "attention")], false);
+    expect(screen.queryByRole("region", { name: "With lead" })).toBeNull();
+  });
+
+  it("draws a lead that waits for its slices in Doing with its count, and names a slice's lead wherever it is (task 139)", () => {
+    const lead = { id: 4, project: "default" };
+    renderBoard(
+      [card(4, "attention", { type: "lead", leadWaiting: true, slicesDone: { done: 2, total: 5 } }), card(6, "ready", { lead }), card(7, "attention", { lead })],
+      false,
+    );
+    expect(columns()).toMatchObject({ Ready: [6], Doing: [4], Attention: [7] });
+    const leading = screen.getByRole("region", { name: "Doing" }).querySelector("[data-field=leading]");
+    expect(leading?.textContent).toBe("leading: 2 of 5 slices done");
+    for (const id of [6, 7]) {
+      const named = document.querySelector(`[data-task="${id}"] [data-field=lead]`);
+      expect(named?.textContent).toBe("slice of default#4");
+      expect(within(named as HTMLElement).getByRole("link").getAttribute("href")).toBe("/tasks/4");
+    }
   });
 
   it("shows the Merging column with its heading and a count of 0 when nothing waits to merge", () => {

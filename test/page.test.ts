@@ -595,6 +595,8 @@ describe("the board's API", () => {
         approved: false,
         withLead: null,
         leadWaiting: false,
+        lead: null,
+        slicesDone: null,
         mergeQueue: null, mergePlace: null,
       },
       {
@@ -613,6 +615,8 @@ describe("the board's API", () => {
         approved: false,
         withLead: null,
         leadWaiting: false,
+        lead: null,
+        slicesDone: null,
         mergeQueue: null, mergePlace: null,
       },
     ]);
@@ -724,6 +728,8 @@ describe("the task's API", () => {
       approved: false,
       withLead: null,
       leadWaiting: false,
+      lead: null,
+      slices: [],
       dismissal: null,
       createdAt: expect.any(String),
       title: "Fruit",
@@ -2406,5 +2412,46 @@ describe("a lead and its slices, in the API (ADR 0010, task 137)", () => {
     const detail = await get(`${url}/api/tasks/${ids.slice}`);
     expect(detail.withLead).toBeNull();
     expect(detail.conversation[2]).toMatchObject({ kind: "question", status: "waiting", recommendation: "Approve; not foreseen.", passedAt: expect.any(String) });
+  });
+
+  it("names a slice's lead whatever its state, counts a lead's Done slices and lists its slices with their conditions (task 139)", async () => {
+    const ids = withDb((db) => {
+      const lead = createTask(db, "lead the tags", work, "lead").id;
+      expect(claimNextReadyTask(db)?.id).toBe(lead);
+      const asking = core.createTaskForAgent(db, lead, { title: "Asks", description: "c1", type: "investigator" }).id;
+      const done = core.createTaskForAgent(db, lead, { title: "Done one", description: "c2", type: "investigator" }).id;
+      const held = core.createTaskForAgent(db, lead, { title: "Held one", description: "c3", type: "investigator", dependsOn: [asking] }).id;
+      const dropped = core.createTaskForAgent(db, lead, { title: "Dropped one", description: "c4", type: "investigator" }).id;
+      const triage = core.fileTriageTask(db, lead, "seen while leading", "investigator", undefined, "A problem").id;
+      core.closeTask(db, done, "done");
+      core.closeTask(db, dropped, "dropped");
+      core.readyTask(db, held);
+      core.readyTask(db, asking);
+      askDeveloper(db, lead, "waiting for the slices", "waiting");
+      expect(claimNextReadyTask(db)?.id).toBe(asking);
+      askDeveloper(db, asking, "Tabs or spaces?");
+      return { lead, asking, done, held, dropped, triage };
+    });
+    const url = await serve();
+    const who = { id: ids.lead, project: "default" };
+    const cards = (await get(`${url}/api/tasks?closed=1`)) as { id: number; lead: unknown; slicesDone: unknown }[];
+    expect(cards.map((t) => [t.id, t.lead, t.slicesDone])).toEqual([
+      [ids.lead, null, { done: 1, total: 3 }],
+      [ids.asking, who, null],
+      [ids.done, who, null],
+      [ids.held, who, null],
+      [ids.dropped, who, null],
+      [ids.triage, null, null],
+    ]);
+    const lead = await get(`${url}/api/tasks/${ids.lead}`);
+    expect(lead.lead).toBeNull();
+    expect(lead.slices).toEqual([
+      { id: ids.asking, project: "default", state: "attention", title: "Asks", withLead: true, approved: false, held: false },
+      { id: ids.done, project: "default", state: "done", title: "Done one", withLead: false, approved: false, held: false },
+      { id: ids.held, project: "default", state: "ready", title: "Held one", withLead: false, approved: false, held: true },
+      { id: ids.dropped, project: "default", state: "dropped", title: "Dropped one", withLead: false, approved: false, held: false },
+    ]);
+    const slice = await get(`${url}/api/tasks/${ids.done}`);
+    expect([slice.lead, slice.slices]).toEqual([who, []]);
   });
 });

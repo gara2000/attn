@@ -32,10 +32,12 @@ Core owns:
   A `lead`'s hand-back needs a task doc `Brief`.
 - How many notes a task's agent may write: 50, or 500 for a `lead` (`maxNotes`).
 - What only a lead may do, read from one field of its type's entry (`leads`, `isLead`): the note limit, the ask of kind `waiting`, the two operations below, and not being a type a slice can have.
-- The rule of an ask that is with its task's lead, decided in one place (`WAITS_FOR_LEAD` in `src/core/index.ts`): the task is in Attention with an open ask not passed on, and was created by a lead that is Doing, Ready, or waiting for its slices.
+- The rule of an ask that is with its task's lead, decided in one place (`WAITS_FOR_LEAD` in `src/core/index.ts`): the task is in Attention with an open ask not passed on, does not wait to merge, and was created by a lead that is Doing, Ready, or in Attention on an ask of its own of kind `waiting`, `question` or `plan`.
   Every list and count of what waits for the developer leaves it out, and a lead's own `waiting` ask too.
 - A lead's answer to a task it created and the passing on of its ask (`answerTaskForLead`, `passToDeveloper`): the answer's row records the lead's task, the question's row when it was passed on and the lead's recommendation.
 - What a lead is told at its next wake (the table `lead_events`, written where each thing happens: a task it created asked, the developer answered one themselves), and the wake itself (`leadsToWake`, `wakeLead`), which answers the lead's `waiting` ask with them.
+  The other things written there: a task it created was merged (`closeTask` called by the daemon for a merge), failed (`failTask`), or was closed or dropped (`closeTask` otherwise); each wakes the lead, the developer's own answer does not.
+  A lead's `waiting` ask is refused while one of those it was told of still needs it and it has not asked the developer since.
 - The merge queues, worked out from the approvals on each read, and the first refusal of a merge, remembered on the pull request's row.
   The place of each approved pull request in its queue and, at the head, what it waits for (`pull_requests.merge_wait`, written by the daemon), in the words the page, the card and `task show` all use (`mergeQueuePlaces`, `queuePlaceWords`).
 - The approval of a pull request (ADR 0009): on the pull request's row, the head commit and base branch last seen and the commit approved, with what refuses, withdraws and dismisses it, each a `system` line in the task's conversation.
@@ -149,8 +151,11 @@ Its actions are `POST`s to the API:
 Its screens:
 
 - the board (`/`, tasks as cards in a column per state, for one project or all, and a column `Merging`, after Attention, for the tasks that wait to merge)
+  A column `With lead`, between Doing and Attention and only when it has a card, holds the tasks whose ask is with their lead; a lead that waits for its slices is drawn in Doing with its count of slices Done; a slice's card names its lead.
 - a task (`/tasks/<number>`, a callout under its heading saying where it stands, its whole conversation and its message box, in the callout or above the conversation, whose hint says what sending will do from the situation the API gives)
+  On a slice's page, an answer its lead wrote is headed as the lead's, and a passed-on ask shows the lead's recommendation above it; a lead's page lists its slices with their states (`GET /api/tasks/<number>` gives them as `slices`).
 - Attention (`/attention`, every ask waiting and every paused task, each with the box to answer or resume it)
+  An ask passed on by a lead shows its recommendation above the question.
   Each names its task's docs under it, opening in the same viewer as the task page's, over the queue (`GET /api/asks` gives them with their bodies).
 - Docs (`/docs?project=<name>`, a project's docs in two groups, its own (grouped by folder) and its tasks', a task doc linking to its task; a doc at `/docs/<number>`, written at `/docs/new` and `/docs/<number>/edit`)
 - Projects (`/projects`, every project, active then archived, each with its actions)
