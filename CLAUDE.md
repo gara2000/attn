@@ -96,6 +96,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `triage_list`, `triage_read` and `triage_seen` (`mcp__switch__triage_*`: the open triage tasks of every project, one in full, and a sighting added to one, a note in its conversation recording the calling task, from which the count of sightings is worked out)
   - `task_list` and `task_read` (`mcp__switch__task_*`: the tasks of the calling task's project, open ones or with `closed` all, and one in full, in any state)
   - `edit_task` (`mcp__switch__edit_task`, changes an open task of the calling task's project: its description, title, model, type and dependencies, under the rules of `task edit`; `null` clears a field, `depends_on: []` the list)
+  - `ready_task` and `close_task` (`mcp__switch__ready_task`, `mcp__switch__close_task`: a Backlog task of the calling task's project made Ready, and a task of it closed as Done or, with `drop`, Dropped, under the rules of `task ready` and `task close`, never the calling task itself; each description says to use it only when the developer asked)
   - `note` (`mcp__switch__note`, adds a line to the calling task's conversation without stopping the agent)
 
 ## Conventions

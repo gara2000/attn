@@ -56,7 +56,7 @@ The daemon owns:
 - The polling loop.
 - The agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`.
 - The open channel to each (`src/daemon/channel.ts`, the one module that speaks Claude Code's input protocol: the run's prompt and the developer's context messages written as lines, each stamped handed over when Claude Code echoes it, the interrupt behind which an urgent message is written, or with nothing behind it to pause the task, and the end of the run read from the result line).
-- The agent tool endpoint (MCP over HTTP, fourteen tools):
+- The agent tool endpoint (MCP over HTTP, sixteen tools):
   - `ask`
   - `pull_request`
   - the docs tools `doc_write`, `doc_read`, `doc_list`
@@ -65,6 +65,7 @@ The daemon owns:
   - the triage tools `triage_list`, `triage_read` and `triage_seen` (the open triage tasks of every project, and a sighting added to one)
   - the task tools `task_list` and `task_read` (the tasks of the calling task's project, and one in full)
   - `edit_task` (a task's description, title, model, type and dependencies)
+  - `ready_task` and `close_task` (a Backlog task made Ready, a task closed as Done or Dropped, as `switch task ready` and `switch task close [--drop]`; never the calling task)
   - `note`
 - The per-run tokens.
 - Each task's git worktree (created, reused, removed), on its own branch (deleted after the worktree) or, for a type that hands back a doc, detached with no branch and removed with whatever is in it.
@@ -149,7 +150,7 @@ Its screens:
 - `CLI → Core → SQLite file`
 - `Daemon → Core`
 - `Daemon → claude process` (started by the daemon, then talked to through `src/daemon/channel.ts`: lines on its standard input, its output read)
-- `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, task_list, task_read, edit_task and note tools, MCP over HTTP) → Core`
+- `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, task_list, task_read, edit_task, ready_task, close_task and note tools, MCP over HTTP) → Core`
 - `Daemon → git` (worktrees, and the fetch and reading of a resolution's merge commit and its comparison with `git merge-tree`, through `src/daemon/git.ts`)
 - `Daemon → gh` (pull request state, head, base branch and checks, read, and one call that writes, the merge of an approved pull request at the approved commit, all through `src/daemon/github.ts`)
 - `Daemon → notifier program` (through `src/daemon/notify.ts`)

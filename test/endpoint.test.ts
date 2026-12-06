@@ -41,6 +41,11 @@ import {
   ASK_RECORDED,
   createTaskDescription,
   EDIT_TASK_DESCRIPTION,
+  READY_TASK_DESCRIPTION,
+  CLOSE_TASK_DESCRIPTION,
+  ONLY_WHEN_ASKED,
+  taskReadiedReply,
+  taskClosedReply,
   TASK_LIST_DESCRIPTION,
   TASK_READ_DESCRIPTION,
   noTasksReply,
@@ -148,18 +153,28 @@ describe("tool endpoint", () => {
     }
   });
 
-  it("offers fourteen tools, none taking the calling task's id", async () => {
+  it("offers sixteen tools, none taking the calling task's id", async () => {
     const id = doingTask("x");
     const client = await connect(endpoint.issueToken(id));
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual([
       "ask", "pull_request", "doc_write", "doc_read", "doc_list", "create_task",
-      "file_triage", "triage_list", "triage_read", "triage_seen", "task_list", "task_read", "edit_task", "note",
+      "file_triage", "triage_list", "triage_read", "triage_seen", "task_list", "task_read", "edit_task",
+      "ready_task", "close_task", "note",
     ]);
-    expect(tools[13]!.description).toBe(NOTE_DESCRIPTION);
-    expect(Object.keys(tools[13]!.inputSchema.properties ?? {})).toEqual(["text"]);
-    expect(tools[13]!.inputSchema.required).toEqual(["text"]);
+    expect(tools[15]!.description).toBe(NOTE_DESCRIPTION);
+    expect(Object.keys(tools[15]!.inputSchema.properties ?? {})).toEqual(["text"]);
+    expect(tools[15]!.inputSchema.required).toEqual(["text"]);
+    expect(tools[15]!.inputSchema.additionalProperties).toBe(false);
+    // ready_task's and close_task's task is the task to release or close, never the caller.
+    expect(tools[13]!.description).toBe(READY_TASK_DESCRIPTION);
+    expect(Object.keys(tools[13]!.inputSchema.properties ?? {})).toEqual(["task"]);
+    expect(tools[13]!.inputSchema.required).toEqual(["task"]);
     expect(tools[13]!.inputSchema.additionalProperties).toBe(false);
+    expect(tools[14]!.description).toBe(CLOSE_TASK_DESCRIPTION);
+    expect(Object.keys(tools[14]!.inputSchema.properties ?? {})).toEqual(["task", "drop"]);
+    expect(tools[14]!.inputSchema.required).toEqual(["task"]);
+    expect(tools[14]!.inputSchema.additionalProperties).toBe(false);
     // edit_task's task is the task to change, not the caller, which the token says.
     expect(tools[12]!.description).toBe(EDIT_TASK_DESCRIPTION);
     expect(Object.keys(tools[12]!.inputSchema.properties ?? {})).toEqual(["task", "description", "title", "model", "type", "depends_on"]);
@@ -1101,6 +1116,89 @@ describe("tool endpoint", () => {
       expect(listTasks(db, { all: true }).map((t) => t.description)).toEqual(["caller", "sibling", "elsewhere", "closed", "after"]);
       expect(getTask(db, 2)).toMatchObject({ title: null, model: null, type: null });
       expect(listDependencies(db, 2)).toEqual([]);
+      await client.close();
+    });
+  });
+
+  describe("ready_task and close_task", () => {
+    // Task 1, the caller, in demo, Doing; task 2 in demo, Backlog; task 3 in default, Backlog.
+    async function setUp(): Promise<Client> {
+      addProject(db, "demo");
+      createTask(db, "caller", home, undefined, "ready", "demo");
+      const caller = claimNextReadyTask(db)!.id;
+      createTask(db, "sibling", home, undefined, "backlog", "demo");
+      createTask(db, "elsewhere", home, undefined, "backlog");
+      return connect(endpoint.issueToken(caller));
+    }
+
+    it("say to use them only when the developer asked for it", () => {
+      for (const description of [READY_TASK_DESCRIPTION, CLOSE_TASK_DESCRIPTION]) {
+        expect(description).toContain(ONLY_WHEN_ASKED);
+        expect(description).toMatch(/never this task itself|this task itself: hand it back with ask/);
+      }
+      expect(createTaskDescription(1)).toMatch(/by you with ready_task when the developer asked for it/);
+      expect(FILE_TRIAGE_DESCRIPTION).toMatch(/by you with ready_task when the developer asked for it/);
+      expect(createTaskDescription(1)).not.toMatch(/until the developer makes it ready/);
+      expect(FILE_TRIAGE_DESCRIPTION).not.toMatch(/until the developer makes it ready/);
+    });
+
+    it("make a Backlog task of the caller's project Ready, saying when it is held", async () => {
+      const client = await setUp();
+      const r = await client.callTool({ name: "ready_task", arguments: { task: 2 } });
+      expect(r.isError).toBeFalsy();
+      expect(text(r)).toBe(taskReadiedReply(getTask(db, 2)));
+      expect(text(r)).toMatch(/^Task demo#2 is Ready\. The daemon starts its agent when it has room\./);
+      expect(getTask(db, 2).state).toBe("ready");
+      // Task 4 depends on task 2, which is not Done.
+      createTask(db, "after", home, undefined, "backlog", "demo", [2]);
+      const held = await client.callTool({ name: "ready_task", arguments: { task: 4 } });
+      expect(text(held)).toMatch(/^Task demo#4 is Ready\. It is held until demo#2 is Done\./);
+      expect(getTask(db, 4).state).toBe("ready");
+      await client.close();
+    });
+
+    it("close a task of the caller's project as Done, or as Dropped with drop", async () => {
+      const client = await setUp();
+      createTask(db, "another", home, undefined, "backlog", "demo");
+      const done = await client.callTool({ name: "close_task", arguments: { task: 2 } });
+      expect(done.isError).toBeFalsy();
+      expect(text(done)).toBe("Closed task demo#2 as Done. The developer has not been told, so mention it in your ask.");
+      expect(getTask(db, 2).state).toBe("done");
+      const dropped = await client.callTool({ name: "close_task", arguments: { task: 4, drop: true } });
+      expect(text(dropped)).toBe(taskClosedReply(getTask(db, 4)));
+      expect(text(dropped)).toMatch(/as Dropped/);
+      expect(getTask(db, 4).state).toBe("dropped");
+      await client.close();
+    });
+
+    it("return refusals as tool errors and change nothing", async () => {
+      const client = await setUp();
+      // Task 4 in demo is Doing: another agent works on it. Task 5 in demo is closed.
+      createTask(db, "working", home, undefined, "ready", "demo");
+      claimNextReadyTask(db);
+      createTask(db, "closed", home, undefined, "backlog", "demo");
+      closeTask(db, 5, "done");
+      const cases: [string, Record<string, unknown>, RegExp][] = [
+        ["ready_task", { task: 3 }, /Task 3 is not in this task's project; an agent can only make Ready tasks of its own project/],
+        ["ready_task", { task: 99 }, /Task 99 does not exist/],
+        ["ready_task", { task: 1 }, /Task 1 is your own task: an agent cannot make Ready its own task; hand it back with ask/],
+        ["ready_task", { task: 4 }, /Task 4 is doing, not in the backlog/],
+        ["ready_task", { task: 5 }, /Task 5 is done, not in the backlog/],
+        ["close_task", { task: 3 }, /Task 3 is not in this task's project; an agent can only close tasks of its own project/],
+        ["close_task", { task: 99, drop: true }, /Task 99 does not exist/],
+        ["close_task", { task: 1 }, /Task 1 is your own task: an agent cannot close its own task; hand it back with ask/],
+        ["close_task", { task: 4, drop: true }, /An agent is working on task 4/],
+        ["close_task", { task: 5 }, /Task 5 is already closed \(done\)/],
+      ];
+      for (const [name, args, message] of cases) {
+        const r = await client.callTool({ name, arguments: args });
+        expect(r.isError, `${name} ${JSON.stringify(args)}`).toBe(true);
+        expect(text(r), `${name} ${JSON.stringify(args)}`).toMatch(message);
+      }
+      for (const [name, args] of [["ready_task", { task: 2, state: "ready" }], ["close_task", { task: 2, drop: "yes" }]] as const) {
+        expect((await client.callTool({ name, arguments: args })).isError, name).toBe(true);
+      }
+      expect(listTasks(db, { all: true }).map((t) => t.state)).toEqual(["doing", "backlog", "backlog", "doing", "done"]);
       await client.close();
     });
   });

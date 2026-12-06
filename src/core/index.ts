@@ -1165,8 +1165,8 @@ function changeTask(
 }
 
 export class TaskNotInProjectError extends Error {
-  constructor(taskId: number, action: "edit" | "read" = "edit") {
-    super(`Task ${taskId} is not in this task's project; an agent can only ${action} tasks of its own project.`);
+  constructor(taskId: number, action: AgentTaskAction = "edit") {
+    super(`Task ${taskId} is not in this task's project; an agent can only ${action === "ready" ? "make Ready" : action} tasks of its own project.`);
     this.name = "TaskNotInProjectError";
   }
 }
@@ -1187,9 +1187,21 @@ export interface TaskChanges {
   type?: string | null;
 }
 
+/** What an agent does to a task of its project through its tools. */
+export type AgentTaskAction = "edit" | "read" | "ready" | "close";
+
+export class OwnTaskError extends Error {
+  constructor(taskId: number, action: "ready" | "close") {
+    super(
+      `Task ${taskId} is your own task: an agent cannot ${action === "ready" ? "make Ready" : "close"} its own task; hand it back with ask instead.`,
+    );
+    this.name = "OwnTaskError";
+  }
+}
+
 // Task `id` as the agent of task `callerId` may reach it: only a task of the caller's
 // own project (the caller itself included); any other is refused.
-function taskForAgent(db: DatabaseSync, callerId: number, id: number, action: "edit" | "read"): TaskRow {
+function taskForAgent(db: DatabaseSync, callerId: number, id: number, action: AgentTaskAction): TaskRow {
   const caller = getTask(db, callerId);
   const row = db.prepare(`SELECT ${COLUMNS} FROM tasks WHERE id = ?`).get(id) as TaskRow | undefined;
   if (row === undefined) throw new UnknownTaskError(id);
@@ -1219,6 +1231,24 @@ export function editTaskForAgent(
 // the caller's own project (the caller itself included), in any state.
 export function readTaskForAgent(db: DatabaseSync, callerId: number, id: number): Task {
   return toTask(taskForAgent(db, callerId, id, "read"));
+}
+
+// The agent of task `callerId` releases task `id` (the ready_task tool), as readyTask
+// does, under the same rules: only a Backlog task. Only a task of the caller's own
+// project, and never the caller itself.
+export function readyTaskForAgent(db: DatabaseSync, callerId: number, id: number): Task {
+  taskForAgent(db, callerId, id, "ready");
+  if (id === callerId) throw new OwnTaskError(id, "ready");
+  return readyTask(db, id);
+}
+
+// The agent of task `callerId` closes task `id` as Done or Dropped (the close_task
+// tool), as closeTask does, under the same rules: never a task an agent works on, nor
+// one already closed. Only a task of the caller's own project, and never the caller itself.
+export function closeTaskForAgent(db: DatabaseSync, callerId: number, id: number, outcome: CloseOutcome): Task {
+  taskForAgent(db, callerId, id, "close");
+  if (id === callerId) throw new OwnTaskError(id, "close");
+  return closeTask(db, id, outcome);
 }
 
 // The tasks of the caller's project (the task_list tool), oldest first: open ones, and
