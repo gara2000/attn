@@ -34,10 +34,11 @@ const ask = (taskId: number, more: Partial<OpenAskSummary> = {}): OpenAskSummary
   createdAt: new Date(Date.now() - 5 * 60_000).toISOString(),
   dismissal: null,
   pullRequests: [],
+  docs: [],
   ...more,
 });
 
-const paused = (taskId: number): PausedSummary => ({
+const paused = (taskId: number, more: Partial<PausedSummary> = {}): PausedSummary => ({
   label: null,
   taskId,
   project: "demo",
@@ -45,6 +46,8 @@ const paused = (taskId: number): PausedSummary => ({
   line: "Paused by you",
   createdAt: new Date(Date.now() - 3 * 60_000).toISOString(),
   dismissal: null,
+  docs: [],
+  ...more,
 });
 
 /** The daemon, as far as these screens know it: the queue, and the two addresses that change it. */
@@ -294,6 +297,40 @@ describe("the Attention screen", () => {
     await waitFor(() => expect(document.querySelector("[data-paused]")).toBeNull());
     expect(posts).toMatchObject([{ path: "/api/tasks/8/messages", body: { text: "go on" } }]);
     expect(document.title).toBe("(1) Switch");
+  });
+
+  it("shows the task's docs under its ask, newest first, each unfolding in place to its text from Markdown", async () => {
+    const doc = (id: number, title: string, body: string, minutesAgo: number, writtenBy: "agent" | "developer" = "agent") => ({
+      id,
+      title,
+      body,
+      writtenBy,
+      updatedAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+    });
+    asks = [
+      ask(3, { kind: "plan", docs: [doc(11, "Plan", "## Acceptance criteria\n\n- It **works**", 10), doc(12, "Notes", "mine", 2, "developer")] }),
+      ask(4),
+      paused(5, { docs: [doc(13, "Findings", "Found *it*", 1)] }),
+    ];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1", "4-1"]));
+    const docs = item("3-1").querySelector<HTMLElement>("[data-field=docs]")!;
+    expect([...docs.querySelectorAll("details")].map((d) => d.getAttribute("data-doc"))).toEqual(["12", "11"]);
+    expect(docs.querySelector("[data-doc='12'] summary")?.textContent).toBe("Notes you · 2 min ago");
+    const plan = docs.querySelector<HTMLDetailsElement>("[data-doc='11']")!;
+    expect(plan.querySelector("summary")?.textContent).toBe("Plan an agent · 10 min ago");
+    expect(plan.open).toBe(false);
+    fireEvent.click(within(plan).getByText("Plan"));
+    await waitFor(() => expect(plan.open).toBe(true));
+    const body = plan.querySelector<HTMLElement>("[data-field=doc-body]")!;
+    expect(within(body).getByRole("heading", { name: "Acceptance criteria" })).toBeTruthy();
+    expect(body.querySelector("strong")?.textContent).toBe("works");
+    // Still on the queue: nothing was left for the task page.
+    expect(address).toBe("/attention");
+    // A task without docs shows no part for them; a paused task shows its own.
+    expect(item("4-1").querySelector("[data-field=docs]")).toBeNull();
+    const pausedDocs = document.querySelector<HTMLElement>("[data-paused='5'] [data-field=docs]")!;
+    expect(pausedDocs.querySelector("em")?.textContent).toBe("it");
   });
 
   it("closes a paused task once confirmed", async () => {

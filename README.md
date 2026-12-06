@@ -525,6 +525,7 @@ A message's hand-over, a note, a pause and a resume show within a few seconds, w
 
 **Attention** in the header opens the queue (`http://127.0.0.1:4747/attention`): every ask waiting for you and every task you paused, oldest first, across all projects.
 Each ask shows its task (`demo#12`, its title as on the board, a link to the task page), the ask's kind as a small label, how long ago it was asked, and the question rendered from Markdown.
+Under the question come the task's docs (its plan, its findings), newest first, each folded under its title, who last wrote it and when: a click unfolds it in place, rendered from Markdown, so you can read what the ask is about and answer without leaving the queue.
 An empty queue says "Nothing is waiting for you."
 Above the queue, four choices narrow it to one kind of ask, each with how many wait: **All (5)**, **Question (2)**, **Plan (2)**, **Handback (1)**, so you can take the quick ones in a row (every plan approval, say).
 The queue stays oldest first, the choice is kept in the address (`/attention?kind=plan`), and a kind with nothing waiting says so ("No plan is waiting for you.").

@@ -1,10 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import { AskKindBadge, Dismissal, MessageBox, PLAIN } from "./MessageBox.js";
-import { approvePullRequest, asksQuery, type AskKind, type OpenAskSummary, type WaitingSummary } from "./api.js";
+import {
+  approvePullRequest,
+  asksQuery,
+  type AskKind,
+  type OpenAskSummary,
+  type TaskDocSummary,
+  type WaitingSummary,
+} from "./api.js";
 import { pullRequestLabel } from "./TaskView.js";
 import { age, useNow } from "./BoardView.js";
 import { Markdown } from "./Markdown.js";
+import { writer } from "./DocsView.js";
 
 /** The queue: every ask waiting and every paused task, oldest first, each with its task, its question (or the pause's line) and the message box. */
 export function Attention({ asks, now }: { asks: WaitingSummary[]; now: number }) {
@@ -33,6 +41,7 @@ export function Attention({ asks, now }: { asks: WaitingSummary[]; now: number }
             <Dismissal reason={ask.dismissal} />
             <Markdown text={ask.label === null ? ask.line : ask.question} />
           </div>
+          <QueueDocs docs={ask.docs} now={now} />
           {ask.label !== null && ask.kind === "handback" && <Approvals ask={ask} />}
           <div className="border-t border-slate-200 bg-slate-50 p-3">
             <MessageBox
@@ -45,6 +54,36 @@ export function Attention({ asks, now }: { asks: WaitingSummary[]; now: number }
         </li>
       ))}
     </ol>
+  );
+}
+
+/**
+ * The task's docs under its ask, newest first, each folded under its title and unfolded in place, rendered
+ * from Markdown: the plan or findings the ask is about, read without leaving the queue. Nothing when it has none.
+ */
+function QueueDocs({ docs, now }: { docs: TaskDocSummary[]; now: number }) {
+  if (docs.length === 0) return null;
+  const sorted = [...docs].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  return (
+    <div data-field="docs" className="flex flex-col gap-1 border-t border-slate-200 px-3 py-2 text-sm">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Docs</h3>
+      {sorted.map((doc) => (
+        <details key={doc.id} data-doc={doc.id} className="rounded border border-slate-200">
+          <summary className="cursor-pointer px-2 py-1">
+            <span className="font-medium text-sky-700">{doc.title}</span>{" "}
+            <span className="text-xs text-slate-500">
+              {writer(doc.writtenBy)} ·{" "}
+              <time dateTime={doc.updatedAt} title={new Date(doc.updatedAt).toLocaleString()}>
+                {age(doc.updatedAt, now)} ago
+              </time>
+            </span>
+          </summary>
+          <div data-field="doc-body" className="max-h-[70vh] overflow-y-auto border-t border-slate-200 px-3 py-2">
+            <Markdown text={doc.body} />
+          </div>
+        </details>
+      ))}
+    </div>
   );
 }
 
