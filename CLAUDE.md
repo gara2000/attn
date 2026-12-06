@@ -94,7 +94,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `create_task` (`mcp__switch__create_task`, creates a Backlog task recording the calling task as its creator; `title` names it, required; `depends_on` lists the numbers of the tasks it depends on, `type` its type)
   - `file_triage` (`mcp__switch__file_triage`, files a Backlog task marked triage from a title and a description alone; when the description is close to an open triage task it files nothing and names it, unless `confirm` is true)
   - `triage_list`, `triage_read` and `triage_seen` (`mcp__switch__triage_*`: the open triage tasks of every project, one in full, and a sighting added to one, a note in its conversation recording the calling task, from which the count of sightings is worked out)
-  - `edit_task` (`mcp__switch__edit_task`, changes the description of an open task of the calling task's project)
+  - `task_list` and `task_read` (`mcp__switch__task_*`: the tasks of the calling task's project, open ones or with `closed` all, and one in full, in any state)
+  - `edit_task` (`mcp__switch__edit_task`, changes an open task of the calling task's project: its description, title, model, type and dependencies, under the rules of `task edit`; `null` clears a field, `depends_on: []` the list)
   - `note` (`mcp__switch__note`, adds a line to the calling task's conversation without stopping the agent)
 
 ## Conventions

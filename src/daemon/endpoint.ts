@@ -20,6 +20,19 @@ import {
   SelfDependencyError,
   type TaskRef,
   editTaskForAgent,
+  readTaskForAgent,
+  listTasksForAgent,
+  NothingToEditError,
+  TaskTypeFixedError,
+  getTask,
+  listConversation,
+  listDependents,
+  heldBy,
+  listHeld,
+  listDocs,
+  listPullRequests,
+  taskName,
+  type Task,
   TaskAlreadyClosedError,
   TaskNotInProjectError,
   UnknownTaskError,
@@ -170,8 +183,88 @@ export function triageText(t: TriageDetail): string {
   return [head, t.description, ...sightings].join("\n\n");
 }
 
-export const EDIT_TASK_DESCRIPTION =
-  "Change the description of a task of this task's project, this one included, by its number: the new description replaces the old one whole. Only an open task (not Done or Dropped). Its agent reads the description when the task first starts: a task that has started keeps the one it started with. It does not reach the developer: report with ask as usual.";
+export const EDIT_TASK_DESCRIPTION = `Change a task of this task's project, this one included, by its number: give at least one of description, title, model, type and depends_on; what you leave out is kept. Only an open task (not Done or Dropped). description replaces the old one whole; its agent reads it when the task first starts, so a task that has started keeps the one it started with. title is its short name (one line, at most ${MAX_TASK_TITLE} characters), null to remove it. model is the model its agent runs on (an alias or a full id), null for the default; a working agent keeps its model until its next run. type is one of ${TASK_TYPES.map((t) => t.name).join(", ")}, null for none, and can change only until the task first starts. depends_on replaces the list of the tasks it depends on (their numbers; [] clears it); a task never started waits until each is Done, and a list that would close a circle is refused. A refused call changes nothing. It does not reach the developer: report with ask as usual.`;
+
+/** What the agent is told about the arguments of `edit_task`. */
+export const EDIT_TASK_ARGUMENTS = {
+  title: "The task's new title, or null to remove it.",
+  model: "The model its agent runs on, or null for the default.",
+  type: "Its new type, or null for none; only until it first starts.",
+  depends_on: "The numbers of the tasks it is to depend on, replacing the list; [] clears it.",
+};
+
+export const TASK_READ_DESCRIPTION =
+  "Read one task of this task's project, this one included, by its number (from task_list), in any state: its state, title, type, model, who created it, what it depends on and what needs it, its directory, worktree and branch, its pull requests, its docs (read them with doc_read), its description and its whole conversation (questions, answers, the developer's messages, notes, sightings, Switch's lines). Tasks of other projects cannot be read.";
+
+export const TASK_LIST_DESCRIPTION =
+  "List the tasks of this task's project, oldest first, one per line: its number, its state, its type and its name, and when it is held, the tasks it waits for. Only open tasks (Backlog, Ready, Doing, Attention, Failed) unless closed is true, which adds Done and Dropped ones. Read one in full with task_read.";
+
+const label = (t: { id: number; project: string }): string => `${t.project}#${t.id}`;
+const refWithState = (r: TaskRef): string => `${label(r)} (${r.state})`;
+
+/** One task on one line, as task_list gives it; `creator` labels the task that created it, `holders` what it waits for. */
+export function taskListLine(t: Task, creator?: string, holders: readonly TaskRef[] = []): string {
+  const type = t.type === null ? "" : `[${t.type}] `;
+  const reason = t.state === "failed" && t.failureReason ? `  (${t.failureReason})` : "";
+  const from = creator === undefined ? "" : `  (${t.triage ? "triage from" : "from"} ${creator})`;
+  const depends = holders.length > 0 ? `  (depends on ${holders.map(label).join(", ")})` : "";
+  return `${label(t)}  ${t.state}  ${type}${taskName(t)}${from}${depends}${reason}`;
+}
+
+/** The reply of `task_list` when the project has no task to list. */
+export const noTasksReply = (closed: boolean): string =>
+  closed ? "This project has no tasks." : "This project has no open tasks. Give closed true to list Done and Dropped ones too.";
+
+/** One task in full, as task_read gives it, read from the database. */
+export function taskText(db: DatabaseSync, task: Task): string {
+  const conversation = listConversation(db, task.id);
+  const dependsOn = listDependencies(db, task.id);
+  const neededBy = listDependents(db, task.id);
+  const holders = heldBy(db, task.id);
+  const lines = [`Task ${label(task)}: ${taskName(task)}`, `State: ${task.state} (since ${task.stateSince}); created ${task.createdAt}`];
+  if (task.title !== null) lines.push(`Title: ${task.title}`);
+  if (task.type !== null) lines.push(`Type: ${task.type}`);
+  lines.push(`Model: ${task.model ?? "default"}`);
+  if (task.createdBy !== null) {
+    const creator = label(getTask(db, task.createdBy));
+    const sightings = conversation.filter((m) => m.seenBy !== null).length;
+    lines.push(task.triage ? `Triage: filed by ${creator}, seen ${sightings + 1} times` : `Created by: ${creator}`);
+  }
+  if (task.failureReason) lines.push(`Failed: ${task.failureReason}`);
+  if (dependsOn.length > 0) lines.push(`Depends on: ${dependsOn.map(refWithState).join(", ")}`);
+  if (holders.length > 0) lines.push(`Held: waiting for ${holders.map(label).join(", ")} to be Done.`);
+  if (neededBy.length > 0) lines.push(`Needed by: ${neededBy.map(refWithState).join(", ")}`);
+  if (task.dir) lines.push(`Directory: ${task.dir}`);
+  if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
+  if (task.branch) lines.push(`Branch: ${task.branch}`);
+  const pullRequests = listPullRequests(db, task.id);
+  if (pullRequests.length > 0) {
+    lines.push("Pull requests:", ...pullRequests.map((p) => `  ${p.url}  ${p.state}${p.approvedHead === null ? "" : "  approved"}`));
+  }
+  const docs = listDocs(db, { task: task.id });
+  if (docs.length > 0) lines.push("Docs:", ...docs.map((d) => `  ${d.id}. ${d.title}`));
+  lines.push("", "Description:", task.description);
+  const answered = new Set(conversation.map((m) => m.answers).filter((id) => id !== null));
+  for (const m of conversation) {
+    let heading: string;
+    if (m.kind === "question") {
+      const status = answered.has(m.id) ? "" : task.state === "attention" ? ", waiting for an answer" : ", never answered";
+      heading = `Ask ${m.label} (${m.askKind}${status}), ${m.createdAt}`;
+    } else if (m.kind === "developer") {
+      heading = `${m.answers !== null ? "The developer's answer" : `The developer's ${m.urgent ? "urgent " : ""}message`}, ${m.createdAt}`;
+    } else if (m.seenBy !== null) {
+      heading = `Seen again by ${label(m.seenBy)}, ${m.createdAt}`;
+    } else {
+      heading = `${m.kind === "note" ? "Note from the agent" : "Switch"}, ${m.createdAt}`;
+    }
+    const decisions = m.decisions.flatMap((d, i) => [
+      `${i + 1}. ${d.title}`,
+      ...d.options.map((o, j) => `   ${j + 1}) ${o.label}${d.recommended === j + 1 ? " (recommended)" : ""}`),
+    ]);
+    lines.push("", `--- ${heading}`, m.body, ...decisions);
+  }
+  return lines.join("\n");
+}
 
 export const NOTE_DESCRIPTION = `Add a line to this task's conversation and carry on working: to acknowledge a message the developer sent while you worked, or for a milestone the task asked to be told about. It notifies nobody and does not end your turn; it is not an ask, and you must still call ask before you stop. Never for a question or the final report: those go through ask. At most ${MAX_NOTE} characters, and at most ${MAX_NOTES_PER_TASK} notes per task.`;
 
@@ -179,9 +272,30 @@ export const NOTE_DESCRIPTION = `Add a line to this task's conversation and carr
 export const NOTE_RECORDED =
   "Recorded in the task's conversation. The developer has not been notified. Carry on with the task.";
 
-/** The reply to a description changed by `edit_task`; `label` is `<project>#<number>`. */
-export function taskEditedReply(label: string, started: boolean): string {
-  return `Changed the description of task ${label}.${started ? " Its agent has started and keeps the description it started with." : ""} The developer has not been told, so mention it in your ask when it matters.`;
+/** The reply to a task changed by `edit_task`; `changed` names the fields given, `dependsOn` its list now. */
+export function taskEditedReply(
+  task: Pick<Task, "id" | "project" | "state" | "title" | "model" | "type">,
+  changed: readonly ("description" | "title" | "model" | "type" | "depends_on")[],
+  dependsOn: readonly TaskRef[] = [],
+): string {
+  const started = task.state !== "backlog" && task.state !== "ready";
+  const parts: string[] = [];
+  for (const field of changed) {
+    if (field === "description") {
+      parts.push(`Changed the description.${started ? " Its agent has started and keeps the description it started with." : ""}`);
+    } else if (field === "title") {
+      parts.push(task.title === null ? "It has no title now." : `Its title is now "${task.title}".`);
+    } else if (field === "model") {
+      parts.push(
+        `It runs on ${task.model === null ? "the default model" : `model ${task.model}`} now.${task.state === "doing" ? " Its working agent keeps its model until its next run." : ""}`,
+      );
+    } else if (field === "type") {
+      parts.push(task.type === null ? "It has no type now." : `It is a ${task.type} task now.`);
+    } else {
+      parts.push(dependsOn.length === 0 ? "It depends on nothing now." : `It depends on ${dependsOn.map(refWithState).join(", ")} now.`);
+    }
+  }
+  return `Changed task ${label(task)}. ${parts.join(" ")} The developer has not been told, so mention it in your ask when it matters.`;
 }
 
 /** The text of a refusal by create_task or file_triage: the error's own, but a blank model's says how to leave it out. */
@@ -479,26 +593,83 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
     },
   );
   server.registerTool(
+    "task_list",
+    { description: TASK_LIST_DESCRIPTION, inputSchema: z.object({ closed: z.boolean().optional() }).strict() },
+    async ({ closed }) => {
+      const tasks = listTasksForAgent(db, taskId, closed === true);
+      if (tasks.length === 0) return { content: [{ type: "text", text: noTasksReply(closed === true) }] };
+      const held = listHeld(db);
+      const creators = new Map<number, string>();
+      for (const t of tasks) {
+        if (t.createdBy !== null && !creators.has(t.createdBy)) creators.set(t.createdBy, label(getTask(db, t.createdBy)));
+      }
+      const text = tasks
+        .map((t) => taskListLine(t, t.createdBy === null ? undefined : creators.get(t.createdBy), held.get(t.id)))
+        .join("\n");
+      return { content: [{ type: "text", text }] };
+    },
+  );
+  server.registerTool(
+    "task_read",
+    { description: TASK_READ_DESCRIPTION, inputSchema: z.object({ task: z.number().int() }).strict() },
+    async ({ task: id }) => {
+      let task: Task;
+      try {
+        task = readTaskForAgent(db, taskId, id);
+      } catch (err) {
+        if (!(err instanceof UnknownTaskError || err instanceof TaskNotInProjectError)) throw err;
+        return { content: [{ type: "text", text: `${err.message} Use task_list to see the tasks you can read.` }], isError: true };
+      }
+      return { content: [{ type: "text", text: taskText(db, task) }] };
+    },
+  );
+  server.registerTool(
     "edit_task",
     {
       description: EDIT_TASK_DESCRIPTION,
-      inputSchema: z.object({ task: z.number().int(), description: z.string() }).strict(),
+      // Strict: a misspelt field is refused rather than ignored, which would change nothing.
+      inputSchema: z
+        .object({
+          task: z.number().int(),
+          description: z.string().optional(),
+          title: z.string().nullable().optional().describe(EDIT_TASK_ARGUMENTS.title),
+          model: z.string().nullable().optional().describe(EDIT_TASK_ARGUMENTS.model),
+          type: z.string().nullable().optional().describe(EDIT_TASK_ARGUMENTS.type),
+          depends_on: z.array(z.number().int()).optional().describe(EDIT_TASK_ARGUMENTS.depends_on),
+        })
+        .strict(),
     },
-    async ({ task: id, description }) => {
-      let task: ReturnType<typeof editTaskForAgent>["task"];
+    async ({ task: id, description, title, model, type, depends_on }) => {
+      let task: Task;
       try {
-        task = editTaskForAgent(db, taskId, id, description).task;
+        task = editTaskForAgent(db, taskId, id, { description, title, model, type, dependsOn: depends_on }).task;
       } catch (err) {
         const refused =
+          err instanceof NothingToEditError ||
           err instanceof EmptyDescriptionError ||
+          err instanceof EmptyModelError ||
+          err instanceof TaskTitleError ||
+          err instanceof TaskTypeFixedError ||
+          err instanceof UnknownTaskTypeError ||
+          err instanceof TypeNeedsRepositoryError ||
+          err instanceof SelfDependencyError ||
+          err instanceof DependencyCircleError ||
           err instanceof UnknownTaskError ||
           err instanceof TaskNotInProjectError ||
           err instanceof TaskAlreadyClosedError;
         if (!refused) throw err;
-        return { content: [{ type: "text", text: err.message }], isError: true };
+        return { content: [{ type: "text", text: refusalText(err) }], isError: true };
       }
-      const started = task.state !== "backlog" && task.state !== "ready";
-      return { content: [{ type: "text", text: taskEditedReply(`${task.project}#${task.id}`, started) }] };
+      const changed = (
+        [
+          ["description", description],
+          ["title", title],
+          ["model", model],
+          ["type", type],
+          ["depends_on", depends_on],
+        ] as const
+      ).flatMap(([field, value]) => (value === undefined ? [] : [field]));
+      return { content: [{ type: "text", text: taskEditedReply(task, changed, listDependencies(db, task.id)) }] };
     },
   );
   server.registerTool(
@@ -523,7 +694,7 @@ function reply(res: ServerResponse, status: number, message: string, headers = {
   res.writeHead(status, { "Content-Type": "text/plain", ...headers }).end(`${message}\n`);
 }
 
-// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`, `triage_list`, `triage_read`, `triage_seen`, `edit_task`, `note`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
+// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`, `triage_list`, `triage_read`, `triage_seen`, `task_list`, `task_read`, `edit_task`, `note`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
 export async function startToolEndpoint(
   db: DatabaseSync,
   options: ToolEndpointOptions = {},

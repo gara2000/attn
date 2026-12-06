@@ -88,6 +88,9 @@ import {
   listProjects,
   editTask,
   editTaskForAgent,
+  readTaskForAgent,
+  listTasksForAgent,
+  NothingToEditError,
   TaskNotInProjectError,
   moveTask,
   ProjectAlreadyArchivedError,
@@ -2359,17 +2362,40 @@ describe("projects", () => {
     db.close();
   });
 
-  it("lets an agent change the description of a task of its own project only", () => {
+  it("lets an agent change a task of its own project only, and refuses an edit that changes nothing", () => {
     const db = openDatabase();
     addProject(db, "demo");
     createTask(db, "caller", home, undefined, "ready", "demo");
     createTask(db, "sibling", home, undefined, "backlog", "demo");
     createTask(db, "elsewhere", home, undefined, "backlog");
-    expect(editTaskForAgent(db, 1, 2, " clearer ")).toMatchObject({ task: { description: "clearer" }, previousDescription: "sibling" });
-    expect(editTaskForAgent(db, 1, 1, "me").task.description).toBe("me");
-    expect(() => editTaskForAgent(db, 1, 3, "x")).toThrow(TaskNotInProjectError);
-    expect(() => editTaskForAgent(db, 1, 99, "x")).toThrow(UnknownTaskError);
+    expect(editTaskForAgent(db, 1, 2, { description: " clearer " })).toMatchObject({ task: { description: "clearer" }, previousDescription: "sibling" });
+    expect(editTaskForAgent(db, 1, 1, { description: "me" }).task.description).toBe("me");
+    expect(editTaskForAgent(db, 1, 2, { title: "Sib", model: "haiku", type: "investigation", dependsOn: [1] }).task).toMatchObject({
+      title: "Sib",
+      model: "haiku",
+      type: "investigation",
+    });
+    expect(listDependencies(db, 2).map((d) => d.id)).toEqual([1]);
+    expect(() => editTaskForAgent(db, 1, 2, {})).toThrow(NothingToEditError);
+    expect(() => editTaskForAgent(db, 1, 3, { description: "x" })).toThrow(TaskNotInProjectError);
+    expect(() => editTaskForAgent(db, 1, 99, { description: "x" })).toThrow(UnknownTaskError);
     expect(getTask(db, 3).description).toBe("elsewhere");
+    db.close();
+  });
+
+  it("lets an agent read and list the tasks of its own project only", () => {
+    const db = openDatabase();
+    addProject(db, "demo");
+    createTask(db, "caller", home, undefined, "ready", "demo");
+    createTask(db, "sibling", home, undefined, "backlog", "demo");
+    createTask(db, "elsewhere", home, undefined, "backlog");
+    createTask(db, "closed", home, undefined, "backlog", "demo");
+    closeTask(db, 4, "done");
+    expect(readTaskForAgent(db, 1, 4)).toMatchObject({ id: 4, state: "done" });
+    expect(() => readTaskForAgent(db, 1, 3)).toThrow(/an agent can only read tasks of its own project/);
+    expect(() => readTaskForAgent(db, 1, 99)).toThrow(UnknownTaskError);
+    expect(listTasksForAgent(db, 1).map((t) => t.id)).toEqual([1, 2]);
+    expect(listTasksForAgent(db, 1, true).map((t) => t.id)).toEqual([1, 2, 4]);
     db.close();
   });
 

@@ -1165,31 +1165,66 @@ function changeTask(
 }
 
 export class TaskNotInProjectError extends Error {
-  constructor(taskId: number) {
-    super(`Task ${taskId} is not in this task's project; an agent can only edit tasks of its own project.`);
+  constructor(taskId: number, action: "edit" | "read" = "edit") {
+    super(`Task ${taskId} is not in this task's project; an agent can only ${action} tasks of its own project.`);
     this.name = "TaskNotInProjectError";
   }
 }
 
-// The agent of task `callerId` changes the description of task `id` (the edit_task
-// tool), as editTask does. Only a task of the caller's own project (the caller
-// itself included): any other is refused.
+export class NothingToEditError extends Error {
+  constructor() {
+    super("Nothing to change: give at least one of description, title, model, type and depends_on.");
+    this.name = "NothingToEditError";
+  }
+}
+
+/** What an edit of a task changes; a field left out is kept, null clears it (`dependsOn: []` clears the list). */
+export interface TaskChanges {
+  model?: string | null;
+  title?: string | null;
+  description?: string;
+  dependsOn?: readonly number[];
+  type?: string | null;
+}
+
+// Task `id` as the agent of task `callerId` may reach it: only a task of the caller's
+// own project (the caller itself included); any other is refused.
+function taskForAgent(db: DatabaseSync, callerId: number, id: number, action: "edit" | "read"): TaskRow {
+  const caller = getTask(db, callerId);
+  const row = db.prepare(`SELECT ${COLUMNS} FROM tasks WHERE id = ?`).get(id) as TaskRow | undefined;
+  if (row === undefined) throw new UnknownTaskError(id);
+  if (row.project !== caller.project) throw new TaskNotInProjectError(id, action);
+  return row;
+}
+
+// The agent of task `callerId` changes task `id` (the edit_task tool), as editTask
+// does, under the same rules: its description, title, model, type and dependencies.
+// Only a task of the caller's own project (the caller itself included): any other is
+// refused, and so is an edit that changes nothing.
 export function editTaskForAgent(
   db: DatabaseSync,
   callerId: number,
   id: number,
-  description: string,
-): { task: Task; previousDescription: string } {
+  changes: TaskChanges,
+): { task: Task; previousModel: string | null; previousDescription: string } {
   return inTransaction(db, () => {
-    const caller = getTask(db, callerId);
-    const current = db.prepare(`SELECT ${COLUMNS} FROM tasks WHERE id = ?`).get(id) as
-      | TaskRow
-      | undefined;
-    if (current === undefined) throw new UnknownTaskError(id);
-    if (current.project !== caller.project) throw new TaskNotInProjectError(id);
-    const { task, previousDescription } = changeTask(db, current, { description });
-    return { task, previousDescription };
+    const current = taskForAgent(db, callerId, id, "edit");
+    const given = (["model", "title", "description", "dependsOn", "type"] as const).some((k) => changes[k] !== undefined);
+    if (!given) throw new NothingToEditError();
+    return changeTask(db, current, changes);
   });
+}
+
+// The agent of task `callerId` reads task `id` (the task_read tool): only a task of
+// the caller's own project (the caller itself included), in any state.
+export function readTaskForAgent(db: DatabaseSync, callerId: number, id: number): Task {
+  return toTask(taskForAgent(db, callerId, id, "read"));
+}
+
+// The tasks of the caller's project (the task_list tool), oldest first: open ones, and
+// with `closed` Done and Dropped ones too.
+export function listTasksForAgent(db: DatabaseSync, callerId: number, closed = false): Task[] {
+  return listTasks(db, { project: getTask(db, callerId).project, closed });
 }
 
 /** A task as another task's dependency lists name it. */
