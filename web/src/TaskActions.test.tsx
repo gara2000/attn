@@ -10,6 +10,11 @@ let projects: ProjectSummary[];
 /** Every POST the page made: its address and its body. */
 let posts: { path: string; contentType: string | null; body: unknown }[];
 /** A refusal to answer the next POST with, once. */
+const TYPES = [
+  { name: "builder", icon: "👷", handsBack: "a pull request" },
+  { name: "fixer", icon: "🔧", handsBack: "a pull request" },
+  { name: "investigator", icon: "🕵️", handsBack: "a doc" },
+];
 let refuseNext: { status: number; error: string } | undefined;
 
 beforeEach(() => {
@@ -33,6 +38,7 @@ beforeEach(() => {
       return Response.json({ id: 7, project: "demo", state: "ready" });
     }
     if (path === "/api/projects") return Response.json(projects);
+    if (path === "/api/types") return Response.json(TYPES);
     return Response.json([]);
   });
 });
@@ -46,7 +52,7 @@ const client = () => new QueryClient({ defaultOptions: { queries: { retry: false
 function renderActions(state: TaskState, project = "demo", model: string | null = null) {
   return render(
     <QueryClientProvider client={client()}>
-      <TaskActions task={{ id: 7, project, state, model }} />
+      <TaskActions task={{ id: 7, project, state, model, type: "builder" }} />
     </QueryClientProvider>,
   );
 }
@@ -56,7 +62,7 @@ const click = (name: string) => fireEvent.click(screen.getByRole("button", { nam
 
 describe("actionsFor", () => {
   it("offers only what the core allows in each state", () => {
-    expect(actionsFor("backlog")).toEqual(["ready", "done", "drop", "move", "model"]);
+    expect(actionsFor("backlog")).toEqual(["ready", "done", "drop", "move", "model", "type"]);
     expect(actionsFor("ready")).toEqual(["done", "drop", "move", "model"]);
     expect(actionsFor("attention")).toEqual(["done", "drop", "move", "model"]);
     expect(actionsFor("failed")).toEqual(["retry", "fresh", "done", "drop", "move", "model"]);
@@ -69,7 +75,7 @@ describe("actionsFor", () => {
 
 describe("TaskActions", () => {
   it.each([
-    ["backlog", ["Make ready", "Close as done", "Drop", "Move to project…", "Change model…"]],
+    ["backlog", ["Make ready", "Close as done", "Drop", "Move to project…", "Change model…", "Change type…"]],
     ["ready", ["Close as done", "Drop", "Move to project…", "Change model…"]],
     ["doing", ["Move to project…", "Change model…"]],
     ["attention", ["Close as done", "Drop", "Move to project…", "Change model…"]],
@@ -87,7 +93,7 @@ describe("TaskActions", () => {
     renderActions("backlog", "default");
     await screen.findByRole("button", { name: "Make ready" });
     await new Promise((r) => setTimeout(r, 20)); // the projects have been read
-    expect(buttons()).toEqual(["Make ready", "Close as done", "Drop", "Change model…"]);
+    expect(buttons()).toEqual(["Make ready", "Close as done", "Drop", "Change model…", "Change type…"]);
   });
 
   it("makes ready, retries and retries from scratch at once, each a JSON POST to its address", async () => {
@@ -156,6 +162,31 @@ describe("TaskActions", () => {
     await waitFor(() => expect(posts.map((p) => p.body)).toEqual([{ model: "opus" }, { model: null }]));
   });
 
+  it("changes the type of a Backlog task to one of the types, starting from the current one", async () => {
+    renderActions("backlog");
+    click("Change type…");
+    const field = (await screen.findByRole("combobox", { name: "Type" })) as HTMLSelectElement;
+    await waitFor(() => expect([...field.options].map((o) => o.textContent)).toEqual(["👷 builder", "🔧 fixer", "🕵️ investigator"]));
+    expect(field.value).toBe("builder");
+    click("Cancel");
+    expect(posts).toEqual([]);
+    click("Change type…");
+    fireEvent.change(await screen.findByRole("combobox", { name: "Type" }), { target: { value: "fixer" } });
+    click("Save");
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/7/edit", contentType: "application/json", body: { type: "fixer" } }]));
+  });
+
+  it("shows the daemon's refusal of a type change as it said it", async () => {
+    refuseNext = { status: 409, error: "Task 7 has started, so its type can no longer change: its agent follows the routine the type chose." };
+    renderActions("backlog");
+    click("Change type…");
+    fireEvent.change(await screen.findByRole("combobox", { name: "Type" }), { target: { value: "fixer" } });
+    click("Save");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Task 7 has started, so its type can no longer change: its agent follows the routine the type chose.",
+    );
+  });
+
   it("says, for a task an agent works on, that the model changes from the next run", () => {
     renderActions("doing");
     click("Change model…");
@@ -175,7 +206,7 @@ describe("TaskActions", () => {
 function renderRail(state: TaskState) {
   return render(
     <QueryClientProvider client={client()}>
-      <RailActions task={{ id: 7, project: "demo", state, model: null }} />
+      <RailActions task={{ id: 7, project: "demo", state, model: null, type: "builder" }} />
     </QueryClientProvider>,
   );
 }
@@ -259,7 +290,7 @@ describe("a card's menu", () => {
     stateSince: new Date().toISOString(),
     triage: false, type: "builder",
     filedBy: null, seen: 0,
-    heldBy: [], approved: false, mergeQueue: null, mergePlace: null,
+    heldBy: [], approved: false, withLead: null, leadWaiting: false, mergeQueue: null, mergePlace: null,
   });
   function renderBoard(tasks: TaskCard[]) {
     let location = "";

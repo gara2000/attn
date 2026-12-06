@@ -1,0 +1,305 @@
+// A slice's ask goes to its lead first, end to end (ADR 0010; task 137): the daemon, the
+// fake agent as the lead and as its slice, the wake, the two tools, the notifications.
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  closeTask,
+  createTask,
+  getTask,
+  listAsksForTask,
+  listConversation,
+  listOpenAsks,
+  openDatabase,
+  requestPause,
+  waitsForLead,
+} from "../src/core/index.js";
+import { startDaemon, type Daemon } from "../src/daemon/index.js";
+import { AUTOMATIC_ANSWER_START, leadAnswerPrompt, resumePrompt } from "../src/daemon/messages.js";
+import { askTitle } from "../src/daemon/notify.js";
+import { RUN_HOME } from "./run-home.js";
+
+const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
+const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
+const FAKE_GH = join(import.meta.dirname, "fixtures", "fake-gh.mjs");
+const ENV_KEYS = ["ATTN_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_RUNS", "ATTN_NOTIFY_CMD", "FAKE_NOTIFIER_RECORD", "ATTN_GH_BIN", "FAKE_GH_STATES"];
+
+let home: string;
+let work: string;
+let record: string;
+let notified: string;
+let lines: string[];
+let daemon: Daemon | undefined;
+
+beforeEach(() => {
+  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-lead-daemon-")));
+  work = join(home, "work");
+  mkdirSync(work);
+  record = join(home, "record.jsonl");
+  notified = join(home, "notified.jsonl");
+  lines = [];
+  process.env.ATTN_HOME = home;
+  process.env.ATTN_CLAUDE_BIN = FAKE_AGENT;
+  process.env.FAKE_AGENT_RECORD = record;
+  delete process.env.ATTN_NOTIFY;
+  process.env.ATTN_NOTIFY_CMD = FAKE_NOTIFIER;
+  process.env.FAKE_NOTIFIER_RECORD = notified;
+});
+afterEach(async () => {
+  await daemon?.stop();
+  daemon = undefined;
+  for (const k of ENV_KEYS) delete process.env[k];
+  process.env.ATTN_NOTIFY = "off";
+  process.env.ATTN_HOME = RUN_HOME;
+  rmSync(home, { recursive: true, force: true });
+});
+
+const inDb = <T>(use: (db: ReturnType<typeof openDatabase>) => T): T => {
+  const db = openDatabase();
+  try {
+    return use(db);
+  } finally {
+    db.close();
+  }
+};
+async function until(check: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}\n${lines.join("\n")}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+interface Recorded {
+  event: string;
+  run: number;
+  pid: number;
+  text?: string;
+  name?: string;
+  result?: { isError?: boolean; content: { text: string }[] };
+}
+const records = (): Recorded[] =>
+  existsSync(record)
+    ? readFileSync(record, "utf8").split("\n").filter(Boolean).flatMap((l) => {
+        try {
+          return [JSON.parse(l) as Recorded];
+        } catch {
+          return [];
+        }
+      })
+    : [];
+/** The prompt run `n` took. */
+const promptOf = (n: number) => records().find((r) => r.event === "prompt" && r.run === n)?.text;
+const ended = (n: number) => () => records().some((r) => r.event === "end" && r.run === n);
+const notifications = (): string[][] =>
+  existsSync(notified) ? readFileSync(notified, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+const said = (text: string) => () => lines.some((l) => l.includes(text));
+
+// One agent at a time, so the runs come in a known order. Task 1 is the lead, task 2 its slice.
+async function start(runs: object[], pullRequestCheckMs = 60_000): Promise<void> {
+  process.env.FAKE_AGENT_RUNS = JSON.stringify(runs);
+  inDb((db) => createTask(db, "lead the tags", work, "lead"));
+  const started = await startDaemon({ pollMs: 20, pullRequestCheckMs, print: (l) => lines.push(l), maxAgents: 1, noAskRetries: 0 });
+  if ("alreadyRunning" in started) throw new Error("daemon already running");
+  daemon = started.daemon;
+}
+/** The lead's first run: it creates its slice, releases it, and waits. */
+const SCOPED = {
+  calls: [
+    { name: "create_task", arguments: { title: "Add a tag", description: "the contract", type: "investigator" } },
+    { name: "ready_task", arguments: { task: 2 } },
+  ],
+  ask: "waiting for #2",
+  askKind: "waiting",
+};
+
+describe("a lead and its slice, with the daemon", () => {
+  it("wakes the lead with the slice's ask, which is not the developer's; the lead's answer resumes the slice, marked as its lead's; nothing is notified", async () => {
+    await start([
+      SCOPED,
+      { ask: "Tabs or spaces?" },
+      {
+        calls: [{ name: "answer_task", arguments: { task: 2, text: "Spaces: Brief, Decisions, line 2." } }],
+        notes: ["Answered default#2: spaces (Brief, Decisions, line 2)."],
+        ask: "waiting for #2",
+        askKind: "waiting",
+      },
+      { ask: "And the width?" },
+    ]);
+    await until(said("Task 2: waiting for its lead, task 1 (ask 2-1)"), "the slice to ask");
+    await until(ended(3), "the lead to answer");
+    // Run 3 is the lead's, woken by Switch with the event.
+    expect(lines.some((l) => l.includes("Task 1: waiting for its slices (ask 1-1)"))).toBe(true);
+    expect(lines.some((l) => l.includes("Task 1: woken with 1 event(s) of its slices (ask 1-1)"))).toBe(true);
+    const woken = promptOf(3)!;
+    expect(woken).toContain(`${AUTOMATIC_ANSWER_START} one event on the tasks you lead`);
+    expect(woken).toContain("default#2 (Add a tag) asked, kind `question` (ask 2-1):\n\nTabs or spaces?");
+    expect(records().filter((r) => r.event === "call" && r.run === 3).map((r) => [r.name, r.result?.isError ?? false])).toEqual([["answer_task", false]]);
+    expect(lines.some((l) => l.includes("Task 2: answered by its lead, task 1 (ask 2-1)"))).toBe(true);
+    // Run 4 is the slice's, resumed with the lead's answer under the line that says whose it is.
+    await until(ended(4), "the slice to resume");
+    expect(promptOf(4)).toBe(leadAnswerPrompt("Tabs or spaces?", "Spaces: Brief, Decisions, line 2.", { id: 1, project: "default" }));
+    expect(promptOf(4)).not.toBe(resumePrompt("Tabs or spaces?", "Spaces: Brief, Decisions, line 2."));
+    expect(inDb((db) => listAsksForTask(db, 2)[0])).toMatchObject({ answer: "Spaces: Brief, Decisions, line 2.", answeredBy: { id: 1, project: "default" } });
+    expect(inDb((db) => listConversation(db, 1).filter((m) => m.kind === "note").map((m) => m.body))).toEqual([
+      "Answered default#2: spaces (Brief, Decisions, line 2).",
+    ]);
+    // The slice's next ask is with its lead again; the developer was never asked nor notified.
+    await until(said("Task 2: waiting for its lead, task 1 (ask 2-2)"), "the slice to ask again");
+    expect(inDb((db) => listOpenAsks(db))).toEqual([]);
+    expect(lines.some((l) => l.includes("waiting for the developer"))).toBe(false);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(notifications()).toEqual([]);
+  });
+
+  it("notifies the developer when the lead passes the ask on, and not before", async () => {
+    await start([
+      SCOPED,
+      { ask: "The plan adds a table.", askKind: "plan" },
+      {
+        calls: [{ name: "pass_to_developer", arguments: { task: 2, recommendation: "Approve; the contract did not foresee a schema step." } }],
+        ask: "waiting for #2",
+        askKind: "waiting",
+      },
+    ]);
+    await until(said("Task 2: waiting for its lead, task 1 (ask 2-1)"), "the slice to ask");
+    expect(inDb((db) => listOpenAsks(db))).toEqual([]);
+    expect(notifications()).toEqual([]);
+    await until(said("Task 2: passed on to the developer by its lead (ask 2-1)"), "the lead to pass it on");
+    await until(() => notifications().length === 1, "the notification");
+    expect(notifications()).toEqual([[askTitle(2, "2-1"), "The plan adds a table."]]);
+    expect(inDb((db) => listOpenAsks(db))).toMatchObject([
+      { taskId: 2, kind: "plan", recommendation: "Approve; the contract did not foresee a schema step.", passedBy: { id: 1, project: "default" } },
+    ]);
+    // The lead waits again, and is not woken for an ask it passed on.
+    await until(ended(3), "the lead to wait again");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(records().filter((r) => r.event === "start").length).toBe(3);
+    expect(inDb((db) => getTask(db, 1).state)).toBe("attention");
+  });
+
+  it("gives a slice's hand-back to its lead, which checks it and passes it on: then it is the developer's, and notified", async () => {
+    await start([
+      SCOPED,
+      {
+        calls: [{ name: "doc_write", arguments: { title: "Findings", body: "Tags are stored in one column." } }],
+        ask: "Findings written: criteria 1 and 2 met.",
+        askKind: "handback",
+      },
+      {
+        calls: [{ name: "pass_to_developer", arguments: { task: 2, recommendation: "Accept: criterion 1 (Findings, line 1) and 2 are met." } }],
+        notes: ["Passed default#2's hand-back on: criteria 1 and 2 checked."],
+        ask: "waiting for #2",
+        askKind: "waiting",
+      },
+    ]);
+    await until(said("Task 2: waiting for its lead, task 1 (ask 2-1)"), "the slice to hand back");
+    expect(records().filter((r) => r.event === "call" && r.run === 2).map((r) => [r.name, r.result?.isError ?? false])).toEqual([["doc_write", false]]);
+    expect(inDb((db) => listOpenAsks(db))).toEqual([]);
+    await until(ended(3), "the lead to check it");
+    expect(promptOf(3)).toContain("default#2 (Add a tag) asked, kind `handback` (ask 2-1):\n\nFindings written: criteria 1 and 2 met.");
+    await until(() => notifications().length === 1, "the notification");
+    expect(inDb((db) => listOpenAsks(db))).toMatchObject([
+      { taskId: 2, kind: "handback", recommendation: "Accept: criterion 1 (Findings, line 1) and 2 are met.", passedBy: { id: 1, project: "default" } },
+    ]);
+  });
+
+  it("lets the slice's ask through at once when the lead is paused while it asks", async () => {
+    await start([
+      SCOPED,
+      { ask: "Tabs or spaces?" },
+      { sleepMs: 60_000 }, // the lead, woken, at work on the event
+    ]);
+    await until(said("Task 1: woken with 1 event(s)"), "the lead to be woken");
+    await until(() => inDb((db) => getTask(db, 1).state) === "doing", "the lead to work");
+    expect(inDb((db) => waitsForLead(db, 2))).toEqual({ id: 1, project: "default" });
+    expect(inDb((db) => listOpenAsks(db))).toEqual([]);
+    inDb((db) => requestPause(db, 1));
+    await until(() => inDb((db) => getTask(db, 1).state) === "attention", "the lead to be paused");
+    expect(inDb((db) => listOpenAsks(db).map((a) => a.taskId))).toEqual([2]);
+    expect(inDb((db) => waitsForLead(db, 2))).toBeUndefined();
+  });
+});
+
+// M3 (task 138): the lead follows a merge, releases the next slice, and hands back at the end.
+describe("a lead through a merge, with the daemon", () => {
+  const ONE = "https://github.com/acme/widgets/pull/1";
+  let states: string;
+  beforeEach(() => {
+    // The first slice opens a pull request, so the work is a git repository of one commit.
+    execFileSync("git", ["init", "-q", "-b", "main", work]);
+    execFileSync("git", ["-C", work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+    states = join(home, "gh-states.json");
+    process.env.ATTN_GH_BIN = FAKE_GH;
+    process.env.FAKE_GH_STATES = states;
+  });
+  const github = (answers: Record<string, unknown>) => writeFileSync(states, JSON.stringify(answers));
+  const stateOf = (id: number) => inDb((db) => getTask(db, id).state);
+  const calls = (run: number) => records().filter((r) => r.event === "call" && r.run === run).map((r) => [r.name, r.result?.isError ?? false]);
+
+  it("is woken by the merge, releases the slice it unblocked, and hands back once every slice is Done", async () => {
+    github({ [ONE]: "OPEN" });
+    await start(
+      [
+        // 1. The lead: two slices, the second depending on the first, and only the first released.
+        {
+          calls: [
+            { name: "create_task", arguments: { title: "First", description: "contract 1", type: "builder" } },
+            { name: "create_task", arguments: { title: "Second", description: "contract 2", type: "investigator", depends_on: [2] } },
+            { name: "ready_task", arguments: { task: 2 } },
+          ],
+          ask: "waiting for #2",
+          askKind: "waiting",
+        },
+        // 2. The first slice hands back its pull request.
+        { pullRequests: [ONE], ask: "Pull request open, checks green.", askKind: "handback" },
+        // 3. The lead passes it on.
+        { calls: [{ name: "pass_to_developer", arguments: { task: 2, recommendation: "Approve: every criterion is met." } }], ask: "waiting", askKind: "waiting" },
+        // 4. The lead, woken by the merge: it reads it and releases the second slice.
+        {
+          notes: ["Merge read: default#2 (acme/widgets#1); the contract of default#3 needs no change.", "Released default#3."],
+          calls: [{ name: "ready_task", arguments: { task: 3 } }],
+          ask: "waiting for #3",
+          askKind: "waiting",
+        },
+        // 5. The second slice hands back its findings.
+        { calls: [{ name: "doc_write", arguments: { title: "Findings", body: "found" } }], ask: "Findings written.", askKind: "handback" },
+        // 6. The lead passes it on.
+        { calls: [{ name: "pass_to_developer", arguments: { task: 3, recommendation: "Accept." } }], ask: "waiting", askKind: "waiting" },
+        // 7. The lead, woken by the developer's close of the last slice: it hands back.
+        {
+          calls: [{ name: "doc_write", arguments: { title: "Brief", body: "the brief" } }],
+          ask: "Built: First and Second, both Done. Reached when: met.",
+          askKind: "handback",
+        },
+      ],
+      50,
+    );
+    await until(ended(3), "the lead to pass the first hand-back on");
+    expect(inDb((db) => listOpenAsks(db).map((a) => a.taskId))).toEqual([2]);
+    expect(stateOf(3)).toBe("backlog");
+    // The developer merges it on GitHub: the daemon closes the slice, which wakes the lead.
+    github({ [ONE]: "MERGED" });
+    await until(said(`Task 2: done — pull request merged (${ONE})`), "the merge to close the slice");
+    await until(ended(4), "the lead to follow the merge");
+    const woken = promptOf(4)!;
+    expect(woken).toContain(`${AUTOMATIC_ANSWER_START} one event on the tasks you lead`);
+    expect(woken).toContain(`default#2 (First) was merged (${ONE}) and is Done.`);
+    // The slice it unblocked was released by the lead's run, not by the dependency alone.
+    expect(calls(4)).toEqual([["ready_task", false]]);
+    expect(inDb((db) => listConversation(db, 1).filter((m) => m.kind === "note").map((m) => m.body))).toEqual([
+      "Merge read: default#2 (acme/widgets#1); the contract of default#3 needs no change.",
+      "Released default#3.",
+    ]);
+    await until(ended(6), "the lead to pass the second hand-back on");
+    expect(inDb((db) => listOpenAsks(db).map((a) => a.taskId))).toEqual([3]);
+    // The developer accepts it and closes it: the lead is woken, and hands back.
+    inDb((db) => closeTask(db, 3, "done"));
+    await until(ended(7), "the lead to hand back");
+    expect(promptOf(7)).toContain("The developer closed default#3 (Second) as Done, with no pull request merged.");
+    await until(() => stateOf(1) === "attention", "the lead's hand-back");
+    expect(inDb((db) => listOpenAsks(db))).toMatchObject([{ taskId: 1, kind: "handback" }]);
+    expect(records().find((r) => r.event === "ask" && r.run === 7)?.result?.isError ?? false).toBe(false);
+  });
+});

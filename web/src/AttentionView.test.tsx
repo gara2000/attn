@@ -28,6 +28,8 @@ const ask = (taskId: number, more: Partial<OpenAskSummary> = {}): OpenAskSummary
   taskId,
   project: "demo",
   title: `Task ${taskId}`,
+  passedBy: null,
+  recommendation: null,
   kind: "question",
   question: `Question of task ${taskId}?`,
   decisions: [],
@@ -70,6 +72,8 @@ const detail = (taskId: number): TaskDetail => {
     text: `Question of task ${taskId}?`,
     decisions: waiting?.label != null ? waiting.decisions : [],
     createdAt: new Date().toISOString(),
+    passedAt: null,
+    recommendation: null,
   };
   return {
     id: taskId,
@@ -79,7 +83,7 @@ const detail = (taskId: number): TaskDetail => {
     triage: false,
     type: "builder",
     filedBy: null, seen: 0,
-    dependsOn: [], neededBy: [], heldBy: [], approved: false,
+    dependsOn: [], neededBy: [], heldBy: [], approved: false, withLead: null, leadWaiting: false,
     createdAt: new Date().toISOString(),
     title: `Task ${taskId}`,
     givenTitle: null,
@@ -95,7 +99,7 @@ const detail = (taskId: number): TaskDetail => {
         ? [{ ...question, status: "waiting" }]
         : [
             { ...question, status: "answered" },
-            { id: 2, kind: "developer", text: "tea", createdAt: new Date().toISOString(), answers: `${taskId}-1`, urgent: false, handedOver: false, handedOverAt: null },
+            { id: 2, kind: "developer", text: "tea", createdAt: new Date().toISOString(), answers: `${taskId}-1`, answeredBy: null, urgent: false, handedOver: false, handedOverAt: null },
           ],
     docs: [],
     dismissal: null,

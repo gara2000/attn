@@ -41,6 +41,7 @@ import {
   tellTask,
   readyTask,
 } from "../src/core/index.js";
+import * as core from "../src/core/index.js";
 import { answerQuestion, TWO_DECISIONS } from "./asks.js";
 import { DEFAULT_PAGE_PORT, PagePortError, pagePortFrom } from "../src/daemon/control.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
@@ -595,6 +596,8 @@ describe("the board's API", () => {
         seen: 0,
         heldBy: [],
         approved: false,
+        withLead: null,
+        leadWaiting: false,
         mergeQueue: null, mergePlace: null,
       },
       {
@@ -611,6 +614,8 @@ describe("the board's API", () => {
         seen: 0,
         heldBy: [],
         approved: false,
+        withLead: null,
+        leadWaiting: false,
         mergeQueue: null, mergePlace: null,
       },
     ]);
@@ -720,6 +725,8 @@ describe("the task's API", () => {
       neededBy: [],
       heldBy: [],
       approved: false,
+      withLead: null,
+      leadWaiting: false,
       dismissal: null,
       createdAt: expect.any(String),
       title: "Fruit",
@@ -741,6 +748,8 @@ describe("the task's API", () => {
           decisions: [],
           createdAt: expect.any(String),
           status: "answered",
+          passedAt: null,
+          recommendation: null,
         },
         {
           id: expect.any(Number),
@@ -748,6 +757,7 @@ describe("the task's API", () => {
           text: "pears",
           createdAt: expect.any(String),
           answers: `${id}-1`,
+          answeredBy: null,
           urgent: false,
           handedOver: true,
           handedOverAt: null,
@@ -762,6 +772,8 @@ describe("the task's API", () => {
           decisions: [],
           createdAt: expect.any(String),
           status: "waiting",
+          passedAt: null,
+          recommendation: null,
         },
       ],
       docs: [
@@ -910,8 +922,8 @@ describe("the attention queue's API", () => {
     const { status, body } = await get(`${url}/api/asks`);
     expect(status).toBe(200);
     expect(body).toEqual([
-      { label: `${ids.first}-1`, taskId: ids.first, project: "demo", title: "Drinks", kind: "question", question: "Tea or **coffee**?", decisions: [], createdAt: expect.any(String), dismissal: null, pullRequests: [], docs: [] },
-      { label: `${ids.second}-1`, taskId: ids.second, project: "default", title: "Pets", kind: "question", question: "Cats or dogs?", decisions: [], createdAt: expect.any(String), dismissal: null, pullRequests: [], docs: [] },
+      { label: `${ids.first}-1`, taskId: ids.first, project: "demo", title: "Drinks", kind: "question", passedBy: null, recommendation: null, question: "Tea or **coffee**?", decisions: [], createdAt: expect.any(String), dismissal: null, pullRequests: [], docs: [] },
+      { label: `${ids.second}-1`, taskId: ids.second, project: "default", title: "Pets", kind: "question", passedBy: null, recommendation: null, question: "Cats or dogs?", decisions: [], createdAt: expect.any(String), dismissal: null, pullRequests: [], docs: [] },
     ]);
   });
 
@@ -2230,8 +2242,8 @@ describe("talking to a task from the page", () => {
     const url = await serve();
     const { body } = await get(`${url}/api/tasks/${id}`);
     expect(body.conversation).toEqual([
-      { id: expect.any(Number), kind: "developer", text: "early", createdAt: expect.any(String), answers: null, urgent: false, handedOver: true, handedOverAt: expect.any(String) },
-      { id: expect.any(Number), kind: "developer", text: "now please", createdAt: expect.any(String), answers: null, urgent: true, handedOver: false, handedOverAt: null },
+      { id: expect.any(Number), kind: "developer", text: "early", createdAt: expect.any(String), answers: null, answeredBy: null, urgent: false, handedOver: true, handedOverAt: expect.any(String) },
+      { id: expect.any(Number), kind: "developer", text: "now please", createdAt: expect.any(String), answers: null, answeredBy: null, urgent: true, handedOver: false, handedOverAt: null },
       { id: expect.any(Number), kind: "note", text: "Understood.", createdAt: expect.any(String), seenBy: null },
       { id: expect.any(Number), kind: "system", text: "Paused by you", createdAt: expect.any(String) },
     ]);
@@ -2347,5 +2359,54 @@ describe("talking to a task from the page", () => {
       }
     }
     expect(snapshot()).toEqual(before);
+  });
+});
+
+describe("a lead and its slices, in the API (ADR 0010, task 137)", () => {
+  const get = async (url: string) => (await fetch(url)).json();
+
+  it("leaves an ask with its lead out of GET /api/asks until it is passed on, and says who answered and what was recommended", async () => {
+    const ids = withDb((db) => {
+      const lead = createTask(db, "lead the tags", work, "lead").id;
+      expect(claimNextReadyTask(db)?.id).toBe(lead);
+      const slice = core.createTaskForAgent(db, lead, { title: "Add a tag", description: "the contract", type: "investigator" }).id;
+      core.readyTask(db, slice);
+      askDeveloper(db, lead, "waiting for the slice", "waiting");
+      expect(claimNextReadyTask(db)?.id).toBe(slice);
+      askDeveloper(db, slice, "Tabs or spaces?");
+      return { lead, slice };
+    });
+    const url = await serve();
+    const who = { id: ids.lead, project: "default" };
+    expect(await get(`${url}/api/asks`)).toEqual([]);
+    expect(await get(`${url}/api/tasks/${ids.slice}`)).toMatchObject({ state: "attention", withLead: who, leadWaiting: false });
+    expect(await get(`${url}/api/tasks/${ids.lead}`)).toMatchObject({ state: "attention", withLead: null, leadWaiting: true });
+    expect((await get(`${url}/api/tasks`)).map((t: { id: number; withLead: unknown; leadWaiting: boolean }) => [t.id, t.withLead, t.leadWaiting])).toEqual([
+      [ids.lead, null, true],
+      [ids.slice, who, false],
+    ]);
+    // What GET /api/status counts: neither is in `attention`.
+    expect(withDb((db) => core.countOpenTasks(db))).toEqual([{ state: "with lead", count: 1 }, { state: "leading", count: 1 }]);
+
+    // The lead answers: the answer says whose it is.
+    withDb((db) => {
+      core.wakeLead(db, ids.lead, () => "woken");
+      expect(claimNextReadyTask(db)?.id).toBe(ids.lead);
+      core.answerTaskForLead(db, ids.lead, ids.slice, "Spaces.");
+      askDeveloper(db, ids.lead, "waiting", "waiting");
+      expect(claimNextReadyTask(db)?.id).toBe(ids.slice);
+      askDeveloper(db, ids.slice, "The plan adds a table.", "plan");
+      core.wakeLead(db, ids.lead, () => "woken");
+      expect(claimNextReadyTask(db)?.id).toBe(ids.lead);
+    });
+    expect((await get(`${url}/api/tasks/${ids.slice}`)).conversation[1]).toMatchObject({ kind: "developer", text: "Spaces.", answers: `${ids.slice}-1`, answeredBy: who });
+    expect(await get(`${url}/api/asks`)).toEqual([]);
+
+    // The lead passes the plan on: it is in the queue, the recommendation with it.
+    withDb((db) => core.passToDeveloper(db, ids.lead, ids.slice, "Approve; not foreseen."));
+    expect(await get(`${url}/api/asks`)).toMatchObject([{ label: `${ids.slice}-2`, kind: "plan", passedBy: who, recommendation: "Approve; not foreseen.", question: "The plan adds a table." }]);
+    const detail = await get(`${url}/api/tasks/${ids.slice}`);
+    expect(detail.withLead).toBeNull();
+    expect(detail.conversation[2]).toMatchObject({ kind: "question", status: "waiting", recommendation: "Approve; not foreseen.", passedAt: expect.any(String) });
   });
 });

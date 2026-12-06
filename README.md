@@ -217,7 +217,8 @@ There are five:
 - `lead`: scope a feature with you and create its slices, each with a contract (acceptance criteria, "Test it yourself", out of scope, and the decisions its plan would have asked, answered up front).
   It hands back a doc titled `Brief` on the task, and works where an investigator does, changing no code.
   Once you approve the Brief, it creates the slices, makes Ready those that depend on nothing (the others wait in the Backlog), then hands back naming them.
-  For now you still answer each slice yourself.
+  Then it stays: each ask of a slice's agent reaches the lead before you, and it answers it or passes it on to you with a recommendation (below, "A lead answers its slices first").
+  After each merge it revises the slices left and releases those the merge unblocked, and once every slice is Done it hands back (below, "A lead follows its slices to the end").
 
 Each type has its emoji, a person doing its job, shown before its name in `task list`, `task show` and on the page (its card, its screen, the board's Type filter and the new-task form):
 
@@ -310,6 +311,7 @@ cat task.md | attn task create --type builder --file -
 An answer or message the agent does not have yet is marked `(not handed over yet)`; a message it has says `(handed over at <time>)`.
 
 Every ask says what the agent wants from you, its kind: `question` (it needs a decision or information), `plan` (a plan waits for your approval) or `handback` (the work is finished: please check it).
+A fourth kind, `waiting`, asks nothing of you: a lead ends its turn on it while it waits for its slices, and it is in no list of what waits for you.
 The agent chooses it when it asks; it never changes.
 `attn ask list` shows it after the ask's name (`Ask 3-2 · plan · task default#3 · …`), and so do `attn ask show` and `attn task show`; the page shows it as a small label on the Attention screen and the task page.
 Asks recorded before kinds existed show as `question`.
@@ -354,7 +356,7 @@ An agent can also speak without stopping, with its `note` tool: to say what it u
 A note is a line in the task's conversation (`attn task show`, and the task page) and nothing else: the agent carries on, the task's state does not change, no notification is sent, and nothing waits for you.
 Questions and the final report still come as asks, and an agent that ends its turn after only a note has failed (`exited without asking`).
 A note is at most 2,000 characters, and a task has at most 50.
-A `lead` task may have 500, since it notes each step of its scoping and each slice it releases.
+A `lead` task may have 500, since it notes each step of its scoping, each slice it releases and each answer it gives a slice.
 
 `attn task pause <task-id>` halts a working agent without saying why: `Pausing demo#4.`
 Within about two seconds the daemon cancels what the agent is doing (commands it runs in the background are killed too) and ends the run; the task goes to Attention with the line `Paused by you`, which is not a failure and sends no notification.
@@ -426,11 +428,11 @@ After an upgrade an open page reloads itself.
 
 ### The board
 
-The page's first screen shows every open task as a card in the column of its state: Backlog, Ready, Doing, Attention, Failed.
+The page's first screen shows every open task as a card in the column of its state: Backlog, Ready, Doing, Attention, Merging, Failed.
 A card moves by itself as its task goes on.
 It shows the task's name (`demo#12`), its title (or, when it has none, the first line of its description, cut at 80 characters), its type, the last folder name of its directory, its model when one was given, and how long it has been in its state (`5 min`, `3 h`, `2 d`).
 A held task's card stays in Ready and names the tasks it waits for, `depends on demo#3 (doing)`, as a warning when one was dropped; the line goes when they are Done.
-A task whose pull requests you approved stays in Attention with the mark **✓ Approved** on its card: it waits to merge, not for you (see Approving a pull request, below).
+A task whose pull requests you approved is in the Merging column with the mark **✓ Approved** on its card: it waits to merge, not for you (see Approving a pull request, below).
 The card of a task with an approved pull request also says where it is in its merge queue, **✓ Approved · 2nd to merge** or **✓ Approved · waiting for CI** (see The merge queue, below), and follows the queue as it moves.
 
 - **Project** chooses between all projects (the default) and one of them.
@@ -471,6 +473,8 @@ Each card's **⋯** menu opens the task's actions in the card, one under the oth
   On the task page: the ✎ beside **Project** in the details.
 - **Change model…** (any open state: Backlog, Ready, Doing, Attention, Failed): `attn task edit --model`, typing the model's name; an emptied field goes back to the default.
   On the task page: the ✎ beside **Model** in the details.
+- **Change type…** (Backlog): `attn task edit --type`, choosing one of the types; a task that has already started once is refused as the daemon says.
+  On the task page: the ✎ beside **Type** in the details.
 
 After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said.
 Each column's title has a dot of its state's colour and each card a 3px left edge of it.
@@ -493,6 +497,7 @@ The details show:
 
 - the project, a ✎ beside it opening, under it, the list of the other active projects
 - the model (`default` when none was given), a ✎ beside it opening, under it, the model's text field
+- the type, with its emoji, a ✎ beside it while the task is in the Backlog opening, under it, the list of the types
 - the branch
 - the creation time
 - the directory and the worktree, folded under a closed **Directory, Worktree**
@@ -884,7 +889,69 @@ It adds a note to the task at each step it reaches and for each slice it release
 9. It lists the unknowns; a blocking one becomes an `investigator` slice that runs first, the slices it blocks depending on it.
 10. It rehearses: under each contract, the questions that slice's agent is expected to ask, answered from the Brief; those it cannot answer it asks you now.
     Then it asks you to approve the Brief (a plan).
-11. Once you approve, it creates the slices, each description being its contract and naming the doc `Brief`, makes Ready those that depend on nothing, and hands back naming them.
+11. Once you approve, it creates the slices, each description being its contract and naming the doc `Brief`, and makes Ready those that depend on nothing.
+12. It waits for its slices, on an ask of kind `waiting` that is never in your queue, and attn wakes it when a slice's agent asks, or a slice is merged, fails, or is closed or dropped by you.
+13. It answers each ask, or passes it on to you, with one note per answer saying what it rests on, then waits again.
+14. After a merge it reads what was merged, revises the contracts of the slices that depend on it, and releases those whose dependencies are all Done.
+    A revision that changes what was agreed comes to you first, as a plan.
+15. It reports a failed slice to you, and asks what to do with the slices that depend on one you dropped.
+16. It hands back once every slice is Done, or earlier when you ask it to.
+
+### A lead answers its slices first
+
+A task created by a lead is its slice.
+When a slice's agent asks, whatever the kind, the ask goes to the lead first: it is not in `attn ask list`, not on the Attention screen, not in the `attention` count of `attn status`, and you are not notified.
+
+```
+attn task list              # default#9  attention  Add the flag  (from default#8)  (with its lead default#8)
+                              # default#8  attention  [🧑‍✈️ lead] JSON output  (waiting for its slices)
+attn ask list               # No open asks.
+attn status                 # … with lead 1, leading 1
+attn task show 9            # With its lead: default#8 …; later: Answered by lead default#8: …
+attn task show 8            # Waiting for its slices; one note per answer, saying what it rests on
+```
+
+The lead reads the slice and its Brief, then:
+
+- a `question`: it answers from the Brief, citing the line, or on its own judgement when the choice stays inside the slice and is cheap to undo; otherwise it passes it on.
+- a `plan`: it approves a plan that fits the slice's contract, and passes on one that holds something the contract did not foresee.
+- a `handback`: it checks each acceptance criterion against the pull request; it sends the work back to the slice's agent when one is unmet or unproved, and otherwise passes it on with what it checked.
+
+An answer of the lead's shows as `Answered by lead default#8` in `attn task show` and `attn ask show`, and the slice's agent is told it is its lead's answer, not yours.
+An ask passed on is in your queue from then, and you are notified then: `attn ask list`, `ask show` and `task show` print `Passed on by lead default#8, who recommends:` and its recommendation above the question.
+You answer the slice directly, as any task (`attn task tell 9 …`), and the lead is told your answer the next time it is woken.
+
+- You can always answer a slice yourself, even while its ask is with its lead: the lead's later answer is refused, and it is told yours.
+- A lead that failed, is paused, hands back, or is closed, cannot answer: its slices' asks are in your queue at once.
+- While a lead waits for you on a question or a plan of its own, its slices' asks stay with it, out of your queue, and it is told them when it next waits.
+- A slice whose pull request you approved, and which waits to merge, is not its lead's: when the merge queue sends it to resolve a conflict and it hands back again, the lead is not woken and your approval stays.
+- A message to a lead that waits (`attn task tell 8 …`) answers its `waiting` ask and resumes it.
+- The lead never approves a pull request and never closes a slice.
+- It releases the slices that depend on others itself, after the merge that unblocks them (below).
+- On the board, a slice with its lead and a waiting lead still show in the Attention column for now.
+
+### A lead follows its slices to the end
+
+From your approval of the Brief to its hand-back, you answer what the lead passes on and approve pull requests; the lead does the rest.
+Attn wakes the waiting lead when a slice is merged (closed Done by its pull request), fails, or is closed or dropped by you, as it does when a slice asks.
+What happens while the lead is at work, paused or waiting on you is kept, and told at its next wait.
+
+```
+attn task show 8            # notes: Merge read: default#9 …; Contract of default#10 revised: …; Released default#10
+attn task list              # default#10  ready  Second slice  (from default#8)
+attn ask list               # default#8  handback  Built: … (once every slice is Done)
+```
+
+- After a merge, the lead brings its worktree to the tip of the default branch, reads what was merged, revises the contracts of the slices that depend on it (`edit_task`, possible because they have not started) and the Brief, with one note per contract revised.
+- A revision that changes an acceptance criterion, the scope, a decision or the list of slices is asked of you as a plan on the lead's task, and nothing is released before your answer; a change of detail is a note.
+- Then it makes Ready each slice whose dependencies are all Done, with one note per slice: a slice is never Ready before the lead's run, whatever its dependencies.
+- A failed slice is reported to you by an ask on the lead's task, with what the lead read in its conversation; the lead does not retry it.
+- A slice you drop makes the lead ask what to do with the slices that depend on it.
+- A slice you close as Done is treated as a merge.
+- The lead cannot wait again while a merge, a failure or a drop it was told of still needs it (a slice unblocked and not released, a slice still Failed, a slice depending on a dropped one) and it has not asked you since.
+- If you edit or release a slice behind its back, the lead is told nothing: it reads each slice's state before revising or releasing it.
+- If you close the lead, its open slices are untouched, and their asks come to you.
+- Once every slice is Done, the lead hands back with what was built, the Brief's "reached when", and each slice's criteria with their evidence; you close it.
 
 ### Merging closes the task
 
@@ -1063,6 +1130,8 @@ Waiting on you includes time paused and time Failed before a retry.
 - **By ask:** the waiting by the kind the agent gave the ask.
   "before kinds" are asks made before asks had a kind.
 - **Answered by attn:** an ask attn answered itself (CI failed, a resolution of conflicts) was not waiting on you: it is in no count, and its time is in the agent's.
+- **Answered by a lead:** an ask a slice's lead answered was not waiting on you either: it is in no count, its time is in the agent's, and the line says how many there were.
+  An ask the lead passed on waits on you from the moment it was passed, and a lead's own `waiting` asks are in no count.
 
 ## More
 
