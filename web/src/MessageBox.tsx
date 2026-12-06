@@ -147,6 +147,8 @@ export function MessageBox({
   where,
   draft,
   withdraws = [],
+  hint,
+  approve = true,
 }: {
   task: { id: number; project: string };
   situation: Exclude<Situation, "closed">;
@@ -161,6 +163,10 @@ export function MessageBox({
   draft?: [string, (text: string) => void];
   /** The approved pull requests of the task, by name: a message withdraws their approval, and the box says so. */
   withdraws?: readonly string[];
+  /** What sending does, when the situation alone does not say it: a slice's ask with its lead, a lead's `waiting` ask (ADR 0010). */
+  hint?: string;
+  /** Whether a question open can be approved in one click: not a lead's `waiting` ask, which asks nothing to approve. */
+  approve?: boolean;
 }) {
   const queryClient = useQueryClient();
   const hintId = useId();
@@ -225,7 +231,7 @@ export function MessageBox({
         />
       ))}
       <p id={hintId} data-field="hint" className="text-xs text-slate-600">
-        {hintFor(situation, where)}
+        {hint ?? hintFor(situation, where)}
       </p>
       {withdraws.length > 0 && (
         <p data-field="withdraws" className="text-xs text-amber-800">
@@ -303,7 +309,7 @@ export function MessageBox({
               Pausing…
             </span>
           )}
-          {situation === "question" && !choosing && (
+          {situation === "question" && !choosing && approve && (
             <button type="button" className={PLAIN} disabled={busy} onClick={() => say(APPROVED)}>
               Approve
             </button>

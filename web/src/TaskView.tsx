@@ -203,11 +203,46 @@ function QuestionText({ message, now }: { message: Kind<"question">; now: number
   );
 }
 
+/** The recommendation of the lead that passed a question on (ADR 0010), shown above the question, so it is answered with it in view. */
+export function Recommendation({ lead, text }: { lead: { id: number; project: string } | null; text: string | null }) {
+  if (text === null) return null;
+  return (
+    <div data-field="recommendation" className="mb-2 rounded border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-950">
+      <p className="mb-1 text-xs font-semibold">
+        {lead === null ? (
+          "Recommendation of its lead"
+        ) : (
+          <>
+            Recommendation of lead{" "}
+            <Link to={`/tasks/${lead.id}`} className="font-mono underline">
+              {lead.project}#{lead.id}
+            </Link>
+          </>
+        )}
+      </p>
+      <Markdown text={text} />
+    </div>
+  );
+}
+
 /**
  * A question in its box, on white, with whether it was left without an answer. An older answered one is
  * folded to one line (kind, the question's first line, when) until a click opens it; opened, it has Fold.
  */
-function Question({ message, now, folded, onToggle }: { message: Kind<"question">; now: number; folded: boolean | null; onToggle: () => void }) {
+function Question({
+  message,
+  now,
+  folded,
+  onToggle,
+  lead,
+}: {
+  message: Kind<"question">;
+  now: number;
+  folded: boolean | null;
+  onToggle: () => void;
+  /** The task's lead, who wrote the recommendation of a question passed on. */
+  lead: TaskDetail["lead"];
+}) {
   if (folded === true) {
     return (
       <li data-message="question" data-ask={message.label} data-folded="">
@@ -237,6 +272,7 @@ function Question({ message, now, folded, onToggle }: { message: Kind<"question"
         </button>
       )}
       <div className="p-3">
+        <Recommendation lead={lead} text={message.recommendation} />
         <QuestionText message={message} now={now} />
       </div>
       {message.status === "unanswered" && (
@@ -265,16 +301,30 @@ function HandedOver({ message }: { message: Kind<"developer"> }) {
   );
 }
 
-/** What the developer said, and what became of it: tinted, with a left edge, so it is told apart from the agent's at a glance. */
+/**
+ * What the developer said, and what became of it: tinted, with a left edge, so it is told apart from the agent's at a glance.
+ * An answer the task's lead wrote (ADR 0010) is headed with the lead, in the lead's colour, never as the developer's.
+ */
 function Yours({ message, now }: { message: Kind<"developer">; now: number }) {
+  const lead = message.answeredBy;
   return (
     <li
       data-message="developer"
       {...(message.answers !== null && { "data-answer": message.answers })}
-      className="rounded border border-l-4 border-sky-200 border-l-sky-400 bg-sky-50 p-3"
+      {...(lead !== null && { "data-answered-by": lead.id })}
+      className={`rounded border border-l-4 p-3 ${lead === null ? "border-sky-200 border-l-sky-400 bg-sky-50" : "border-violet-200 border-l-violet-400 bg-violet-50"}`}
     >
       <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
-        <span className="font-semibold text-slate-700">You</span>
+        {lead === null ? (
+          <span className="font-semibold text-slate-700">You</span>
+        ) : (
+          <span data-field="answered-by" className="font-semibold text-slate-700">
+            Answered by lead{" "}
+            <Link to={`/tasks/${lead.id}`} className="font-mono underline">
+              {lead.project}#{lead.id}
+            </Link>
+          </span>
+        )}
         {message.answers !== null && (
           <span>
             answer to <span className="font-mono">ask {message.answers}</span>
@@ -358,22 +408,68 @@ type Draft = [string, (text: string) => void];
  */
 function Callout({ task, now, draft }: { task: TaskDetail; now: number; draft: Draft }) {
   const question = waitingQuestion(task);
+  if (question !== undefined && task.leadWaiting) {
+    // A lead's `waiting` ask (ADR 0010): Switch answers it when a slice needs the lead; nothing is asked of the developer.
+    return (
+      <div data-callout="leading" className={`${CALLOUT} ${stateCallout("doing")}`}>
+        <p data-field="leading" className="mb-1 flex flex-wrap items-baseline gap-2 text-sm font-medium text-violet-950">
+          Waits for its slices: nothing is asked of you
+          <Ago iso={question.createdAt} now={now} className="text-xs font-normal text-slate-500" />
+        </p>
+        <div className="mb-2 text-sm text-slate-700">
+          <Markdown text={question.text} />
+        </div>
+        <div data-box>
+          <MessageBox
+            task={task}
+            situation="question"
+            question={question}
+            where="above"
+            draft={draft}
+            hint="Resumes the lead with your message"
+            approve={false}
+          />
+        </div>
+      </div>
+    );
+  }
   if (question !== undefined) {
     return (
       <div data-callout="attention" className={`${CALLOUT} ${stateCallout("attention")}`}>
         <Dismissal reason={task.dismissal} />
         <div data-message="question" data-ask={question.label} className="rounded border border-amber-200 bg-white">
           <div className="p-3">
+            <Recommendation lead={task.lead} text={question.recommendation} />
             <QuestionText message={question} now={now} />
           </div>
           <p data-waiting className="rounded-b border-t border-amber-200 bg-amber-100 px-3 py-2 text-sm font-medium text-amber-900">
-            {task.approved ? "Approved: waits to merge, not for you" : "Waiting for you"}
+            {task.approved ? (
+              "Approved: waits to merge, not for you"
+            ) : task.withLead !== null ? (
+              <span data-field="with-lead">
+                With its lead{" "}
+                <Link to={`/tasks/${task.withLead.id}`} className="font-mono underline">
+                  {task.withLead.project}#{task.withLead.id}
+                </Link>
+                , not with you
+              </span>
+            ) : (
+              "Waiting for you"
+            )}
           </p>
         </div>
         <div data-box className="mt-3">
           {/* An open question often needs a doc read first: the task's docs, one click from the box. */}
           <DocsToRead task={task} />
-          <MessageBox task={task} situation="question" question={question} where="above" draft={draft} withdraws={approvedNames(task)} />
+          <MessageBox
+            task={task}
+            situation="question"
+            question={question}
+            where="above"
+            draft={draft}
+            withdraws={approvedNames(task)}
+            {...(task.withLead !== null && { hint: "Answers the slice in its lead's place" })}
+          />
         </div>
       </div>
     );
@@ -479,6 +575,7 @@ function Conversation({ task, now, draft }: { task: TaskDetail; now: number; dra
                       now={now}
                       folded={foldable.includes(message.label) ? folded(message.label) : null}
                       onToggle={() => toggle(message.label)}
+                      lead={task.lead}
                     />
                   );
                 case "developer":
@@ -885,6 +982,32 @@ function useWide(): boolean {
   );
 }
 
+/** A lead's slices (ADR 0010), each a link with its state and the condition it is in, and how many are Done of those not Dropped. */
+function Slices({ slices }: { slices: TaskDetail["slices"] }) {
+  const counted = slices.filter((s) => s.state !== "dropped");
+  const done = counted.filter((s) => s.state === "done").length;
+  return (
+    <>
+      <p data-field="slices-done" className="mb-2 text-sm text-slate-600">
+        {done} of {counted.length} done
+      </p>
+      <ul aria-label="Slices" className="flex flex-col gap-1 text-sm">
+        {slices.map((s) => (
+          <li key={s.id} data-slice={s.id} className="flex flex-wrap items-baseline gap-2">
+            <StatePill state={s.state} held={s.held} />
+            {s.withLead && <span className="rounded-full bg-violet-100 px-2 text-xs font-medium text-violet-900">with its lead</span>}
+            {s.approved && <span className="rounded-full bg-teal-100 px-2 text-xs font-medium text-teal-900">merging</span>}
+            <Link to={`/tasks/${s.id}`} className="font-mono text-sky-700 underline">
+              {s.project}#{s.id}
+            </Link>
+            <span className="min-w-0 flex-1 break-words">{s.title}</span>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 /**
  * Everything about one task, in two columns on a wide window: the main column (heading, description,
  * conversation) and a rail that stays in view (actions, details, dependencies, pull requests, docs).
@@ -894,6 +1017,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
   const wide = useWide();
   const types = useQuery(typesQuery).data;
   const draft = useState("");
+  const drawn = task.leadWaiting ? "doing" : task.state;
   const rest = (
     <>
       <Section title="Details">
@@ -921,12 +1045,18 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
       {/* The heading and the callout together, so the callout is directly under the heading on a narrow window too. */}
       <div className="lg:col-start-1 lg:row-start-1">
         <header>
-          <div data-state-bar={task.state} className={`mb-2 h-1 rounded ${stateBar(task.state)}`} />
+          {/* A lead that waits for its slices is drawn as Doing, as on the board: it asks nothing of the developer. */}
+          <div data-state-bar={drawn} className={`mb-2 h-1 rounded ${stateBar(drawn)}`} />
           <div className="flex flex-wrap items-baseline gap-3">
             <h1 className="font-mono text-xl font-semibold">
               {task.project}#{task.id}
             </h1>
-            <StatePill state={task.state} held={task.state === "ready" && task.heldBy.length > 0} paused={task.situation === "paused"} />
+            <StatePill state={drawn} held={task.state === "ready" && task.heldBy.length > 0} paused={task.situation === "paused"} />
+            {task.leadWaiting && (
+              <span data-field="lead-waiting" className="text-sm text-violet-900">
+                leading: waits for its slices
+              </span>
+            )}
             {task.approved && (
               <span
                 data-field="approved"
@@ -938,6 +1068,14 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
             )}
             <TypeBadge type={task.type} icon={iconOf(types, task.type)} className="px-2 py-0.5 text-sm font-medium" />
             <TriageBadge filedBy={task.filedBy} seen={task.seen} className="px-2 py-0.5 text-sm font-medium" />
+            {task.lead !== null && (
+              <span data-field="lead" className="text-sm text-slate-600">
+                slice of{" "}
+                <Link to={`/tasks/${task.lead.id}`} className="font-mono underline">
+                  {task.lead.project}#{task.lead.id}
+                </Link>
+              </span>
+            )}
             <time className="text-sm text-slate-500" dateTime={task.stateSince} title={local(task.stateSince)}>
               for {age(task.stateSince, now)}
             </time>
@@ -962,6 +1100,11 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
       </aside>
       <div className="lg:col-start-1 lg:row-start-2">
         <Description task={task} />
+        {task.slices.length > 0 && (
+          <Section title="Slices">
+            <Slices slices={task.slices} />
+          </Section>
+        )}
         <Section title="Conversation">
           <Conversation task={task} now={now} draft={draft} />
         </Section>

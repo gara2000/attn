@@ -920,7 +920,18 @@ You answer the slice directly, as any task (`switch task tell 9 …`), and the l
 - A message to a lead that waits (`switch task tell 8 …`) answers its `waiting` ask and resumes it.
 - The lead never approves a pull request and never closes a slice.
 - It releases the slices that depend on others itself, after the merge that unblocks them (below).
-- On the board, a slice with its lead and a waiting lead still show in the Attention column for now.
+
+On the page (task 139):
+
+- The board draws a slice whose ask is with its lead in a column of its own, **With lead**, between Doing and Attention, shown only when it has a card; the card says `with its lead default#8`, a link to the lead.
+  When the lead answers, the card goes back to Ready or Doing; when it passes the ask on, the card moves to Attention and the Attention count goes up, without a reload.
+- A lead that waits for its slices is drawn in Doing, its card saying `leading: 2 of 5 slices done` (Dropped slices left out of the count).
+- Every slice's card says `slice of default#8`, whatever its column.
+- On a slice's page, an answer of the lead's is headed `Answered by lead default#8`, in violet, never `You`.
+- While a slice's ask is with its lead, its callout says `With its lead default#8, not with you`, and the message box's hint says `Answers the slice in its lead's place`.
+- An ask passed on shows `Recommendation of lead default#8` and the recommendation above the question, in the callout, in the conversation and on the Attention screen.
+- A lead's page lists its slices under **Slices**, each a link with its state (`with its lead`, `merging` or `held` when so), and `2 of 5 done`; the list follows the slices as they move.
+- A lead that waits for its slices shows as Doing on its page too, with a callout saying `Waits for its slices: nothing is asked of you`; its message box has no Approve, and its hint says `Resumes the lead with your message`.
 
 ### A lead follows its slices to the end
 
