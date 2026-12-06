@@ -139,6 +139,7 @@ Its screens:
 - the board (`/`, tasks as cards in a column per state, for one project or all)
 - a task (`/tasks/<number>`, a callout under its heading saying where it stands, its whole conversation and its message box, in the callout or above the conversation, whose hint says what sending will do from the situation the API gives)
 - Attention (`/attention`, every ask waiting and every paused task, each with the box to answer or resume it)
+  Each shows its task's docs under it, unfolded in place (`GET /api/asks` gives them with their bodies).
 - Docs (`/docs?project=<name>`, a project's docs in two groups, its own (grouped by folder) and its tasks', a task doc linking to its task; a doc at `/docs/<number>`, written at `/docs/new` and `/docs/<number>/edit`)
 - Projects (`/projects`, every project, active then archived, each with its actions)
 - Status (`/status`)

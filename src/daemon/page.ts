@@ -201,6 +201,11 @@ export interface TaskCard {
   mergeQueue: string | null;
 }
 
+/** A task's docs with their bodies, in the order they were made. */
+function taskDocs(db: DatabaseSync, task: number): TaskDocSummary[] {
+  return listDocs(db, { task }).map(({ id, title, body, writtenBy, updatedAt }) => ({ id, title, body, writtenBy, updatedAt }));
+}
+
 function pullRequestSummary(
   { id, url, number, state, head, approvedHead, approvedAt }: PullRequest,
   places: Map<number, QueuePlace>,
@@ -343,7 +348,7 @@ export interface TaskDetail {
   /** Its conversation: every message, oldest first. */
   conversation: ConversationMessage[];
   /** The task's docs with their Markdown bodies, in the order they were made. */
-  docs: { id: number; title: string; body: string; writtenBy: DocAuthor; updatedAt: string }[];
+  docs: TaskDocSummary[];
   /** Its registered pull requests, in the order they were registered. */
   pullRequests: PullRequestSummary[];
   /** Waits to merge, not for the developer (ADR 0009): in Attention on a hand-back or paused, every open pull request approved. */
@@ -388,6 +393,15 @@ export interface ApprovalResponse {
  */
 export type WaitingSummary = OpenAskSummary | PausedSummary;
 
+/** A task's doc with its Markdown body, as the task page and the attention queue give it. */
+export interface TaskDocSummary {
+  id: number;
+  title: string;
+  body: string;
+  writtenBy: DocAuthor;
+  updatedAt: string;
+}
+
 /** A paused task in the queue: `line` stands in place of a question. */
 export interface PausedSummary {
   label: null;
@@ -401,6 +415,8 @@ export interface PausedSummary {
   createdAt: string;
   /** Why its approval was dismissed, shown above it; null when none was, or something happened since. */
   dismissal: string | null;
+  /** Its task's docs, in the order they were made: what the developer may read before resuming it. */
+  docs: TaskDocSummary[];
 }
 
 /** An ask waiting for the developer. */
@@ -422,6 +438,8 @@ export interface OpenAskSummary {
   dismissal: string | null;
   /** Its task's registered pull requests, as the task page gives them: what a hand-back can be approved by from the queue. */
   pullRequests: PullRequestSummary[];
+  /** Its task's docs, in the order they were made: the plan or findings the ask is about, read in the queue. */
+  docs: TaskDocSummary[];
 }
 
 /**
@@ -892,13 +910,7 @@ export function pageApp(
         failureReason: t.state === "failed" ? t.failureReason : null,
         situation,
         conversation: conversationOf(listConversation(db, id), t.state, situation),
-        docs: listDocs(db, { task: id }).map(({ id, title, body, writtenBy, updatedAt }) => ({
-          id,
-          title,
-          body,
-          writtenBy,
-          updatedAt,
-        })),
+        docs: taskDocs(db, id),
         pullRequests: listPullRequests(db, id).map((pr) => pullRequestSummary(pr, places)),
         approved: waitsToMerge(db, id),
         dismissal: dismissalReason(db, id),
@@ -942,6 +954,7 @@ export function pageApp(
         createdAt: a.createdAt,
         dismissal: a.dismissal,
         pullRequests: listPullRequests(db, a.taskId).map((pr) => pullRequestSummary(pr, places)),
+        docs: taskDocs(db, a.taskId),
       }));
       const paused = listPaused(db).map((p): PausedSummary => ({
         label: null,
@@ -951,6 +964,7 @@ export function pageApp(
         line: p.line,
         createdAt: p.createdAt,
         dismissal: p.dismissal,
+        docs: taskDocs(db, p.taskId),
       }));
       waiting = [...asks, ...paused].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     } finally {

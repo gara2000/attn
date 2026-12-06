@@ -904,8 +904,8 @@ describe("the attention queue's API", () => {
     const { status, body } = await get(`${url}/api/asks`);
     expect(status).toBe(200);
     expect(body).toEqual([
-      { label: `${ids.first}-1`, taskId: ids.first, project: "demo", title: "Drinks", kind: "question", question: "Tea or **coffee**?", decisions: [], createdAt: expect.any(String), dismissal: null, pullRequests: [] },
-      { label: `${ids.second}-1`, taskId: ids.second, project: "default", title: "Pets", kind: "question", question: "Cats or dogs?", decisions: [], createdAt: expect.any(String), dismissal: null, pullRequests: [] },
+      { label: `${ids.first}-1`, taskId: ids.first, project: "demo", title: "Drinks", kind: "question", question: "Tea or **coffee**?", decisions: [], createdAt: expect.any(String), dismissal: null, pullRequests: [], docs: [] },
+      { label: `${ids.second}-1`, taskId: ids.second, project: "default", title: "Pets", kind: "question", question: "Cats or dogs?", decisions: [], createdAt: expect.any(String), dismissal: null, pullRequests: [], docs: [] },
     ]);
   });
 
@@ -919,7 +919,7 @@ describe("the attention queue's API", () => {
     });
     const url = await serve();
     expect((await get(`${url}/api/asks`)).body).toEqual([
-      { label: null, taskId: id, project: "default", title: "Fruit", line: "Paused by you", createdAt: expect.any(String), dismissal: null },
+      { label: null, taskId: id, project: "default", title: "Fruit", line: "Paused by you", createdAt: expect.any(String), dismissal: null, docs: [] },
     ]);
     expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({
       state: "attention",
@@ -935,6 +935,28 @@ describe("the attention queue's API", () => {
       situation: "notRunning",
       conversation: [{ kind: "system" }, { kind: "developer", text: "go on", answers: null, handedOver: false }],
     });
+  });
+
+  it("gives each entry of GET /api/asks its own task's docs with their bodies, in the order they were made", async () => {
+    const ids = withDb((db) => {
+      addProject(db, "demo");
+      const asked = asking(db, "Is the plan right?", "Plan me", "demo");
+      const other = createTask(db, "# Fruit", work, undefined, "ready", "demo").id;
+      claimNextReadyTask(db);
+      requestPause(db, other);
+      pauseTask(db, other);
+      const plan = addDoc(db, { task: asked }, "Plan", "## Acceptance criteria\n\n- works").id;
+      const notes = addDoc(db, { task: asked }, "Notes", "more").id;
+      const findings = addDoc(db, { task: other }, "Findings", "found").id;
+      addDoc(db, { project: "demo" }, "Project doc", "not a task's");
+      return { asked, other, plan, notes, findings };
+    });
+    const url = await serve();
+    const doc = (id: number, title: string, body: string) => ({ id, title, body, writtenBy: "developer", updatedAt: expect.any(String) });
+    expect((await get(`${url}/api/asks`)).body).toMatchObject([
+      { taskId: ids.asked, docs: [doc(ids.plan, "Plan", "## Acceptance criteria\n\n- works"), doc(ids.notes, "Notes", "more")] },
+      { taskId: ids.other, label: null, docs: [doc(ids.findings, "Findings", "found")] },
+    ]);
   });
 
   it("answers an empty list when nothing is waiting", async () => {
