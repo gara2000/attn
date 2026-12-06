@@ -29,8 +29,14 @@ test("a task created in the page appears on the board, and its menu makes it rea
   await page.evaluate(() => ((window as unknown as { kept: boolean }).kept = true));
 
   // A directory that does not exist is refused, and nothing is created.
+  // The form opens in a modal dialog over the board: the board does not move.
+  const controls = page.getByLabel("Show closed");
+  const before = await controls.boundingBox();
   await page.getByRole("button", { name: "New task" }).click();
   const form = page.getByRole("form", { name: "New task" });
+  await expect(page.locator("dialog[data-new-task]")).toBeVisible();
+  expect(await page.locator("dialog[data-new-task]").evaluate((d) => d.matches(":modal"))).toBe(true);
+  expect(await controls.boundingBox()).toEqual(before);
   await expect(form.getByLabel("Project")).toHaveValue("demo");
   await form.getByLabel("Description (Markdown)").fill("Ask me a colour, then tell me which I chose");
   await form.getByLabel("Directory").fill(join(dir, "missing"));
@@ -49,7 +55,8 @@ test("a task created in the page appears on the board, and its menu makes it rea
   // The next form suggests the directory just used.
   await page.getByRole("button", { name: "New task" }).click();
   await expect(form.locator("datalist option")).toHaveAttribute("value", dir);
-  await form.getByRole("button", { name: "Cancel" }).click();
+  await page.keyboard.press("Escape");
+  await expect(form).toHaveCount(0);
 
   await page.getByRole("button", { name: "Menu of demo#1" }).click();
   await page.getByRole("button", { name: "Make ready" }).click();

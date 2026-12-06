@@ -228,4 +228,18 @@ describe("the New task form", () => {
     expect(screen.queryByRole("form", { name: "New task" })).toBeNull();
     expect(posts).toEqual([]);
   });
+
+  it("opens in a dialog over the board, which ✕ and Escape close", () => {
+    renderBoard();
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    const dialog = form().closest("dialog")!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.hasAttribute("open")).toBe(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("form", { name: "New task" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    fireEvent(form().closest("dialog")!, new Event("cancel", { cancelable: true }));
+    expect(screen.queryByRole("form", { name: "New task" })).toBeNull();
+    expect(posts).toEqual([]);
+  });
 });

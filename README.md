@@ -415,7 +415,7 @@ The card of a task with an approved pull request also says where it is in its me
 - **Show closed** adds two columns, Done and Dropped.
 - The choices are part of the address (`http://127.0.0.1:4747/?project=demo&type=feature&closed=1`; `type=none`: tasks with no type), so a view can be bookmarked.
 
-**New task** opens a form above the board, what `switch task create` takes:
+**New task** opens a form in a pop-up over the board (the board dimmed behind, not moved; ✕, Esc or Cancel close it, a click outside does not), what `switch task create` takes:
 
 - **Title**, optional: a short name for the card, at most 80 characters.
 - **Description**, Markdown, in a large box.
