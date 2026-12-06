@@ -92,6 +92,11 @@ import {
   WorkingDirectoryError,
   type DocAuthor,
   type AskKind,
+  type CountedState,
+  tasksWithLead,
+  waitsForLead,
+  leadWaits,
+  leadsWaiting,
   type Decision,
   type Message,
   type Project,
@@ -123,7 +128,7 @@ export interface StatusResponse {
   /** How many agents it runs at the same time. */
   maxAgents: number;
   /** Open tasks per state, states with none left out; `approved` counts the tasks in Attention that wait to merge, which `attention` leaves out. */
-  counts: { state: TaskState | "approved"; count: number }[];
+  counts: { state: CountedState; count: number }[];
   /** Whether the daemon is keeping the Mac awake right now. */
   awake: AwakeState;
 }
@@ -197,6 +202,10 @@ export interface TaskCard {
   heldBy: TaskRef[];
   /** Waits to merge, not for the developer (ADR 0009): in Attention on a hand-back or paused, every open pull request approved. */
   approved: boolean;
+  /** The lead its open ask is with (ADR 0010): not in the developer's queue until the lead passes it on; null when it is with none. */
+  withLead: { id: number; project: string } | null;
+  /** A lead that waits for its slices, not for the developer: in Attention on its `waiting` ask. */
+  leadWaiting: boolean;
   /** Where its approved pull request is in its merge queue, in words ("2nd to merge", "waiting for CI"); the first in the queue of several; null when none is approved. */
   mergeQueue: string | null;
   /** Its approved pull request's nearest place in its merge queue (1 is next to merge), which orders the Merging column; null when none is approved. */
@@ -253,6 +262,10 @@ export type ConversationMessage = { id: number; text: string; createdAt: string 
       decisions: Decision[];
       /** Whether a message answered it, it waits for one, or the task left Attention without one. */
       status: "answered" | "waiting" | "unanswered";
+      /** When its task's lead passed it on to the developer; null when it was not. */
+      passedAt: string | null;
+      /** The lead's recommendation, shown above a question it passed on; null otherwise. */
+      recommendation: string | null;
     }
   | {
       kind: "note";
@@ -263,6 +276,8 @@ export type ConversationMessage = { id: number; text: string; createdAt: string 
       kind: "developer";
       /** The label of the question it answered; null when it is context. */
       answers: string | null;
+      /** The lead whose agent wrote this answer (`Answered by lead <project>#<n>`); null for the developer's and Switch's own. */
+      answeredBy: { id: number; project: string } | null;
       /** Sent to cut in on a working agent. */
       urgent: boolean;
       /** Whether the agent has it. */
@@ -291,12 +306,15 @@ function conversationOf(messages: Message[], state: TaskState, situation: Situat
           askKind: m.askKind!,
           decisions: m.decisions,
           status: answered.has(m.id) ? "answered" : situation === "question" ? "waiting" : "unanswered",
+          passedAt: m.passedAt,
+          recommendation: m.recommendation,
         };
       case "developer":
         return {
           ...common,
           kind: "developer",
           answers: m.answers === null ? null : labels.get(m.answers)!,
+          answeredBy: m.answeredBy,
           urgent: m.urgent,
           // An answer not stamped yet is with the agent while the run carrying it works.
           handedOver: m.deliveredAt !== null || (m.answers !== null && state === "doing"),
@@ -355,6 +373,10 @@ export interface TaskDetail {
   pullRequests: PullRequestSummary[];
   /** Waits to merge, not for the developer (ADR 0009): in Attention on a hand-back or paused, every open pull request approved. */
   approved: boolean;
+  /** The lead its open ask is with (ADR 0010): not in the developer's queue until the lead passes it on; null when it is with none. */
+  withLead: { id: number; project: string } | null;
+  /** A lead that waits for its slices, not for the developer: in Attention on its `waiting` ask. */
+  leadWaiting: boolean;
   /** Why its approval was dismissed, while that is the last thing that happened to it; null otherwise. */
   dismissal: string | null;
 }
@@ -431,6 +453,9 @@ export interface OpenAskSummary {
   title: string;
   /** What the ask wants from the developer, fixed when asked. */
   kind: AskKind;
+  /** The lead that passed it on to the developer, and its recommendation, shown above the question; null for an ask no lead passed on. */
+  passedBy: { id: number; project: string } | null;
+  recommendation: string | null;
   /** The question, Markdown as the agent wrote it. */
   question: string;
   /** The decisions attached to it, in order; empty when it has none. */
@@ -851,6 +876,8 @@ export function pageApp(
       const held = listHeld(db);
       const seen = triageSeenCounts(db);
       const approved = tasksWaitingToMerge(db);
+      const withLead = tasksWithLead(db);
+      const leading = leadsWaiting(db);
       const queued = nearestByTask(mergeQueuePlaces(db));
       return c.json(
         listTasks(db, { project, closed }).map((t) => ({
@@ -867,6 +894,8 @@ export function pageApp(
           seen: seen.get(t.id) ?? 0,
           heldBy: held.get(t.id) ?? [],
           approved: approved.has(t.id),
+          withLead: withLead.get(t.id) ?? null,
+          leadWaiting: leading.has(t.id),
           mergeQueue: queued.has(t.id) ? queuePlaceWords(queued.get(t.id)!) : null,
           mergePlace: queued.get(t.id)?.place ?? null,
         })) satisfies TaskCard[],
@@ -916,6 +945,8 @@ export function pageApp(
         docs: taskDocs(db, id),
         pullRequests: listPullRequests(db, id).map((pr) => pullRequestSummary(pr, places)),
         approved: waitsToMerge(db, id),
+        withLead: waitsForLead(db, id) ?? null,
+        leadWaiting: leadWaits(db, id),
         dismissal: dismissalReason(db, id),
       } satisfies TaskDetail);
     } catch (err) {
@@ -952,6 +983,8 @@ export function pageApp(
         project: a.taskProject,
         title: a.taskName,
         kind: a.kind,
+        passedBy: a.passedBy,
+        recommendation: a.recommendation,
         question: a.question,
         decisions: a.decisions,
         createdAt: a.createdAt,

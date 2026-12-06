@@ -3,14 +3,15 @@
 // it reads one JSON user line per line of standard input, echoes each line (marked isReplay) when
 // it "takes" it, writes a result line when its turn ends, and exits when its input is closed.
 // One run: record how it was called, take the first line (the prompt), optionally call the
-// `note` tool, then the `pull_request` tool, then the `ask` tool, optionally sleep, take the lines that came meanwhile
+// `note` tool, then the `pull_request` tool, then any other tool by name ("calls": a lead's
+// `answer_task` and `pass_to_developer`), then the `ask` tool (kind `waiting` included), optionally sleep, take the lines that came meanwhile
 // (as Claude Code does when an action ends), write the result line, wait for its input to close
 // and exit with the code in FAKE_AGENT_EXIT (default 0).
 // An interrupt during the sleep is answered as Claude Code does: acknowledged, the sleep cut short,
 // a result line of subtype error_during_execution, then a new turn taking every line there is.
 //   FAKE_AGENT_RECORD     file to append one JSON line to: "start" (at launch, with the --mcp-config
 //                         file's contents, the SWITCH_* variables it was given and what its SWITCH_HOME holds), "prompt" (the first line taken, with its text),
-//                         "pull_request", "note" and "ask" (with the tool's result), "message" (each later
+//                         "pull_request", "note", "call" (with the tool's name) and "ask" (with the tool's result), "message" (each later
 //                         line taken during the turn, with its text), "interrupt" (one asked for), "late" (a line taken after
 //                         the result line, with its text), "end"
 //   FAKE_AGENT_ASK        a question: read the file after --mcp-config and call `ask` with it
@@ -21,7 +22,8 @@
 //   FAKE_AGENT_EXIT       exit code
 //   FAKE_AGENT_RUNS       JSON array, one entry per run in order (counted from the record file):
 //                         {"ask": "q", "askTimes": n, "askKind": "plan", "decisions": [...], "sleepMs": n, "exit": n,
-//                          "pullRequests": ["url", ...], "notes": ["text", ...]}; when set it
+//                          "pullRequests": ["url", ...], "notes": ["text", ...],
+//                          "calls": [{"name": "answer_task", "arguments": {"task": 2, "text": "…"}}, ...]}; when set it
 //                         replaces the variables above, so {} asks nothing and exits 0
 //                         A run may also have, for the awkward cases:
 //                         "awaitLine": true      its action starts (asking included) only once a line has come
@@ -174,7 +176,8 @@ async function callAsk(question, client) {
 
 const pullRequests = plan.pullRequests ?? [];
 const notes = plan.notes ?? [];
-if (plan.ask !== undefined || pullRequests.length > 0 || notes.length > 0) {
+const calls = plan.calls ?? [];
+if (plan.ask !== undefined || pullRequests.length > 0 || notes.length > 0 || calls.length > 0) {
   await withTools(async (client) => {
     for (const text of notes) {
       const result = await client.callTool({ name: "note", arguments: { text } });
@@ -184,6 +187,11 @@ if (plan.ask !== undefined || pullRequests.length > 0 || notes.length > 0) {
     for (const link of pullRequests) {
       const result = await client.callTool({ name: "pull_request", arguments: { url: link } });
       note("pull_request", { result });
+    }
+    // Any other tool, by name, in order: what a lead does with its slices' asks before it waits again.
+    for (const call of calls) {
+      const result = await client.callTool({ name: call.name, arguments: call.arguments });
+      note("call", { name: call.name, result });
     }
     const times = plan.ask === undefined ? 0 : Number(plan.askTimes ?? 1);
     for (let i = 0; i < times; i++) await callAsk(plan.ask, client);

@@ -1,7 +1,7 @@
 // Every text Switch writes to an agent besides its instructions (instructions.ts):
 // the prompts of resumed and retried runs, the answers Switch gives itself, and the
 // lines over the developer's messages; and the reason of a dismissal too long to write inline.
-import { commitLink, pullRequestName } from "../core/index.js";
+import { commitLink, pullRequestName, type LeadEvent } from "../core/index.js";
 
 /** The prompt of a task's first run: its description, under its title when it has one, which may say what the description does not repeat. */
 export function firstPrompt(task: { title: string | null; description: string }): string {
@@ -15,6 +15,20 @@ export function resumePrompt(question: string, answer: string): string {
 ${question}
 
 The developer answered:
+
+${answer}
+
+Continue the task with this answer. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
+}
+
+// The prompt of a run resumed with an answer its task's lead wrote (answer_task; ADR 0010,
+// decision 11): the line over the answer says it is the lead's, not the developer's.
+export function leadAnswerPrompt(question: string, answer: string, lead: { id: number; project: string }): string {
+  return `You asked the developer:
+
+${question}
+
+Your lead answered, not the developer. The lead is task ${lead.project}#${lead.id}, the agent that scoped this work with the developer and answers from what was agreed; what it could not answer it passes on to the developer:
 
 ${answer}
 
@@ -62,6 +76,53 @@ export function resolutionAnswer(url: string, approved: string, base: string): s
   return `${AUTOMATIC_ANSWER_START} the developer approved ${url} at commit ${commit} and it is next to merge, but it conflicts with its base branch ${base}.
 
 Merge the base branch into your branch as exactly one merge commit on top of ${commit}: \`git fetch origin\`, then \`git merge origin/${base}\`, with no other commit before or after it (no rebase, no squash, no separate fix-up commit: if a check fails because of the merge, amend the merge commit before pushing). Resolve the conflicts keeping both sides' intent, and change nothing else. Run the repository's checks, push, wait for the pull request's checks, then hand back with \`ask\`, kind \`handback\`, saying how you resolved each conflict. Switch then checks that the new head is one merge commit of ${base} on ${commit}, carries the approval to it and merges it once its checks are green; anything else dismisses the approval. This is the one attempt for this approval: if you cannot resolve it that way, push nothing and say so with \`ask\`.`;
+}
+
+// One event as a lead is told it: a task of its asked, or the developer answered one themselves.
+function leadEventText(event: LeadEvent): string {
+  const { slice, ask, answer } = event;
+  const task = `${slice.project}#${slice.id} (${slice.title})`;
+  if (event.kind === "answered") {
+    return `The developer answered ask ${ask.label} (${ask.kind}) of ${task} themselves${ask.passedAt === null ? "" : ", which you had passed on"}. Nothing to answer: take it into account, and correct the Brief if it changes what was agreed.
+
+The ask:
+${ask.question}
+
+The developer's answer:
+${answer ?? ""}`;
+  }
+  const asked = `${task} asked, kind \`${ask.kind}\` (ask ${ask.label}):
+
+${ask.question}`;
+  if (answer !== null) {
+    const who = isAutomaticAnswer(answer) ? "Switch itself" : "the developer";
+    return `${asked}
+
+It was answered meanwhile by ${who}, so there is nothing to answer: take it into account.
+
+The answer:
+${answer}`;
+  }
+  if (ask.passedAt !== null) return `${asked}\n\nYou already passed it on to the developer: there is nothing to answer.`;
+  if (slice.state !== "attention") return `${asked}\n\nThe task is ${slice.state} now and no longer waits for an answer: there is nothing to answer.`;
+  return `${asked}
+
+It waits for you: answer it with \`answer_task\` or pass it on with \`pass_to_developer\`, task ${slice.id}.`;
+}
+
+// The answer Switch itself gives to a lead's open \`waiting\` ask when tasks it created
+// asked (ADR 0010, decision 10): every event since it was last told, oldest first. Its
+// first line says the developer did not write it.
+export function leadWakeAnswer(events: readonly LeadEvent[]): string {
+  const n = events.length;
+  const list = events.map((e, i) => `Event ${i + 1} of ${n}. ${leadEventText(e)}`).join("\n\n---\n\n");
+  return `${AUTOMATIC_ANSWER_START} ${n === 1 ? "one event" : `${n} events`} on the tasks you lead since your last turn, oldest first.
+
+${list}
+
+---
+
+Handle each in order, as your routine says, then end your turn on \`ask\`, kind \`waiting\`, again.`;
 }
 
 // The fixed line over each message the developer sent as context (not an answer),

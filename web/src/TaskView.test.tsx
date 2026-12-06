@@ -24,12 +24,15 @@ const question = (id: number, more: Partial<Extract<Message, { kind: "question" 
   decisions: [],
   createdAt: ago(60),
   status: "waiting",
+  passedAt: null,
+  recommendation: null,
   ...more,
 });
 const yours = (id: number, text: string, more: Partial<Extract<Message, { kind: "developer" }>> = {}): Message => ({
   id,
   kind: "developer",
   text,
+  answeredBy: null,
   createdAt: ago(50),
   answers: null,
   urgent: false,
@@ -63,7 +66,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   stateSince: ago(5),
   triage: false, type: null,
   filedBy: null, seen: 0,
-  dependsOn: [], neededBy: [], heldBy: [], approved: false,
+  dependsOn: [], neededBy: [], heldBy: [], approved: false, withLead: null, leadWaiting: false,
   createdAt: ago(600),
   title: "Fruit",
   givenTitle: null,
@@ -715,7 +718,7 @@ describe("the rail's actions and the details' edits", () => {
     it("says where each approved pull request is in its merge queue, and nothing of one not approved", () => {
       renderWithPosts(
         detail({
-          approved: false,
+          approved: false, withLead: null, leadWaiting: false,
           pullRequests: [
             pr(8, "open", { approvedHead: HEAD, approvedAt: ago(2), queue: { place: 2, wait: null, words: "2nd to merge" } }),
             pr(9, "open"),
@@ -1091,7 +1094,7 @@ describe("TaskView", () => {
 
   it("is reached by clicking a card, and goes back to the board with the project still chosen", async () => {
     const cards: TaskCard[] = [
-      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, type: null, filedBy: null, seen: 0, heldBy: [], approved: false, mergeQueue: null, mergePlace: null },
+      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, type: null, filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, mergeQueue: null, mergePlace: null },
     ];
     const view = renderAt("/?project=demo&closed=1", (url) =>
       url.pathname === "/api/projects"

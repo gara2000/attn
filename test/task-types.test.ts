@@ -68,7 +68,7 @@ const doing = (id: number) => {
 describe("the types", () => {
   it("are known to the code: builder, with the code routine, a pull request and a branch; fixer, as builder with its own routine; investigator, with a Findings doc and no branch; designer, with a decision doc and no branch; lead, with a Brief and no branch", () => {
     expect(TASK_TYPES.map((t) => t.name)).toEqual(["builder", "fixer", "investigator", "designer", "lead"]);
-    expect(taskType("lead")).toEqual({ name: "lead", routine: "lead", handsBack: "brief-doc", worktree: "detached", icon: "🧑‍✈️" });
+    expect(taskType("lead")).toEqual({ name: "lead", routine: "lead", handsBack: "brief-doc", worktree: "detached", icon: "🧑‍✈️", leads: true });
     expect(taskType("designer")).toEqual({ name: "designer", routine: "design", handsBack: "decision-doc", worktree: "detached", icon: "🧙" });
     expect(taskType("fixer")).toEqual({ name: "fixer", routine: "bugfix", handsBack: "pull-request", worktree: "branch", icon: "🧑‍🚒" });
     expect(taskType("investigator")).toEqual({
@@ -392,7 +392,7 @@ describe("the schema step", () => {
     db.close();
 
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 33 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 34 });
     expect(db.prepare("SELECT * FROM tasks").all()).toEqual(before);
     expect(getTask(db, 1).type).toBeNull();
     const backups = readdirSync(join(home, "backups"));
@@ -433,7 +433,7 @@ describe("the types named after roles (task 136)", () => {
     db.close();
 
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 33 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 34 });
     expect(db.prepare("SELECT id, state, description FROM tasks ORDER BY id").all()).toEqual(before);
     expect([...Array(9).keys()].map((i) => getTask(db, i + 1).type)).toEqual([...names, ...names, null]);
     const backups = readdirSync(join(home, "backups"));

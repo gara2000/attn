@@ -208,7 +208,7 @@ There are five:
 - `lead`: scope a feature with you and create its slices, each with a contract (acceptance criteria, "Test it yourself", out of scope, and the decisions its plan would have asked, answered up front).
   It hands back a doc titled `Brief` on the task, and works where an investigator does, changing no code.
   Once you approve the Brief, it creates the slices, makes Ready those that depend on nothing (the others wait in the Backlog), then hands back naming them.
-  For now you still answer each slice yourself.
+  Then it stays: each ask of a slice's agent reaches the lead before you, and it answers it or passes it on to you with a recommendation (below, "A lead answers its slices first").
 
 Each type has its emoji, a person doing its job, shown before its name in `task list`, `task show` and on the page (its card, its screen, the board's Type filter and the new-task form):
 
@@ -299,6 +299,7 @@ cat task.md | switch task create --file -
 An answer or message the agent does not have yet is marked `(not handed over yet)`; a message it has says `(handed over at <time>)`.
 
 Every ask says what the agent wants from you, its kind: `question` (it needs a decision or information), `plan` (a plan waits for your approval) or `handback` (the work is finished: please check it).
+A fourth kind, `waiting`, asks nothing of you: a lead ends its turn on it while it waits for its slices, and it is in no list of what waits for you.
 The agent chooses it when it asks; it never changes.
 `switch ask list` shows it after the ask's name (`Ask 3-2 · plan · task default#3 · …`), and so do `switch ask show` and `switch task show`; the page shows it as a small label on the Attention screen and the task page.
 Asks recorded before kinds existed show as `question`.
@@ -343,7 +344,7 @@ An agent can also speak without stopping, with its `note` tool: to say what it u
 A note is a line in the task's conversation (`switch task show`, and the task page) and nothing else: the agent carries on, the task's state does not change, no notification is sent, and nothing waits for you.
 Questions and the final report still come as asks, and an agent that ends its turn after only a note has failed (`exited without asking`).
 A note is at most 2,000 characters, and a task has at most 50.
-A `lead` task may have 500, since it notes each step of its scoping and each slice it releases.
+A `lead` task may have 500, since it notes each step of its scoping, each slice it releases and each answer it gives a slice.
 
 `switch task pause <task-id>` halts a working agent without saying why: `Pausing demo#4.`
 Within about two seconds the daemon cancels what the agent is doing (commands it runs in the background are killed too) and ends the run; the task goes to Attention with the line `Paused by you`, which is not a failure and sends no notification.
@@ -873,7 +874,41 @@ It adds a note to the task at each step it reaches and for each slice it release
 9. It lists the unknowns; a blocking one becomes an `investigator` slice that runs first, the slices it blocks depending on it.
 10. It rehearses: under each contract, the questions that slice's agent is expected to ask, answered from the Brief; those it cannot answer it asks you now.
     Then it asks you to approve the Brief (a plan).
-11. Once you approve, it creates the slices, each description being its contract and naming the doc `Brief`, makes Ready those that depend on nothing, and hands back naming them.
+11. Once you approve, it creates the slices, each description being its contract and naming the doc `Brief`, and makes Ready those that depend on nothing.
+12. It waits for its slices, on an ask of kind `waiting` that is never in your queue, and Switch wakes it when a slice's agent asks.
+13. It answers each ask, or passes it on to you, with one note per answer saying what it rests on, then waits again.
+    It hands back when you ask it to.
+
+### A lead answers its slices first
+
+A task created by a lead is its slice.
+When a slice's agent asks, whatever the kind, the ask goes to the lead first: it is not in `switch ask list`, not on the Attention screen, not in the `attention` count of `switch status`, and you are not notified.
+
+```
+switch task list              # default#9  attention  Add the flag  (from default#8)  (with its lead default#8)
+                              # default#8  attention  [🧑‍✈️ lead] JSON output  (waiting for its slices)
+switch ask list               # No open asks.
+switch status                 # … with lead 1, leading 1
+switch task show 9            # With its lead: default#8 …; later: Answered by lead default#8: …
+switch task show 8            # Waiting for its slices; one note per answer, saying what it rests on
+```
+
+The lead reads the slice and its Brief, then:
+
+- a `question`: it answers from the Brief, citing the line, or on its own judgement when the choice stays inside the slice and is cheap to undo; otherwise it passes it on.
+- a `plan`: it approves a plan that fits the slice's contract, and passes on one that holds something the contract did not foresee.
+- a `handback`: it checks each acceptance criterion against the pull request; it sends the work back to the slice's agent when one is unmet or unproved, and otherwise passes it on with what it checked.
+
+An answer of the lead's shows as `Answered by lead default#8` in `switch task show` and `switch ask show`, and the slice's agent is told it is its lead's answer, not yours.
+An ask passed on is in your queue from then, and you are notified then: `switch ask list`, `ask show` and `task show` print `Passed on by lead default#8, who recommends:` and its recommendation above the question.
+You answer the slice directly, as any task (`switch task tell 9 …`), and the lead is told your answer the next time it is woken.
+
+- You can always answer a slice yourself, even while its ask is with its lead: the lead's later answer is refused, and it is told yours.
+- A lead that failed, is paused, waits for you on an ask of its own, or is closed, cannot answer: its slices' asks are in your queue at once.
+- A message to a lead that waits (`switch task tell 8 …`) answers its `waiting` ask and resumes it.
+- The lead never approves a pull request and never closes a slice.
+- It does not release the slices that depend on others yet: you do (`switch task ready`), or you tell the lead to.
+- On the board, a slice with its lead and a waiting lead still show in the Attention column for now.
 
 ### Merging closes the task
 
@@ -1052,6 +1087,8 @@ Waiting on you includes time paused and time Failed before a retry.
 - **By ask:** the waiting by the kind the agent gave the ask.
   "before kinds" are asks made before asks had a kind.
 - **Answered by Switch:** an ask Switch answered itself (CI failed, a resolution of conflicts) was not waiting on you: it is in no count, and its time is in the agent's.
+- **Answered by a lead:** an ask a slice's lead answered was not waiting on you either: it is in no count, its time is in the agent's, and the line says how many there were.
+  An ask the lead passed on waits on you from the moment it was passed, and a lead's own `waiting` asks are in no count.
 
 ## More
 

@@ -55,7 +55,7 @@ const task = (): TaskDetail => ({
   stateSince: minutesAgo(5),
   triage: false, type: null,
   filedBy: null, seen: 0,
-  dependsOn: [], neededBy: [], heldBy: [], approved: false, situation: "notRunning", conversation: [],
+  dependsOn: [], neededBy: [], heldBy: [], approved: false, withLead: null, leadWaiting: false, situation: "notRunning", conversation: [],
   createdAt: minutesAgo(600),
   title: "Fruit",
   givenTitle: null,

@@ -10,6 +10,7 @@ Every agent gets the same base instruction, and a task that runs in a git worktr
 
 1. **A task can have a type.** One type per task, chosen at creation: `switch task create --type <name>`, the New task form, and the `create_task` tool. It can be changed with `switch task edit --type` until the task first starts, and not after. Types are the same for every project.
 2. **A type decides three things**: the agent's routine, what the agent must hand back, and the kind of worktree the task gets. Nothing else: not the model, not the tools.
+   Extended on 6 Dec 2026 (ADR 0010, decision 11): a type decides a fourth thing, the tools its agent may call. A `lead` alone may call `answer_task` and `pass_to_developer` and ask with kind `waiting`; the type's entry says so in one field, `leads`.
 3. **Types are built into Switch, one file per type**, changed by pull request like any code. There is no user-defined type.
 4. **The first four types.**
 

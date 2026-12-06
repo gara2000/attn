@@ -11,6 +11,7 @@ Every component exists to serve one of these steps.
 1. The developer creates a task and marks it Ready (a task can wait in the Backlog first).
 2. An agent starts on it without further action.
 3. When the agent needs the developer, the task appears in the attention queue with what is being asked.
+   The agent of a task created by a `lead` is first seen by that lead's agent, which answers it or passes its ask on to the developer (ADR 0010).
 4. The developer answers.
    The agent resumes without further action.
 5. Steps 3 and 4 repeat until the work is accepted, and the task closes.
@@ -30,6 +31,11 @@ Core owns:
 - The check of a typed task's hand-back (a registered pull request, a task doc `Findings`, or a task doc `Decision` or titled `ADR…`) and of a pull request registered on a type that hands back none.
   A `lead`'s hand-back needs a task doc `Brief`.
 - How many notes a task's agent may write: 50, or 500 for a `lead` (`maxNotes`).
+- What only a lead may do, read from one field of its type's entry (`leads`, `isLead`): the note limit, the ask of kind `waiting`, the two operations below, and not being a type a slice can have.
+- The rule of an ask that is with its task's lead, decided in one place (`WAITS_FOR_LEAD` in `src/core/index.ts`): the task is in Attention with an open ask not passed on, and was created by a lead that is Doing, Ready, or waiting for its slices.
+  Every list and count of what waits for the developer leaves it out, and a lead's own `waiting` ask too.
+- A lead's answer to a task it created and the passing on of its ask (`answerTaskForLead`, `passToDeveloper`): the answer's row records the lead's task, the question's row when it was passed on and the lead's recommendation.
+- What a lead is told at its next wake (the table `lead_events`, written where each thing happens: a task it created asked, the developer answered one themselves), and the wake itself (`leadsToWake`, `wakeLead`), which answers the lead's `waiting` ask with them.
 - The merge queues, worked out from the approvals on each read, and the first refusal of a merge, remembered on the pull request's row.
   The place of each approved pull request in its queue and, at the head, what it waits for (`pull_requests.merge_wait`, written by the daemon), in the words the page, the card and `task show` all use (`mergeQueuePlaces`, `queuePlaceWords`).
 - The approval of a pull request (ADR 0009): on the pull request's row, the head commit and base branch last seen and the commit approved, with what refuses, withdraws and dismisses it, each a `system` line in the task's conversation.
@@ -58,7 +64,7 @@ The daemon owns:
 - The polling loop.
 - The agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`.
 - The open channel to each (`src/daemon/channel.ts`, the one module that speaks Claude Code's input protocol: the run's prompt and the developer's context messages written as lines, each stamped handed over when Claude Code echoes it, the interrupt behind which an urgent message is written, or with nothing behind it to pause the task, and the end of the run read from the result line).
-- The agent tool endpoint (MCP over HTTP, sixteen tools):
+- The agent tool endpoint (MCP over HTTP, eighteen tools):
   - `ask`
   - `pull_request`
   - the docs tools `doc_write`, `doc_read`, `doc_list`
@@ -69,7 +75,10 @@ The daemon owns:
   - `edit_task` (a task's description, title, model, type and dependencies)
   - `ready_task` and `close_task` (a Backlog task made Ready, a task closed as Done or Dropped, as `switch task ready` and `switch task close [--drop]`; never the calling task)
   - `note`
+  - `answer_task` and `pass_to_developer` (a lead answers the open ask of a task it created, or passes it on to the developer with its recommendation; refused for any other caller and any other task)
 - The per-run tokens.
+- The wake of a lead that waits for its slices, on each poll: its `waiting` ask is answered by the daemon itself with the events of its slices, as the CI nudge answers an ask.
+  An ask that is with its lead, and a lead's `waiting` ask, send no notification; an ask passed on does.
 - Each task's git worktree (created, reused, removed), on its own branch (deleted after the worktree) or, for a type that hands back a doc, detached with no branch and removed with whatever is in it.
 - The check of registered pull requests that closes a task once its pull request is merged and nudges its agent when a check fails on it (answering the task's open ask itself).
 - The dismissal of an approval, in that check and written once (`dismiss` in `src/daemon/index.ts`): when the head is no longer the approved commit, or the pull request was closed without merging, the core removes the approval and writes the line, and the daemon notifies.
@@ -152,7 +161,7 @@ Its screens:
 - `CLI → Core → SQLite file`
 - `Daemon → Core`
 - `Daemon → claude process` (started by the daemon, then talked to through `src/daemon/channel.ts`: lines on its standard input, its output read)
-- `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, task_list, task_read, edit_task, ready_task, close_task and note tools, MCP over HTTP) → Core`
+- `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, task_list, task_read, edit_task, ready_task, close_task, note, answer_task and pass_to_developer tools, MCP over HTTP) → Core`
 - `Daemon → git` (worktrees, and the fetch and reading of a resolution's merge commit and its comparison with `git merge-tree`, through `src/daemon/git.ts`)
 - `Daemon → gh` (pull request state, head, base branch and checks, read, and one call that writes, the merge of an approved pull request at the approved commit, all through `src/daemon/github.ts`)
 - `Daemon → notifier program` (through `src/daemon/notify.ts`)
