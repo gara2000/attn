@@ -1,12 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useParams } from "react-router";
 import { approvePullRequest, editTask, isNotFound, taskQuery, typesQuery, withdrawApproval, type ConversationMessage, type TaskDetail } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { AddDependency, DependsOn, NeededBy, TaskLink } from "./Dependencies.js";
 import { AskKindBadge, BUTTON, Dismissal, MessageBox, PLAIN } from "./MessageBox.js";
-import { DeleteDoc } from "./DocView.js";
-import { writer } from "./DocsView.js";
+import { DocLink, DocViewer } from "./DocViewer.js";
 import { Markdown } from "./Markdown.js";
 import { StatePill, stateBar, stateCallout } from "./stateColour.js";
 import { actionsFor, ModelForm, MoveForm, RailActions, useOtherProjects } from "./TaskActions.js";
@@ -489,25 +488,6 @@ function Conversation({ task, now, draft }: { task: TaskDetail; now: number; dra
   );
 }
 
-/** The address with `doc` set to a doc's number, or taken out; the board's choices stay as they are. */
-function withDoc(search: string, doc: number | null): string {
-  const params = new URLSearchParams(search);
-  if (doc === null) params.delete("doc");
-  else params.set("doc", String(doc));
-  const rest = params.toString();
-  return rest === "" ? "" : `?${rest}`;
-}
-
-/** A link that opens a doc of the task in the viewer, over the page: the address gains `?doc=<n>`. */
-function DocLink({ doc, className, children }: { doc: { id: number }; className?: string; children: ReactNode }) {
-  const { search } = useLocation();
-  return (
-    <Link className={className} to={{ search: withDoc(search, doc.id) }} state={{ viewer: true }} preventScrollReset>
-      {children}
-    </Link>
-  );
-}
-
 function Docs({ task, now }: { task: TaskDetail; now: number }) {
   const docs = [...task.docs].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   return (
@@ -545,85 +525,6 @@ function DocsToRead({ task }: { task: TaskDetail }) {
         </span>
       ))}
     </p>
-  );
-}
-
-/**
- * The doc named by `?doc=<n>` in the address, over the page in the browser's own modal `<dialog>`
- * (focus kept inside, the page dimmed behind and, by index.css, not scrolling). Its header stays while
- * the text scrolls. ✕, Escape and a click outside close it, as Back does; a `doc` that is not one of
- * this task's shows nothing.
- */
-function DocViewer({ task }: { task: TaskDetail }) {
-  const location = useLocation();
-  const navigate = useNavigate();
-  const ref = useRef<HTMLDialogElement>(null);
-  const wanted = new URLSearchParams(location.search).get("doc");
-  const doc = task.docs.find((d) => String(d.id) === wanted) ?? null;
-  const opened = doc !== null;
-  useEffect(() => {
-    const dialog = ref.current;
-    if (dialog === null) return;
-    if (opened && !dialog.open) {
-      // jsdom has no showModal: there the dialog is only marked open.
-      if (typeof dialog.showModal === "function") dialog.showModal();
-      else dialog.setAttribute("open", "");
-    } else if (!opened && dialog.open) {
-      if (typeof dialog.close === "function") dialog.close();
-      else dialog.removeAttribute("open");
-    }
-  }, [opened]);
-  const close = () => {
-    // Opened by a click here: going back takes the entry off, so Back does not open it again.
-    if ((location.state as { viewer?: boolean } | null)?.viewer === true) void navigate(-1);
-    else void navigate({ search: withDoc(location.search, null) }, { replace: true, preventScrollReset: true });
-  };
-  return (
-    <dialog
-      ref={ref}
-      aria-label={doc?.title ?? "Doc"}
-      data-viewer
-      className="m-auto max-h-[90vh] w-[calc(100%-2rem)] max-w-4xl overflow-hidden rounded-lg border border-slate-300 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-900/50"
-      onCancel={(e) => {
-        e.preventDefault();
-        close();
-      }}
-      onClick={(e) => {
-        // A click on the backdrop lands on the dialog itself; one on its content, on the content.
-        if (e.target === e.currentTarget) close();
-      }}
-    >
-      {doc !== null && (
-        <div className="flex max-h-[90vh] flex-col">
-          <header className="shrink-0 border-b border-slate-200 px-5 py-3">
-            <div className="flex items-start gap-3">
-              <h2 className="min-w-0 flex-1 break-words text-lg font-semibold">{doc.title}</h2>
-              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-                {/* Editing returns here: the task page, viewer open, goes along with the link. */}
-                <Link
-                  className={PLAIN}
-                  to={`/docs/${doc.id}/edit`}
-                  state={{ back: `/tasks/${task.id}${withDoc(location.search, doc.id)}` }}
-                >
-                  Edit
-                </Link>
-                <DeleteDoc doc={doc} onDeleted={close} />
-                <button type="button" className={PLAIN} aria-label="Close" title="Close (Esc)" onClick={close}>
-                  ✕
-                </button>
-              </div>
-            </div>
-            <p className="mt-1 text-sm text-slate-500">
-              doc {doc.id} · last written by <span data-field="written-by">{writer(doc.writtenBy)}</span>,{" "}
-              <time dateTime={doc.updatedAt}>{local(doc.updatedAt)}</time>
-            </p>
-          </header>
-          <div data-field="doc-body" className="min-h-0 overflow-y-auto overscroll-contain px-5 py-4">
-            <Markdown text={doc.body} />
-          </div>
-        </div>
-      )}
-    </dialog>
   );
 }
 
@@ -1057,7 +958,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
           <Conversation task={task} now={now} draft={draft} />
         </Section>
       </div>
-      <DocViewer task={task} />
+      <DocViewer docs={task.docs} />
     </article>
   );
 }

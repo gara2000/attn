@@ -536,7 +536,7 @@ A message's hand-over, a note, a pause and a resume show within a few seconds, w
 
 **Attention** in the header opens the queue (`http://127.0.0.1:4747/attention`): every ask waiting for you and every task you paused, oldest first, across all projects.
 Each ask shows its task (`demo#12`, its title as on the board, a link to the task page), the ask's kind as a small label, how long ago it was asked, and the question rendered from Markdown.
-Under the question come the task's docs (its plan, its findings), newest first, each folded under its title, who last wrote it and when: a click unfolds it in place, rendered from Markdown, so you can read what the ask is about and answer without leaving the queue.
+Under the question come the task's docs (its plan, its findings), newest first, each named with who last wrote it and when: a click opens it in the viewer over the queue, as on a task page (see Docs in the page, below), so you can read what the ask is about and answer without leaving the queue.
 An empty queue says "Nothing is waiting for you."
 Above the queue, four choices narrow it to one kind of ask, each with how many wait: **All (5)**, **Question (2)**, **Plan (2)**, **Handback (1)**, so you can take the quick ones in a row (every plan approval, say).
 The queue stays oldest first, the choice is kept in the address (`/attention?kind=plan`), and a kind with nothing waiting says so ("No plan is waiting for you.").
@@ -684,6 +684,7 @@ The list follows changes by itself: a doc written by an agent or from the comman
   **✕**, Escape or a click outside closes it, and the task page is where it was, scroll position included.
   The open doc is in the address (`/tasks/12?doc=4`, beside the board's choices): the browser's Back closes it, a reload keeps it open, and the address can be pasted; a number that is not a doc of that task shows the task page alone.
   **Edit** comes back to the task page with the doc open; **Delete**, once confirmed in the header, closes the viewer.
+- On the Attention queue, a waiting task's doc opens in the same viewer over the queue (`/attention?doc=4`, beside the chosen kind), closed the same ways; what you typed in a box stays, and **Edit** comes back to the queue with the doc open.
 - **New doc** writes a project doc: a title, the text as Markdown in a plain box, and **Preview** to see it rendered before saving (the preview is made in the page; nothing is sent).
   **Save** opens the new doc.
 - **Edit** opens the same box with the doc's title and text, a doc an agent wrote included; saving makes you its last writer.

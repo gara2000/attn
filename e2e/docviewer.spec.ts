@@ -111,3 +111,22 @@ test("the docs are named beside the answer box, and what was typed there stays w
   await expect(viewer(page)).toBeHidden();
   await expect(waiting.getByRole("textbox")).toHaveValue("Looks right, go ahead.");
 });
+
+test("on the Attention queue a doc opens in the same viewer over the queue, and Escape closes it", async ({ page }) => {
+  const problems = watch(page);
+  await page.goto(`${daemon.url}/attention`);
+  const entry = page.locator(`[data-ask^="${id}-"]`);
+  await expect(entry).toBeVisible({ timeout: 10_000 });
+  await entry.getByRole("textbox").fill("half an answer");
+  await entry.locator("[data-field=docs]").getByRole("link", { name: "Plan" }).click();
+  await expect(viewer(page)).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/attention\\?doc=${plan}$`));
+  await viewer(page).locator("[data-field=doc-body]").evaluate((e) => e.scrollTo(0, e.scrollHeight));
+  await expect(viewer(page).getByText("Step 150 of the plan.")).toBeInViewport();
+  await expect(viewer(page).getByRole("heading", { level: 2, name: "Plan" })).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expect(viewer(page)).toBeHidden();
+  await expect(page).toHaveURL(new RegExp(`/attention$`));
+  await expect(entry.getByRole("textbox")).toHaveValue("half an answer");
+  expect(problems).toEqual([]);
+});
