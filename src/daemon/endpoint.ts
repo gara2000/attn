@@ -15,6 +15,8 @@ import {
   NotYourSliceError,
   NoSliceAskError,
   AskPassedOnError,
+  SliceApprovedError,
+  SlicesLeftWaitingError,
   EmptyRecommendationError,
   EmptyAnswerError,
   NoAgentWorkingError,
@@ -458,6 +460,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           err instanceof EmptyQuestionError ||
           err instanceof WaitingNotLeadError ||
           err instanceof SlicesUnansweredError ||
+          err instanceof SlicesLeftWaitingError ||
           err instanceof DecisionsError;
         if (!refused) throw err;
         return { content: [{ type: "text", text: err.message }], isError: true };
@@ -832,6 +835,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
     err instanceof NotYourSliceError ||
     err instanceof NoSliceAskError ||
     err instanceof AskPassedOnError ||
+    err instanceof SliceApprovedError ||
     err instanceof NoAgentWorkingError ||
     err instanceof EmptyAnswerError ||
     err instanceof EmptyRecommendationError
