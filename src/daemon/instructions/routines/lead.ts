@@ -7,6 +7,7 @@ import { ASK_ROUNDS } from "../blocks/ask-rounds.js";
 import { CREATE_AND_RELEASE } from "../blocks/create-and-release.js";
 import { CUT_BRIEF_SLICES } from "../blocks/cut-brief-slices.js";
 import { DRAW_BOUNDARIES } from "../blocks/draw-boundaries.js";
+import { FOLLOW_MERGES } from "../blocks/follow-merges.js";
 import { groundBlock } from "../blocks/ground.js";
 import { HAND_BACK_BRIEF } from "../blocks/hand-back-brief.js";
 import { LIST_DECISIONS } from "../blocks/list-decisions.js";
@@ -15,6 +16,7 @@ import { READ_RULES } from "../blocks/read-rules.js";
 import { WAIT_FOR_SLICES } from "../blocks/wait-for-slices.js";
 import { RECORD_REASONS } from "../blocks/record-reasons.js";
 import { REHEARSE } from "../blocks/rehearse.js";
+import { REPORT_FAILURES } from "../blocks/report-failures.js";
 import { WRITE_CONTRACTS } from "../blocks/write-contracts.js";
 
 const GROUND_FEATURE = groundBlock({
@@ -31,9 +33,10 @@ export const BRIEF_HEADINGS =
 // it, agree the outcome and the boundaries, take the decisions with their reasons, cut
 // the slices and write a contract for each, agree the delegation, list the unknowns,
 // rehearse and have the Brief approved, then create the slices and release those that
-// depend on nothing. Then it stays (decisions 5 to 12): it waits for its slices on an
-// ask of kind `waiting`, answers each of their asks or passes it on, and waits again;
-// it hands back when the developer asks. In a git repository it runs in a worktree with
+// depend on nothing. Then it stays (decisions 3 to 15): it waits for its slices on an
+// ask of kind `waiting`, answers each of their asks or passes it on, revises and
+// releases after each merge, reports a failed or dropped slice, and waits again; it
+// hands back once every slice is Done. In a git repository it runs in a worktree with
 // no branch.
 export const LEAD_ROUTINE: Routine = {
   opening: ({ worktree, stepOf }) =>
@@ -58,8 +61,10 @@ export const LEAD_ROUTINE: Routine = {
     CREATE_AND_RELEASE,
     WAIT_FOR_SLICES,
     ANSWER_SLICES,
+    FOLLOW_MERGES,
+    REPORT_FAILURES,
     HAND_BACK_BRIEF,
   ],
   closing: ({ stepOf }) =>
-    `You do not release the slices that depend on others yet: the developer does, or tells you to (\`ready_task\`). If the developer's answer to a hand-back asks for more, revise the Brief, change the slices that have not started with \`edit_task\` (\`mcp__switch__edit_task\`), and wait again as in step ${stepOf(WAIT_FOR_SLICES)}. Never approve a pull request, close a slice, widen the scope or reverse a recorded decision. Never commit, push or open a pull request.`,
+    `If the developer's answer to a hand-back asks for more, revise the Brief, change the slices that have not started with \`edit_task\` (\`mcp__switch__edit_task\`), and wait again as in step ${stepOf(WAIT_FOR_SLICES)}. Never approve a pull request, close a slice, widen the scope or reverse a recorded decision. Never commit, push or open a pull request.`,
 };

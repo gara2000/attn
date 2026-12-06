@@ -1204,8 +1204,10 @@ export class TaskAlreadyClosedError extends Error {
 }
 
 // Close a task no agent is running on (Backlog, Attention, Ready or Failed) as Done or
-// Dropped. Only the state changes: its asks, session id and failure reason stay.
-export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome): Task {
+// Dropped. Only the state changes: its asks, session id and failure reason stay. Its
+// lead, if it has one, is told (ADR 0010, decision 10): `merged` when the daemon closes
+// it for a merged pull request (`options.merged`), else `closed` or `dropped`.
+export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome, options: { merged?: boolean } = {}): Task {
   db.exec("BEGIN IMMEDIATE");
   try {
     const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(id) as
@@ -1219,6 +1221,7 @@ export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome): 
     const row = db
       .prepare(`UPDATE tasks SET ${setState("?")} WHERE id = ? RETURNING ${COLUMNS}`)
       .get(outcome, id) as unknown as TaskRow;
+    recordLeadEvent(db, id, outcome === "dropped" ? "dropped" : options.merged === true ? "merged" : "closed");
     db.exec("COMMIT");
     return toTask(row);
   } catch (err) {
@@ -1768,6 +1771,7 @@ export function failTask(db: DatabaseSync, id: number, reason: string): boolean 
       .run(reason, id);
     if (Number(r.changes) === 0) return false;
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(id, FAILED_LINE_START + reason);
+    recordLeadEvent(db, id, "failed");
     return true;
   });
 }
@@ -2084,6 +2088,26 @@ export class SlicesUnansweredError extends Error {
   }
 }
 
+/** What a lead was told about a slice and must act on before it waits again, by kind. */
+const UNHANDLED_ACTION: Partial<Record<LeadEventKind, string>> = {
+  merged: "merged, and a slice that depends on it is unblocked but not released",
+  closed: "closed Done, and a slice that depends on it is unblocked but not released",
+  failed: "failed and is still Failed",
+  dropped: "dropped, and a slice still in the Backlog depends on it",
+};
+
+/** A lead that would wait while a merge, a failure or a drop it was told of still needs it, and it has not asked the developer since. */
+export class SlicesLeftWaitingError extends Error {
+  constructor(left: readonly { id: number; project: string; kind: LeadEventKind }[]) {
+    const names = left.map((l) => `${l.project}#${l.id} ${UNHANDLED_ACTION[l.kind] ?? l.kind}`).join("; ");
+    super(
+      `Not recorded: you were told of ${left.length === 1 ? "an event" : "events"} you have not acted on: ${names}. ` +
+        "After a merge, revise and release (ready_task) each slice whose dependencies are all Done, or ask the developer with kind plan when the revision changes what was agreed; report a failed slice, and ask what to do with the slices that depend on a dropped one, with ask on your own task. Then wait again.",
+    );
+    this.name = "SlicesLeftWaitingError";
+  }
+}
+
 export class AskAlreadyOpenError extends Error {
   constructor(taskId: number) {
     super(
@@ -2166,6 +2190,8 @@ export function askDeveloper(
     if (kind === "waiting") {
       const left = slicesLeftUnanswered(db, taskId);
       if (left.length > 0) throw new SlicesUnansweredError(left);
+      const unhandled = eventsLeftUnhandled(db, taskId);
+      if (unhandled.length > 0) throw new SlicesLeftWaitingError(unhandled);
     }
     const type = kind === "handback" ? taskType(task.type) : undefined;
     if (type !== undefined && reason === undefined && !delivered(db, taskId, type.handsBack)) {
@@ -2200,7 +2226,9 @@ export function askDeveloper(
        WHERE task_id = ? AND answers IS NOT NULL AND delivered_at IS NULL`,
     ).run(taskId);
     db.prepare(`UPDATE tasks SET ${setState("'attention'")} WHERE id = ?`).run(taskId);
-    if (kind !== "waiting") recordLeadEvent(db, taskId, "asked", row.id);
+    // An ask of a task that waits to merge (the hand-back after the merge queue's
+    // resolution) is not its lead's: the merge queue deals with it, and its approval stays.
+    if (kind !== "waiting" && !waitsToMerge(db, taskId)) recordLeadEvent(db, taskId, "asked", row.id);
     db.exec("COMMIT");
     return toAsk(row);
   } catch (err) {
@@ -2867,18 +2895,28 @@ const LEAD_WAITS = (l: string): string =>
 // The names of the types that lead, as SQL: they are constants of the core, never input.
 const LEAD_TYPES_SQL = LEAD_TYPES.map((name) => `'${name}'`).join(", ");
 
+// A task named `l` is a lead that can act on its slices' asks (ADR 0010, decision 12, as
+// changed by the developer on 6 Dec 2026): Doing, Ready, or in Attention on an open ask
+// of its own of kind `waiting`, `question` or `plan`: what it asks the developer is
+// answered, and it then waits again and is told. Paused (no open ask), on a `handback`,
+// failed or closed, it cannot.
+const LEAD_CAN_ACT = (l: string): string =>
+  `(${l}.state IN ('doing', 'ready') OR (${l}.state = 'attention' AND EXISTS (
+     SELECT 1 FROM messages q WHERE q.task_id = ${l}.id AND ${OPEN_Q} AND q.ask_kind IN ('waiting', 'question', 'plan'))))`;
+
 // The rule of an ask that is with its task's lead (ADR 0010, decision 12), on a task
-// named `t`: it is in Attention with an open ask that was not passed on, and it was
-// created (not filed as triage) by a lead that can act: Doing, Ready, or waiting for its
-// slices. It is a condition, not a state: a lead that failed, is paused, waits on the
-// developer for an ask of its own or is closed makes it false, and the ask is the
-// developer's again. Every list of what waits for the developer leaves such a task out,
-// and this is the one place that says which.
+// named `t`: it is in Attention with an open ask that was not passed on, it does not
+// wait to merge (`WAITS_TO_MERGE`: the merge queue deals with it), and it was created
+// (not filed as triage) by a lead that can act (`LEAD_CAN_ACT`). It is a condition, not
+// a state: a lead that failed, is paused, hands back or is closed makes it false, and
+// the ask is the developer's again. Every list of what waits for the developer leaves
+// such a task out, and this is the one place that says which.
 const WAITS_FOR_LEAD = `(t.state = 'attention' AND t.triage = 0
   AND EXISTS (SELECT 1 FROM messages q WHERE q.task_id = t.id AND ${OPEN_Q} AND q.passed_at IS NULL
               AND COALESCE(q.ask_kind, 'question') <> 'waiting')
+  AND NOT ${WAITS_TO_MERGE}
   AND EXISTS (SELECT 1 FROM tasks l WHERE l.id = t.created_by AND l.type IN (${LEAD_TYPES_SQL})
-              AND (l.state IN ('doing', 'ready') OR ${LEAD_WAITS("l")})))`;
+              AND ${LEAD_CAN_ACT("l")}))`;
 
 // A task's name for a line: its number and its project's name.
 function taskLabelOf(db: DatabaseSync, id: number): { id: number; project: string } {
@@ -2971,13 +3009,23 @@ export function listSlices(db: DatabaseSync, leadId: number): Slice[] {
   return rows.map((r) => ({ ...toRef(r), withLead: r.with_lead === 1, approved: r.approved === 1, held: r.held === 1 }));
 }
 
-/** What a lead is told happened to a task it created: its agent asked, or the developer answered its ask themselves. */
-export type LeadEventKind = "asked" | "answered";
+/**
+ * What a lead is told happened to a task it created: its agent asked, the developer
+ * answered its ask themselves, its pull request was merged (the task closed Done by it),
+ * it failed, or the developer closed it as Done or Dropped.
+ */
+export type LeadEventKind = "asked" | "answered" | "merged" | "failed" | "closed" | "dropped";
+
+// The kinds that wake a waiting lead by themselves: all but the developer's own answer,
+// which is told with the next wake.
+const WAKING_KINDS_SQL = "('asked', 'merged', 'failed', 'closed', 'dropped')";
+const WAKING_KINDS: readonly LeadEventKind[] = ["asked", "merged", "failed", "closed", "dropped"];
 
 // Record, for the lead of task `sliceId`, that something happened to it: nothing when
 // the task was not created by a lead, was filed as triage, or its lead is closed.
-// `messageId` is the question asked, or the answer given. Inside the caller's transaction.
-function recordLeadEvent(db: DatabaseSync, sliceId: number, kind: LeadEventKind, messageId: number): void {
+// `messageId` is the question asked, or the answer given; none for the other kinds.
+// Inside the caller's transaction.
+function recordLeadEvent(db: DatabaseSync, sliceId: number, kind: LeadEventKind, messageId: number | null = null): void {
   const lead = db
     .prepare(
       `SELECT l.id, l.type FROM tasks t JOIN tasks l ON l.id = t.created_by
@@ -2997,10 +3045,46 @@ function slicesLeftUnanswered(db: DatabaseSync, leadId: number): { id: number; p
        FROM messages q JOIN tasks t ON t.id = q.task_id JOIN projects p ON p.id = t.project_id
        WHERE t.created_by = ? AND t.triage = 0 AND t.state = 'attention' AND ${OPEN_Q} AND q.passed_at IS NULL
          AND EXISTS (SELECT 1 FROM lead_events e WHERE e.message_id = q.id AND e.kind = 'asked' AND e.told_at IS NOT NULL)
+         AND NOT ${WAITS_TO_MERGE}
        ORDER BY q.id ASC`,
     )
     .all(leadId) as { id: number; task_id: number; seq: number; project: string }[];
   return rows.map((r) => ({ id: r.task_id, project: r.project, label: `${r.task_id}-${r.seq}` }));
+}
+
+// What a lead was told and must still act on before it waits again (ADR 0010, decisions
+// 14 and the smaller points): a slice merged, or closed Done, that leaves a Backlog task
+// of the lead whose dependencies are all Done, not released; a slice that failed and is
+// still Failed; a slice dropped that a Backlog task of the lead depends on. Asking the
+// developer (kind `question` or `plan`) after being told is acting on it too, so that
+// the developer can say to leave things as they are.
+function eventsLeftUnhandled(db: DatabaseSync, leadId: number): { id: number; project: string; kind: LeadEventKind }[] {
+  const mine = "s.created_by = e.lead_id AND s.triage = 0 AND s.state = 'backlog'";
+  const rows = db
+    .prepare(
+      `SELECT e.slice_id, e.kind, p.name AS project
+       FROM lead_events e JOIN tasks t ON t.id = e.slice_id JOIN projects p ON p.id = t.project_id
+       WHERE e.lead_id = ? AND e.told_at IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.task_id = e.lead_id AND a.kind = 'question'
+                         AND a.ask_kind IN ('question', 'plan') AND a.created_at >= e.told_at)
+         AND (
+           (e.kind IN ('merged', 'closed') AND EXISTS (
+              SELECT 1 FROM tasks s JOIN task_dependencies x ON x.task_id = s.id AND x.depends_on = e.slice_id
+              WHERE ${mine} AND NOT EXISTS (SELECT 1 FROM task_dependencies y JOIN tasks b ON b.id = y.depends_on
+                                             WHERE y.task_id = s.id AND b.state <> 'done')))
+           OR (e.kind = 'failed' AND t.state = 'failed')
+           OR (e.kind = 'dropped' AND EXISTS (
+              SELECT 1 FROM tasks s JOIN task_dependencies x ON x.task_id = s.id AND x.depends_on = e.slice_id WHERE ${mine})))
+       ORDER BY e.id ASC`,
+    )
+    .all(leadId) as { slice_id: number; kind: LeadEventKind; project: string }[];
+  const seen = new Set<string>();
+  return rows.flatMap((r) => {
+    const key = `${r.slice_id} ${r.kind}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{ id: r.slice_id, project: r.project, kind: r.kind }];
+  });
 }
 
 /** One thing a lead is told at its wake, read when it is told: what its ask and its answer are by then. */
@@ -3008,26 +3092,30 @@ export interface LeadEvent {
   id: number;
   kind: LeadEventKind;
   createdAt: string;
-  /** The task it happened to, as it is now. */
-  slice: { id: number; project: string; title: string; state: TaskState };
-  /** The ask: the one asked, or the one the developer answered. */
-  ask: { label: string; kind: AskKind; question: string; passedAt: string | null };
+  /** The task it happened to, as it is now; `waitsToMerge`: its pull request is approved and it waits to merge. */
+  slice: { id: number; project: string; title: string; state: TaskState; failureReason: string | null; waitsToMerge: boolean };
+  /** For `asked` and `answered`, the ask: the one asked, or the one the developer answered; null for the other kinds. */
+  ask: { label: string; kind: AskKind; question: string; passedAt: string | null } | null;
   /**
    * The ask's answer: for `answered`, the developer's; for `asked`, the one it got
    * before the lead was told (the developer's, or Switch's own), null while it is open.
    */
   answer: string | null;
+  /** The task's merged pull requests, by link, oldest first. */
+  merged: string[];
 }
 
 // The events of lead `leadId` it has not been told, oldest first. Inside the caller's transaction.
 function untoldEvents(db: DatabaseSync, leadId: number): LeadEvent[] {
   const rows = db
     .prepare(
-      `SELECT e.id, e.kind, e.created_at, t.id AS slice_id, t.title, t.description, t.state, p.name AS project,
-              q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.passed_at,
-              (SELECT d.body FROM messages d WHERE d.answers = q.id) AS answer
+      `SELECT e.id, e.kind, e.created_at, t.id AS slice_id, t.title, t.description, t.state, t.failure_reason, p.name AS project,
+              ${WAITS_TO_MERGE} AS waits_to_merge,
+              q.id AS ask_id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.passed_at,
+              (SELECT d.body FROM messages d WHERE d.answers = q.id) AS answer,
+              (SELECT json_group_array(url) FROM (SELECT url FROM pull_requests r WHERE r.task_id = t.id AND r.state = 'merged' ORDER BY r.id)) AS merged
        FROM lead_events e JOIN tasks t ON t.id = e.slice_id JOIN projects p ON p.id = t.project_id
-       JOIN messages m ON m.id = e.message_id JOIN messages q ON q.id = COALESCE(m.answers, m.id)
+       LEFT JOIN messages m ON m.id = e.message_id LEFT JOIN messages q ON q.id = COALESCE(m.answers, m.id)
        WHERE e.lead_id = ? AND e.told_at IS NULL ORDER BY e.id ASC`,
     )
     .all(leadId) as unknown as {
@@ -3038,30 +3126,46 @@ function untoldEvents(db: DatabaseSync, leadId: number): LeadEvent[] {
     title: string | null;
     description: string;
     state: TaskState;
+    failure_reason: string | null;
     project: string;
+    waits_to_merge: number;
+    ask_id: number | null;
     task_id: number;
     seq: number;
     question: string;
     ask_kind: AskKind;
     passed_at: string | null;
     answer: string | null;
+    merged: string;
   }[];
   return rows.map((r) => ({
     id: r.id,
     kind: r.kind,
     createdAt: r.created_at,
-    slice: { id: r.slice_id, project: r.project, title: taskName(r), state: r.state },
-    ask: { label: `${r.task_id}-${r.seq}`, kind: r.ask_kind, question: r.question, passedAt: r.passed_at },
+    slice: {
+      id: r.slice_id,
+      project: r.project,
+      title: taskName(r),
+      state: r.state,
+      failureReason: r.failure_reason,
+      waitsToMerge: r.waits_to_merge === 1,
+    },
+    ask: r.ask_id === null ? null : { label: `${r.task_id}-${r.seq}`, kind: r.ask_kind, question: r.question, passedAt: r.passed_at },
     answer: r.answer,
+    merged: JSON.parse(r.merged) as string[],
   }));
 }
 
-/** The leads to wake: each waits for its slices (`leadWaits`) and one of its tasks asked since it was last told. */
+/**
+ * The leads to wake: each waits for its slices (`leadWaits`) and something happened to
+ * one of its tasks since it was last told (asked, merged, failed, closed or dropped; the
+ * developer's own answer to one does not wake it).
+ */
 export function leadsToWake(db: DatabaseSync): number[] {
   const rows = db
     .prepare(
       `SELECT t.id FROM tasks t WHERE ${LEAD_WAITS("t")}
-         AND EXISTS (SELECT 1 FROM lead_events e WHERE e.lead_id = t.id AND e.told_at IS NULL AND e.kind = 'asked')
+         AND EXISTS (SELECT 1 FROM lead_events e WHERE e.lead_id = t.id AND e.told_at IS NULL AND e.kind IN ${WAKING_KINDS_SQL})
        ORDER BY t.id ASC`,
     )
     .all() as { id: number }[];
@@ -3072,8 +3176,8 @@ export function leadsToWake(db: DatabaseSync): number[] {
 // `waiting` ask with `answer(events)`, the events being everything it has not been told,
 // oldest first, the task going to Ready as for any answer, and stamp those events told,
 // together or not at all. Nothing is done, and undefined returned, when the lead no
-// longer waits or none of its tasks asked: the developer's own answer to a slice is told
-// with the next ask, and does not wake it.
+// longer waits or nothing that wakes it happened: the developer's own answer to a slice
+// is told with the next event, and does not wake it.
 export function wakeLead(
   db: DatabaseSync,
   leadId: number,
@@ -3088,7 +3192,7 @@ export function wakeLead(
       .get(leadId) as { id: number; task_id: number; seq: number } | undefined;
     if (ask === undefined) return undefined;
     const events = untoldEvents(db, leadId);
-    if (!events.some((e) => e.kind === "asked")) return undefined;
+    if (!events.some((e) => WAKING_KINDS.includes(e.kind))) return undefined;
     const text = answer(events).trim();
     if (text === "") throw new EmptyAnswerError();
     storeAnswer(db, ask, text);
@@ -3141,6 +3245,16 @@ export class AskPassedOnError extends Error {
   }
 }
 
+/** A lead's tool called on a task whose pull request the developer approved meanwhile: it waits to merge, and an answer would withdraw the approval. */
+export class SliceApprovedError extends Error {
+  constructor(task: { id: number; project: string }, label: string) {
+    super(
+      `Refused: the developer approved the pull request of ${task.project}#${task.id} and it waits to merge, so ask ${label} is no longer yours: an answer would withdraw the approval. Nothing was changed.`,
+    );
+    this.name = "SliceApprovedError";
+  }
+}
+
 export class EmptyRecommendationError extends Error {
   constructor() {
     super("The recommendation is empty. Write what you recommend and why you did not answer yourself.");
@@ -3164,6 +3278,7 @@ function sliceAskOf(db: DatabaseSync, leadId: number, taskId: number, tool: Lead
     throw new NoSliceAskError(task, asks.length === 0 ? undefined : askLabel(asks[asks.length - 1]!));
   }
   if (ask.passedAt !== null) throw new AskPassedOnError(task, askLabel(ask));
+  if (waitsToMerge(db, taskId)) throw new SliceApprovedError(task, askLabel(ask));
   return { task, ask };
 }
 

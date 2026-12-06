@@ -98,6 +98,11 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
 const bare = (more: Partial<TaskDetail> = {}) =>
   detail({ dir: null, worktree: null, branch: null, model: null, situation: "notRunning", conversation: [], docs: [], pullRequests: [], ...more });
 
+const TYPES = [
+  { name: "builder", icon: "👷", handsBack: "a pull request" },
+  { name: "fixer", icon: "🔧", handsBack: "a pull request" },
+];
+
 const PROJECTS = [
   { name: "default", isDefault: true, openTasks: 0 },
   { name: "demo", isDefault: false, openTasks: 1 },
@@ -207,6 +212,7 @@ describe("Task", () => {
     expect(shown).toEqual({
       Project: "demo",
       Model: "haiku",
+      Type: "builder",
       Branch: "switch/task-12",
       Created: new Date(ago(600)).toLocaleString(),
     });
@@ -235,7 +241,7 @@ describe("Task", () => {
   it("leaves out the details not recorded", () => {
     renderTask(bare());
     expect(section("Details").querySelector("details")).toBeNull();
-    expect([...section("Details").querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["Project", "Model", "Created"]);
+    expect([...section("Details").querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["Project", "Model", "Type", "Created"]);
     // No model given: the default, said so.
     expect(section("Details").querySelectorAll("dd")[1]?.textContent).toBe("default✎");
   });
@@ -756,6 +762,7 @@ describe("the rail's actions and the details' edits", () => {
   function renderWithPosts(task: TaskDetail, answer: () => Response = () => Response.json({ id: task.id, project: task.project, state: task.state })) {
     const posts: { path: string; body: unknown }[] = [];
     vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      if (path === "/api/types") return Response.json(TYPES);
       if (init?.method !== "POST") return Response.json(PROJECTS);
       posts.push({ path, body: JSON.parse(String(init.body)) });
       return answer();
@@ -892,6 +899,22 @@ describe("the rail's actions and the details' edits", () => {
     cleanup();
     renderWithPosts(bare({ state: "done" }));
     expect(screen.queryByRole("button", { name: "Change the model" })).toBeNull();
+  });
+
+  it("changes the type of a Backlog task with the ✎ beside it; in any other state there is no ✎ for it", async () => {
+    const posts = renderWithPosts(bare({ state: "backlog" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change the type" }));
+    const field = within(section("Details")).getByRole("combobox", { name: "Type" }) as HTMLSelectElement;
+    expect(field.value).toBe("builder");
+    await within(field).findByRole("option", { name: "🔧 fixer" });
+    fireEvent.change(field, { target: { value: "fixer" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/edit", body: { type: "fixer" } }]));
+    for (const state of ["ready", "doing", "attention", "failed", "done", "dropped"] as const) {
+      cleanup();
+      renderWithPosts(bare({ state }));
+      expect(screen.queryByRole("button", { name: "Change the type" }), state).toBeNull();
+    }
   });
 
   it("moves the task with the ✎ beside Project, to one of the other active projects", async () => {

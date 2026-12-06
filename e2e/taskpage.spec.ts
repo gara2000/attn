@@ -129,3 +129,15 @@ test("actions are grouped: one filled next step, closing under it, project and m
   await expect(page.locator("header h1")).toHaveText(`elsewhere#${n}`);
   expect(daemon.sw("task", "list", "--all")).toContain(`elsewhere#${n}`);
 });
+
+test("a Backlog task's type is changed with the ✎ beside Type in the details", async ({ page }) => {
+  const n = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--type", "investigator", "--backlog", "Change my type"))![1]);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${daemon.url}/tasks/${n}`);
+  const details = page.getByRole("region", { name: "Details" });
+  await details.getByRole("button", { name: "Change the type" }).click();
+  await details.getByRole("combobox", { name: "Type" }).selectOption("designer");
+  await details.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("header [data-field=type]")).toContainText("designer");
+  expect(daemon.sw("task", "show", String(n))).toContain("designer");
+});
