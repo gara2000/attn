@@ -15,7 +15,7 @@ let dir: string;
 let report: string;
 let runner: ChildProcess | undefined;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "switch-leaks-"));
+  dir = mkdtempSync(join(tmpdir(), "attn-leaks-"));
   report = join(dir, "report.json");
 });
 afterEach(() => {
@@ -26,7 +26,7 @@ afterEach(() => {
 /** The run as a developer starts it: without what this run put in the environment. */
 function run(command: string[], leak: string) {
   const env: NodeJS.ProcessEnv = { ...process.env, LEAK: leak, LEAK_REPORT: report, LEAK_OUTPUT: join(dir, "output"), NO_COLOR: "1" };
-  for (const k of Object.keys(env)) if (/^(VITEST|SWITCH_RUN_HOME|SWITCH_TEST_DAEMONS|SWITCH_HOME|NODE_OPTIONS|FORCE_COLOR|GITHUB_)/.test(k)) delete env[k];
+  for (const k of Object.keys(env)) if (/^(VITEST|ATTN_RUN_HOME|ATTN_TEST_DAEMONS|ATTN_HOME|NODE_OPTIONS|FORCE_COLOR|GITHUB_)/.test(k)) delete env[k];
   const child = spawn(process.execPath, command, { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
   runner = child;
   let out = "";
@@ -111,7 +111,7 @@ describe("the daemons end-to-end tests start", { timeout: 60_000 }, () => {
   it("are stopped when they do not come up", async () => {
     const { code, out } = await run(PLAYWRIGHT, "never up").ended;
     expect(code).toBe(1);
-    expect(out).not.toContain("The tests left"); // stopped by startSwitch, not found at the run's end
+    expect(out).not.toContain("The tests left"); // stopped by startAttn, not found at the run's end
     expectNothingLeft();
   });
 

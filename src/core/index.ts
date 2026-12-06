@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { env, newOrOld } from "./env.js";
 import { checkDecisions, composeAnswer, PicksError, type Decision, type Picks } from "./decisions.js";
 import { ADR_PREFIX, BRIEF_DOC, DECISION_DOC, deliverableName, FINDINGS_DOC, RENAMED_TYPES, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
 
@@ -29,7 +30,7 @@ export interface Task {
   worktree: string | null;
   /** The worktree's branch; cleared once the daemon deletes it, after the worktree. */
   branch: string | null;
-  /** The model the agent runs on, as given to `create`; null: SWITCH_MODEL, else Claude Code's default. */
+  /** The model the agent runs on, as given to `create`; null: ATTN_MODEL, else Claude Code's default. */
   model: string | null;
   /** The name of the project the task belongs to. */
   project: string;
@@ -223,7 +224,7 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE pull_requests ADD COLUMN nudged_head TEXT;
    ALTER TABLE pull_requests ADD COLUMN nudges INTEGER NOT NULL DEFAULT 0`,
   // A task's conversation (ADR 0006): one ordered list of messages, in id order.
-  // Kinds: the agent's questions (ask) and notes, the developer's messages, Switch's
+  // Kinds: the agent's questions (ask) and notes, the developer's messages, attn's
   // own lines. A developer message records the question it answers (NULL: context)
   // and when it was handed to the agent. A question is open while no message answers
   // it; the first trigger keeps one open question per task, as the unique index on
@@ -311,7 +312,7 @@ const MIGRATIONS: string[] = [
    DROP TRIGGER messages_fixed;
    CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions, urgent, resumes ON messages
    BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END`,
-  // The type of a task (ADR 0008): the name of one of the types built into Switch, or
+  // The type of a task (ADR 0008): the name of one of the types built into attn, or
   // NULL for none. The store does not list the types, so it does not check the name.
   `ALTER TABLE tasks ADD COLUMN type TEXT`,
   // A sighting: the agent of another task saw a triage task's problem again and said
@@ -381,25 +382,36 @@ const MIGRATIONS: string[] = [
    BEGIN SELECT RAISE(ABORT, 'a task has a type'); END`,
 ];
 
-export function switchHome(): string {
-  return process.env.SWITCH_HOME || join(homedir(), ".switch");
+/**
+ * The data directory: ATTN_HOME (else ATTN_HOME), else ~/.attn, or an existing
+ * ~/.switch used in place when there is no ~/.attn.
+ */
+export function attnHome(vars: NodeJS.ProcessEnv = process.env, home = homedir()): string {
+  return env("HOME", vars) || newOrOld(home, ".attn", ".switch");
 }
 
 /**
  * The file that makes a directory an agent's home: the daemon gives each agent a
- * directory holding it as its SWITCH_HOME, and the CLI refuses to work in one, so an
- * agent cannot change the live data (agents use the MCP tools).
+ * directory holding it as its ATTN_HOME, and the CLI refuses to work in one, so an
+ * agent cannot change the live data (agents use the MCP tools). The old name, written
+ * by a daemon of a build from before the rename, is recognised too.
  */
-export const AGENT_HOME_MARKER = ".switch-agent-home";
+export const AGENT_HOME_MARKER = ".attn-agent-home";
+const OLD_AGENT_HOME_MARKER = ".switch-agent-home";
 
 export function isAgentHome(home: string): boolean {
-  return existsSync(join(home, AGENT_HOME_MARKER));
+  return existsSync(join(home, AGENT_HOME_MARKER)) || existsSync(join(home, OLD_AGENT_HOME_MARKER));
+}
+
+/** The database file in `home`: attn.db, or an existing switch.db used in place when there is no attn.db. */
+export function databasePath(home: string): string {
+  return newOrOld(home, "attn.db", "switch.db");
 }
 
 export function openDatabase(): DatabaseSync {
-  const home = switchHome();
+  const home = attnHome();
   mkdirSync(home, { recursive: true });
-  const db = new DatabaseSync(join(home, "switch.db"), { timeout: 5000 });
+  const db = new DatabaseSync(databasePath(home), { timeout: 5000 });
   db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA foreign_keys = ON");
   try {
@@ -413,7 +425,8 @@ export function openDatabase(): DatabaseSync {
 
 /** How many copies of the database, taken before schema changes, are kept. */
 const KEPT_BACKUPS = 5;
-const BACKUP_NAME = /^switch-v\d+-(\d{8}T\d{9}Z)\.db$/;
+// New copies are named attn-v…; those named switch-v… before the rename are kept, and counted.
+const BACKUP_NAME = /^(?:attn|switch)-v\d+-(\d{8}T\d{9}Z)\.db$/;
 
 function migrate(db: DatabaseSync, home: string): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number };
@@ -449,7 +462,7 @@ function backUp(db: DatabaseSync, home: string, version: number): string {
   const dir = join(home, "backups");
   // 2026-11-25T19:30:05.123Z -> 20261125T193005123Z
   const stamp = new Date().toISOString().replace(/[-:.]/g, "");
-  const path = join(dir, `switch-v${version}-${stamp}.db`);
+  const path = join(dir, `attn-v${version}-${stamp}.db`);
   try {
     mkdirSync(dir, { recursive: true });
     db.prepare("VACUUM INTO ?").run(path);
@@ -1155,7 +1168,7 @@ export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome): 
 
 // Change an open task (Backlog, Ready, Doing, Attention or Failed): what it runs
 // with, its model, and what it is to do, its description. `model` is trimmed (a
-// blank one is refused); null clears the choice: SWITCH_MODEL, else Claude Code's
+// blank one is refused); null clears the choice: ATTN_MODEL, else Claude Code's
 // default. `description` is trimmed (a blank one is refused). Nothing else changes:
 // state, session and a running agent stay as they are. The daemon reads the model
 // when it starts a run, so a Doing task keeps its run's model until its next run;
@@ -1616,7 +1629,7 @@ export class TaskNotFailedError extends Error {
   }
 }
 
-// Put a Failed task back to Ready and clear its failure reason, with Switch's line in
+// Put a Failed task back to Ready and clear its failure reason, with attn's line in
 // its conversation (the end of the time it spent Failed, for `flowStats`). Its session id
 // stays, so the next run resumes that session; with `fresh` it is cleared, so the
 // next run starts a new session from the description, like a task never started.
@@ -1671,13 +1684,13 @@ export function closedTasksWithWorktree(db: DatabaseSync): Task[] {
   return rows.map(toTask);
 }
 
-/** How the line Switch writes in a task's conversation when it fails starts; the reason follows. */
+/** How the line attn writes in a task's conversation when it fails starts; the reason follows. */
 export const FAILED_LINE_START = "Failed: ";
 
-/** The line Switch writes in a task's conversation when the developer retries it. */
+/** The line attn writes in a task's conversation when the developer retries it. */
 export const retriedLine = (fresh: boolean): string => (fresh ? "Retried by you, fresh" : "Retried by you");
 
-// Fail a task only if it is Doing, with Switch's line in its conversation (from which
+// Fail a task only if it is Doing, with attn's line in its conversation (from which
 // `flowStats` measures the time it spent Failed). Returns whether anything changed.
 export function failTask(db: DatabaseSync, id: number, reason: string): boolean {
   return inTransaction(db, () => {
@@ -1690,12 +1703,12 @@ export function failTask(db: DatabaseSync, id: number, reason: string): boolean 
   });
 }
 
-/** The line Switch writes in a task's conversation when it resumes an agent that stopped without asking. */
+/** The line attn writes in a task's conversation when it resumes an agent that stopped without asking. */
 export const resumedWithoutAskLine = (retry: number, max: number): string =>
-  `The agent stopped without asking; Switch resumed it (${retry} of ${max}).`;
+  `The agent stopped without asking; attn resumed it (${retry} of ${max}).`;
 
 // Record that a Doing task's agent ended its turn without asking and is being resumed
-// by Switch itself: a line in its conversation, the task staying Doing. Returns whether
+// by attn itself: a line in its conversation, the task staying Doing. Returns whether
 // anything was recorded: a task no longer Doing is not resumed.
 export function recordAutomaticRetry(db: DatabaseSync, id: number, retry: number, max: number): boolean {
   return inTransaction(db, () => {
@@ -1751,7 +1764,7 @@ export function interruptDoingTasks(db: DatabaseSync): number {
   });
 }
 
-/** The line Switch writes in a task's conversation when the developer pauses it. */
+/** The line attn writes in a task's conversation when the developer pauses it. */
 export const PAUSED_LINE = "Paused by you";
 
 // How a task's state reads in a sentence: "is in attention", "is failed".
@@ -1785,7 +1798,7 @@ export function pauseRequested(db: DatabaseSync, id: number): boolean {
 }
 
 // Pause a Doing task the developer asked to pause, its agent being gone: Attention,
-// with Switch's line in its conversation, together or not at all. Its session stays,
+// with attn's line in its conversation, together or not at all. Its session stays,
 // to be resumed by the next message; with `forgetSession` it is cleared, for a first
 // run whose agent never took its prompt. Returns whether anything changed: a task that
 // asked its question first is in Attention already and is not paused.
@@ -2225,7 +2238,7 @@ export function listAsksForTask(db: DatabaseSync, taskId: number): TaskAsk[] {
 
 /**
  * Who wrote a message of a task's conversation: the agent (`question` through ask,
- * `note`), the developer (`developer`), or Switch itself (`system`).
+ * `note`), the developer (`developer`), or attn itself (`system`).
  */
 export type MessageKind = "question" | "note" | "developer" | "system";
 
@@ -2698,7 +2711,7 @@ export function tasksWaitingToMerge(db: DatabaseSync): Set<number> {
   return new Set(rows.map((r) => r.id));
 }
 
-// The lines Switch writes in a task's conversation about an approval: together they
+// The lines attn writes in a task's conversation about an approval: together they
 // are its history, and the last of them says where it stands.
 const approvedLine = (name: string, head: string): string => `Approved ${name} at ${shortHash(head)}`;
 const withdrawnLine = (name: string, why: string): string => `Approval of ${name} withdrawn${why}`;
@@ -2869,7 +2882,7 @@ export function mergeQueues(db: DatabaseSync): PullRequest[][] {
   return [...queues.values()];
 }
 
-/** The line Switch writes in a task's conversation when it has merged its pull request. */
+/** The line attn writes in a task's conversation when it has merged its pull request. */
 const mergedLine = (name: string, head: string): string => `Merged ${name} at ${shortHash(head)}, the commit approved`;
 
 // Record that the daemon merged a pull request at `head`, the commit approved: it is
@@ -2961,7 +2974,7 @@ export function askResolution(
   });
 }
 
-/** The line Switch writes in a task's conversation when it accepts a resolution and carries the approval to it. */
+/** The line attn writes in a task's conversation when it accepts a resolution and carries the approval to it. */
 const carriedLine = (url: string, from: string, to: string, base: string, conflicted: string[]): string =>
   `Resolution of ${pullRequestName(url)} accepted: merge commit ${shortHash(to)} of ${base} on ${shortHash(from)}, the commit approved; the approval is carried to it. ` +
   (conflicted.length === 0
@@ -3201,7 +3214,7 @@ export interface TaskTimes {
   agentMs: number;
   /** The time the task waited on the developer: its asks counted, its pauses and its time Failed, each moment once. */
   waitingMs: number;
-  /** Asks left to the developer: those Switch answered itself are not counted. */
+  /** Asks left to the developer: those attn answered itself are not counted. */
   asks: number;
 }
 
@@ -3226,7 +3239,7 @@ export interface FlowStats {
   byKind: KindWait[];
   /** The median wait of the asks counted; null when there is none. */
   medianWaitMs: number | null;
-  /** Asks Switch answered itself (`isAutomatic`): in no count, their time left to the agent. */
+  /** Asks attn answered itself (`isAutomatic`): in no count, their time left to the agent. */
   automatic: number;
 }
 
@@ -3272,11 +3285,11 @@ function median(values: number[]): number {
 // An ask's wait runs from its question to its answer, or to the task's close when
 // it was never answered, less the time the task stood approved while a hand-back
 // waited (ADR 0009: it waits to merge, not for the developer). A task's time paused
-// (from Switch's `Paused by you` line to the developer's message that resumes it, or
-// to the close), less the time it stood approved, and its time Failed (from Switch's
+// (from attn's `Paused by you` line to the developer's message that resumes it, or
+// to the close), less the time it stood approved, and its time Failed (from attn's
 // `Failed: …` line to its `Retried by you` line, or to the close) wait on the developer
 // too: a task's waiting is every moment of these, counted once. A failure from before
-// those lines were written is not seen, and stays the agent's. An ask whose answer `isAutomatic` says Switch wrote (the
+// those lines were written is not seen, and stays the agent's. An ask whose answer `isAutomatic` says attn wrote (the
 // caller knows the text; the core does not) is not the developer's: it is left out
 // of the asks, the waits and the medians. Kinds are read as stored, so an ask from
 // before kinds existed is its own group, not a `question`.
@@ -3512,7 +3525,7 @@ export class UnknownProjectError extends Error {
 
 export class ProjectArchivedError extends Error {
   constructor(name: string) {
-    super(`Project ${name} is archived; restore it first (switch project restore ${name}).`);
+    super(`Project ${name} is archived; restore it first (attn project restore ${name}).`);
     this.name = "ProjectArchivedError";
   }
 }
@@ -3556,7 +3569,7 @@ export class ProjectHasTasksError extends Error {
 
 export class ProjectHasDocsError extends Error {
   constructor(name: string) {
-    super(`Project ${name} has docs, so it cannot be removed; remove them (switch doc remove) or archive it instead.`);
+    super(`Project ${name} has docs, so it cannot be removed; remove them (attn doc remove) or archive it instead.`);
     this.name = "ProjectHasDocsError";
   }
 }

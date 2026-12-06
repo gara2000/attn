@@ -30,7 +30,7 @@ import { AUTOMATIC_ANSWER_START } from "../src/daemon/messages.js";
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let home: string;
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "switch-cli-"))); // macOS: tmpdir is behind a symlink
+  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-cli-"))); // macOS: tmpdir is behind a symlink
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
@@ -50,7 +50,7 @@ function runWithEnv(cwd: string, input: string | undefined, env: Record<string, 
   const r = spawnSync(process.execPath, [CLI, ...args], {
     cwd,
     input,
-    env: { ...process.env, SWITCH_HOME: home, ...env },
+    env: { ...process.env, ATTN_HOME: home, ...env },
     encoding: "utf8",
   });
   return { out: r.stdout, err: r.stderr, code: r.status };
@@ -62,7 +62,7 @@ describe("an agent's home", () => {
     const r = run("task", "list");
     expect(r.code).toBe(1);
     expect(r.err).toContain("MCP tools");
-    expect(existsSync(join(home, "switch.db"))).toBe(false);
+    expect(existsSync(join(home, "attn.db"))).toBe(false);
   });
 });
 
@@ -71,37 +71,37 @@ function escapeRegExp(text: string): string {
 }
 
 function storedDirs(): (string | null)[] {
-  process.env.SWITCH_HOME = home;
+  process.env.ATTN_HOME = home;
   const db = openDatabase();
   const dirs = listTasks(db, { all: true }).map((t) => t.dir);
   db.close();
-  process.env.SWITCH_HOME = RUN_HOME;
+  process.env.ATTN_HOME = RUN_HOME;
   return dirs;
 }
 
 // Run SQL against the test database, e.g. to pin a timestamp or a state.
 function sql(statement: string): void {
-  process.env.SWITCH_HOME = home;
+  process.env.ATTN_HOME = home;
   const db = openDatabase();
   db.exec(statement);
   db.close();
-  process.env.SWITCH_HOME = RUN_HOME;
+  process.env.ATTN_HOME = RUN_HOME;
 }
 
 function ask(question: string, kind?: AskKind, decisions?: Decision[]): void {
-  process.env.SWITCH_HOME = home;
+  process.env.ATTN_HOME = home;
   const db = openDatabase();
   const task = claimNextReadyTask(db)!;
   // The tasks here are investigations: a hand-back needs their findings.
   if (kind === "handback") writeAgentDoc(db, task.id, "task", "Findings", "What was found.");
   askDeveloper(db, task.id, question, kind, decisions);
   db.close();
-  process.env.SWITCH_HOME = RUN_HOME;
+  process.env.ATTN_HOME = RUN_HOME;
 }
 
 describe("cli", () => {
   it("reports an upgrade and its backup once, on stderr", () => {
-    const old = new DatabaseSync(join(home, "switch.db"));
+    const old = new DatabaseSync(join(home, "attn.db"));
     old.exec(`CREATE TABLE tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       description TEXT NOT NULL CHECK (length(trim(description)) > 0),
@@ -114,14 +114,14 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 34; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 34; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
   });
 
   it("refuses to upgrade when the backup cannot be written", () => {
-    const old = new DatabaseSync(join(home, "switch.db"));
+    const old = new DatabaseSync(join(home, "attn.db"));
     old.exec("CREATE TABLE tasks (id INTEGER PRIMARY KEY); PRAGMA user_version = 1");
     old.close();
     mkdirSync(join(home, "backups"));
@@ -136,21 +136,21 @@ describe("cli", () => {
   });
 
   it("reports a corrupt database in one line, without a stack trace", () => {
-    writeFileSync(join(home, "switch.db"), "this is not a database, just text padding it out\n".repeat(20));
+    writeFileSync(join(home, "attn.db"), "this is not a database, just text padding it out\n".repeat(20));
     const r = run("task", "list");
     expect(r.code).toBe(1);
-    expect(r.err).toMatch(/^switch: .+\n$/);
+    expect(r.err).toMatch(/^attn: .+\n$/);
   });
 
   it("reports an unusable data directory in one line, without a stack trace", () => {
     const file = join(home, "not-a-dir");
     writeFileSync(file, "");
     const r = spawnSync(process.execPath, [CLI, "task", "list"], {
-      env: { ...process.env, SWITCH_HOME: file },
+      env: { ...process.env, ATTN_HOME: file },
       encoding: "utf8",
     });
     expect(r.status).toBe(1);
-    expect(r.stderr).toMatch(/^switch: .+\n$/);
+    expect(r.stderr).toMatch(/^attn: .+\n$/);
   });
 
   it("creates a task in the directory it is run from", () => {
@@ -166,11 +166,11 @@ describe("cli", () => {
   describe("create --file", () => {
     const page = "\n# Fix the login bug\n\nSteps:\n1. open the page\n2. click login\n\nExpected: it works.\n";
     const stored = () => {
-      process.env.SWITCH_HOME = home;
+      process.env.ATTN_HOME = home;
       const db = openDatabase();
       const all = listTasks(db, { all: true }).map((t) => t.description);
       db.close();
-      process.env.SWITCH_HOME = RUN_HOME;
+      process.env.ATTN_HOME = RUN_HOME;
       return all;
     };
 
@@ -216,11 +216,11 @@ describe("cli", () => {
   it("records the model given with --model, as written", () => {
     expect(runIn(home, "task", "create", "--type", "investigator", "--model", "sonnet", "x")).toMatchObject({ code: 0 });
     expect(runIn(home, "task", "create", "--type", "investigator", "y")).toMatchObject({ code: 0 });
-    process.env.SWITCH_HOME = home;
+    process.env.ATTN_HOME = home;
     const db = openDatabase();
     const models = listTasks(db, { all: true }).map((t) => t.model);
     db.close();
-    process.env.SWITCH_HOME = RUN_HOME;
+    process.env.ATTN_HOME = RUN_HOME;
     expect(models).toEqual(["sonnet", null]);
   });
 
@@ -288,11 +288,11 @@ describe("cli", () => {
 
   it("shows the reason after the description of a failed task", () => {
     run("task", "create", "--type", "investigator", "fix the login bug");
-    process.env.SWITCH_HOME = home;
+    process.env.ATTN_HOME = home;
     const db = openDatabase();
     db.exec("UPDATE tasks SET state = 'failed', failure_reason = 'exit code 1'");
     db.close();
-    process.env.SWITCH_HOME = RUN_HOME;
+    process.env.ATTN_HOME = RUN_HOME;
     expect(run("task", "list").out).toBe("default#1  failed  [🕵️ investigator] fix the login bug  (exit code 1)\n");
   });
 
@@ -305,7 +305,7 @@ describe("cli", () => {
 
   it("stops the daemon on SIGINT: exit 0, pid file removed", async () => {
     const child = spawn(process.execPath, [CLI, "daemon"], {
-      env: { ...process.env, SWITCH_HOME: home },
+      env: { ...process.env, ATTN_HOME: home },
       stdio: ["ignore", "pipe", "inherit"],
     });
     let out = "";
@@ -317,34 +317,34 @@ describe("cli", () => {
     child.kill("SIGINT");
     expect(await exited).toBe(0);
     expect(existsSync(pidFile)).toBe(false);
-    expect(out).toMatch(/switch \d+\.\d+\.\d+ \(\S+\) started/);
+    expect(out).toMatch(/attn \d+\.\d+\.\d+ \(\S+\) started/);
     expect(out).toMatch(/Stopped/);
   });
 
   it.each([["--version"], ["-v"]])("prints the version and build commit for %s", (flag) => {
     const r = run(flag);
     expect(r.code).toBe(0);
-    expect(r.out).toMatch(/^switch \d+\.\d+\.\d+ \(([0-9a-f]{7,}(\+dirty)?|unknown)\)\n$/);
+    expect(r.out).toMatch(/^attn \d+\.\d+\.\d+ \(([0-9a-f]{7,}(\+dirty)?|unknown)\)\n$/);
   });
 
   it.each([[[]], [["--help"]]])("prints usage for %j", (args) => {
     const r = run(...args);
     expect(r.code).toBe(0);
-    expect(r.out).toMatch(/switch task create/);
-    expect(r.out).toMatch(/switch task list/);
-    expect(r.out).toMatch(/switch daemon/);
-    expect(r.out).toMatch(/switch ask list/);
-    expect(r.out).toMatch(/switch ask show <ask>/);
+    expect(r.out).toMatch(/attn task create/);
+    expect(r.out).toMatch(/attn task list/);
+    expect(r.out).toMatch(/attn daemon/);
+    expect(r.out).toMatch(/attn ask list/);
+    expect(r.out).toMatch(/attn ask show <ask>/);
     expect(r.out).not.toMatch(/ask answer/);
-    expect(r.out).toMatch(/switch task tell <task-id> "<text>"/);
-    expect(r.out).toMatch(/switch task tell <task-id> --file <path>/);
-    expect(r.out).toMatch(/switch task show <task-id>/);
-    expect(r.out).toMatch(/switch task close <task-id> \[--drop\]/);
-    expect(r.out).toMatch(/switch task retry <task-id> \[--fresh\]/);
-    expect(r.out).toMatch(/switch task ready <task-id>/);
-    expect(r.out).toMatch(/switch task create \[--backlog\]/);
-    expect(r.out).toMatch(/switch task list \[--all\]/);
-    expect(r.out).toMatch(/switch --version/);
+    expect(r.out).toMatch(/attn task tell <task-id> "<text>"/);
+    expect(r.out).toMatch(/attn task tell <task-id> --file <path>/);
+    expect(r.out).toMatch(/attn task show <task-id>/);
+    expect(r.out).toMatch(/attn task close <task-id> \[--drop\]/);
+    expect(r.out).toMatch(/attn task retry <task-id> \[--fresh\]/);
+    expect(r.out).toMatch(/attn task ready <task-id>/);
+    expect(r.out).toMatch(/attn task create \[--backlog\]/);
+    expect(r.out).toMatch(/attn task list \[--all\]/);
+    expect(r.out).toMatch(/attn --version/);
   });
 
   it("rejects unknown commands", () => {
@@ -367,7 +367,7 @@ describe("cli", () => {
   ])("refuses the old command %s and names %s", (old, replacement) => {
     expect(run(old, "1")).toMatchObject({
       out: "",
-      err: `Unknown command: ${old}. Use "switch ${replacement}".\n`,
+      err: `Unknown command: ${old}. Use "attn ${replacement}".\n`,
       code: 1,
     });
   });
@@ -377,17 +377,17 @@ describe("cli", () => {
     ask("q");
     expect(run("ask", "answer", "1-1", "x")).toMatchObject({
       out: "",
-      err: 'switch ask answer was removed: use switch task tell <task-id> "<text>". A message to a task waiting on a question is its answer.\n',
+      err: 'attn ask answer was removed: use attn task tell <task-id> "<text>". A message to a task waiting on a question is its answer.\n',
       code: 1,
     });
     expect(run("ask", "list").out).toMatch(/^Ask 1-1/);
   });
 
   it.each([
-    [["task"], /^Usage:\n  switch task create/],
-    [["task", "nonsense"], /^Usage:\n  switch task create/],
-    [["ask"], /^Usage:\n  switch ask list/],
-    [["ask", "nonsense"], /^Usage:\n  switch ask list/],
+    [["task"], /^Usage:\n  attn task create/],
+    [["task", "nonsense"], /^Usage:\n  attn task create/],
+    [["ask"], /^Usage:\n  attn ask list/],
+    [["ask", "nonsense"], /^Usage:\n  attn ask list/],
   ])("prints the group's usage for %j", (args, usage) => {
     const r = run(...args);
     expect(r).toMatchObject({ out: "", code: 1 });
@@ -426,7 +426,7 @@ describe("cli", () => {
     });
 
     it.each([[[]], [["1"]], [["abc"]], [["1-1", "2-1"]]])("prints the command's usage for %j", (args) => {
-      expect(run("ask", "show", ...args)).toMatchObject({ out: "", err: "Usage: switch ask show <ask>\n", code: 1 });
+      expect(run("ask", "show", ...args)).toMatchObject({ out: "", err: "Usage: attn ask show <ask>\n", code: 1 });
     });
   });
 
@@ -496,30 +496,30 @@ describe("cli", () => {
       code: 1,
     });
     expect(run("ask", "list").out.split("\n").filter((l) => l.startsWith("Ask"))).toHaveLength(3);
-    expect(run("--help").out).toMatch(/switch ask list \[--kind <kind>\]/);
-    expect(run("ask").err).toMatch(/switch ask list \[--kind <kind>\]/);
+    expect(run("--help").out).toMatch(/attn ask list \[--kind <kind>\]/);
+    expect(run("ask").err).toMatch(/attn ask list \[--kind <kind>\]/);
   });
 
   it("counts an ask recorded before kinds existed as a question in ask list --kind", () => {
     run("task", "create", "--type", "investigator", "old");
-    process.env.SWITCH_HOME = home;
+    process.env.ATTN_HOME = home;
     const db = openDatabase();
     const task = claimNextReadyTask(db)!;
     db.exec(`INSERT INTO messages (task_id, kind, body) VALUES (${task.id}, 'question', 'old one')`);
     db.exec(`UPDATE tasks SET state = 'attention' WHERE id = ${task.id}`);
     db.close();
-    process.env.SWITCH_HOME = RUN_HOME;
+    process.env.ATTN_HOME = RUN_HOME;
     expect(run("ask", "list", "--kind", "question").out).toBe("Ask 1-1 · question · task default#1 · old\n    old one\n");
     expect(run("ask", "list", "--kind", "plan").out).toBe("No open plan asks.\n");
   });
 
   describe("task tell", () => {
     const conversation = () => {
-      process.env.SWITCH_HOME = home;
+      process.env.ATTN_HOME = home;
       const db = openDatabase();
       const rows = listConversation(db, 1).map((m) => ({ kind: m.kind, body: m.body, answers: m.answers }));
       db.close();
-      process.env.SWITCH_HOME = RUN_HOME;
+      process.env.ATTN_HOME = RUN_HOME;
       return rows;
     };
 
@@ -539,12 +539,12 @@ describe("cli", () => {
       run("task", "create", "--type", "investigator", "pick a fruit");
       ask("first?");
       run("task", "tell", "1", "pears");
-      process.env.SWITCH_HOME = home;
+      process.env.ATTN_HOME = home;
       const db = openDatabase();
       claimNextReadyTask(db);
       askDeveloper(db, 1, "second?");
       db.close();
-      process.env.SWITCH_HOME = RUN_HOME;
+      process.env.ATTN_HOME = RUN_HOME;
       expect(run("ask", "list").out).toMatch(/^Ask 1-2 · question · task default#1/);
       expect(run("task", "tell", "1", "apples")).toMatchObject({
         out: "Answered default#1 (question 1-2). Its agent resumes.\n",
@@ -563,11 +563,11 @@ describe("cli", () => {
 
     it("records a message for a working task, which its agent gets when its current action ends", () => {
       run("task", "create", "--type", "investigator", "x");
-      process.env.SWITCH_HOME = home;
+      process.env.ATTN_HOME = home;
       const db = openDatabase();
       claimNextReadyTask(db);
       db.close();
-      process.env.SWITCH_HOME = RUN_HOME;
+      process.env.ATTN_HOME = RUN_HOME;
       expect(run("task", "tell", "1", "also this")).toMatchObject({
         out: "Sent to default#1. Its agent gets it when its current action ends.\n",
         code: 0,
@@ -577,11 +577,11 @@ describe("cli", () => {
 
     describe("task pause", () => {
       const inDb = (use: (db: ReturnType<typeof openDatabase>) => void) => {
-        process.env.SWITCH_HOME = home;
+        process.env.ATTN_HOME = home;
         const db = openDatabase();
         use(db);
         db.close();
-        process.env.SWITCH_HOME = RUN_HOME;
+        process.env.ATTN_HOME = RUN_HOME;
       };
       const paused = () => {
         run("task", "create", "--type", "investigator", "x");
@@ -595,7 +595,7 @@ describe("cli", () => {
         expect(run("task", "list").out).toMatch(/^default#1  attention/);
         expect(run("ask", "list").out).toBe("default#1: Paused by you · x\n");
         expect(run("ask", "list", "--kind", "question").out).toBe("No open question asks.\n");
-        expect(run("task", "show", "1").out).toMatch(/── Switch ─+\nPaused by you\n$/);
+        expect(run("task", "show", "1").out).toMatch(/── Attn ─+\nPaused by you\n$/);
         expect(run("task", "tell", "1", "--pick", "1")).toMatchObject({ err: "default#1 is not waiting on a question, so there is nothing to pick.\n", code: 1 });
         expect(run("task", "tell", "1", "go on")).toEqual({ out: "Sent to default#1. Its agent resumes.\n", err: "", code: 0 });
         expect(run("task", "list").out).toMatch(/^default#1  ready/);
@@ -621,7 +621,7 @@ describe("cli", () => {
       });
 
       it.each([[[]], [["x"]], [["1", "2"]]])("needs one task number: %j", (args) => {
-        expect(run("task", "pause", ...args)).toEqual({ out: "", err: "Usage: switch task pause <task-id>\n", code: 1 });
+        expect(run("task", "pause", ...args)).toEqual({ out: "", err: "Usage: attn task pause <task-id>\n", code: 1 });
       });
 
       it("refuses a task that does not exist", () => {
@@ -632,11 +632,11 @@ describe("cli", () => {
     describe("--now", () => {
       const doing = () => {
         run("task", "create", "--type", "investigator", "x");
-        process.env.SWITCH_HOME = home;
+        process.env.ATTN_HOME = home;
         const db = openDatabase();
         claimNextReadyTask(db);
         db.close();
-        process.env.SWITCH_HOME = RUN_HOME;
+        process.env.ATTN_HOME = RUN_HOME;
       };
       const SENT = "Sent now to default#1. Its current action is being stopped.\n";
       const NOTHING = "No agent is working on default#1, so --now changed nothing.\n";
@@ -728,7 +728,7 @@ describe("cli", () => {
       (args) => {
         expect(run("task", "tell", ...args)).toMatchObject({
           out: "",
-          err: 'Usage: switch task tell <task-id> "<text>"\n       switch task tell <task-id> --file <path>\n       switch task tell <task-id> --now "<text>" | --file <path>\n       switch task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]\n',
+          err: 'Usage: attn task tell <task-id> "<text>"\n       attn task tell <task-id> --file <path>\n       attn task tell <task-id> --now "<text>" | --file <path>\n       attn task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]\n',
           code: 1,
         });
       },
@@ -757,15 +757,15 @@ describe("cli", () => {
     it("prints them numbered in ask show and task show, and counts them in ask list", () => {
       waiting();
       const shown = run("ask", "show", "1-1").out;
-      expect(shown).toContain(`two choices\n${PRINTED}\nWaiting for your answer: switch task tell 1 --pick <n> (one number per decision, as in 1,2), --recommended, or your own words.\n`);
+      expect(shown).toContain(`two choices\n${PRINTED}\nWaiting for your answer: attn task tell 1 --pick <n> (one number per decision, as in 1,2), --recommended, or your own words.\n`);
       expect(run("task", "show", "1").out).toContain(`two choices\n${PRINTED}`);
-      expect(run("ask", "list").out).toMatch(/\n    two choices\n    \(2 decisions: switch ask show 1-1\)\n$/);
+      expect(run("ask", "list").out).toMatch(/\n    two choices\n    \(2 decisions: attn ask show 1-1\)\n$/);
     });
 
     it("does not offer --recommended when a decision has none", () => {
       waiting(NOT_RECOMMENDED);
       expect(run("ask", "show", "1-1").out).toContain("as in 1,2), or your own words.");
-      expect(run("ask", "list").out).toContain("(1 decision: switch ask show 1-1)");
+      expect(run("ask", "list").out).toContain("(1 decision: attn ask show 1-1)");
     });
 
     it.each([
@@ -827,11 +827,11 @@ describe("cli", () => {
   describe("task tell --file", () => {
     const answer = "milk\neggs\n\nbread\n";
     const storedAnswer = () => {
-      process.env.SWITCH_HOME = home;
+      process.env.ATTN_HOME = home;
       const db = openDatabase();
       const row = askRows(db, "q.id = 1")[0]!;
       db.close();
-      process.env.SWITCH_HOME = RUN_HOME;
+      process.env.ATTN_HOME = RUN_HOME;
       return row.answer;
     };
 
@@ -860,7 +860,7 @@ describe("cli", () => {
       ["a directory", ["1", "--file", "."], /^Cannot read \.: /],
       ["an empty file", ["1", "--file", "empty.txt"], /^The message is empty: empty\.txt has no text\.\n$/],
       ["an unknown task", ["7", "--file", "x.txt"], /^Task 7 does not exist\.\n$/],
-      ["a bad task id", ["abc", "--file", "x.txt"], /^Usage: switch task tell/],
+      ["a bad task id", ["abc", "--file", "x.txt"], /^Usage: attn task tell/],
     ])("refuses %s, exit 1, and leaves the question open", (_, args, message) => {
       run("task", "create", "--type", "investigator", "shopping");
       ask("what should I buy?");
@@ -884,14 +884,14 @@ describe("cli", () => {
   });
 
   describe("show", () => {
-    const utc = (...args: string[]) => runWithEnv(home, undefined, { TZ: "UTC", SWITCH_MODEL: "" }, ...args);
+    const utc = (...args: string[]) => runWithEnv(home, undefined, { TZ: "UTC", ATTN_MODEL: "" }, ...args);
     const created = "UPDATE tasks SET created_at = '2026-11-25T14:02:31.123Z'";
 
-    it("shows the task's model, else SWITCH_MODEL, else 'default'", () => {
+    it("shows the task's model, else ATTN_MODEL, else 'default'", () => {
       runWithInput(home, "x", "task", "create", "--type", "investigator", "--model", "sonnet", "--file", "-");
       runWithInput(home, "y", "task", "create", "--type", "investigator", "--file", "-");
       const withEnv = (model: string, id: string) =>
-        runWithEnv(home, undefined, { SWITCH_MODEL: model }, "task", "show", id).out;
+        runWithEnv(home, undefined, { ATTN_MODEL: model }, "task", "show", id).out;
       expect(withEnv("haiku", "1")).toContain(`Directory: ${home}\nModel: sonnet\n`);
       expect(withEnv("haiku", "2")).toContain(`Directory: ${home}\nModel: haiku\n`);
       expect(withEnv("", "2")).toContain(`Directory: ${home}\nModel: default\n`);
@@ -972,7 +972,7 @@ describe("cli", () => {
           "── Your message (not handed over yet) ──\n" +
           "Use the blue one.\n" +
           "\n" +
-          "── Switch ──────────────────────────────\n" +
+          "── Attn ────────────────────────────────\n" +
           "Paused by you\n" +
           "\n" +
           "── Ask 1-1 · question (waiting for your answer) ──\n" +
@@ -1000,11 +1000,11 @@ describe("cli", () => {
       );
       // The daemon claims the task and launches the run: the answer is with the agent while it runs,
       // the message is stamped when Claude Code echoes it.
-      process.env.SWITCH_HOME = home;
+      process.env.ATTN_HOME = home;
       const db = openDatabase();
       markHandedOver(db, claimNextReadyTask(db)!.kept.map((m) => m.id));
       db.close();
-      process.env.SWITCH_HOME = RUN_HOME;
+      process.env.ATTN_HOME = RUN_HOME;
       expect(body()).toMatch(
         new RegExp(
           "^\n" +
@@ -1095,17 +1095,17 @@ describe("cli", () => {
     });
 
     it.each([[[]], [["abc"]], [["0"]], [["1.5"]], [["1", "2"]]])("prints the command's usage for %j", (args) => {
-      expect(run("task", "show", ...args)).toMatchObject({ out: "", err: "Usage: switch task show <task-id>\n", code: 1 });
+      expect(run("task", "show", ...args)).toMatchObject({ out: "", err: "Usage: attn task show <task-id>\n", code: 1 });
     });
   });
 
   describe("close", () => {
     const setState = (sql: string) => {
-      process.env.SWITCH_HOME = home;
+      process.env.ATTN_HOME = home;
       const db = openDatabase();
       db.exec(sql);
       db.close();
-      process.env.SWITCH_HOME = RUN_HOME;
+      process.env.ATTN_HOME = RUN_HOME;
     };
 
     it("closes a task as done and drops its ask from asks", () => {
@@ -1167,7 +1167,7 @@ describe("cli", () => {
       (args) => {
         expect(run("task", "close", ...args)).toMatchObject({
           out: "",
-          err: "Usage: switch task close <task-id> [--drop]\n",
+          err: "Usage: attn task close <task-id> [--drop]\n",
           code: 1,
         });
       },
@@ -1192,7 +1192,7 @@ describe("cli", () => {
       run("task", "create", "--type", "investigator", "one");
       run("task", "close", "1");
       expect(run("task", "list")).toMatchObject({
-        out: 'No open tasks.\nUse "switch task list --all" to see closed tasks.\n',
+        out: 'No open tasks.\nUse "attn task list --all" to see closed tasks.\n',
         code: 0,
       });
     });
@@ -1200,22 +1200,22 @@ describe("cli", () => {
 
   describe("retry", () => {
     const sql = (statement: string) => {
-      process.env.SWITCH_HOME = home;
+      process.env.ATTN_HOME = home;
       const db = openDatabase();
       const rows = db.prepare(statement).all();
       db.close();
-      process.env.SWITCH_HOME = RUN_HOME;
+      process.env.ATTN_HOME = RUN_HOME;
       return rows;
     };
     // Task 1, started and failed by a stopped daemon.
     const failed = () => {
       run("task", "create", "--type", "investigator", "x");
-      process.env.SWITCH_HOME = home;
+      process.env.ATTN_HOME = home;
       const db = openDatabase();
       claimNextReadyTask(db);
       failTask(db, 1, "daemon stopped");
       db.close();
-      process.env.SWITCH_HOME = RUN_HOME;
+      process.env.ATTN_HOME = RUN_HOME;
     };
 
     it("puts a failed task back to ready, keeping its session", () => {
@@ -1259,7 +1259,7 @@ describe("cli", () => {
       (args) => {
         expect(run("task", "retry", ...args)).toMatchObject({
           out: "",
-          err: "Usage: switch task retry <task-id> [--fresh]\n",
+          err: "Usage: attn task retry <task-id> [--fresh]\n",
           code: 1,
         });
       },
@@ -1301,7 +1301,7 @@ describe("cli", () => {
       for (const args of [[], ["abc"], ["0"], ["1", "2"]]) {
         expect(run("task", "ready", ...args)).toMatchObject({
           out: "",
-          err: "Usage: switch task ready <task-id>\n",
+          err: "Usage: attn task ready <task-id>\n",
           code: 1,
         });
       }
@@ -1312,7 +1312,7 @@ describe("cli", () => {
       run("task", "create", "--type", "investigator", "--backlog", "y");
       expect(run("task", "close", "1")).toMatchObject({ out: "Closed task 1 (done).\n", code: 0 });
       expect(run("task", "close", "2", "--drop")).toMatchObject({ out: "Closed task 2 (dropped).\n", code: 0 });
-      expect(run("task", "list").out).toBe("No open tasks.\nUse \"switch task list --all\" to see closed tasks.\n");
+      expect(run("task", "list").out).toBe("No open tasks.\nUse \"attn task list --all\" to see closed tasks.\n");
     });
   });
 
@@ -1326,7 +1326,7 @@ describe("cli", () => {
       mkdirSync(scratch);
     });
     const sw = (env: Record<string, string>, ...args: string[]) =>
-      runWithEnv(scratch, undefined, { SWITCH_CLAUDE_BIN: FAKE_AGENT, FAKE_AGENT_RECORD: record, ...env }, ...args);
+      runWithEnv(scratch, undefined, { ATTN_CLAUDE_BIN: FAKE_AGENT, FAKE_AGENT_RECORD: record, ...env }, ...args);
 
     async function until(check: () => boolean, what: string): Promise<void> {
       const deadline = Date.now() + 10_000;
@@ -1339,9 +1339,9 @@ describe("cli", () => {
     it("shows the data directory of the shell it runs in, not the daemon's", async () => {
       expect(sw({}, "start").code).toBe(0);
       expect(sw({}, "status").out).toMatch(new RegExp(`^Home: ${escapeRegExp(home)}\nRunning `));
-      // Another SWITCH_HOME: that is where `task create` would go, and no daemon serves it.
+      // Another ATTN_HOME: that is where `task create` would go, and no daemon serves it.
       const other = join(home, "other-home");
-      expect(sw({ SWITCH_HOME: other }, "status").out).toBe(`Home: ${other}\nNot running.\nNo open tasks.\n`);
+      expect(sw({ ATTN_HOME: other }, "status").out).toBe(`Home: ${other}\nNot running.\nNo open tasks.\n`);
       expect(sw({}, "stop").code).toBe(0);
     });
 
@@ -1360,7 +1360,7 @@ describe("cli", () => {
       const status = sw({}, "status");
       expect(status.code).toBe(0);
       expect(status.out).toMatch(
-        new RegExp(`^Home: ${escapeRegExp(home)}\nRunning \\(pid ${pid}\\) since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d, switch \\d+\\.\\d+\\.\\d+ \\(\\S+\\), up to 10 agents\nPage: ${pageUrl}\nNot keeping the Mac awake \\(SWITCH_KEEP_AWAKE=off\\)\.\nNo open tasks\.\n$`),
+        new RegExp(`^Home: ${escapeRegExp(home)}\nRunning \\(pid ${pid}\\) since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d, attn \\d+\\.\\d+\\.\\d+ \\(\\S+\\), up to 10 agents\nPage: ${pageUrl}\nNot keeping the Mac awake \\(ATTN_KEEP_AWAKE=off\\)\.\nNo open tasks\.\n$`),
       );
 
       // The daemon outlives the command that started it and runs a task.
@@ -1389,7 +1389,7 @@ describe("cli", () => {
     it("treats a daemon.json whose process is gone as not running", () => {
       writeFileSync(
         join(home, "daemon.json"),
-        JSON.stringify({ pid: 2147483646, version: "switch 0.0.0 (x)", startedAt: new Date().toISOString(), port: 1 }),
+        JSON.stringify({ pid: 2147483646, version: "attn 0.0.0 (x)", startedAt: new Date().toISOString(), port: 1 }),
       );
       expect(sw({}, "status").out).toBe(`Home: ${home}\nNot running.\nNo open tasks.\n`);
       expect(sw({}, "stop").out).toBe("Not running.\n");
@@ -1413,10 +1413,10 @@ describe("cli", () => {
       await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
       const port = String((taken.address() as AddressInfo).port);
       try {
-        const started = sw({ SWITCH_PORT: port }, "start");
+        const started = sw({ ATTN_PORT: port }, "start");
         expect(started.code).toBe(0);
         expect(started.out).toMatch(new RegExp(`\nPage not available: port ${port} is in use\n$`));
-        expect(sw({}, "status").out).toMatch(new RegExp(`\nPage not available: port ${port} is in use\nNot keeping the Mac awake \\(SWITCH_KEEP_AWAKE=off\\)\.\nNo open tasks\.\n$`));
+        expect(sw({}, "status").out).toMatch(new RegExp(`\nPage not available: port ${port} is in use\nNot keeping the Mac awake \\(ATTN_KEEP_AWAKE=off\\)\.\nNo open tasks\.\n$`));
         expect(readFileSync(join(home, "daemon.log"), "utf8")).toMatch(`Page not available: port ${port} is in use`);
         expect(sw({}, "stop").out).toBe("Stopped.\n");
       } finally {
@@ -1424,12 +1424,12 @@ describe("cli", () => {
       }
     });
 
-    it("refuses a SWITCH_PORT that is not a port number, starting nothing", () => {
+    it("refuses a ATTN_PORT that is not a port number, starting nothing", () => {
       for (const bad of ["-1", "65536", "abc"]) {
         for (const command of ["start", "daemon"]) {
-          expect(sw({ SWITCH_PORT: bad }, command)).toEqual({
+          expect(sw({ ATTN_PORT: bad }, command)).toEqual({
             out: "",
-            err: `SWITCH_PORT must be a port number from 0 to 65535 (0: any free port), not "${bad}".\n`,
+            err: `ATTN_PORT must be a port number from 0 to 65535 (0: any free port), not "${bad}".\n`,
             code: 1,
           });
         }
@@ -1438,12 +1438,12 @@ describe("cli", () => {
     });
 
     it("reports the end of the log when the daemon fails to start", () => {
-      writeFileSync(join(home, "switch.db"), "not a database");
+      writeFileSync(join(home, "attn.db"), "not a database");
       const r = sw({}, "start");
       expect(r.code).toBe(1);
       expect(r.out).toBe("");
       expect(r.err).toBe(
-        `The daemon exited while starting. The end of ${join(home, "daemon.log")}:\nswitch: file is not a database\n`,
+        `The daemon exited while starting. The end of ${join(home, "daemon.log")}:\nattn: file is not a database\n`,
       );
       expect(existsSync(join(home, "daemon.json"))).toBe(false);
     });
@@ -1451,9 +1451,9 @@ describe("cli", () => {
     it("refuses a limit that is not a whole number of 1 or more, starting nothing", () => {
       for (const bad of ["0", "-1", "2.5", "abc", ""]) {
         for (const command of ["start", "daemon"]) {
-          expect(sw({ SWITCH_MAX_AGENTS: bad }, command)).toEqual({
+          expect(sw({ ATTN_MAX_AGENTS: bad }, command)).toEqual({
             out: "",
-            err: `SWITCH_MAX_AGENTS must be a whole number of 1 or more, not "${bad}".\n`,
+            err: `ATTN_MAX_AGENTS must be a whole number of 1 or more, not "${bad}".\n`,
             code: 1,
           });
           expect(sw({}, command, `--max-agents=${bad}`)).toEqual({
@@ -1467,12 +1467,12 @@ describe("cli", () => {
       expect(existsSync(join(home, "daemon.log"))).toBe(false);
     });
 
-    it("takes the limit from SWITCH_MAX_AGENTS, and from --max-agents before it", async () => {
-      expect(sw({ SWITCH_MAX_AGENTS: "4" }, "start").code).toBe(0);
-      expect(sw({}, "status").out).toMatch(/, up to 4 agents\nPage: \S+\nNot keeping the Mac awake \(SWITCH_KEEP_AWAKE=off\)\.\nNo open tasks\.\n$/);
+    it("takes the limit from ATTN_MAX_AGENTS, and from --max-agents before it", async () => {
+      expect(sw({ ATTN_MAX_AGENTS: "4" }, "start").code).toBe(0);
+      expect(sw({}, "status").out).toMatch(/, up to 4 agents\nPage: \S+\nNot keeping the Mac awake \(ATTN_KEEP_AWAKE=off\)\.\nNo open tasks\.\n$/);
       expect(sw({}, "stop").out).toBe("Stopped.\n");
 
-      expect(sw({ SWITCH_MAX_AGENTS: "4", FAKE_AGENT_SLEEP_MS: "30000" }, "start", "--max-agents", "2").code).toBe(0);
+      expect(sw({ ATTN_MAX_AGENTS: "4", FAKE_AGENT_SLEEP_MS: "30000" }, "start", "--max-agents", "2").code).toBe(0);
       expect(readFileSync(join(home, "daemon.log"), "utf8")).toMatch(/up to 2 agents\)\n.*Page: \S+\n$/);
       // Three tasks in directories of their own: two run, one waits for a place.
       for (const name of ["a", "b", "c"]) {
@@ -1480,7 +1480,7 @@ describe("cli", () => {
         sw({}, "task", "create", "--type", "investigator", "--dir", join(home, name), name);
       }
       await until(() => sw({}, "status").out.endsWith("ready 1, doing 2 of 2\n"), "two agents to run");
-      expect(sw({}, "status").out).toMatch(/, up to 2 agents\nPage: \S+\nNot keeping the Mac awake \(SWITCH_KEEP_AWAKE=off\)\.\nready 1, doing 2 of 2\n$/);
+      expect(sw({}, "status").out).toMatch(/, up to 2 agents\nPage: \S+\nNot keeping the Mac awake \(ATTN_KEEP_AWAKE=off\)\.\nready 1, doing 2 of 2\n$/);
       expect(sw({}, "stop").out).toBe("Stopped.\n");
       // No daemon, no limit to show; the interrupted tasks are Ready again.
       expect(sw({}, "status").out).toBe(`Home: ${home}\nNot running.\nready 3\n`);
@@ -1488,17 +1488,17 @@ describe("cli", () => {
 
     it("says `up to 1 agent` for a limit of 1, and shows no limit for a daemon.json without one", () => {
       expect(sw({}, "start", "--max-agents", "1").code).toBe(0);
-      expect(sw({}, "status").out).toMatch(/, up to 1 agent\nPage: \S+\nNot keeping the Mac awake \(SWITCH_KEEP_AWAKE=off\)\.\nNo open tasks\.\n$/);
+      expect(sw({}, "status").out).toMatch(/, up to 1 agent\nPage: \S+\nNot keeping the Mac awake \(ATTN_KEEP_AWAKE=off\)\.\nNo open tasks\.\n$/);
       // As an older build's daemon wrote it.
       const file = join(home, "daemon.json");
       const { maxAgents: _, ...old } = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
       writeFileSync(file, JSON.stringify(old));
-      expect(sw({}, "status").out).toMatch(/switch \d+\.\d+\.\d+ \(\S+\)\nPage: \S+\nNot keeping[^\n]*\nNo open tasks\.\n$/);
+      expect(sw({}, "status").out).toMatch(/attn \d+\.\d+\.\d+ \(\S+\)\nPage: \S+\nNot keeping[^\n]*\nNo open tasks\.\n$/);
       expect(sw({}, "stop").out).toBe("Stopped.\n");
     });
 
     describe("every daemon: status --all, stop --others", () => {
-      const VERSION = "switch \\d+\\.\\d+\\.\\d+ \\(\\S+\\)";
+      const VERSION = "attn \\d+\\.\\d+\\.\\d+ \\(\\S+\\)";
       const line = (pid: number, store: string, agents: string, current: boolean) =>
         new RegExp(
           `^pid ${pid} +since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d  ${VERSION}  ${escapeRegExp(store)} +http://127\\.0\\.0\\.1:\\d+ +${agents}${current ? " +\\(current\\)" : ""}$`,
@@ -1511,7 +1511,7 @@ describe("cli", () => {
       });
       /** Runs a command on a store, the list being this test's own. */
       const on = (store: string, env: Record<string, string>, ...args: string[]) =>
-        sw({ SWITCH_DAEMONS_DIR: list, SWITCH_HOME: store, ...env }, ...args);
+        sw({ ATTN_DAEMONS_DIR: list, ATTN_HOME: store, ...env }, ...args);
       const startOn = (store: string, env: Record<string, string> = {}): number => {
         const r = on(store, env, "start");
         expect(r, r.err).toMatchObject({ code: 0 });
@@ -1528,8 +1528,8 @@ describe("cli", () => {
       const linesOf = (text: string) => text.split("\n").slice(0, -1);
 
       it("says so when there is none, and makes no store", () => {
-        expect(on(other, {}, "status", "--all")).toEqual({ out: "No Switch daemon is running.\n", err: "", code: 0 });
-        expect(on(other, {}, "stop", "--others")).toEqual({ out: "No other Switch daemon is running.\n", err: "", code: 0 });
+        expect(on(other, {}, "status", "--all")).toEqual({ out: "No attn daemon is running.\n", err: "", code: 0 });
+        expect(on(other, {}, "stop", "--others")).toEqual({ out: "No other attn daemon is running.\n", err: "", code: 0 });
         expect(existsSync(other)).toBe(false);
       });
 
@@ -1551,7 +1551,7 @@ describe("cli", () => {
         expect([alive(a), alive(b)]).toEqual([true, false]);
         expect(linesOf(on(home, {}, "status", "--all").out)).toHaveLength(1);
         expect(on(home, {}, "stop", "--others").out).toBe(
-          `No other Switch daemon is running.\nLeft pid ${a} (${home}): the daemon of this store.\n`,
+          `No other attn daemon is running.\nLeft pid ${a} (${home}): the daemon of this store.\n`,
         );
       });
 
@@ -1560,7 +1560,7 @@ describe("cli", () => {
         process.kill(a, "SIGKILL");
         while (alive(a));
         expect(existsSync(join(list, `${a}.json`))).toBe(true);
-        expect(on(other, {}, "status", "--all").out).toBe("No Switch daemon is running.\n");
+        expect(on(other, {}, "status", "--all").out).toBe("No attn daemon is running.\n");
         expect(existsSync(join(list, `${a}.json`))).toBe(false);
       });
 
@@ -1586,12 +1586,12 @@ describe("cli", () => {
         on(other, {}, "task", "create", "--type", "investigator", "long");
         await until(() => / 1 agent$/m.test(on(home, {}, "status", "--all").out), "the agent to show");
         expect(on(home, {}, "stop", "--others")).toEqual({
-          out: `Left pid ${b} (${other}): 1 agent working. To stop it: SWITCH_HOME='${other}' switch stop\n`,
+          out: `Left pid ${b} (${other}): 1 agent working. To stop it: ATTN_HOME='${other}' attn stop\n`,
           err: "",
           code: 1,
         });
         expect(alive(b)).toBe(true);
-        // With its store's description gone, `switch stop` would not find it.
+        // With its store's description gone, `attn stop` would not find it.
         const info = join(other, "daemon.json");
         const text = readFileSync(info, "utf8");
         rmSync(info);
@@ -1603,8 +1603,8 @@ describe("cli", () => {
       it("neither lists nor stops an older version's daemon, which has no file, and says so of the current store's", () => {
         const a = startOn(home);
         rmSync(join(list, `${a}.json`)); // as an older version, which writes none
-        expect(on(other, {}, "status", "--all").out).toBe("No Switch daemon is running.\n");
-        expect(on(other, {}, "stop", "--others").out).toBe("No other Switch daemon is running.\n");
+        expect(on(other, {}, "status", "--all").out).toBe("No attn daemon is running.\n");
+        expect(on(other, {}, "stop", "--others").out).toBe("No other attn daemon is running.\n");
         expect(on(home, {}, "status", "--all").out).toMatch(new RegExp(`^The daemon of this store \\(pid ${a}\\) runs but is not in the list`));
         expect(on(home, {}, "stop", "--others").out).toMatch(`Left pid ${a} (${home}): the daemon of this store.`);
         expect(alive(a)).toBe(true);
@@ -1616,12 +1616,12 @@ describe("cli", () => {
         [["status", "--others"], "status [--all]"],
         [["start", "--others"], "start [--max-agents <n>]"],
       ])("refuses %j", (args, usage) => {
-        expect(on(home, {}, ...args)).toEqual({ out: "", err: `Usage: switch ${usage}\n`, code: 1 });
+        expect(on(home, {}, ...args)).toEqual({ out: "", err: `Usage: attn ${usage}\n`, code: 1 });
       });
     });
 
-    it("passes the SWITCH_MODEL given to start on to the agent", async () => {
-      expect(sw({ SWITCH_MODEL: "haiku" }, "start").code).toBe(0);
+    it("passes the ATTN_MODEL given to start on to the agent", async () => {
+      expect(sw({ ATTN_MODEL: "haiku" }, "start").code).toBe(0);
       sw({}, "task", "create", "--type", "investigator", "x");
       await until(() => existsSync(record) && readFileSync(record, "utf8").includes('"end"'), "the agent to run");
       const args = (JSON.parse(readFileSync(record, "utf8").split("\n")[0]) as { args: string[] }).args;
@@ -1633,23 +1633,23 @@ describe("cli", () => {
   describe("tasks created by agents", () => {
     // demo#1 by the developer; its agent creates demo#2 and default#3; default#4 by the developer.
     function setUp(): void {
-      process.env.SWITCH_HOME = home;
+      process.env.ATTN_HOME = home;
       const db = openDatabase();
       addProject(db, "demo");
       db.close();
-      process.env.SWITCH_HOME = RUN_HOME;
+      process.env.ATTN_HOME = RUN_HOME;
       runIn(home, "task", "create", "--type", "investigator", "--project", "demo", "the caller");
-      process.env.SWITCH_HOME = home;
+      process.env.ATTN_HOME = home;
       const db2 = openDatabase();
       claimNextReadyTask(db2);
       createTaskForAgent(db2, 1, { type: "investigator", description: "write a.txt" });
       createTaskForAgent(db2, 1, { type: "investigator", description: "write b.txt", project: "default" });
       db2.close();
-      process.env.SWITCH_HOME = RUN_HOME;
+      process.env.ATTN_HOME = RUN_HOME;
       runIn(home, "task", "create", "--type", "investigator", "--backlog", "mine");
     }
 
-    it("marks them in switch tasks with their creator", () => {
+    it("marks them in attn tasks with their creator", () => {
       setUp();
       expect(run("task", "list")).toMatchObject({
         out:
@@ -1672,13 +1672,13 @@ describe("cli", () => {
       expect(run("task", "show", "1").out).not.toContain("Created by:");
     });
 
-    it("marks a triage task as such in switch tasks and switch show", () => {
+    it("marks a triage task as such in attn tasks and switch show", () => {
       setUp();
-      process.env.SWITCH_HOME = home;
+      process.env.ATTN_HOME = home;
       const db2 = openDatabase();
       fileTriageTask(db2, 1, "README has a typo", "investigator");
       db2.close();
-      process.env.SWITCH_HOME = RUN_HOME;
+      process.env.ATTN_HOME = RUN_HOME;
       expect(run("task", "list", "--project", "demo").out).toBe(
         "demo#1  doing    [🕵️ investigator] the caller\n" +
           "demo#2  backlog  [🕵️ investigator] write a.txt  (from demo#1)\n" +
@@ -1692,12 +1692,12 @@ describe("cli", () => {
 
     it("says how often a triage task was seen, and shows each sighting in its conversation", () => {
       setUp();
-      process.env.SWITCH_HOME = home;
+      process.env.ATTN_HOME = home;
       const db2 = openDatabase();
       fileTriageTask(db2, 1, "README has a typo", "investigator");
       addSighting(db2, 2, 5, "Seen in README.md line 3 on commit abc123.");
       db2.close();
-      process.env.SWITCH_HOME = RUN_HOME;
+      process.env.ATTN_HOME = RUN_HOME;
       expect(run("task", "list", "--project", "demo").out).toContain(
         "demo#5  backlog  [🕵️ investigator] README has a typo  (triage from demo#1, seen 2 times)\n",
       );
@@ -1745,7 +1745,7 @@ describe("cli", () => {
       expect(sw("project", "list")).toMatchObject(ok("default  0 open\n"));
       expect(sw("project", "list", "--all")).toMatchObject(ok("default  0 open\nswitch   0 open  archived\n"));
       expect(sw("task", "create", "--type", "investigator", "--project", "switch", "x")).toMatchObject(
-        refused("Project switch is archived; restore it first (switch project restore switch).\n"),
+        refused("Project switch is archived; restore it first (attn project restore switch).\n"),
       );
       expect(sw("project", "restore", "switch")).toMatchObject(ok("Restored project switch.\n"));
       expect(sw("project", "rename", "default", "inbox")).toMatchObject(
@@ -1777,7 +1777,7 @@ describe("cli", () => {
       run("project", "add", "old");
       run("project", "archive", "old");
       expect(run("task", "move", "1", "old")).toMatchObject(
-        refused("Project old is archived; restore it first (switch project restore old).\n"),
+        refused("Project old is archived; restore it first (attn project restore old).\n"),
       );
       expect(run("task", "move", "99", "default")).toMatchObject(refused("Task 99 does not exist.\n"));
       expect(run("task", "move", "1", "default")).toMatchObject(refused("Task 1 is already in default.\n"));
@@ -1797,8 +1797,8 @@ describe("cli", () => {
       expect(run("task", "edit", "1", "--model", "opus")).toMatchObject(ok("Task 1 runs on model opus (was sonnet).\n"));
       expect(run("task", "show", "1").out).toContain("Model: opus\n");
       expect(run("task", "edit", "1", "--default-model")).toMatchObject(ok("Task 1 runs on the default model (was opus).\n"));
-      // Without SWITCH_MODEL, whatever the shell running the tests has.
-      expect(runWithEnv(home, undefined, { SWITCH_MODEL: "" }, "task", "show", "1").out).toContain("Model: default\n");
+      // Without ATTN_MODEL, whatever the shell running the tests has.
+      expect(runWithEnv(home, undefined, { ATTN_MODEL: "" }, "task", "show", "1").out).toContain("Model: default\n");
       expect(run("task", "edit", "1", "--model", "haiku")).toMatchObject(ok("Task 1 runs on model haiku (was the default).\n"));
     });
 
@@ -1819,7 +1819,7 @@ describe("cli", () => {
       expect(run("task", "edit", "99", "--model", "opus")).toMatchObject(refused("Task 99 does not exist.\n"));
       for (const args of [["1"], ["--model", "opus"], ["x", "--model", "opus"], ["1", "2", "--model", "opus"], ["1", "--model", "opus", "--default-model"]]) {
         expect(run("task", "edit", ...args), args.join(" ")).toMatchObject(
-          refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title]\n'),
+          refused('Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title]\n'),
         );
       }
       run("task", "close", "1");
@@ -1855,7 +1855,7 @@ describe("cli", () => {
         refused(`Cannot read ${join(home, "nope.md")}: ENOENT\n`),
       );
       expect(run("task", "edit", "1", "--description", "x", "--description-file", empty)).toMatchObject(
-        refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title]\n'),
+        refused('Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title]\n'),
       );
       expect(run("task", "show", "1").out).toContain("a");
       run("task", "close", "1");
@@ -1864,10 +1864,10 @@ describe("cli", () => {
 
     it("prints usage for a malformed project or move command", () => {
       for (const args of [["project"], ["project", "nope"], ["project", "add"], ["project", "rename", "a"], ["project", "list", "x"]]) {
-        expect(run(...args)).toMatchObject({ out: "", err: expect.stringMatching(/^Usage:\n  switch project add <name>\n/), code: 1 });
+        expect(run(...args)).toMatchObject({ out: "", err: expect.stringMatching(/^Usage:\n  attn project add <name>\n/), code: 1 });
       }
       for (const args of [["task", "move"], ["task", "move", "1"], ["task", "move", "x", "default"], ["task", "move", "1", "a", "b"]]) {
-        expect(run(...args)).toMatchObject(refused("Usage: switch task move <task-id> <project>\n"));
+        expect(run(...args)).toMatchObject(refused("Usage: attn task move <task-id> <project>\n"));
       }
     });
   });
@@ -1963,7 +1963,7 @@ describe("cli", () => {
       const child = spawn(
         process.execPath,
         ["--import", "data:text/javascript,process.stdin", CLI, "doc", "add", "--title", "Big", "--file", "-"],
-        { env: { ...process.env, SWITCH_HOME: home } },
+        { env: { ...process.env, ATTN_HOME: home } },
       );
       let out = "";
       let err = "";
@@ -2004,11 +2004,11 @@ describe("cli", () => {
       run("project", "add", "old");
       run("project", "archive", "old");
       expect(add("y", "--title", "T", "--project", "old")).toMatchObject(
-        refused("Project old is archived; restore it first (switch project restore old).\n"),
+        refused("Project old is archived; restore it first (attn project restore old).\n"),
       );
       expect(run("doc", "add", "--file", "/nope/x", "--title", "T")).toMatchObject(refused("Cannot read /nope/x: ENOENT\n"));
       expect(run("doc", "add", "--title", "T")).toMatchObject(
-        refused('A doc needs a title and a text: switch doc add --title "<title>" --file <path>\n'),
+        refused('A doc needs a title and a text: attn doc add --title "<title>" --file <path>\n'),
       );
       expect(run("doc", "edit", "1")).toMatchObject(refused("Nothing to change: give --title, --file, --folder or --no-folder.\n"));
       expect(run("doc", "edit", "9", "--title", "X")).toMatchObject(refused("Doc 9 does not exist.\n"));
@@ -2018,7 +2018,7 @@ describe("cli", () => {
 
     it("prints usage for a malformed doc command", () => {
       for (const args of [["doc"], ["doc", "nope"], ["doc", "show"], ["doc", "show", "x"], ["doc", "remove", "1", "2"], ["doc", "list", "1"], ["doc", "show", "1", "--title", "x"], ["doc", "remove", "1", "--project", "p"]]) {
-        expect(run(...args)).toMatchObject({ out: "", err: expect.stringMatching(/^Usage:\n  switch doc add /), code: 1 });
+        expect(run(...args)).toMatchObject({ out: "", err: expect.stringMatching(/^Usage:\n  attn doc add /), code: 1 });
       }
     });
 
@@ -2033,7 +2033,7 @@ describe("cli", () => {
       expect(run("doc", "list", "--project", "other").out).toMatch(/^2  Plan  other#1  /);
       expect(run("doc", "list", "--project", "demo").out).toMatch(/^1  House rules  demo  \S+ \S+\n$/);
       expect(run("project", "remove", "demo")).toMatchObject(
-        refused("Project demo has docs, so it cannot be removed; remove them (switch doc remove) or archive it instead.\n"),
+        refused("Project demo has docs, so it cannot be removed; remove them (attn doc remove) or archive it instead.\n"),
       );
       run("doc", "remove", "1");
       expect(run("project", "remove", "demo")).toMatchObject(ok("Removed project demo.\n"));
@@ -2045,13 +2045,13 @@ describe("cli", () => {
 describe("dependencies", () => {
   const create = (...args: string[]) => runIn(home, "task", "create", "--type", "investigator", ...args);
   function core<T>(use: (db: ReturnType<typeof openDatabase>) => T): T {
-    process.env.SWITCH_HOME = home;
+    process.env.ATTN_HOME = home;
     const db = openDatabase();
     try {
       return use(db);
     } finally {
       db.close();
-      process.env.SWITCH_HOME = RUN_HOME;
+      process.env.ATTN_HOME = RUN_HOME;
     }
   }
   const dependencies = () =>
@@ -2121,7 +2121,7 @@ describe("dependencies", () => {
     expect(held).toContain("\nDepends on: default#1 (dropped)\n");
     expect(held).toContain(
       "\nHeld by a dropped task: default#1 was dropped, so this task will not start. " +
-        "Remove the dependency (switch task edit 2 --no-depends-on) or drop this task (switch task close 2 --drop).\n",
+        "Remove the dependency (attn task edit 2 --no-depends-on) or drop this task (attn task close 2 --drop).\n",
     );
     expect(held).not.toContain("Held: waiting");
     expect(run("task", "show", "3").out).toContain(
@@ -2240,12 +2240,12 @@ describe("task watch", () => {
   const noise = JSON.stringify({ type: "rate_limit_event" });
 
   function makeTask(state?: "doing") {
-    process.env.SWITCH_HOME = home;
+    process.env.ATTN_HOME = home;
     const db = openDatabase();
     const task = createTask(db, "watch me", home, "investigator");
     if (state === "doing") claimNextReadyTask(db);
     db.close();
-    process.env.SWITCH_HOME = RUN_HOME;
+    process.env.ATTN_HOME = RUN_HOME;
     mkdirSync(join(home, "logs"), { recursive: true });
     return task.id;
   }
@@ -2289,7 +2289,7 @@ describe("task watch", () => {
   it("--follow waits for a log and prints what is appended", async () => {
     const id = makeTask();
     const child = spawn(process.execPath, [CLI, "task", "watch", String(id), "--follow"], {
-      env: { ...process.env, SWITCH_HOME: home },
+      env: { ...process.env, ATTN_HOME: home },
     });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
@@ -2309,7 +2309,7 @@ describe("task watch", () => {
     const id = makeTask("doing");
     writeFileSync(logOf(id), init(1) + "\n" + say("working") + "\n");
     const child = spawn(process.execPath, [CLI, "task", "watch", String(id)], {
-      env: { ...process.env, SWITCH_HOME: home },
+      env: { ...process.env, ATTN_HOME: home },
     });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
@@ -2317,11 +2317,11 @@ describe("task watch", () => {
     await new Promise((r) => setTimeout(r, 800));
     expect(out).toContain("working");
     appendFileSync(logOf(id), say("last words") + "\n" + ended + "\n");
-    process.env.SWITCH_HOME = home;
+    process.env.ATTN_HOME = home;
     const db = openDatabase();
     failTask(db, id, "boom");
     db.close();
-    process.env.SWITCH_HOME = RUN_HOME;
+    process.env.ATTN_HOME = RUN_HOME;
     expect(await exited).toBe(0);
     expect(out).toContain("last words");
     expect(out).toContain(`Task ${id} is failed.`);
@@ -2349,7 +2349,7 @@ describe("stats", () => {
 
   // default#1: lead 100 min, 20 not started, a plan ask of 30 min and a hand-back
   // left open 20 min before the close. demo#2: lead 1 day, one ask from before kinds
-  // answered after 2 h and one answered by Switch. default#3 was dropped.
+  // answered after 2 h and one answered by attn. default#3 was dropped.
   function prepare(): void {
     run("project", "add", "demo");
     run("task", "create", "--type", "investigator", "first task");
@@ -2385,7 +2385,7 @@ plan approval           1     30 min  2%     30 min
 hand-back               1     20 min  1%     20 min
 before kinds            1     2 h     8%     2 h
 
-Median wait per ask: 30 min. Asks per task: 1.5. Answered by Switch, not counted: 1.
+Median wait per ask: 30 min. Asks per task: 1.5. Answered by attn, not counted: 1.
 Agent time includes queueing between runs and waiting for CI.
 Waiting on you includes time paused and time Failed before a retry.
 `,
@@ -2422,13 +2422,13 @@ Waiting on you includes time paused and time Failed before a retry.
 
   it("refuses an unknown project and an argument", () => {
     expect(run("stats", "--project", "nope")).toMatchObject({ code: 1, out: "", err: "There is no project named nope.\n" });
-    expect(run("stats", "extra")).toEqual({ code: 1, out: "", err: "Usage: switch stats [--days <n>] [--project <name>]\n" });
+    expect(run("stats", "extra")).toEqual({ code: 1, out: "", err: "Usage: attn stats [--days <n>] [--project <name>]\n" });
   });
 
   it("only reads: the store is the same after it", () => {
     prepare();
     const dump = () => {
-      const db = new DatabaseSync(join(home, "switch.db"));
+      const db = new DatabaseSync(join(home, "attn.db"));
       const rows = JSON.stringify([db.prepare("SELECT * FROM tasks").all(), db.prepare("SELECT * FROM messages").all()]);
       db.close();
       return rows;
@@ -2471,7 +2471,7 @@ describe("the title of a task", () => {
       ok("Task 1 has no title now: it is named by the first line of its description.\n"),
     );
     expect(run("task", "list")).toMatchObject(ok("default#1  backlog  [🕵️ investigator] First line\n"));
-    expect(run("task", "edit", "1", "--title", "a", "--no-title").err).toMatch(/^Usage: switch task edit /);
+    expect(run("task", "edit", "1", "--title", "a", "--no-title").err).toMatch(/^Usage: attn task edit /);
   });
 });
 
@@ -2555,7 +2555,7 @@ describe("a reader that closes the pipe early", () => {
   function runClosed(...args: string[]): Promise<{ err: string; code: number | null }> {
     return new Promise((resolve) => {
       const child = spawn(process.execPath, [CLI, ...args], {
-        env: { ...process.env, SWITCH_HOME: home },
+        env: { ...process.env, ATTN_HOME: home },
         stdio: ["ignore", "pipe", "pipe"],
       });
       child.stdout.destroy();

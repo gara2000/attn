@@ -7,7 +7,7 @@ import { taskNames, TaskNamesField } from "./TaskNamesField.js";
 const FIELD = "rounded border border-slate-300 bg-white px-2 py-1 text-sm";
 
 /**
- * The form behind the board's New task button, what `switch task create` takes:
+ * The form behind the board's New task button, what `attn task create` takes:
  * a title (optional: a short name for the board; without one the first line of the description
  * serves, cut), the description (Markdown), the project (`project`, the board's, to begin with),
  * the directory (suggested from the project's earlier tasks), a model (optional), a type

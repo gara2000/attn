@@ -1,14 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { startSwitch, type Switch } from "./switch.js";
+import { startAttn, type Attn } from "./attn.js";
 
 // The agent's notes (ADR 0006, decision 5): one sent while the task page is open shows there by
 // itself, and the task goes on.
 
-let daemon: Switch;
+let daemon: Attn;
 
 test.beforeAll(async () => {
   // The agent notes once the developer has told it something, so the page is open by then.
-  daemon = await startSwitch({
+  daemon = await startAttn({
     FAKE_AGENT_RUNS: JSON.stringify([{ awaitLine: true, notes: ["Skipping the **second** file."], sleepMs: 60_000 }]),
     FAKE_AGENT_RECORD: "agent.jsonl",
   });

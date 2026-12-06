@@ -69,7 +69,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   givenTitle: null,
   description: "# Fruit\n\nAsk me **apples or pears**.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nA ──▶ B\n      ▲\n```\n\n<script>alert(1)</script>\n",
   dir: "/Users/me/work/fruit",
-  worktree: "/Users/me/.switch/worktrees/task-12",
+  worktree: "/Users/me/.attn/worktrees/task-12",
   branch: "switch/task-12",
   model: "haiku",
   failureReason: null,
@@ -211,7 +211,7 @@ describe("Task", () => {
     expect(fold.open).toBe(false);
     expect(fold.querySelector("summary")?.textContent).toBe("Directory, Worktree");
     expect(fold.textContent).toContain("/Users/me/work/fruit");
-    expect(fold.textContent).toContain("/Users/me/.switch/worktrees/task-12");
+    expect(fold.textContent).toContain("/Users/me/.attn/worktrees/task-12");
   });
 
   it("copies the branch, directory and worktree to the clipboard", async () => {
@@ -221,7 +221,7 @@ describe("Task", () => {
     for (const [what, value] of [
       ["branch", "switch/task-12"],
       ["directory", "/Users/me/work/fruit"],
-      ["worktree", "/Users/me/.switch/worktrees/task-12"],
+      ["worktree", "/Users/me/.attn/worktrees/task-12"],
     ] as const) {
       fireEvent.click(screen.getByRole("button", { name: `Copy the ${what}` }));
       expect(writeText).toHaveBeenLastCalledWith(value);
@@ -456,7 +456,7 @@ describe("the conversation", () => {
     expect(at.getAttribute("datetime")).toBe(ago(88));
     expect(at.textContent).toBe(new Date(ago(88)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
     expect(context!.querySelector("strong")?.textContent).toBe("pears");
-    // A note is lighter, Switch's line plainer still, and neither has anything to answer.
+    // A note is lighter, attn's line plainer still, and neither has anything to answer.
     expect(theNote!.className).toContain("border-dashed");
     expect(theNote!.querySelector("em")?.textContent).toBe("pears");
     expect(paused!.textContent).toContain("Paused by you");

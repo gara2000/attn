@@ -2,7 +2,7 @@ import { Link, useLocation } from "react-router";
 import type { TaskCard } from "./api.js";
 
 /**
- * The mark of a triage task, naming the task that filed it, as `switch task list` does,
+ * The mark of a triage task, naming the task that filed it, as `attn task list` does,
  * and how often its problem was seen once other agents saw it again; nothing for any other task.
  */
 export function TriageBadge({

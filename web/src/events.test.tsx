@@ -78,7 +78,7 @@ describe("useEvents", () => {
     show();
     expect(FakeEventSource.latest.url).toBe("/api/events");
     expect(mark().dataset.connection).toBe("connecting");
-    FakeEventSource.latest.emit("build", "switch 1 (a)");
+    FakeEventSource.latest.emit("build", "attn 1 (a)");
     expect(mark().dataset.connection).toBe("connected");
     const before = vi.mocked(client.invalidateQueries).mock.calls.length;
     FakeEventSource.latest.emit("changed");
@@ -88,7 +88,7 @@ describe("useEvents", () => {
   it("says the connection is lost, and recovers by itself, refetching", () => {
     show();
     const first = FakeEventSource.latest;
-    first.emit("build", "switch 1 (a)");
+    first.emit("build", "attn 1 (a)");
     first.fail();
     expect(first.closed).toBe(true);
     expect(mark().dataset.connection).toBe("disconnected");
@@ -96,7 +96,7 @@ describe("useEvents", () => {
     const second = FakeEventSource.latest;
     expect(second).not.toBe(first);
     vi.mocked(client.invalidateQueries).mockClear();
-    second.emit("build", "switch 1 (a)");
+    second.emit("build", "attn 1 (a)");
     expect(mark().dataset.connection).toBe("connected");
     expect(client.invalidateQueries).toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
@@ -104,10 +104,10 @@ describe("useEvents", () => {
 
   it("reloads the page when the daemon comes back as another build", () => {
     show();
-    FakeEventSource.latest.emit("build", "switch 1 (a)");
+    FakeEventSource.latest.emit("build", "attn 1 (a)");
     FakeEventSource.latest.fail();
     act(() => void vi.advanceTimersByTime(2000));
-    FakeEventSource.latest.emit("build", "switch 1 (b)");
+    FakeEventSource.latest.emit("build", "attn 1 (b)");
     expect(reload).toHaveBeenCalledOnce();
   });
 

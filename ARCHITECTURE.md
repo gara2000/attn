@@ -26,6 +26,7 @@ Status: working.
 Core owns:
 
 - The database file and every operation on it.
+- Where the data is and how the environment is read (`src/core/env.ts`): `ATTN_X` else the old `SWITCH_X`, and `~/.attn`, `attn.db` else an existing `~/.switch`, `switch.db` used in place.
 - The types a task can have (`src/core/task-types.ts`: each one's name, routine, deliverable and kind of worktree).
 - The check of a typed task's hand-back (a registered pull request, a task doc `Findings`, or a task doc `Decision` or titled `ADR…`) and of a pull request registered on a type that hands back none.
   A `lead`'s hand-back needs a task doc `Brief`.
@@ -54,7 +55,7 @@ Status: working.
 The daemon owns:
 
 - Its own description while it runs (`daemon.json`: pid, version, start time, port, the page's address or why it is not served).
-- Its entry in the user's list of running daemons (`src/daemon/registry.ts`: one file per daemon, outside every store, in `~/.local/state/switch/daemons`).
+- Its entry in the user's list of running daemons (`src/daemon/registry.ts`: one file per daemon, outside every store, in `~/.local/state/attn/daemons`).
 - The polling loop.
 - The agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`.
 - The open channel to each (`src/daemon/channel.ts`, the one module that speaks Claude Code's input protocol: the run's prompt and the developer's context messages written as lines, each stamped handed over when Claude Code echoes it, the interrupt behind which an urgent message is written, or with nothing behind it to pause the task, and the end of the run read from the result line).
@@ -67,7 +68,7 @@ The daemon owns:
   - the triage tools `triage_list`, `triage_read` and `triage_seen` (the open triage tasks of every project, and a sighting added to one)
   - the task tools `task_list` and `task_read` (the tasks of the calling task's project, and one in full)
   - `edit_task` (a task's description, title, model, type and dependencies)
-  - `ready_task` and `close_task` (a Backlog task made Ready, a task closed as Done or Dropped, as `switch task ready` and `switch task close [--drop]`; never the calling task)
+  - `ready_task` and `close_task` (a Backlog task made Ready, a task closed as Done or Dropped, as `attn task ready` and `attn task close [--drop]`; never the calling task)
   - `note`
 - The per-run tokens.
 - Each task's git worktree (created, reused, removed), on its own branch (deleted after the worktree) or, for a type that hands back a doc, detached with no branch and removed with whatever is in it.
@@ -81,7 +82,7 @@ The daemon owns:
   An agent that does not hand back a resolution (it asked something else, its task failed or was paused, or the conflict is still there) dismisses it too (task 104).
 - The time limit on a head of queue's checks (task 104): the time it first waited for its checks alone is kept on the pull request's row (`startChecksWait` in the core), and checks still running `CHECKS_TIME_LIMIT_MS` (30 minutes) after it dismiss the approval.
 - The system notifications (an ask recorded, a task failed, an approval dismissed).
-- The page listener (`src/daemon/page.ts`: Hono on 127.0.0.1, port 4747 or `SWITCH_PORT`), serving:
+- The page listener (`src/daemon/page.ts`: Hono on 127.0.0.1, port 4747 or `ATTN_PORT`), serving:
   - the page's files
   - the JSON API under `/api`, reading:
     - `status`
@@ -158,7 +159,7 @@ Its screens:
 - `Daemon → notifier program` (through `src/daemon/notify.ts`)
 - `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`)
 - `CLI → daemon process`:
-  - `switch start` launches `switch daemon` in the background
+  - `attn start` launches `attn daemon` in the background
   - `stop` signals it
   - `status` reads `daemon.json`
   - `status --all` and `stop --others` read the list of running daemons, check each process with `ps`, and open no store

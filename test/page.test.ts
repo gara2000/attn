@@ -47,8 +47,8 @@ import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { CONTENT_SECURITY_POLICY, startPageListener, watchDatabase, type PageListener, type TaskCard, type TaskDetail } from "../src/daemon/page.js";
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
-const ENV_KEYS = ["SWITCH_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_SLEEP_MS", "SWITCH_PORT"];
-const BUILD = "switch 9.9.9 (test)";
+const ENV_KEYS = ["ATTN_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_SLEEP_MS", "ATTN_PORT"];
+const BUILD = "attn 9.9.9 (test)";
 
 let home: string;
 let work: string;
@@ -57,23 +57,23 @@ let daemons: Daemon[];
 let closers: (() => unknown)[];
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "switch-page-"))); // macOS: tmpdir is behind a symlink
+  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-page-"))); // macOS: tmpdir is behind a symlink
   work = join(home, "work");
   mkdirSync(work);
   lines = [];
   daemons = [];
   closers = [];
   for (const k of ENV_KEYS) delete process.env[k];
-  process.env.SWITCH_HOME = home;
-  process.env.SWITCH_CLAUDE_BIN = FAKE_AGENT;
+  process.env.ATTN_HOME = home;
+  process.env.ATTN_CLAUDE_BIN = FAKE_AGENT;
   process.env.FAKE_AGENT_RECORD = join(home, "record.jsonl");
-  process.env.SWITCH_PORT = "0"; // as vitest.config.ts sets it
+  process.env.ATTN_PORT = "0"; // as vitest.config.ts sets it
 });
 afterEach(async () => {
   for (const close of closers.reverse()) await close();
   for (const d of daemons) await d.stop();
   for (const k of ENV_KEYS) delete process.env[k];
-  process.env.SWITCH_PORT = "0";
+  process.env.ATTN_PORT = "0";
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -253,7 +253,7 @@ async function serve(): Promise<string> {
 }
 
 describe("page listener", () => {
-  it("answers GET /api/status with what switch status shows", async () => {
+  it("answers GET /api/status with what attn status shows", async () => {
     const daemon = await start();
     expect(daemon.pageUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     expect(lines).toContainEqual(expect.stringContaining(`Page: ${daemon.pageUrl}`));
@@ -396,17 +396,20 @@ describe("page listener", () => {
     expect((await fetch(`${page.url}/api/nope`)).status).toBe(404);
   });
 
-  it("takes its port from SWITCH_PORT, else 4747", async () => {
-    delete process.env.SWITCH_PORT;
+  it("takes its port from ATTN_PORT, else 4747", async () => {
+    delete process.env.ATTN_PORT;
     expect(pagePortFrom()).toBe(DEFAULT_PAGE_PORT);
     expect(DEFAULT_PAGE_PORT).toBe(4747);
     expect(pagePortFrom("")).toBe(4747);
+    process.env.SWITCH_PORT = "4899"; // the old name, read when ATTN_PORT is not set
+    expect(pagePortFrom()).toBe(4899);
+    delete process.env.SWITCH_PORT;
     expect(pagePortFrom("4899")).toBe(4899);
     expect(pagePortFrom("0")).toBe(0);
     for (const bad of ["-1", "65536", "80a", "4.5", " 80"]) expect(() => pagePortFrom(bad)).toThrow(PagePortError);
 
     const port = await freePort();
-    process.env.SWITCH_PORT = String(port);
+    process.env.ATTN_PORT = String(port);
     const daemon = await start();
     expect(daemon.pageUrl).toBe(`http://127.0.0.1:${port}`);
     expect((await fetch(`http://127.0.0.1:${port}/api/status`)).status).toBe(200);
@@ -417,7 +420,7 @@ describe("page listener", () => {
     await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
     closers.push(() => new Promise((resolve) => taken.close(resolve)));
     const { port } = taken.address() as AddressInfo;
-    process.env.SWITCH_PORT = String(port);
+    process.env.ATTN_PORT = String(port);
 
     const daemon = await start();
     expect(daemon.pageUrl).toBeUndefined();
@@ -1051,7 +1054,7 @@ describe("the attention queue's API", () => {
     });
   });
 
-  it("answers a task waiting on a question with POST /api/tasks/<number>/messages, as switch task tell does", async () => {
+  it("answers a task waiting on a question with POST /api/tasks/<number>/messages, as attn task tell does", async () => {
     const id = withDb((db) => asking(db, "Tea or coffee?"));
     const url = await serve();
     const events = await listen(url);
@@ -1272,7 +1275,7 @@ describe("the actions' API", () => {
     );
 
   describe("POST /api/tasks", () => {
-    it("creates a task as switch task create does: in Backlog unless asked for Ready, in the project named", async () => {
+    it("creates a task as attn task create does: in Backlog unless asked for Ready, in the project named", async () => {
       withDb((db) => addProject(db, "demo"));
       const url = await serve();
       expect(await post(`${url}/api/tasks`, { type: "investigator", description: "  # First\n\nDo it.  ", dir: work, project: "demo" })).toEqual({
@@ -1355,7 +1358,7 @@ describe("the actions' API", () => {
       });
       expect(await create({ description: "x", dir: work, project: "old" })).toEqual({
         status: 409,
-        body: { error: "Project old is archived; restore it first (switch project restore old)." },
+        body: { error: "Project old is archived; restore it first (attn project restore old)." },
       });
       for (const body of [{}, { description: "x" }, { dir: work }, { description: 5, dir: work }, { description: "x", dir: work, state: "doing" }, [], "{not json"]) {
         expect((await create(body)).status, JSON.stringify(body)).toBe(400);
@@ -1606,7 +1609,7 @@ describe("the actions' API", () => {
       });
       expect(await act(ids.backlog, "move", { project: "old" })).toEqual({
         status: 409,
-        body: { error: "Project old is archived; restore it first (switch project restore old)." },
+        body: { error: "Project old is archived; restore it first (attn project restore old)." },
       });
       expect(await act(ids.backlog, "move", { project: "nope" })).toEqual({
         status: 404,
@@ -1796,7 +1799,7 @@ describe("the docs' API", () => {
     for (const text of ["abc", "0", "1x", "-1"]) expect((await get(`${url}/api/docs/${text}`)).status, text).toBe(404);
   });
 
-  it("adds a project doc, written by the developer, as switch doc add does", async () => {
+  it("adds a project doc, written by the developer, as attn doc add does", async () => {
     fixture();
     const url = await serve();
     const added = await post(`${url}/api/projects/demo/docs`, { title: "  Notes ", body: "\nSome *notes*.\n" });
@@ -2098,7 +2101,7 @@ describe("the projects' API", () => {
     });
     expect(await post(`${url}/api/projects/docs/remove`, {})).toEqual({
       status: 409,
-      body: { error: "Project docs has docs, so it cannot be removed; remove them (switch doc remove) or archive it instead." },
+      body: { error: "Project docs has docs, so it cannot be removed; remove them (attn doc remove) or archive it instead." },
     });
     expect(await post(`${url}/api/projects/default/remove`, {})).toEqual({
       status: 409,
@@ -2212,7 +2215,7 @@ describe("talking to a task from the page", () => {
     });
   });
 
-  it("gives the whole conversation in order: a question, its answer, context handed over or not, a note, Switch's line", async () => {
+  it("gives the whole conversation in order: a question, its answer, context handed over or not, a note, attn's line", async () => {
     const id = withDb((db) => {
       const id = working(db, "Talk");
       tellTask(db, id, "early");

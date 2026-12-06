@@ -44,8 +44,8 @@ let repo: string;
 let plain: string;
 let db: DatabaseSync;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "switch-types-"));
-  process.env.SWITCH_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "attn-types-"));
+  process.env.ATTN_HOME = home;
   repo = join(home, "repo");
   plain = join(home, "plain");
   mkdirSync(join(repo, "sub"), { recursive: true });
@@ -55,7 +55,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   db.close();
-  process.env.SWITCH_HOME = RUN_HOME;
+  process.env.ATTN_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -432,7 +432,7 @@ describe("the schema step", () => {
     expect(getTask(db, 1).type).toBe("investigator");
     const backups = readdirSync(join(home, "backups"));
     expect(backups).toHaveLength(1);
-    expect(backups[0]).toMatch(/^switch-v24-\d{8}T\d{9}Z\.db$/);
+    expect(backups[0]).toMatch(/^attn-v24-\d{8}T\d{9}Z\.db$/);
   });
 });
 
@@ -475,6 +475,6 @@ describe("the types named after roles (task 136)", () => {
     expect([...Array(9).keys()].map((i) => getTask(db, i + 1).type)).toEqual([...names, ...names, "investigator"]);
     const backups = readdirSync(join(home, "backups"));
     expect(backups).toHaveLength(1);
-    expect(backups[0]).toMatch(/^switch-v32-\d{8}T\d{9}Z\.db$/);
+    expect(backups[0]).toMatch(/^attn-v32-\d{8}T\d{9}Z\.db$/);
   });
 });

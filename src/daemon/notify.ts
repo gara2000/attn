@@ -1,14 +1,15 @@
 import { spawn } from "node:child_process";
+import { env } from "../core/env.js";
 
 const MESSAGE_MAX = 120;
 
 // The script takes the text as arguments: it is the agent's text, never pasted into the script.
 const OSASCRIPT_ARGS = ["-e", "on run {t, m}", "-e", "display notification m with title t", "-e", "end run"];
 
-// The ask's id is the label `switch ask show` takes.
-export const askTitle = (taskId: number, label: string) => `Switch — task ${taskId} needs you (ask ${label})`;
-export const failureTitle = (taskId: number) => `Switch — task ${taskId} failed`;
-export const dismissalTitle = (taskId: number) => `Switch — task ${taskId}: approval dismissed`;
+// The ask's id is the label `attn ask show` takes.
+export const askTitle = (taskId: number, label: string) => `Attn — task ${taskId} needs you (ask ${label})`;
+export const failureTitle = (taskId: number) => `Attn — task ${taskId} failed`;
+export const dismissalTitle = (taskId: number) => `Attn — task ${taskId}: approval dismissed`;
 
 /** The first non-empty line of a text, cut at 120 characters. */
 export function firstLine(text: string): string {
@@ -17,10 +18,10 @@ export function firstLine(text: string): string {
 }
 
 // The program to run and the arguments before the title and the message, or undefined for none:
-// SWITCH_NOTIFY=off disables, SWITCH_NOTIFY_CMD replaces the notifier, macOS has one by default.
+// ATTN_NOTIFY=off disables, ATTN_NOTIFY_CMD replaces the notifier, macOS has one by default.
 function notifier(): { program: string; args: string[] } | undefined {
-  if (process.env.SWITCH_NOTIFY === "off") return undefined;
-  const custom = process.env.SWITCH_NOTIFY_CMD;
+  if (env("NOTIFY") === "off") return undefined;
+  const custom = env("NOTIFY_CMD");
   if (custom) return { program: custom, args: [] };
   if (process.platform === "darwin") return { program: "osascript", args: OSASCRIPT_ARGS };
   return undefined;

@@ -36,7 +36,7 @@ function perform(name: string, request: Request): Promise<unknown> {
 }
 
 /**
- * One project and what can be done to it, each the same as a `switch project`
+ * One project and what can be done to it, each the same as a `attn project`
  * command: rename; archive (active) or restore (archived); delete. The default
  * project is only renamed. Archiving and deleting ask for confirmation in the
  * page; a refusal by the daemon is shown as it was said.

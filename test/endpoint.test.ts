@@ -82,8 +82,8 @@ let asked: Ask[];
 let registered: PullRequest[];
 
 beforeEach(async () => {
-  home = mkdtempSync(join(tmpdir(), "switch-endpoint-"));
-  process.env.SWITCH_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "attn-endpoint-"));
+  process.env.ATTN_HOME = home;
   db = openDatabase();
   asked = [];
   registered = [];
@@ -95,7 +95,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await endpoint.close();
   db.close();
-  process.env.SWITCH_HOME = RUN_HOME;
+  process.env.ATTN_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 

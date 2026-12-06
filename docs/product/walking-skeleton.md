@@ -4,13 +4,13 @@ The thinnest running version of the loop in `product/One-pager`: every step real
 
 ## The skeleton
 
-1. `switch create "description"` stores a row in `tasks`, state Ready.
+1. `attn create "description"` stores a row in `tasks`, state Ready.
 2. The daemon polls the table, sees the Ready task, sets it Doing and launches `claude -p` with the task description, in the directory the daemon was started in.
 3. When the agent needs the developer, it calls the tool `ask("question")`. That stores a row in `asks` and moves the task to Attention in one operation, and the agent ends its turn. When the agent believes the work is finished, it says so the same way: an ask that reports what was done.
-4. `switch asks` lists the open asks. `switch tasks` lists every task with its state.
+4. `attn asks` lists the open asks. `attn tasks` lists every task with its state.
 5. The developer responds in one of two ways:
-   - `switch answer <ask-id> "text"` stores the answer and puts the task back in Ready. The daemon picks it up ahead of tasks never started, sets it Doing and resumes the same session with the answer. Back to step 3.
-   - `switch close <task-id>` sets the task Done; `switch close <task-id> --drop` sets it Dropped (abandoned). A task can be closed whenever no agent is running on it. Only the developer closes a task.
+   - `attn answer <ask-id> "text"` stores the answer and puts the task back in Ready. The daemon picks it up ahead of tasks never started, sets it Doing and resumes the same session with the answer. Back to step 3.
+   - `attn close <task-id>` sets the task Done; `attn close <task-id> --drop` sets it Dropped (abandoned). A task can be closed whenever no agent is running on it. Only the developer closes a task.
 6. If the agent's process exits while the task is still Doing (crash, rate limit, or it stopped without asking), the daemon sets the task Failed.
 
 ## What it consists of

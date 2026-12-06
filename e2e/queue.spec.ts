@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { gitRepository, startSwitch, type Switch } from "./switch.js";
+import { gitRepository, startAttn, type Attn } from "./attn.js";
 
 // The merge queue on the page (ADR 0009): three approved pull requests of one repository, the first with a check
 // still running. The task pages, the cards and `task show` say "waiting for CI", "2nd to merge", "3rd to merge";
@@ -14,7 +14,7 @@ const HEAD = "abc1234" + "0".repeat(33);
 const RUNNING = [{ __typename: "CheckRun", name: "ci", status: "IN_PROGRESS", conclusion: "" }];
 const PASSED = [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }];
 
-let daemon: Switch;
+let daemon: Attn;
 const sw = (...args: string[]) => daemon.sw(...args);
 const repo = () => gitRepository(daemon.home);
 /** What GitHub says of each pull request: open at HEAD, its check running unless it is in `green`. */
@@ -38,8 +38,8 @@ const github = (...green: string[]) =>
   );
 
 test.beforeAll(async () => {
-  daemon = await startSwitch((home) => ({
-    SWITCH_GH_BIN: join(import.meta.dirname, "..", "test", "fixtures", "fake-gh.mjs"),
+  daemon = await startAttn((home) => ({
+    ATTN_GH_BIN: join(import.meta.dirname, "..", "test", "fixtures", "fake-gh.mjs"),
     FAKE_GH_STATES: join(home, "gh.json"),
     FAKE_AGENT_RUNS: JSON.stringify(PRS.map((url) => ({ pullRequests: [url], ask: "Done, check it.", askKind: "handback" }))),
     // Absolute: each builder task runs in a worktree of its own, and the runs are counted from this one file.
