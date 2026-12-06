@@ -287,7 +287,7 @@ cat task.md | switch task create --type builder --file -
 - the task that created it if an agent did
 - its failure reason
 - directory
-- the model (the task's own, else `SWITCH_MODEL` as set where you run `task show`, else `default`)
+- the model its next run takes and where it comes from (`Model: opus (project demo)`; see [Settings](#settings)), `default` when nothing chooses one
 - worktree and branch when it has them
 - its pull requests with their state (`open`, `merged`, `closed`)
 - for an approved pull request, the commit approved (`approved at 1a2b3c4`), and `Approved: waits to merge, not for you.` when the task no longer waits for you
@@ -772,11 +772,39 @@ Switch never retries by itself.
 **Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the task's directory.
 Create tasks in an empty scratch directory, never in a real project.
 Each task's agent output is in `$SWITCH_HOME/logs/task-<id>.log` (default `~/.switch/logs`).
-`switch task create --model <name>` picks the model for that task (`opus`, `sonnet`, a full id: passed to Claude Code as written, not checked); without it `SWITCH_MODEL` is used, and without that Claude Code's default.
+`switch task create --model <name>` picks the model for that task (`opus`, `sonnet`, a full id: passed to Claude Code as written, not checked); without it the model comes from your [settings](#settings), and without one Claude Code's default.
 Every run of a task, including resumes and retries, uses the task's model; `switch task show` prints it (`Model: default` when none is set).
 `switch task edit <task-id> --model <name>` changes it for an open task (Backlog, Ready, Doing, Attention or Failed), and `--default-model` clears it; the task's next run uses it.
 An agent already at work is not touched: it finishes its run on the model it started on, and the new one applies when the task resumes or is retried.
 A model Claude Code rejects fails the task, and `switch task list` shows Claude Code's message.
+
+### Settings
+
+`switch config` sets options for yourself, or for one project with `--project <name>`.
+Values are kept in the store and read each time they are used: a change acts from the next use, with no daemon restart.
+
+```bash
+switch config list                              # every option you can set, its value and where it comes from
+switch config set model sonnet                  # Set model to sonnet for you.
+switch config set model opus --project demo     # Set model to opus for project demo.
+switch config set model.designer opus           # the model of designer tasks
+switch config get model --project demo          # opus (project demo)
+switch config list --project demo               # model  opus  project demo
+switch config unset model --project demo        # the user's value acts again
+```
+
+The options:
+
+- `model` (for you or a project): the model of a task created without `--model`.
+- `model.<type>` (for you; `model.builder`, `model.fixer`, `model.investigator`, `model.designer`, `model.lead`): the model of that type's tasks created without one.
+
+A task's model is, in order: its own (`--model`), its project's `model`, your `model.<type>` for its type, your `model`, Claude Code's default.
+It is worked out when each run starts.
+`SWITCH_MODEL`, when the daemon was started with it, replaces your stored `model` in that daemon; a project's or a type's still wins.
+`switch config list` then shows `set by SWITCH_MODEL for this daemon`, and `switch task show` too.
+The CLI reads that from the running daemon (`daemon.json`), not from the shell it runs in: with no daemon running, no variable acts.
+An unknown option, a level the option does not have, an empty value and an unknown project are refused.
+A project's settings are kept when it is renamed and removed with it.
 
 ### Notifications
 

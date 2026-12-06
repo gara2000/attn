@@ -42,6 +42,8 @@ Core owns:
   The row also keeps when the approved commit first waited at the head of its queue for its checks alone (`checks_wait_from`).
 - The Attention rule, decided in one place (`WAITS_TO_MERGE` in `src/core/index.ts`): a task in Attention on a hand-back, or paused, whose open pull requests are all approved waits to merge, and every list and count of what waits for the developer leaves it out.
 - The turning of an agent's log lines into readable blocks (`src/core/watch.ts`, no terminal, so the page can show the same view).
+- Settings (`src/core/settings.ts`): the list of options as data (key, kind of value, default, levels, environment variable), the table `settings` (a row per value set, by level and target: the user, a repository, a project by its id), and the one reading function `settingValue`, which gives the value that acts for a task or at a level and where it comes from.
+  It never reads the environment: the daemon passes the variables it was started with, the CLI those the running daemon wrote in `daemon.json`.
 
 ### CLI
 
@@ -60,6 +62,8 @@ Status: working.
 The daemon owns:
 
 - Its own description while it runs (`daemon.json`: pid, version, start time, port, the page's address or why it is not served).
+  It also names the settings' variables it was started with (`variables`), which replace the user's stored values in it.
+- The model of each run, worked out at the run's start through `settingValue`.
 - Its entry in the user's list of running daemons (`src/daemon/registry.ts`: one file per daemon, outside every store, in `~/.local/state/switch/daemons`).
 - The polling loop.
 - The agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`.

@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import {
+  setSetting,
+  addProject,
   tellTask,
   listConversation,
   approvePullRequest,
@@ -368,6 +370,7 @@ describe("daemon", () => {
       awake: { holding: false, agents: 0, unavailable: "off" },
       maxAgents: 10, // the default: no limit was given
       pageUrl: daemon.daemon.pageUrl,
+      variables: {}, // no option variable set
     });
     expect(daemon.daemon.pageUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     await daemon.daemon.stop();
@@ -702,6 +705,38 @@ describe("daemon and models", () => {
     expect(starts().map(modelOf)).toEqual(["opus", "haiku"]);
     expect(lines.some((l) => l.includes("Task 1: doing") && l.endsWith(" on model opus"))).toBe(true);
     expect(lines.some((l) => l.includes("Task 2: doing") && l.endsWith(" on model haiku"))).toBe(true);
+  });
+
+  it("takes a stored model at each run's start, with no restart: project, user's type, SWITCH_MODEL over the user's", async () => {
+    process.env.SWITCH_MODEL = "";
+    await start();
+    withDb((db) => {
+      setSetting(db, "model", "sonnet", { level: "user" });
+      createTask(db, "one", work, "investigator");
+    });
+    await until(settled(1), "task 1 to fail");
+    withDb((db) => {
+      setSetting(db, "model.investigator", "haiku", { level: "user" });
+      createTask(db, "two", work, "investigator");
+    });
+    await until(settled(2), "task 2 to fail");
+    withDb((db) => {
+      addProject(db, "demo");
+      setSetting(db, "model", "opus", { level: "project", project: "demo" });
+      createTask(db, "three", work, "investigator", undefined, "ready", "demo");
+    });
+    await until(settled(3), "task 3 to fail");
+    expect(starts().map(modelOf)).toEqual(["sonnet", "haiku", "opus"]);
+    await daemons.pop()!.stop();
+    // The variable replaces the user's stored model, not a type's or a project's.
+    process.env.SWITCH_MODEL = "fable";
+    withDb((db) => {
+      createTask(db, "four", work, "designer");
+      createTask(db, "five", work, "investigator");
+    });
+    await start();
+    await until(() => settled(4)() && settled(5)(), "tasks 4 and 5 to fail");
+    expect(starts().map(modelOf).slice(3)).toEqual(["fable", "haiku"]);
   });
 
   it("passes no --model, and names none, for a task without one when SWITCH_MODEL is unset or empty", async () => {

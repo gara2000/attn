@@ -109,9 +109,22 @@ import {
   UnknownTaskError,
   WorkingDirectoryError,
   article,
+  listSettings,
+  originText,
+  SETTING_OPTIONS,
+  SettingLevelError,
+  settingOption,
+  type SettingPlace,
+  settingValue,
+  SettingValueError,
+  setSetting,
+  UnknownSettingError,
+  unsetSetting,
+  valueText,
 } from "./core/index.js";
 import {
   daemonLogPath,
+  daemonVariables,
   type DaemonInfo,
   isAlive,
   maxAgentsFrom,
@@ -134,7 +147,7 @@ const USAGE = `Usage:
                                   the default project); its agent works in <path>
                                   (default: the current directory) on the model
                                   <name>, as Claude Code understands it (default:
-                                  SWITCH_MODEL, else Claude Code's own). --file
+                                  from switch config, else Claude Code's own). --file
                                   reads the description from a file (--file -:
                                   from standard input) instead of the command line.
                                   --backlog creates it waiting, not Ready.
@@ -193,7 +206,7 @@ const USAGE = `Usage:
                        [--depends-on <id>,<id> | --no-depends-on] [--type <name>]
                        [--title "<title>" | --no-title]
                                   Change the model of an open task (--default-model:
-                                  back to SWITCH_MODEL, else Claude Code's own);
+                                  back to switch config's, else Claude Code's own);
                                   it is used from the task's next run, a running
                                   agent keeps the one it started on. Change its
                                   description (--description-file -: from
@@ -246,6 +259,18 @@ const USAGE = `Usage:
                                   Change a doc's title, its text, its folder
                                   (--no-folder: out of its folder), or several
   switch doc remove <doc-id>      Delete a doc
+  switch config list [--project <name>]
+                                  Every option you can set for yourself (--project:
+                                  for that project), with the value that acts
+                                  and where it comes from
+  switch config get <key> [--project <name>]
+                                  One option's value and where it comes from
+  switch config set <key> <value> [--project <name>]
+                                  Set an option for yourself (--project: for that
+                                  project); it acts from its next use, with no
+                                  restart. Options: ${SETTING_OPTIONS.map((o) => o.key).join(", ")}
+  switch config unset <key> [--project <name>]
+                                  Remove a value you set: the next level's acts
   switch start [--max-agents <n>] Start the daemon in the background; it runs
                                   agents on Ready tasks, up to <n> at the same
                                   time (default: SWITCH_MAX_AGENTS, else 10;
@@ -340,6 +365,12 @@ const PROJECT_USAGE = `Usage:
   switch project remove <name>
 `;
 
+const CONFIG_USAGE = `Usage:
+  switch config list [--project <name>]
+  switch config get <key> [--project <name>]
+  switch config set <key> <value> [--project <name>]
+  switch config unset <key> [--project <name>]
+`;
 const STATS_USAGE = `Usage: switch stats [--days <n>] [--project <name>]\n`;
 
 /** A length of time in its two largest units, down to seconds: `3 h 12 min`, `4 min`, `42 s`. */
@@ -1143,8 +1174,11 @@ async function main(argv: string[]): Promise<number> {
     let dependsOn;
     let neededBy;
     let holders;
+    let model;
     try {
       task = getTask(db, Number(id));
+      // As the daemon works it out at the run's start, with the running daemon's variables.
+      model = settingValue(db, "model", { task }, daemonVariables());
       dependsOn = listDependencies(db, task.id);
       neededBy = listDependents(db, task.id);
       holders = heldBy(db, task.id);
@@ -1191,8 +1225,8 @@ async function main(argv: string[]): Promise<number> {
     }
     if (neededBy.length > 0) lines.push(`Needed by: ${neededBy.map(refWithState).join(", ")}`);
     if (task.dir) lines.push(`Directory: ${task.dir}`);
-    // The task's own model, else the one SWITCH_MODEL gives here (the daemon's may differ), else the default.
-    lines.push(`Model: ${task.model ?? (process.env.SWITCH_MODEL || "default")}`);
+    const from = model.origin.kind === "task" || model.origin.kind === "default" ? "" : ` (${originText(model.origin, "model")})`;
+    lines.push(`Model: ${model.value ?? "default"}${from}`);
     if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
     if (task.branch) lines.push(`Branch: ${task.branch}`);
     if (pullRequests.length > 0) {
@@ -1608,6 +1642,10 @@ async function main(argv: string[]): Promise<number> {
     return projectCommand(rest, all);
   }
 
+  if (command === "config") {
+    return configCommand(rest, project);
+  }
+
   if (command === "doc") {
     return docCommand(rest, { title, file, project, task: taskOption, folder, noFolder });
   }
@@ -1749,6 +1787,58 @@ function projectCommand(args: string[], all: boolean): number {
       err instanceof ProjectHasOpenTasksError ||
       err instanceof ProjectHasTasksError ||
       err instanceof ProjectHasDocsError;
+    if (!refused) throw err;
+    process.stderr.write(`${err.message}\n`);
+    return 1;
+  } finally {
+    db.close();
+  }
+}
+
+// `switch config <subcommand> ...`: the values read with the variables of the daemon
+// running on this store, which act there, and none when no daemon runs.
+function configCommand(args: string[], project: string | undefined): number {
+  const [sub, ...words] = args;
+  const arity: Record<string, number> = { list: 0, get: 1, set: 2, unset: 1 };
+  if (sub === undefined || !(sub in arity) || words.length !== arity[sub]) {
+    process.stderr.write(CONFIG_USAGE);
+    return 1;
+  }
+  const [key, value] = words as [string, string];
+  const place: SettingPlace = project === undefined ? { level: "user" } : { level: "project", project };
+  const where = project === undefined ? "for you" : `for project ${project}`;
+  const db = openDatabase();
+  try {
+    const variables = daemonVariables();
+    if (sub === "list") {
+      const rows = listSettings(db, place, variables).map(({ option, setting }) => [
+        option.key,
+        valueText(option, setting.value),
+        originText(setting.origin, option.key),
+      ]);
+      process.stdout.write(table(rows));
+    } else if (sub === "get") {
+      const option = settingOption(key);
+      const setting = settingValue(db, key, place, variables);
+      process.stdout.write(`${valueText(option, setting.value)} (${originText(setting.origin, key)})\n`);
+    } else if (sub === "set") {
+      const stored = setSetting(db, key, value, place);
+      process.stdout.write(`Set ${key} to ${stored} ${where}.\n`);
+      const acting = settingValue(db, key, place, variables);
+      if (acting.origin.kind === "variable") {
+        process.stdout.write(`The running daemon uses ${acting.value} (${originText(acting.origin)}) until it is restarted without it.\n`);
+      }
+    } else {
+      const removed = unsetSetting(db, key, place);
+      process.stdout.write(removed ? `Unset ${key} ${where}.\n` : `${key} was not set ${where}.\n`);
+    }
+    return 0;
+  } catch (err) {
+    const refused =
+      err instanceof UnknownSettingError ||
+      err instanceof SettingLevelError ||
+      err instanceof SettingValueError ||
+      err instanceof UnknownProjectError;
     if (!refused) throw err;
     process.stderr.write(`${err.message}\n`);
     return 1;

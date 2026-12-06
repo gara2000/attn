@@ -20,6 +20,8 @@ export interface DaemonInfo {
   pageError?: string;
   /** Whether it keeps the Mac awake right now; rewritten when that changes. Absent in a file written by an older build. */
   awake?: AwakeState;
+  /** The settings' variables it was started with (`settingVariables`), which replace the user's stored values. Absent in a file written by an older build. */
+  variables?: Record<string, string>;
 }
 
 /** How many agents run at the same time when nothing says otherwise. */
@@ -105,7 +107,7 @@ export function readDaemonInfo(home = switchHome()): DaemonInfo | undefined {
     return undefined;
   }
   if (typeof parsed !== "object" || parsed === null) return undefined;
-  const { pid, version, startedAt, port, maxAgents, pageUrl, pageError, awake } = parsed as Record<string, unknown>;
+  const { pid, version, startedAt, port, maxAgents, pageUrl, pageError, awake, variables } = parsed as Record<string, unknown>;
   if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return undefined;
   if (typeof version !== "string" || typeof startedAt !== "string" || typeof port !== "number") {
     return undefined;
@@ -120,5 +122,18 @@ export function readDaemonInfo(home = switchHome()): DaemonInfo | undefined {
     pageUrl: typeof pageUrl === "string" ? pageUrl : undefined,
     pageError: typeof pageError === "string" ? pageError : undefined,
     awake: typeof awake === "object" && awake !== null ? (awake as AwakeState) : undefined,
+    variables: stringRecord(variables),
   };
+}
+
+/** An object of strings as written in `daemon.json`, or undefined for anything else. */
+function stringRecord(value: unknown): Record<string, string> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const entries = Object.entries(value).filter((e): e is [string, string] => typeof e[1] === "string");
+  return Object.fromEntries(entries);
+}
+
+/** The settings' variables of the daemon running on this store: none when no daemon runs (or an older one). */
+export function daemonVariables(home = switchHome()): Record<string, string> {
+  return readDaemonInfo(home)?.variables ?? {};
 }
