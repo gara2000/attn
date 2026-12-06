@@ -23,7 +23,7 @@ const card = (id: number, state: TaskCard["state"], more: Partial<TaskCard> = {}
   stateSince: ago(5),
   triage: false, type: null,
   filedBy: null, seen: 0,
-  heldBy: [], approved: false, mergeQueue: null,
+  heldBy: [], approved: false, mergeQueue: null, mergePlace: null,
   ...more,
 });
 
@@ -92,8 +92,8 @@ describe("Board", () => {
 
   it("puts each open task in the column of its state, columns in order", () => {
     renderBoard(tasks.filter((t) => t.state !== "done" && t.state !== "dropped"), false);
-    expect(Object.keys(columns())).toEqual(["Backlog", "Ready", "Doing", "Attention", "Failed"]);
-    expect(columns()).toEqual({ Backlog: [1], Ready: [2], Doing: [3], Attention: [4, 5], Failed: [6] });
+    expect(Object.keys(columns())).toEqual(["Backlog", "Ready", "Doing", "Attention", "Merging", "Failed"]);
+    expect(columns()).toEqual({ Backlog: [1], Ready: [2], Doing: [3], Attention: [4, 5], Merging: [], Failed: [6] });
   });
 
   it("adds Done and Dropped when closed tasks are shown", () => {
@@ -103,6 +103,7 @@ describe("Board", () => {
       Ready: [2],
       Doing: [3],
       Attention: [4, 5],
+      Merging: [],
       Failed: [6],
       Done: [7],
       Dropped: [8],
@@ -124,28 +125,37 @@ describe("Board", () => {
     expect(backlog.querySelector("[data-field=model]")).toBeNull();
   });
 
-  it("marks the card of a task that waits to merge as Approved, in the Attention column, and no other", () => {
-    renderBoard([card(4, "attention", { approved: true }), card(5, "attention")], false);
-    const cards = within(screen.getByRole("region", { name: "Attention" })).getAllByRole("listitem");
-    expect(cards.map((c) => c.querySelector("[data-field=approved]")?.textContent ?? null)).toEqual(["✓ Approved", null]);
+  it("draws a task that waits to merge in the Merging column, after Attention, and not in Attention", () => {
+    renderBoard([card(4, "attention", { approved: true, mergePlace: 1 }), card(5, "attention")], false);
+    const titles = screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"));
+    expect(titles.indexOf("Merging")).toBe(titles.indexOf("Attention") + 1);
+    const attention = within(screen.getByRole("region", { name: "Attention" })).getAllByRole("listitem");
+    expect(attention.map((c) => c.getAttribute("data-task"))).toEqual(["5"]);
+    const merging = within(screen.getByRole("region", { name: "Merging" })).getAllByRole("listitem");
+    expect(merging.map((c) => [c.getAttribute("data-task"), c.querySelector("[data-field=approved]")?.textContent])).toEqual([["4", "✓ Approved"]]);
   });
 
-  it("says on an approved task's card where its pull request is in its merge queue, and nothing on another", () => {
+  it("shows the Merging column with its heading and a count of 0 when nothing waits to merge", () => {
+    renderBoard([card(5, "attention")], false);
+    const merging = screen.getByRole("region", { name: "Merging" });
+    expect(within(merging).queryAllByRole("listitem")).toEqual([]);
+    expect(within(merging).getByRole("heading").textContent).toContain("0");
+  });
+
+  it("orders the Merging column by place in the merge queue, with each card's line", () => {
     renderBoard(
       [
-        card(4, "attention", { approved: true, mergeQueue: "waiting for CI" }),
-        card(5, "attention", { approved: true, mergeQueue: "2nd to merge" }),
-        card(6, "attention"),
+        card(4, "attention", { approved: true, mergeQueue: "2nd to merge", mergePlace: 2 }),
+        card(5, "attention", { approved: true, mergeQueue: "waiting for CI", mergePlace: 1 }),
       ],
       false,
     );
-    const cards = within(screen.getByRole("region", { name: "Attention" })).getAllByRole("listitem");
-    expect(cards.map((c) => c.querySelector("[data-field=queue]")?.textContent ?? null)).toEqual([
-      "waiting for CI",
-      "2nd to merge",
-      null,
+    const cards = within(screen.getByRole("region", { name: "Merging" })).getAllByRole("listitem");
+    expect(cards.map((c) => c.getAttribute("data-task"))).toEqual(["5", "4"]);
+    expect(cards.map((c) => c.querySelector("[data-field=approved]")?.parentElement?.textContent)).toEqual([
+      "✓ Approved · waiting for CI",
+      "✓ Approved · 2nd to merge",
     ]);
-    expect(cards[1]!.querySelector("[data-field=approved]")?.parentElement?.textContent).toBe("✓ Approved · 2nd to merge");
   });
 
   it("marks the card of a task in Doing whose approval stands as Approved, with its place in the merge queue", () => {
@@ -281,7 +291,7 @@ describe("BoardView", () => {
   it("shows every active project's open tasks by default, and offers the projects", async () => {
     const view = renderView("/", api);
     await screen.findByText("Waiting in the backlog");
-    expect(columns()).toEqual({ Backlog: [1], Ready: [2], Doing: [3], Attention: [4, 5], Failed: [6] });
+    expect(columns()).toEqual({ Backlog: [1], Ready: [2], Doing: [3], Attention: [4, 5], Merging: [], Failed: [6] });
     expect(view.requests()).toContain("/api/tasks");
     const select = screen.getByRole("combobox", { name: "Project" }) as HTMLSelectElement;
     await waitFor(() =>
@@ -320,7 +330,7 @@ describe("BoardView", () => {
     await screen.findByText("Waiting in the backlog");
     await waitFor(() => expect(screen.getByRole("option", { name: "demo" })).toBeTruthy());
     fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "demo" } });
-    await waitFor(() => expect(columns()).toEqual({ Backlog: [1], Ready: [], Doing: [], Attention: [4], Failed: [] }));
+    await waitFor(() => expect(columns()).toEqual({ Backlog: [1], Ready: [], Doing: [], Attention: [4], Merging: [], Failed: [] }));
     expect(view.address()).toBe("/?project=demo");
     expect(view.requests()).toContain("/api/tasks?project=demo");
 
@@ -337,6 +347,7 @@ describe("BoardView", () => {
       Ready: [2],
       Doing: [3],
       Attention: [5],
+      Merging: [],
       Failed: [6],
       Done: [7],
       Dropped: [8],

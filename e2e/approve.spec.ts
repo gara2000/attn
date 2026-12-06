@@ -64,7 +64,8 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
   await expect(page.getByText("Nothing is waiting for you.")).toBeVisible();
   await expect(page).toHaveTitle("Switch");
   await page.goto(daemon.url);
-  await expect(page.locator(`[data-state=attention] [data-task="${id}"] [data-field=approved]`)).toHaveText("✓ Approved");
+  await expect(page.locator(`[data-state=merging] [data-task="${id}"] [data-field=approved]`)).toHaveText("✓ Approved");
+  await expect(page.locator(`[data-state=attention] [data-task="${id}"]`)).toHaveCount(0);
 
   // The branch gets another commit: on its next round the daemon dismisses the approval. After a restart, too.
   github(NEXT);
@@ -77,7 +78,8 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
   expect(sw("ask", "list")).toContain(reason);
   await page.goto(daemon.url);
   await expect(page.locator(`[data-task="${id}"]`)).toBeVisible();
-  await expect(page.locator(`[data-task="${id}"] [data-field=approved]`)).toHaveCount(0);
+  await expect(page.locator(`[data-state=attention] [data-task="${id}"]`)).toBeVisible();
+  await expect(page.locator(`[data-state=merging] [data-task="${id}"]`)).toHaveCount(0);
 
   await page.goto(`${daemon.url}/tasks/${id}`);
   await expect(page.locator("[data-callout=attention] [data-field=dismissal]")).toHaveText(reason);
@@ -92,5 +94,8 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
   await expect(page.locator("header [data-field=approved]")).toHaveCount(0);
   expect(sw("task", "show", String(id))).toContain("Approval of acme/widgets#1 withdrawn by you");
   expect(sw("ask", "list")).toContain(`Ask ${id}-1 · handback`);
+  await page.goto(daemon.url);
+  await expect(page.locator(`[data-state=attention] [data-task="${id}"]`)).toBeVisible();
+  await expect(page.locator(`[data-state=merging] [data-task="${id}"]`)).toHaveCount(0);
   expect(problems).toEqual([]);
 });

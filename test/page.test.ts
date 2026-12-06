@@ -591,7 +591,7 @@ describe("the board's API", () => {
         seen: 0,
         heldBy: [],
         approved: false,
-        mergeQueue: null,
+        mergeQueue: null, mergePlace: null,
       },
       {
         id: made.other,
@@ -607,7 +607,7 @@ describe("the board's API", () => {
         seen: 0,
         heldBy: [],
         approved: false,
-        mergeQueue: null,
+        mergeQueue: null, mergePlace: null,
       },
     ]);
   });

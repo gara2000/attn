@@ -199,6 +199,8 @@ export interface TaskCard {
   approved: boolean;
   /** Where its approved pull request is in its merge queue, in words ("2nd to merge", "waiting for CI"); the first in the queue of several; null when none is approved. */
   mergeQueue: string | null;
+  /** Its approved pull request's nearest place in its merge queue (1 is next to merge), which orders the Merging column; null when none is approved. */
+  mergePlace: number | null;
 }
 
 /** A task's docs with their bodies, in the order they were made. */
@@ -222,14 +224,14 @@ function pullRequestSummary(
   };
 }
 
-// Each task's approved pull request nearest the merge, in words: what its card says.
-function queueWordsByTask(places: Map<number, QueuePlace>): Map<number, string> {
+// Each task's approved pull request nearest the merge: its words are what its card says, its place orders the Merging column.
+function nearestByTask(places: Map<number, QueuePlace>): Map<number, QueuePlace> {
   const nearest = new Map<number, QueuePlace>();
   for (const p of places.values()) {
     const had = nearest.get(p.taskId);
     if (had === undefined || p.place < had.place) nearest.set(p.taskId, p);
   }
-  return new Map([...nearest].map(([taskId, p]) => [taskId, queuePlaceWords(p)]));
+  return nearest;
 }
 
 /** The task that filed a triage task, named as it is now: it may be closed, or in another project. */
@@ -849,7 +851,7 @@ export function pageApp(
       const held = listHeld(db);
       const seen = triageSeenCounts(db);
       const approved = tasksWaitingToMerge(db);
-      const queued = queueWordsByTask(mergeQueuePlaces(db));
+      const queued = nearestByTask(mergeQueuePlaces(db));
       return c.json(
         listTasks(db, { project, closed }).map((t) => ({
           id: t.id,
@@ -865,7 +867,8 @@ export function pageApp(
           seen: seen.get(t.id) ?? 0,
           heldBy: held.get(t.id) ?? [],
           approved: approved.has(t.id),
-          mergeQueue: queued.get(t.id) ?? null,
+          mergeQueue: queued.has(t.id) ? queuePlaceWords(queued.get(t.id)!) : null,
+          mergePlace: queued.get(t.id)?.place ?? null,
         })) satisfies TaskCard[],
       );
     } catch (err) {

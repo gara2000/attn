@@ -17,14 +17,17 @@ import { TaskActions, useDismiss } from "./TaskActions.js";
 import { TriageBadge } from "./TriageBadge.js";
 import { iconOf, TypeBadge } from "./TypeBadge.js";
 
-const OPEN_COLUMNS: { state: TaskState; title: string }[] = [
+// `merging` is a condition drawn as a column, not a state (ADR 0009, decision 2, as reversed): the tasks that wait to merge, which the API marks `approved`.
+type Column = { state: TaskState | "merging"; title: string };
+const OPEN_COLUMNS: Column[] = [
   { state: "backlog", title: "Backlog" },
   { state: "ready", title: "Ready" },
   { state: "doing", title: "Doing" },
   { state: "attention", title: "Attention" },
+  { state: "merging", title: "Merging" },
   { state: "failed", title: "Failed" },
 ];
-const CLOSED_COLUMNS: { state: TaskState; title: string }[] = [
+const CLOSED_COLUMNS: Column[] = [
   { state: "done", title: "Done" },
   { state: "dropped", title: "Dropped" },
 ];
@@ -130,6 +133,14 @@ function Card({ task, now, types }: { task: TaskCard; now: number; types?: TaskT
   );
 }
 
+/** The cards of a column: Merging holds the tasks that wait to merge, nearest the merge first; a state's column holds the others of that state. */
+function cardsOf(tasks: TaskCard[], column: Column["state"]): TaskCard[] {
+  if (column === "merging") {
+    return tasks.filter((t) => t.approved).sort((a, b) => (a.mergePlace ?? Infinity) - (b.mergePlace ?? Infinity) || a.id - b.id);
+  }
+  return tasks.filter((t) => t.state === column && !t.approved);
+}
+
 /** The tasks given, each as a card in the column of its state. */
 export function Board({
   tasks,
@@ -147,12 +158,12 @@ export function Board({
   return (
     <div className="grid grid-flow-col auto-cols-[minmax(11rem,1fr)] gap-4 overflow-x-auto pb-2">
       {columns.map(({ state, title }) => {
-        const cards = tasks.filter((t) => t.state === state);
+        const cards = cardsOf(tasks, state);
         return (
           <section key={state} aria-label={title} data-state={state} className="rounded bg-slate-50 p-2">
             <h2 className="mb-2 flex justify-between px-1 text-sm font-semibold text-slate-700">
               <span className="flex items-center gap-1.5">
-                <StateDot state={state} />
+                {state === "merging" ? <span aria-hidden className="inline-block h-2 w-2 rounded-full bg-teal-500" /> : <StateDot state={state} />}
                 {title}
               </span>
               <span className="font-normal text-slate-500">{cards.length}</span>
