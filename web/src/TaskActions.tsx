@@ -1,10 +1,10 @@
 import { useEffect, useState, type RefObject } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BUTTON, PLAIN } from "./MessageBox.js";
-import { closeTask, editTask, moveTask, projectsQuery, readyTask, retryTask, type TaskState } from "./api.js";
+import { closeTask, editTask, moveTask, projectsQuery, readyTask, retryTask, typesQuery, type TaskState } from "./api.js";
 
 /** What can be done to a task from the page, each the same as a CLI command. */
-export type Action = "ready" | "done" | "drop" | "retry" | "fresh" | "move" | "model";
+export type Action = "ready" | "done" | "drop" | "retry" | "fresh" | "move" | "model" | "type";
 
 const LABEL: Record<Action, string> = {
   ready: "Make ready",
@@ -14,17 +14,19 @@ const LABEL: Record<Action, string> = {
   fresh: "Retry from scratch",
   move: "Move to project…",
   model: "Change model…",
+  type: "Change type…",
 };
 
 /**
  * The actions that apply to a task in `state`, in the order offered: the core
  * would refuse the others. Closing needs no agent at work; moving is always possible;
- * the model can be changed while the task is open.
+ * the model can be changed while the task is open, the type while it is in the Backlog
+ * (the core allows it until the task first starts, and refuses it after).
  */
 export function actionsFor(state: TaskState): Action[] {
   switch (state) {
     case "backlog":
-      return ["ready", "done", "drop", "move", "model"];
+      return ["ready", "done", "drop", "move", "model", "type"];
     case "ready":
     case "attention":
       return ["done", "drop", "move", "model"];
@@ -39,7 +41,7 @@ export function actionsFor(state: TaskState): Action[] {
 }
 
 type Request = { action: "ready" | "done" | "drop" | "retry" | "fresh" } | { action: "move"; project: string }
-  | { action: "model"; model: string | null };
+  | { action: "model"; model: string | null } | { action: "type"; type: string };
 
 function perform(id: number, request: Request) {
   switch (request.action) {
@@ -57,6 +59,8 @@ function perform(id: number, request: Request) {
       return moveTask(id, request.project);
     case "model":
       return editTask(id, { model: request.model });
+    case "type":
+      return editTask(id, { type: request.type });
   }
 }
 
@@ -66,7 +70,7 @@ const DANGER = `${BUTTON} border-red-700 bg-red-700 text-white hover:bg-red-800`
 const NEXT = `${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`;
 const FIELD = "rounded border border-slate-300 bg-white px-2 py-1 text-sm";
 
-type Task = { id: number; project: string; state: TaskState; model: string | null };
+type Task = { id: number; project: string; state: TaskState; model: string | null; type: string };
 
 /** One request to the daemon about `task`; the board and the page read again once it succeeded. */
 function useAction(task: Task, onSuccess?: () => void) {
@@ -195,17 +199,54 @@ export function ModelForm(props: { task: Task; className: string; onDone?: () =>
   );
 }
 
+/** Chooses the type among those `GET /api/types` lists, starting from the current one. */
+export function TypeForm(props: { task: Task; className: string; onDone?: () => void; onCancel: () => void }) {
+  const { task, className, onDone, onCancel } = props;
+  const types = useQuery(typesQuery).data ?? [];
+  const [type, setType] = useState(task.type);
+  const action = useAction(task, onDone);
+  const busy = action.isPending;
+  const names = types.some((t) => t.name === task.type) ? types : [{ name: task.type, icon: "" }, ...types];
+  return (
+    <div className="flex flex-col gap-2">
+      <form
+        aria-label={`Change the type of ${task.project}#${task.id}`}
+        className={className}
+        onSubmit={(e) => {
+          e.preventDefault();
+          action.mutate({ action: "type", type });
+        }}
+      >
+        <select aria-label="Type" className={FIELD} value={type} disabled={busy} autoFocus onChange={(e) => setType(e.target.value)}>
+          {names.map((t) => (
+            <option key={t.name} value={t.name}>
+              {t.icon === "" ? t.name : `${t.icon} ${t.name}`}
+            </option>
+          ))}
+        </select>
+        <button type="submit" className={SAVE} disabled={busy}>
+          Save
+        </button>
+        <button type="button" className={PLAIN} disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </form>
+      <Refusal error={action.error} />
+    </div>
+  );
+}
+
 const MENU = "flex flex-col items-stretch gap-1";
 
 /**
  * The actions that apply to one task, one under the other, in a card's menu on the board.
  * Closing and dropping ask for confirmation; moving asks for the project, changing the
- * model for its name (emptied: the default). A refusal by the daemon is shown as it was said.
+ * model for its name (emptied: the default), changing the type for one of the types. A refusal by the daemon is shown as it was said.
  * `onDone` is called once an action succeeded.
  */
 export function TaskActions(props: { task: Task; onDone?: () => void }) {
   const { task, onDone } = props;
-  const [open, setOpen] = useState<"done" | "drop" | "move" | "model" | undefined>(undefined);
+  const [open, setOpen] = useState<"done" | "drop" | "move" | "model" | "type" | undefined>(undefined);
   const others = useOtherProjects(task.project);
   const action = useAction(task, onDone);
   const name = `${task.project}#${task.id}`;
@@ -219,6 +260,7 @@ export function TaskActions(props: { task: Task; onDone?: () => void }) {
   if (open === "done" || open === "drop") return <Confirm task={task} what={open} className={MENU} onDone={done} onCancel={cancel} />;
   if (open === "move") return <MoveForm task={task} className={MENU} onDone={done} onCancel={cancel} />;
   if (open === "model") return <ModelForm task={task} className={MENU} onDone={done} onCancel={cancel} />;
+  if (open === "type") return <TypeForm task={task} className={MENU} onDone={done} onCancel={cancel} />;
   if (offered.length === 0) return <p className="text-sm text-slate-500">No action applies to it now.</p>;
   return (
     <div className="flex flex-col gap-2">
@@ -231,7 +273,7 @@ export function TaskActions(props: { task: Task; onDone?: () => void }) {
             disabled={action.isPending}
             onClick={() => {
               action.reset();
-              if (a === "done" || a === "drop" || a === "move" || a === "model") setOpen(a);
+              if (a === "done" || a === "drop" || a === "move" || a === "model" || a === "type") setOpen(a);
               else action.mutate({ action: a });
             }}
           >
@@ -247,7 +289,7 @@ export function TaskActions(props: { task: Task; onDone?: () => void }) {
 /**
  * The top of the task page's rail, the actions grouped by what they do: the next step as one
  * filled button (Make ready in Backlog, Retry in Failed, with Retry from scratch beside it), then
- * closing as two quiet buttons, each confirming under itself. Moving and changing the model are
+ * closing as two quiet buttons, each confirming under itself. Moving and changing the model and the type are
  * edited in the details. A refusal by the daemon is shown under the group it came from.
  */
 export function RailActions({ task }: { task: Task }) {

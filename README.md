@@ -463,6 +463,8 @@ Each card's **⋯** menu opens the task's actions in the card, one under the oth
   On the task page: the ✎ beside **Project** in the details.
 - **Change model…** (any open state: Backlog, Ready, Doing, Attention, Failed): `switch task edit --model`, typing the model's name; an emptied field goes back to the default.
   On the task page: the ✎ beside **Model** in the details.
+- **Change type…** (Backlog): `switch task edit --type`, choosing one of the types; a task that has already started once is refused as the daemon says.
+  On the task page: the ✎ beside **Type** in the details.
 
 After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said.
 Each column's title has a dot of its state's colour and each card a 3px left edge of it.
@@ -485,6 +487,7 @@ The details show:
 
 - the project, a ✎ beside it opening, under it, the list of the other active projects
 - the model (`default` when none was given), a ✎ beside it opening, under it, the model's text field
+- the type, with its emoji, a ✎ beside it while the task is in the Backlog opening, under it, the list of the types
 - the branch
 - the creation time
 - the directory and the worktree, folded under a closed **Directory, Worktree**
