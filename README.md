@@ -202,6 +202,13 @@ There are four:
   It hands back a doc titled `Decision` on the task (or one whose title starts with `ADR`), and works where an investigation does, changing no code.
   It proposes the slices as a plan, each with a type and what it depends on; it creates in the Backlog only those you approve, each depending on the slices before it, then hands back naming the doc and the tasks.
 
+Each type has its emoji, a person doing its job, shown before its name in `task list`, `task show` and on the page (its card, its screen, the board's Type filter and the new-task form):
+
+- 👷 `feature`, the construction worker who builds
+- 🧑‍🚒 `bugfix`, the firefighter who puts out what is burning
+- 🕵️ `investigation`, the detective who finds out
+- 🧙 `design`, the mage who weighs and decides
+
 A task with no type (the default) behaves as before: the agent gets the same routine in a git repository, and nothing is checked.
 
 ```bash
@@ -209,8 +216,8 @@ switch task create --type feature "Add a --json option"  # Created task default#
 switch task create --type investigation "Why is the test suite slow?"  # Created task default#6 (ready, investigation) in /work/app
 switch task create --type design "Design tags for tasks"  # Created task default#7 (ready, design) in /work/app
 switch task create --type nonsense "x"                   # "nonsense" is not a type of task. The types are: feature, bugfix, investigation, design.
-switch task list                                         # default#5  ready  [feature] Add a --json option
-switch task show 5                                       # Type: feature
+switch task list                                         # default#5  ready  [👷 feature] Add a --json option
+switch task show 5                                       # Type: 👷 feature
 switch task edit 5 --no-type                             # Task 5 has no type now.
 switch task edit 5 --type feature                        # Task 5 is a feature task now.
 ```

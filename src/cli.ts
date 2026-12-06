@@ -54,6 +54,7 @@ import {
   TypeNeedsRepositoryError,
   UnknownTaskTypeError,
   TASK_TYPES,
+  typeLabel,
   type TaskRef,
   flowStats,
   type AskKind,
@@ -1007,7 +1008,7 @@ async function main(argv: string[]): Promise<number> {
       // A held task: Ready, not started until the tasks named here are Done.
       const holders = held.get(t.id);
       const depends = holders ? `  (depends on ${holders.map(label).join(", ")})` : "";
-      const type = t.type !== null ? `[${t.type}] ` : "";
+      const type = t.type !== null ? `[${typeLabel(t.type)}] ` : "";
       process.stdout.write(
         `${label(t).padEnd(labelWidth)}  ${t.state.padEnd(stateWidth)}  ${type}${oneLine(taskName(t))}${from}${depends}${reason}\n`,
       );
@@ -1129,7 +1130,7 @@ async function main(argv: string[]): Promise<number> {
     const lines = [`Task ${label(task)} · ${task.state} · created ${localMinute(task.createdAt)}`];
     lines.push(`Project: ${task.project}`);
     if (task.title !== null) lines.push(`Title: ${task.title}`);
-    if (task.type !== null) lines.push(`Type: ${task.type}`);
+    if (task.type !== null) lines.push(`Type: ${typeLabel(task.type)}`);
     const sightings = conversation.filter((m) => m.seenBy !== null).length;
     const seenTimes = sightings > 0 ? `, seen ${sightings + 1} times` : "";
     if (creator) lines.push(task.triage ? `Triage: filed by ${label(creator)}${seenTimes}` : `Created by: ${label(creator)}`);

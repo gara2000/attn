@@ -2471,8 +2471,8 @@ describe("the type of a task", () => {
       ok(`Created task default#1 (backlog, feature) in ${repo}\n`),
     );
     expect(runIn(plain, "task", "create", "--backlog", "untyped")).toMatchObject(ok(`Created task default#2 (backlog) in ${plain}\n`));
-    expect(run("task", "list")).toMatchObject(ok("default#1  backlog  [feature] Add hello.txt\ndefault#2  backlog  untyped\n"));
-    expect(run("task", "show", "1").out).toContain("Project: default\nType: feature\n");
+    expect(run("task", "list")).toMatchObject(ok("default#1  backlog  [👷 feature] Add hello.txt\ndefault#2  backlog  untyped\n"));
+    expect(run("task", "show", "1").out).toContain("Project: default\nType: 👷 feature\n");
     expect(run("task", "show", "2").out).not.toContain("Type:");
   });
 
@@ -2497,7 +2497,7 @@ describe("the type of a task", () => {
     const fixed = refused("Task 1 has started, so its type can no longer change: its agent follows the routine the type chose.\n");
     expect(run("task", "edit", "1", "--no-type")).toMatchObject(fixed);
     expect(run("task", "edit", "1", "--type", "feature")).toMatchObject(fixed);
-    expect(run("task", "show", "1").out).toContain("Type: feature\n");
+    expect(run("task", "show", "1").out).toContain("Type: 👷 feature\n");
   });
 
   it("refuses --type with --no-type as a usage error", () => {
