@@ -64,13 +64,14 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A task can have a title (`task create --title "<title>"`; `task edit <task-id> --title "<title>"` or `--no-title`, at any time while it is open).
   The limit is `MAX_TASK_TITLE` in `src/core/index.ts`, and the same number in the store's CHECK.
   What names a task in every list, card and heading is `taskName` in `src/core/index.ts`: its title, else the first line of its description, cut.
-- A task can have a type (`task create --type feature`; `task edit <task-id> --type <name>` or `--no-type`, until it first starts).
+- A task can have a type (`task create --type builder`; `task edit <task-id> --type <name>` or `--no-type`, until it first starts).
   The types are in `src/core/task-types.ts`, the last three working in a worktree with no branch, removed with whatever is in it when the task closes:
-  - `feature`
-  - `bugfix`
-  - `investigation`
-  - `design`
+  - `builder`
+  - `fixer`
+  - `investigator`
+  - `designer`
   - `lead`
+  An old name (`feature`, `bugfix`, `investigation`, `design`) is refused naming the new one (`RENAMED_TYPES`); the routine keys and files keep the old names, as they name the work.
 - A task's open pull request is approved with `task approve <task-id> [--pr <number>]` and the approval withdrawn with `task unapprove` (ADR 0009).
   The rule that says which tasks then no longer wait for the developer is `WAITS_TO_MERGE` in `src/core/index.ts`, and nowhere else.
 - A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
@@ -121,7 +122,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Tests import these texts rather than copying them, with one exception: `test/fixtures/instructions/` holds the assembled instruction text byte for byte, so a change of wording edits it too and its diff shows the text as the agent reads it.
 - A change to that instruction text needs the plan approved before any file is changed: every agent of every task reads it.
 - A new ADR, roadmap or other design doc of Switch is a Markdown file in `docs/<folder>/` (lower-case slug, an ADR numbered `NNNN-`), added by a pull request, never a Switch project doc.
-  A `design` task cannot commit: it hands back its doc `Decision`, and making it an ADR is a pull request adding it to `docs/adr/`.
+  A `designer` task cannot commit: it hands back its doc `Decision`, and making it an ADR is a pull request adding it to `docs/adr/`.
 - A decision is recorded as a new file in `decisions/`, named `YYYY-MM-DD-short-slug.md`, holding one line: `- YYYY-MM-DD — what was chosen, and why`.
   Never add a line to the Decisions list in `ARCHITECTURE.md`: it is closed, and `npm test` fails if it grows.
   One file each, so two pull requests that both record a decision do not conflict.

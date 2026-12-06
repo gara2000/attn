@@ -153,8 +153,8 @@ describe("Task", () => {
   });
 
   it("shows a typed task's type beside its state, and nothing for an untyped one", () => {
-    renderTask(detail({ type: "feature" }));
-    expect(document.querySelector("header [data-field=type]")?.textContent).toBe("feature");
+    renderTask(detail({ type: "builder" }));
+    expect(document.querySelector("header [data-field=type]")?.textContent).toBe("builder");
     cleanup();
     renderTask(detail());
     expect(document.querySelector("[data-field=type]")).toBeNull();
@@ -913,7 +913,7 @@ function renderAt(address: string, answer: (url: URL) => unknown) {
   const fetch = vi.fn(async (path: string) => {
     const url = new URL(path, "http://127.0.0.1");
     if (url.pathname === "/api/projects") return Response.json(PROJECTS);
-    if (url.pathname === "/api/types") return Response.json([{ name: "feature", icon: "👷", handsBack: "a pull request" }]);
+    if (url.pathname === "/api/types") return Response.json([{ name: "builder", icon: "👷", handsBack: "a pull request" }]);
     const body = answer(url);
     return body instanceof Response ? body : Response.json(body);
   });
@@ -949,9 +949,9 @@ describe("TaskView", () => {
   });
 
   it("puts the type's emoji before its name in the header", async () => {
-    renderAt("/tasks/12", () => detail({ type: "feature" }));
+    renderAt("/tasks/12", () => detail({ type: "builder" }));
     await screen.findByRole("heading", { level: 1, name: "demo#12" });
-    await waitFor(() => expect(document.querySelector("header [data-field=type]")?.textContent).toBe("👷feature"));
+    await waitFor(() => expect(document.querySelector("header [data-field=type]")?.textContent).toBe("👷builder"));
   });
 
   it("says clearly that there is no such task, without asking again, and still offers the way back", async () => {
@@ -1091,7 +1091,7 @@ describe("TaskView", () => {
 
   it("is reached by clicking a card, and goes back to the board with the project still chosen", async () => {
     const cards: TaskCard[] = [
-      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, type: null, filedBy: null, seen: 0, heldBy: [], approved: false, mergeQueue: null },
+      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, type: null, filedBy: null, seen: 0, heldBy: [], approved: false, mergeQueue: null, mergePlace: null },
     ];
     const view = renderAt("/?project=demo&closed=1", (url) =>
       url.pathname === "/api/projects"

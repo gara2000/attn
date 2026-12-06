@@ -1,0 +1,1 @@
+- 2026-12-06 — The board draws the tasks that wait to merge (`WAITS_TO_MERGE`) in a column of their own, `Merging`, after Attention, shown even when empty, instead of in Attention; it is a condition drawn as a column, not a state, which reverses the part of ADR 0009, decision 2, that refused a Merging column, so that what is approved and waiting is seen at a glance.

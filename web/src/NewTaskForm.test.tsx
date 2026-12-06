@@ -39,13 +39,13 @@ beforeEach(() => {
         stateSince: new Date().toISOString(),
         triage: false, type: null,
         filedBy: null, seen: 0,
-        heldBy: [], approved: false, mergeQueue: null,
+        heldBy: [], approved: false, mergeQueue: null, mergePlace: null,
       };
       tasks.push(task);
       return Response.json({ id: task.id, project: task.project, state: task.state });
     }
     if (url.pathname === "/api/projects") return Response.json(projects);
-    if (url.pathname === "/api/types") return Response.json([{ name: "feature", icon: "👷", handsBack: "a pull request" }]);
+    if (url.pathname === "/api/types") return Response.json([{ name: "builder", icon: "👷", handsBack: "a pull request" }]);
     if (url.pathname === "/api/dirs") return Response.json(DIRS[url.searchParams.get("project")!] ?? []);
     const project = url.searchParams.get("project");
     return Response.json(tasks.filter((t) => project === null || t.project === project));
@@ -157,14 +157,14 @@ describe("the New task form", () => {
     const select = within(form()).getByRole("combobox", { name: "Type (optional)" }) as HTMLSelectElement;
     expect(select.value).toBe("");
     await waitFor(() =>
-      expect([...select.options].map((o) => o.textContent)).toEqual(["None", "👷 feature (hands back a pull request)"]),
+      expect([...select.options].map((o) => o.textContent)).toEqual(["None", "👷 builder (hands back a pull request)"]),
     );
     type("Description (Markdown)", "Go");
     type("Directory", "/tmp/C6");
-    type("Type (optional)", "feature");
+    type("Type (optional)", "builder");
     fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
     await waitFor(() => expect(posts).toHaveLength(1));
-    expect(posts[0]!.body).toEqual({ description: "Go", dir: "/tmp/C6", project: "demo", type: "feature", state: "ready" });
+    expect(posts[0]!.body).toEqual({ description: "Go", dir: "/tmp/C6", project: "demo", type: "builder", state: "ready" });
   });
 
   it("sends the tasks it depends on, as typed, when there are any", async () => {
@@ -181,7 +181,7 @@ describe("the New task form", () => {
   it("suggests tasks of the form's project first for what it depends on, and sends the one taken", async () => {
     const card = (id: number, project: string): TaskCard => ({
       id, project, state: "doing", title: `Task ${id}`, folder: null, model: null,
-      stateSince: new Date().toISOString(), triage: false, type: null, filedBy: null, seen: 0, heldBy: [], approved: false, mergeQueue: null,
+      stateSince: new Date().toISOString(), triage: false, type: null, filedBy: null, seen: 0, heldBy: [], approved: false, mergeQueue: null, mergePlace: null,
     });
     tasks = [card(1, "default"), card(10, "demo"), card(11, "default"), card(12, "demo")];
     renderBoard("/?project=demo");

@@ -15,7 +15,11 @@ import { RECORD_REASONS } from "../blocks/record-reasons.js";
 import { REHEARSE } from "../blocks/rehearse.js";
 import { WRITE_CONTRACTS } from "../blocks/write-contracts.js";
 
-const GROUND_FEATURE = groundBlock({ subject: "the feature", doc: `the doc \`${BRIEF_DOC}\``, record: RECORD_REASONS, cut: CUT_BRIEF_SLICES });
+const GROUND_FEATURE = groundBlock({
+  subject: "the feature",
+  doc: `the doc \`${BRIEF_DOC}\``,
+  missing: ({ stepOf }) => `write them down and carry on; they become the unknowns of step ${stepOf(LIST_UNKNOWNS)}, where a blocking one becomes a slice that runs first.`,
+});
 
 /** The sections of a lead's Brief, in order. */
 export const BRIEF_HEADINGS =
