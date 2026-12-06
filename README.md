@@ -419,11 +419,11 @@ After an upgrade an open page reloads itself.
 
 ### The board
 
-The page's first screen shows every open task as a card in the column of its state: Backlog, Ready, Doing, Attention, Failed.
+The page's first screen shows every open task as a card in the column of its state: Backlog, Ready, Doing, Attention, Merging, Failed.
 A card moves by itself as its task goes on.
 It shows the task's name (`demo#12`), its title (or, when it has none, the first line of its description, cut at 80 characters), its type, the last folder name of its directory, its model when one was given, and how long it has been in its state (`5 min`, `3 h`, `2 d`).
 A held task's card stays in Ready and names the tasks it waits for, `depends on demo#3 (doing)`, as a warning when one was dropped; the line goes when they are Done.
-A task whose pull requests you approved stays in Attention with the mark **✓ Approved** on its card: it waits to merge, not for you (see Approving a pull request, below).
+A task whose pull requests you approved is in the Merging column with the mark **✓ Approved** on its card: it waits to merge, not for you (see Approving a pull request, below).
 The card of a task with an approved pull request also says where it is in its merge queue, **✓ Approved · 2nd to merge** or **✓ Approved · waiting for CI** (see The merge queue, below), and follows the queue as it moves.
 
 - **Project** chooses between all projects (the default) and one of them.
