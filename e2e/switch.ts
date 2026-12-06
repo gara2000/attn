@@ -81,3 +81,14 @@ export async function startSwitch(
     stop,
   };
 }
+
+/** A git repository with one commit in `home`, made on first use: a feature task, which opens pull requests, needs one. */
+export function gitRepository(home: string): string {
+  const repo = join(home, "repo");
+  if (!existsSync(repo)) {
+    const git = (...args: string[]) => expect(spawnSync("git", args, { encoding: "utf8" }).status).toBe(0);
+    git("init", "-q", "-b", "main", repo);
+    git("-C", repo, "-c", "user.name=Switch", "-c", "user.email=switch@example.invalid", "commit", "-q", "--allow-empty", "-m", "init");
+  }
+  return repo;
+}

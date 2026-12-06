@@ -24,6 +24,7 @@ async function create(page: Page, description: string, state: "Backlog" | "Ready
   const form = page.getByRole("form", { name: "New task" });
   await form.getByLabel("Description (Markdown)").fill(description);
   await form.getByLabel("Directory").fill(dir);
+  await form.getByLabel("Type").selectOption("investigation");
   await form.getByLabel("Depends on (optional)").fill(dependsOn);
   await form.getByLabel(state === "Ready" ? /^Ready/ : "Backlog").check();
   await form.getByRole("button", { name: "Create task" }).click();

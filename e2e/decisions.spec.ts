@@ -43,7 +43,7 @@ test.afterAll(async () => {
 test.describe.configure({ mode: "serial" });
 
 function create(description: string): number {
-  const said = /#(\d+)/.exec(sw("task", "create", description));
+  const said = /#(\d+)/.exec(sw("task", "create", "--type", "investigation", description));
   expect(said, "task create prints the task's name").not.toBeNull();
   return Number(said![1]);
 }

@@ -34,11 +34,13 @@ test("a task created in the page appears on the board, and its menu makes it rea
   await expect(form.getByLabel("Project")).toHaveValue("demo");
   await form.getByLabel("Description (Markdown)").fill("Ask me a colour, then tell me which I chose");
   await form.getByLabel("Directory").fill(join(dir, "missing"));
+  await form.getByLabel("Type").selectOption("investigation");
   await form.getByRole("button", { name: "Create task" }).click();
   await expect(form.getByRole("alert")).toHaveText(`${join(dir, "missing")} does not exist; a task's directory must be an existing directory.`);
   expect(daemon.sw("task", "list", "--all")).not.toContain("demo#");
 
   await form.getByLabel("Directory").fill(dir);
+  await form.getByLabel("Type").selectOption("investigation");
   await form.getByLabel("Backlog").check();
   await form.getByRole("button", { name: "Create task" }).click();
   await expect(form).toHaveCount(0);

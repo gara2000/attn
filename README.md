@@ -119,8 +119,8 @@ Each task's agent works in the task's own directory: the one `switch task create
 
 ```bash
 mkdir /tmp/scratch && cd /tmp/scratch
-switch task create "Ask me apples or pears, then write my answer to fruit.txt"
-                        # Created task default#1 (ready) in /tmp/scratch (macOS: /private/tmp/scratch)
+switch task create --type investigation "Ask me apples or pears, then write my answer in your findings"
+                        # Created task default#1 (ready, investigation) in /tmp/scratch (macOS: /private/tmp/scratch)
 switch task list        # default#1  doing  …
 switch ask list         # Ask 1-1 · question: the agent's question (task 1, its first ask)
 switch task tell 1 "pears"    # Answered default#1 (question 1-1). Its agent resumes.
@@ -138,8 +138,9 @@ To write a task down without starting it, create it in the backlog; `task ready`
 Only a backlog task can be made ready, and a backlog task can be closed like any other:
 
 ```bash
-switch task create --backlog "Add a --json option"  # Created task default#2 (backlog) in /tmp/scratch
-switch task list                                    # default#2  backlog  Add a --json option
+cd /work/app                                        # a git repository: a feature needs one
+switch task create --backlog --type feature "Add a --json option"  # Created task default#2 (backlog, feature) in /work/app
+switch task list                                    # default#2  backlog  [👷 feature] Add a --json option
 switch task ready 2                                 # Task 2 is ready.
 ```
 
@@ -184,8 +185,8 @@ The agent of a titled task reads the title above the description when it first s
 An agent always gives a title to the tasks it creates and the problems it files: `title` is required by `create_task` and `file_triage`.
 
 ```bash
-switch task create --title "JSON output for task list" "Add a --json option to task list, printing one object per task."
-switch task list                                       # default#3  ready  JSON output for task list
+switch task create --type feature --title "JSON output for task list" "Add a --json option to task list, printing one object per task."
+switch task list                                       # default#3  ready  [👷 feature] JSON output for task list
 switch task show 3                                     # Title: JSON output for task list
 switch task edit 3 --title "task list --json"          # Task 3 is titled "task list --json" now.
 switch task edit 3 --no-title                          # Task 3 has no title now: it is named by the first line of its description.
@@ -213,7 +214,8 @@ Each type has its emoji, a person doing its job, shown before its name in `task 
 - 🕵️ `investigation`, the detective who finds out
 - 🧙 `design`, the mage who weighs and decides
 
-A task with no type (the default) behaves as before: the agent gets the same routine in a git repository, and nothing is checked.
+Every task has a type: `task create` without `--type` is refused with the list of types (`A task needs a type. The types are: feature, bugfix, investigation, design.`), and so are the New task form, the page's API and an agent's `create_task` and `file_triage`.
+There is no default and no "None".
 
 ```bash
 switch task create --type feature "Add a --json option"  # Created task default#5 (ready, feature) in /work/app
@@ -222,12 +224,13 @@ switch task create --type design "Design tags for tasks"  # Created task default
 switch task create --type nonsense "x"                   # "nonsense" is not a type of task. The types are: feature, bugfix, investigation, design.
 switch task list                                         # default#5  ready  [👷 feature] Add a --json option
 switch task show 5                                       # Type: 👷 feature
-switch task edit 5 --no-type                             # Task 5 has no type now.
+switch task edit 5 --type bugfix                         # Task 5 is a bugfix task now.
 switch task edit 5 --type feature                        # Task 5 is a feature task now.
 ```
 
-The type can be changed or removed until the task first starts; after that `task edit --type` and `--no-type` are refused (`Task 5 has started, so its type can no longer change: …`).
-An agent's `create_task` can give a type too; a triage task has none until you give it one.
+The type can be changed until the task first starts, never removed; after that `task edit --type` is refused (`Task 5 has started, so its type can no longer change: …`).
+An agent gives a type to every task it creates with `create_task` and every problem it files with `file_triage`.
+A task from before types got one when Switch upgraded its store: `feature` if it had worked on a branch or registered a pull request, `investigation` otherwise.
 Switch checks a typed task's hand-back: when the agent of a `feature` or `bugfix` task hands back without having registered a pull request, that of an `investigation` without a doc `Findings` on its task, or that of a `design` without a doc `Decision` (or one whose title starts with `ADR`) on its task, the hand-back is refused and the agent is told what is missing, so you are not disturbed for it.
 An investigation's or a design's agent that registers a pull request is refused too.
 An agent that cannot deliver says why (the `ask` tool's `impossible`), and its reason is shown with the hand-back, `Handed back without a pull request: <why>`.
@@ -240,10 +243,10 @@ Nothing is released or dropped for you: a Backlog task stays in the backlog what
 Tasks of different projects can depend on each other.
 
 ```bash
-switch task create --backlog "Add the store"        # Created task default#3 (backlog) in /tmp/scratch
-switch task create --depends-on 3 "Add the command" # Created task default#4 (ready) in /tmp/scratch
+switch task create --backlog --type feature "Add the store"        # Created task default#3 (backlog, feature) in /work/app
+switch task create --depends-on 3 --type feature "Add the command" # Created task default#4 (ready, feature) in /work/app
                                                     # Depends on: default#3 (backlog)
-switch task list                                    # default#4  ready  Add the command  (depends on default#3)
+switch task list                                    # default#4  ready  [👷 feature] Add the command  (depends on default#3)
 switch task show 4                                  # Depends on: default#3 (backlog)
                                                     # Held: waiting for default#3 to be Done.
 switch task show 3                                  # Needed by: default#4 (ready)
@@ -260,8 +263,8 @@ A longer description can come from a file, or from standard input with `--file -
 Give either text or `--file`, not both; a missing file or an empty one is refused:
 
 ```bash
-switch task create --file task.md
-cat task.md | switch task create --file -
+switch task create --type feature --file task.md
+cat task.md | switch task create --type feature --file -
 ```
 
 `switch task show <task-id>` prints everything about one task:
@@ -411,9 +414,9 @@ The card of a task with an approved pull request also says where it is in its me
 
 - **Project** chooses between all projects (the default) and one of them.
   Archived projects are not offered, and their tasks are not shown.
-- **Type** chooses between all types (the default), tasks with no type, and one type.
+- **Type** chooses between all types (the default) and one type.
 - **Show closed** adds two columns, Done and Dropped.
-- The choices are part of the address (`http://127.0.0.1:4747/?project=demo&type=feature&closed=1`; `type=none`: tasks with no type), so a view can be bookmarked.
+- The choices are part of the address (`http://127.0.0.1:4747/?project=demo&type=feature&closed=1`), so a view can be bookmarked.
 
 **New task** opens a form above the board, what `switch task create` takes:
 
@@ -424,7 +427,7 @@ The card of a task with an approved pull request also says where it is in its me
   It suggests the directories the project's tasks already use, most recent first; there is no file browser.
   A directory that does not exist is refused with the reason, and nothing is created.
 - **Model**, optional.
-- **Type**, optional: none by default, or one of the types, each with what it hands back (`feature (hands back a pull request)`).
+- **Type**, required: one of the types, each with what it hands back (`feature (hands back a pull request)`); none is chosen to begin with, and the form cannot be sent until one is.
 - **Depends on**, optional: the tasks it depends on, by number or as `project#number` (`25, default#30`), separated by commas or spaces.
   Typing suggests the open tasks whose number (`2`) or `project#number` (`def`, `default#2`) starts that way, each with its state and title; a click, or the arrow keys and Enter, fills it in the way it was being typed (`25` or `default#25`).
   The down arrow in an empty field lists them all, Escape closes the list.
@@ -587,8 +590,8 @@ A task keeps its number for life, across projects; lists show it with its projec
 
 ```bash
 switch project add switch            # Added project switch.
-switch task create --project switch "Add a --json option"
-                                     # Created task switch#3 (ready) in /tmp/scratch
+switch task create --project switch --type feature "Add a --json option"
+                                     # Created task switch#3 (ready, feature) in /work/app
 switch task list                     # every active project's open tasks
 switch task list --project switch    # that project's only
 switch task move 3 default           # Moved task 3 to default (was switch).

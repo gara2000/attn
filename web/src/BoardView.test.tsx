@@ -21,7 +21,7 @@ const card = (id: number, state: TaskCard["state"], more: Partial<TaskCard> = {}
   folder: "work",
   model: null,
   stateSince: ago(5),
-  triage: false, type: null,
+  triage: false, type: "feature",
   filedBy: null, seen: 0,
   heldBy: [], approved: false, mergeQueue: null,
   ...more,
@@ -157,18 +157,18 @@ describe("Board", () => {
     ]);
   });
 
-  it("shows a typed task's type on its card, and nothing on an untyped one", () => {
-    renderBoard([card(1, "backlog", { type: "feature", folder: null }), card(2, "ready", { folder: null })], false);
+  it("shows each task's type on its card", () => {
+    renderBoard([card(1, "backlog", { type: "feature", folder: null }), card(2, "ready", { type: "investigation", folder: null })], false);
     const backlog = within(screen.getByRole("region", { name: "Backlog" })).getByRole("listitem");
     expect(backlog.querySelector("[data-field=type]")?.textContent).toBe("feature");
     const ready = within(screen.getByRole("region", { name: "Ready" })).getByRole("listitem");
-    expect(ready.querySelector("[data-field=type]")).toBeNull();
+    expect(ready.querySelector("[data-field=type]")?.textContent).toBe("investigation");
   });
 
   it("puts the type's emoji before its name on the card, once the types are known", () => {
     render(
       <MemoryRouter>
-        <Board tasks={[card(1, "backlog", { type: "feature", folder: null }), card(2, "ready", { folder: null })]} showClosed={false} now={NOW} types={TYPES} />
+        <Board tasks={[card(1, "backlog", { type: "feature", folder: null }), card(2, "ready", { type: "unknown", folder: null })]} showClosed={false} now={NOW} types={TYPES} />
       </MemoryRouter>,
     );
     const backlog = within(screen.getByRole("region", { name: "Backlog" })).getByRole("listitem");
@@ -291,27 +291,24 @@ describe("BoardView", () => {
     expect((screen.getByRole("checkbox", { name: "Show closed" }) as HTMLInputElement).checked).toBe(false);
   });
 
-  it("filters by type beside the other filters: all, no type, or one type, kept in the address", async () => {
+  it("filters by type beside the other filters: all, or one type, with no 'No type' choice, kept in the address", async () => {
     const typed = (url: URL) =>
-      url.pathname === "/api/projects" ? projects : [card(1, "backlog", { type: "feature" }), card(2, "ready")];
+      url.pathname === "/api/projects" ? projects : [card(1, "backlog", { type: "feature" }), card(2, "ready", { type: "investigation" })];
     const view = renderView("/", typed);
     await screen.findByText("Task 1");
     const select = screen.getByRole("combobox", { name: "Type" }) as HTMLSelectElement;
-    await waitFor(() => expect([...select.options].map((o) => o.textContent)).toEqual(["All types", "No type", "👷 feature"]));
+    await waitFor(() => expect([...select.options].map((o) => o.textContent)).toEqual(["All types", "👷 feature"]));
     expect(columns()).toMatchObject({ Backlog: [1], Ready: [2] });
     fireEvent.change(select, { target: { value: "feature" } });
     await waitFor(() => expect(columns()).toMatchObject({ Backlog: [1], Ready: [] }));
     expect(view.address()).toBe("/?type=feature");
-    fireEvent.change(select, { target: { value: "none" } });
-    await waitFor(() => expect(columns()).toMatchObject({ Backlog: [], Ready: [2] }));
-    expect(view.address()).toBe("/?type=none");
     fireEvent.change(select, { target: { value: "" } });
     await waitFor(() => expect(columns()).toMatchObject({ Backlog: [1], Ready: [2] }));
     expect(view.address()).toBe("/");
   });
 
   it("names the type in the empty state when the filter leaves no task", async () => {
-    renderView("/?type=feature", (url) => (url.pathname === "/api/projects" ? projects : [card(2, "ready")]));
+    renderView("/?type=feature", (url) => (url.pathname === "/api/projects" ? projects : [card(2, "ready", { type: "bugfix" })]));
     expect(await screen.findByText("No open feature tasks.")).toBeTruthy();
   });
 

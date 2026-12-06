@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startSwitch, type Switch } from "./switch.js";
+import { gitRepository, startSwitch, type Switch } from "./switch.js";
 
 // The merge queue on the page (ADR 0009): three approved pull requests of one repository, the first with a check
 // still running. The task pages, the cards and `task show` say "waiting for CI", "2nd to merge", "3rd to merge";
@@ -16,6 +16,7 @@ const PASSED = [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", concl
 
 let daemon: Switch;
 const sw = (...args: string[]) => daemon.sw(...args);
+const repo = () => gitRepository(daemon.home);
 /** What GitHub says of each pull request: open at HEAD, its check running unless it is in `green`. */
 const github = (...green: string[]) =>
   writeFileSync(
@@ -41,7 +42,8 @@ test.beforeAll(async () => {
     SWITCH_GH_BIN: join(import.meta.dirname, "..", "test", "fixtures", "fake-gh.mjs"),
     FAKE_GH_STATES: join(home, "gh.json"),
     FAKE_AGENT_RUNS: JSON.stringify(PRS.map((url) => ({ pullRequests: [url], ask: "Done, check it.", askKind: "handback" }))),
-    FAKE_AGENT_RECORD: "agent.jsonl",
+    // Absolute: each feature task runs in a worktree of its own, and the runs are counted from this one file.
+    FAKE_AGENT_RECORD: join(home, "agent.jsonl"),
   }));
 });
 test.afterAll(() => daemon.stop());
@@ -53,7 +55,7 @@ test("each approved pull request's place in its queue, on the page, the card and
   // One task at a time, so the fake agent's runs are taken in order: task n registers pull request n.
   const ids: number[] = [];
   for (const n of [1, 2, 3]) {
-    ids.push(Number(/#(\d+)/.exec(sw("task", "create", `# Widgets ${n}`))![1]));
+    ids.push(Number(/#(\d+)/.exec(sw("task", "create", "--type", "feature", "--dir", repo(), `# Widgets ${n}`))![1]));
     await expect.poll(() => sw("ask", "list"), { timeout: 10_000 }).toContain(`Ask ${ids.at(-1)}-1 · handback`);
   }
   await daemon.restart(); // Its first round records each head: approval needs one.

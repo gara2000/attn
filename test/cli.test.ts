@@ -21,6 +21,7 @@ import {
   pauseTask,
   markHandedOver,
   openDatabase,
+  writeAgentDoc,
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
 import { askRows, TWO_DECISIONS } from "./asks.js";
@@ -91,6 +92,8 @@ function ask(question: string, kind?: AskKind, decisions?: Decision[]): void {
   process.env.SWITCH_HOME = home;
   const db = openDatabase();
   const task = claimNextReadyTask(db)!;
+  // The tasks here are investigations: a hand-back needs their findings.
+  if (kind === "handback") writeAgentDoc(db, task.id, "task", "Findings", "What was found.");
   askDeveloper(db, task.id, question, kind, decisions);
   db.close();
   process.env.SWITCH_HOME = RUN_HOME;
@@ -111,9 +114,9 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 32; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 33; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
-    expect(first.out).toMatch(/1\s+ready\s+an old task/);
+    expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigation\] an old task/);
     expect(run("task", "list").err).toBe("");
   });
 
@@ -153,8 +156,8 @@ describe("cli", () => {
   it("creates a task in the directory it is run from", () => {
     const here = join(home, "here");
     mkdirSync(here);
-    expect(runIn(here, "task", "create", "fix the login bug")).toMatchObject({
-      out: `Created task default#1 (ready) in ${here}\n`,
+    expect(runIn(here, "task", "create", "--type", "investigation", "fix the login bug")).toMatchObject({
+      out: `Created task default#1 (ready, investigation) in ${here}\n`,
       code: 0,
     });
     expect(storedDirs()).toEqual([here]);
@@ -174,19 +177,19 @@ describe("cli", () => {
     it("reads the description from a file, keeping line breaks, trimmed at both ends", () => {
       const f = join(home, "task.md");
       writeFileSync(f, page);
-      expect(run("task", "create", "--file", f)).toMatchObject({ code: 0 });
+      expect(run("task", "create", "--type", "investigation", "--file", f)).toMatchObject({ code: 0 });
       expect(stored()).toEqual([page.trim()]);
     });
 
     it("reads the description from standard input with --file -", () => {
-      expect(runWithInput(process.cwd(), page, "task", "create", "--file", "-")).toMatchObject({ code: 0 });
+      expect(runWithInput(process.cwd(), page, "task", "create", "--type", "investigation", "--file", "-")).toMatchObject({ code: 0 });
       expect(stored()).toEqual([page.trim()]);
     });
 
     it("lists the first non-empty line, without its leading #", () => {
       writeFileSync(join(home, "task.md"), page);
-      run("task", "create", "--file", join(home, "task.md"));
-      expect(run("task", "list").out).toBe("default#1  ready  Fix the login bug\n");
+      run("task", "create", "--type", "investigation", "--file", join(home, "task.md"));
+      expect(run("task", "list").out).toBe("default#1  ready  [🕵️ investigation] Fix the login bug\n");
     });
 
     it.each([
@@ -197,22 +200,22 @@ describe("cli", () => {
     ])("refuses %s and stores nothing", (_, args, message) => {
       writeFileSync(join(home, "x.md"), "text");
       writeFileSync(join(home, "empty.md"), "  \n");
-      const r = runIn(home, "task", "create", ...args);
+      const r = runIn(home, "task", "create", "--type", "investigation", ...args);
       expect(r.code).toBe(1);
       expect(r.err).toMatch(message);
       expect(stored()).toEqual([]);
     });
 
     it("refuses empty standard input", () => {
-      const r = runWithInput(process.cwd(), "\n", "task", "create", "--file", "-");
+      const r = runWithInput(process.cwd(), "\n", "task", "create", "--type", "investigation", "--file", "-");
       expect(r.code).toBe(1);
       expect(r.err).toMatch(/empty/);
     });
   });
 
   it("records the model given with --model, as written", () => {
-    expect(runIn(home, "task", "create", "--model", "sonnet", "x")).toMatchObject({ code: 0 });
-    expect(runIn(home, "task", "create", "y")).toMatchObject({ code: 0 });
+    expect(runIn(home, "task", "create", "--type", "investigation", "--model", "sonnet", "x")).toMatchObject({ code: 0 });
+    expect(runIn(home, "task", "create", "--type", "investigation", "y")).toMatchObject({ code: 0 });
     process.env.SWITCH_HOME = home;
     const db = openDatabase();
     const models = listTasks(db, { all: true }).map((t) => t.model);
@@ -222,7 +225,7 @@ describe("cli", () => {
   });
 
   it.each(["", "  "])("refuses a blank --model %j and stores nothing", (m) => {
-    const r = runIn(home, "task", "create", "--model", m, "x");
+    const r = runIn(home, "task", "create", "--type", "investigation", "--model", m, "x");
     expect(r).toMatchObject({ out: "", code: 1 });
     expect(r.err).toMatch(/model name is required/);
     expect(runIn(home, "task", "list").out).toBe("No open tasks.\n");
@@ -231,12 +234,12 @@ describe("cli", () => {
   it("creates a task in the directory given with --dir, absolute or relative", () => {
     const a = join(home, "a");
     mkdirSync(join(a, "b"), { recursive: true });
-    expect(run("task", "create", "--dir", a, "one")).toMatchObject({
-      out: `Created task default#1 (ready) in ${a}\n`,
+    expect(run("task", "create", "--type", "investigation", "--dir", a, "one")).toMatchObject({
+      out: `Created task default#1 (ready, investigation) in ${a}\n`,
       code: 0,
     });
-    expect(runIn(a, "task", "create", "--dir", "b", "two")).toMatchObject({
-      out: `Created task default#2 (ready) in ${join(a, "b")}\n`,
+    expect(runIn(a, "task", "create", "--type", "investigation", "--dir", "b", "two")).toMatchObject({
+      out: `Created task default#2 (ready, investigation) in ${join(a, "b")}\n`,
       code: 0,
     });
     expect(storedDirs()).toEqual([a, join(a, "b")]);
@@ -247,7 +250,7 @@ describe("cli", () => {
     ["a file", "file.txt", /file\.txt is not a directory/],
   ])("refuses %s as --dir and stores nothing", (_, name, message) => {
     writeFileSync(join(home, "file.txt"), "");
-    const r = run("task", "create", "--dir", join(home, name), "x");
+    const r = run("task", "create", "--type", "investigation", "--dir", join(home, name), "x");
     expect(r.code).toBe(1);
     expect(r.out).toBe("");
     expect(r.err).toMatch(message);
@@ -255,7 +258,7 @@ describe("cli", () => {
   });
 
   it.each([[[]], [["   "]]])("refuses a missing or blank description %j", (args) => {
-    const r = run("task", "create", ...args);
+    const r = run("task", "create", "--type", "investigation", ...args);
     expect(r.code).toBe(1);
     expect(r.err).toMatch(/description is required/);
     expect(run("task", "list").out).toBe("No open tasks.\n");
@@ -267,30 +270,30 @@ describe("cli", () => {
   });
 
   it("lists tasks with aligned columns", () => {
-    run("task", "create", "fix the login bug");
-    run("task", "create", "add dark mode");
+    run("task", "create", "--type", "investigation", "fix the login bug");
+    run("task", "create", "--type", "investigation", "add dark mode");
     expect(run("task", "list")).toMatchObject({
-      out: "default#1  ready  fix the login bug\ndefault#2  ready  add dark mode\n",
+      out: "default#1  ready  [🕵️ investigation] fix the login bug\ndefault#2  ready  [🕵️ investigation] add dark mode\n",
       code: 0,
     });
   });
 
   it("cuts long descriptions to one line of about 60 characters", () => {
-    run("task", "create", "x".repeat(200));
+    run("task", "create", "--type", "investigation", "x".repeat(200));
     const line = run("task", "list").out.trimEnd();
     expect(line.split("\n")).toHaveLength(1);
-    expect(line.length).toBeLessThanOrEqual(83);
+    expect(line.length).toBeLessThanOrEqual(83 + "[🕵️ investigation] ".length);
     expect(line.endsWith("…")).toBe(true);
   });
 
   it("shows the reason after the description of a failed task", () => {
-    run("task", "create", "fix the login bug");
+    run("task", "create", "--type", "investigation", "fix the login bug");
     process.env.SWITCH_HOME = home;
     const db = openDatabase();
     db.exec("UPDATE tasks SET state = 'failed', failure_reason = 'exit code 1'");
     db.close();
     process.env.SWITCH_HOME = RUN_HOME;
-    expect(run("task", "list").out).toBe("default#1  failed  fix the login bug  (exit code 1)\n");
+    expect(run("task", "list").out).toBe("default#1  failed  [🕵️ investigation] fix the login bug  (exit code 1)\n");
   });
 
   it("refuses to start a daemon when one is already running", () => {
@@ -370,7 +373,7 @@ describe("cli", () => {
   });
 
   it("refuses the removed ask answer, pointing to task tell, and changes nothing", () => {
-    run("task", "create", "x");
+    run("task", "create", "--type", "investigation", "x");
     ask("q");
     expect(run("ask", "answer", "1-1", "x")).toMatchObject({
       out: "",
@@ -393,7 +396,7 @@ describe("cli", () => {
 
   describe("ask show", () => {
     it("shows an open ask, then its answer", () => {
-      run("task", "create", "# Pick a fruit\n\nThen write it down.");
+      run("task", "create", "--type", "investigation", "# Pick a fruit\n\nThen write it down.");
       ask("Apples or pears?");
       sql("UPDATE messages SET created_at = '2026-11-25T14:02:00.000Z' WHERE kind = 'question'");
       const utc = () => runWithEnv(home, undefined, { TZ: "UTC" }, "ask", "show", "1-1");
@@ -410,14 +413,14 @@ describe("cli", () => {
     });
 
     it("says an ask of a closed task was never answered", () => {
-      run("task", "create", "x");
+      run("task", "create", "--type", "investigation", "x");
       ask("Go on?");
       run("task", "close", "1", "--drop");
       expect(run("ask", "show", "1-1").out).toMatch(/\nGo on\?\n\nNever answered\.\n$/);
     });
 
     it.each([["1-1"], ["1-2"], ["2-1"]])("refuses an ask that does not exist: %s", (id) => {
-      run("task", "create", "x");
+      run("task", "create", "--type", "investigation", "x");
       if (id === "1-2") ask("Only one");
       expect(run("ask", "show", id)).toMatchObject({ out: "", err: `Ask ${id} does not exist.\n`, code: 1 });
     });
@@ -432,7 +435,7 @@ describe("cli", () => {
   });
 
   it("shows an ask's header and its full question indented, line breaks kept", () => {
-    run("task", "create", "pick a fruit");
+    run("task", "create", "--type", "investigation", "pick a fruit");
     ask("Apples or pears?\n\nI need one before I go on.");
     expect(run("ask", "list")).toMatchObject({
       out:
@@ -445,8 +448,8 @@ describe("cli", () => {
   });
 
   it("lists two asks oldest first", () => {
-    run("task", "create", "first task");
-    run("task", "create", "x".repeat(100));
+    run("task", "create", "--type", "investigation", "first task");
+    run("task", "create", "--type", "investigation", "x".repeat(100));
     ask("one?");
     ask("two?");
     const out = run("ask", "list").out;
@@ -457,9 +460,9 @@ describe("cli", () => {
   });
 
   it("shows each ask's kind in ask list, ask show and task show", () => {
-    run("task", "create", "one");
-    run("task", "create", "two");
-    run("task", "create", "three");
+    run("task", "create", "--type", "investigation", "one");
+    run("task", "create", "--type", "investigation", "two");
+    run("task", "create", "--type", "investigation", "three");
     ask("which?");
     ask("see the Plan", "plan");
     ask("done, see the PR", "handback");
@@ -473,7 +476,7 @@ describe("cli", () => {
   });
 
   it("lists only the asks of one kind with ask list --kind", () => {
-    for (const d of ["one", "two", "three", "four"]) run("task", "create", d);
+    for (const d of ["one", "two", "three", "four"]) run("task", "create", "--type", "investigation", d);
     ask("which?");
     ask("see the Plan", "plan");
     ask("done, see the PR", "handback");
@@ -498,7 +501,7 @@ describe("cli", () => {
   });
 
   it("counts an ask recorded before kinds existed as a question in ask list --kind", () => {
-    run("task", "create", "old");
+    run("task", "create", "--type", "investigation", "old");
     process.env.SWITCH_HOME = home;
     const db = openDatabase();
     const task = claimNextReadyTask(db)!;
@@ -521,19 +524,19 @@ describe("cli", () => {
     };
 
     it("answers a task waiting on a question: the task is ready and leaves the asks", () => {
-      run("task", "create", "pick a fruit");
+      run("task", "create", "--type", "investigation", "pick a fruit");
       ask("apples or pears?");
       expect(run("task", "tell", "1", "pears")).toMatchObject({
         out: "Answered default#1 (question 1-1). Its agent resumes.\n",
         err: "",
         code: 0,
       });
-      expect(run("task", "list").out).toBe("default#1  ready  pick a fruit\n");
+      expect(run("task", "list").out).toBe("default#1  ready  [🕵️ investigation] pick a fruit\n");
       expect(run("ask", "list").out).toBe("No open asks.\n");
     });
 
     it("answers a task's second question by its label 1-2, and keeps the message after an answer", () => {
-      run("task", "create", "pick a fruit");
+      run("task", "create", "--type", "investigation", "pick a fruit");
       ask("first?");
       run("task", "tell", "1", "pears");
       process.env.SWITCH_HOME = home;
@@ -559,7 +562,7 @@ describe("cli", () => {
     });
 
     it("records a message for a working task, which its agent gets when its current action ends", () => {
-      run("task", "create", "x");
+      run("task", "create", "--type", "investigation", "x");
       process.env.SWITCH_HOME = home;
       const db = openDatabase();
       claimNextReadyTask(db);
@@ -581,7 +584,7 @@ describe("cli", () => {
         process.env.SWITCH_HOME = RUN_HOME;
       };
       const paused = () => {
-        run("task", "create", "x");
+        run("task", "create", "--type", "investigation", "x");
         inDb((db) => claimNextReadyTask(db));
         expect(run("task", "pause", "1")).toEqual({ out: "Pausing default#1.\n", err: "", code: 0 });
         inDb((db) => pauseTask(db, 1));
@@ -611,7 +614,7 @@ describe("cli", () => {
 
       it("lists a paused task among the asks, in the order they began to wait", () => {
         paused();
-        run("task", "create", "y");
+        run("task", "create", "--type", "investigation", "y");
         ask("q?");
         const out = run("ask", "list").out;
         expect(out).toMatch(/^default#1: Paused by you · x\n\nAsk 2-1 /);
@@ -628,7 +631,7 @@ describe("cli", () => {
 
     describe("--now", () => {
       const doing = () => {
-        run("task", "create", "x");
+        run("task", "create", "--type", "investigation", "x");
         process.env.SWITCH_HOME = home;
         const db = openDatabase();
         claimNextReadyTask(db);
@@ -652,7 +655,7 @@ describe("cli", () => {
       });
 
       it("is the plain answer of a task waiting on a question, and says so", () => {
-        run("task", "create", "x");
+        run("task", "create", "--type", "investigation", "x");
         ask("q?");
         expect(run("task", "tell", "1", "--now", "thanks")).toMatchObject({
           out: `Answered default#1 (question 1-1). Its agent resumes.\n${NOTHING}`,
@@ -661,7 +664,7 @@ describe("cli", () => {
       });
 
       it.each([["backlog"], ["ready"], ["failed"]])("is a plain message to a %s task, and says so", (state) => {
-        run("task", "create", "--backlog", "x");
+        run("task", "create", "--type", "investigation", "--backlog", "x");
         if (state !== "backlog") sql(`UPDATE tasks SET state = '${state}'`);
         expect(run("task", "tell", "1", "--now", "later")).toMatchObject({
           out: `Kept for default#1. Its agent gets it when it next runs.\n${NOTHING}`,
@@ -671,7 +674,7 @@ describe("cli", () => {
       });
 
       it.each([[["--pick", "1"]], [["--recommended"]]])("is refused with %j", (picks) => {
-        run("task", "create", "x");
+        run("task", "create", "--type", "investigation", "x");
         ask("two choices", "question", TWO_DECISIONS);
         expect(run("task", "tell", "1", "--now", ...picks)).toMatchObject({
           out: "",
@@ -682,14 +685,14 @@ describe("cli", () => {
       });
 
       it("refuses a closed task", () => {
-        run("task", "create", "x");
+        run("task", "create", "--type", "investigation", "x");
         run("task", "close", "1");
         expect(run("task", "tell", "1", "--now", "late")).toMatchObject({ out: "", err: "default#1 is closed.\n", code: 1 });
       });
     });
 
     it.each([["backlog"], ["ready"], ["failed"]])("keeps a message for a %s task, changing nothing else", (state) => {
-      run("task", "create", "--backlog", "x");
+      run("task", "create", "--type", "investigation", "--backlog", "x");
       if (state !== "backlog") sql(`UPDATE tasks SET state = '${state}'`);
       expect(run("task", "tell", "1", "later")).toMatchObject({
         out: "Kept for default#1. Its agent gets it when it next runs.\n",
@@ -700,7 +703,7 @@ describe("cli", () => {
     });
 
     it.each([[[]], [["--drop"]]])("refuses a closed task (close %j)", (flag) => {
-      run("task", "create", "x");
+      run("task", "create", "--type", "investigation", "x");
       run("task", "close", "1", ...flag);
       expect(run("task", "tell", "1", "too late")).toMatchObject({ out: "", err: "default#1 is closed.\n", code: 1 });
       expect(conversation()).toEqual([]);
@@ -711,7 +714,7 @@ describe("cli", () => {
     });
 
     it("refuses an empty message", () => {
-      run("task", "create", "x");
+      run("task", "create", "--type", "investigation", "x");
       ask("q");
       expect(run("task", "tell", "1", "   ")).toMatchObject({
         err: "The message is empty. Write what the agent should know.\n",
@@ -746,7 +749,7 @@ describe("cli", () => {
    3) Never
 `;
     const waiting = (decisions: Decision[] = TWO_DECISIONS) => {
-      run("task", "create", "x");
+      run("task", "create", "--type", "investigation", "x");
       ask("two choices", "question", decisions);
     };
     const NOT_RECOMMENDED: Decision[] = [{ title: "Fruit", options: [{ label: "Apples" }, { label: "Pears" }] }];
@@ -815,7 +818,7 @@ describe("cli", () => {
     });
 
     it("refuses picks on an ask without decisions", () => {
-      run("task", "create", "x");
+      run("task", "create", "--type", "investigation", "x");
       ask("q");
       expect(run("task", "tell", "1", "--pick", "1").err).toBe("The question has no options to pick from. Answer it in words.\n");
     });
@@ -833,7 +836,7 @@ describe("cli", () => {
     };
 
     it("reads the message from a file, keeping line breaks, trimmed at both ends", () => {
-      run("task", "create", "shopping");
+      run("task", "create", "--type", "investigation", "shopping");
       ask("what should I buy?");
       writeFileSync(join(home, "answer.txt"), answer);
       expect(run("task", "tell", "1", "--file", join(home, "answer.txt"))).toMatchObject({
@@ -845,7 +848,7 @@ describe("cli", () => {
     });
 
     it("reads the message from standard input with --file -", () => {
-      run("task", "create", "shopping");
+      run("task", "create", "--type", "investigation", "shopping");
       ask("what should I buy?");
       expect(runWithInput(process.cwd(), answer, "task", "tell", "1", "--file", "-")).toMatchObject({ code: 0 });
       expect(storedAnswer()).toBe(answer.trim());
@@ -859,7 +862,7 @@ describe("cli", () => {
       ["an unknown task", ["7", "--file", "x.txt"], /^Task 7 does not exist\.\n$/],
       ["a bad task id", ["abc", "--file", "x.txt"], /^Usage: switch task tell/],
     ])("refuses %s, exit 1, and leaves the question open", (_, args, message) => {
-      run("task", "create", "shopping");
+      run("task", "create", "--type", "investigation", "shopping");
       ask("what should I buy?");
       writeFileSync(join(home, "x.txt"), "text");
       writeFileSync(join(home, "empty.txt"), "  \n");
@@ -870,7 +873,7 @@ describe("cli", () => {
     });
 
     it("refuses empty standard input", () => {
-      run("task", "create", "shopping");
+      run("task", "create", "--type", "investigation", "shopping");
       ask("what should I buy?");
       expect(runWithInput(process.cwd(), "\n", "task", "tell", "1", "--file", "-")).toMatchObject({
         err: "The message is empty: standard input has no text.\n",
@@ -885,8 +888,8 @@ describe("cli", () => {
     const created = "UPDATE tasks SET created_at = '2026-11-25T14:02:31.123Z'";
 
     it("shows the task's model, else SWITCH_MODEL, else 'default'", () => {
-      runWithInput(home, "x", "task", "create", "--model", "sonnet", "--file", "-");
-      runWithInput(home, "y", "task", "create", "--file", "-");
+      runWithInput(home, "x", "task", "create", "--type", "investigation", "--model", "sonnet", "--file", "-");
+      runWithInput(home, "y", "task", "create", "--type", "investigation", "--file", "-");
       const withEnv = (model: string, id: string) =>
         runWithEnv(home, undefined, { SWITCH_MODEL: model }, "task", "show", id).out;
       expect(withEnv("haiku", "1")).toContain(`Directory: ${home}\nModel: sonnet\n`);
@@ -895,12 +898,13 @@ describe("cli", () => {
     });
 
     it("shows a task with no asks: header, the lines that apply, the description as written", () => {
-      runWithInput(home, "# Fix it\n\nStep one.\nStep two.\n", "task", "create", "--file", "-");
+      runWithInput(home, "# Fix it\n\nStep one.\nStep two.\n", "task", "create", "--type", "investigation", "--file", "-");
       sql(created);
       expect(utc("task", "show", "1")).toMatchObject({
         out:
           "Task default#1 · ready · created 2026-11-25 14:02\n" +
           "Project: default\n" +
+          "Type: 🕵️ investigation\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
           "\n" +
@@ -911,7 +915,7 @@ describe("cli", () => {
     });
 
     it("shows the creation time in local time", () => {
-      run("task", "create", "x");
+      run("task", "create", "--type", "investigation", "x");
       sql(created);
       expect(runWithEnv(home, undefined, { TZ: "Asia/Tokyo" }, "task", "show", "1").out).toMatch(
         /^Task default#1 · ready · created 2026-11-25 23:02\n/,
@@ -919,7 +923,7 @@ describe("cli", () => {
     });
 
     it("shows every ask in order, answered ones with their answer, line breaks kept", () => {
-      runIn(home, "task", "create", "shopping");
+      runIn(home, "task", "create", "--type", "investigation", "shopping");
       sql(created);
       ask("What should I buy?\n\nOne item per line.");
       writeFileSync(join(home, "answer.txt"), "milk\neggs\nbread\n");
@@ -929,6 +933,7 @@ describe("cli", () => {
         out:
           "Task default#1 · attention · created 2026-11-25 14:02\n" +
           "Project: default\n" +
+          "Type: 🕵️ investigation\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
           "\n" +
@@ -947,7 +952,7 @@ describe("cli", () => {
     });
 
     it("shows the whole conversation in order, notes and Switch's lines under a rule of their own", () => {
-      runIn(home, "task", "create", "x");
+      runIn(home, "task", "create", "--type", "investigation", "x");
       sql(created);
       sql(`INSERT INTO messages (task_id, kind, body) VALUES
         (1, 'note', 'Started on it.'), (1, 'developer', 'Use the blue one.'), (1, 'system', 'Paused by you')`);
@@ -955,6 +960,7 @@ describe("cli", () => {
       expect(utc("task", "show", "1").out).toBe(
         "Task default#1 · attention · created 2026-11-25 14:02\n" +
           "Project: default\n" +
+          "Type: 🕵️ investigation\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
           "\n" +
@@ -975,7 +981,7 @@ describe("cli", () => {
     });
 
     it("marks your answers and messages not handed over yet until the agent has them", () => {
-      runIn(home, "task", "create", "x");
+      runIn(home, "task", "create", "--type", "investigation", "x");
       sql(created);
       ask("Which size?");
       run("task", "tell", "1", "Large.");
@@ -1015,12 +1021,13 @@ describe("cli", () => {
     });
 
     it("shows a failed task's reason, and its worktree and branch when recorded", () => {
-      runIn(home, "task", "create", "x");
+      runIn(home, "task", "create", "--type", "investigation", "x");
       sql(`${created}; UPDATE tasks SET state = 'failed', failure_reason = 'daemon stopped',
            worktree = '/w/task-1', branch = 'switch/task-1'`);
       expect(utc("task", "show", "1").out).toBe(
         "Task default#1 · failed · created 2026-11-25 14:02\n" +
           "Project: default\n" +
+          "Type: 🕵️ investigation\n" +
           "Failed: daemon stopped\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
@@ -1032,8 +1039,8 @@ describe("cli", () => {
     });
 
     it("lists the task's pull requests with their state, and no section without any", () => {
-      runIn(home, "task", "create", "x");
-      runIn(home, "task", "create", "y");
+      runIn(home, "task", "create", "--type", "investigation", "x");
+      runIn(home, "task", "create", "--type", "investigation", "y");
       sql(`${created}; INSERT INTO pull_requests (task_id, url, state) VALUES
            (1, 'https://github.com/acme/widgets/pull/1', 'merged'),
            (1, 'https://github.com/acme/widgets/pull/2', 'open'),
@@ -1041,6 +1048,7 @@ describe("cli", () => {
       expect(utc("task", "show", "1").out).toBe(
         "Task default#1 · ready · created 2026-11-25 14:02\n" +
           "Project: default\n" +
+          "Type: 🕵️ investigation\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
           "Pull requests:\n" +
@@ -1054,13 +1062,14 @@ describe("cli", () => {
     });
 
     it("shows a closed task, its unanswered ask marked as never answered", () => {
-      runIn(home, "task", "create", "x");
+      runIn(home, "task", "create", "--type", "investigation", "x");
       sql(created);
       ask("q?");
       run("task", "close", "1", "--drop");
       expect(utc("task", "show", "1").out).toBe(
         "Task default#1 · dropped · created 2026-11-25 14:02\n" +
           "Project: default\n" +
+          "Type: 🕵️ investigation\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
           "\n" +
@@ -1072,8 +1081,8 @@ describe("cli", () => {
     });
 
     it("shows only the task's own asks", () => {
-      run("task", "create", "one");
-      run("task", "create", "two");
+      run("task", "create", "--type", "investigation", "one");
+      run("task", "create", "--type", "investigation", "two");
       ask("for one?");
       ask("for two?");
       const out = utc("task", "show", "2").out;
@@ -1100,45 +1109,45 @@ describe("cli", () => {
     };
 
     it("closes a task as done and drops its ask from asks", () => {
-      run("task", "create", "pick a fruit");
+      run("task", "create", "--type", "investigation", "pick a fruit");
       ask("apples or pears?");
       expect(run("task", "close", "1")).toMatchObject({ out: "Closed task 1 (done).\n", err: "", code: 0 });
       expect(run("ask", "list").out).toBe("No open asks.\n");
-      expect(run("task", "list", "--all").out).toBe("default#1  done  pick a fruit\n");
+      expect(run("task", "list", "--all").out).toBe("default#1  done  [🕵️ investigation] pick a fruit\n");
     });
 
     it("closes a task as dropped with --drop", () => {
-      run("task", "create", "pick a colour");
+      run("task", "create", "--type", "investigation", "pick a colour");
       ask("which colour?");
       expect(run("task", "close", "1", "--drop")).toMatchObject({
         out: "Closed task 1 (dropped).\n",
         err: "",
         code: 0,
       });
-      expect(run("task", "list", "--all").out).toBe("default#1  dropped  pick a colour\n");
+      expect(run("task", "list", "--all").out).toBe("default#1  dropped  [🕵️ investigation] pick a colour\n");
     });
 
     it("closes a ready task and a failed task", () => {
-      run("task", "create", "ready one");
-      run("task", "create", "failed one");
+      run("task", "create", "--type", "investigation", "ready one");
+      run("task", "create", "--type", "investigation", "failed one");
       setState("UPDATE tasks SET state = 'failed', failure_reason = 'boom' WHERE id = 2");
       expect(run("task", "close", "1").out).toBe("Closed task 1 (done).\n");
       expect(run("task", "close", "2", "--drop").out).toBe("Closed task 2 (dropped).\n");
     });
 
     it("refuses a task an agent is working on", () => {
-      run("task", "create", "x");
+      run("task", "create", "--type", "investigation", "x");
       setState("UPDATE tasks SET state = 'doing'");
       expect(run("task", "close", "1")).toMatchObject({
         out: "",
         err: "An agent is working on task 1; it can be closed once the agent hands it back.\n",
         code: 1,
       });
-      expect(run("task", "list").out).toBe("default#1  doing  x\n");
+      expect(run("task", "list").out).toBe("default#1  doing  [🕵️ investigation] x\n");
     });
 
     it("refuses a task already closed", () => {
-      run("task", "create", "x");
+      run("task", "create", "--type", "investigation", "x");
       run("task", "close", "1", "--drop");
       expect(run("task", "close", "1")).toMatchObject({
         out: "",
@@ -1146,7 +1155,7 @@ describe("cli", () => {
         code: 1,
       });
       expect(run("task", "close", "1", "--drop").code).toBe(1);
-      expect(run("task", "list", "--all").out).toBe("default#1  dropped  x\n");
+      expect(run("task", "list", "--all").out).toBe("default#1  dropped  [🕵️ investigation] x\n");
     });
 
     it("refuses an unknown task", () => {
@@ -1167,20 +1176,20 @@ describe("cli", () => {
 
   describe("tasks after closing", () => {
     it("lists only open tasks, and every task with --all", () => {
-      run("task", "create", "one");
-      run("task", "create", "two");
-      run("task", "create", "three");
+      run("task", "create", "--type", "investigation", "one");
+      run("task", "create", "--type", "investigation", "two");
+      run("task", "create", "--type", "investigation", "three");
       run("task", "close", "1");
       run("task", "close", "3", "--drop");
-      expect(run("task", "list")).toMatchObject({ out: "default#2  ready  two\n", code: 0 });
+      expect(run("task", "list")).toMatchObject({ out: "default#2  ready  [🕵️ investigation] two\n", code: 0 });
       expect(run("task", "list", "--all")).toMatchObject({
-        out: "default#1  done     one\ndefault#2  ready    two\ndefault#3  dropped  three\n",
+        out: "default#1  done     [🕵️ investigation] one\ndefault#2  ready    [🕵️ investigation] two\ndefault#3  dropped  [🕵️ investigation] three\n",
         code: 0,
       });
     });
 
     it("points to --all when every task is closed", () => {
-      run("task", "create", "one");
+      run("task", "create", "--type", "investigation", "one");
       run("task", "close", "1");
       expect(run("task", "list")).toMatchObject({
         out: 'No open tasks.\nUse "switch task list --all" to see closed tasks.\n',
@@ -1200,7 +1209,7 @@ describe("cli", () => {
     };
     // Task 1, started and failed by a stopped daemon.
     const failed = () => {
-      run("task", "create", "x");
+      run("task", "create", "--type", "investigation", "x");
       process.env.SWITCH_HOME = home;
       const db = openDatabase();
       claimNextReadyTask(db);
@@ -1212,13 +1221,13 @@ describe("cli", () => {
     it("puts a failed task back to ready, keeping its session", () => {
       failed();
       const [before] = sql("SELECT session_id FROM tasks");
-      expect(run("task", "list").out).toBe("default#1  failed  x  (daemon stopped)\n");
+      expect(run("task", "list").out).toBe("default#1  failed  [🕵️ investigation] x  (daemon stopped)\n");
       expect(run("task", "retry", "1")).toMatchObject({
         out: "Task 1 is ready again; its session will be resumed.\n",
         err: "",
         code: 0,
       });
-      expect(run("task", "list").out).toBe("default#1  ready  x\n");
+      expect(run("task", "list").out).toBe("default#1  ready  [🕵️ investigation] x\n");
       expect(sql("SELECT session_id FROM tasks")).toEqual([before]);
     });
 
@@ -1233,7 +1242,7 @@ describe("cli", () => {
     });
 
     it("refuses a task that is not failed", () => {
-      run("task", "create", "x");
+      run("task", "create", "--type", "investigation", "x");
       expect(run("task", "retry", "1")).toMatchObject({
         out: "",
         err: "Task 1 is ready, not failed; only a failed task can be retried.\n",
@@ -1261,29 +1270,29 @@ describe("cli", () => {
     it("creates a backlog task only with --backlog", () => {
       const dir = join(home, "w");
       mkdirSync(dir);
-      expect(runIn(dir, "task", "create", "--backlog", "First idea")).toMatchObject({
-        out: `Created task default#1 (backlog) in ${dir}\n`,
+      expect(runIn(dir, "task", "create", "--type", "investigation", "--backlog", "First idea")).toMatchObject({
+        out: `Created task default#1 (backlog, investigation) in ${dir}\n`,
         code: 0,
       });
-      expect(runIn(dir, "task", "create", "Starts now")).toMatchObject({
-        out: `Created task default#2 (ready) in ${dir}\n`,
+      expect(runIn(dir, "task", "create", "--type", "investigation", "Starts now")).toMatchObject({
+        out: `Created task default#2 (ready, investigation) in ${dir}\n`,
         code: 0,
       });
       const tasks = run("task", "list").out.split("\n");
-      expect(tasks[0]).toMatch(/^default#1  backlog  First idea$/);
-      expect(tasks[1]).toMatch(/^default#2  ready    Starts now$/);
+      expect(tasks[0]).toMatch(/^default#1  backlog  \[🕵️ investigation\] First idea$/);
+      expect(tasks[1]).toMatch(/^default#2  ready    \[🕵️ investigation\] Starts now$/);
     });
 
     it("readies a backlog task, and refuses a task that is not in the backlog", () => {
-      run("task", "create", "--backlog", "a");
-      run("task", "create", "b");
+      run("task", "create", "--type", "investigation", "--backlog", "a");
+      run("task", "create", "--type", "investigation", "b");
       expect(run("task", "ready", "2")).toMatchObject({
         out: "",
         err: "Task 2 is ready, not in the backlog; only a backlog task can be made ready.\n",
         code: 1,
       });
       expect(run("task", "ready", "1")).toMatchObject({ out: "Task 1 is ready.\n", err: "", code: 0 });
-      expect(run("task", "list").out).toMatch(/1  ready  a\ndefault#2  ready  b\n/);
+      expect(run("task", "list").out).toMatch(/1  ready  \[🕵️ investigation\] a\ndefault#2  ready  \[🕵️ investigation\] b\n/);
       expect(run("task", "ready", "1").code).toBe(1);
     });
 
@@ -1299,8 +1308,8 @@ describe("cli", () => {
     });
 
     it("closes a backlog task, done or dropped", () => {
-      run("task", "create", "--backlog", "x");
-      run("task", "create", "--backlog", "y");
+      run("task", "create", "--type", "investigation", "--backlog", "x");
+      run("task", "create", "--type", "investigation", "--backlog", "y");
       expect(run("task", "close", "1")).toMatchObject({ out: "Closed task 1 (done).\n", code: 0 });
       expect(run("task", "close", "2", "--drop")).toMatchObject({ out: "Closed task 2 (dropped).\n", code: 0 });
       expect(run("task", "list").out).toBe("No open tasks.\nUse \"switch task list --all\" to see closed tasks.\n");
@@ -1355,7 +1364,7 @@ describe("cli", () => {
       );
 
       // The daemon outlives the command that started it and runs a task.
-      sw({}, "task", "create", "pick a colour");
+      sw({}, "task", "create", "--type", "investigation", "pick a colour");
       await until(() => sw({}, "status").out.endsWith("attention 1\n"), "task 1 to ask");
       expect(readFileSync(join(home, "daemon.log"), "utf8")).toMatch(/Task 1: waiting for the developer/);
 
@@ -1387,15 +1396,15 @@ describe("cli", () => {
     });
 
     it("counts open tasks by state, leaving out closed ones", () => {
-      for (const d of ["a", "b", "c", "d"]) sw({}, "task", "create", d);
+      for (const d of ["a", "b", "c", "d"]) sw({}, "task", "create", "--type", "investigation", d);
       sql("UPDATE tasks SET state = 'doing' WHERE id = 1; UPDATE tasks SET state = 'failed' WHERE id = 2;");
       sql("UPDATE tasks SET state = 'done' WHERE id = 3;");
       expect(sw({}, "status").out).toBe(`Home: ${home}\nNot running.\nready 1, doing 1, failed 1\n`);
     });
 
     it("counts Backlog tasks first", () => {
-      sw({}, "task", "create", "--backlog", "later");
-      sw({}, "task", "create", "now");
+      sw({}, "task", "create", "--type", "investigation", "--backlog", "later");
+      sw({}, "task", "create", "--type", "investigation", "now");
       expect(sw({}, "status").out).toBe(`Home: ${home}\nNot running.\nbacklog 1, ready 1\n`);
     });
 
@@ -1468,7 +1477,7 @@ describe("cli", () => {
       // Three tasks in directories of their own: two run, one waits for a place.
       for (const name of ["a", "b", "c"]) {
         mkdirSync(join(home, name));
-        sw({}, "task", "create", "--dir", join(home, name), name);
+        sw({}, "task", "create", "--type", "investigation", "--dir", join(home, name), name);
       }
       await until(() => sw({}, "status").out.endsWith("ready 1, doing 2 of 2\n"), "two agents to run");
       expect(sw({}, "status").out).toMatch(/, up to 2 agents\nPage: \S+\nNot keeping the Mac awake \(SWITCH_KEEP_AWAKE=off\)\.\nready 1, doing 2 of 2\n$/);
@@ -1574,7 +1583,7 @@ describe("cli", () => {
 
       it("leaves one with agents working, and says how to stop it", async () => {
         const b = startOn(other, { FAKE_AGENT_SLEEP_MS: "30000" });
-        on(other, {}, "task", "create", "long");
+        on(other, {}, "task", "create", "--type", "investigation", "long");
         await until(() => / 1 agent$/m.test(on(home, {}, "status", "--all").out), "the agent to show");
         expect(on(home, {}, "stop", "--others")).toEqual({
           out: `Left pid ${b} (${other}): 1 agent working. To stop it: SWITCH_HOME='${other}' switch stop\n`,
@@ -1613,7 +1622,7 @@ describe("cli", () => {
 
     it("passes the SWITCH_MODEL given to start on to the agent", async () => {
       expect(sw({ SWITCH_MODEL: "haiku" }, "start").code).toBe(0);
-      sw({}, "task", "create", "x");
+      sw({}, "task", "create", "--type", "investigation", "x");
       await until(() => existsSync(record) && readFileSync(record, "utf8").includes('"end"'), "the agent to run");
       const args = (JSON.parse(readFileSync(record, "utf8").split("\n")[0]) as { args: string[] }).args;
       expect(args[args.indexOf("--model") + 1]).toBe("haiku");
@@ -1629,36 +1638,36 @@ describe("cli", () => {
       addProject(db, "demo");
       db.close();
       process.env.SWITCH_HOME = RUN_HOME;
-      runIn(home, "task", "create", "--project", "demo", "the caller");
+      runIn(home, "task", "create", "--type", "investigation", "--project", "demo", "the caller");
       process.env.SWITCH_HOME = home;
       const db2 = openDatabase();
       claimNextReadyTask(db2);
-      createTaskForAgent(db2, 1, { description: "write a.txt" });
-      createTaskForAgent(db2, 1, { description: "write b.txt", project: "default" });
+      createTaskForAgent(db2, 1, { type: "investigation", description: "write a.txt" });
+      createTaskForAgent(db2, 1, { type: "investigation", description: "write b.txt", project: "default" });
       db2.close();
       process.env.SWITCH_HOME = RUN_HOME;
-      runIn(home, "task", "create", "--backlog", "mine");
+      runIn(home, "task", "create", "--type", "investigation", "--backlog", "mine");
     }
 
     it("marks them in switch tasks with their creator", () => {
       setUp();
       expect(run("task", "list")).toMatchObject({
         out:
-          "demo#1     doing    the caller\n" +
-          "demo#2     backlog  write a.txt  (from demo#1)\n" +
-          "default#3  backlog  write b.txt  (from demo#1)\n" +
-          "default#4  backlog  mine\n",
+          "demo#1     doing    [🕵️ investigation] the caller\n" +
+          "demo#2     backlog  [🕵️ investigation] write a.txt  (from demo#1)\n" +
+          "default#3  backlog  [🕵️ investigation] write b.txt  (from demo#1)\n" +
+          "default#4  backlog  [🕵️ investigation] mine\n",
         code: 0,
       });
       expect(run("task", "list", "--project", "default").out).toBe(
-        "default#3  backlog  write b.txt  (from demo#1)\ndefault#4  backlog  mine\n",
+        "default#3  backlog  [🕵️ investigation] write b.txt  (from demo#1)\ndefault#4  backlog  [🕵️ investigation] mine\n",
       );
     });
 
     it("says who created one in switch show, and nothing for the developer's", () => {
       setUp();
       expect(run("task", "show", "2").out).toMatch(
-        new RegExp(`^Task demo#2 · backlog · created .*\nProject: demo\nCreated by: demo#1\nDirectory: ${home}\n`),
+        new RegExp(`^Task demo#2 · backlog · created .*\nProject: demo\nType: 🕵️ investigation\nCreated by: demo#1\nDirectory: ${home}\n`),
       );
       expect(run("task", "show", "1").out).not.toContain("Created by:");
     });
@@ -1667,16 +1676,16 @@ describe("cli", () => {
       setUp();
       process.env.SWITCH_HOME = home;
       const db2 = openDatabase();
-      fileTriageTask(db2, 1, "README has a typo");
+      fileTriageTask(db2, 1, "README has a typo", "investigation");
       db2.close();
       process.env.SWITCH_HOME = RUN_HOME;
       expect(run("task", "list", "--project", "demo").out).toBe(
-        "demo#1  doing    the caller\n" +
-          "demo#2  backlog  write a.txt  (from demo#1)\n" +
-          "demo#5  backlog  README has a typo  (triage from demo#1)\n",
+        "demo#1  doing    [🕵️ investigation] the caller\n" +
+          "demo#2  backlog  [🕵️ investigation] write a.txt  (from demo#1)\n" +
+          "demo#5  backlog  [🕵️ investigation] README has a typo  (triage from demo#1)\n",
       );
       const shown = run("task", "show", "5").out;
-      expect(shown).toMatch(/^Task demo#5 · backlog · created .*\nProject: demo\nTriage: filed by demo#1\n/);
+      expect(shown).toMatch(/^Task demo#5 · backlog · created .*\nProject: demo\nType: 🕵️ investigation\nTriage: filed by demo#1\n/);
       expect(shown).not.toContain("Created by:");
       expect(run("task", "show", "2").out).not.toContain("Triage:");
     });
@@ -1685,12 +1694,12 @@ describe("cli", () => {
       setUp();
       process.env.SWITCH_HOME = home;
       const db2 = openDatabase();
-      fileTriageTask(db2, 1, "README has a typo");
+      fileTriageTask(db2, 1, "README has a typo", "investigation");
       addSighting(db2, 2, 5, "Seen in README.md line 3 on commit abc123.");
       db2.close();
       process.env.SWITCH_HOME = RUN_HOME;
       expect(run("task", "list", "--project", "demo").out).toContain(
-        "demo#5  backlog  README has a typo  (triage from demo#1, seen 2 times)\n",
+        "demo#5  backlog  [🕵️ investigation] README has a typo  (triage from demo#1, seen 2 times)\n",
       );
       const shown = run("task", "show", "5").out;
       expect(shown).toMatch(/\nTriage: filed by demo#1, seen 2 times\n/);
@@ -1707,18 +1716,18 @@ describe("cli", () => {
       mkdirSync(dir);
       const sw = (...args: string[]) => runIn(dir, ...args);
       expect(sw("project", "list")).toMatchObject(ok("default  0 open\n"));
-      expect(sw("task", "create", "--backlog", "No project given")).toMatchObject(
-        ok(`Created task default#1 (backlog) in ${dir}\n`),
+      expect(sw("task", "create", "--type", "investigation", "--backlog", "No project given")).toMatchObject(
+        ok(`Created task default#1 (backlog, investigation) in ${dir}\n`),
       );
       expect(sw("project", "add", "switch")).toMatchObject(ok("Added project switch.\n"));
-      expect(sw("task", "create", "--backlog", "--project", "switch", "In switch")).toMatchObject(
-        ok(`Created task switch#2 (backlog) in ${dir}\n`),
+      expect(sw("task", "create", "--type", "investigation", "--backlog", "--project", "switch", "In switch")).toMatchObject(
+        ok(`Created task switch#2 (backlog, investigation) in ${dir}\n`),
       );
-      expect(sw("task", "create", "--project", "nope", "x")).toMatchObject(refused("There is no project named nope.\n"));
+      expect(sw("task", "create", "--type", "investigation", "--project", "nope", "x")).toMatchObject(refused("There is no project named nope.\n"));
       expect(sw("task", "list")).toMatchObject(
-        ok("default#1  backlog  No project given\nswitch#2   backlog  In switch\n"),
+        ok("default#1  backlog  [🕵️ investigation] No project given\nswitch#2   backlog  [🕵️ investigation] In switch\n"),
       );
-      expect(sw("task", "list", "--project", "switch")).toMatchObject(ok("switch#2  backlog  In switch\n"));
+      expect(sw("task", "list", "--project", "switch")).toMatchObject(ok("switch#2  backlog  [🕵️ investigation] In switch\n"));
       expect(sw("task", "move", "1", "switch")).toMatchObject(ok("Moved task 1 to switch (was default).\n"));
       expect(sw("task", "show", "1").out).toMatch(/^Task switch#1 · backlog · created .*\nProject: switch\n/);
       expect(sw("project", "archive", "switch")).toMatchObject(
@@ -1735,15 +1744,15 @@ describe("cli", () => {
       expect(sw("project", "archive", "switch")).toMatchObject(ok("Archived project switch.\n"));
       expect(sw("project", "list")).toMatchObject(ok("default  0 open\n"));
       expect(sw("project", "list", "--all")).toMatchObject(ok("default  0 open\nswitch   0 open  archived\n"));
-      expect(sw("task", "create", "--project", "switch", "x")).toMatchObject(
+      expect(sw("task", "create", "--type", "investigation", "--project", "switch", "x")).toMatchObject(
         refused("Project switch is archived; restore it first (switch project restore switch).\n"),
       );
       expect(sw("project", "restore", "switch")).toMatchObject(ok("Restored project switch.\n"));
       expect(sw("project", "rename", "default", "inbox")).toMatchObject(
         ok("Renamed project default to inbox.\n"),
       );
-      expect(sw("task", "create", "--backlog", "After the rename")).toMatchObject(
-        ok(`Created task inbox#3 (backlog) in ${dir}\n`),
+      expect(sw("task", "create", "--type", "investigation", "--backlog", "After the rename")).toMatchObject(
+        ok(`Created task inbox#3 (backlog, investigation) in ${dir}\n`),
       );
       expect(sw("project", "add", "scratch").code).toBe(0);
       expect(sw("project", "remove", "scratch")).toMatchObject(ok("Removed project scratch.\n"));
@@ -1764,7 +1773,7 @@ describe("cli", () => {
     });
 
     it("refuses moving into an archived project, an unknown task, or the task's own project", () => {
-      run("task", "create", "a");
+      run("task", "create", "--type", "investigation", "a");
       run("project", "add", "old");
       run("project", "archive", "old");
       expect(run("task", "move", "1", "old")).toMatchObject(
@@ -1776,15 +1785,15 @@ describe("cli", () => {
     });
 
     it("moves a task while an agent works on it", () => {
-      run("task", "create", "a");
+      run("task", "create", "--type", "investigation", "a");
       run("project", "add", "switch");
       sql("UPDATE tasks SET state = 'doing', session_id = 's-1'");
       expect(run("task", "move", "1", "switch")).toMatchObject(ok("Moved task 1 to switch (was default).\n"));
-      expect(run("task", "list")).toMatchObject(ok("switch#1  doing  a\n"));
+      expect(run("task", "list")).toMatchObject(ok("switch#1  doing  [🕵️ investigation] a\n"));
     });
 
     it("changes an open task's model, and clears it with --default-model", () => {
-      run("task", "create", "--backlog", "--model", "sonnet", "a");
+      run("task", "create", "--type", "investigation", "--backlog", "--model", "sonnet", "a");
       expect(run("task", "edit", "1", "--model", "opus")).toMatchObject(ok("Task 1 runs on model opus (was sonnet).\n"));
       expect(run("task", "show", "1").out).toContain("Model: opus\n");
       expect(run("task", "edit", "1", "--default-model")).toMatchObject(ok("Task 1 runs on the default model (was opus).\n"));
@@ -1794,23 +1803,23 @@ describe("cli", () => {
     });
 
     it("changes the model of a task an agent works on, for its next run", () => {
-      run("task", "create", "a");
+      run("task", "create", "--type", "investigation", "a");
       sql("UPDATE tasks SET state = 'doing', session_id = 's-1'");
       expect(run("task", "edit", "1", "--model", "opus")).toMatchObject(
         ok("Task 1 runs on model opus (was the default). The agent at work keeps its model; the new one applies from the next run.\n"),
       );
-      expect(run("task", "list")).toMatchObject(ok("default#1  doing  a\n"));
+      expect(run("task", "list")).toMatchObject(ok("default#1  doing  [🕵️ investigation] a\n"));
     });
 
     it("refuses to edit a closed or unknown task, a blank model, and a malformed edit command", () => {
-      run("task", "create", "a");
+      run("task", "create", "--type", "investigation", "a");
       expect(run("task", "edit", "1", "--model", " ")).toMatchObject(
         refused("A model name is required: pass --model <name>, or --default-model.\n"),
       );
       expect(run("task", "edit", "99", "--model", "opus")).toMatchObject(refused("Task 99 does not exist.\n"));
       for (const args of [["1"], ["--model", "opus"], ["x", "--model", "opus"], ["1", "2", "--model", "opus"], ["1", "--model", "opus", "--default-model"]]) {
         expect(run("task", "edit", ...args), args.join(" ")).toMatchObject(
-          refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name> | --no-type] [--title "<title>" | --no-title]\n'),
+          refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title]\n'),
         );
       }
       run("task", "close", "1");
@@ -1818,10 +1827,10 @@ describe("cli", () => {
     });
 
     it("changes an open task's description, from the command line or a file, with its model or alone", () => {
-      run("task", "create", "--backlog", "old text");
+      run("task", "create", "--type", "investigation", "--backlog", "old text");
       expect(run("task", "edit", "1", "--description", "  # New\n\nBetter. ")).toMatchObject(ok("Task 1's description changed.\n"));
       expect(run("task", "show", "1").out).toContain("# New\n\nBetter.");
-      expect(run("task", "list")).toMatchObject(ok("default#1  backlog  New\n"));
+      expect(run("task", "list")).toMatchObject(ok("default#1  backlog  [🕵️ investigation] New\n"));
       const path = join(home, "description.md");
       writeFileSync(path, "From a file\n");
       expect(run("task", "edit", "1", "--description-file", path, "--model", "opus")).toMatchObject(
@@ -1835,7 +1844,7 @@ describe("cli", () => {
     });
 
     it("refuses a blank description, an empty or missing file, and both description options", () => {
-      run("task", "create", "a");
+      run("task", "create", "--type", "investigation", "a");
       expect(run("task", "edit", "1", "--description", " ")).toMatchObject(
         refused('A task description is required: pass --description "<text>" or --description-file <path>.\n'),
       );
@@ -1846,7 +1855,7 @@ describe("cli", () => {
         refused(`Cannot read ${join(home, "nope.md")}: ENOENT\n`),
       );
       expect(run("task", "edit", "1", "--description", "x", "--description-file", empty)).toMatchObject(
-        refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name> | --no-type] [--title "<title>" | --no-title]\n'),
+        refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title]\n'),
       );
       expect(run("task", "show", "1").out).toContain("a");
       run("task", "close", "1");
@@ -1880,7 +1889,7 @@ describe("cli", () => {
       expect(swIn("# Goal\n\nEnd with END.\n", "doc", "add", "--project", "demo", "--title", "House rules", "--file", "-")).toMatchObject(
         ok("Added doc 1 to demo.\n"),
       );
-      sw("task", "create", "--backlog", "--project", "demo", "Colours");
+      sw("task", "create", "--type", "investigation", "--backlog", "--project", "demo", "Colours");
       writeFileSync(join(dir, "plan.md"), "Step one.\n");
       expect(sw("doc", "add", "--task", "1", "--title", "Plan", "--file", "plan.md")).toMatchObject(ok("Added doc 2 to demo#1.\n"));
       expect(swIn("i", "doc", "add", "--title", "Inbox", "--file", "-")).toMatchObject(ok("Added doc 3 to default.\n"));
@@ -1932,7 +1941,7 @@ describe("cli", () => {
       mkdirSync(dir);
       const sw = (...args: string[]) => runIn(dir, ...args);
       writeFileSync(join(dir, "t.md"), "x\n");
-      sw("task", "create", "--backlog", "Colours");
+      sw("task", "create", "--type", "investigation", "--backlog", "Colours");
       const taskDoc = "A task doc has no folder; folders are for a project's own docs. Give --folder with --project, or no --task.\n";
       expect(sw("doc", "add", "--task", "1", "--folder", "adr", "--title", "P", "--file", "t.md")).toMatchObject(refused(taskDoc));
       expect(sw("doc", "list", "--task", "1", "--folder", "adr")).toMatchObject(refused(taskDoc));
@@ -1970,14 +1979,14 @@ describe("cli", () => {
     });
 
     it("leaves Docs out of show for a task with none, and says so when there are no docs", () => {
-      run("task", "create", "a");
+      run("task", "create", "--type", "investigation", "a");
       expect(run("task", "show", "1").out).not.toContain("Docs:");
       expect(run("doc", "list")).toMatchObject(ok("No docs.\n"));
     });
 
     it("refuses a taken title, bad input, unknown places, and an archived project", () => {
       const add = (input: string, ...args: string[]) => runWithInput(process.cwd(), input, "doc", "add", ...args, "--file", "-");
-      run("task", "create", "a");
+      run("task", "create", "--type", "investigation", "a");
       add("x", "--title", "Plan", "--task", "1");
       expect(add("y", "--title", "Plan", "--task", "1")).toMatchObject(refused('Task 1 already has a doc titled "Plan" (doc 1).\n'));
       expect(add("y", "--title", " ")).toMatchObject(refused("A doc title is required.\n"));
@@ -2018,7 +2027,7 @@ describe("cli", () => {
       run("project", "add", "demo");
       run("project", "add", "other");
       swIn("r", "doc", "add", "--project", "demo", "--title", "House rules", "--file", "-");
-      run("task", "create", "--project", "demo", "a");
+      run("task", "create", "--type", "investigation", "--project", "demo", "a");
       swIn("p", "doc", "add", "--task", "1", "--title", "Plan", "--file", "-");
       run("task", "move", "1", "other");
       expect(run("doc", "list", "--project", "other").out).toMatch(/^2  Plan  other#1  /);
@@ -2034,7 +2043,7 @@ describe("cli", () => {
 
 // ADR 0007, for the terminal: --depends-on, --no-depends-on, and what list and show say.
 describe("dependencies", () => {
-  const create = (...args: string[]) => runIn(home, "task", "create", ...args);
+  const create = (...args: string[]) => runIn(home, "task", "create", "--type", "investigation", ...args);
   function core<T>(use: (db: ReturnType<typeof openDatabase>) => T): T {
     process.env.SWITCH_HOME = home;
     const db = openDatabase();
@@ -2053,13 +2062,13 @@ describe("dependencies", () => {
     create("two");
     const made = create("--depends-on", "1,2", "three");
     expect(made).toMatchObject({ code: 0, err: "" });
-    expect(made.out).toBe(`Created task default#3 (ready) in ${home}\nDepends on: default#1 (backlog), default#2 (ready)\n`);
+    expect(made.out).toBe(`Created task default#3 (ready, investigation) in ${home}\nDepends on: default#1 (backlog), default#2 (ready)\n`);
     expect(dependencies()).toEqual([
       { task_id: 3, depends_on: 1 },
       { task_id: 3, depends_on: 2 },
     ]);
     // Without the option, nothing more is said.
-    expect(create("four").out).toBe(`Created task default#4 (ready) in ${home}\n`);
+    expect(create("four").out).toBe(`Created task default#4 (ready, investigation) in ${home}\n`);
   });
 
   it("ends a held task's line with the tasks not yet Done, and no other line", () => {
@@ -2068,15 +2077,15 @@ describe("dependencies", () => {
     create("--depends-on", "1,2", "three");
     create("--backlog", "--depends-on", "1", "in the backlog");
     expect(run("task", "list").out).toBe(
-      "default#1  backlog  one\n" +
-        "default#2  backlog  two\n" +
-        "default#3  ready    three  (depends on default#1, default#2)\n" +
-        "default#4  backlog  in the backlog\n",
+      "default#1  backlog  [🕵️ investigation] one\n" +
+        "default#2  backlog  [🕵️ investigation] two\n" +
+        "default#3  ready    [🕵️ investigation] three  (depends on default#1, default#2)\n" +
+        "default#4  backlog  [🕵️ investigation] in the backlog\n",
     );
     run("task", "close", "1");
-    expect(run("task", "list").out).toContain("default#3  ready    three  (depends on default#2)\n");
+    expect(run("task", "list").out).toContain("default#3  ready    [🕵️ investigation] three  (depends on default#2)\n");
     run("task", "close", "2");
-    expect(run("task", "list").out).toBe("default#3  ready    three\ndefault#4  backlog  in the backlog\n");
+    expect(run("task", "list").out).toBe("default#3  ready    [🕵️ investigation] three\ndefault#4  backlog  [🕵️ investigation] in the backlog\n");
   });
 
   it("shows what a task depends on and what needs it, each with its state", () => {
@@ -2084,8 +2093,9 @@ describe("dependencies", () => {
     create("--backlog", "--project", "demo", "one");
     create("--depends-on", "1", "two");
     const held = run("task", "show", "2").out.split("\n");
-    expect(held.slice(1, 4)).toEqual([
+    expect(held.slice(1, 5)).toEqual([
       "Project: default",
+      "Type: 🕵️ investigation",
       "Depends on: demo#1 (backlog)",
       "Held: waiting for demo#1 to be Done.",
     ]);
@@ -2117,11 +2127,11 @@ describe("dependencies", () => {
     expect(run("task", "show", "3").out).toContain(
       "\nDepends on a dropped task: default#1 was dropped, so this task will not start when made Ready. ",
     );
-    expect(run("task", "list").out).toContain("default#2  ready    two  (depends on default#1)\n");
+    expect(run("task", "list").out).toContain("default#2  ready    [🕵️ investigation] two  (depends on default#1)\n");
     // Freed: the line goes with the dependency.
     expect(run("task", "edit", "2", "--no-depends-on")).toMatchObject({ code: 0, out: "Task 2 depends on nothing now.\n" });
     expect(run("task", "show", "2").out).not.toMatch(/Depends on|Held/);
-    expect(run("task", "list").out).toContain("default#2  ready    two\n");
+    expect(run("task", "list").out).toContain("default#2  ready    [🕵️ investigation] two\n");
     expect(dependencies()).toEqual([{ task_id: 3, depends_on: 1 }]);
   });
 
@@ -2198,7 +2208,7 @@ describe("dependencies", () => {
     run("task", "close", "2", "--drop");
     expect(create("--depends-on", "1", "met").out).toContain("Depends on: default#1 (done)\n");
     expect(create("--depends-on", "2", "stuck").out).toContain("Depends on: default#2 (dropped)\n");
-    expect(run("task", "list").out).toBe("default#3  ready  met\ndefault#4  ready  stuck  (depends on default#2)\n");
+    expect(run("task", "list").out).toBe("default#3  ready  [🕵️ investigation] met\ndefault#4  ready  [🕵️ investigation] stuck  (depends on default#2)\n");
   });
 
   it("keeps dependencies when a task moves to another project", () => {
@@ -2206,7 +2216,7 @@ describe("dependencies", () => {
     create("--backlog", "one");
     create("--depends-on", "1", "two");
     run("task", "move", "1", "demo");
-    expect(run("task", "list").out).toContain("default#2  ready    two  (depends on demo#1)\n");
+    expect(run("task", "list").out).toContain("default#2  ready    [🕵️ investigation] two  (depends on demo#1)\n");
     expect(run("task", "show", "1").out).toContain("\nNeeded by: default#2 (ready)\n");
   });
 
@@ -2232,7 +2242,7 @@ describe("task watch", () => {
   function makeTask(state?: "doing") {
     process.env.SWITCH_HOME = home;
     const db = openDatabase();
-    const task = createTask(db, "watch me", home);
+    const task = createTask(db, "watch me", home, "investigation");
     if (state === "doing") claimNextReadyTask(db);
     db.close();
     process.env.SWITCH_HOME = RUN_HOME;
@@ -2342,9 +2352,9 @@ describe("stats", () => {
   // answered after 2 h and one answered by Switch. default#3 was dropped.
   function prepare(): void {
     run("project", "add", "demo");
-    run("task", "create", "first task");
-    run("task", "create", "--project", "demo", "second task");
-    run("task", "create", "given up");
+    run("task", "create", "--type", "investigation", "first task");
+    run("task", "create", "--type", "investigation", "--project", "demo", "second task");
+    run("task", "create", "--type", "investigation", "given up");
     closeAs(1, "done", -200, -180, -100);
     question(1, 1, "plan", -170);
     answer(1, 1, "Approved.", -140);
@@ -2436,31 +2446,31 @@ describe("the title of a task", () => {
   const LIMIT = "A task's title is one line of at most 80 characters.";
 
   it("creates a task with --title, shown by list and show; without it the first line of the description names it", () => {
-    expect(run("task", "create", "--backlog", "--title", "Short name", `${LONG}\n\nDo it.`).code).toBe(0);
-    expect(run("task", "create", "--backlog", "Fix the build\n\nDo it.").code).toBe(0);
-    expect(run("task", "list")).toMatchObject(ok("default#1  backlog  Short name\ndefault#2  backlog  Fix the build\n"));
+    expect(run("task", "create", "--type", "investigation", "--backlog", "--title", "Short name", `${LONG}\n\nDo it.`).code).toBe(0);
+    expect(run("task", "create", "--type", "investigation", "--backlog", "Fix the build\n\nDo it.").code).toBe(0);
+    expect(run("task", "list")).toMatchObject(ok("default#1  backlog  [🕵️ investigation] Short name\ndefault#2  backlog  [🕵️ investigation] Fix the build\n"));
     expect(run("task", "show", "1").out).toContain("Project: default\nTitle: Short name\n");
     expect(run("task", "show", "1").out).toContain(LONG);
     expect(run("task", "show", "2").out).not.toContain("Title:");
   });
 
   it("refuses a title over 80 characters, a blank one and one with a line break, creating nothing", () => {
-    expect(run("task", "create", "--title", "x".repeat(81), "d")).toMatchObject(refused(`The title has 81 characters. ${LIMIT}\n`));
-    expect(run("task", "create", "--title", " ", "d")).toMatchObject(refused(`The title is blank. ${LIMIT}\n`));
-    expect(run("task", "create", "--title", "two\nlines", "d")).toMatchObject(refused(`The title holds a line break. ${LIMIT}\n`));
+    expect(run("task", "create", "--type", "investigation", "--title", "x".repeat(81), "d")).toMatchObject(refused(`The title has 81 characters. ${LIMIT}\n`));
+    expect(run("task", "create", "--type", "investigation", "--title", " ", "d")).toMatchObject(refused(`The title is blank. ${LIMIT}\n`));
+    expect(run("task", "create", "--type", "investigation", "--title", "two\nlines", "d")).toMatchObject(refused(`The title holds a line break. ${LIMIT}\n`));
     expect(run("task", "list")).toMatchObject(ok("No open tasks.\n"));
   });
 
   it("changes the title with task edit --title and removes it with --no-title, the description untouched", () => {
-    run("task", "create", "--backlog", "First line\n\nrest");
+    run("task", "create", "--type", "investigation", "--backlog", "First line\n\nrest");
     expect(run("task", "edit", "1", "--title", "Named")).toMatchObject(ok('Task 1 is titled "Named" now.\n'));
-    expect(run("task", "list")).toMatchObject(ok("default#1  backlog  Named\n"));
+    expect(run("task", "list")).toMatchObject(ok("default#1  backlog  [🕵️ investigation] Named\n"));
     expect(run("task", "show", "1").out).toContain("First line\n\nrest");
     expect(run("task", "edit", "1", "--title", "x".repeat(81))).toMatchObject(refused(`The title has 81 characters. ${LIMIT}\n`));
     expect(run("task", "edit", "1", "--no-title")).toMatchObject(
       ok("Task 1 has no title now: it is named by the first line of its description.\n"),
     );
-    expect(run("task", "list")).toMatchObject(ok("default#1  backlog  First line\n"));
+    expect(run("task", "list")).toMatchObject(ok("default#1  backlog  [🕵️ investigation] First line\n"));
     expect(run("task", "edit", "1", "--title", "a", "--no-title").err).toMatch(/^Usage: switch task edit /);
   });
 });
@@ -2477,45 +2487,50 @@ describe("the type of a task", () => {
     spawnSync("git", ["init", "-q", repo]);
   });
 
-  it("creates a task with a type, shown by list and show; an untyped one shows none", () => {
+  it("creates a task with a type, shown by list and show", () => {
     expect(runIn(repo, "task", "create", "--backlog", "--type", "feature", "Add hello.txt")).toMatchObject(
       ok(`Created task default#1 (backlog, feature) in ${repo}\n`),
     );
-    expect(runIn(plain, "task", "create", "--backlog", "untyped")).toMatchObject(ok(`Created task default#2 (backlog) in ${plain}\n`));
-    expect(run("task", "list")).toMatchObject(ok("default#1  backlog  [👷 feature] Add hello.txt\ndefault#2  backlog  untyped\n"));
+    expect(runIn(plain, "task", "create", "--type", "investigation", "--backlog", "why?")).toMatchObject(ok(`Created task default#2 (backlog, investigation) in ${plain}\n`));
+    expect(run("task", "list")).toMatchObject(ok("default#1  backlog  [👷 feature] Add hello.txt\ndefault#2  backlog  [🕵️ investigation] why?\n"));
     expect(run("task", "show", "1").out).toContain("Project: default\nType: 👷 feature\n");
-    expect(run("task", "show", "2").out).not.toContain("Type:");
+    expect(run("task", "show", "2").out).toContain("Project: default\nType: 🕵️ investigation\n");
   });
 
-  it("refuses an unknown type, listing the types, and feature outside a git repository", () => {
+  it("refuses a task with no type, an unknown type, listing the types, and feature outside a git repository", () => {
+    expect(runIn(repo, "task", "create", "x")).toMatchObject(
+      refused("A task needs a type. The types are: feature, bugfix, investigation, design.\n"),
+    );
     expect(runIn(repo, "task", "create", "--type", "nonsense", "x")).toMatchObject(
       refused('"nonsense" is not a type of task. The types are: feature, bugfix, investigation, design.\n'),
     );
     expect(runIn(plain, "task", "create", "--type", "feature", "x")).toMatchObject(
       refused(
-        `A feature task works in a git worktree on its own branch, and ${plain} is not in a git repository. Create it in a directory of a repository, or without a type.\n`,
+        `A feature task works in a git worktree on its own branch, and ${plain} is not in a git repository. Create it in a directory of a repository, or give it a type that works without a branch (investigation, design).\n`,
       ),
     );
     expect(run("task", "list", "--all")).toMatchObject(ok("No tasks.\n"));
   });
 
-  it("changes and removes the type until the task starts, then refuses, saying why", () => {
+  it("changes the type until the task starts, then refuses, saying why", () => {
     runIn(repo, "task", "create", "--backlog", "--type", "feature", "x");
-    expect(run("task", "edit", "1", "--no-type")).toMatchObject(ok("Task 1 has no type now.\n"));
+    expect(run("task", "edit", "1", "--type", "bugfix")).toMatchObject(ok("Task 1 is a bugfix task now.\n"));
     expect(run("task", "edit", "1", "--type", "feature")).toMatchObject(ok("Task 1 is a feature task now.\n"));
     expect(run("task", "edit", "1", "--type", "nonsense")).toMatchObject(refused('"nonsense" is not a type of task. The types are: feature, bugfix, investigation, design.\n'));
+    expect(run("task", "edit", "1", "--type", " ")).toMatchObject(refused("A task needs a type. The types are: feature, bugfix, investigation, design.\n"));
     sql("UPDATE tasks SET state = 'doing', session_id = 's-1', started_at = '2026-12-02T00:00:00.000Z'");
     const fixed = refused("Task 1 has started, so its type can no longer change: its agent follows the routine the type chose.\n");
-    expect(run("task", "edit", "1", "--no-type")).toMatchObject(fixed);
-    expect(run("task", "edit", "1", "--type", "feature")).toMatchObject(fixed);
+    expect(run("task", "edit", "1", "--type", "bugfix")).toMatchObject(fixed);
     expect(run("task", "show", "1").out).toContain("Type: 👷 feature\n");
   });
 
-  it("refuses --type with --no-type as a usage error", () => {
-    runIn(repo, "task", "create", "--backlog", "x");
-    expect(run("task", "edit", "1", "--type", "feature", "--no-type")).toMatchObject(
-      refused('Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name> | --no-type] [--title "<title>" | --no-title]\n'),
-    );
+  it("has no --no-type: a type cannot be removed", () => {
+    runIn(repo, "task", "create", "--type", "investigation", "--backlog", "x");
+    const removed = run("task", "edit", "1", "--no-type");
+    expect(removed).toMatchObject({ out: "", code: 1 });
+    expect(removed.err).toMatch(/^Unknown option '--no-type'/);
+    expect(run("task", "show", "1").out).toContain("Type: 🕵️ investigation\n");
+    expect(run("--help").out).not.toContain("--no-type");
   });
 });
 

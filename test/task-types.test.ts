@@ -28,13 +28,14 @@ import {
   TASK_TYPES,
   TaskAlreadyClosedError,
   TaskTypeFixedError,
+  TaskTypeRequiredError,
   taskType,
   typeLabel,
   TypeNeedsRepositoryError,
   UnknownTaskTypeError,
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
-import { BEFORE_TYPES } from "./asks.js";
+import { BEFORE_EVERY_TYPED, BEFORE_TYPES } from "./asks.js";
 
 let home: string;
 let repo: string;
@@ -57,7 +58,7 @@ afterEach(() => {
 });
 
 const PR = "https://github.com/o/r/pull/1";
-const feature = (dir = repo) => createTask(db, "build it", dir, undefined, "ready", undefined, [], "feature");
+const feature = (dir = repo) => createTask(db, "build it", dir, "feature", undefined, "ready");
 const doing = (id: number) => {
   // Only the task given is Ready, so the claim takes it.
   expect(claimNextReadyTask(db)).toMatchObject({ id });
@@ -92,16 +93,32 @@ describe("the types", () => {
 });
 
 describe("setting the type", () => {
-  it("stores the type given at creation, and none when none is given", () => {
+  it("stores the type given at creation", () => {
     expect(feature().type).toBe("feature");
     expect(getTask(db, 1).type).toBe("feature");
-    expect(createTask(db, "untyped", plain).type).toBeNull();
+    expect(createTask(db, "why?", plain, "investigation").type).toBe("investigation");
     expect(feature(join(repo, "sub")).type).toBe("feature");
   });
 
+  it("refuses a task with no type, naming the types, and creates nothing", () => {
+    for (const none of [undefined, "", "  "]) {
+      expect(() => createTask(db, "x", repo, none)).toThrow(TaskTypeRequiredError);
+    }
+    expect(() => createTask(db, "x", repo, undefined)).toThrow("A task needs a type. The types are: feature, bugfix, investigation, design.");
+    expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 0 });
+  });
+
+  it("is refused by the store itself when a row has no type", () => {
+    const id = feature().id;
+    expect(() => db.prepare("UPDATE tasks SET type = NULL WHERE id = ?").run(id)).toThrow("a task has a type");
+    expect(() =>
+      db.prepare("INSERT INTO tasks (description, dir, state, project_id) VALUES ('x', ?, 'ready', 1)").run(repo),
+    ).toThrow("a task has a type");
+  });
+
   it("refuses an unknown type, naming the types, and creates nothing", () => {
-    expect(() => createTask(db, "x", repo, undefined, "ready", undefined, [], "nonsense")).toThrow(UnknownTaskTypeError);
-    expect(() => createTask(db, "x", repo, undefined, "ready", undefined, [], "nonsense")).toThrow(
+    expect(() => createTask(db, "x", repo, "nonsense", undefined, "ready")).toThrow(UnknownTaskTypeError);
+    expect(() => createTask(db, "x", repo, "nonsense", undefined, "ready")).toThrow(
       '"nonsense" is not a type of task. The types are: feature, bugfix, investigation, design.',
     );
     expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 0 });
@@ -113,60 +130,64 @@ describe("setting the type", () => {
     expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 0 });
   });
 
-  it("lets an agent's create_task give a type, with the same refusals; a triage task has none", () => {
-    const caller = createTask(db, "caller", repo).id;
+  it("makes an agent's create_task and file_triage give a type, with the same refusals", () => {
+    const caller = createTask(db, "caller", repo, "feature").id;
     expect(createTaskForAgent(db, caller, { description: "typed", type: "feature" }).type).toBe("feature");
-    expect(createTaskForAgent(db, caller, { description: "untyped" }).type).toBeNull();
+    expect(() => createTaskForAgent(db, caller, { description: "untyped" })).toThrow(TaskTypeRequiredError);
     expect(() => createTaskForAgent(db, caller, { description: "x", type: "nonsense" })).toThrow(UnknownTaskTypeError);
     expect(() => createTaskForAgent(db, caller, { description: "x", dir: plain, type: "feature" })).toThrow(TypeNeedsRepositoryError);
-    expect(fileTriageTask(db, caller, "a problem").type).toBeNull();
+    expect(fileTriageTask(db, caller, "a problem", "bugfix").type).toBe("bugfix");
+    expect(() => fileTriageTask(db, caller, "a problem", undefined)).toThrow(TaskTypeRequiredError);
+    expect(() => fileTriageTask(db, caller, "a problem", "nonsense")).toThrow(UnknownTaskTypeError);
   });
 });
 
 describe("the bugfix type", () => {
   it("is accepted wherever feature is: creation, an agent's create_task, edit before start; refused outside a repository", () => {
-    const bugfix = (dir = repo) => createTask(db, "fix it", dir, undefined, "backlog", undefined, [], "bugfix");
+    const bugfix = (dir = repo) => createTask(db, "fix it", dir, "bugfix", undefined, "backlog");
     expect(bugfix().type).toBe("bugfix");
     expect(() => bugfix(plain)).toThrow(TypeNeedsRepositoryError);
-    const caller = createTask(db, "caller", repo).id;
+    const caller = createTask(db, "caller", repo, "feature").id;
     expect(createTaskForAgent(db, caller, { description: "typed", type: "bugfix" }).type).toBe("bugfix");
-    const other = createTask(db, "x", repo, undefined, "backlog").id;
+    const other = createTask(db, "x", repo, "feature", undefined, "backlog").id;
     editTask(db, other, { type: "bugfix" });
     expect(getTask(db, other).type).toBe("bugfix");
   });
 });
 
 describe("changing the type", () => {
-  it("sets, changes and removes it until the task first starts", () => {
-    const id = createTask(db, "x", repo, undefined, "backlog").id;
-    expect(editTask(db, id, { type: "feature" }).task.type).toBe("feature");
-    expect(editTask(db, id, { type: null }).task.type).toBeNull();
+  it("changes it until the task first starts, and never removes it", () => {
+    const id = createTask(db, "x", repo, "feature", undefined, "backlog").id;
+    expect(editTask(db, id, { type: "investigation" }).task.type).toBe("investigation");
+    expect(() => editTask(db, id, { type: "" })).toThrow(TaskTypeRequiredError);
+    expect(() => editTask(db, id, { type: null as unknown as string })).toThrow(TaskTypeRequiredError);
+    expect(getTask(db, id).type).toBe("investigation");
     expect(editTask(db, id, { type: "feature" }).task.type).toBe("feature");
     // Other changes leave it alone.
     expect(editTask(db, id, { model: "opus" }).task.type).toBe("feature");
   });
 
   it("refuses an unknown type, and feature outside a repository", () => {
-    const inRepo = createTask(db, "x", repo, undefined, "backlog").id;
-    const outside = createTask(db, "y", plain, undefined, "backlog").id;
+    const inRepo = createTask(db, "x", repo, "feature", undefined, "backlog").id;
+    const outside = createTask(db, "y", plain, "investigation", undefined, "backlog").id;
     expect(() => editTask(db, inRepo, { type: "nonsense" })).toThrow(UnknownTaskTypeError);
     expect(() => editTask(db, outside, { type: "feature" })).toThrow(TypeNeedsRepositoryError);
-    expect(getTask(db, inRepo).type).toBeNull();
+    expect(getTask(db, inRepo).type).toBe("feature");
   });
 
   it("refuses any change once the task has started, saying why, even after a fresh retry", () => {
     const id = feature().id;
     doing(id);
-    expect(() => editTask(db, id, { type: null })).toThrow(TaskTypeFixedError);
-    expect(() => editTask(db, id, { type: null })).toThrow(`Task ${id} has started, so its type can no longer change`);
+    expect(() => editTask(db, id, { type: "bugfix" })).toThrow(TaskTypeFixedError);
+    expect(() => editTask(db, id, { type: "bugfix" })).toThrow(`Task ${id} has started, so its type can no longer change`);
     failTask(db, id, "boom");
     retryTask(db, id, { fresh: true });
-    expect(() => editTask(db, id, { type: null })).toThrow(TaskTypeFixedError);
+    expect(() => editTask(db, id, { type: "bugfix" })).toThrow(TaskTypeFixedError);
     expect(getTask(db, id).type).toBe("feature");
   });
 
   it("refuses a closed task, as any edit", () => {
-    const id = createTask(db, "x", repo, undefined, "backlog").id;
+    const id = createTask(db, "x", repo, "feature", undefined, "backlog").id;
     closeTask(db, id, "dropped");
     expect(() => editTask(db, id, { type: "feature" })).toThrow(TaskAlreadyClosedError);
   });
@@ -219,19 +240,14 @@ describe("the hand-back check", () => {
     expect(askDeveloper(db, other, "the plan", "plan").kind).toBe("plan");
   });
 
-  it("never checks the hand-back of a task with no type", () => {
-    const id = createTask(db, "untyped", repo).id;
-    doing(id);
-    expect(askDeveloper(db, id, "done, please check", "handback").question).toBe("done, please check");
-  });
 });
 
 describe("an investigation", () => {
-  const investigation = (dir = repo) => createTask(db, "why?", dir, undefined, "ready", undefined, [], "investigation");
+  const investigation = (dir = repo) => createTask(db, "why?", dir, "investigation", undefined, "ready");
 
   it("is accepted in a directory outside any git repository, as at creation by an agent and on edit", () => {
     expect(investigation(plain).type).toBe("investigation");
-    const caller = createTask(db, "caller", plain, undefined, "backlog").id;
+    const caller = createTask(db, "caller", plain, "investigation", undefined, "backlog").id;
     expect(createTaskForAgent(db, caller, { description: "typed", type: "investigation" }).type).toBe("investigation");
     expect(editTask(db, caller, { type: "investigation" }).task.type).toBe("investigation");
   });
@@ -282,11 +298,11 @@ describe("an investigation", () => {
 });
 
 describe("a design", () => {
-  const design = (dir = repo) => createTask(db, "design tags", dir, undefined, "ready", undefined, [], "design");
+  const design = (dir = repo) => createTask(db, "design tags", dir, "design", undefined, "ready");
 
   it("is accepted in a directory outside any git repository, as at creation by an agent and on edit", () => {
     expect(design(plain).type).toBe("design");
-    const caller = createTask(db, "caller", plain, undefined, "backlog").id;
+    const caller = createTask(db, "caller", plain, "investigation", undefined, "backlog").id;
     expect(createTaskForAgent(db, caller, { description: "typed", type: "design" }).type).toBe("design");
     expect(editTask(db, caller, { type: "design" }).task.type).toBe("design");
   });
@@ -340,17 +356,36 @@ describe("a design", () => {
   });
 });
 
+describe("the schema step giving every task a type", () => {
+  it("gives a task with none feature when it worked on a branch or registered a pull request, investigation otherwise", () => {
+    const onBranch = createTask(db, "on a branch", repo, "feature").id;
+    const withPr = createTask(db, "with a pull request", repo, "feature").id;
+    const plainTask = createTask(db, "no branch", plain, "investigation").id;
+    const typed = createTask(db, "already typed", plain, "design").id;
+    db.prepare("UPDATE tasks SET branch = 'switch/task-1' WHERE id = ?").run(onBranch);
+    db.prepare("INSERT INTO pull_requests (task_id, url) VALUES (?, ?)").run(withPr, PR);
+    db.exec(BEFORE_EVERY_TYPED);
+    db.prepare("UPDATE tasks SET type = NULL WHERE id IN (?, ?, ?)").run(onBranch, withPr, plainTask);
+    db.close();
+
+    db = openDatabase();
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 33 });
+    expect([onBranch, withPr, plainTask, typed].map((id) => getTask(db, id).type)).toEqual(["feature", "feature", "investigation", "design"]);
+    expect(() => db.prepare("UPDATE tasks SET type = NULL WHERE id = ?").run(typed)).toThrow("a task has a type");
+  });
+});
+
 describe("the schema step", () => {
-  it("upgrades an existing store with a backup, its tasks kept and without a type", () => {
-    createTask(db, "an old task", plain);
+  it("upgrades an existing store with a backup, its tasks kept and given a type", () => {
+    createTask(db, "an old task", plain, "investigation");
     const before = db.prepare("SELECT * FROM tasks").all();
     db.exec(BEFORE_TYPES);
     db.close();
 
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 32 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 33 });
     expect(db.prepare("SELECT * FROM tasks").all()).toEqual(before);
-    expect(getTask(db, 1).type).toBeNull();
+    expect(getTask(db, 1).type).toBe("investigation");
     const backups = readdirSync(join(home, "backups"));
     expect(backups).toHaveLength(1);
     expect(backups[0]).toMatch(/^switch-v24-\d{8}T\d{9}Z\.db$/);

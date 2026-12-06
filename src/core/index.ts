@@ -39,8 +39,8 @@ export interface Task {
   createdBy: number | null;
   /** Filed by an agent with `file_triage`: a problem it noticed outside its task. Set at creation, never changed. */
   triage: boolean;
-  /** The name of the task's type (see task-types.ts); null: no type, the task behaves as before types. */
-  type: string | null;
+  /** The name of the task's type (see task-types.ts); every task has one. */
+  type: string;
 }
 
 // Ordered schema steps. PRAGMA user_version records how many have been applied.
@@ -358,6 +358,18 @@ const MIGRATIONS: string[] = [
   // running dismiss the approval. It goes with the approval, and starts afresh when the
   // approval is carried to a resolution's merge commit.
   `ALTER TABLE pull_requests ADD COLUMN checks_wait_from TEXT`,
+  // Every task has a type (task 133; supersedes the untyped task of ADR 0008, decision
+  // 5). A task that had none gets one: feature when it worked on a branch (it has one,
+  // or registered a pull request), investigation otherwise. From now on the store
+  // refuses a task with no type; SQLite cannot add NOT NULL to a column in place.
+  `UPDATE tasks SET type = CASE
+       WHEN branch IS NOT NULL OR EXISTS (SELECT 1 FROM pull_requests p WHERE p.task_id = tasks.id) THEN 'feature'
+       ELSE 'investigation' END
+     WHERE type IS NULL;
+   CREATE TRIGGER tasks_type_insert BEFORE INSERT ON tasks WHEN NEW.type IS NULL
+   BEGIN SELECT RAISE(ABORT, 'a task has a type'); END;
+   CREATE TRIGGER tasks_type_update BEFORE UPDATE OF type ON tasks WHEN NEW.type IS NULL
+   BEGIN SELECT RAISE(ABORT, 'a task has a type'); END`,
 ];
 
 export function switchHome(): string {
@@ -472,7 +484,7 @@ interface TaskRow {
   state_since: string;
   created_by: number | null;
   triage: number;
-  type: string | null;
+  type: string;
 }
 
 // The current time as SQL, in the form every timestamp column uses.
@@ -588,9 +600,16 @@ export class UnknownTaskTypeError extends Error {
 export class TypeNeedsRepositoryError extends Error {
   constructor(type: string, dir: string) {
     super(
-      `A ${type} task works in a git worktree on its own branch, and ${dir} is not in a git repository. Create it in a directory of a repository, or without a type.`,
+      `A ${type} task works in a git worktree on its own branch, and ${dir} is not in a git repository. Create it in a directory of a repository, or give it a type that works without a branch (${TASK_TYPES.filter((t) => t.worktree === "detached").map((t) => t.name).join(", ")}).`,
     );
     this.name = "TypeNeedsRepositoryError";
+  }
+}
+
+export class TaskTypeRequiredError extends Error {
+  constructor() {
+    super(`A task needs a type. The types are: ${TASK_TYPES.map((t) => t.name).join(", ")}.`);
+    this.name = "TaskTypeRequiredError";
   }
 }
 
@@ -616,11 +635,11 @@ export function inGitRepository(dir: string): boolean {
   }
 }
 
-// Check a type given for a task working in `dir` (absolute): undefined or null is no
-// type; a name must be a known type, and a type that works on a branch needs `dir` to
-// be in a git repository.
-function checkType(type: string | null | undefined, dir: string | null): string | null {
-  if (type === undefined || type === null) return null;
+// Check a type given for a task working in `dir` (absolute): every task has one, so
+// undefined, null or blank is refused; a name must be a known type, and a type that
+// works on a branch needs `dir` to be in a git repository.
+function checkType(type: string | null | undefined, dir: string | null): string {
+  if (type === undefined || type === null || type.trim() === "") throw new TaskTypeRequiredError();
   const known = taskType(type.trim());
   if (known === undefined) throw new UnknownTaskTypeError(type.trim());
   if (known.worktree === "branch" && (dir === null || !inGitRepository(dir))) {
@@ -635,7 +654,7 @@ interface NewTask {
   description: string;
   dir: string;
   model: string | null;
-  type: string | null;
+  type: string;
   state: "ready" | "backlog";
   /** undefined: the default project. */
   project: string | undefined;
@@ -688,18 +707,19 @@ function insertTask(db: DatabaseSync, t: NewTask): Task {
 // unknown or archived project is refused.
 // `dependsOn` lists the tasks it depends on (see setDependencies); one that does
 // not exist is refused and no task is created.
-// `type` names the task's type (task-types.ts); undefined: none. An unknown name is
-// refused, and so is a type that works on a branch when `dir` is not in a git repository.
+// `type` names the task's type (task-types.ts), which every task has: undefined (none
+// given) and an unknown name are refused, and so is a type that works on a branch when
+// `dir` is not in a git repository.
 // `title` is its short name (checkTaskTitle); undefined: none.
 export function createTask(
   db: DatabaseSync,
   description: string,
   dir: string,
+  type: string | undefined,
   model?: string,
   state: "ready" | "backlog" = "ready",
   project?: string,
   dependsOn: readonly number[] = [],
-  type?: string,
   title?: string,
 ): Task {
   const checked = checkNewTask(description, dir, model, undefined, type, title);
@@ -773,18 +793,19 @@ export function createTaskForAgent(
 // worktree), and runs on `model` when the agent chose one (trimmed; undefined means
 // no choice, a blank one is refused). A blank description and an archived project
 // are refused, and the tasks count towards MAX_TASKS_CREATED_BY_TASK with those of
-// createTaskForAgent. `title` as for createTask.
+// createTaskForAgent. `type` and `title` as for createTask, with their refusals.
 export function fileTriageTask(
   db: DatabaseSync,
   callerId: number,
   description: string,
+  type: string | undefined,
   model?: string,
   title?: string,
 ): Task {
   return inTransaction(db, () => {
     const caller = getTask(db, callerId);
     if (countTasksCreatedBy(db, callerId) >= MAX_TASKS_CREATED_BY_TASK) throw new TaskLimitError(callerId);
-    const checked = checkNewTask(description, caller.dir ?? process.cwd(), model, undefined, undefined, title);
+    const checked = checkNewTask(description, caller.dir ?? process.cwd(), model, undefined, type, title);
     return insertTask(db, {
       ...checked,
       state: "backlog",
@@ -1129,7 +1150,7 @@ export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome): 
 export function editTask(
   db: DatabaseSync,
   id: number,
-  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string | null },
+  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string },
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   return inTransaction(db, () => {
     const current = db.prepare(`SELECT ${COLUMNS} FROM tasks WHERE id = ?`).get(id) as
@@ -1144,7 +1165,7 @@ export function editTask(
 function changeTask(
   db: DatabaseSync,
   current: TaskRow,
-  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string | null },
+  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string },
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   const model = typeof changes.model === "string" ? changes.model.trim() : changes.model;
   if (model === "") throw new EmptyModelError();
@@ -1189,13 +1210,13 @@ export class NothingToEditError extends Error {
   }
 }
 
-/** What an edit of a task changes; a field left out is kept, null clears it (`dependsOn: []` clears the list). */
+/** What an edit of a task changes; a field left out is kept, null clears it (`dependsOn: []` clears the list); the type cannot be cleared. */
 export interface TaskChanges {
   model?: string | null;
   title?: string | null;
   description?: string;
   dependsOn?: readonly number[];
-  type?: string | null;
+  type?: string;
 }
 
 /** What an agent does to a task of its project through its tools. */
@@ -1974,11 +1995,11 @@ function toAsk(r: AskRow): Ask {
 
 // Record a question for the developer, with the decisions attached to it if any, and
 // set the task to Attention, together or not at all.
-// The hand-back check (ADR 0008, decision 9): a hand-back of a typed task is refused
+// The hand-back check (ADR 0008, decision 9): a hand-back is refused
 // when what its type requires is missing (for a pull request: none registered on the
 // task), unless `impossible` says why it cannot be delivered; that reason is then added
 // to the question, so the developer reads it. `impossible` goes only with a hand-back.
-// A task with no type, and any other kind of ask, is never checked.
+// Any other kind of ask is never checked.
 export function askDeveloper(
   db: DatabaseSync,
   taskId: number,
@@ -1995,13 +2016,13 @@ export function askDeveloper(
   db.exec("BEGIN IMMEDIATE");
   try {
     const task = db.prepare("SELECT state, type FROM tasks WHERE id = ?").get(taskId) as
-      | { state: TaskState; type: string | null }
+      | { state: TaskState; type: string }
       | undefined;
     // The open ask first: a task that has just asked is in attention, and the
     // agent should hear that it already asked rather than that its task moved.
     if (openAskFor(db, taskId) !== undefined) throw new AskAlreadyOpenError(taskId);
     if (task?.state !== "doing") throw new TaskNotDoingError(taskId, task?.state);
-    const type = kind === "handback" && task.type !== null ? taskType(task.type) : undefined;
+    const type = kind === "handback" ? taskType(task.type) : undefined;
     if (type !== undefined && reason === undefined && !delivered(db, taskId, type.handsBack)) {
       throw new HandBackMissingError(type.name, type.handsBack);
     }
@@ -2563,12 +2584,12 @@ export function registerPullRequest(
   db.exec("BEGIN IMMEDIATE");
   try {
     const task = db.prepare("SELECT state, type FROM tasks WHERE id = ?").get(taskId) as
-      | { state: TaskState; type: string | null }
+      | { state: TaskState; type: string }
       | undefined;
     if (task === undefined) throw new UnknownTaskError(taskId);
     if (task.state === "done" || task.state === "dropped") throw new TaskClosedError(taskId, task.state);
     // A type that hands back something else never has a pull request to watch.
-    const type = task.type !== null ? taskType(task.type) : undefined;
+    const type = taskType(task.type);
     if (type !== undefined && type.handsBack !== "pull-request") throw new PullRequestNotExpectedError(type.name, type.handsBack);
     const inserted = db
       .prepare(

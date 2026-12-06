@@ -257,7 +257,7 @@ describe("a card's menu", () => {
     folder: null,
     model: null,
     stateSince: new Date().toISOString(),
-    triage: false, type: null,
+    triage: false, type: "feature",
     filedBy: null, seen: 0,
     heldBy: [], approved: false, mergeQueue: null,
   });

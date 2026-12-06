@@ -169,10 +169,10 @@ export function Board({
   );
 }
 
-/** The board's type filter: every task, those with no type (`none`), or those of one type. */
+/** The board's type filter: every task, or those of one type. */
 export function byType(tasks: TaskCard[], type: string | undefined): TaskCard[] {
   if (type === undefined) return tasks;
-  return tasks.filter((t) => (type === "none" ? t.type === null : t.type === type));
+  return tasks.filter((t) => t.type === type);
 }
 
 function Controls(props: {
@@ -187,7 +187,7 @@ function Controls(props: {
 }) {
   const typeNames = props.types.map((t) => t.name);
   // A type named in the address but not known still shows as the choice.
-  if (props.type !== undefined && props.type !== "none" && !typeNames.includes(props.type)) typeNames.push(props.type);
+  if (props.type !== undefined && !typeNames.includes(props.type)) typeNames.push(props.type);
   const names = props.projects.map((p) => p.name);
   // A project named in the address but not offered (archived, or unknown) still shows as the choice.
   if (props.project !== undefined && !names.includes(props.project)) names.push(props.project);
@@ -216,7 +216,6 @@ function Controls(props: {
           onChange={(e) => props.onType(e.target.value === "" ? undefined : e.target.value)}
         >
           <option value="">All types</option>
-          <option value="none">No type</option>
           {typeNames.map((name) => (
             <option key={name} value={name}>
               {iconOf(props.types, name) !== undefined ? `${iconOf(props.types, name)} ${name}` : name}
@@ -235,7 +234,7 @@ function Controls(props: {
 /**
  * The Board screen: every task as a card in the column of its state. The project
  * shown, the type shown and whether closed tasks show are kept in the address
- * (`?project=demo&type=feature&closed=1`; `type=none`: tasks with no type).
+ * (`?project=demo&type=feature&closed=1`).
  */
 export function BoardView() {
   const [params, setParams] = useSearchParams();
@@ -297,7 +296,7 @@ export function BoardView() {
       ) : byType(tasks.data, type).length === 0 ? (
         <p className="text-slate-500">
           No {showClosed ? "" : "open "}
-          {type === "none" ? "untyped " : type !== undefined ? `${type} ` : ""}tasks{project !== undefined ? ` in ${project}` : ""}.
+          {type !== undefined ? `${type} ` : ""}tasks{project !== undefined ? ` in ${project}` : ""}.
         </p>
       ) : (
         <Board tasks={byType(tasks.data, type)} showClosed={showClosed} now={now} types={types.data} />
