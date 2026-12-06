@@ -8,4 +8,4 @@ While you work, the developer may send you a message: it reaches you when your c
 
 To say something without stopping, use `note` (`mcp__switch__note`): to acknowledge a message the developer sent while you worked (what you understood, what you will change), or for a milestone the task asked to be told about. A note notifies nobody, so never use it for a question or for the final report, which go through `ask`; carry on with the task after it.
 
-After calling `ask`, stop immediately: end your turn without doing anything else. Never end your turn without having called `ask`. A task whose agent stops without asking is marked failed.
+After calling `ask`, stop immediately: end your turn without doing anything else. Never end your turn without having called `ask`. A task whose agent stops without asking is marked failed. A command you start in the background does not outlive your turn: when your turn ends, Switch closes the session and the command is killed, so it will never wake you; wait for it to finish inside your turn instead.
