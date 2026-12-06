@@ -1394,6 +1394,8 @@ export interface BusyDirectories {
   dirs: readonly string[];
   /** Where a task with no recorded directory runs (the daemon's own directory). */
   defaultDir?: string;
+  /** Tasks whose agent is still running: never claimed again until it has exited. */
+  running?: readonly number[];
 }
 
 // Whether task `t` has a pull request whose agent was sent to resolve its conflicts and
@@ -1412,7 +1414,10 @@ const RESOLVING = `EXISTS (SELECT 1 FROM pull_requests r WHERE r.task_id = t.id 
 // A task never started gets a new session id.
 // A task without a worktree whose directory is in `busy` is passed over, so two
 // agents never work in the same directory; the next task in the order is taken.
-// A task with a worktree has a directory of its own and is never passed over.
+// A task with a worktree has a directory of its own and is never passed over for it.
+// A task in `running` is passed over too, worktree or not: its agent has not exited
+// yet (an answer can come before the asking agent ends), and a second one on the same
+// session would take its place.
 // A held task (HELD: never started, a task it depends on not Done) is passed over
 // too, and is taken by a later claim once every task it depends on is Done; only
 // tasks never started can be held, so the first two groups need no such check.
@@ -1422,8 +1427,9 @@ export function claimNextReadyTask(
 ): ClaimedTask | undefined {
   // '' matches no directory: stored ones are absolute.
   const free = `(t.worktree IS NOT NULL
-                 OR COALESCE(t.dir, ?, '') NOT IN (SELECT value FROM json_each(?)))`;
-  const busyArgs = [busy.defaultDir ?? null, JSON.stringify(busy.dirs)];
+                 OR COALESCE(t.dir, ?, '') NOT IN (SELECT value FROM json_each(?)))
+                AND t.id NOT IN (SELECT value FROM json_each(?))`;
+  const busyArgs = [busy.defaultDir ?? null, JSON.stringify(busy.dirs), JSON.stringify(busy.running ?? [])];
   db.exec("BEGIN IMMEDIATE");
   try {
     let claimed: ClaimedTask | undefined;

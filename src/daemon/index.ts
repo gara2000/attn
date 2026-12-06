@@ -1154,7 +1154,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // being added to the same repository at once.
     while (!stopping && agents.size < maxAgents) {
       const dirs = [...agents.values()].flatMap((a) => (a.busyDir === undefined ? [] : [a.busyDir]));
-      const task = claimNextReadyTask(db, { dirs, defaultDir: process.cwd() });
+      // A task whose agent has not exited yet, answered meanwhile, waits for it.
+      const task = claimNextReadyTask(db, { dirs, defaultDir: process.cwd(), running: [...agents.keys()] });
       if (task === undefined) break;
       await launch(task);
     }

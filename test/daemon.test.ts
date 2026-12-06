@@ -976,6 +976,24 @@ describe("daemon and git worktrees", () => {
     expect(git(repo, "status", "--porcelain")).toBe("");
   });
 
+  it("waits for the asking agent of a worktree task to exit before resuming it with an answer that came first", async () => {
+    repoWithoutRemote();
+    runs({ ask: "plan ok?", sleepMs: 1500 }, { ask: "done" });
+    addTask("x", repo);
+    await start(2);
+    await until(() => records().some((r) => r.event === "ask"), "the agent to ask");
+    withDb((db) => answerQuestion(db, listOpenAsks(db)[0]!.id, "Approved."));
+    await until(waitingOn(1, 2), "task 1 to wait on ask 2");
+    const events = records();
+    const [first, second] = starts();
+    const firstEnd = events.find((r) => r.event === "end" && r.pid === first!.pid)!;
+    expect(firstEnd.time).toBeLessThanOrEqual(second!.time);
+    expect(second!.prompt).toBe(resumePrompt("plan ok?", "Approved."));
+    expect(starts()).toHaveLength(2);
+    expect(lines.some((l) => l.includes("exited without asking"))).toBe(false);
+    expect(stateOf(1)).toMatchObject({ state: "attention", failureReason: null });
+  });
+
   it("branches from the checkout's HEAD when the repository has no remote", async () => {
     const head = repoWithoutRemote();
     addTask("x", repo);

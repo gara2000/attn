@@ -2012,6 +2012,26 @@ describe("claiming around busy directories", () => {
     db.close();
   });
 
+  it("passes over a running task, worktree or not, at every rank, and takes the next one", () => {
+    const db = openDatabase();
+    createTask(db, "answered, worktree", a);
+    createTask(db, "retried", b);
+    createTask(db, "new", a);
+    createTask(db, "new too", b);
+    claimNextReadyTask(db);
+    claimNextReadyTask(db);
+    recordWorktree(db, 1, join(home, "wt"), "switch/task-1");
+    answerQuestion(db, askDeveloper(db, 1, "q").id, "yes");
+    interruptTask(db, 2);
+    // Answered and retried while their agents still run: not claimed.
+    expect(claimNextReadyTask(db, { dirs: [], running: [1, 2] })).toMatchObject({ id: 3 });
+    expect(claimNextReadyTask(db, { dirs: [], running: [1, 2, 3, 4] })).toBeUndefined();
+    expect(claimNextReadyTask(db, { dirs: [], running: [2, 3] })).toMatchObject({ id: 1, resume: { answer: "yes" } });
+    expect(claimNextReadyTask(db, { dirs: [], running: [1, 3] })).toMatchObject({ id: 2, retry: true });
+    expect(claimNextReadyTask(db, { dirs: [] })).toMatchObject({ id: 4 });
+    db.close();
+  });
+
   it("counts a task with no recorded directory as the default directory", () => {
     const db = openDatabase();
     createTask(db, "old", a);
