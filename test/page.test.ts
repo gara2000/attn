@@ -1365,10 +1365,10 @@ describe("the actions' API", () => {
     it("lists the types on GET /api/types", async () => {
       const url = await serve();
       expect(await get(`${url}/api/types`)).toEqual({ status: 200, body: [
-          { name: "feature", icon: "👷", handsBack: "a pull request" },
-          { name: "bugfix", icon: "🧑‍🚒", handsBack: "a pull request" },
-          { name: "investigation", icon: "🕵️", handsBack: "a doc titled Findings" },
-          { name: "design", icon: "🧙", handsBack: "a doc titled Decision (or one whose title starts with ADR)" },
+          { name: "builder", icon: "👷", handsBack: "a pull request" },
+          { name: "fixer", icon: "🧑‍🚒", handsBack: "a pull request" },
+          { name: "investigator", icon: "🕵️", handsBack: "a doc titled Findings" },
+          { name: "designer", icon: "🧙", handsBack: "a doc titled Decision (or one whose title starts with ADR)" },
         ],
       });
     });
@@ -1377,13 +1377,13 @@ describe("the actions' API", () => {
       const repo = join(work, "repo");
       execFileSync("git", ["init", "-q", repo]);
       const url = await serve();
-      expect((await post(`${url}/api/tasks`, { description: "typed", dir: repo, type: "feature" })).status).toBe(200);
+      expect((await post(`${url}/api/tasks`, { description: "typed", dir: repo, type: "builder" })).status).toBe(200);
       expect((await post(`${url}/api/tasks`, { description: "untyped", dir: work })).status).toBe(200);
-      expect((await get(`${url}/api/tasks`)).body.map((t: { type: string | null }) => t.type)).toEqual(["feature", null]);
-      expect((await get(`${url}/api/tasks/1`)).body.type).toBe("feature");
+      expect((await get(`${url}/api/tasks`)).body.map((t: { type: string | null }) => t.type)).toEqual(["builder", null]);
+      expect((await get(`${url}/api/tasks/1`)).body.type).toBe("builder");
       expect((await post(`${url}/api/tasks/1/edit`, { type: null })).status).toBe(200);
       expect(withDb((db) => getTask(db, 1).type)).toBeNull();
-      expect((await post(`${url}/api/tasks/1/edit`, { type: "feature" })).status).toBe(200);
+      expect((await post(`${url}/api/tasks/1/edit`, { type: "builder" })).status).toBe(200);
       withDb((db) => db.exec("UPDATE tasks SET started_at = '2026-12-02T00:00:00.000Z' WHERE id = 1"));
       expect(await post(`${url}/api/tasks/1/edit`, { type: null })).toEqual({
         status: 409,
@@ -1391,13 +1391,13 @@ describe("the actions' API", () => {
       });
     });
 
-    it("refuses an unknown type and feature outside a repository with the core's message", async () => {
+    it("refuses an unknown type and builder outside a repository with the core's message", async () => {
       const url = await serve();
       expect(await post(`${url}/api/tasks`, { description: "x", dir: work, type: "nonsense" })).toEqual({
         status: 400,
-        body: { error: '"nonsense" is not a type of task. The types are: feature, bugfix, investigation, design.' },
+        body: { error: '"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer.' },
       });
-      expect((await post(`${url}/api/tasks`, { description: "x", dir: work, type: "feature" })).body.error).toMatch(
+      expect((await post(`${url}/api/tasks`, { description: "x", dir: work, type: "builder" })).body.error).toMatch(
         /is not in a git repository/,
       );
       expect(snapshot()).toEqual([]);

@@ -317,13 +317,13 @@ describe("tool endpoint", () => {
     await client.close();
   });
 
-  it("refuses a pull request on an investigation as a tool error, saying it hands back a doc", async () => {
-    createTask(db, "why?", home, undefined, "ready", undefined, [], "investigation");
+  it("refuses a pull request on an investigator as a tool error, saying it hands back a doc", async () => {
+    createTask(db, "why?", home, undefined, "ready", undefined, [], "investigator");
     const id = claimNextReadyTask(db)!.id;
     const client = await connect(endpoint.issueToken(id));
     const bad = await client.callTool({ name: "pull_request", arguments: { url: "https://github.com/acme/widgets/pull/7" } });
     expect(bad.isError).toBe(true);
-    expect(text(bad)).toMatch(/an investigation task, which hands back a doc titled Findings, not a pull request/);
+    expect(text(bad)).toMatch(/an investigator task, which hands back a doc titled Findings, not a pull request/);
     expect(listPullRequests(db, id)).toEqual([]);
     expect(registered).toEqual([]);
     await client.close();
@@ -537,14 +537,14 @@ describe("tool endpoint", () => {
   });
 
   describe("the hand-back check", () => {
-    // Task 1, a feature task in a git repository, Doing.
+    // Task 1, a builder task in a git repository, Doing.
     async function featureTask(): Promise<Client> {
       execFileSync("git", ["init", "-q", join(home, "repo")]);
-      createTask(db, "build", join(home, "repo"), undefined, "ready", undefined, [], "feature");
+      createTask(db, "build", join(home, "repo"), undefined, "ready", undefined, [], "builder");
       return connect(endpoint.issueToken(claimNextReadyTask(db)!.id));
     }
 
-    it("refuses a feature task's hand-back without a pull request as the tool's error, naming what is missing", async () => {
+    it("refuses a builder task's hand-back without a pull request as the tool's error, naming what is missing", async () => {
       const client = await featureTask();
       const r = await client.callTool({ name: "ask", arguments: { question: "done", kind: "handback" } });
       expect(r.isError).toBe(true);
@@ -643,19 +643,28 @@ describe("tool endpoint", () => {
       await client.close();
     });
 
-    it("takes a type, refusing an unknown one and feature outside a git repository as tool errors", async () => {
+    it("takes a type, refusing an unknown one and builder outside a git repository as tool errors", async () => {
       const client = await setUp();
       const unknown = await client.callTool({ name: "create_task", arguments: { title: "A title", description: "x", type: "nonsense" } });
       expect(unknown.isError).toBe(true);
-      expect(text(unknown)).toBe('"nonsense" is not a type of task. The types are: feature, bugfix, investigation, design.');
-      const outside = await client.callTool({ name: "create_task", arguments: { title: "A title", description: "x", type: "feature" } });
+      expect(text(unknown)).toBe('"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer.');
+      const outside = await client.callTool({ name: "create_task", arguments: { title: "A title", description: "x", type: "builder" } });
       expect(outside.isError).toBe(true);
-      expect(text(outside)).toMatch(/^A feature task works in a git worktree on its own branch, and .* is not in a git repository\./);
+      expect(text(outside)).toMatch(/^A builder task works in a git worktree on its own branch, and .* is not in a git repository\./);
       expect(listTasks(db, { all: true })).toHaveLength(1);
       execFileSync("git", ["init", "-q", join(home, "repo")]);
-      const typed = await client.callTool({ name: "create_task", arguments: { title: "A title", description: "x", type: "feature" } });
+      const typed = await client.callTool({ name: "create_task", arguments: { title: "A title", description: "x", type: "builder" } });
       expect(typed.isError).toBeFalsy();
-      expect(getTask(db, 2).type).toBe("feature");
+      expect(getTask(db, 2).type).toBe("builder");
+      await client.close();
+    });
+
+    it("refuses an old type name as a tool error naming the new one", async () => {
+      const client = await setUp();
+      const created = await client.callTool({ name: "create_task", arguments: { title: "A title", description: "x", type: "investigation" } });
+      expect(created.isError).toBe(true);
+      expect(text(created)).toBe('"investigation" is no longer a type of task: it was renamed "investigator". The types are: builder, fixer, investigator, designer.');
+      expect(listTasks(db, { all: true })).toHaveLength(1);
       await client.close();
     });
 
@@ -1045,6 +1054,15 @@ describe("tool endpoint", () => {
       return connect(endpoint.issueToken(caller));
     }
 
+    it("refuses an old type name as a tool error naming the new one, changing nothing", async () => {
+      const client = await setUp();
+      const edited = await client.callTool({ name: "edit_task", arguments: { task: 2, type: "bugfix" } });
+      expect(edited.isError).toBe(true);
+      expect(text(edited)).toBe('"bugfix" is no longer a type of task: it was renamed "fixer". The types are: builder, fixer, investigator, designer.');
+      expect(getTask(db, 2).type).toBeNull();
+      await client.close();
+    });
+
     it("changes the description of a task of its project, and of its own, and never says to stop", async () => {
       const client = await setUp();
       const r = await client.callTool({ name: "edit_task", arguments: { task: 2, description: "  sibling, clearer \n" } });
@@ -1063,13 +1081,13 @@ describe("tool endpoint", () => {
       const client = await setUp();
       const r = await client.callTool({
         name: "edit_task",
-        arguments: { task: 2, title: "Sibling", model: "haiku", type: "investigation", depends_on: [1] },
+        arguments: { task: 2, title: "Sibling", model: "haiku", type: "investigator", depends_on: [1] },
       });
       expect(r.isError).toBeFalsy();
       expect(text(r)).toBe(
-        'Changed task demo#2. Its title is now "Sibling". It runs on model haiku now. It is a investigation task now. It depends on demo#1 (doing) now. The developer has not been told, so mention it in your ask when it matters.',
+        'Changed task demo#2. Its title is now "Sibling". It runs on model haiku now. It is a investigator task now. It depends on demo#1 (doing) now. The developer has not been told, so mention it in your ask when it matters.',
       );
-      expect(getTask(db, 2)).toMatchObject({ title: "Sibling", model: "haiku", type: "investigation", description: "sibling" });
+      expect(getTask(db, 2)).toMatchObject({ title: "Sibling", model: "haiku", type: "investigator", description: "sibling" });
       expect(listDependencies(db, 2).map((d) => d.id)).toEqual([1]);
       const cleared = await client.callTool({
         name: "edit_task",
@@ -1096,7 +1114,7 @@ describe("tool endpoint", () => {
         [{ task: 4, description: "x" }, /Task 4 is already closed \(done\)/],
         [{ task: 2, description: " " }, /description is required/],
         [{ task: 2 }, /Nothing to change/],
-        [{ task: 1, type: "investigation" }, /Task 1 has started, so its type can no longer change/],
+        [{ task: 1, type: "investigator" }, /Task 1 has started, so its type can no longer change/],
         [{ task: 2, type: "nonsense" }, /nonsense/],
         [{ task: 2, title: "x".repeat(81) }, /at most 80 characters/],
         [{ task: 2, title: "two\nlines" }, /line break/],
@@ -1251,7 +1269,7 @@ describe("tool endpoint", () => {
       expect(r.isError).toBeFalsy();
       const t = text(r);
       expect(t).toMatch(/^Task demo#2: Sib\nState: backlog \(since /);
-      expect(t).toMatch(/\nTitle: Sib\nType: investigation\nModel: haiku\n/);
+      expect(t).toMatch(/\nTitle: Sib\nType: investigator\nModel: haiku\n/);
       expect(t).toMatch(/\nDepends on: demo#1 \(doing\)\n/);
       expect(t).toMatch(/\nDirectory: /);
       expect(t).toMatch(/\nDocs:\n  \d+\. Findings\n/);
@@ -1276,6 +1294,6 @@ describe("tool endpoint", () => {
   });
 
   function editTaskForCli(id: number): void {
-    editTask(db, id, { title: "Sib", model: "haiku", type: "investigation", dependsOn: [1] });
+    editTask(db, id, { title: "Sib", model: "haiku", type: "investigator", dependsOn: [1] });
   }
 });
