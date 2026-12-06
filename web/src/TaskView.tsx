@@ -8,7 +8,7 @@ import { AskKindBadge, BUTTON, Dismissal, MessageBox, PLAIN } from "./MessageBox
 import { DocLink, DocViewer } from "./DocViewer.js";
 import { Markdown } from "./Markdown.js";
 import { StatePill, stateBar, stateCallout } from "./stateColour.js";
-import { actionsFor, ModelForm, MoveForm, RailActions, useOtherProjects } from "./TaskActions.js";
+import { actionsFor, ModelForm, MoveForm, RailActions, TypeForm, useOtherProjects } from "./TaskActions.js";
 import { TriageBadge } from "./TriageBadge.js";
 import { iconOf, TypeBadge } from "./TypeBadge.js";
 
@@ -82,12 +82,14 @@ function FactList({ facts }: { facts: Fact[] }) {
 }
 
 /**
- * Sorted by use: project, model, branch and creation time show; directory and worktree are folded.
+ * Sorted by use: project, model, type, branch and creation time show; directory and worktree are folded.
  * A ✎ beside Project moves the task (when there is another active project), beside Model changes
- * its model (while the task is open), each opening its form under the value.
+ * its model (while the task is open), beside Type changes its type (while it is in the Backlog),
+ * each opening its form under the value.
  */
 function Details({ task }: { task: TaskDetail }) {
-  const [editing, setEditing] = useState<"move" | "model" | undefined>(undefined);
+  const [editing, setEditing] = useState<"move" | "model" | "type" | undefined>(undefined);
+  const icon = iconOf(useQuery(typesQuery).data, task.type);
   const others = useOtherProjects(task.project);
   const offered = actionsFor(task.state);
   const stop = () => setEditing(undefined);
@@ -104,6 +106,12 @@ function Details({ task }: { task: TaskDetail }) {
       value: task.model ?? <span className="text-slate-500">default</span>,
       ...(offered.includes("model") ? { edit: () => setEditing("model") } : {}),
       ...(editing === "model" ? { editor: <ModelForm task={task} className={editForm} onDone={stop} onCancel={stop} /> } : {}),
+    },
+    {
+      name: "Type",
+      value: icon === undefined ? task.type : `${icon} ${task.type}`,
+      ...(offered.includes("type") ? { edit: () => setEditing("type") } : {}),
+      ...(editing === "type" ? { editor: <TypeForm task={task} className={editForm} onDone={stop} onCancel={stop} /> } : {}),
     },
     ...(task.branch !== null ? [{ name: "Branch", value: task.branch, mono: true, copy: task.branch }] : []),
     { name: "Created", value: <time dateTime={task.createdAt}>{local(task.createdAt)}</time> },
