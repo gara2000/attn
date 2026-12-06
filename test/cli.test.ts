@@ -55,6 +55,16 @@ function runWithEnv(cwd: string, input: string | undefined, env: Record<string, 
   return { out: r.stdout, err: r.stderr, code: r.status };
 }
 
+describe("an agent's home", () => {
+  it("refuses every command, saying to use the MCP tools, and opens no store", () => {
+    writeFileSync(join(home, ".switch-agent-home"), "");
+    const r = run("task", "list");
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("MCP tools");
+    expect(existsSync(join(home, "switch.db"))).toBe(false);
+  });
+});
+
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

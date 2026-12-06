@@ -144,6 +144,8 @@ interface AgentRecord {
   cwd: string;
   pid: number;
   mcpConfig?: string;
+  env?: Record<string, string>;
+  home?: string[] | null;
   run?: number;
   /** On "prompt", "message" and "late": the text of the line the agent took. */
   text?: string;
@@ -419,6 +421,21 @@ describe("daemon", () => {
       headers: { Authorization: expect.stringMatching(/^Bearer \S+$/) },
     });
     expect(existsSync(configPath)).toBe(false);
+  });
+
+  it("gives the agent a home of its own, the CLI refuses, and nothing that reaches the daemon", async () => {
+    addTask("x");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    const { env, home: held } = records()[0]!;
+    const agentHome = join(home, "runs", "task-1.home");
+    expect(env!.SWITCH_HOME).toBe(agentHome);
+    expect(held).toEqual([".switch-agent-home", "daemons"]);
+    expect(env!.SWITCH_DAEMONS_DIR).toBe(join(agentHome, "daemons"));
+    expect(env!.SWITCH_PORT).toBe("0");
+    expect(env!.SWITCH_NOTIFY).toBe("off");
+    expect(env!.SWITCH_KEEP_AWAKE).toBe("off");
+    expect(existsSync(agentHome)).toBe(false);
   });
 
   it("refuses the run's token once its process has exited", async () => {

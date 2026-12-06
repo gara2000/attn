@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
 import {
+  AGENT_HOME_MARKER,
   claimNextReadyTask,
   closeTask,
   TaskAlreadyClosedError,
@@ -168,6 +169,10 @@ async function gone(pid: number, ms: number): Promise<boolean> {
 async function stopLeftoverAgents(runs: string): Promise<string[]> {
   const told: string[] = [];
   for (const name of readdirSync(runs)) {
+    if (/^task-\d+\.home$/.test(name)) {
+      rmSync(join(runs, name), { recursive: true, force: true });
+      continue;
+    }
     const match = /^task-(\d+)\.pid$/.exec(name);
     if (match === null) continue;
     const file = join(runs, name);
@@ -541,8 +546,22 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     args.push("--append-system-prompt", agentInstructions(place.branch, task.type, place.worktree), "--mcp-config", mcpConfig);
     args.push(continues ? "--resume" : "--session-id", sessionId);
 
+    // The agent never gets the live data: its home is a directory of its own, which the
+    // CLI refuses, and nothing it inherits reaches this daemon (its list of daemons, its port).
+    const agentHome = join(home, "runs", `task-${task.id}.home`);
+    rmSync(agentHome, { recursive: true, force: true });
+    mkdirSync(join(agentHome, "daemons"), { recursive: true });
+    writeFileSync(join(agentHome, AGENT_HOME_MARKER), "An agent's home: use the MCP tools, not the switch command.\n");
     const child = spawn(process.env.SWITCH_CLAUDE_BIN || "claude", args, {
       cwd,
+      env: {
+        ...process.env,
+        SWITCH_HOME: agentHome,
+        SWITCH_DAEMONS_DIR: join(agentHome, "daemons"),
+        SWITCH_PORT: "0",
+        SWITCH_NOTIFY: "off",
+        SWITCH_KEEP_AWAKE: "off",
+      },
       stdio: ["pipe", "pipe", logFd],
     });
     // Recorded so the next daemon can stop this agent if this one dies without doing so.
@@ -651,6 +670,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         endpoint.revokeToken(token);
         rmSync(mcpConfig, { force: true });
         rmSync(runPidFile, { force: true });
+        rmSync(agentHome, { recursive: true, force: true });
         closeSync(logFd);
         if (pause(task.id, { forgetSession: !promptTaken && !continues })) {
           // An answer it never took is handed over again.

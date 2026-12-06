@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
+  isAgentHome,
   addDoc,
   addProject,
   archiveProject,
@@ -770,6 +771,13 @@ function decisionLines(decisions: readonly Decision[]): string[] {
 }
 
 async function main(argv: string[]): Promise<number> {
+  if (isAgentHome(switchHome())) {
+    process.stderr.write(
+      "This is an agent's home: agents change Switch only through the MCP tools (mcp__switch__*), never the switch command.\n" +
+        "To try the command in a test, set SWITCH_HOME to a directory of your own.\n",
+    );
+    return 1;
+  }
   let positionals: string[];
   let help: boolean;
   let all: boolean;
