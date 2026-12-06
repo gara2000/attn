@@ -17,12 +17,15 @@ import { TaskActions, useDismiss } from "./TaskActions.js";
 import { TriageBadge } from "./TriageBadge.js";
 import { iconOf, TypeBadge } from "./TypeBadge.js";
 
-// `merging` is a condition drawn as a column, not a state (ADR 0009, decision 2, as reversed): the tasks that wait to merge, which the API marks `approved`.
-type Column = { state: TaskState | "merging"; title: string };
+// `merging` and `withLead` are conditions drawn as columns, not states: the tasks that wait to merge, which the API
+// marks `approved` (ADR 0009, decision 2, as reversed), and the tasks whose ask is with their lead (`withLead`, ADR 0010,
+// decision 13). `withLead` is drawn only when it has a card.
+type Column = { state: TaskState | "merging" | "withLead"; title: string };
 const OPEN_COLUMNS: Column[] = [
   { state: "backlog", title: "Backlog" },
   { state: "ready", title: "Ready" },
   { state: "doing", title: "Doing" },
+  { state: "withLead", title: "With lead" },
   { state: "attention", title: "Attention" },
   { state: "merging", title: "Merging" },
   { state: "failed", title: "Failed" },
@@ -64,7 +67,7 @@ function Card({ task, now, types }: { task: TaskCard; now: number; types?: TaskT
     <li
       ref={root}
       data-task={task.id}
-      className={`relative rounded border border-l-[3px] border-slate-200 bg-white p-3 shadow-sm hover:border-slate-400 ${stateEdge(task.state)}`}
+      className={`relative rounded border border-l-[3px] border-slate-200 bg-white p-3 shadow-sm hover:border-slate-400 ${stateEdge(task.leadWaiting ? "doing" : task.state)}`}
     >
       <div className="flex items-baseline justify-between gap-2 text-xs text-slate-500">
         <span className="font-mono">{name}</span>
@@ -90,6 +93,7 @@ function Card({ task, now, types }: { task: TaskCard; now: number; types?: TaskT
         </Link>
       </p>
       <HeldLine heldBy={task.heldBy} />
+      <LeadLines task={task} />
       {/* An approval still recorded puts the pull request in its merge queue, whatever the task's state: */}
       {/* a task whose agent resolves conflicts, in Doing, is approved too. */}
       {(task.approved || task.mergeQueue !== null) && (
@@ -131,12 +135,51 @@ function Card({ task, now, types }: { task: TaskCard; now: number; types?: TaskT
   );
 }
 
-/** The cards of a column: Merging holds the tasks that wait to merge, nearest the merge first; a state's column holds the others of that state. */
+/** A link to another task from inside a card, above the card's stretched link so that it is the one clicked. */
+function CardLink({ task }: { task: { id: number; project: string } }) {
+  return (
+    <Link to={`/tasks/${task.id}`} className="relative z-10 font-mono underline">
+      {task.project}#{task.id}
+    </Link>
+  );
+}
+
+/** What a card says of led work (ADR 0010): a slice's lead, or that its ask is with it; a lead's count of Done slices. */
+function LeadLines({ task }: { task: TaskCard }) {
+  return (
+    <>
+      {task.withLead !== null ? (
+        <p data-field="with-lead" className="mt-1 text-xs font-medium text-violet-800" title="Its ask is with its lead, not with you">
+          with its lead <CardLink task={task.withLead} />
+        </p>
+      ) : (
+        task.lead !== null && (
+          <p data-field="lead" className="mt-1 text-xs text-slate-600">
+            slice of <CardLink task={task.lead} />
+          </p>
+        )
+      )}
+      {task.slicesDone !== null && (
+        <p data-field="leading" className="mt-1 text-xs font-medium text-violet-800">
+          leading: {task.slicesDone.done} of {task.slicesDone.total} slices done
+        </p>
+      )}
+    </>
+  );
+}
+
+/**
+ * The cards of a column: Merging holds the tasks that wait to merge, nearest the merge first; With lead the tasks whose
+ * ask is with their lead; Doing also the leads that wait for their slices, since they ask nothing of the developer; a
+ * state's column holds the others of that state.
+ */
 function cardsOf(tasks: TaskCard[], column: Column["state"]): TaskCard[] {
   if (column === "merging") {
     return tasks.filter((t) => t.approved).sort((a, b) => (a.mergePlace ?? Infinity) - (b.mergePlace ?? Infinity) || a.id - b.id);
   }
-  return tasks.filter((t) => t.state === column && !t.approved);
+  if (column === "withLead") return tasks.filter((t) => t.withLead !== null && !t.approved);
+  if (column === "doing") return tasks.filter((t) => (t.state === "doing" || t.leadWaiting) && !t.approved);
+  return tasks.filter((t) => t.state === column && !t.approved && t.withLead === null && !t.leadWaiting);
 }
 
 /** The tasks given, each as a card in the column of its state. */
@@ -157,11 +200,18 @@ export function Board({
     <div className="grid grid-flow-col auto-cols-[minmax(11rem,1fr)] gap-4 overflow-x-auto pb-2">
       {columns.map(({ state, title }) => {
         const cards = cardsOf(tasks, state);
+        if (state === "withLead" && cards.length === 0) return null;
         return (
           <section key={state} aria-label={title} data-state={state} className="rounded bg-slate-50 p-2">
             <h2 className="mb-2 flex justify-between px-1 text-sm font-semibold text-slate-700">
               <span className="flex items-center gap-1.5">
-                {state === "merging" ? <span aria-hidden className="inline-block h-2 w-2 rounded-full bg-teal-500" /> : <StateDot state={state} />}
+                {state === "merging" ? (
+                  <span aria-hidden className="inline-block h-2 w-2 rounded-full bg-teal-500" />
+                ) : state === "withLead" ? (
+                  <span aria-hidden className="inline-block h-2 w-2 rounded-full bg-violet-500" />
+                ) : (
+                  <StateDot state={state} />
+                )}
                 {title}
               </span>
               <span className="font-normal text-slate-500">{cards.length}</span>

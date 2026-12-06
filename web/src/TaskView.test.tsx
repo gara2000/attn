@@ -66,7 +66,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   stateSince: ago(5),
   triage: false, type: "builder",
   filedBy: null, seen: 0,
-  dependsOn: [], neededBy: [], heldBy: [], approved: false, withLead: null, leadWaiting: false,
+  dependsOn: [], neededBy: [], heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slices: [],
   createdAt: ago(600),
   title: "Fruit",
   givenTitle: null,
@@ -563,6 +563,111 @@ describe("the conversation", () => {
   });
 });
 
+describe("led work (ADR 0010, task 139)", () => {
+  const LEAD = { id: 9, project: "demo" };
+
+  it("names a slice's lead beside its state, a link", () => {
+    renderTask(bare({ lead: LEAD }));
+    const named = document.querySelector("header [data-field=lead]")!;
+    expect(named.textContent).toBe("slice of demo#9");
+    expect(within(named as HTMLElement).getByRole("link").getAttribute("href")).toBe("/tasks/9");
+  });
+
+  it("says, while a slice's ask is with its lead, that it is with the lead and that sending answers in the lead's place", () => {
+    renderTask(detail({ lead: LEAD, withLead: LEAD }));
+    const block = document.querySelector<HTMLElement>("[data-callout=attention]")!;
+    expect(block.querySelector("[data-waiting]")?.textContent).toBe("With its lead demo#9, not with you");
+    expect(within(block.querySelector<HTMLElement>("[data-waiting]")!).getByRole("link").getAttribute("href")).toBe("/tasks/9");
+    expect(block.querySelector("[data-field=hint]")?.textContent).toBe("Answers the slice in its lead's place");
+  });
+
+  it("heads an answer the lead wrote with the lead, never as yours", () => {
+    renderTask(
+      detail({
+        lead: LEAD,
+        situation: "working",
+        state: "doing",
+        conversation: [question(1, { status: "answered" }), yours(2, "Spaces.", { answers: "12-1", answeredBy: LEAD }), yours(3, "Mine.")],
+      }),
+    );
+    const byLead = document.querySelector<HTMLElement>("[data-answered-by='9']")!;
+    expect(byLead.querySelector("[data-field=answered-by]")?.textContent).toBe("Answered by lead demo#9");
+    expect(byLead.textContent).not.toContain("You");
+    expect(byLead.className).toContain("bg-violet-50");
+    const mine = [...document.querySelectorAll<HTMLElement>("[data-message=developer]")].find((m) => !m.hasAttribute("data-answered-by"))!;
+    expect(mine.textContent).toContain("You");
+  });
+
+  it("shows the lead's recommendation above a question it passed on, in the callout and in the conversation", () => {
+    renderTask(
+      detail({
+        lead: LEAD,
+        conversation: [
+          question(1, { status: "answered", recommendation: "Pears, they keep.", passedAt: ago(55) }),
+          yours(2, "Pears.", { answers: "12-1" }),
+          question(3, { label: "12-2", askKind: "plan", text: "The plan.", recommendation: "Approve it.", passedAt: ago(4) }),
+        ],
+      }),
+    );
+    const block = document.querySelector<HTMLElement>("[data-callout=attention]")!;
+    const rec = block.querySelector<HTMLElement>("[data-field=recommendation]")!;
+    expect(rec.textContent).toBe("Recommendation of lead demo#9Approve it.");
+    expect(before(rec, within(block).getByText("The plan."))).toBe(true);
+    expect(block.querySelector("[data-waiting]")?.textContent).toBe("Waiting for you");
+    expect(section("Conversation").querySelector("[data-field=recommendation]")?.textContent).toBe("Recommendation of lead demo#9Pears, they keep.");
+  });
+
+  it("draws a lead waiting for its slices as Doing, says it waits for them, and that a message resumes it, with no Approve", () => {
+    renderTask(
+      detail({
+        type: "lead",
+        leadWaiting: true,
+        conversation: [question(1, { askKind: "waiting", text: "Waiting for demo#10." })],
+      }),
+    );
+    expect(document.querySelector("[data-state-bar]")?.getAttribute("data-state-bar")).toBe("doing");
+    expect(document.querySelector("header [data-field=state]")?.textContent).toBe("Doing");
+    expect(callouts()).toEqual(["leading"]);
+    const block = document.querySelector<HTMLElement>("[data-callout=leading]")!;
+    expect(block.textContent).toContain("Waits for its slices: nothing is asked of you");
+    expect(block.textContent).not.toContain("Waiting for you");
+    const box = within(block).getByRole("form", { name: "Message to demo#12" });
+    expect(box.querySelector("[data-field=hint]")?.textContent).toBe("Resumes the lead with your message");
+    expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Send", "Close task"]);
+  });
+
+  it("lists a lead's slices, each a link with its state and condition, and how many are Done", () => {
+    renderTask(
+      bare({
+        type: "lead",
+        slices: [
+          { id: 10, project: "demo", state: "attention", title: "Asks", withLead: true, approved: false, held: false },
+          { id: 11, project: "demo", state: "attention", title: "Approved", withLead: false, approved: true, held: false },
+          { id: 13, project: "demo", state: "ready", title: "Held", withLead: false, approved: false, held: true },
+          { id: 14, project: "demo", state: "done", title: "Done", withLead: false, approved: false, held: false },
+          { id: 15, project: "demo", state: "dropped", title: "Dropped", withLead: false, approved: false, held: false },
+        ],
+      }),
+    );
+    const slices = section("Slices");
+    expect(slices.querySelector("[data-field=slices-done]")?.textContent).toBe("1 of 4 done");
+    const rows = [...slices.querySelectorAll<HTMLElement>("[data-slice]")];
+    expect(rows.map((r) => r.textContent)).toEqual([
+      "Attentionwith its leaddemo#10Asks",
+      "Attentionmergingdemo#11Approved",
+      "Ready · helddemo#13Held",
+      "Donedemo#14Done",
+      "Droppeddemo#15Dropped",
+    ]);
+    expect(within(rows[0]!).getByRole("link").getAttribute("href")).toBe("/tasks/10");
+  });
+
+  it("has no Slices section for a task that leads none", () => {
+    renderTask(bare());
+    expect(screen.queryByRole("region", { name: "Slices" })).toBeNull();
+  });
+});
+
 describe("A long description", () => {
   const LONG = Array.from({ length: 60 }, (_, i) => `Line ${i + 1}`).join("\n\n");
   /** jsdom lays nothing out: the description's box says it is as tall as `px`. */
@@ -715,7 +820,7 @@ describe("the rail's actions and the details' edits", () => {
     it("says where each approved pull request is in its merge queue, and nothing of one not approved", () => {
       renderWithPosts(
         detail({
-          approved: false, withLead: null, leadWaiting: false,
+          approved: false, withLead: null, leadWaiting: false, lead: null, slices: [],
           pullRequests: [
             pr(8, "open", { approvedHead: HEAD, approvedAt: ago(2), queue: { place: 2, wait: null, words: "2nd to merge" } }),
             pr(9, "open"),
@@ -1091,7 +1196,7 @@ describe("TaskView", () => {
 
   it("is reached by clicking a card, and goes back to the board with the project still chosen", async () => {
     const cards: TaskCard[] = [
-      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, mergeQueue: null, mergePlace: null },
+      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null },
     ];
     const view = renderAt("/?project=demo&closed=1", (url) =>
       url.pathname === "/api/projects"
