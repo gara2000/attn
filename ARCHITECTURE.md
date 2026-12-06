@@ -137,7 +137,7 @@ Its actions are `POST`s to the API:
 
 Its screens:
 
-- the board (`/`, tasks as cards in a column per state, for one project or all)
+- the board (`/`, tasks as cards in a column per state, for one project or all, and a column `Merging`, after Attention, for the tasks that wait to merge)
 - a task (`/tasks/<number>`, a callout under its heading saying where it stands, its whole conversation and its message box, in the callout or above the conversation, whose hint says what sending will do from the situation the API gives)
 - Attention (`/attention`, every ask waiting and every paused task, each with the box to answer or resume it)
   Each names its task's docs under it, opening in the same viewer as the task page's, over the queue (`GET /api/asks` gives them with their bodies).
