@@ -168,9 +168,9 @@ describe("Board", () => {
   });
 
   it("shows a typed task's type on its card, and nothing on an untyped one", () => {
-    renderBoard([card(1, "backlog", { type: "feature", folder: null }), card(2, "ready", { folder: null })], false);
+    renderBoard([card(1, "backlog", { type: "builder", folder: null }), card(2, "ready", { folder: null })], false);
     const backlog = within(screen.getByRole("region", { name: "Backlog" })).getByRole("listitem");
-    expect(backlog.querySelector("[data-field=type]")?.textContent).toBe("feature");
+    expect(backlog.querySelector("[data-field=type]")?.textContent).toBe("builder");
     const ready = within(screen.getByRole("region", { name: "Ready" })).getByRole("listitem");
     expect(ready.querySelector("[data-field=type]")).toBeNull();
   });
@@ -178,11 +178,11 @@ describe("Board", () => {
   it("puts the type's emoji before its name on the card, once the types are known", () => {
     render(
       <MemoryRouter>
-        <Board tasks={[card(1, "backlog", { type: "feature", folder: null }), card(2, "ready", { folder: null })]} showClosed={false} now={NOW} types={TYPES} />
+        <Board tasks={[card(1, "backlog", { type: "builder", folder: null }), card(2, "ready", { folder: null })]} showClosed={false} now={NOW} types={TYPES} />
       </MemoryRouter>,
     );
     const backlog = within(screen.getByRole("region", { name: "Backlog" })).getByRole("listitem");
-    expect(backlog.querySelector("[data-field=type]")?.textContent).toBe("👷feature");
+    expect(backlog.querySelector("[data-field=type]")?.textContent).toBe("👷builder");
     expect(backlog.querySelector("[data-field=type-icon]")?.getAttribute("aria-hidden")).toBe("true");
     const ready = within(screen.getByRole("region", { name: "Ready" })).getByRole("listitem");
     expect(ready.querySelector("[data-field=type-icon]")).toBeNull();
@@ -246,7 +246,7 @@ describe("Board", () => {
   });
 });
 
-const TYPES = [{ name: "feature", icon: "👷", handsBack: "a pull request" }];
+const TYPES = [{ name: "builder", icon: "👷", handsBack: "a pull request" }];
 
 /** Renders the Board screen at `address`, the API answered from `answers` by path (the types always). */
 function renderView(address: string, answer: (url: URL) => unknown) {
@@ -303,15 +303,15 @@ describe("BoardView", () => {
 
   it("filters by type beside the other filters: all, no type, or one type, kept in the address", async () => {
     const typed = (url: URL) =>
-      url.pathname === "/api/projects" ? projects : [card(1, "backlog", { type: "feature" }), card(2, "ready")];
+      url.pathname === "/api/projects" ? projects : [card(1, "backlog", { type: "builder" }), card(2, "ready")];
     const view = renderView("/", typed);
     await screen.findByText("Task 1");
     const select = screen.getByRole("combobox", { name: "Type" }) as HTMLSelectElement;
-    await waitFor(() => expect([...select.options].map((o) => o.textContent)).toEqual(["All types", "No type", "👷 feature"]));
+    await waitFor(() => expect([...select.options].map((o) => o.textContent)).toEqual(["All types", "No type", "👷 builder"]));
     expect(columns()).toMatchObject({ Backlog: [1], Ready: [2] });
-    fireEvent.change(select, { target: { value: "feature" } });
+    fireEvent.change(select, { target: { value: "builder" } });
     await waitFor(() => expect(columns()).toMatchObject({ Backlog: [1], Ready: [] }));
-    expect(view.address()).toBe("/?type=feature");
+    expect(view.address()).toBe("/?type=builder");
     fireEvent.change(select, { target: { value: "none" } });
     await waitFor(() => expect(columns()).toMatchObject({ Backlog: [], Ready: [2] }));
     expect(view.address()).toBe("/?type=none");
@@ -321,8 +321,8 @@ describe("BoardView", () => {
   });
 
   it("names the type in the empty state when the filter leaves no task", async () => {
-    renderView("/?type=feature", (url) => (url.pathname === "/api/projects" ? projects : [card(2, "ready")]));
-    expect(await screen.findByText("No open feature tasks.")).toBeTruthy();
+    renderView("/?type=builder", (url) => (url.pathname === "/api/projects" ? projects : [card(2, "ready")]));
+    expect(await screen.findByText("No open builder tasks.")).toBeTruthy();
   });
 
   it("shows one project when chosen, and keeps the choice in the address", async () => {

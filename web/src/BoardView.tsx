@@ -246,7 +246,7 @@ function Controls(props: {
 /**
  * The Board screen: every task as a card in the column of its state. The project
  * shown, the type shown and whether closed tasks show are kept in the address
- * (`?project=demo&type=feature&closed=1`; `type=none`: tasks with no type).
+ * (`?project=demo&type=builder&closed=1`; `type=none`: tasks with no type).
  */
 export function BoardView() {
   const [params, setParams] = useSearchParams();
