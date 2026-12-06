@@ -1,0 +1,1 @@
+- 2026-12-06 — An agent runs with a SWITCH_HOME of its own (a per-run directory with a marker file that the CLI refuses, saying to use the MCP tools), an empty SWITCH_DAEMONS_DIR, SWITCH_PORT 0 and notifications and keep-awake off, so no `switch` command run by an agent reaches the live data or daemon; a plain empty store would answer "no such task" and mislead.

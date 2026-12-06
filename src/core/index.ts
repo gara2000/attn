@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { checkDecisions, composeAnswer, PicksError, type Decision, type Picks } from "./decisions.js";
@@ -362,6 +362,17 @@ const MIGRATIONS: string[] = [
 
 export function switchHome(): string {
   return process.env.SWITCH_HOME || join(homedir(), ".switch");
+}
+
+/**
+ * The file that makes a directory an agent's home: the daemon gives each agent a
+ * directory holding it as its SWITCH_HOME, and the CLI refuses to work in one, so an
+ * agent cannot change the live data (agents use the MCP tools).
+ */
+export const AGENT_HOME_MARKER = ".switch-agent-home";
+
+export function isAgentHome(home: string): boolean {
+  return existsSync(join(home, AGENT_HOME_MARKER));
 }
 
 export function openDatabase(): DatabaseSync {

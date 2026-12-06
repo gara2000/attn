@@ -78,6 +78,9 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Each agent runs with full permissions in its task's directory (`task create --dir <path>`, default the directory `task create` is run in), so create test tasks in an empty scratch directory.
 - Environment variables:
   - `SWITCH_HOME` (data directory, default `~/.switch`; `vitest.config.ts` points it at a throwaway directory for every test run, removed when the run ends, so a test that sets no home never reaches `~/.switch`, and a test that sets its own puts back `RUN_HOME` from `test/run-home.ts`, never deletes the variable)
+  - An agent's `SWITCH_HOME` is a directory of its own, `runs/task-<id>.home`, holding `.switch-agent-home` and removed when the run ends (the daemon's `launch`).
+    The CLI refuses to work in it: agents change Switch only through the MCP tools, and set a `SWITCH_HOME` of their own to try the CLI.
+    The agent also gets `SWITCH_DAEMONS_DIR` in that directory, `SWITCH_PORT=0`, and `SWITCH_NOTIFY` and `SWITCH_KEEP_AWAKE` off.
   - `SWITCH_DAEMONS_DIR` (the directory of the user's list of running daemons, default `~/.local/state/switch/daemons`; `vitest.config.ts` and `e2e/switch.ts` set it, and a daemon started by hand for a test sets it too, so that `stop --others` run there never stops the developer's daemon)
   - `SWITCH_MODEL` (model for tasks created without `--model`, default: Claude Code's own)
   - `SWITCH_PORT` (the web page's port, default 4747; `0` takes any free port, and `vitest.config.ts` sets that for every test run so tests never take 4747)

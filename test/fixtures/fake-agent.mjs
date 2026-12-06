@@ -9,7 +9,7 @@
 // An interrupt during the sleep is answered as Claude Code does: acknowledged, the sleep cut short,
 // a result line of subtype error_during_execution, then a new turn taking every line there is.
 //   FAKE_AGENT_RECORD     file to append one JSON line to: "start" (at launch, with the --mcp-config
-//                         file's contents), "prompt" (the first line taken, with its text),
+//                         file's contents, the SWITCH_* variables it was given and what its SWITCH_HOME holds), "prompt" (the first line taken, with its text),
 //                         "pull_request", "note" and "ask" (with the tool's result), "message" (each later
 //                         line taken during the turn, with its text), "interrupt" (one asked for), "late" (a line taken after
 //                         the result line, with its text), "end"
@@ -42,7 +42,7 @@
 //                         "sleepAfterMs": n      how long its action lasts in a turn that follows an interrupt
 //                         "lingers": true        it does not exit when its input is closed, only on SIGTERM,
 //                                                with code 143 as Claude Code does
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -74,7 +74,8 @@ const note = (event, extra = {}) => {
 
 const configAt = args.indexOf("--mcp-config");
 const mcpConfig = configAt >= 0 ? readFileSync(args[configAt + 1], "utf8") : undefined;
-note("start", { mcpConfig });
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("SWITCH_")));
+note("start", { mcpConfig, env, home: existsSync(env.SWITCH_HOME ?? "") ? readdirSync(env.SWITCH_HOME) : null });
 
 // The input: lines wait in `inbox` until the agent takes them.
 const inbox = [];
