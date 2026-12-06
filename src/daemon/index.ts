@@ -12,6 +12,9 @@ import { join, resolve as resolvePath } from "node:path";
 import {
   AGENT_HOME_MARKER,
   claimNextReadyTask,
+  leadsToWake,
+  wakeLead,
+  waitsForLead,
   closeTask,
   TaskAlreadyClosedError,
   TaskDoingError,
@@ -79,7 +82,7 @@ import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { GhError, MergeRefusedError, mergePullRequest, pullRequestStatus } from "./github.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions } from "./instructions.js";
-import { NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
+import { NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { askTitle, createNotifier, dismissalTitle, failureTitle } from "./notify.js";
 
@@ -262,7 +265,23 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       onAsk: (ask) => {
         const agent = agents.get(ask.taskId);
         if (agent !== undefined) agent.asked = true;
+        // A lead's `waiting` ask and an ask that is with its task's lead are not for the
+        // developer: nothing is notified (the second is when its lead passes it on).
+        if (ask.kind === "waiting") {
+          say(`Task ${ask.taskId}: waiting for its slices (ask ${askLabel(ask)})`);
+          return;
+        }
+        const lead = waitsForLead(db, ask.taskId);
+        if (lead !== undefined) {
+          say(`Task ${ask.taskId}: waiting for its lead, task ${lead.id} (ask ${askLabel(ask)})`);
+          return;
+        }
         say(`Task ${ask.taskId}: waiting for the developer (ask ${askLabel(ask)})`);
+        notify(askTitle(ask.taskId, askLabel(ask)), ask.question);
+      },
+      onAnswered: ({ lead, task, label }) => say(`Task ${task}: answered by its lead, task ${lead} (ask ${label})`),
+      onPassed: (ask) => {
+        say(`Task ${ask.taskId}: passed on to the developer by its lead (ask ${askLabel(ask)})`);
         notify(askTitle(ask.taskId, askLabel(ask)), ask.question);
       },
       onPullRequest: (pr) => say(`Task ${pr.taskId}: pull request registered (${pr.url})`),
@@ -486,7 +505,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       continues,
       opening:
         resume !== undefined
-          ? resumePrompt(resume.question, resume.answer)
+          ? resume.answeredBy !== null
+            ? leadAnswerPrompt(resume.question, resume.answer, resume.answeredBy)
+            : resumePrompt(resume.question, resume.answer)
           : !retry
             ? firstPrompt(task)
             : afterPause
@@ -1166,8 +1187,18 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       });
   }
 
+  // Wake each lead that waits for its slices and has one that asked (ADR 0010, decision
+  // 10): its `waiting` ask is answered with the events, and the claim below resumes it.
+  function wakeLeads(): void {
+    for (const id of leadsToWake(db)) {
+      const woken = wakeLead(db, id, leadWakeAnswer);
+      if (woken !== undefined) say(`Task ${id}: woken with ${woken.events.length} event(s) of its slices (ask ${woken.label})`);
+    }
+  }
+
   async function poll(): Promise<void> {
     if (!stopping) closeMergedTasks();
+    if (!stopping) wakeLeads();
     if (!stopping) tellRunningAgents();
     // Fill the free places. One launch at a time, so two worktrees are never
     // being added to the same repository at once.

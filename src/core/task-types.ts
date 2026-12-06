@@ -4,6 +4,8 @@
 // A type decides three things: the agent's routine (named here by its key; the text
 // lives in src/daemon/instructions/, which maps the key to it), what the agent must
 // hand back (checked when it asks with kind `handback`), and the kind of worktree.
+// Since the lead (ADR 0010) it decides a fourth, the tools its agent may call: what
+// only a lead may do reads the entry's `leads`.
 
 /** What a type's agent must hand back. */
 export type Deliverable = "pull-request" | "findings-doc" | "decision-doc" | "brief-doc";
@@ -28,6 +30,13 @@ export interface TaskType {
   worktree: WorktreeKind;
   /** The emoji shown before the type's name, on the page and in the CLI: a person doing the type's job. */
   icon: string;
+  /**
+   * Whether the type leads slices (ADR 0010): the one field everything only a lead may
+   * do reads. Its agent may end a turn on an ask of kind `waiting`, is asked first by
+   * the tasks it created, may answer them (`answer_task`) or pass their asks on
+   * (`pass_to_developer`), may write more notes, and is not a type a slice can have.
+   */
+  leads?: true;
 }
 
 /** Every type, in the order they are offered. */
@@ -38,11 +47,19 @@ export const TASK_TYPES: readonly TaskType[] = [
   { name: "fixer", routine: "bugfix", handsBack: "pull-request", worktree: "branch", icon: "\u{1F9D1}\u200D\u{1F692}" },
   { name: "investigator", routine: "investigation", handsBack: "findings-doc", worktree: "detached", icon: "\u{1F575}\uFE0F" },
   { name: "designer", routine: "design", handsBack: "decision-doc", worktree: "detached", icon: "\u{1F9D9}" },
-  { name: "lead", routine: "lead", handsBack: "brief-doc", worktree: "detached", icon: "\u{1F9D1}\u200D\u2708\uFE0F" },
+  { name: "lead", routine: "lead", handsBack: "brief-doc", worktree: "detached", icon: "\u{1F9D1}\u200D\u2708\uFE0F", leads: true },
 ];
 
 /** The types a slice or a follow-up task can have: every type but the lead's, which leads slices rather than being one. */
-export const SLICE_TYPES: readonly TaskType[] = TASK_TYPES.filter((t) => t.routine !== "lead");
+export const SLICE_TYPES: readonly TaskType[] = TASK_TYPES.filter((t) => t.leads !== true);
+
+/** The names of the types that lead slices. */
+export const LEAD_TYPES: readonly string[] = TASK_TYPES.filter((t) => t.leads === true).map((t) => t.name);
+
+/** Whether a task of type `type` (null: none) is a lead. */
+export function isLead(type: string | null): boolean {
+  return type !== null && LEAD_TYPES.includes(type);
+}
 
 /**
  * The names the types had before they were named after roles (6 Dec 2026), each with its

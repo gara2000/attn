@@ -2,6 +2,7 @@ import { BRIEF_DOC } from "../../../core/task-types.js";
 import type { Routine } from "../assemble.js";
 import { AGREE_DELEGATION } from "../blocks/agree-delegation.js";
 import { AGREE_OUTCOME } from "../blocks/agree-outcome.js";
+import { ANSWER_SLICES } from "../blocks/answer-slices.js";
 import { ASK_ROUNDS } from "../blocks/ask-rounds.js";
 import { CREATE_AND_RELEASE } from "../blocks/create-and-release.js";
 import { CUT_BRIEF_SLICES } from "../blocks/cut-brief-slices.js";
@@ -11,6 +12,7 @@ import { HAND_BACK_BRIEF } from "../blocks/hand-back-brief.js";
 import { LIST_DECISIONS } from "../blocks/list-decisions.js";
 import { LIST_UNKNOWNS } from "../blocks/list-unknowns.js";
 import { READ_RULES } from "../blocks/read-rules.js";
+import { WAIT_FOR_SLICES } from "../blocks/wait-for-slices.js";
 import { RECORD_REASONS } from "../blocks/record-reasons.js";
 import { REHEARSE } from "../blocks/rehearse.js";
 import { WRITE_CONTRACTS } from "../blocks/write-contracts.js";
@@ -28,16 +30,18 @@ export const BRIEF_HEADINGS =
 // The routine of a lead (the design of task 130, decisions 1, 2, 8, 14 and 15): ground
 // it, agree the outcome and the boundaries, take the decisions with their reasons, cut
 // the slices and write a contract for each, agree the delegation, list the unknowns,
-// rehearse and have the Brief approved, then create the slices, release those that
-// depend on nothing, and hand back. In a git repository it runs in a worktree with no
-// branch.
+// rehearse and have the Brief approved, then create the slices and release those that
+// depend on nothing. Then it stays (decisions 5 to 12): it waits for its slices on an
+// ask of kind `waiting`, answers each of their asks or passes it on, and waits again;
+// it hands back when the developer asks. In a git repository it runs in a worktree with
+// no branch.
 export const LEAD_ROUTINE: Routine = {
   opening: ({ worktree, stepOf }) =>
-    `**Leading.** This task asks you to lead a feature: you scope it with the developer, record what is agreed in a task doc, the Brief, and create its slices, each with its contract. You change no code. ` +
+    `**Leading.** This task asks you to lead a feature: you scope it with the developer, record what is agreed in a task doc, the Brief, create its slices, each with its contract, then stay with them: you wait for the slices, and each ask of a slice's agent reaches you before the developer. You change no code. ` +
     (worktree
       ? "You are in a git worktree made for this task, at the tip of the default branch, with no branch (a detached HEAD). It is removed with everything in it when the task closes. Do not create a branch, and do not touch any other checkout of this repository."
       : "You are in the task's directory, which is the developer's own: change no file in it.") +
-    ` Write the Brief with \`doc_write\` as a doc of this task titled \`${BRIEF_DOC}\` (writing it again under the same title replaces it), filling its sections as the steps reach them, in this order: ${BRIEF_HEADINGS}. It is the source a slice's agent will be answered from: what is not in it, nobody can answer in the developer's place. Each time you reach a step from step ${stepOf(GROUND_FEATURE)} on, add a note with \`note\` (\`mcp__switch__note\`) naming it and what was agreed, in a line; add one too for each slice you release.`,
+    ` Write the Brief with \`doc_write\` as a doc of this task titled \`${BRIEF_DOC}\` (writing it again under the same title replaces it), filling its sections as the steps reach them, in this order: ${BRIEF_HEADINGS}. It is the source you answer a slice's agent from: what is not in it, nobody can answer in the developer's place. Add a note with \`note\` (\`mcp__switch__note\`) each time you reach a step from step ${stepOf(GROUND_FEATURE)} on, naming it and what was agreed, in a line, and one for each slice you release: one note per step and per slice, never several in one note.`,
   steps: [
     READ_RULES,
     GROUND_FEATURE,
@@ -52,8 +56,10 @@ export const LEAD_ROUTINE: Routine = {
     LIST_UNKNOWNS,
     REHEARSE,
     CREATE_AND_RELEASE,
+    WAIT_FOR_SLICES,
+    ANSWER_SLICES,
     HAND_BACK_BRIEF,
   ],
   closing: ({ stepOf }) =>
-    `If the developer's answer to the hand-back asks for more, revise the Brief, change the slices that have not started with \`edit_task\` (\`mcp__switch__edit_task\`), and hand back again as in step ${stepOf(HAND_BACK_BRIEF)}. Never approve a pull request, close a slice, widen the scope or reverse a recorded decision. Never commit, push or open a pull request.`,
+    `You do not release the slices that depend on others yet: the developer does, or tells you to (\`ready_task\`). If the developer's answer to a hand-back asks for more, revise the Brief, change the slices that have not started with \`edit_task\` (\`mcp__switch__edit_task\`), and wait again as in step ${stepOf(WAIT_FOR_SLICES)}. Never approve a pull request, close a slice, widen the scope or reverse a recorded decision. Never commit, push or open a pull request.`,
 };

@@ -7,6 +7,20 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import {
   askDeveloper,
+  answerTaskForLead,
+  passToDeveloper,
+  waitsForLead,
+  leadWaits,
+  NotLeadError,
+  NotYourSliceError,
+  NoSliceAskError,
+  AskPassedOnError,
+  EmptyRecommendationError,
+  EmptyAnswerError,
+  NoAgentWorkingError,
+  WaitingNotLeadError,
+  SlicesUnansweredError,
+  type OpenAsk,
   AskAlreadyOpenError,
   ASK_KINDS,
   DecisionsError,
@@ -100,7 +114,7 @@ export const ASK_DESCRIPTION =
 
 /** What the agent is told about the `kind` argument of `ask`. */
 export const ASK_KIND_DESCRIPTION =
-  "question: you need a decision or information (the default, so a plain question needs no kind). plan: a plan waits for the developer's approval. handback: the work is finished, please check it.";
+  "question: you need a decision or information (the default, so a plain question needs no kind). plan: a plan waits for the developer's approval. handback: the work is finished, please check it. waiting: only for a lead task, which waits for its slices; it is not for the developer, and Switch answers it itself when a slice asks.";
 
 /** What the agent is told about the `decisions` argument of `ask`. */
 export const ASK_DECISIONS_DESCRIPTION = `At most ${MAX_DECISIONS} decisions. Each has a title (one line), ${MIN_OPTIONS} to ${MAX_OPTIONS} options (a label of one line, different from the others', and optionally a detail of at most ${MAX_DETAIL_LINES} lines), and optionally recommended: the number of the option you recommend, counted from 1.`;
@@ -111,6 +125,10 @@ export const ASK_IMPOSSIBLE_DESCRIPTION =
 
 export const ASK_RECORDED =
   "Recorded: the developer has been asked. End your turn now. Do not continue working and do not call ask again.";
+
+/** The reply to a lead's ask of kind `waiting`. */
+export const WAITING_RECORDED =
+  "Recorded: you wait for your slices. The developer has not been asked. End your turn now: Switch resumes you when a slice asks.";
 
 export const PULL_REQUEST_DESCRIPTION =
   "Register a pull request you opened for this task, by its full link (https://github.com/<owner>/<repo>/pull/<number>). Switch then watches it and closes the task once it is merged. Call it once for each pull request, right after opening it. It does not reach the developer: report with ask as usual.";
@@ -273,6 +291,9 @@ export function taskText(db: DatabaseSync, task: Task): string {
   if (task.failureReason) lines.push(`Failed: ${task.failureReason}`);
   if (dependsOn.length > 0) lines.push(`Depends on: ${dependsOn.map(refWithState).join(", ")}`);
   if (holders.length > 0) lines.push(`Held: waiting for ${holders.map(label).join(", ")} to be Done.`);
+  const lead = waitsForLead(db, task.id);
+  if (lead !== undefined) lines.push(`With its lead: ${label(lead)} (the developer is not asked until the lead passes its ask on)`);
+  if (leadWaits(db, task.id)) lines.push("Waiting for its slices");
   if (neededBy.length > 0) lines.push(`Needed by: ${neededBy.map(refWithState).join(", ")}`);
   if (task.dir) lines.push(`Directory: ${task.dir}`);
   if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
@@ -290,6 +311,11 @@ export function taskText(db: DatabaseSync, task: Task): string {
     if (m.kind === "question") {
       const status = answered.has(m.id) ? "" : task.state === "attention" ? ", waiting for an answer" : ", never answered";
       heading = `Ask ${m.label} (${m.askKind}${status}), ${m.createdAt}`;
+      if (m.recommendation !== null) {
+        lines.push("", `--- Passed on to the developer by its lead, ${m.passedAt}, with this recommendation`, m.recommendation);
+      }
+    } else if (m.answeredBy !== null) {
+      heading = `Answered by lead ${label(m.answeredBy)}, ${m.createdAt}`;
     } else if (m.kind === "developer") {
       heading = `${m.answers !== null ? "The developer's answer" : `The developer's ${m.urgent ? "urgent " : ""}message`}, ${m.createdAt}`;
     } else if (m.seenBy !== null) {
@@ -304,6 +330,23 @@ export function taskText(db: DatabaseSync, task: Task): string {
     lines.push("", `--- ${heading}`, m.body, ...decisions);
   }
   return lines.join("\n");
+}
+
+export const ANSWER_TASK_DESCRIPTION =
+  "Only for a lead task: answer the open ask of a task you created, by its number, in the developer's place. text is your whole answer, written for that task's agent: it gets it marked as its lead's, not the developer's, and resumes. Use it for what the Brief settles, for a detail that stays inside the slice and is cheap to undo, to approve a plan that fits its contract, or to send a hand-back back when a criterion is unmet or unproved. Refused when the caller is not a lead, when the task was not created by it, when it has no ask waiting (the developer or Switch answered it meanwhile), and when you already passed the ask on. It does not reach the developer.";
+
+export const PASS_TO_DEVELOPER_DESCRIPTION =
+  "Only for a lead task: pass the open ask of a task you created, by its number, on to the developer, instead of answering it. recommendation says what you recommend and why you did not answer yourself (for a hand-back you checked: what you checked, criterion by criterion); the developer reads it above the ask. The ask then appears in the developer's queue and they are notified; they answer the task directly, and you are told their answer with a later event. Refused when the caller is not a lead, when the task was not created by it, when it has no ask waiting, and when the ask was already passed on.";
+
+/** The reply to an ask answered by `answer_task`. */
+export function taskAnsweredReply(task: Pick<Task, "id" | "project">, askLabel: string, withdrawn: readonly string[] = []): string {
+  const approvals = withdrawn.length === 0 ? "" : ` The developer's approval of ${withdrawn.join(", ")} was withdrawn, as its agent may push.`;
+  return `Answered ask ${askLabel} of ${label(task)}: its agent resumes with your answer, marked as its lead's.${approvals} Add a note saying what the answer rests on.`;
+}
+
+/** The reply to an ask passed on by `pass_to_developer`. */
+export function askPassedReply(ask: Pick<OpenAsk, "taskId" | "taskProject" | "seq">): string {
+  return `Passed ask ${ask.taskId}-${ask.seq} of ${ask.taskProject}#${ask.taskId} on to the developer, with your recommendation: it is in their queue and they were notified. They answer the task directly; you are told their answer with a later event. Add a note saying why you passed it on.`;
 }
 
 export const NOTE_DESCRIPTION = `Add a line to this task's conversation and carry on working: to acknowledge a message the developer sent while you worked, or for a milestone the task asked to be told about. It notifies nobody and does not end your turn; it is not an ask, and you must still call ask before you stop. Never for a question or the final report: those go through ask. At most ${MAX_NOTE} characters, and at most ${MAX_NOTES_PER_TASK} notes per task (${MAX_NOTES_PER_LEAD} for a lead).`;
@@ -368,6 +411,10 @@ export interface ToolEndpoint {
 export interface ToolEndpointOptions {
   /** Called once for each ask recorded, right after it is recorded; not for a refused ask. */
   onAsk?: (ask: Ask) => void;
+  /** Called once for each ask a lead answered with `answer_task`. */
+  onAnswered?: (answered: { lead: number; task: number; label: string }) => void;
+  /** Called once for each ask a lead passed on to the developer with `pass_to_developer`: it is in their queue from then. */
+  onPassed?: (ask: OpenAsk) => void;
   /** Called once for each pull request newly registered; not for a repeat or a refusal. */
   onPullRequest?: (pullRequest: PullRequest) => void;
 }
@@ -409,12 +456,14 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           err instanceof AskAlreadyOpenError ||
           err instanceof TaskNotDoingError ||
           err instanceof EmptyQuestionError ||
+          err instanceof WaitingNotLeadError ||
+          err instanceof SlicesUnansweredError ||
           err instanceof DecisionsError;
         if (!refused) throw err;
         return { content: [{ type: "text", text: err.message }], isError: true };
       }
       options.onAsk?.(ask);
-      return { content: [{ type: "text", text: ASK_RECORDED }] };
+      return { content: [{ type: "text", text: ask.kind === "waiting" ? WAITING_RECORDED : ASK_RECORDED }] };
     },
   );
   server.registerTool(
@@ -777,6 +826,52 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
       return { content: [{ type: "text", text: NOTE_RECORDED }] };
     },
   );
+  // Refusals of the two tools only a lead may call, as text for the agent.
+  const leadRefusal = (err: unknown): string | undefined =>
+    err instanceof NotLeadError ||
+    err instanceof NotYourSliceError ||
+    err instanceof NoSliceAskError ||
+    err instanceof AskPassedOnError ||
+    err instanceof NoAgentWorkingError ||
+    err instanceof EmptyAnswerError ||
+    err instanceof EmptyRecommendationError
+      ? err.message
+      : undefined;
+  server.registerTool(
+    "answer_task",
+    { description: ANSWER_TASK_DESCRIPTION, inputSchema: z.object({ task: z.number().int(), text: z.string() }).strict() },
+    async ({ task: id, text }) => {
+      let answered: ReturnType<typeof answerTaskForLead>;
+      try {
+        answered = answerTaskForLead(db, taskId, id, text);
+      } catch (err) {
+        const refusal = leadRefusal(err);
+        if (refusal === undefined) throw err;
+        return { content: [{ type: "text", text: refusal }], isError: true };
+      }
+      options.onAnswered?.({ lead: taskId, task: id, label: answered.label });
+      return { content: [{ type: "text", text: taskAnsweredReply(answered.task, answered.label, answered.withdrawn) }] };
+    },
+  );
+  server.registerTool(
+    "pass_to_developer",
+    {
+      description: PASS_TO_DEVELOPER_DESCRIPTION,
+      inputSchema: z.object({ task: z.number().int(), recommendation: z.string() }).strict(),
+    },
+    async ({ task: id, recommendation }) => {
+      let passed: OpenAsk;
+      try {
+        passed = passToDeveloper(db, taskId, id, recommendation);
+      } catch (err) {
+        const refusal = leadRefusal(err);
+        if (refusal === undefined) throw err;
+        return { content: [{ type: "text", text: refusal }], isError: true };
+      }
+      options.onPassed?.(passed);
+      return { content: [{ type: "text", text: askPassedReply(passed) }] };
+    },
+  );
   return server;
 }
 
@@ -784,7 +879,7 @@ function reply(res: ServerResponse, status: number, message: string, headers = {
   res.writeHead(status, { "Content-Type": "text/plain", ...headers }).end(`${message}\n`);
 }
 
-// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`, `triage_list`, `triage_read`, `triage_seen`, `task_list`, `task_read`, `edit_task`, `ready_task`, `close_task`, `note`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
+// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`, `triage_list`, `triage_read`, `triage_seen`, `task_list`, `task_read`, `edit_task`, `ready_task`, `close_task`, `note`, `answer_task`, `pass_to_developer`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
 export async function startToolEndpoint(
   db: DatabaseSync,
   options: ToolEndpointOptions = {},

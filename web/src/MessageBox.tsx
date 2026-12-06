@@ -7,12 +7,14 @@ const KIND_COLOUR: Record<AskKind, string> = {
   question: "bg-slate-100 text-slate-700",
   plan: "bg-violet-100 text-violet-800",
   handback: "bg-emerald-100 text-emerald-800",
+  waiting: "bg-slate-100 text-slate-500",
 };
 
 const KIND_TITLE: Record<AskKind, string> = {
   question: "The agent needs a decision or information",
   plan: "A plan waits for your approval",
   handback: "The work is finished: please check it",
+  waiting: "A lead waits for its slices: nothing is asked of you",
 };
 
 /** What an ask wants from the developer, as a small label next to it, like the triage badge. */

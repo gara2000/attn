@@ -38,6 +38,10 @@ import {
   pullRequestName,
   shortHash,
   waitsToMerge,
+  waitsForLead,
+  tasksWithLead,
+  leadWaits,
+  leadsWaiting,
   mergeQueuePlaces,
   queuePlaceWords,
   type QueuePlace,
@@ -357,7 +361,7 @@ function table(rows: string[][]): string {
   return rows.map((r) => r.map((cell, i) => cell.padEnd(widths[i])).join("  ").trimEnd() + "\n").join("");
 }
 
-const KIND_NAMES = { plan: "plan approval", handback: "hand-back", question: "question" } as const;
+const KIND_NAMES = { plan: "plan approval", handback: "hand-back", question: "question", waiting: "waiting" } as const;
 
 /** What `switch stats` prints. */
 function statsText(stats: FlowStats): string {
@@ -398,7 +402,7 @@ function statsText(stats: FlowStats): string {
   }
   const perTask = (total.asks / stats.tasks.length).toFixed(1);
   const medianWait = stats.medianWaitMs === null ? "" : `Median wait per ask: ${duration(stats.medianWaitMs)}. `;
-  text += `\n${medianWait}Asks per task: ${perTask}. Answered by Switch, not counted: ${stats.automatic}.\n`;
+  text += `\n${medianWait}Asks per task: ${perTask}. Answered by Switch, not counted: ${stats.automatic}.${stats.byLead > 0 ? ` Answered by a lead, not counted: ${stats.byLead}.` : ""}\n`;
   text += "Agent time includes queueing between runs and waiting for CI.\n";
   text += "Waiting on you includes time paused and time Failed before a retry.\n";
   return text;
@@ -567,6 +571,12 @@ export function awakeLine(awake: AwakeState | undefined): string {
   if (awake.unavailable === "off") return "Not keeping the Mac awake (SWITCH_KEEP_AWAKE=off).\n";
   if (awake.unavailable === "unavailable") return "Not keeping the Mac awake (not available here).\n";
   return "Not keeping the Mac awake (no agent is working).\n";
+}
+
+/** The lines over a question its task's lead passed on: who passed it, and the lead's recommendation. None when it was not passed on. */
+function recommendationLines(recommendation: string | null, lead: { id: number; project: string } | undefined): string[] {
+  if (recommendation === null) return [];
+  return [`Passed on by ${lead === undefined ? "its lead" : `lead ${label(lead)}`}, who recommends:`, recommendation, ""];
 }
 
 function showStatus(): number {
@@ -984,7 +994,11 @@ async function main(argv: string[]): Promise<number> {
     const creators = new Map<number, string>();
     let held;
     let seen = new Map<number, number>();
+    let withLead = new Map<number, { id: number; project: string }>();
+    let leading = new Set<number>();
     try {
+      withLead = tasksWithLead(db);
+      leading = leadsWaiting(db);
       tasks = listTasks(db, { all, project });
       seen = triageSeenCounts(db);
       held = listHeld(db);
@@ -1016,8 +1030,11 @@ async function main(argv: string[]): Promise<number> {
       const holders = held.get(t.id);
       const depends = holders ? `  (depends on ${holders.map(label).join(", ")})` : "";
       const type = `[${typeLabel(t.type)}] `;
+      // In Attention, but not waiting for the developer: its ask is with its lead, or it is a lead waiting for its slices.
+      const its = withLead.get(t.id);
+      const lead = its !== undefined ? `  (with its lead ${label(its)})` : leading.has(t.id) ? "  (waiting for its slices)" : "";
       process.stdout.write(
-        `${label(t).padEnd(labelWidth)}  ${t.state.padEnd(stateWidth)}  ${type}${oneLine(taskName(t))}${from}${depends}${reason}\n`,
+        `${label(t).padEnd(labelWidth)}  ${t.state.padEnd(stateWidth)}  ${type}${oneLine(taskName(t))}${from}${depends}${reason}${lead}\n`,
       );
     }
     return 0;
@@ -1047,7 +1064,8 @@ async function main(argv: string[]): Promise<number> {
       const n = a.decisions.length;
       const more = n === 0 ? "" : `    (${n} decision${n === 1 ? "" : "s"}: switch ask show ${askLabel(a)})\n`;
       const dismissed = dismissalLine(a.dismissal, label({ id: a.taskId, project: a.taskProject }));
-      const text = `Ask ${askLabel(a)} · ${a.kind} · task ${label({ id: a.taskId, project: a.taskProject })} · ${oneLine(a.taskName)}\n${dismissed}${question}\n${more}`;
+      const passed = recommendationLines(a.recommendation, a.passedBy ?? undefined).map((l) => l.replace(/^(?=.)/gm, "    ") + "\n").join("");
+      const text = `Ask ${askLabel(a)} · ${a.kind} · task ${label({ id: a.taskId, project: a.taskProject })} · ${oneLine(a.taskName)}\n${dismissed}${passed}${question}\n${more}`;
       return { createdAt: a.createdAt, text };
     });
     for (const p of paused) {
@@ -1070,9 +1088,13 @@ async function main(argv: string[]): Promise<number> {
     const db = openDatabase();
     let task;
     let ask;
+    let creator;
+    let itsLead;
     try {
       task = getTask(db, wanted.taskId);
       ask = listAsksForTask(db, task.id)[wanted.seq - 1];
+      creator = task.createdBy === null ? undefined : getTask(db, task.createdBy);
+      itsLead = waitsForLead(db, task.id);
     } catch (err) {
       if (!(err instanceof UnknownTaskError)) throw err;
     } finally {
@@ -1086,11 +1108,14 @@ async function main(argv: string[]): Promise<number> {
       `Ask ${askLabel(ask)} · ${ask.kind} · task ${label(task)} · ${task.state} · asked ${localMinute(ask.createdAt)}`,
       oneLine(taskName(task)),
       "",
+      ...recommendationLines(ask.recommendation, creator),
       ask.question,
       ...decisionLines(ask.decisions),
       "",
     ];
-    if (ask.answer !== null) lines.push("Your answer:", ask.answer);
+    if (ask.answer !== null) lines.push(ask.answeredBy !== null ? `Answered by lead ${label(ask.answeredBy)}:` : "Your answer:", ask.answer);
+    else if (task.state === "attention" && ask.kind === "waiting") lines.push("Waiting for its slices, not for you.");
+    else if (itsLead !== undefined) lines.push(`With its lead ${label(itsLead)}, not in your queue; you can still answer it: switch task tell ${task.id} <answer>.`);
     else if (task.state === "attention" && ask.decisions.length > 0) {
       const all = ask.decisions.every((d) => d.recommended !== undefined) ? ", --recommended" : "";
       lines.push(`Waiting for your answer: switch task tell ${task.id} --pick <n> (one number per decision, as in 1,2)${all}, or your own words.`);
@@ -1110,6 +1135,8 @@ async function main(argv: string[]): Promise<number> {
     let conversation;
     let pullRequests;
     let approved;
+    let itsLead;
+    let leads = false;
     let places: Map<number, QueuePlace> = new Map();
     let docs;
     let creator;
@@ -1125,6 +1152,8 @@ async function main(argv: string[]): Promise<number> {
       conversation = listConversation(db, task.id);
       pullRequests = listPullRequests(db, task.id);
       approved = waitsToMerge(db, task.id);
+      itsLead = waitsForLead(db, task.id);
+      leads = leadWaits(db, task.id);
       places = mergeQueuePlaces(db);
       docs = listDocs(db, { task: task.id });
     } catch (err) {
@@ -1142,6 +1171,8 @@ async function main(argv: string[]): Promise<number> {
     const seenTimes = sightings > 0 ? `, seen ${sightings + 1} times` : "";
     if (creator) lines.push(task.triage ? `Triage: filed by ${label(creator)}${seenTimes}` : `Created by: ${label(creator)}`);
     if (task.failureReason) lines.push(`Failed: ${task.failureReason}`);
+    if (itsLead !== undefined) lines.push(`With its lead: ${label(itsLead)} (its ask is not in your queue until the lead passes it on; you can still answer it)`);
+    if (leads) lines.push("Waiting for its slices");
     if (dependsOn.length > 0) lines.push(`Depends on: ${dependsOn.map(refWithState).join(", ")}`);
     const waiting = holders.filter((h) => h.state !== "dropped");
     if (waiting.length > 0) {
@@ -1185,8 +1216,21 @@ async function main(argv: string[]): Promise<number> {
     const answered = new Set(conversation.map((m) => m.answers).filter((id) => id !== null));
     for (const m of conversation) {
       if (m.kind === "question") {
-        const status = answered.has(m.id) ? "" : task.state === "attention" ? " (waiting for your answer)" : " (never answered)";
-        lines.push("", rule(`Ask ${m.label} · ${m.askKind}${status}`), m.body, ...decisionLines(m.decisions));
+        const open = !answered.has(m.id) && task.state === "attention";
+        const status = answered.has(m.id)
+          ? ""
+          : !open
+            ? " (never answered)"
+            : m.askKind === "waiting"
+              ? " (waiting for its slices)"
+              : itsLead !== undefined
+                ? ` (with its lead ${label(itsLead)})`
+                : " (waiting for your answer)";
+        lines.push("", rule(`Ask ${m.label} · ${m.askKind}${status}`), ...recommendationLines(m.recommendation, creator), m.body, ...decisionLines(m.decisions));
+      } else if (m.answeredBy !== null) {
+        // An answer a lead's agent wrote in your place (answer_task).
+        const waiting = m.deliveredAt === null && task.state !== "doing" ? " (not handed over yet)" : "";
+        lines.push("", `Answered by lead ${label(m.answeredBy)}${waiting}:`, m.body);
       } else if (m.kind === "developer" && m.answers !== null) {
         // An answer is stamped when the run carrying it asks again or ends: during that run it is with the agent.
         const waiting = m.deliveredAt === null && task.state !== "doing" ? " (not handed over yet)" : "";

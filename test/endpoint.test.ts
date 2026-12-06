@@ -31,7 +31,12 @@ import {
   listTasks,
   openDatabase,
   type Ask,
+  type OpenAsk,
   type PullRequest,
+  listAsksForTask,
+  tellTask,
+  waitsForLead,
+  wakeLead,
 } from "../src/core/index.js";
 import {
   ASK_DECISIONS_DESCRIPTION,
@@ -67,6 +72,12 @@ import {
   DOC_WRITE_DESCRIPTION,
   NOTE_DESCRIPTION,
   NOTE_RECORDED,
+  ANSWER_TASK_DESCRIPTION,
+  PASS_TO_DEVELOPER_DESCRIPTION,
+  WAITING_RECORDED,
+  askPassedReply,
+  taskAnsweredReply,
+  taskText,
   PULL_REQUEST_DESCRIPTION,
   PULL_REQUEST_RECORDED,
   startToolEndpoint,
@@ -80,6 +91,8 @@ let db: ReturnType<typeof openDatabase>;
 let endpoint: ToolEndpoint;
 let asked: Ask[];
 let registered: PullRequest[];
+let passed: OpenAsk[];
+let answered: { lead: number; task: number; label: string }[];
 
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), "switch-endpoint-"));
@@ -87,8 +100,12 @@ beforeEach(async () => {
   db = openDatabase();
   asked = [];
   registered = [];
+  passed = [];
+  answered = [];
   endpoint = await startToolEndpoint(db, {
     onAsk: (ask) => asked.push(ask),
+    onPassed: (ask) => passed.push(ask),
+    onAnswered: (a) => answered.push(a),
     onPullRequest: (pr) => registered.push(pr),
   });
 });
@@ -157,15 +174,23 @@ describe("tool endpoint", () => {
     }
   });
 
-  it("offers sixteen tools, none taking the calling task's id", async () => {
+  it("offers eighteen tools, none taking the calling task's id", async () => {
     const id = doingTask("x");
     const client = await connect(endpoint.issueToken(id));
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual([
       "ask", "pull_request", "doc_write", "doc_read", "doc_list", "create_task",
       "file_triage", "triage_list", "triage_read", "triage_seen", "task_list", "task_read", "edit_task",
-      "ready_task", "close_task", "note",
+      "ready_task", "close_task", "note", "answer_task", "pass_to_developer",
     ]);
+    // The two tools only a lead may call name the task they reach, one it created, never the caller.
+    expect(tools[16]!.description).toBe(ANSWER_TASK_DESCRIPTION);
+    expect(tools[16]!.inputSchema.required).toEqual(["task", "text"]);
+    expect(tools[16]!.inputSchema.additionalProperties).toBe(false);
+    expect(tools[17]!.description).toBe(PASS_TO_DEVELOPER_DESCRIPTION);
+    expect(tools[17]!.inputSchema.required).toEqual(["task", "recommendation"]);
+    expect(tools[17]!.inputSchema.additionalProperties).toBe(false);
+    expect((tools[0]!.inputSchema.properties as { kind: { enum: string[] } }).kind.enum).toEqual(["question", "plan", "handback", "waiting"]);
     expect(tools[15]!.description).toBe(NOTE_DESCRIPTION);
     expect(Object.keys(tools[15]!.inputSchema.properties ?? {})).toEqual(["text"]);
     expect(tools[15]!.inputSchema.required).toEqual(["text"]);
@@ -238,7 +263,7 @@ describe("tool endpoint", () => {
     expect(tools[0]!.inputSchema.properties?.decisions).toMatchObject({ type: "array", description: ASK_DECISIONS_DESCRIPTION });
     expect(tools[0]!.inputSchema.required).toEqual(["question"]);
     expect(tools[0]!.inputSchema.properties?.kind).toMatchObject({
-      enum: ["question", "plan", "handback"],
+      enum: ["question", "plan", "handback", "waiting"],
       description: ASK_KIND_DESCRIPTION,
     });
     expect(tools[1]!.description).toBe(PULL_REQUEST_DESCRIPTION);
@@ -1301,4 +1326,92 @@ describe("tool endpoint", () => {
   function editTaskForCli(id: number): void {
     editTask(db, id, { title: "Sib", model: "haiku", type: "investigator", dependsOn: [1] });
   }
+
+  describe("answer_task, pass_to_developer and the ask of kind waiting (a lead's)", () => {
+    // A lead at work with a slice it created, which asked; the lead was told of it.
+    async function led(question = "Tabs or spaces?", kind: "question" | "plan" | "handback" = "question") {
+      const lead = createTask(db, "lead it", home, "lead").id;
+      expect(claimNextReadyTask(db)!.id).toBe(lead);
+      const client = await connect(endpoint.issueToken(lead));
+      await client.callTool({ name: "create_task", arguments: { title: "Slice", description: "the contract", type: "investigator" } });
+      const slice = lead + 1;
+      await client.callTool({ name: "ready_task", arguments: { task: slice } });
+      expect(text(await client.callTool({ name: "ask", arguments: { question: "waiting for the slice", kind: "waiting" } }))).toBe(WAITING_RECORDED);
+      expect(claimNextReadyTask(db)!.id).toBe(slice);
+      const sliceClient = await connect(endpoint.issueToken(slice));
+      expect(text(await sliceClient.callTool({ name: "ask", arguments: { question, kind } }))).toBe(ASK_RECORDED);
+      expect(wakeLead(db, lead, () => "woken")).toBeDefined();
+      expect(claimNextReadyTask(db)!.id).toBe(lead);
+      return { lead, slice, client, sliceClient };
+    }
+
+    it("records a lead's waiting ask and the slice's ask, neither in the developer's queue", async () => {
+      const { lead, slice } = await led();
+      expect(asked.map((a) => [a.taskId, a.kind])).toEqual([[lead, "waiting"], [slice, "question"]]);
+      expect(listOpenAsks(db)).toEqual([]);
+      expect(waitsForLead(db, slice)).toEqual({ id: lead, project: "default" });
+    });
+
+    it("refuses an ask of kind waiting from a task that is not a lead", async () => {
+      const client = await connect(endpoint.issueToken(doingTask("x")));
+      const result = await client.callTool({ name: "ask", arguments: { question: "waiting", kind: "waiting" } });
+      expect(result.isError).toBe(true);
+      expect(text(result)).toBe("Not recorded: kind waiting is only for a lead task, which waits for its slices. Ask with kind question, plan or handback.");
+      expect(asked).toEqual([]);
+    });
+
+    it("refuses a lead's waiting ask while a slice's ask it was told of is left, then accepts it once answered", async () => {
+      const { lead, slice, client } = await led();
+      const refused = await client.callTool({ name: "ask", arguments: { question: "waiting", kind: "waiting" } });
+      expect(refused.isError).toBe(true);
+      expect(text(refused)).toContain(`default#${slice} (ask ${slice}-1)`);
+      expect(getTask(db, lead).state).toBe("doing");
+      const result = await client.callTool({ name: "answer_task", arguments: { task: slice, text: "Spaces (Brief, Decisions, line 2)." } });
+      expect(result.isError).toBeFalsy();
+      expect(text(result)).toBe(taskAnsweredReply({ id: slice, project: "default" }, `${slice}-1`));
+      expect(answered).toEqual([{ lead, task: slice, label: `${slice}-1` }]);
+      expect(getTask(db, slice).state).toBe("ready");
+      expect(text(await client.callTool({ name: "ask", arguments: { question: "waiting", kind: "waiting" } }))).toBe(WAITING_RECORDED);
+      // task_read says whose answer it is.
+      expect(taskText(db, getTask(db, slice))).toContain(`--- Answered by lead default#${lead}, `);
+    });
+
+    it("passes an ask on with pass_to_developer: it is in the queue with the recommendation, and the daemon is told", async () => {
+      const { lead, slice, client } = await led("The plan adds a table.", "plan");
+      const result = await client.callTool({ name: "pass_to_developer", arguments: { task: slice, recommendation: "Approve; not foreseen by the contract." } });
+      expect(result.isError).toBeFalsy();
+      expect(text(result)).toBe(askPassedReply({ taskId: slice, taskProject: "default", seq: 1 }));
+      expect(passed).toMatchObject([{ taskId: slice, question: "The plan adds a table.", recommendation: "Approve; not foreseen by the contract.", passedBy: { id: lead } }]);
+      expect(listOpenAsks(db).map((a) => [a.taskId, a.recommendation])).toEqual([[slice, "Approve; not foreseen by the contract."]]);
+      expect(taskText(db, getTask(db, slice))).toContain("with this recommendation\nApprove; not foreseen by the contract.");
+      const again = await client.callTool({ name: "answer_task", arguments: { task: slice, text: "after all" } });
+      expect(again.isError).toBe(true);
+      expect(text(again)).toContain("you already passed ask");
+    });
+
+    it("refuses both tools for a caller that is not a lead, and for a task the lead did not create", async () => {
+      const { slice, client, sliceClient } = await led();
+      const other = createTask(db, "someone else's", home, "investigator", undefined, "backlog").id;
+      for (const [name, args] of [["answer_task", { text: "x" }], ["pass_to_developer", { recommendation: "x" }]] as const) {
+        const notLead = await sliceClient.callTool({ name, arguments: { task: slice, ...args } });
+        expect(notLead.isError).toBe(true);
+        expect(text(notLead)).toBe(`Refused: ${name} is only for a lead task, and this task is not one. Nothing was changed.`);
+        const notMine = await client.callTool({ name, arguments: { task: other, ...args } });
+        expect(notMine.isError).toBe(true);
+        expect(text(notMine)).toBe(`Refused: task ${other} was not created by this task, so ${name} cannot reach it. A lead answers only the tasks it created. Nothing was changed.`);
+      }
+      expect(getTask(db, slice).state).toBe("attention");
+      expect(passed).toEqual([]);
+      expect(answered).toEqual([]);
+    });
+
+    it("refuses the lead's answer once the developer answered the slice themselves", async () => {
+      const { slice, client } = await led();
+      tellTask(db, slice, "Tabs.");
+      const late = await client.callTool({ name: "answer_task", arguments: { task: slice, text: "Spaces." } });
+      expect(late.isError).toBe(true);
+      expect(text(late)).toContain(`its ask ${slice}-1 was answered meanwhile, by the developer or by Switch itself`);
+      expect(listAsksForTask(db, slice)[0]).toMatchObject({ answer: "Tabs.", answeredBy: null });
+    });
+  });
 });

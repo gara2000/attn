@@ -39,7 +39,7 @@ beforeEach(() => {
         stateSince: new Date().toISOString(),
         triage: false, type: "builder",
         filedBy: null, seen: 0,
-        heldBy: [], approved: false, mergeQueue: null, mergePlace: null,
+        heldBy: [], approved: false, withLead: null, leadWaiting: false, mergeQueue: null, mergePlace: null,
       };
       tasks.push(task);
       return Response.json({ id: task.id, project: task.project, state: task.state });
@@ -195,7 +195,7 @@ describe("the New task form", () => {
   it("suggests tasks of the form's project first for what it depends on, and sends the one taken", async () => {
     const card = (id: number, project: string): TaskCard => ({
       id, project, state: "doing", title: `Task ${id}`, folder: null, model: null,
-      stateSince: new Date().toISOString(), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, mergeQueue: null, mergePlace: null,
+      stateSince: new Date().toISOString(), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, mergeQueue: null, mergePlace: null,
     });
     tasks = [card(1, "default"), card(10, "demo"), card(11, "default"), card(12, "demo")];
     renderBoard("/?project=demo");

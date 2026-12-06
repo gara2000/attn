@@ -24,6 +24,7 @@ import {
   writeAgentDoc,
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
+import * as lead from "../src/core/index.js";
 import { askRows, TWO_DECISIONS } from "./asks.js";
 import { AUTOMATIC_ANSWER_START } from "../src/daemon/messages.js";
 
@@ -114,7 +115,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 34; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 35; backup: ${join(home, "backups")}/switch-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
@@ -2569,5 +2570,103 @@ describe("a reader that closes the pipe early", () => {
     const r = await runClosed(...args);
     expect(r.err).toBe("");
     expect(r.code).toBe(0);
+  });
+});
+
+describe("a lead and its slices (ADR 0010, task 137)", () => {
+  // A lead (task 1) at work with a slice (task 2) it created; the store is left closed.
+  function led(use: (db: DatabaseSync, lead: number, slice: number) => void): void {
+    process.env.SWITCH_HOME = home;
+    const db = lead.openDatabase();
+    try {
+      const id = lead.createTask(db, "lead the tags", home, "lead").id;
+      lead.claimNextReadyTask(db);
+      const slice = lead.createTaskForAgent(db, id, { title: "Add a tag", description: "the contract", type: "investigator" }).id;
+      lead.readyTask(db, slice);
+      lead.askDeveloper(db, id, "waiting for #2", "waiting");
+      lead.claimNextReadyTask(db);
+      lead.askDeveloper(db, slice, "Tabs or spaces?");
+      use(db, id, slice);
+    } finally {
+      db.close();
+      process.env.SWITCH_HOME = RUN_HOME;
+    }
+  }
+  const woken = (db: DatabaseSync, id: number) => {
+    lead.wakeLead(db, id, () => "woken");
+    lead.claimNextReadyTask(db);
+  };
+
+  it("leaves a slice's ask with its lead out of ask list and the attention count, and says so in task list, task show and ask show", () => {
+    led(() => undefined);
+    expect(run("ask", "list").out).toBe("No open asks.\n");
+    expect(run("status").out).toContain("with lead 1, leading 1\n");
+    expect(run("status").out).not.toContain("attention");
+    const list = run("task", "list").out.split("\n");
+    expect(list[0]).toMatch(/^default#1 {2}attention {2}\[🧑‍✈️ lead\] lead the tags {2}\(waiting for its slices\)$/);
+    expect(list[1]).toMatch(/^default#2 {2}attention {2}\[🕵️ investigator\] Add a tag {2}\(from default#1\) {2}\(with its lead default#1\)$/);
+    const slice = run("task", "show", "2").out;
+    expect(slice).toContain("With its lead: default#1 (its ask is not in your queue until the lead passes it on; you can still answer it)");
+    expect(slice).toContain("Ask 2-1 · question (with its lead default#1)");
+    const leadShown = run("task", "show", "1").out;
+    expect(leadShown).toContain("\nWaiting for its slices\n");
+    expect(leadShown).toContain("Ask 1-1 · waiting (waiting for its slices)");
+    expect(run("ask", "show", "2-1").out).toContain("With its lead default#1, not in your queue; you can still answer it: switch task tell 2 <answer>.");
+    expect(run("ask", "show", "1-1").out).toContain("Waiting for its slices, not for you.");
+    expect(run("ask", "list", "--kind", "waiting").code).toBe(1);
+  });
+
+  it("says Answered by lead over a lead's answer, in task show and ask show", () => {
+    led((db, id, slice) => {
+      woken(db, id);
+      lead.answerTaskForLead(db, id, slice, "Spaces: Brief, Decisions, line 2.");
+    });
+    const shown = run("task", "show", "2").out;
+    expect(shown).toContain("Answered by lead default#1 (not handed over yet):\nSpaces: Brief, Decisions, line 2.");
+    expect(shown).not.toContain("Your answer");
+    expect(shown).not.toContain("With its lead");
+    expect(run("ask", "show", "2-1").out).toContain("Answered by lead default#1:\nSpaces: Brief, Decisions, line 2.");
+    expect(run("task", "list").out).not.toContain("with its lead");
+  });
+
+  it("shows a passed-on ask in ask list with the lead's recommendation above the question, and in task show and ask show", () => {
+    led((db, id, slice) => {
+      woken(db, id);
+      lead.passToDeveloper(db, id, slice, "Spaces, I think.\nNot answered: the Brief is silent.");
+    });
+    expect(run("ask", "list").out).toBe(
+      "Ask 2-1 · question · task default#2 · Add a tag\n" +
+        "    Passed on by lead default#1, who recommends:\n    Spaces, I think.\n    Not answered: the Brief is silent.\n\n" +
+        "    Tabs or spaces?\n",
+    );
+    expect(run("status").out).toContain("doing 1, attention 1\n");
+    const shown = run("task", "show", "2").out;
+    expect(shown).toContain("Passed on by lead default#1, who recommends:\nSpaces, I think.\nNot answered: the Brief is silent.\n\nTabs or spaces?");
+    expect(shown).toContain("Ask 2-1 · question (waiting for your answer)");
+    expect(run("ask", "show", "2-1").out).toContain("Passed on by lead default#1, who recommends:\nSpaces, I think.");
+    // The developer answers the slice directly, as always.
+    expect(run("task", "tell", "2", "Tabs.").code).toBe(0);
+    expect(run("task", "show", "2").out).toContain("Your answer (not handed over yet):\nTabs.");
+  });
+
+  it("puts a slice's ask in ask list at once when its lead is closed, and takes the developer's direct answer", () => {
+    led(() => undefined);
+    expect(run("ask", "list").out).toBe("No open asks.\n");
+    expect(run("task", "close", "1").code).toBe(0);
+    expect(run("ask", "list").out).toContain("Ask 2-1 · question · task default#2 · Add a tag");
+    expect(run("task", "show", "2").out).not.toContain("With its lead");
+    expect(run("task", "tell", "2", "Tabs.").out).toContain("2-1");
+    expect(run("task", "show", "2").out).toContain("Your answer (not handed over yet):\nTabs.");
+  });
+
+  it("counts an ask a lead answered apart in stats", () => {
+    led((db, id, slice) => {
+      woken(db, id);
+      lead.answerTaskForLead(db, id, slice, "Spaces.");
+      lead.askDeveloper(db, id, "waiting for #2", "waiting");
+      lead.closeTask(db, slice, "done");
+      lead.closeTask(db, id, "done");
+    });
+    expect(run("stats").out).toContain("Answered by Switch, not counted: 0. Answered by a lead, not counted: 1.\n");
   });
 });

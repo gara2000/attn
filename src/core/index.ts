@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { checkDecisions, composeAnswer, PicksError, type Decision, type Picks } from "./decisions.js";
-import { ADR_PREFIX, BRIEF_DOC, DECISION_DOC, deliverableName, FINDINGS_DOC, RENAMED_TYPES, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
+import { ADR_PREFIX, BRIEF_DOC, DECISION_DOC, deliverableName, FINDINGS_DOC, isLead, LEAD_TYPES, RENAMED_TYPES, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
 
 export * from "./decisions.js";
 export * from "./task-types.js";
@@ -379,6 +379,75 @@ const MIGRATIONS: string[] = [
    BEGIN SELECT RAISE(ABORT, 'a task has a type'); END;
    CREATE TRIGGER tasks_type_update BEFORE UPDATE OF type ON tasks WHEN NEW.type IS NULL
    BEGIN SELECT RAISE(ABORT, 'a task has a type'); END`,
+  // A slice's ask goes to its lead first (ADR 0010, task 137). messages is rebuilt, as
+  // tasks was for a new state (see there for why it is done this way), so that ask_kind
+  // allows 'waiting', the ask a lead ends its turn on; every row, index and trigger is
+  // kept, and ids are never reused. Three columns come with it. On a question: when its
+  // task's lead passed it on to the developer and the lead's recommendation, written
+  // together, once. On an answer: the lead's task that wrote it (NULL: the developer, or
+  // Switch itself). "With its lead" is not stored: it is worked out (WAITS_FOR_LEAD).
+  // lead_events is what a lead is told at its next wake: one row per thing that happened
+  // to a task it created, written by the core where it happens, stamped told when Switch
+  // answers the lead's waiting ask with it. Its kinds are the core's, not checked here.
+  `PRAGMA defer_foreign_keys = ON;
+   CREATE TEMP TABLE messages_copy AS SELECT * FROM messages;
+   CREATE TEMP TABLE messages_seq AS SELECT seq FROM sqlite_sequence WHERE name = 'messages';
+   DROP TABLE messages;
+   CREATE TABLE messages (
+     id             INTEGER PRIMARY KEY AUTOINCREMENT,
+     task_id        INTEGER NOT NULL REFERENCES tasks(id),
+     kind           TEXT NOT NULL CHECK (kind IN ('question','note','developer','system')),
+     body           TEXT NOT NULL CHECK (length(trim(body)) > 0),
+     created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+     answers        INTEGER REFERENCES messages(id),
+     delivered_at   TEXT,
+     ask_kind       TEXT
+                    CHECK (ask_kind IS NULL OR (kind = 'question' AND ask_kind IN ('question','plan','handback','waiting'))),
+     decisions      TEXT CHECK (decisions IS NULL OR (kind = 'question' AND json_valid(decisions))),
+     urgent         INTEGER NOT NULL DEFAULT 0
+                    CHECK (urgent IN (0, 1) AND (urgent = 0 OR (kind = 'developer' AND answers IS NULL))),
+     resumes        INTEGER NOT NULL DEFAULT 0
+                    CHECK (resumes IN (0, 1) AND (resumes = 0 OR (kind = 'developer' AND answers IS NULL AND urgent = 0))),
+     seen_by        INTEGER REFERENCES tasks(id) CHECK (seen_by IS NULL OR kind = 'note'),
+     passed_at      TEXT CHECK (passed_at IS NULL OR kind = 'question'),
+     recommendation TEXT CHECK ((passed_at IS NULL) = (recommendation IS NULL)),
+     answered_by    INTEGER REFERENCES tasks(id)
+                    CHECK (answered_by IS NULL OR (kind = 'developer' AND answers IS NOT NULL)),
+     CHECK (kind = 'developer' OR (answers IS NULL AND delivered_at IS NULL))
+   );
+   INSERT INTO messages (id, task_id, kind, body, created_at, answers, delivered_at, ask_kind, decisions, urgent, resumes, seen_by)
+     SELECT id, task_id, kind, body, created_at, answers, delivered_at, ask_kind, decisions, urgent, resumes, seen_by
+     FROM messages_copy ORDER BY id;
+   DELETE FROM sqlite_sequence WHERE name = 'messages';
+   INSERT INTO sqlite_sequence (name, seq) SELECT 'messages', seq FROM messages_seq;
+   DROP TABLE temp.messages_copy;
+   DROP TABLE temp.messages_seq;
+   CREATE INDEX messages_task ON messages(task_id, id);
+   CREATE UNIQUE INDEX messages_one_answer ON messages(answers) WHERE answers IS NOT NULL;
+   CREATE TRIGGER messages_one_open_question BEFORE INSERT ON messages
+     WHEN NEW.kind = 'question' AND EXISTS (
+       SELECT 1 FROM messages q WHERE q.task_id = NEW.task_id AND q.kind = 'question'
+         AND NOT EXISTS (SELECT 1 FROM messages d WHERE d.answers = q.id))
+   BEGIN SELECT RAISE(ABORT, 'a task has at most one open question'); END;
+   CREATE TRIGGER messages_answer_own_question BEFORE INSERT ON messages
+     WHEN NEW.answers IS NOT NULL AND NOT EXISTS (
+       SELECT 1 FROM messages q WHERE q.id = NEW.answers AND q.kind = 'question' AND q.task_id = NEW.task_id)
+   BEGIN SELECT RAISE(ABORT, 'a message answers only a question of its own task'); END;
+   CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions, urgent, resumes, seen_by, answered_by ON messages
+   BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END;
+   CREATE TRIGGER messages_passed_once BEFORE UPDATE OF passed_at, recommendation ON messages
+     WHEN OLD.passed_at IS NOT NULL
+   BEGIN SELECT RAISE(ABORT, 'a question is passed on once'); END;
+   CREATE TABLE lead_events (
+     id         INTEGER PRIMARY KEY AUTOINCREMENT,
+     lead_id    INTEGER NOT NULL REFERENCES tasks(id),
+     slice_id   INTEGER NOT NULL REFERENCES tasks(id),
+     kind       TEXT NOT NULL,
+     message_id INTEGER REFERENCES messages(id),
+     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+     told_at    TEXT
+   );
+   CREATE INDEX lead_events_lead ON lead_events(lead_id, id)`,
 ];
 
 export function switchHome(): string {
@@ -1081,18 +1150,23 @@ export function listTaskDirs(db: DatabaseSync, project: string): string[] {
   return rows.map((r) => r.dir);
 }
 
+/** What `countOpenTasks` counts: a state, or one of the three conditions of a task in Attention that does not wait for the developer. */
+export type CountedState = TaskState | "approved" | "with lead" | "leading";
+
 /**
- * How many open tasks are in each open state, in the order backlog, ready, doing, attention, approved, failed; states with none are left out.
+ * How many open tasks are in each open state, in the order backlog, ready, doing, attention, with lead, leading, approved, failed; states with none are left out.
  * `approved` is not a state: it counts the tasks in Attention that wait to merge, not for the developer (`waitsToMerge`), which `attention` leaves out.
+ * Nor are `with lead` (the tasks whose ask is with their lead, `waitsForLead`) and `leading` (the leads that wait for their slices, `leadWaits`): `attention` leaves them out too.
  */
-export function countOpenTasks(db: DatabaseSync): { state: TaskState | "approved"; count: number }[] {
+export function countOpenTasks(db: DatabaseSync): { state: CountedState; count: number }[] {
   const rows = db
     .prepare(
-      `SELECT CASE WHEN ${WAITS_TO_MERGE} THEN 'approved' ELSE t.state END AS state, count(*) AS count
+      `SELECT CASE WHEN ${WAITS_TO_MERGE} THEN 'approved' WHEN ${LEAD_WAITS("t")} THEN 'leading'
+                   WHEN ${WAITS_FOR_LEAD} THEN 'with lead' ELSE t.state END AS state, count(*) AS count
        FROM tasks t WHERE t.state NOT IN ('done','dropped') GROUP BY 1`,
     )
-    .all() as { state: TaskState | "approved"; count: number }[];
-  const order: (TaskState | "approved")[] = ["backlog", "ready", "doing", "attention", "approved", "failed"];
+    .all() as { state: CountedState; count: number }[];
+  const order: CountedState[] = ["backlog", "ready", "doing", "attention", "with lead", "leading", "approved", "failed"];
   return order.flatMap((state) => {
     const row = rows.find((r) => r.state === state);
     return row ? [{ state, count: Number(row.count) }] : [];
@@ -1486,6 +1560,8 @@ export interface Resume {
   label: string;
   question: string;
   answer: string;
+  /** The lead whose agent wrote the answer (answer_task); null for the developer's and Switch's own. */
+  answeredBy: { id: number; project: string } | null;
 }
 
 /** A message the developer sent a task as context, not yet handed to its agent. */
@@ -1553,14 +1629,14 @@ export function claimNextReadyTask(
     let claimed: ClaimedTask | undefined;
     const answered = db
       .prepare(
-        `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, d.body AS answer
+        `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, d.body AS answer, d.answered_by
          FROM messages d JOIN messages q ON q.id = d.answers JOIN tasks t ON t.id = d.task_id
          WHERE t.state = 'ready' AND d.delivered_at IS NULL
            AND ${free}
          ORDER BY ${RESOLVING} DESC, d.created_at ASC, d.id ASC LIMIT 1`,
       )
       .get(...busyArgs) as
-      | { id: number; task_id: number; seq: number; question: string; answer: string }
+      | { id: number; task_id: number; seq: number; question: string; answer: string; answered_by: number | null }
       | undefined;
     if (answered !== undefined) {
       const row = db
@@ -1568,7 +1644,13 @@ export function claimNextReadyTask(
         .get(answered.task_id) as unknown as TaskRow;
       claimed = {
         ...toTask(row),
-        resume: { askId: answered.id, label: `${answered.task_id}-${answered.seq}`, question: answered.question, answer: answered.answer },
+        resume: {
+          askId: answered.id,
+          label: `${answered.task_id}-${answered.seq}`,
+          question: answered.question,
+          answer: answered.answer,
+          answeredBy: answered.answered_by === null ? null : taskLabelOf(db, answered.answered_by),
+        },
         kept: [],
       };
     }
@@ -1890,12 +1972,17 @@ export function markHandedOver(db: DatabaseSync, ids: readonly number[]): void {
 
 /**
  * What an ask wants from the developer: a decision or information (`question`), a
- * plan approved (`plan`), finished work checked (`handback`).
+ * plan approved (`plan`), finished work checked (`handback`). The fourth wants nothing
+ * from them: `waiting` is the ask a lead ends its turn on while it waits for its slices
+ * (ADR 0010), which Switch answers itself and no list of what waits for the developer holds.
  */
-export type AskKind = "question" | "plan" | "handback";
+export type AskKind = "question" | "plan" | "handback" | "waiting";
 
 /** Every ask kind, in the order they are told to the agent. */
-export const ASK_KINDS: readonly AskKind[] = ["question", "plan", "handback"];
+export const ASK_KINDS: readonly AskKind[] = ["question", "plan", "handback", "waiting"];
+
+/** The kinds of ask that are for the developer: every kind but a lead's `waiting`. */
+export const DEVELOPER_ASK_KINDS: readonly AskKind[] = ASK_KINDS.filter((k) => k !== "waiting");
 
 export interface Ask {
   id: number;
@@ -1908,9 +1995,15 @@ export interface Ask {
   /** The choices attached to it, fixed when asked; empty when there are none. */
   decisions: Decision[];
   createdAt: string;
+  /** When its task's lead passed it on to the developer (`passToDeveloper`); null when it was not, and for a task with no lead. */
+  passedAt: string | null;
+  /** The lead's recommendation and why it did not answer, written when it passed the ask on; null otherwise. */
+  recommendation: string | null;
 }
 
 export interface OpenAsk extends Ask {
+  /** The lead that passed the ask on, its task's creator; null when it was not passed on. */
+  passedBy: { id: number; project: string } | null;
   /** How the task is named (`taskName`). */
   taskName: string;
   taskDescription: string;
@@ -1940,7 +2033,7 @@ export class TaskNotDoingError extends Error {
 
 export class UnknownAskKindError extends Error {
   constructor(kind: string) {
-    super(`"${kind}" is not a kind of ask. Use one of: ${ASK_KINDS.join(", ")}.`);
+    super(`"${kind}" is not a kind of ask. Use one of: ${DEVELOPER_ASK_KINDS.join(", ")}.`);
     this.name = "UnknownAskKindError";
   }
 }
@@ -1971,6 +2064,26 @@ export class ImpossibleNotHandBackError extends Error {
   }
 }
 
+/** An ask of kind `waiting` by a task that is not a lead. */
+export class WaitingNotLeadError extends Error {
+  constructor() {
+    super("Not recorded: kind waiting is only for a lead task, which waits for its slices. Ask with kind question, plan or handback.");
+    this.name = "WaitingNotLeadError";
+  }
+}
+
+/** A lead that would wait while asks of its slices it was told of are neither answered nor passed on: nobody would see them. */
+export class SlicesUnansweredError extends Error {
+  constructor(left: readonly { id: number; project: string; label: string }[]) {
+    const names = left.map((l) => `${l.project}#${l.id} (ask ${l.label})`).join(", ");
+    super(
+      `Not recorded: you were told of ${left.length === 1 ? "an ask" : "asks"} that you have neither answered nor passed on: ${names}. ` +
+        "Until you do, the developer does not see them. Answer each with answer_task or pass it on with pass_to_developer, then wait again.",
+    );
+    this.name = "SlicesUnansweredError";
+  }
+}
+
 export class AskAlreadyOpenError extends Error {
   constructor(taskId: number) {
     super(
@@ -1989,6 +2102,8 @@ const OPEN_Q = "q.kind = 'question' AND NOT EXISTS (SELECT 1 FROM messages d WHE
 
 // An ask's kind as selected from `messages q`: NULL, written before kinds existed, reads as 'question'.
 const KIND_Q = "COALESCE(q.ask_kind, 'question') AS ask_kind";
+// What says whether and how a question `q` was passed on by its task's lead.
+const PASSED_Q = "q.passed_at, q.recommendation";
 
 interface AskRow {
   id: number;
@@ -1998,6 +2113,8 @@ interface AskRow {
   ask_kind: AskKind;
   decisions: string | null;
   created_at: string;
+  passed_at: string | null;
+  recommendation: string | null;
 }
 
 const toDecisions = (json: string | null): Decision[] => (json === null ? [] : (JSON.parse(json) as Decision[]));
@@ -2011,6 +2128,8 @@ function toAsk(r: AskRow): Ask {
     kind: r.ask_kind,
     decisions: toDecisions(r.decisions),
     createdAt: r.created_at,
+    passedAt: r.passed_at,
+    recommendation: r.recommendation,
   };
 }
 
@@ -2039,10 +2158,15 @@ export function askDeveloper(
     const task = db.prepare("SELECT state, type FROM tasks WHERE id = ?").get(taskId) as
       | { state: TaskState; type: string }
       | undefined;
+    if (kind === "waiting" && !isLead(task?.type ?? null)) throw new WaitingNotLeadError();
     // The open ask first: a task that has just asked is in attention, and the
     // agent should hear that it already asked rather than that its task moved.
     if (openAskFor(db, taskId) !== undefined) throw new AskAlreadyOpenError(taskId);
     if (task?.state !== "doing") throw new TaskNotDoingError(taskId, task?.state);
+    if (kind === "waiting") {
+      const left = slicesLeftUnanswered(db, taskId);
+      if (left.length > 0) throw new SlicesUnansweredError(left);
+    }
     const type = kind === "handback" ? taskType(task.type) : undefined;
     if (type !== undefined && reason === undefined && !delivered(db, taskId, type.handsBack)) {
       throw new HandBackMissingError(type.name, type.handsBack);
@@ -2055,7 +2179,7 @@ export function askDeveloper(
       row = db
         .prepare(
           `INSERT INTO messages (task_id, kind, body, ask_kind, decisions) VALUES (?, 'question', ?, ?, ?)
-           RETURNING id, task_id, body AS question, ask_kind, decisions, created_at, 0 AS seq`,
+           RETURNING id, task_id, body AS question, ask_kind, decisions, created_at, passed_at, recommendation, 0 AS seq`,
         )
         .get(taskId, body, kind, checked.length === 0 ? null : JSON.stringify(checked)) as unknown as AskRow;
       row.seq = (
@@ -2076,6 +2200,7 @@ export function askDeveloper(
        WHERE task_id = ? AND answers IS NOT NULL AND delivered_at IS NULL`,
     ).run(taskId);
     db.prepare(`UPDATE tasks SET ${setState("'attention'")} WHERE id = ?`).run(taskId);
+    if (kind !== "waiting") recordLeadEvent(db, taskId, "asked", row.id);
     db.exec("COMMIT");
     return toAsk(row);
   } catch (err) {
@@ -2114,7 +2239,7 @@ export const MAX_NOTES_PER_LEAD = 500;
 
 /** How many notes the agent of a task of type `type` may write. */
 export function maxNotes(type: string): number {
-  return taskType(type)?.routine === "lead" ? MAX_NOTES_PER_LEAD : MAX_NOTES_PER_TASK;
+  return isLead(type) ? MAX_NOTES_PER_LEAD : MAX_NOTES_PER_TASK;
 }
 
 /** A note that is empty or too long. */
@@ -2168,7 +2293,7 @@ export function addNote(db: DatabaseSync, taskId: number, text: string): void {
 export function openAskFor(db: DatabaseSync, taskId: number): Ask | undefined {
   const row = db
     .prepare(
-      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at FROM messages q WHERE q.task_id = ? AND ${OPEN_Q}`,
+      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, ${PASSED_Q} FROM messages q WHERE q.task_id = ? AND ${OPEN_Q}`,
     )
     .get(taskId) as unknown as AskRow | undefined;
   return row === undefined ? undefined : toAsk(row);
@@ -2178,18 +2303,27 @@ export function openAskFor(db: DatabaseSync, taskId: number): Ask | undefined {
 // description. The open ask of a closed task stays in the table but is not listed.
 // With `kind`, only the asks of that kind; one recorded before kinds existed is a `question`.
 // A task that waits to merge (`waitsToMerge`) does not wait for the developer: its hand-back is left out.
+// So is an ask that is with its task's lead (`waitsForLead`), until the lead passes it on, and
+// a lead's own `waiting` ask, always: neither is for the developer.
 export function listOpenAsks(db: DatabaseSync, kind?: AskKind): OpenAsk[] {
-  if (kind !== undefined && !ASK_KINDS.includes(kind)) throw new UnknownAskKindError(kind);
+  if (kind !== undefined && !DEVELOPER_ASK_KINDS.includes(kind)) throw new UnknownAskKindError(kind);
   const rows = db
     .prepare(
-      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, t.title, t.description, p.name AS project
+      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, ${PASSED_Q}, t.title, t.description, t.created_by, p.name AS project
        FROM messages q JOIN tasks t ON t.id = q.task_id JOIN projects p ON p.id = t.project_id
-       WHERE ${OPEN_Q} AND t.state = 'attention' AND NOT (${WAITS_TO_MERGE})
+       WHERE ${OPEN_Q} AND t.state = 'attention' AND NOT (${WAITS_TO_MERGE}) AND NOT (${WAITS_FOR_LEAD})
+         AND COALESCE(q.ask_kind, 'question') <> 'waiting'
          AND (? IS NULL OR COALESCE(q.ask_kind, 'question') = ?) ORDER BY q.id ASC`,
     )
-    .all(kind ?? null, kind ?? null) as unknown as (AskRow & { title: string | null; description: string; project: string })[];
+    .all(kind ?? null, kind ?? null) as unknown as (AskRow & {
+    title: string | null;
+    description: string;
+    project: string;
+    created_by: number | null;
+  })[];
   return rows.map((r) => ({
     ...toAsk(r),
+    passedBy: r.passed_at === null || r.created_by === null ? null : taskLabelOf(db, r.created_by),
     taskName: taskName(r),
     taskDescription: r.description,
     taskProject: r.project,
@@ -2206,6 +2340,8 @@ export interface AnsweredAsk extends Ask {
 export interface TaskAsk extends Ask {
   answer: string | null;
   answeredAt: string | null;
+  /** The lead whose agent wrote the answer (answer_task); null for the developer's and Switch's own, and while it is open. */
+  answeredBy: { id: number; project: string } | null;
 }
 
 // Every ask of a task, answered and open, oldest first.
@@ -2215,12 +2351,17 @@ export function listAsksForTask(db: DatabaseSync, taskId: number): TaskAsk[] {
   }
   const rows = db
     .prepare(
-      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, d.body AS answer, d.created_at AS answered_at
+      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, ${PASSED_Q}, d.body AS answer, d.created_at AS answered_at, d.answered_by
        FROM messages q LEFT JOIN messages d ON d.answers = q.id
        WHERE q.task_id = ? AND q.kind = 'question' ORDER BY q.id ASC`,
     )
-    .all(taskId) as unknown as (AskRow & { answer: string | null; answered_at: string | null })[];
-  return rows.map((r) => ({ ...toAsk(r), answer: r.answer, answeredAt: r.answered_at }));
+    .all(taskId) as unknown as (AskRow & { answer: string | null; answered_at: string | null; answered_by: number | null })[];
+  return rows.map((r) => ({
+    ...toAsk(r),
+    answer: r.answer,
+    answeredAt: r.answered_at,
+    answeredBy: r.answered_by === null ? null : taskLabelOf(db, r.answered_by),
+  }));
 }
 
 /**
@@ -2250,6 +2391,12 @@ export interface Message {
   urgent: boolean;
   /** A sighting: the task whose agent saw this triage task's problem again (triage_seen); null for every other message. */
   seenBy: { id: number; project: string } | null;
+  /** When a question was passed on to the developer by its task's lead; null when it was not, and for every other kind. */
+  passedAt: string | null;
+  /** The lead's recommendation on a question it passed on; null otherwise. */
+  recommendation: string | null;
+  /** The lead whose agent wrote an answer (answer_task); null for the developer's and Switch's own, and for every other message. */
+  answeredBy: { id: number; project: string } | null;
 }
 
 // A task's conversation: every message, in order.
@@ -2261,6 +2408,8 @@ export function listConversation(db: DatabaseSync, taskId: number): Message[] {
     .prepare(
       `SELECT q.id, q.task_id, q.kind, q.body, q.decisions, q.created_at, q.answers, q.delivered_at, q.urgent,
               q.seen_by, (SELECT p.name FROM tasks s JOIN projects p ON p.id = s.project_id WHERE s.id = q.seen_by) AS seen_by_project,
+              q.passed_at, q.recommendation,
+              q.answered_by, (SELECT p.name FROM tasks s JOIN projects p ON p.id = s.project_id WHERE s.id = q.answered_by) AS answered_by_project,
               CASE q.kind WHEN 'question' THEN ${SEQ_Q.replace(/ AS seq$/, "")} END AS seq,
               CASE q.kind WHEN 'question' THEN COALESCE(q.ask_kind, 'question') END AS ask_kind
        FROM messages q WHERE q.task_id = ? ORDER BY q.id ASC`,
@@ -2279,6 +2428,10 @@ export function listConversation(db: DatabaseSync, taskId: number): Message[] {
     urgent: number;
     seen_by: number | null;
     seen_by_project: string | null;
+    passed_at: string | null;
+    recommendation: string | null;
+    answered_by: number | null;
+    answered_by_project: string | null;
   }[];
   return rows.map((r) => ({
     id: r.id,
@@ -2294,6 +2447,9 @@ export function listConversation(db: DatabaseSync, taskId: number): Message[] {
     urgent: r.urgent === 1,
     seenBy:
       r.seen_by === null ? null : { id: r.seen_by, project: r.seen_by_project! },
+    passedAt: r.passed_at,
+    recommendation: r.recommendation,
+    answeredBy: r.answered_by === null ? null : { id: r.answered_by, project: r.answered_by_project! },
   }));
 }
 
@@ -2439,7 +2595,8 @@ export function tellTask(
     if (body === "") throw new EmptyMessageError();
     let result: Told;
     if (ask !== undefined) {
-      storeAnswer(db, { id: ask.id, task_id: ask.taskId, seq: ask.seq }, body);
+      // A slice's lead is told of the developer's own answer at its next wake.
+      storeAnswer(db, { id: ask.id, task_id: ask.taskId, seq: ask.seq }, body, { tellLead: true });
       result = { outcome: "answered", task: getTask(db, taskId), label: askLabel(ask), answer: body };
     } else if (situation === "paused") {
       db.prepare("INSERT INTO messages (task_id, kind, body, resumes) VALUES (?, 'developer', ?, 1)").run(taskId, body);
@@ -2463,20 +2620,24 @@ export function tellTask(
 
 // Write an answer on an open ask and set its task to Ready. Inside the caller's
 // transaction, which has checked that the ask is open and its task in Attention.
+// `answeredBy` is the lead's task whose agent wrote it (answer_task); `tellLead` records the
+// answer, the developer's own, as an event for the task's lead.
 function storeAnswer(
   db: DatabaseSync,
   ask: { id: number; task_id: number; seq: number },
   answer: string,
+  options: { answeredBy?: number; tellLead?: boolean } = {},
 ): AnsweredAsk {
   const stored = db
     .prepare(
-      `INSERT INTO messages (task_id, kind, body, answers) VALUES (?, 'developer', ?, ?)
-       RETURNING body, created_at`,
+      `INSERT INTO messages (task_id, kind, body, answers, answered_by) VALUES (?, 'developer', ?, ?, ?)
+       RETURNING id, body, created_at`,
     )
-    .get(ask.task_id, answer, ask.id) as { body: string; created_at: string };
+    .get(ask.task_id, answer, ask.id, options.answeredBy ?? null) as { id: number; body: string; created_at: string };
+  if (options.tellLead) recordLeadEvent(db, ask.task_id, "answered", stored.id);
   const question = db
     .prepare(
-      `SELECT q.id, q.task_id, ${ask.seq} AS seq, q.body AS question, ${KIND_Q}, q.decisions, q.created_at FROM messages q WHERE q.id = ?`,
+      `SELECT q.id, q.task_id, ${ask.seq} AS seq, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, ${PASSED_Q} FROM messages q WHERE q.id = ?`,
     )
     .get(ask.id) as unknown as AskRow;
   db.prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ?`).run(ask.task_id);
@@ -2696,6 +2857,306 @@ export function waitsToMerge(db: DatabaseSync, taskId: number): boolean {
 export function tasksWaitingToMerge(db: DatabaseSync): Set<number> {
   const rows = db.prepare(`SELECT t.id FROM tasks t WHERE ${WAITS_TO_MERGE}`).all() as { id: number }[];
   return new Set(rows.map((r) => r.id));
+}
+
+// A task named `l` is a lead that waits for its slices (ADR 0010, decision 10): in
+// Attention on an open ask of kind `waiting`. It does not wait for the developer.
+const LEAD_WAITS = (l: string): string =>
+  `(${l}.state = 'attention' AND EXISTS (SELECT 1 FROM messages q WHERE q.task_id = ${l}.id AND ${OPEN_Q} AND q.ask_kind = 'waiting'))`;
+
+// The names of the types that lead, as SQL: they are constants of the core, never input.
+const LEAD_TYPES_SQL = LEAD_TYPES.map((name) => `'${name}'`).join(", ");
+
+// The rule of an ask that is with its task's lead (ADR 0010, decision 12), on a task
+// named `t`: it is in Attention with an open ask that was not passed on, and it was
+// created (not filed as triage) by a lead that can act: Doing, Ready, or waiting for its
+// slices. It is a condition, not a state: a lead that failed, is paused, waits on the
+// developer for an ask of its own or is closed makes it false, and the ask is the
+// developer's again. Every list of what waits for the developer leaves such a task out,
+// and this is the one place that says which.
+const WAITS_FOR_LEAD = `(t.state = 'attention' AND t.triage = 0
+  AND EXISTS (SELECT 1 FROM messages q WHERE q.task_id = t.id AND ${OPEN_Q} AND q.passed_at IS NULL
+              AND COALESCE(q.ask_kind, 'question') <> 'waiting')
+  AND EXISTS (SELECT 1 FROM tasks l WHERE l.id = t.created_by AND l.type IN (${LEAD_TYPES_SQL})
+              AND (l.state IN ('doing', 'ready') OR ${LEAD_WAITS("l")})))`;
+
+// A task's name for a line: its number and its project's name.
+function taskLabelOf(db: DatabaseSync, id: number): { id: number; project: string } {
+  const row = db
+    .prepare("SELECT p.name AS project FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?")
+    .get(id) as { project: string };
+  return { id, project: row.project };
+}
+
+/** The lead a task's open ask is with (the rule `WAITS_FOR_LEAD`, for one task); undefined when it is not with one. */
+export function waitsForLead(db: DatabaseSync, taskId: number): { id: number; project: string } | undefined {
+  const row = db.prepare(`SELECT t.created_by FROM tasks t WHERE t.id = ? AND ${WAITS_FOR_LEAD}`).get(taskId) as
+    | { created_by: number }
+    | undefined;
+  return row === undefined ? undefined : taskLabelOf(db, row.created_by);
+}
+
+/** The open tasks whose ask is with their lead (`waitsForLead`), each with that lead. */
+export function tasksWithLead(db: DatabaseSync): Map<number, { id: number; project: string }> {
+  const rows = db.prepare(`SELECT t.id, t.created_by FROM tasks t WHERE ${WAITS_FOR_LEAD}`).all() as {
+    id: number;
+    created_by: number;
+  }[];
+  return new Map(rows.map((r) => [r.id, taskLabelOf(db, r.created_by)]));
+}
+
+/** Whether a task is a lead that waits for its slices, not for the developer: in Attention on an open `waiting` ask. */
+export function leadWaits(db: DatabaseSync, taskId: number): boolean {
+  return db.prepare(`SELECT 1 FROM tasks t WHERE t.id = ? AND ${LEAD_WAITS("t")}`).get(taskId) !== undefined;
+}
+
+/** The leads that wait for their slices (`leadWaits`), by id. */
+export function leadsWaiting(db: DatabaseSync): Set<number> {
+  const rows = db.prepare(`SELECT t.id FROM tasks t WHERE ${LEAD_WAITS("t")}`).all() as { id: number }[];
+  return new Set(rows.map((r) => r.id));
+}
+
+/** What a lead is told happened to a task it created: its agent asked, or the developer answered its ask themselves. */
+export type LeadEventKind = "asked" | "answered";
+
+// Record, for the lead of task `sliceId`, that something happened to it: nothing when
+// the task was not created by a lead, was filed as triage, or its lead is closed.
+// `messageId` is the question asked, or the answer given. Inside the caller's transaction.
+function recordLeadEvent(db: DatabaseSync, sliceId: number, kind: LeadEventKind, messageId: number): void {
+  const lead = db
+    .prepare(
+      `SELECT l.id, l.type FROM tasks t JOIN tasks l ON l.id = t.created_by
+       WHERE t.id = ? AND t.triage = 0 AND l.state NOT IN ('done', 'dropped')`,
+    )
+    .get(sliceId) as { id: number; type: string | null } | undefined;
+  if (lead === undefined || !isLead(lead.type)) return;
+  db.prepare("INSERT INTO lead_events (lead_id, slice_id, kind, message_id) VALUES (?, ?, ?, ?)").run(lead.id, sliceId, kind, messageId);
+}
+
+// The tasks created by lead `leadId` whose open ask it was told of and has neither
+// answered nor passed on, while it is with it: what a lead must not leave when it waits.
+function slicesLeftUnanswered(db: DatabaseSync, leadId: number): { id: number; project: string; label: string }[] {
+  const rows = db
+    .prepare(
+      `SELECT q.id, q.task_id, ${SEQ_Q}, p.name AS project
+       FROM messages q JOIN tasks t ON t.id = q.task_id JOIN projects p ON p.id = t.project_id
+       WHERE t.created_by = ? AND t.triage = 0 AND t.state = 'attention' AND ${OPEN_Q} AND q.passed_at IS NULL
+         AND EXISTS (SELECT 1 FROM lead_events e WHERE e.message_id = q.id AND e.kind = 'asked' AND e.told_at IS NOT NULL)
+       ORDER BY q.id ASC`,
+    )
+    .all(leadId) as { id: number; task_id: number; seq: number; project: string }[];
+  return rows.map((r) => ({ id: r.task_id, project: r.project, label: `${r.task_id}-${r.seq}` }));
+}
+
+/** One thing a lead is told at its wake, read when it is told: what its ask and its answer are by then. */
+export interface LeadEvent {
+  id: number;
+  kind: LeadEventKind;
+  createdAt: string;
+  /** The task it happened to, as it is now. */
+  slice: { id: number; project: string; title: string; state: TaskState };
+  /** The ask: the one asked, or the one the developer answered. */
+  ask: { label: string; kind: AskKind; question: string; passedAt: string | null };
+  /**
+   * The ask's answer: for `answered`, the developer's; for `asked`, the one it got
+   * before the lead was told (the developer's, or Switch's own), null while it is open.
+   */
+  answer: string | null;
+}
+
+// The events of lead `leadId` it has not been told, oldest first. Inside the caller's transaction.
+function untoldEvents(db: DatabaseSync, leadId: number): LeadEvent[] {
+  const rows = db
+    .prepare(
+      `SELECT e.id, e.kind, e.created_at, t.id AS slice_id, t.title, t.description, t.state, p.name AS project,
+              q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.passed_at,
+              (SELECT d.body FROM messages d WHERE d.answers = q.id) AS answer
+       FROM lead_events e JOIN tasks t ON t.id = e.slice_id JOIN projects p ON p.id = t.project_id
+       JOIN messages m ON m.id = e.message_id JOIN messages q ON q.id = COALESCE(m.answers, m.id)
+       WHERE e.lead_id = ? AND e.told_at IS NULL ORDER BY e.id ASC`,
+    )
+    .all(leadId) as unknown as {
+    id: number;
+    kind: LeadEventKind;
+    created_at: string;
+    slice_id: number;
+    title: string | null;
+    description: string;
+    state: TaskState;
+    project: string;
+    task_id: number;
+    seq: number;
+    question: string;
+    ask_kind: AskKind;
+    passed_at: string | null;
+    answer: string | null;
+  }[];
+  return rows.map((r) => ({
+    id: r.id,
+    kind: r.kind,
+    createdAt: r.created_at,
+    slice: { id: r.slice_id, project: r.project, title: taskName(r), state: r.state },
+    ask: { label: `${r.task_id}-${r.seq}`, kind: r.ask_kind, question: r.question, passedAt: r.passed_at },
+    answer: r.answer,
+  }));
+}
+
+/** The leads to wake: each waits for its slices (`leadWaits`) and one of its tasks asked since it was last told. */
+export function leadsToWake(db: DatabaseSync): number[] {
+  const rows = db
+    .prepare(
+      `SELECT t.id FROM tasks t WHERE ${LEAD_WAITS("t")}
+         AND EXISTS (SELECT 1 FROM lead_events e WHERE e.lead_id = t.id AND e.told_at IS NULL AND e.kind = 'asked')
+       ORDER BY t.id ASC`,
+    )
+    .all() as { id: number }[];
+  return rows.map((r) => r.id);
+}
+
+// Wake a lead that waits for its slices (ADR 0010, decision 10): answer its open
+// `waiting` ask with `answer(events)`, the events being everything it has not been told,
+// oldest first, the task going to Ready as for any answer, and stamp those events told,
+// together or not at all. Nothing is done, and undefined returned, when the lead no
+// longer waits or none of its tasks asked: the developer's own answer to a slice is told
+// with the next ask, and does not wake it.
+export function wakeLead(
+  db: DatabaseSync,
+  leadId: number,
+  answer: (events: LeadEvent[]) => string,
+): { label: string; events: LeadEvent[] } | undefined {
+  return inTransaction(db, () => {
+    const ask = db
+      .prepare(
+        `SELECT q.id, q.task_id, ${SEQ_Q} FROM messages q JOIN tasks t ON t.id = q.task_id
+         WHERE t.id = ? AND t.state = 'attention' AND ${OPEN_Q} AND q.ask_kind = 'waiting'`,
+      )
+      .get(leadId) as { id: number; task_id: number; seq: number } | undefined;
+    if (ask === undefined) return undefined;
+    const events = untoldEvents(db, leadId);
+    if (!events.some((e) => e.kind === "asked")) return undefined;
+    const text = answer(events).trim();
+    if (text === "") throw new EmptyAnswerError();
+    storeAnswer(db, ask, text);
+    db.prepare(`UPDATE lead_events SET told_at = ${NOW} WHERE lead_id = ? AND told_at IS NULL AND id <= ?`).run(
+      leadId,
+      events[events.length - 1]!.id,
+    );
+    return { label: `${ask.task_id}-${ask.seq}`, events };
+  });
+}
+
+/** The two tools only a lead may call, as their refusals name them. */
+export type LeadTool = "answer_task" | "pass_to_developer";
+
+/** A call of a lead's tool by a task that is not a lead. */
+export class NotLeadError extends Error {
+  constructor(tool: LeadTool) {
+    super(`Refused: ${tool} is only for a lead task, and this task is not one. Nothing was changed.`);
+    this.name = "NotLeadError";
+  }
+}
+
+/** A lead's tool called on a task the lead did not create. */
+export class NotYourSliceError extends Error {
+  constructor(taskId: number, tool: LeadTool) {
+    super(`Refused: task ${taskId} was not created by this task, so ${tool} cannot reach it. A lead answers only the tasks it created. Nothing was changed.`);
+    this.name = "NotYourSliceError";
+  }
+}
+
+/** A lead's tool called on a task that has no ask waiting: it never asked, or its ask was answered meanwhile. */
+export class NoSliceAskError extends Error {
+  constructor(task: { id: number; project: string; state: TaskState }, last: string | undefined) {
+    super(
+      `Refused: ${task.project}#${task.id} is ${inState(task.state)} and has no ask waiting` +
+        (last === undefined
+          ? "."
+          : `: its ask ${last} was answered meanwhile, by the developer or by Switch itself. Read the answer with task_read and take it into account; there is nothing left to answer.`) +
+        " Nothing was changed.",
+    );
+    this.name = "NoSliceAskError";
+  }
+}
+
+/** A lead's tool called on an ask the lead already passed on: it is the developer's to answer. */
+export class AskPassedOnError extends Error {
+  constructor(task: { id: number; project: string }, label: string) {
+    super(`Refused: you already passed ask ${label} of ${task.project}#${task.id} on to the developer, and it is theirs to answer. Nothing was changed.`);
+    this.name = "AskPassedOnError";
+  }
+}
+
+export class EmptyRecommendationError extends Error {
+  constructor() {
+    super("The recommendation is empty. Write what you recommend and why you did not answer yourself.");
+    this.name = "EmptyRecommendationError";
+  }
+}
+
+// What both of a lead's tools check, inside the caller's transaction: the caller is a
+// lead at work, the task named was created by it (not filed as triage), and it waits in
+// Attention on an open ask the lead has not passed on.
+function sliceAskOf(db: DatabaseSync, leadId: number, taskId: number, tool: LeadTool): { task: Task; ask: Ask } {
+  const lead = getTask(db, leadId);
+  if (!isLead(lead.type)) throw new NotLeadError(tool);
+  if (lead.state !== "doing") throw new NoAgentWorkingError(lead);
+  const row = db.prepare(`SELECT ${COLUMNS} FROM tasks WHERE id = ?`).get(taskId) as unknown as TaskRow | undefined;
+  if (row === undefined || row.created_by !== leadId || row.triage === 1) throw new NotYourSliceError(taskId, tool);
+  const task = toTask(row);
+  const ask = task.state === "attention" ? openAskFor(db, taskId) : undefined;
+  if (ask === undefined || ask.kind === "waiting") {
+    const asks = listAsksForTask(db, taskId).filter((a) => a.answer !== null);
+    throw new NoSliceAskError(task, asks.length === 0 ? undefined : askLabel(asks[asks.length - 1]!));
+  }
+  if (ask.passedAt !== null) throw new AskPassedOnError(task, askLabel(ask));
+  return { task, ask };
+}
+
+// A lead answers the open ask of a task it created (the answer_task tool; ADR 0010,
+// decision 11): the path of `tellTask`, the answer stored with the lead's task as its
+// author, the task back in Ready and resumed first, its approvals withdrawn, together
+// or not at all. Refused for a caller that is not a lead at work, a task it did not
+// create, a task with no ask waiting (the developer or Switch answered meanwhile) and
+// an ask it already passed on.
+export function answerTaskForLead(
+  db: DatabaseSync,
+  leadId: number,
+  taskId: number,
+  text: string,
+): { task: Task; label: string; withdrawn: string[] } {
+  return inTransaction(db, () => {
+    const { ask } = sliceAskOf(db, leadId, taskId, "answer_task");
+    const body = text.trim();
+    if (body === "") throw new EmptyAnswerError();
+    storeAnswer(db, { id: ask.id, task_id: ask.taskId, seq: ask.seq }, body, { answeredBy: leadId });
+    const withdrawn = withdrawApprovals(db, taskId, undefined, ": its lead answered its agent");
+    return { task: getTask(db, taskId), label: askLabel(ask), withdrawn };
+  });
+}
+
+// A lead passes the open ask of a task it created on to the developer (the
+// pass_to_developer tool): the ask is stamped passed on with the lead's recommendation,
+// and from then it waits for the developer like any other (`WAITS_FOR_LEAD` is false).
+// The same refusals as `answerTaskForLead`, and an empty recommendation.
+export function passToDeveloper(db: DatabaseSync, leadId: number, taskId: number, recommendation: string): OpenAsk {
+  return inTransaction(db, () => {
+    const { task, ask } = sliceAskOf(db, leadId, taskId, "pass_to_developer");
+    const body = recommendation.trim();
+    if (body === "") throw new EmptyRecommendationError();
+    const stamped = db
+      .prepare(`UPDATE messages SET passed_at = ${NOW}, recommendation = ? WHERE id = ? RETURNING passed_at`)
+      .get(body, ask.id) as { passed_at: string };
+    return {
+      ...ask,
+      passedAt: stamped.passed_at,
+      recommendation: body,
+      passedBy: taskLabelOf(db, leadId),
+      taskName: taskName(task),
+      taskDescription: task.description,
+      taskProject: task.project,
+      dismissal: dismissalReason(db, taskId),
+    };
+  });
 }
 
 // The lines Switch writes in a task's conversation about an approval: together they
@@ -3228,6 +3689,8 @@ export interface FlowStats {
   medianWaitMs: number | null;
   /** Asks Switch answered itself (`isAutomatic`): in no count, their time left to the agent. */
   automatic: number;
+  /** Asks a lead answered (answer_task): in no count either, their time left to the agent. */
+  byLead: number;
 }
 
 /** Spans of time, `[from, to]` in milliseconds. */
@@ -3278,7 +3741,8 @@ function median(values: number[]): number {
 // too: a task's waiting is every moment of these, counted once. A failure from before
 // those lines were written is not seen, and stays the agent's. An ask whose answer `isAutomatic` says Switch wrote (the
 // caller knows the text; the core does not) is not the developer's: it is left out
-// of the asks, the waits and the medians. Kinds are read as stored, so an ask from
+// of the asks, the waits and the medians. So is an ask a lead answered, and a lead's own
+// `waiting` asks; an ask a lead passed on waits from when it was passed. Kinds are read as stored, so an ask from
 // before kinds existed is its own group, not a `question`.
 export function flowStats(
   db: DatabaseSync,
@@ -3308,7 +3772,7 @@ export function flowStats(
   }[];
   const questions = db
     .prepare(
-      `SELECT q.task_id, q.ask_kind, q.created_at, d.created_at AS answered_at, d.body AS answer
+      `SELECT q.task_id, q.ask_kind, q.created_at, q.passed_at, d.created_at AS answered_at, d.body AS answer, d.answered_by
        FROM messages q JOIN tasks t ON t.id = q.task_id LEFT JOIN messages d ON d.answers = q.id
        WHERE q.kind = 'question' AND t.state = 'done' AND ${closed} ORDER BY q.id ASC`,
     )
@@ -3318,6 +3782,8 @@ export function flowStats(
     created_at: string;
     answered_at: string | null;
     answer: string | null;
+    passed_at: string | null;
+    answered_by: number | null;
   }[];
   const dropped = (
     db.prepare(`SELECT count(*) AS n FROM tasks t WHERE t.state = 'dropped' AND ${closed}`).get(...args) as {
@@ -3404,13 +3870,22 @@ export function flowStats(
   const waitsOfTask = new Map<number, number[]>();
   const waitsOfKind = new Map<AskKind | null, number[]>();
   let automatic = 0;
+  let byLead = 0;
   for (const q of questions) {
+    // A lead's `waiting` ask asks nothing of the developer: in no count, whoever answered it.
+    if (q.ask_kind === "waiting") continue;
+    // An ask its task's lead answered is not the developer's either: its time is left to the agent.
+    if (q.answered_by !== null) {
+      byLead++;
+      continue;
+    }
     if (q.answer !== null && isAutomatic(q.answer)) {
       automatic++;
       continue;
     }
     const end = q.answered_at !== null ? Date.parse(q.answered_at) : closedAt.get(q.task_id)!;
-    const asked = Date.parse(q.created_at);
+    // An ask its lead passed on waited for the lead until then, and for the developer from then.
+    const asked = Date.parse(q.passed_at ?? q.created_at);
     // A hand-back approved waits to merge, not for the developer (ADR 0009).
     const waited = without([[asked, end]], q.ask_kind === "handback" ? (approvedOfTask.get(q.task_id) ?? []) : []);
     const wait = coveredMs(waited);
@@ -3461,6 +3936,7 @@ export function flowStats(
       }),
     medianWaitMs: allWaits.length === 0 ? null : median(allWaits),
     automatic,
+    byLead,
   };
 }
 
