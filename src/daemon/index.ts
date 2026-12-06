@@ -427,7 +427,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     let worktree = task.worktree;
     let branch = task.branch;
     if (worktree === null) {
-      const type = task.type !== null ? taskType(task.type) : undefined;
+      const type = taskType(task.type);
       if (repo === undefined) {
         if (type?.worktree !== "branch") return { cwd: dir, worktree: false, branch: null };
         fail(task.id, `a ${type.name} task needs a git repository: ${dir} is not in one`);
@@ -562,9 +562,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     );
     const args = ["-p", ...CHANNEL_ARGS, "--dangerously-skip-permissions"];
     if (model) args.push("--model", model);
-    // The same text on every run of the task: its type's routine, or with no type the
-    // code routine when it has a worktree.
-    args.push("--append-system-prompt", agentInstructions(place.branch, task.type, place.worktree), "--mcp-config", mcpConfig);
+    // The same text on every run of the task: its type's routine.
+    args.push("--append-system-prompt", agentInstructions(task.type, place.branch, place.worktree), "--mcp-config", mcpConfig);
     args.push(continues ? "--resume" : "--session-id", sessionId);
 
     // The agent never gets the live data: its home is a directory of its own, which the

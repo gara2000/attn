@@ -10,8 +10,8 @@ const FIELD = "rounded border border-slate-300 bg-white px-2 py-1 text-sm";
  * The form behind the board's New task button, what `switch task create` takes:
  * a title (optional: a short name for the board; without one the first line of the description
  * serves, cut), the description (Markdown), the project (`project`, the board's, to begin with),
- * the directory (suggested from the project's earlier tasks), a model, a type (none
- * to begin with) and the tasks it depends on (all optional), and whether it starts in Ready (the default) or Backlog. A refusal by the daemon
+ * the directory (suggested from the project's earlier tasks), a model (optional), a type
+ * (required: none is chosen to begin with) and the tasks it depends on (optional), and whether it starts in Ready (the default) or Backlog. A refusal by the daemon
  * is shown as it was said, and what was typed stays.
  */
 export function NewTaskForm(props: {
@@ -44,7 +44,7 @@ export function NewTaskForm(props: {
         dir,
         project,
         ...(model.trim() !== "" && { model: model.trim() }),
-        ...(type !== "" && { type }),
+        type,
         state,
         ...(taskNames(dependsOn).length > 0 && { dependsOn: taskNames(dependsOn) }),
       }),
@@ -118,9 +118,11 @@ export function NewTaskForm(props: {
           <input className={FIELD} placeholder="default" value={model} disabled={busy} onChange={(e) => setModel(e.target.value)} />
         </label>
         <label className="flex flex-col gap-1 text-sm">
-          Type (optional)
-          <select className={FIELD} value={type} disabled={busy} onChange={(e) => setType(e.target.value)}>
-            <option value="">None</option>
+          Type
+          <select className={FIELD} value={type} required disabled={busy} onChange={(e) => setType(e.target.value)}>
+            <option value="" disabled>
+              Choose a type
+            </option>
             {types.map((t) => (
               <option key={t.name} value={t.name}>
                 {t.icon} {t.name} (hands back {t.handsBack})
@@ -156,7 +158,7 @@ export function NewTaskForm(props: {
         <button
           type="submit"
           className={`${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`}
-          disabled={busy || description.trim() === "" || dir.trim() === ""}
+          disabled={busy || description.trim() === "" || dir.trim() === "" || type === ""}
         >
           Create task
         </button>

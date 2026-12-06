@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { execFileSync } from "node:child_process";
 import {
   addNote,
   answerTaskForLead,
@@ -55,6 +56,7 @@ import {
   waitsForLead,
   WaitingNotLeadError,
   wakeLead,
+  writeAgentDoc,
   type AskKind,
   type LeadEvent,
 } from "../src/core/index.js";
@@ -70,6 +72,7 @@ beforeEach(() => {
   process.env.SWITCH_HOME = home;
   work = join(home, "work");
   mkdirSync(work);
+  execFileSync("git", ["init", "-q", work]); // a builder slice, which registers a pull request, needs a repository
   db = openDatabase();
 });
 afterEach(() => {
@@ -81,10 +84,10 @@ afterEach(() => {
 /** Claims the one Ready task there is, which must be `id`. */
 const doing = (id: number) => expect(claimNextReadyTask(db)).toMatchObject({ id });
 /** A lead at work, having created a slice that is Ready. */
-function leadWithSlice(): { lead: number; slice: number } {
-  const lead = createTask(db, "lead the tags", work, undefined, "ready", undefined, [], "lead").id;
+function leadWithSlice(type = "investigator"): { lead: number; slice: number } {
+  const lead = createTask(db, "lead the tags", work, "lead").id;
   doing(lead);
-  const slice = createTaskForAgent(db, lead, { title: "Add a tag", description: "the contract" }).id;
+  const slice = createTaskForAgent(db, lead, { title: "Add a tag", description: "the contract", type }).id;
   return { lead, slice };
 }
 /** The lead waits for its slices; the slice starts and asks. */
@@ -92,7 +95,12 @@ function sliceAsks(lead: number, slice: number, kind: AskKind = "question", ques
   if (getTask(db, lead).state === "doing") askDeveloper(db, lead, "waiting for the slices", "waiting");
   if (getTask(db, slice).state === "backlog") readyTask(db, slice);
   doing(slice);
+  handsBack(slice, kind);
   askDeveloper(db, slice, question, kind);
+}
+/** What an investigator's hand-back needs, written before it hands back: its doc Findings. */
+function handsBack(slice: number, kind: AskKind = "handback"): void {
+  if (kind === "handback" && getTask(db, slice).type === "investigator") writeAgentDoc(db, slice, "task", "Findings", "what was found");
 }
 /** Switch wakes the lead, which is then claimed: it is Doing, told of every event. */
 function wake(lead: number): LeadEvent[] {
@@ -116,7 +124,7 @@ describe("what only a lead may do", () => {
   });
 
   it("refuses an ask of kind waiting from a task that is not a lead, and records nothing", () => {
-    const id = createTask(db, "build", work).id;
+    const id = createTask(db, "build", work, "investigator").id;
     doing(id);
     expect(() => askDeveloper(db, id, "waiting", "waiting")).toThrow(WaitingNotLeadError);
     expect(getTask(db, id).state).toBe("doing");
@@ -174,7 +182,7 @@ describe("a slice's ask", () => {
 
   it("asked while the lead works is given at the lead's next wait, in order with the others", () => {
     const { lead, slice } = leadWithSlice();
-    const second = createTaskForAgent(db, lead, { title: "Second", description: "another" }).id;
+    const second = createTaskForAgent(db, lead, { title: "Second", description: "another", type: "investigator" }).id;
     readyTask(db, slice);
     doing(slice);
     askDeveloper(db, slice, "first question");
@@ -226,7 +234,7 @@ describe("a slice's ask", () => {
 
   it("of a task its lead filed as triage, or created by a task that is not a lead, goes to the developer", () => {
     const { lead } = leadWithSlice();
-    const triage = fileTriageTask(db, lead, "something is wrong over there", undefined, "A bug").id;
+    const triage = fileTriageTask(db, lead, "something is wrong over there", "investigator", undefined, "A bug").id;
     readyTask(db, triage);
     askDeveloper(db, lead, "waiting", "waiting");
     doing(triage);
@@ -234,10 +242,10 @@ describe("a slice's ask", () => {
     expect(queue()).toEqual([triage]);
     expect(leadsToWake(db)).toEqual([]);
 
-    const builder = createTask(db, "build", work).id;
+    const builder = createTask(db, "build", work, "investigator").id;
     doing(builder);
-    const child = createTaskForAgent(db, builder, { title: "Child", description: "follow-up" }).id;
-    askDeveloper(db, builder, "done", "handback");
+    const child = createTaskForAgent(db, builder, { title: "Child", description: "follow-up", type: "investigator" }).id;
+    askDeveloper(db, builder, "which way?");
     readyTask(db, child);
     doing(child);
     askDeveloper(db, child, "what?");
@@ -266,11 +274,12 @@ describe("answer_task", () => {
   });
 
   it("withdraws the approval of the slice's pull request, as any answer does", () => {
-    const { lead, slice } = leadWithSlice();
+    const { lead, slice } = leadWithSlice("builder");
     askDeveloper(db, lead, "waiting", "waiting");
     readyTask(db, slice);
     doing(slice);
     const pr = registerPullRequest(db, slice, "https://github.com/o/r/pull/1").pullRequest;
+    handsBack(slice);
     askDeveloper(db, slice, "done", "handback");
     recordPullRequestStatus(db, pr.id, { state: "open", head: "a".repeat(40), base: "main" });
     approvePullRequest(db, slice);
@@ -282,8 +291,8 @@ describe("answer_task", () => {
 
   it("is refused for a caller that is not a lead, for a task the lead did not create, and for an empty answer", () => {
     const { lead, slice } = leadWithSlice();
-    const other = createTask(db, "someone else's", work).id;
-    const builder = createTask(db, "decide", work, undefined, "backlog", undefined, [], "designer").id;
+    const other = createTask(db, "someone else's", work, "investigator").id;
+    const builder = createTask(db, "decide", work, "designer", undefined, "backlog").id;
     sliceAsks(lead, slice);
     wake(lead);
     expect(() => answerTaskForLead(db, builder, slice, "x")).toThrow(NotLeadError);
@@ -331,7 +340,7 @@ describe("pass_to_developer", () => {
 
   it("is refused for a caller that is not a lead, a task the lead did not create, an empty recommendation and an ask already passed on", () => {
     const { lead, slice } = leadWithSlice();
-    const other = createTask(db, "someone else's", work).id;
+    const other = createTask(db, "someone else's", work, "investigator").id;
     sliceAsks(lead, slice);
     wake(lead);
     expect(() => passToDeveloper(db, other, slice, "x")).toThrow(NotLeadError);
@@ -414,6 +423,7 @@ describe("the developer's own answer to a slice with its lead", () => {
     askDeveloper(db, lead, "waiting", "waiting");
     tellTask(db, slice, "Tabs.");
     doing(slice);
+    handsBack(slice);
     askDeveloper(db, slice, "done", "handback");
     expect(listAsksForTask(db, lead).length).toBe(2);
     wake(lead);
@@ -423,10 +433,11 @@ describe("the developer's own answer to a slice with its lead", () => {
 
 describe("Switch's own answer to a slice with its lead (the CI nudge)", () => {
   it("answers it whoever it waits for; the lead is told it was answered meanwhile, and its tool is refused", () => {
-    const { lead, slice } = leadWithSlice();
+    const { lead, slice } = leadWithSlice("builder");
     readyTask(db, slice);
     doing(slice);
     const pr = registerPullRequest(db, slice, "https://github.com/o/r/pull/1").pullRequest;
+    handsBack(slice);
     askDeveloper(db, slice, "done", "handback");
     expect(waitsForLead(db, slice)).toBeDefined();
     expect(nudgeForFailedChecks(db, pr.id, "a".repeat(40), () => `${AUTOMATIC_ANSWER_START} CI failed.`)).toMatchObject({ nudged: true });
@@ -464,6 +475,7 @@ describe("where the time went (stats)", () => {
     answerTaskForLead(db, lead, slice, "Spaces.");
     askDeveloper(db, lead, "waiting", "waiting");
     doing(slice);
+    handsBack(slice);
     askDeveloper(db, slice, "done", "handback");
     wake(lead);
     passToDeveloper(db, lead, slice, "checked");
@@ -500,8 +512,8 @@ describe("where the time went (stats)", () => {
 describe("the schema step", () => {
   it("rebuilds messages keeping every row and id, with its indexes and triggers, and lets a waiting ask in", () => {
     // A store of the version before, with a conversation in it: questions answered and open, context, a note, a sighting.
-    const one = createTask(db, "one", work).id;
-    const two = createTask(db, "two", work).id;
+    const one = createTask(db, "one", work, "investigator").id;
+    const two = createTask(db, "two", work, "investigator").id;
     doing(one);
     askDeveloper(db, one, "first?", "plan");
     tellTask(db, one, "yes");
@@ -520,7 +532,7 @@ describe("the schema step", () => {
     db.close();
 
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 34 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 35 });
     expect(readdirSync(join(home, "backups")).length).toBe(1);
     expect(db.prepare(`SELECT ${columns} FROM messages ORDER BY id`).all()).toEqual(before);
     expect(db.prepare("SELECT count(*) AS n FROM messages WHERE passed_at IS NOT NULL OR recommendation IS NOT NULL OR answered_by IS NOT NULL").get()).toEqual({ n: 0 });
@@ -537,7 +549,7 @@ describe("the schema step", () => {
     expect(() => db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'question', 'second open')").run(one)).toThrow("at most one open question");
     expect(() => db.prepare("UPDATE messages SET ask_kind = 'handback' WHERE task_id = ? AND kind = 'question'").run(one)).toThrow("a message keeps its task, kind and question");
     expect(() => db.prepare("INSERT INTO messages (task_id, kind, body, ask_kind) VALUES (?, 'question', 'w', 'waiting')").run(two)).not.toThrow();
-    expect(() => db.prepare("INSERT INTO messages (task_id, kind, body, ask_kind) VALUES (?, 'question', 'w', 'nonsense')").run(createTask(db, "three", work).id)).toThrow("CHECK");
+    expect(() => db.prepare("INSERT INTO messages (task_id, kind, body, ask_kind) VALUES (?, 'question', 'w', 'nonsense')").run(createTask(db, "three", work, "investigator").id)).toThrow("CHECK");
     expect(listOpenAsks(db).map((a) => [a.taskId, a.question, a.decisions.length])).toEqual([[one, "open?", 1]]);
   });
 });

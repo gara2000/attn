@@ -265,7 +265,7 @@ describe("page listener", () => {
     expect(body).toEqual({ home, build: BUILD, startedAt: expect.any(String), maxAgents: 1, counts: [], awake: { holding: false, agents: 0, unavailable: "off" } });
     expect(Date.parse(body.startedAt)).not.toBeNaN();
 
-    withDb((db) => createTask(db, "later", work, undefined, "backlog"));
+    withDb((db) => createTask(db, "later", work, "investigator", undefined, "backlog"));
     expect((await (await fetch(`${daemon.pageUrl}/api/status`)).json()).counts).toEqual([
       { state: "backlog", count: 1 },
     ]);
@@ -281,13 +281,13 @@ describe("page listener", () => {
     const stream = await listen(daemon.pageUrl!);
     expect(await stream.next("build")).toBe(BUILD);
     // Another process (the CLI) writing through its own connection.
-    withDb((db) => createTask(db, "from the CLI", work, undefined, "backlog"));
+    withDb((db) => createTask(db, "from the CLI", work, "investigator", undefined, "backlog"));
     expect(await stream.next("changed")).toBe("");
   });
 
   it("says changed after the daemon's own write", async () => {
     process.env.FAKE_AGENT_SLEEP_MS = "1500";
-    withDb((db) => createTask(db, "will fail", work));
+    withDb((db) => createTask(db, "will fail", work, "investigator"));
     const daemon = await start();
     const stream = await listen(daemon.pageUrl!);
     await stream.next("build");
@@ -428,7 +428,7 @@ describe("page listener", () => {
     });
     expect(JSON.parse(readFileSync(join(home, "daemon.json"), "utf8")).pageUrl).toBeUndefined();
 
-    withDb((db) => readyTask(db, createTask(db, "still runs", work, undefined, "backlog").id));
+    withDb((db) => readyTask(db, createTask(db, "still runs", work, "investigator", undefined, "backlog").id));
     await until(() => withDb((db) => listTasks(db, { all: true })[0]!.state === "failed"), "the agent to run");
   });
 });
@@ -447,12 +447,12 @@ describe("watchDatabase", () => {
 
     await new Promise((r) => setTimeout(r, 50));
     expect(changes).toBe(0);
-    createTask(daemonDb, "the daemon's write", work);
+    createTask(daemonDb, "the daemon's write", work, "investigator");
     await until(() => changes === 1, "the daemon's write");
-    createTask(cliDb, "the CLI's write", work);
+    createTask(cliDb, "the CLI's write", work, "investigator");
     await until(() => changes === 2, "the CLI's write");
     // Its own commits do not move data_version: that is why it needs a connection of its own.
-    createTask(watcher, "the watcher's write", work);
+    createTask(watcher, "the watcher's write", work, "investigator");
     await new Promise((r) => setTimeout(r, 100));
     expect(changes).toBe(2);
   });
@@ -465,13 +465,14 @@ describe("the board's API", () => {
       addProject(db, "demo");
       addProject(db, "old");
       const repo = join(work, "my-repo");
-      mkdirSync(repo);
+      // Marked as a git repository: the core only looks for .git, and a builder needs one.
+      mkdirSync(join(repo, ".git"), { recursive: true });
       const ids = {
-        backlog: createTask(db, "# Waiting in the backlog\n\nwith more below", repo, "haiku", "backlog", "demo").id,
-        other: createTask(db, "In the default project", work, undefined, "backlog").id,
-        done: createTask(db, "Finished", work, undefined, "backlog", "demo").id,
-        dropped: createTask(db, "Abandoned", work, undefined, "backlog").id,
-        archived: createTask(db, "In an archived project", work, undefined, "backlog", "old").id,
+        backlog: createTask(db, "# Waiting in the backlog\n\nwith more below", repo, "builder", "haiku", "backlog", "demo").id,
+        other: createTask(db, "In the default project", work, "investigator", undefined, "backlog").id,
+        done: createTask(db, "Finished", work, "investigator", undefined, "backlog", "demo").id,
+        dropped: createTask(db, "Abandoned", work, "investigator", undefined, "backlog").id,
+        archived: createTask(db, "In an archived project", work, "investigator", undefined, "backlog", "old").id,
       };
       closeTask(db, ids.done, "done");
       closeTask(db, ids.dropped, "dropped");
@@ -501,7 +502,7 @@ describe("the board's API", () => {
   it("says on its card and in full that a task is triage", async () => {
     const daemon = await start();
     const made = fixture();
-    const id = withDb((db) => fileTriageTask(db, made.backlog, "README has a typo").id);
+    const id = withDb((db) => fileTriageTask(db, made.backlog, "README has a typo", "investigator").id);
     const cards = (await get(`${daemon.pageUrl}/api/tasks?project=demo`)).body as TaskCard[];
     const filedBy = { id: made.backlog, project: "demo" };
     expect(cards.map((c) => [c.id, c.triage, c.filedBy])).toEqual([[made.backlog, false, null], [id, true, filedBy]]);
@@ -512,7 +513,7 @@ describe("the board's API", () => {
     const daemon = await start();
     const made = fixture();
     const id = withDb((db) => {
-      const filed = fileTriageTask(db, made.backlog, "README has a typo").id;
+      const filed = fileTriageTask(db, made.backlog, "README has a typo", "investigator").id;
       addSighting(db, made.other, filed, "Seen again on main.");
       return filed;
     });
@@ -527,8 +528,8 @@ describe("the board's API", () => {
     const daemon = await start();
     const made = fixture();
     const [triage, plain] = withDb((db) => {
-      const filed = fileTriageTask(db, made.backlog, "README has a typo").id;
-      const created = createTaskForAgent(db, made.backlog, { description: "Follow-up" }).id;
+      const filed = fileTriageTask(db, made.backlog, "README has a typo", "investigator").id;
+      const created = createTaskForAgent(db, made.backlog, { type: "investigator", description: "Follow-up" }).id;
       closeTask(db, made.backlog, "done");
       moveTask(db, made.backlog, "default");
       return [filed, created];
@@ -544,11 +545,11 @@ describe("the board's API", () => {
     const daemon = await start();
     const ids = withDb((db) => {
       addProject(db, "demo");
-      const base = createTask(db, "# The base\n\nmore", work, undefined, "backlog", "demo").id;
-      const met = createTask(db, "Already done", work, undefined, "backlog").id;
+      const base = createTask(db, "# The base\n\nmore", work, "investigator", undefined, "backlog", "demo").id;
+      const met = createTask(db, "Already done", work, "investigator", undefined, "backlog").id;
       closeTask(db, met, "done");
-      const held = createTask(db, "Held", work, undefined, "ready", undefined, [base, met]).id;
-      const waiting = createTask(db, "In the backlog", work, undefined, "backlog", undefined, [base]).id;
+      const held = createTask(db, "Held", work, "investigator", undefined, "ready", undefined, [base, met]).id;
+      const waiting = createTask(db, "In the backlog", work, "investigator", undefined, "backlog", undefined, [base]).id;
       return { base, met, held, waiting };
     });
     const ref = (id: number, project: string, state: string, title: string) => ({ id, project, state, title });
@@ -586,7 +587,7 @@ describe("the board's API", () => {
         folder: "my-repo",
         model: "haiku",
         stateSince: since,
-        type: null,
+        type: "builder",
         triage: false,
         filedBy: null,
         seen: 0,
@@ -604,7 +605,7 @@ describe("the board's API", () => {
         folder: "work",
         model: null,
         stateSince: expect.any(String),
-        type: null,
+        type: "investigator",
         triage: false,
         filedBy: null,
         seen: 0,
@@ -649,7 +650,7 @@ describe("the board's API", () => {
 
   it("follows a task through its states, the time it entered each one moving along", async () => {
     const daemon = await start();
-    const id = withDb((db) => createTask(db, "later", work, undefined, "backlog").id);
+    const id = withDb((db) => createTask(db, "later", work, "investigator", undefined, "backlog").id);
     const first = (await get(`${daemon.pageUrl}/api/tasks`)).body[0];
     expect(first).toMatchObject({ id, state: "backlog" });
     await new Promise((r) => setTimeout(r, 5));
@@ -688,10 +689,12 @@ describe("the task's API", () => {
   it("answers GET /api/tasks/<number> with everything about the task: asks answered and open, docs, pull requests", async () => {
     const id = withDb((db) => {
       addProject(db, "demo");
-      const other = createTask(db, "Another task", work, undefined, "backlog", "demo").id;
+      // Marked as a git repository: the task is a builder, which opens a pull request.
+      mkdirSync(join(work, ".git"));
+      const other = createTask(db, "Another task", work, "investigator", undefined, "backlog", "demo").id;
       addDoc(db, { task: other }, "Not mine", "another task's doc");
       addDoc(db, { project: "demo" }, "Project doc", "the project's own doc");
-      const id = createTask(db, DESCRIPTION, work, "haiku", "ready", "demo").id;
+      const id = createTask(db, DESCRIPTION, work, "builder", "haiku", "ready", "demo").id;
       expect(claimNextReadyTask(db)?.id).toBe(id);
       recordWorktree(db, id, join(home, "worktrees", `task-${id}`), `switch/task-${id}`);
       const first = askDeveloper(db, id, "Apples or **pears**?");
@@ -711,7 +714,7 @@ describe("the task's API", () => {
       project: "demo",
       state: "attention",
       stateSince: expect.any(String),
-      type: null,
+      type: "builder",
       triage: false,
       filedBy: null,
       seen: 0,
@@ -783,7 +786,7 @@ describe("the task's API", () => {
   });
 
   it("answers empty lists for a task with no ask, doc or pull request, and the reason for a Failed one", async () => {
-    const id = withDb((db) => createTask(db, "Just this", work, undefined, "backlog").id);
+    const id = withDb((db) => createTask(db, "Just this", work, "investigator", undefined, "backlog").id);
     const url = await serve();
     const { body } = await get(`${url}/api/tasks/${id}`);
     expect(body).toMatchObject({
@@ -802,7 +805,7 @@ describe("the task's API", () => {
     });
 
     const failedId = withDb((db) => {
-      const failedId = createTask(db, "Breaks", work).id;
+      const failedId = createTask(db, "Breaks", work, "investigator").id;
       expect(claimNextReadyTask(db)?.id).toBe(failedId);
       expect(failTask(db, failedId, "exited without asking")).toBe(true);
       return failedId;
@@ -814,7 +817,7 @@ describe("the task's API", () => {
   });
 
   it("answers 404 as JSON for a number that is no task, and for anything that is not a number", async () => {
-    const id = withDb((db) => createTask(db, "The only task", work, undefined, "backlog").id);
+    const id = withDb((db) => createTask(db, "The only task", work, "investigator", undefined, "backlog").id);
     const url = await serve();
     expect(await get(`${url}/api/tasks/999`)).toEqual({ status: 404, body: { error: "No such task: 999" } });
     for (const text of ["0", "-1", "1.5", "abc", `${id}x`, "99999999999999999999"]) {
@@ -825,7 +828,7 @@ describe("the task's API", () => {
 
   it("follows the task: a new ask and its answer show on the next read, after a changed event", async () => {
     const id = withDb((db) => {
-      const id = createTask(db, "Ask me", work).id;
+      const id = createTask(db, "Ask me", work, "investigator").id;
       claimNextReadyTask(db);
       return id;
     });
@@ -852,7 +855,7 @@ describe("the task's API", () => {
   });
 
   it("has no route that changes anything", async () => {
-    const id = withDb((db) => createTask(db, "Untouched", work, undefined, "backlog").id);
+    const id = withDb((db) => createTask(db, "Untouched", work, "investigator", undefined, "backlog").id);
     const url = await serve();
     for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
       const response = await fetch(`${url}/api/tasks/${id}`, {
@@ -869,7 +872,7 @@ describe("the task's API", () => {
 describe("the attention queue's API", () => {
   /** A task whose agent has asked `question`: in Attention, with one open ask. Returns the task's id. */
   function asking(db: DatabaseSync, question: string, description = "A task", project?: string): number {
-    const id = createTask(db, description, work, undefined, "ready", project).id;
+    const id = createTask(db, description, work, "investigator", undefined, "ready", project).id;
     expect(claimNextReadyTask(db)?.id).toBe(id);
     askDeveloper(db, id, question);
     return id;
@@ -909,7 +912,7 @@ describe("the attention queue's API", () => {
       // Only now: an answered task is Ready again, and `asking` claims the oldest Ready task.
       answerQuestion(db, listOpenAsks(db).find((a) => a.taskId === answered)!.id, "yes");
       closeTask(db, closed, "done");
-      createTask(db, "Has not asked", work, undefined, "backlog");
+      createTask(db, "Has not asked", work, "investigator", undefined, "backlog");
       return { first, second };
     });
     const url = await serve();
@@ -923,7 +926,7 @@ describe("the attention queue's API", () => {
 
   it("gives a paused task in the queue and on its own, without a label, and a message resumes it", async () => {
     const id = withDb((db) => {
-      createTask(db, "# Fruit", work);
+      createTask(db, "# Fruit", work, "investigator");
       const task = claimNextReadyTask(db)!;
       requestPause(db, task.id);
       pauseTask(db, task.id);
@@ -953,7 +956,7 @@ describe("the attention queue's API", () => {
     const ids = withDb((db) => {
       addProject(db, "demo");
       const asked = asking(db, "Is the plan right?", "Plan me", "demo");
-      const other = createTask(db, "# Fruit", work, undefined, "ready", "demo").id;
+      const other = createTask(db, "# Fruit", work, "investigator", undefined, "ready", "demo").id;
       claimNextReadyTask(db);
       requestPause(db, other);
       pauseTask(db, other);
@@ -978,7 +981,7 @@ describe("the attention queue's API", () => {
 
   it("gives an ask's decisions, and still takes plain text as its answer", async () => {
     const id = withDb((db) => {
-      createTask(db, "x", work);
+      createTask(db, "x", work, "investigator");
       const task = claimNextReadyTask(db)!;
       askDeveloper(db, task.id, "two choices", "question", TWO_DECISIONS);
       return task.id;
@@ -1004,7 +1007,7 @@ describe("the attention queue's API", () => {
   describe("picks sent to POST /api/tasks/<number>/messages", () => {
     const deciding = () =>
       withDb((db) => {
-        createTask(db, "x", work);
+        createTask(db, "x", work, "investigator");
         const task = claimNextReadyTask(db)!;
         askDeveloper(db, task.id, "two choices", "question", TWO_DECISIONS);
         return task.id;
@@ -1049,7 +1052,7 @@ describe("the attention queue's API", () => {
     });
 
     it("refuses picks on a task that waits on nothing: with the ask's label as out of date, without it as nothing to pick", async () => {
-      const id = withDb((db) => createTask(db, "Waiting", work, undefined, "backlog").id);
+      const id = withDb((db) => createTask(db, "Waiting", work, "investigator", undefined, "backlog").id);
       const url = await serve();
       expect(await post(`${url}/api/tasks/${id}/messages`, { picks: [1], ask: `${id}-1` })).toMatchObject({ status: 409 });
       expect(await post(`${url}/api/tasks/${id}/messages`, { picks: [1] })).toMatchObject({
@@ -1077,7 +1080,7 @@ describe("the attention queue's API", () => {
   it("keeps a message to a task not waiting on a question, the second message after an answer included", async () => {
     const ids = withDb((db) => ({
       asking: asking(db, "Tea or coffee?"),
-      backlog: createTask(db, "Waiting", work, undefined, "backlog").id,
+      backlog: createTask(db, "Waiting", work, "investigator", undefined, "backlog").id,
     }));
     const url = await serve();
     expect((await post(`${url}/api/tasks/${ids.asking}/messages`, { text: "tea" })).body).toMatchObject({ outcome: "answered" });
@@ -1103,7 +1106,7 @@ describe("the attention queue's API", () => {
     process.env.FAKE_AGENT_ASK = "Tea or coffee?";
     closers.push(() => delete process.env.FAKE_AGENT_ASK);
     const daemon = await start();
-    const id = withDb((db) => createTask(db, "Ask me", work).id);
+    const id = withDb((db) => createTask(db, "Ask me", work, "investigator").id);
     const waiting = async () => ((await get(`${daemon.pageUrl}/api/asks`)).body as { label: string }[]).map((a) => a.label);
     await until(() => withDb((db) => listOpenAsks(db)).length === 1, "the first ask");
     expect(await waiting()).toEqual([`${id}-1`]);
@@ -1155,7 +1158,7 @@ describe("the attention queue's API", () => {
   it("closes a task as Done on POST /api/tasks/<number>/close, from Attention and from any state no agent works in", async () => {
     const ids = withDb((db) => ({
       asking: asking(db, "Done. Anything else?"),
-      backlog: createTask(db, "Waiting", work, undefined, "backlog").id,
+      backlog: createTask(db, "Waiting", work, "investigator", undefined, "backlog").id,
     }));
     const url = await serve();
     expect(await post(`${url}/api/tasks/${ids.asking}/close`, {})).toEqual({
@@ -1171,9 +1174,9 @@ describe("the attention queue's API", () => {
 
   it("refuses to close with the core's own message: no such task, an agent at work, already closed", async () => {
     const ids = withDb((db) => {
-      const closed = createTask(db, "Closed", work, undefined, "backlog").id;
+      const closed = createTask(db, "Closed", work, "investigator", undefined, "backlog").id;
       closeTask(db, closed, "dropped");
-      const doing = createTask(db, "Being worked on", work).id;
+      const doing = createTask(db, "Being worked on", work, "investigator").id;
       claimNextReadyTask(db);
       return { closed, doing };
     });
@@ -1284,12 +1287,12 @@ describe("the actions' API", () => {
     it("creates a task as switch task create does: in Backlog unless asked for Ready, in the project named", async () => {
       withDb((db) => addProject(db, "demo"));
       const url = await serve();
-      expect(await post(`${url}/api/tasks`, { description: "  # First\n\nDo it.  ", dir: work, project: "demo" })).toEqual({
+      expect(await post(`${url}/api/tasks`, { type: "investigator", description: "  # First\n\nDo it.  ", dir: work, project: "demo" })).toEqual({
         status: 200,
         body: { id: 1, project: "demo", state: "backlog" },
       });
       expect(
-        (await post(`${url}/api/tasks`, { description: "Second", dir: work, model: "haiku", state: "ready" })).body,
+        (await post(`${url}/api/tasks`, { type: "investigator", description: "Second", dir: work, model: "haiku", state: "ready" })).body,
       ).toEqual({ id: 2, project: "default", state: "ready" });
       expect(snapshot()).toEqual([
         { id: 1, project: "demo", state: "backlog", dir: work, model: null, description: "# First\n\nDo it.", sessionId: null },
@@ -1300,13 +1303,13 @@ describe("the actions' API", () => {
     it("takes a title, which names the task on the board, its page and the Attention screen; refuses one too long", async () => {
       const url = await serve();
       const long = "A sentence that goes on well past the eighty characters a title may hold, and then some more.";
-      expect((await post(`${url}/api/tasks`, { title: "  Short name ", description: `${long}\n\nDo it.`, dir: work })).status).toBe(200);
-      expect((await post(`${url}/api/tasks`, { description: `${long}\n\nDo it.`, dir: work })).status).toBe(200);
+      expect((await post(`${url}/api/tasks`, { type: "investigator", title: "  Short name ", description: `${long}\n\nDo it.`, dir: work })).status).toBe(200);
+      expect((await post(`${url}/api/tasks`, { type: "investigator", description: `${long}\n\nDo it.`, dir: work })).status).toBe(200);
       const cards = (await get(`${url}/api/tasks`)).body as { id: number; title: string }[];
       expect(cards.map((c) => c.title)).toEqual(["Short name", `${long.slice(0, 79)}…`]);
       expect((await get(`${url}/api/tasks/1`)).body).toMatchObject({ title: "Short name", givenTitle: "Short name" });
       expect((await get(`${url}/api/tasks/2`)).body).toMatchObject({ title: `${long.slice(0, 79)}…`, givenTitle: null });
-      expect(await post(`${url}/api/tasks`, { title: "x".repeat(81), description: "d", dir: work })).toEqual({
+      expect(await post(`${url}/api/tasks`, { type: "investigator", title: "x".repeat(81), description: "d", dir: work })).toEqual({
         status: 400,
         body: { error: "The title has 81 characters. A task's title is one line of at most 80 characters." },
       });
@@ -1315,7 +1318,7 @@ describe("the actions' API", () => {
 
     it("changes and removes the title of a task with POST /api/tasks/<number>/edit, started or not", async () => {
       const url = await serve();
-      await post(`${url}/api/tasks`, { description: "First line\n\nrest", dir: work, state: "ready" });
+      await post(`${url}/api/tasks`, { type: "investigator", description: "First line\n\nrest", dir: work, state: "ready" });
       withDb((db) => claimNextReadyTask(db));
       expect((await post(`${url}/api/tasks/1/edit`, { title: "Named" })).status).toBe(200);
       expect((await get(`${url}/api/tasks/1`)).body).toMatchObject({ title: "Named", givenTitle: "Named", description: "First line\n\nrest" });
@@ -1328,7 +1331,7 @@ describe("the actions' API", () => {
 
     it("takes ~/ as the developer's home", async () => {
       const url = await serve();
-      const { status, body } = await post(`${url}/api/tasks`, { description: "At home", dir: "~/" });
+      const { status, body } = await post(`${url}/api/tasks`, { type: "investigator", description: "At home", dir: "~/" });
       expect(status).toBe(200);
       expect(withDb((db) => getTask(db, body.id).dir)).toBe(homedir());
     });
@@ -1340,7 +1343,7 @@ describe("the actions' API", () => {
       });
       writeFileSync(join(work, "file.txt"), "");
       const url = await serve();
-      const create = (body: unknown) => post(`${url}/api/tasks`, body);
+      const create = (body: object) => post(`${url}/api/tasks`, { type: "investigator", ...body });
       const missing = join(work, "missing");
 
       expect(await create({ description: "  \n", dir: work })).toEqual({
@@ -1391,21 +1394,26 @@ describe("the actions' API", () => {
       execFileSync("git", ["init", "-q", repo]);
       const url = await serve();
       expect((await post(`${url}/api/tasks`, { description: "typed", dir: repo, type: "builder" })).status).toBe(200);
-      expect((await post(`${url}/api/tasks`, { description: "untyped", dir: work })).status).toBe(200);
-      expect((await get(`${url}/api/tasks`)).body.map((t: { type: string | null }) => t.type)).toEqual(["builder", null]);
+      expect((await post(`${url}/api/tasks`, { type: "investigator", description: "why?", dir: work })).status).toBe(200);
+      expect((await get(`${url}/api/tasks`)).body.map((t: { type: string }) => t.type)).toEqual(["builder", "investigator"]);
       expect((await get(`${url}/api/tasks/1`)).body.type).toBe("builder");
-      expect((await post(`${url}/api/tasks/1/edit`, { type: null })).status).toBe(200);
-      expect(withDb((db) => getTask(db, 1).type)).toBeNull();
+      expect((await post(`${url}/api/tasks/1/edit`, { type: "fixer" })).status).toBe(200);
+      expect(withDb((db) => getTask(db, 1).type)).toBe("fixer");
+      expect((await post(`${url}/api/tasks/1/edit`, { type: null })).status).toBe(400);
       expect((await post(`${url}/api/tasks/1/edit`, { type: "builder" })).status).toBe(200);
       withDb((db) => db.exec("UPDATE tasks SET started_at = '2026-12-02T00:00:00.000Z' WHERE id = 1"));
-      expect(await post(`${url}/api/tasks/1/edit`, { type: null })).toEqual({
+      expect(await post(`${url}/api/tasks/1/edit`, { type: "fixer" })).toEqual({
         status: 409,
         body: { error: "Task 1 has started, so its type can no longer change: its agent follows the routine the type chose." },
       });
     });
 
-    it("refuses an unknown type and builder outside a repository with the core's message", async () => {
+    it("refuses a task with no type, an unknown type and builder outside a repository with the core's message", async () => {
       const url = await serve();
+      expect(await post(`${url}/api/tasks`, { description: "x", dir: work })).toEqual({
+        status: 400,
+        body: { error: "A task needs a type. The types are: builder, fixer, investigator, designer, lead." },
+      });
       expect(await post(`${url}/api/tasks`, { description: "x", dir: work, type: "nonsense" })).toEqual({
         status: 400,
         body: { error: '"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer, lead.' },
@@ -1423,9 +1431,9 @@ describe("the actions' API", () => {
       mkdirSync(other);
       withDb((db) => {
         addProject(db, "demo");
-        createTask(db, "a", work, undefined, "backlog", "demo");
-        createTask(db, "b", other, undefined, "backlog", "demo");
-        createTask(db, "c", home, undefined, "backlog");
+        createTask(db, "a", work, "investigator", undefined, "backlog", "demo");
+        createTask(db, "b", other, "investigator", undefined, "backlog", "demo");
+        createTask(db, "c", home, "investigator", undefined, "backlog");
       });
       const url = await serve();
       expect(await get(`${url}/api/dirs?project=demo`)).toEqual({ status: 200, body: [other, work] });
@@ -1437,7 +1445,7 @@ describe("the actions' API", () => {
 
   describe("the task actions", () => {
     it("makes a Backlog task ready", async () => {
-      const id = withDb((db) => createTask(db, "Waiting", work, undefined, "backlog").id);
+      const id = withDb((db) => createTask(db, "Waiting", work, "investigator", undefined, "backlog").id);
       const url = await serve();
       expect(await post(`${url}/api/tasks/${id}/ready`, {})).toEqual({
         status: 200,
@@ -1446,14 +1454,14 @@ describe("the actions' API", () => {
     });
 
     it("drops a task with drop: true", async () => {
-      const id = withDb((db) => createTask(db, "Abandoned", work, undefined, "backlog").id);
+      const id = withDb((db) => createTask(db, "Abandoned", work, "investigator", undefined, "backlog").id);
       const url = await serve();
       expect((await post(`${url}/api/tasks/${id}/close`, { drop: true })).body).toEqual({ id, project: "default", state: "dropped" });
     });
 
     it("retries a Failed task, keeping its session, or from scratch with fresh: true", async () => {
       const ids = withDb((db) => {
-        const ids = [createTask(db, "One", work).id, createTask(db, "Two", work).id];
+        const ids = [createTask(db, "One", work, "investigator").id, createTask(db, "Two", work, "investigator").id];
         for (const id of ids) {
           claimNextReadyTask(db);
           db.prepare("UPDATE tasks SET session_id = ? WHERE id = ?").run(`session-${id}`, id);
@@ -1471,7 +1479,7 @@ describe("the actions' API", () => {
     it("moves a task to another project", async () => {
       const id = withDb((db) => {
         addProject(db, "demo");
-        return createTask(db, "Moving", work, undefined, "backlog", "demo").id;
+        return createTask(db, "Moving", work, "investigator", undefined, "backlog", "demo").id;
       });
       const url = await serve();
       expect((await post(`${url}/api/tasks/${id}/move`, { project: "default" })).body).toEqual({
@@ -1482,7 +1490,7 @@ describe("the actions' API", () => {
     });
 
     it("changes a task's model, and clears it with null", async () => {
-      const id = withDb((db) => createTask(db, "Thinking", work, "sonnet", "backlog").id);
+      const id = withDb((db) => createTask(db, "Thinking", work, "investigator", "sonnet", "backlog").id);
       const url = await serve();
       expect(await post(`${url}/api/tasks/${id}/edit`, { model: " opus " })).toEqual({
         status: 200,
@@ -1499,7 +1507,7 @@ describe("the actions' API", () => {
     });
 
     it("changes a task's description, alone or with its model", async () => {
-      const id = withDb((db) => createTask(db, "Old", work, "sonnet", "backlog").id);
+      const id = withDb((db) => createTask(db, "Old", work, "investigator", "sonnet", "backlog").id);
       const url = await serve();
       expect(await post(`${url}/api/tasks/${id}/edit`, { description: " New \n" })).toEqual({
         status: 200,
@@ -1521,7 +1529,7 @@ describe("the actions' API", () => {
       const three = () =>
         withDb((db) => {
           addProject(db, "demo");
-          for (const project of [undefined, "demo", undefined]) createTask(db, "A task", work, undefined, "backlog", project);
+          for (const project of [undefined, "demo", undefined]) createTask(db, "A task", work, "investigator", undefined, "backlog", project);
         });
       const dependencies = (id: number) => withDb((db) => listDependencies(db, id).map((d) => d.id));
 
@@ -1574,7 +1582,7 @@ describe("the actions' API", () => {
       it("is on the create route too: a refused dependency creates no task", async () => {
         three();
         const url = await serve();
-        const create = (dependsOn: unknown) => post(`${url}/api/tasks`, { description: "Next", dir: work, state: "ready", dependsOn });
+        const create = (dependsOn: unknown) => post(`${url}/api/tasks`, { type: "investigator", description: "Next", dir: work, state: "ready", dependsOn });
         expect(await create(["99"])).toEqual({ status: 404, body: { error: "Task 99 does not exist." } });
         expect(await create(["demo#1"])).toEqual({ status: 400, body: { error: "Task 1 is default#1, not demo#1." } });
         expect((await create([1])).status).toBe(400);
@@ -1588,8 +1596,8 @@ describe("the actions' API", () => {
       const ids = withDb((db) => {
         addProject(db, "old");
         archiveProject(db, "old");
-        const ready = createTask(db, "Ready", work).id;
-        const backlog = createTask(db, "Waiting", work, undefined, "backlog").id;
+        const ready = createTask(db, "Ready", work, "investigator").id;
+        const backlog = createTask(db, "Waiting", work, "investigator", undefined, "backlog").id;
         return { ready, backlog };
       });
       const url = await serve();
@@ -1643,14 +1651,14 @@ describe("the actions' API", () => {
   it("protects every new route: a request from another site, without proof, not JSON, or for another host changes nothing", async () => {
     const { id, base } = withDb((db) => {
       addProject(db, "demo");
-      const base = createTask(db, "The base", work, undefined, "backlog").id;
-      return { base, id: createTask(db, "Waiting", work, undefined, "backlog", undefined, [base]).id };
+      const base = createTask(db, "The base", work, "investigator", undefined, "backlog").id;
+      return { base, id: createTask(db, "Waiting", work, "investigator", undefined, "backlog", undefined, [base]).id };
     });
     const url = await serve();
     const { host, port } = new URL(url);
     const before = snapshot();
     const routes = [
-      { path: "/api/tasks", body: JSON.stringify({ description: "From elsewhere", dir: work }) },
+      { path: "/api/tasks", body: JSON.stringify({ description: "From elsewhere", dir: work, type: "investigator" }) },
       { path: `/api/tasks/${id}/ready`, body: "{}" },
       { path: `/api/tasks/${id}/close`, body: JSON.stringify({ drop: true }) },
       { path: `/api/tasks/${id}/retry`, body: "{}" },
@@ -1689,7 +1697,7 @@ describe("the actions' API", () => {
   });
 
   it("changes nothing on GET: the action addresses answer only to POST", async () => {
-    const id = withDb((db) => createTask(db, "Waiting", work, undefined, "backlog").id);
+    const id = withDb((db) => createTask(db, "Waiting", work, "investigator", undefined, "backlog").id);
     const url = await serve();
     const before = snapshot();
     for (const action of ["ready", "retry", "move", "edit"]) {
@@ -1730,7 +1738,7 @@ describe("the docs' API", () => {
     return withDb((db) => {
       addProject(db, "demo");
       addProject(db, "old");
-      const task = createTask(db, "A task", work, undefined, "backlog", "demo").id;
+      const task = createTask(db, "A task", work, "investigator", undefined, "backlog", "demo").id;
       const rules = addDoc(db, { project: "demo" }, "House rules", "# Rules\n\nBe kind.").id;
       const glossary = writeAgentDoc(db, task, "project", "Glossary", "- term").doc.id;
       const plan = writeAgentDoc(db, task, "task", "Plan", "1. step").doc.id;
@@ -1978,7 +1986,7 @@ describe("the projects' API", () => {
     withDb((db) => {
       addProject(db, "demo");
       addProject(db, "old");
-      createTask(db, "Open", work, undefined, "backlog", "demo");
+      createTask(db, "Open", work, "investigator", undefined, "backlog", "demo");
       archiveProject(db, "old");
     });
     const url = await serve();
@@ -2022,7 +2030,7 @@ describe("the projects' API", () => {
     const id = withDb((db) => {
       addProject(db, "demo");
       addProject(db, "other");
-      return createTask(db, "Stays", work, undefined, "backlog", "demo").id;
+      return createTask(db, "Stays", work, "investigator", undefined, "backlog", "demo").id;
     });
     const url = await serve();
     expect(await post(`${url}/api/projects/demo/rename`, { name: "shop" })).toEqual({
@@ -2049,7 +2057,7 @@ describe("the projects' API", () => {
   it("archives and restores a project, and refuses what the core refuses", async () => {
     const id = withDb((db) => {
       addProject(db, "demo");
-      return createTask(db, "Open", work, undefined, "backlog", "demo").id;
+      return createTask(db, "Open", work, "investigator", undefined, "backlog", "demo").id;
     });
     const url = await serve();
     expect(await post(`${url}/api/projects/demo/archive`, {})).toEqual({
@@ -2091,7 +2099,7 @@ describe("the projects' API", () => {
       addProject(db, "empty");
       addProject(db, "tasks");
       addProject(db, "docs");
-      closeTask(db, createTask(db, "Closed", work, undefined, "backlog", "tasks").id, "done");
+      closeTask(db, createTask(db, "Closed", work, "investigator", undefined, "backlog", "tasks").id, "done");
       addDoc(db, { project: "docs" }, "Notes", "Some notes.");
     });
     const url = await serve();
@@ -2172,7 +2180,7 @@ describe("talking to a task from the page", () => {
   };
   /** A task whose agent is at work. */
   const working = (db: DatabaseSync, description = "Working") => {
-    const id = createTask(db, description, work).id;
+    const id = createTask(db, description, work, "investigator").id;
     expect(claimNextReadyTask(db)?.id).toBe(id);
     return id;
   };
@@ -2189,7 +2197,7 @@ describe("talking to a task from the page", () => {
 
   it("gives each task's situation, so that the page can say what a message will do", async () => {
     const ids = withDb((db) => {
-      const backlog = createTask(db, "Backlog", work, undefined, "backlog").id;
+      const backlog = createTask(db, "Backlog", work, "investigator", undefined, "backlog").id;
       const doing = working(db);
       const pausing = working(db);
       requestPause(db, pausing);
@@ -2198,7 +2206,7 @@ describe("talking to a task from the page", () => {
       pauseTask(db, paused);
       const asking = working(db);
       askDeveloper(db, asking, "Which?");
-      const closed = createTask(db, "Closed", work, undefined, "backlog").id;
+      const closed = createTask(db, "Closed", work, "investigator", undefined, "backlog").id;
       closeTask(db, closed, "done");
       return { backlog, doing, pausing, paused, asking, closed };
     });
@@ -2254,7 +2262,7 @@ describe("talking to a task from the page", () => {
   });
 
   it("sends a message now to a working agent: kept as urgent, the task still Doing", async () => {
-    const ids = withDb((db) => ({ doing: working(db), backlog: createTask(db, "Later", work, undefined, "backlog").id }));
+    const ids = withDb((db) => ({ doing: working(db), backlog: createTask(db, "Later", work, "investigator", undefined, "backlog").id }));
     const url = await serve();
     expect(await post(`${url}/api/tasks/${ids.doing}/messages`, { text: "stop that", now: true })).toEqual({
       status: 200,
@@ -2305,10 +2313,10 @@ describe("talking to a task from the page", () => {
 
   it("refuses to pause with the core's own message, and changes nothing", async () => {
     const ids = withDb((db) => {
-      const backlog = createTask(db, "Backlog", work, undefined, "backlog").id;
+      const backlog = createTask(db, "Backlog", work, "investigator", undefined, "backlog").id;
       const asking = working(db);
       askDeveloper(db, asking, "Which?");
-      const closed = createTask(db, "Closed", work, undefined, "backlog").id;
+      const closed = createTask(db, "Closed", work, "investigator", undefined, "backlog").id;
       closeTask(db, closed, "dropped");
       return { backlog, asking, closed };
     });
@@ -2356,9 +2364,9 @@ describe("a lead and its slices, in the API (ADR 0010, task 137)", () => {
 
   it("leaves an ask with its lead out of GET /api/asks until it is passed on, and says who answered and what was recommended", async () => {
     const ids = withDb((db) => {
-      const lead = createTask(db, "lead the tags", work, undefined, "ready", undefined, [], "lead").id;
+      const lead = createTask(db, "lead the tags", work, "lead").id;
       expect(claimNextReadyTask(db)?.id).toBe(lead);
-      const slice = core.createTaskForAgent(db, lead, { title: "Add a tag", description: "the contract" }).id;
+      const slice = core.createTaskForAgent(db, lead, { title: "Add a tag", description: "the contract", type: "investigator" }).id;
       core.readyTask(db, slice);
       askDeveloper(db, lead, "waiting for the slice", "waiting");
       expect(claimNextReadyTask(db)?.id).toBe(slice);

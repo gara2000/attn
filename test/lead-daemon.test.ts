@@ -96,7 +96,7 @@ const said = (text: string) => () => lines.some((l) => l.includes(text));
 // One agent at a time, so the runs come in a known order. Task 1 is the lead, task 2 its slice.
 async function start(runs: object[]): Promise<void> {
   process.env.FAKE_AGENT_RUNS = JSON.stringify(runs);
-  inDb((db) => createTask(db, "lead the tags", work, undefined, "ready", undefined, [], "lead"));
+  inDb((db) => createTask(db, "lead the tags", work, "lead"));
   const started = await startDaemon({ pollMs: 20, pullRequestCheckMs: 60_000, print: (l) => lines.push(l), maxAgents: 1, noAskRetries: 0 });
   if ("alreadyRunning" in started) throw new Error("daemon already running");
   daemon = started.daemon;
@@ -104,7 +104,7 @@ async function start(runs: object[]): Promise<void> {
 /** The lead's first run: it creates its slice, releases it, and waits. */
 const SCOPED = {
   calls: [
-    { name: "create_task", arguments: { title: "Add a tag", description: "the contract" } },
+    { name: "create_task", arguments: { title: "Add a tag", description: "the contract", type: "investigator" } },
     { name: "ready_task", arguments: { task: 2 } },
   ],
   ask: "waiting for #2",
@@ -122,7 +122,7 @@ describe("a lead and its slice, with the daemon", () => {
         ask: "waiting for #2",
         askKind: "waiting",
       },
-      { ask: "done", askKind: "handback" },
+      { ask: "And the width?" },
     ]);
     await until(said("Task 2: waiting for its lead, task 1 (ask 2-1)"), "the slice to ask");
     await until(ended(3), "the lead to answer");
@@ -142,8 +142,8 @@ describe("a lead and its slice, with the daemon", () => {
     expect(inDb((db) => listConversation(db, 1).filter((m) => m.kind === "note").map((m) => m.body))).toEqual([
       "Answered default#2: spaces (Brief, Decisions, line 2).",
     ]);
-    // The slice's hand-back is with its lead again; the developer was never asked nor notified.
-    await until(said("Task 2: waiting for its lead, task 1 (ask 2-2)"), "the slice to hand back");
+    // The slice's next ask is with its lead again; the developer was never asked nor notified.
+    await until(said("Task 2: waiting for its lead, task 1 (ask 2-2)"), "the slice to ask again");
     expect(inDb((db) => listOpenAsks(db))).toEqual([]);
     expect(lines.some((l) => l.includes("waiting for the developer"))).toBe(false);
     await new Promise((r) => setTimeout(r, 200));

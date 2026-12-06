@@ -31,7 +31,7 @@ test("the page shows the board and the status, and follows changes made from the
 
   // A task created from the CLI appears as a card in its column.
   sw("project", "add", "demo");
-  sw("task", "create", "--backlog", "--project", "demo", "Waiting in the backlog");
+  sw("task", "create", "--type", "investigator", "--backlog", "--project", "demo", "Waiting in the backlog");
   const backlog = page.getByRole("region", { name: "Backlog" });
   await expect(backlog.getByRole("listitem")).toHaveCount(1, { timeout: 5_000 });
   await expect(backlog.getByRole("listitem")).toContainText("demo#1");
@@ -60,7 +60,7 @@ test("the page shows the board and the status, and follows changes made from the
   const version = spawnSync(process.execPath, [CLI, "--version"], { encoding: "utf8" }).stdout.trim();
   await expect(page.getByText(version)).toBeVisible();
   await expect(page.getByText("No open tasks.")).toBeVisible();
-  sw("task", "create", "--backlog", "Another one");
+  sw("task", "create", "--type", "investigator", "--backlog", "Another one");
   await expect(page.getByRole("listitem")).toHaveText("backlog 1", { timeout: 5_000 });
   expect(await kept()).toBe(true);
 

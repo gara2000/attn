@@ -64,7 +64,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   project: "demo",
   state: "attention",
   stateSince: ago(5),
-  triage: false, type: null,
+  triage: false, type: "builder",
   filedBy: null, seen: 0,
   dependsOn: [], neededBy: [], heldBy: [], approved: false, withLead: null, leadWaiting: false,
   createdAt: ago(600),
@@ -155,12 +155,9 @@ describe("Task", () => {
     expect(document.querySelector("[data-field='state']")!.textContent).toContain("paused");
   });
 
-  it("shows a typed task's type beside its state, and nothing for an untyped one", () => {
-    renderTask(detail({ type: "builder" }));
-    expect(document.querySelector("header [data-field=type]")?.textContent).toBe("builder");
-    cleanup();
-    renderTask(detail());
-    expect(document.querySelector("[data-field=type]")).toBeNull();
+  it("shows the task's type beside its state", () => {
+    renderTask(detail({ type: "designer" }));
+    expect(document.querySelector("header [data-field=type]")?.textContent).toBe("designer");
   });
 
   it("marks a triage task beside its state with a link to the task that filed it, and no other", () => {
@@ -1094,7 +1091,7 @@ describe("TaskView", () => {
 
   it("is reached by clicking a card, and goes back to the board with the project still chosen", async () => {
     const cards: TaskCard[] = [
-      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, type: null, filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, mergeQueue: null, mergePlace: null },
+      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, mergeQueue: null, mergePlace: null },
     ];
     const view = renderAt("/?project=demo&closed=1", (url) =>
       url.pathname === "/api/projects"

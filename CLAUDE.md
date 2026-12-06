@@ -64,7 +64,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A task can have a title (`task create --title "<title>"`; `task edit <task-id> --title "<title>"` or `--no-title`, at any time while it is open).
   The limit is `MAX_TASK_TITLE` in `src/core/index.ts`, and the same number in the store's CHECK.
   What names a task in every list, card and heading is `taskName` in `src/core/index.ts`: its title, else the first line of its description, cut.
-- A task can have a type (`task create --type builder`; `task edit <task-id> --type <name>` or `--no-type`, until it first starts).
+- Every task has a type (`task create --type builder`, required; `task edit <task-id> --type <name>`, until it first starts; there is no `--no-type`).
   The types are in `src/core/task-types.ts`, the last three working in a worktree with no branch, removed with whatever is in it when the task closes:
   - `builder`
   - `fixer`
@@ -99,8 +99,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `ask` (`mcp__switch__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires; its kind `waiting` is a lead's, which Switch answers itself when a slice asks)
   - `pull_request` (`mcp__switch__pull_request`, registers a pull request link on the calling task)
   - the docs tools `doc_write`, `doc_read`, `doc_list` (`mcp__switch__doc_*`, reaching the calling task's project)
-  - `create_task` (`mcp__switch__create_task`, creates a Backlog task recording the calling task as its creator; `title` names it, required; `depends_on` lists the numbers of the tasks it depends on, `type` its type)
-  - `file_triage` (`mcp__switch__file_triage`, files a Backlog task marked triage from a title and a description alone; when the description is close to an open triage task it files nothing and names it, unless `confirm` is true)
+  - `create_task` (`mcp__switch__create_task`, creates a Backlog task recording the calling task as its creator; `title` names it, required; `depends_on` lists the numbers of the tasks it depends on, `type` its type, required)
+  - `file_triage` (`mcp__switch__file_triage`, files a Backlog task marked triage from a title, a description and a type, required; when the description is close to an open triage task it files nothing and names it, unless `confirm` is true)
   - `triage_list`, `triage_read` and `triage_seen` (`mcp__switch__triage_*`: the open triage tasks of every project, one in full, and a sighting added to one, a note in its conversation recording the calling task, from which the count of sightings is worked out)
   - `task_list` and `task_read` (`mcp__switch__task_*`: the tasks of the calling task's project, open ones or with `closed` all, and one in full, in any state)
   - `edit_task` (`mcp__switch__edit_task`, changes an open task of the calling task's project: its description, title, model, type and dependencies, under the rules of `task edit`; `null` clears a field, `depends_on: []` the list)

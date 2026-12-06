@@ -11,9 +11,9 @@ const SIXTY = Array.from({ length: 60 }, (_, i) => `Row ${i + 1} of sixty.`).joi
 test.beforeAll(async () => {
   daemon = await startSwitch({ FAKE_AGENT_ASK: "Ready to go?" });
   const long = Array.from({ length: 120 }, (_, i) => `Line ${i + 1} of a long description.`).join("\n\n");
-  id = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--backlog", `# Long task\n\n${long}`))![1]);
+  id = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--type", "investigator", "--backlog", `# Long task\n\n${long}`))![1]);
   // Started at once: its agent asks, and the task is in Attention. Each row is a paragraph's line of its own.
-  asked = Number(/#(\d+)/.exec(daemon.sw("task", "create", SIXTY.replaceAll("\n", "\n\n")))![1]);
+  asked = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--type", "investigator", SIXTY.replaceAll("\n", "\n\n")))![1]);
 });
 test.afterAll(() => daemon.stop());
 
@@ -92,7 +92,7 @@ test("a long description on a Backlog task is shown whole, with Show less", asyn
 
 test("actions are grouped: one filled next step, closing under it, project and model edited in the details", async ({ page }) => {
   daemon.sw("project", "add", "elsewhere");
-  const n = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--backlog", "Grouped actions"))![1]);
+  const n = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--type", "investigator", "--backlog", "Grouped actions"))![1]);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${daemon.url}/tasks/${n}`);
   const rail = page.getByRole("complementary", { name: "Task rail" });

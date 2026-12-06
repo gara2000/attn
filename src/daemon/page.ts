@@ -107,6 +107,7 @@ import {
   TASK_TYPES,
   deliverableName,
   TaskTypeFixedError,
+  TaskTypeRequiredError,
   TypeNeedsRepositoryError,
   TaskTitleError,
   UnknownTaskTypeError,
@@ -185,8 +186,8 @@ export interface TaskCard {
   folder: string | null;
   /** The model chosen for the task (`create`, `edit`); null when none is. */
   model: string | null;
-  /** The task's type (`GET /api/types`); null when it has none. */
-  type: string | null;
+  /** The task's type (`GET /api/types`). */
+  type: string;
   /** When the task entered its state, as an ISO timestamp (UTC). */
   stateSince: string;
   /** Filed by an agent with `file_triage`. */
@@ -335,8 +336,8 @@ export interface TaskDetail {
   state: TaskState;
   /** When the task entered its state, as an ISO timestamp (UTC). */
   stateSince: string;
-  /** The task's type; null when it has none. */
-  type: string | null;
+  /** The task's type. */
+  type: string;
   /** Filed by an agent with `file_triage`. */
   triage: boolean;
   /** The task whose agent filed this triage task; null for a task that is not triage. */
@@ -554,7 +555,7 @@ export type DeleteDocRequest = z.infer<typeof DeleteDocRequest>;
  * The body of `POST /api/tasks`, as `switch task create` takes it. `dir` is an
  * absolute path (a leading `~/` is the developer's home); `project` left out is
  * the default project, `model` left out is no choice, `state` left out is Backlog.
- * `dependsOn` names the tasks it depends on, each `25` or `default#25`; `type` left out is no type.
+ * `dependsOn` names the tasks it depends on, each `25` or `default#25`; `type` is required (left out, refused with the list of types).
  */
 export const CreateRequest = z.object({
   title: z.string().optional(),
@@ -590,15 +591,15 @@ export type MoveRequest = z.infer<typeof MoveRequest>;
 
 /**
  * The body of `POST /api/tasks/<number>/edit`, as `switch task edit`: the model to run on
- * from the next run (null for the default), the new description, its type (null for none,
- * only until it first starts), or several; left out, unchanged.
+ * from the next run (null for the default), the new description, its type (only until it
+ * first starts), or several; left out, unchanged.
  */
 export const EditTaskRequest = z
   .object({
     model: z.string().nullable().optional(),
     title: z.string().nullable().optional(),
     description: z.string().optional(),
-    type: z.string().nullable().optional(),
+    type: z.string().optional(),
   })
   .refine((r) => r.model !== undefined || r.title !== undefined || r.description !== undefined || r.type !== undefined);
 export type EditTaskRequest = z.infer<typeof EditTaskRequest>;
@@ -774,6 +775,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof ProjectNameError ||
     err instanceof SelfDependencyError ||
     err instanceof UnknownTaskTypeError ||
+    err instanceof TaskTypeRequiredError ||
     err instanceof TypeNeedsRepositoryError ||
     err instanceof TaskTitleError ||
     err instanceof TaskNameError
@@ -1079,7 +1081,7 @@ export function pageApp(
       return c.json({ error: `${dir.trim() || "The directory"}: give the directory as an absolute path, starting with / or ~/.` } satisfies ErrorResponse, 400);
     }
     try {
-      return changed(createTask(db, description, absolute, model, state, project, dependsOn.map((d) => namedTask(db, d)), type, title));
+      return changed(createTask(db, description, absolute, type, model, state, project, dependsOn.map((d) => namedTask(db, d)), title));
     } catch (err) {
       return refused(err);
     }

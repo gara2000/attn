@@ -14,7 +14,7 @@ let plan: number;
 test.beforeAll(async () => {
   daemon = await startSwitch({ FAKE_AGENT_ASK: "Is the plan right?" });
   const long = Array.from({ length: 80 }, (_, i) => `Line ${i + 1} of a long description.`).join("\n\n");
-  id = Number(/#(\d+)/.exec(daemon.sw("task", "create", `# Viewer task\n\n${long}`))![1]);
+  id = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--type", "investigator", `# Viewer task\n\n${long}`))![1]);
   const dir = mkdtempSync(join(tmpdir(), "switch-e2e-viewer-"));
   try {
     const body = Array.from({ length: 150 }, (_, i) => `Step ${i + 1} of the plan.`).join("\n\n");

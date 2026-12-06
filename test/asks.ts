@@ -17,16 +17,19 @@ export const ASKS_TABLE = `CREATE TABLE asks (
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
 /**
- * Takes a database at the current version back to before step 34, which rebuilt messages for a lead's `waiting` ask and added
+ * Takes a database at the current version back to before step 35, which rebuilt messages for a lead's `waiting` ask and added
  * what a lead writes (passed_at, recommendation, answered_by) and the table of its events: all but the wider CHECK is undone.
  */
 export const BEFORE_LEAD = `DROP TABLE lead_events; DROP TRIGGER messages_passed_once; DROP TRIGGER messages_fixed;
   ALTER TABLE messages DROP COLUMN recommendation; ALTER TABLE messages DROP COLUMN passed_at; ALTER TABLE messages DROP COLUMN answered_by;
   CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions, urgent, resumes, seen_by ON messages
-  BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END; PRAGMA user_version = 33;`;
+  BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END; PRAGMA user_version = 34;`;
+
+/** Takes a database at the current version back to before step 34, which gave every task a type and refuses a task without one. */
+export const BEFORE_EVERY_TYPED = `${BEFORE_LEAD} DROP TRIGGER tasks_type_insert; DROP TRIGGER tasks_type_update; PRAGMA user_version = 33;`;
 
 /** Takes a database at the current version back to before step 33, which renamed the types after roles: its tasks get the old names back. */
-export const BEFORE_ROLE_NAMES = `${BEFORE_LEAD} UPDATE tasks SET type = CASE type
+export const BEFORE_ROLE_NAMES = `${BEFORE_EVERY_TYPED} UPDATE tasks SET type = CASE type
     WHEN 'builder' THEN 'feature' WHEN 'fixer' THEN 'bugfix' WHEN 'investigator' THEN 'investigation' WHEN 'designer' THEN 'design' END
   WHERE type IN ('builder', 'fixer', 'investigator', 'designer'); PRAGMA user_version = 32;`;
 

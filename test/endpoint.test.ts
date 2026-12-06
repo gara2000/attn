@@ -57,6 +57,7 @@ import {
   FILE_TRIAGE_DESCRIPTION,
   MODEL_ARGUMENT_DESCRIPTION,
   TITLE_ARGUMENT_DESCRIPTION,
+  TYPE_ARGUMENT_DESCRIPTION,
   MODEL_CHOICE,
   TRIAGE_LIST_DESCRIPTION,
   TRIAGE_READ_DESCRIPTION,
@@ -117,8 +118,11 @@ afterEach(async () => {
 
 const url = () => `http://127.0.0.1:${endpoint.port}/mcp`;
 
+// A builder task, Doing, in home/code, marked as a git repository (the core only looks
+// for .git), so that it may register pull requests.
 function doingTask(description: string): number {
-  createTask(db, description, home);
+  mkdirSync(join(home, "code", ".git"), { recursive: true });
+  createTask(db, description, join(home, "code"), "builder");
   return claimNextReadyTask(db)!.id;
 }
 
@@ -225,22 +229,26 @@ describe("tool endpoint", () => {
     expect(Object.keys(tools[7]!.inputSchema.properties ?? {})).toEqual([]);
     expect(tools[7]!.inputSchema.additionalProperties).toBe(false);
     expect(tools[6]!.description).toBe(FILE_TRIAGE_DESCRIPTION);
-    expect(Object.keys(tools[6]!.inputSchema.properties ?? {})).toEqual(["title", "description", "model", "confirm"]);
+    expect(Object.keys(tools[6]!.inputSchema.properties ?? {})).toEqual(["title", "description", "type", "model", "confirm"]);
     expect(tools[6]!.inputSchema.properties!.title).toMatchObject({ type: "string", description: TITLE_ARGUMENT_DESCRIPTION });
     expect(tools[6]!.inputSchema.properties!.model).toMatchObject({ type: "string", description: MODEL_ARGUMENT_DESCRIPTION });
     // Both tools ask the agent to choose the new task's model rather than keep the default.
+    // Both take a type, required: there is no task without one.
+    for (const t of [tools[5]!, tools[6]!]) {
+      expect(t.inputSchema.properties!.type).toMatchObject({ type: "string", description: TYPE_ARGUMENT_DESCRIPTION });
+    }
     for (const t of [tools[5]!, tools[6]!]) {
       expect(t.description).toContain(MODEL_CHOICE);
       expect(t.description).toMatch(/haiku.*sonnet.*opus/);
     }
-    expect(tools[6]!.inputSchema.required).toEqual(["title", "description"]);
+    expect(tools[6]!.inputSchema.required).toEqual(["title", "description", "type"]);
     expect(tools[6]!.inputSchema.additionalProperties).toBe(false);
     expect(tools[5]!.description).toBe(createTaskDescription(id));
     expect(Object.keys(tools[5]!.inputSchema.properties ?? {})).toEqual(["title", "description", "project", "dir", "model", "depends_on", "type"]);
     expect(tools[5]!.inputSchema.properties!.title).toMatchObject({ type: "string", description: TITLE_ARGUMENT_DESCRIPTION });
     expect(tools[5]!.inputSchema.properties!.model).toMatchObject({ type: "string", description: MODEL_ARGUMENT_DESCRIPTION });
     expect(tools[5]!.inputSchema.properties!.depends_on).toMatchObject({ type: "array", items: { type: "integer" } });
-    expect(tools[5]!.inputSchema.required).toEqual(["title", "description"]);
+    expect(tools[5]!.inputSchema.required).toEqual(["title", "description", "type"]);
     expect(tools[5]!.inputSchema.additionalProperties).toBe(false);
     expect(tools[2]!.description).toBe(DOC_WRITE_DESCRIPTION);
     expect(Object.keys(tools[2]!.inputSchema.properties ?? {})).toEqual(["title", "body", "scope", "folder"]);
@@ -342,8 +350,8 @@ describe("tool endpoint", () => {
     await client.close();
   });
 
-  it("refuses a pull request on an investigator as a tool error, saying it hands back a doc", async () => {
-    createTask(db, "why?", home, undefined, "ready", undefined, [], "investigator");
+  it("refuses a pull request on an investigation as a tool error, saying it hands back a doc", async () => {
+    createTask(db, "why?", home, "investigator", undefined, "ready");
     const id = claimNextReadyTask(db)!.id;
     const client = await connect(endpoint.issueToken(id));
     const bad = await client.callTool({ name: "pull_request", arguments: { url: "https://github.com/acme/widgets/pull/7" } });
@@ -370,6 +378,7 @@ describe("tool endpoint", () => {
   it("records the kind given, question when none is", async () => {
     for (const kind of [undefined, "question", "plan", "handback"] as const) {
       const client = await connect(endpoint.issueToken(doingTask(`asks ${kind}`)));
+      if (kind === "handback") await client.callTool({ name: "pull_request", arguments: { url: "https://github.com/o/r/pull/1" } });
       const result = await client.callTool({ name: "ask", arguments: kind ? { question: "q", kind } : { question: "q" } });
       expect(result.isError).toBeFalsy();
       await client.close();
@@ -424,9 +433,9 @@ describe("tool endpoint", () => {
     // Task 1 (the caller) and task 2 in demo; task 3 in default.
     async function setUp(): Promise<Client> {
       addProject(db, "demo");
-      createTask(db, "mine", home, undefined, "ready", "demo");
-      createTask(db, "sibling", home, undefined, "ready", "demo");
-      createTask(db, "other", home);
+      createTask(db, "mine", home, "investigator", undefined, "ready", "demo");
+      createTask(db, "sibling", home, "investigator", undefined, "ready", "demo");
+      createTask(db, "other", home, "investigator");
       const mine = claimNextReadyTask(db)!.id;
       return connect(endpoint.issueToken(mine));
     }
@@ -565,7 +574,7 @@ describe("tool endpoint", () => {
     // Task 1, a builder task in a git repository, Doing.
     async function featureTask(): Promise<Client> {
       execFileSync("git", ["init", "-q", join(home, "repo")]);
-      createTask(db, "build", join(home, "repo"), undefined, "ready", undefined, [], "builder");
+      createTask(db, "build", join(home, "repo"), "builder", undefined, "ready");
       return connect(endpoint.issueToken(claimNextReadyTask(db)!.id));
     }
 
@@ -609,12 +618,6 @@ describe("tool endpoint", () => {
       await client.close();
     });
 
-    it("never checks an untyped task's hand-back", async () => {
-      const client = await connect(endpoint.issueToken(doingTask("x")));
-      const r = await client.callTool({ name: "ask", arguments: { question: "done", kind: "handback" } });
-      expect(text(r)).toBe(ASK_RECORDED);
-      await client.close();
-    });
   });
 
   describe("create_task", () => {
@@ -622,19 +625,19 @@ describe("tool endpoint", () => {
     async function setUp(): Promise<Client> {
       mkdirSync(join(home, "repo"));
       addProject(db, "demo");
-      createTask(db, "caller", join(home, "repo"), "opus", "ready", "demo");
+      createTask(db, "caller", join(home, "repo"), "investigator", "opus", "ready", "demo");
       return connect(endpoint.issueToken(claimNextReadyTask(db)!.id));
     }
 
     it("takes the title, required, and refuses one over 80 characters as a tool error, creating nothing", async () => {
       const client = await setUp();
-      const r = await client.callTool({ name: "create_task", arguments: { title: " Write a.txt ", description: "A long explanation of the file." } });
+      const r = await client.callTool({ name: "create_task", arguments: { type: "investigator", title: " Write a.txt ", description: "A long explanation of the file." } });
       expect(r.isError).toBeFalsy();
       expect(getTask(db, 2)).toMatchObject({ title: "Write a.txt", description: "A long explanation of the file." });
-      const long = await client.callTool({ name: "create_task", arguments: { title: "x".repeat(81), description: "d" } });
+      const long = await client.callTool({ name: "create_task", arguments: { type: "investigator", title: "x".repeat(81), description: "d" } });
       expect(long.isError).toBe(true);
       expect(text(long)).toBe("The title has 81 characters. A task's title is one line of at most 80 characters.");
-      const none = await client.callTool({ name: "create_task", arguments: { description: "d" } });
+      const none = await client.callTool({ name: "create_task", arguments: { type: "investigator", description: "d" } });
       expect(none.isError).toBe(true);
       expect(text(none)).toContain("title");
       expect(listTasks(db)).toHaveLength(2);
@@ -643,7 +646,7 @@ describe("tool endpoint", () => {
 
     it("creates a backlog task from the caller's defaults, says where it waits, and never says to stop", async () => {
       const client = await setUp();
-      const r = await client.callTool({ name: "create_task", arguments: { title: "A title", description: "write a.txt" } });
+      const r = await client.callTool({ name: "create_task", arguments: { type: "investigator", title: "A title", description: "write a.txt" } });
       expect(r.isError).toBeFalsy();
       expect(text(r)).toBe(taskCreatedReply("demo#2"));
       expect(text(r)).toMatch(/^Created task demo#2\. It waits in the backlog/);
@@ -661,7 +664,7 @@ describe("tool endpoint", () => {
       mkdirSync(join(home, "repo", "sub"));
       const r = await client.callTool({
         name: "create_task",
-        arguments: { title: "A title", description: "x", project: "default", dir: "sub", model: "sonnet" },
+        arguments: { type: "investigator", title: "A title", description: "x", project: "default", dir: "sub", model: "sonnet" },
       });
       expect(text(r)).toBe(taskCreatedReply("default#2"));
       expect(getTask(db, 2)).toMatchObject({ project: "default", dir: join(home, "repo", "sub"), model: "sonnet" });
@@ -696,7 +699,7 @@ describe("tool endpoint", () => {
     it("gives a task created from a worktree task the original directory", async () => {
       const client = await setUp();
       recordWorktree(db, 1, join(home, "worktrees", "task-1"), "switch/task-1");
-      await client.callTool({ name: "create_task", arguments: { title: "A title", description: "x" } });
+      await client.callTool({ name: "create_task", arguments: { type: "investigator", title: "A title", description: "x" } });
       expect(getTask(db, 2).dir).toBe(join(home, "repo"));
       await client.close();
     });
@@ -705,7 +708,7 @@ describe("tool endpoint", () => {
       const client = await setUp();
       addProject(db, "old");
       archiveProject(db, "old");
-      const call = (args: Record<string, string>) => client.callTool({ name: "create_task", arguments: { title: "A title", description: "x", ...args } });
+      const call = (args: Record<string, string>) => client.callTool({ name: "create_task", arguments: { type: "investigator", title: "A title", description: "x", ...args } });
       const cases: [Record<string, string>, RegExp][] = [
         [{ description: " " }, /description is required/],
         [{ project: "nope" }, /no project named nope/],
@@ -725,9 +728,9 @@ describe("tool endpoint", () => {
     it(`refuses the task after the ${MAX_TASKS_CREATED_BY_TASK}th, saying so`, async () => {
       const client = await setUp();
       for (let i = 0; i < MAX_TASKS_CREATED_BY_TASK; i++) {
-        expect((await client.callTool({ name: "create_task", arguments: { title: "A title", description: `t${i}` } })).isError).toBeFalsy();
+        expect((await client.callTool({ name: "create_task", arguments: { type: "investigator", title: "A title", description: `t${i}` } })).isError).toBeFalsy();
       }
-      const r = await client.callTool({ name: "create_task", arguments: { title: "A title", description: "one more" } });
+      const r = await client.callTool({ name: "create_task", arguments: { type: "investigator", title: "A title", description: "one more" } });
       expect(r.isError).toBe(true);
       expect(text(r)).toMatch(`already created ${MAX_TASKS_CREATED_BY_TASK} tasks, the most one task may create`);
       expect(listTasks(db)).toHaveLength(MAX_TASKS_CREATED_BY_TASK + 1);
@@ -739,13 +742,13 @@ describe("tool endpoint", () => {
     // Task 1, the caller, in demo, Doing; task 2 in default, Backlog.
     async function setUp(): Promise<Client> {
       addProject(db, "demo");
-      createTask(db, "caller", home, undefined, "ready", "demo");
+      createTask(db, "caller", home, "investigator", undefined, "ready", "demo");
       const caller = claimNextReadyTask(db)!.id;
-      createTask(db, "elsewhere", home, undefined, "backlog");
+      createTask(db, "elsewhere", home, "investigator", undefined, "backlog");
       return connect(endpoint.issueToken(caller));
     }
     const create = (client: Client, args: Record<string, unknown>) =>
-      client.callTool({ name: "create_task", arguments: { title: "A title", description: "x", ...args } });
+      client.callTool({ name: "create_task", arguments: { type: "investigator", title: "A title", description: "x", ...args } });
     const dependencies = (id: number) => listDependencies(db, id).map((d) => d.id);
 
     it("creates a backlog task depending on the tasks named, the caller and another project's included, and says so", async () => {
@@ -824,7 +827,7 @@ describe("tool endpoint", () => {
 
     it("is refused by file_triage, which files a problem and nothing else", async () => {
       const client = await setUp();
-      const r = await client.callTool({ name: "file_triage", arguments: { title: "x", description: "x", depends_on: [2] } });
+      const r = await client.callTool({ name: "file_triage", arguments: { type: "investigator", title: "x", description: "x", depends_on: [2] } });
       expect(r.isError).toBe(true);
       expect(text(r)).toContain("depends_on");
       expect(dependencies(1)).toEqual([]);
@@ -837,7 +840,7 @@ describe("tool endpoint", () => {
     async function setUp(): Promise<Client> {
       mkdirSync(join(home, "repo"));
       addProject(db, "demo");
-      createTask(db, "caller", join(home, "repo"), "opus", "ready", "demo");
+      createTask(db, "caller", join(home, "repo"), "investigator", "opus", "ready", "demo");
       return connect(endpoint.issueToken(claimNextReadyTask(db)!.id));
     }
 
@@ -845,15 +848,15 @@ describe("tool endpoint", () => {
       const client = await setUp();
       const r = await client.callTool({
         name: "file_triage",
-        arguments: { title: "README typo", description: "README.md spells daemon as deamon in the section on starting, which I saw while reading it." },
+        arguments: { type: "investigator", title: "README typo", description: "README.md spells daemon as deamon in the section on starting, which I saw while reading it." },
       });
       expect(r.isError).toBeFalsy();
       expect(getTask(db, 2)).toMatchObject({ title: "README typo", triage: true });
       expect(text(await client.callTool({ name: "triage_list", arguments: {} }))).toMatch(/^demo#2: README typo \(filed /);
-      const long = await client.callTool({ name: "file_triage", arguments: { title: "x".repeat(81), description: "something else entirely" } });
+      const long = await client.callTool({ name: "file_triage", arguments: { type: "investigator", title: "x".repeat(81), description: "something else entirely" } });
       expect(long.isError).toBe(true);
       expect(text(long)).toBe("The title has 81 characters. A task's title is one line of at most 80 characters.");
-      expect((await client.callTool({ name: "file_triage", arguments: { description: "no title here" } })).isError).toBe(true);
+      expect((await client.callTool({ name: "file_triage", arguments: { type: "investigator", description: "no title here" } })).isError).toBe(true);
       expect(listTasks(db)).toHaveLength(2);
       await client.close();
     });
@@ -861,7 +864,7 @@ describe("tool endpoint", () => {
     it("files a marked backlog task from the description alone, and never says to stop", async () => {
       const client = await setUp();
       recordWorktree(db, 1, join(home, "worktrees", "task-1"), "switch/task-1");
-      const r = await client.callTool({ name: "file_triage", arguments: { title: "A title", description: "README has a typo" } });
+      const r = await client.callTool({ name: "file_triage", arguments: { type: "investigator", title: "A title", description: "README has a typo" } });
       expect(r.isError).toBeFalsy();
       expect(text(r)).toBe(triageFiledReply("demo#2"));
       expect(text(r)).toMatch(/^Filed triage task demo#2\. It waits in the backlog/);
@@ -876,11 +879,11 @@ describe("tool endpoint", () => {
 
     it("files the task on the model the agent chose, and refuses a blank one, filing nothing", async () => {
       const client = await setUp();
-      const r = await client.callTool({ name: "file_triage", arguments: { title: "A title", description: "README has a typo", model: "haiku" } });
+      const r = await client.callTool({ name: "file_triage", arguments: { type: "investigator", title: "A title", description: "README has a typo", model: "haiku" } });
       expect(r.isError).toBeFalsy();
       expect(text(r)).toBe(triageFiledReply("demo#2"));
       expect(getTask(db, 2)).toMatchObject({ triage: true, model: "haiku" });
-      const blank = await client.callTool({ name: "file_triage", arguments: { title: "A title", description: "other", model: " " } });
+      const blank = await client.callTool({ name: "file_triage", arguments: { type: "investigator", title: "A title", description: "other", model: " " } });
       expect(blank.isError).toBe(true);
       expect(text(blank)).toBe("The model is blank: give a model name, or leave model out.");
       expect(listTasks(db, { all: true })).toHaveLength(2);
@@ -893,7 +896,7 @@ describe("tool endpoint", () => {
         { state: "ready" }, { project: "default" }, { dir: "." }, { triage: false },
       ];
       for (const extra of extras) {
-        const r = await client.callTool({ name: "file_triage", arguments: { title: "A title", description: "x", ...extra } });
+        const r = await client.callTool({ name: "file_triage", arguments: { type: "investigator", title: "A title", description: "x", ...extra } });
         expect(r.isError).toBe(true);
         expect(text(r)).toContain(Object.keys(extra)[0]);
       }
@@ -904,7 +907,7 @@ describe("tool endpoint", () => {
 
     it("returns refusals as tool errors and files nothing", async () => {
       const client = await setUp();
-      const blank = await client.callTool({ name: "file_triage", arguments: { title: "A title", description: " " } });
+      const blank = await client.callTool({ name: "file_triage", arguments: { type: "investigator", title: "A title", description: " " } });
       expect(blank.isError).toBe(true);
       expect(text(blank)).toMatch(/description is required/);
       expect(listTasks(db, { all: true })).toHaveLength(1);
@@ -915,10 +918,10 @@ describe("tool endpoint", () => {
       const client = await setUp();
       for (let i = 0; i < MAX_TASKS_CREATED_BY_TASK; i++) {
         const name = i % 2 === 0 ? "create_task" : "file_triage";
-        expect((await client.callTool({ name, arguments: { title: "A title", description: `t${i}` } })).isError).toBeFalsy();
+        expect((await client.callTool({ name, arguments: { title: "A title", description: `t${i}`, type: "investigator" } })).isError).toBeFalsy();
       }
       for (const name of ["file_triage", "create_task"]) {
-        const r = await client.callTool({ name, arguments: { title: "A title", description: "one more" } });
+        const r = await client.callTool({ name, arguments: { title: "A title", description: "one more", type: "investigator" } });
         expect(r.isError).toBe(true);
         expect(text(r)).toMatch(`already created ${MAX_TASKS_CREATED_BY_TASK} tasks, the most one task may create`);
       }
@@ -934,9 +937,9 @@ describe("tool endpoint", () => {
       mkdirSync(join(home, "repo"));
       addProject(db, "demo");
       addProject(db, "other");
-      createTask(db, "filer", join(home, "repo"), undefined, "backlog", "demo");
-      fileTriageTask(db, 1, FLAKY);
-      createTask(db, "caller", join(home, "repo"), undefined, "ready", "other");
+      createTask(db, "filer", join(home, "repo"), "investigator", undefined, "backlog", "demo");
+      fileTriageTask(db, 1, FLAKY, "investigator");
+      createTask(db, "caller", join(home, "repo"), "investigator", undefined, "ready", "other");
       return connect(endpoint.issueToken(claimNextReadyTask(db)!.id));
     }
 
@@ -982,13 +985,13 @@ describe("tool endpoint", () => {
     it("files nothing when the description is close to an open triage task, and names it", async () => {
       const client = await setUp();
       const close = "test/daemon.test.ts: 'stops the daemon' is flaky, timed out in npm test";
-      const r = await client.callTool({ name: "file_triage", arguments: { title: "A title", description: close } });
+      const r = await client.callTool({ name: "file_triage", arguments: { type: "investigator", title: "A title", description: close } });
       expect(r.isError).toBeFalsy();
       expect(text(r)).toMatch(/^Not filed yet: your description is close to these open triage tasks\.\n- demo#2: /);
       expect(text(r)).toContain("triage_seen");
       expect(text(r)).toContain("confirm true");
       expect(listTasks(db, { all: true })).toHaveLength(3);
-      const confirmed = await client.callTool({ name: "file_triage", arguments: { title: "A title", description: close, confirm: true } });
+      const confirmed = await client.callTool({ name: "file_triage", arguments: { type: "investigator", title: "A title", description: close, confirm: true } });
       expect(text(confirmed)).toBe(triageFiledReply("other#4"));
       expect(getTask(db, 4)).toMatchObject({ triage: true, createdBy: 3 });
       await client.close();
@@ -998,7 +1001,7 @@ describe("tool endpoint", () => {
       const client = await setUp();
       const r = await client.callTool({
         name: "file_triage",
-        arguments: { title: "A title", description: "README.md says the default port is 8080; src/daemon/page.ts uses 4747." },
+        arguments: { type: "investigator", title: "A title", description: "README.md says the default port is 8080; src/daemon/page.ts uses 4747." },
       });
       expect(text(r)).toBe(triageFiledReply("other#4"));
       await client.close();
@@ -1007,7 +1010,7 @@ describe("tool endpoint", () => {
     it("names a closed triage task never: a problem filed and dropped can be filed again", async () => {
       const client = await setUp();
       closeTask(db, 2, "done");
-      const r = await client.callTool({ name: "file_triage", arguments: { title: "A title", description: FLAKY } });
+      const r = await client.callTool({ name: "file_triage", arguments: { type: "investigator", title: "A title", description: FLAKY } });
       expect(text(r)).toBe(triageFiledReply("other#4"));
       await client.close();
     });
@@ -1072,10 +1075,10 @@ describe("tool endpoint", () => {
     // Task 1, the caller, in demo, Doing; task 2 in demo, Backlog; task 3 in default, Backlog.
     async function setUp(): Promise<Client> {
       addProject(db, "demo");
-      createTask(db, "caller", home, undefined, "ready", "demo");
+      createTask(db, "caller", home, "investigator", undefined, "ready", "demo");
       const caller = claimNextReadyTask(db)!.id;
-      createTask(db, "sibling", home, undefined, "backlog", "demo");
-      createTask(db, "elsewhere", home, undefined, "backlog");
+      createTask(db, "sibling", home, "investigator", undefined, "backlog", "demo");
+      createTask(db, "elsewhere", home, "investigator", undefined, "backlog");
       return connect(endpoint.issueToken(caller));
     }
 
@@ -1084,7 +1087,7 @@ describe("tool endpoint", () => {
       const edited = await client.callTool({ name: "edit_task", arguments: { task: 2, type: "bugfix" } });
       expect(edited.isError).toBe(true);
       expect(text(edited)).toBe('"bugfix" is no longer a type of task: it was renamed "fixer". The types are: builder, fixer, investigator, designer, lead.');
-      expect(getTask(db, 2).type).toBeNull();
+      expect(getTask(db, 2).type).toBe("investigator");
       await client.close();
     });
 
@@ -1110,16 +1113,16 @@ describe("tool endpoint", () => {
       });
       expect(r.isError).toBeFalsy();
       expect(text(r)).toBe(
-        'Changed task demo#2. Its title is now "Sibling". It runs on model haiku now. It is a investigator task now. It depends on demo#1 (doing) now. The developer has not been told, so mention it in your ask when it matters.',
+        'Changed task demo#2. Its title is now "Sibling". It runs on model haiku now. It is an investigator task now. It depends on demo#1 (doing) now. The developer has not been told, so mention it in your ask when it matters.',
       );
       expect(getTask(db, 2)).toMatchObject({ title: "Sibling", model: "haiku", type: "investigator", description: "sibling" });
       expect(listDependencies(db, 2).map((d) => d.id)).toEqual([1]);
       const cleared = await client.callTool({
         name: "edit_task",
-        arguments: { task: 2, title: null, model: null, type: null, depends_on: [] },
+        arguments: { task: 2, title: null, model: null, depends_on: [] },
       });
-      expect(text(cleared)).toMatch(/It has no title now\. It runs on the default model now\. It has no type now\. It depends on nothing now\./);
-      expect(getTask(db, 2)).toMatchObject({ title: null, model: null, type: null });
+      expect(text(cleared)).toMatch(/It has no title now\. It runs on the default model now\. It depends on nothing now\./);
+      expect(getTask(db, 2)).toMatchObject({ title: null, model: null, type: "investigator" });
       expect(listDependencies(db, 2)).toEqual([]);
       // A working agent keeps its model until its next run.
       const own = await client.callTool({ name: "edit_task", arguments: { task: 1, model: "opus" } });
@@ -1129,10 +1132,10 @@ describe("tool endpoint", () => {
 
     it("returns refusals as tool errors and changes nothing", async () => {
       const client = await setUp();
-      createTask(db, "closed", home, undefined, "backlog", "demo");
+      createTask(db, "closed", home, "investigator", undefined, "backlog", "demo");
       closeTask(db, 4, "done");
       // Task 5 depends on task 2, so task 2 depending on 5 closes a circle.
-      createTask(db, "after", home, undefined, "backlog", "demo", [2]);
+      createTask(db, "after", home, "investigator", undefined, "backlog", "demo", [2]);
       const cases: [Record<string, unknown>, RegExp][] = [
         [{ task: 3, description: "x" }, /Task 3 is not in this task's project/],
         [{ task: 99, description: "x" }, /Task 99 does not exist/],
@@ -1141,6 +1144,8 @@ describe("tool endpoint", () => {
         [{ task: 2 }, /Nothing to change/],
         [{ task: 1, type: "investigator" }, /Task 1 has started, so its type can no longer change/],
         [{ task: 2, type: "nonsense" }, /nonsense/],
+        [{ task: 2, type: null }, /expected string/],
+        [{ task: 2, type: " " }, /A task needs a type/],
         [{ task: 2, title: "x".repeat(81) }, /at most 80 characters/],
         [{ task: 2, title: "two\nlines" }, /line break/],
         [{ task: 2, model: " " }, /model is blank/],
@@ -1157,7 +1162,7 @@ describe("tool endpoint", () => {
         expect((await client.callTool({ name: "edit_task", arguments: args })).isError, JSON.stringify(args)).toBe(true);
       }
       expect(listTasks(db, { all: true }).map((t) => t.description)).toEqual(["caller", "sibling", "elsewhere", "closed", "after"]);
-      expect(getTask(db, 2)).toMatchObject({ title: null, model: null, type: null });
+      expect(getTask(db, 2)).toMatchObject({ title: null, model: null, type: "investigator" });
       expect(listDependencies(db, 2)).toEqual([]);
       await client.close();
     });
@@ -1167,10 +1172,10 @@ describe("tool endpoint", () => {
     // Task 1, the caller, in demo, Doing; task 2 in demo, Backlog; task 3 in default, Backlog.
     async function setUp(): Promise<Client> {
       addProject(db, "demo");
-      createTask(db, "caller", home, undefined, "ready", "demo");
+      createTask(db, "caller", home, "investigator", undefined, "ready", "demo");
       const caller = claimNextReadyTask(db)!.id;
-      createTask(db, "sibling", home, undefined, "backlog", "demo");
-      createTask(db, "elsewhere", home, undefined, "backlog");
+      createTask(db, "sibling", home, "investigator", undefined, "backlog", "demo");
+      createTask(db, "elsewhere", home, "investigator", undefined, "backlog");
       return connect(endpoint.issueToken(caller));
     }
 
@@ -1193,7 +1198,7 @@ describe("tool endpoint", () => {
       expect(text(r)).toMatch(/^Task demo#2 is Ready\. The daemon starts its agent when it has room\./);
       expect(getTask(db, 2).state).toBe("ready");
       // Task 4 depends on task 2, which is not Done.
-      createTask(db, "after", home, undefined, "backlog", "demo", [2]);
+      createTask(db, "after", home, "investigator", undefined, "backlog", "demo", [2]);
       const held = await client.callTool({ name: "ready_task", arguments: { task: 4 } });
       expect(text(held)).toMatch(/^Task demo#4 is Ready\. It is held until demo#2 is Done\./);
       expect(getTask(db, 4).state).toBe("ready");
@@ -1202,7 +1207,7 @@ describe("tool endpoint", () => {
 
     it("close a task of the caller's project as Done, or as Dropped with drop", async () => {
       const client = await setUp();
-      createTask(db, "another", home, undefined, "backlog", "demo");
+      createTask(db, "another", home, "investigator", undefined, "backlog", "demo");
       const done = await client.callTool({ name: "close_task", arguments: { task: 2 } });
       expect(done.isError).toBeFalsy();
       expect(text(done)).toBe("Closed task demo#2 as Done. The developer has not been told, so mention it in your ask.");
@@ -1217,9 +1222,9 @@ describe("tool endpoint", () => {
     it("return refusals as tool errors and change nothing", async () => {
       const client = await setUp();
       // Task 4 in demo is Doing: another agent works on it. Task 5 in demo is closed.
-      createTask(db, "working", home, undefined, "ready", "demo");
+      createTask(db, "working", home, "investigator", undefined, "ready", "demo");
       claimNextReadyTask(db);
-      createTask(db, "closed", home, undefined, "backlog", "demo");
+      createTask(db, "closed", home, "investigator", undefined, "backlog", "demo");
       closeTask(db, 5, "done");
       const cases: [string, Record<string, unknown>, RegExp][] = [
         ["ready_task", { task: 3 }, /Task 3 is not in this task's project; an agent can only make Ready tasks of its own project/],
@@ -1250,38 +1255,38 @@ describe("tool endpoint", () => {
     // Task 1, the caller, in demo, Doing; task 2 in demo, Backlog; task 3 in default, Backlog.
     async function setUp(): Promise<Client> {
       addProject(db, "demo");
-      createTask(db, "caller", home, undefined, "ready", "demo");
+      createTask(db, "caller", home, "investigator", undefined, "ready", "demo");
       const caller = claimNextReadyTask(db)!.id;
-      createTask(db, "# Sibling\n\nThe longer text.", home, undefined, "backlog", "demo");
-      createTask(db, "elsewhere", home, undefined, "backlog");
+      createTask(db, "# Sibling\n\nThe longer text.", home, "investigator", undefined, "backlog", "demo");
+      createTask(db, "elsewhere", home, "investigator", undefined, "backlog");
       return connect(endpoint.issueToken(caller));
     }
 
     it("lists the open tasks of the caller's project only, and the closed ones with closed true", async () => {
       const client = await setUp();
-      createTask(db, "closed one", home, undefined, "backlog", "demo");
+      createTask(db, "closed one", home, "investigator", undefined, "backlog", "demo");
       closeTask(db, 4, "dropped");
       // Task 5 is Ready and held by task 2.
-      createTask(db, "held one", home, undefined, "ready", "demo", [2]);
+      createTask(db, "held one", home, "investigator", undefined, "ready", "demo", [2]);
       const open = await client.callTool({ name: "task_list", arguments: {} });
       expect(open.isError).toBeFalsy();
       expect(text(open)).toBe(
-        ["demo#1  doing  caller", "demo#2  backlog  Sibling", "demo#5  ready  held one  (depends on demo#2)"].join("\n"),
+        ["demo#1  doing  [investigator] caller", "demo#2  backlog  [investigator] Sibling", "demo#5  ready  [investigator] held one  (depends on demo#2)"].join("\n"),
       );
       const all = await client.callTool({ name: "task_list", arguments: { closed: true } });
       expect(text(all).split("\n").map((l) => l.split("  ")[0])).toEqual(["demo#1", "demo#2", "demo#4", "demo#5"]);
-      expect(text(all)).toMatch(/demo#4  dropped  closed one/);
+      expect(text(all)).toMatch(/demo#4  dropped  \[investigator\] closed one/);
       expect(text(all)).not.toMatch(/elsewhere/);
       await client.close();
     });
 
     it("says so when the project has no open task", async () => {
       addProject(db, "empty");
-      createTask(db, "only", home, undefined, "backlog", "empty");
+      createTask(db, "only", home, "investigator", undefined, "backlog", "empty");
       const client = await connect(endpoint.issueToken(1));
       closeTask(db, 1, "done");
       expect(text(await client.callTool({ name: "task_list", arguments: {} }))).toBe(noTasksReply(false));
-      expect(text(await client.callTool({ name: "task_list", arguments: { closed: true } }))).toBe("empty#1  done  only");
+      expect(text(await client.callTool({ name: "task_list", arguments: { closed: true } }))).toBe("empty#1  done  [investigator] only");
       await client.close();
     });
 
@@ -1325,10 +1330,10 @@ describe("tool endpoint", () => {
   describe("answer_task, pass_to_developer and the ask of kind waiting (a lead's)", () => {
     // A lead at work with a slice it created, which asked; the lead was told of it.
     async function led(question = "Tabs or spaces?", kind: "question" | "plan" | "handback" = "question") {
-      const lead = createTask(db, "lead it", home, undefined, "ready", undefined, [], "lead").id;
+      const lead = createTask(db, "lead it", home, "lead").id;
       expect(claimNextReadyTask(db)!.id).toBe(lead);
       const client = await connect(endpoint.issueToken(lead));
-      await client.callTool({ name: "create_task", arguments: { title: "Slice", description: "the contract" } });
+      await client.callTool({ name: "create_task", arguments: { title: "Slice", description: "the contract", type: "investigator" } });
       const slice = lead + 1;
       await client.callTool({ name: "ready_task", arguments: { task: slice } });
       expect(text(await client.callTool({ name: "ask", arguments: { question: "waiting for the slice", kind: "waiting" } }))).toBe(WAITING_RECORDED);
@@ -1386,7 +1391,7 @@ describe("tool endpoint", () => {
 
     it("refuses both tools for a caller that is not a lead, and for a task the lead did not create", async () => {
       const { slice, client, sliceClient } = await led();
-      const other = createTask(db, "someone else's", home, undefined, "backlog").id;
+      const other = createTask(db, "someone else's", home, "investigator", undefined, "backlog").id;
       for (const [name, args] of [["answer_task", { text: "x" }], ["pass_to_developer", { recommendation: "x" }]] as const) {
         const notLead = await sliceClient.callTool({ name, arguments: { task: slice, ...args } });
         expect(notLead.isError).toBe(true);

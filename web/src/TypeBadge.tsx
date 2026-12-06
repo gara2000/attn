@@ -1,10 +1,9 @@
 /**
  * The type of a task, as `switch task list` shows it: its emoji (from `GET /api/types`), larger than the
- * text so it reads at a glance, then its name; nothing for a task with no type. Outlined and neutral, so it
+ * text so it reads at a glance, then its name. Outlined and neutral, so it
  * is never read as a state's colour.
  */
-export function TypeBadge({ type, icon, className = "" }: { type: string | null; icon?: string; className?: string }) {
-  if (type === null) return null;
+export function TypeBadge({ type, icon, className = "" }: { type: string; icon?: string; className?: string }) {
   return (
     <span
       data-field="type"
@@ -22,6 +21,6 @@ export function TypeBadge({ type, icon, className = "" }: { type: string | null;
 }
 
 /** The emoji of the type named `type` among `types`; undefined when it is not known (yet). */
-export function iconOf(types: readonly { name: string; icon: string }[] | undefined, type: string | null): string | undefined {
+export function iconOf(types: readonly { name: string; icon: string }[] | undefined, type: string): string | undefined {
   return types?.find((t) => t.name === type)?.icon;
 }
