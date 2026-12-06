@@ -138,7 +138,7 @@ const USAGE = `Usage:
                                   them is Done, then starts by itself.
                                   --type gives it its type, required, which
                                   chooses its agent's routine and what it hands
-                                  back (${TASK_TYPES.map((t) => t.name).join(", ")}; feature: a pull request,
+                                  back (${TASK_TYPES.map((t) => t.name).join(", ")}; builder: a pull request,
                                   in a git repository).
                                   --title names it on the board and in lists
                                   (one line, at most ${MAX_TASK_TITLE} characters); default:

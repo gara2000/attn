@@ -82,7 +82,7 @@ export async function startSwitch(
   };
 }
 
-/** A git repository with one commit in `home`, made on first use: a feature task, which opens pull requests, needs one. */
+/** A git repository with one commit in `home`, made on first use: a builder task, which opens pull requests, needs one. */
 export function gitRepository(home: string): string {
   const repo = join(home, "repo");
   if (!existsSync(repo)) {

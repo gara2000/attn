@@ -42,7 +42,7 @@ test.beforeAll(async () => {
     SWITCH_GH_BIN: join(import.meta.dirname, "..", "test", "fixtures", "fake-gh.mjs"),
     FAKE_GH_STATES: join(home, "gh.json"),
     FAKE_AGENT_RUNS: JSON.stringify(PRS.map((url) => ({ pullRequests: [url], ask: "Done, check it.", askKind: "handback" }))),
-    // Absolute: each feature task runs in a worktree of its own, and the runs are counted from this one file.
+    // Absolute: each builder task runs in a worktree of its own, and the runs are counted from this one file.
     FAKE_AGENT_RECORD: join(home, "agent.jsonl"),
   }));
 });
@@ -55,7 +55,7 @@ test("each approved pull request's place in its queue, on the page, the card and
   // One task at a time, so the fake agent's runs are taken in order: task n registers pull request n.
   const ids: number[] = [];
   for (const n of [1, 2, 3]) {
-    ids.push(Number(/#(\d+)/.exec(sw("task", "create", "--type", "feature", "--dir", repo(), `# Widgets ${n}`))![1]));
+    ids.push(Number(/#(\d+)/.exec(sw("task", "create", "--type", "builder", "--dir", repo(), `# Widgets ${n}`))![1]));
     await expect.poll(() => sw("ask", "list"), { timeout: 10_000 }).toContain(`Ask ${ids.at(-1)}-1 · handback`);
   }
   await daemon.restart(); // Its first round records each head: approval needs one.

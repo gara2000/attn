@@ -50,16 +50,16 @@ afterEach(() => {
 function setUp(): void {
   addProject(db, "demo");
   addProject(db, "other");
-  createTask(db, "filer", home, "investigation", undefined, "backlog", "demo");
-  fileTriageTask(db, 1, "facts.txt says the sky is green", "investigation");
-  createTask(db, "second", home, "investigation", undefined, "backlog", "other");
-  createTask(db, "third", home, "investigation", undefined, "backlog", "demo");
+  createTask(db, "filer", home, "investigator", undefined, "backlog", "demo");
+  fileTriageTask(db, 1, "facts.txt says the sky is green", "investigator");
+  createTask(db, "second", home, "investigator", undefined, "backlog", "other");
+  createTask(db, "third", home, "investigator", undefined, "backlog", "demo");
 }
 
 describe("the open triage tasks", () => {
   it("lists the open triage tasks of every project, oldest first, with their first line and count", () => {
     setUp();
-    fileTriageTask(db, 3, "# Wrong port\n\nREADME says 8080", "investigation");
+    fileTriageTask(db, 3, "# Wrong port\n\nREADME says 8080", "investigator");
     expect(listOpenTriage(db)).toEqual([
       { id: 2, project: "demo", title: "facts.txt says the sky is green", createdAt: getTask(db, 2).createdAt, seen: 1 },
       { id: 5, project: "other", title: "Wrong port", createdAt: getTask(db, 5).createdAt, seen: 1 },
@@ -68,7 +68,7 @@ describe("the open triage tasks", () => {
 
   it("leaves out closed triage tasks, tasks that are not triage, and archived projects", () => {
     setUp();
-    fileTriageTask(db, 3, "in other", "investigation");
+    fileTriageTask(db, 3, "in other", "investigator");
     closeTask(db, 2, "dropped");
     expect(listOpenTriage(db).map((t) => t.id)).toEqual([5]);
     closeTask(db, 3, "dropped");
@@ -176,7 +176,7 @@ describe("close descriptions", () => {
 
   it("names the open triage tasks close to a description, closest first, and no closed one", () => {
     setUp();
-    fileTriageTask(db, 3, "README.md says the port is 8080", "investigation");
+    fileTriageTask(db, 3, "README.md says the port is 8080", "investigator");
     expect(findCloseTriage(db, "In facts.txt the sky is said to be green")).toMatchObject([{ id: 2 }]);
     expect(findCloseTriage(db, "The daemon crashes on stop")).toEqual([]);
     closeTask(db, 2, "dropped");

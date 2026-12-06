@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BUTTON, PLAIN } from "./MessageBox.js";
 import { createTask, dirsQuery, typesQuery, type ProjectSummary, type TaskChanged } from "./api.js";
@@ -19,6 +19,8 @@ export function NewTaskForm(props: {
   project: string;
   onCreated: (task: TaskChanged) => void;
   onCancel: () => void;
+  /** Told when a create starts and ends, so the dialog around the form does not close meanwhile. */
+  onBusy?: (busy: boolean) => void;
 }) {
   const queryClient = useQueryClient();
   const [title, setTitle] = useState("");
@@ -33,6 +35,7 @@ export function NewTaskForm(props: {
   const suggestions = useQuery(dirsQuery(project)).data ?? [];
   const listId = useId();
   const dependsOnId = useId();
+  const { onBusy } = props;
   const create = useMutation({
     mutationFn: () =>
       createTask({
@@ -51,19 +54,19 @@ export function NewTaskForm(props: {
     },
   });
   const busy = create.isPending;
+  useEffect(() => onBusy?.(busy), [busy, onBusy]);
   const names = props.projects.map((p) => p.name);
   if (!names.includes(project)) names.push(project);
 
   return (
     <form
       aria-label="New task"
-      className="mb-6 flex max-w-3xl flex-col gap-3 rounded border border-slate-300 bg-slate-50 p-4"
+      className="flex flex-col gap-3"
       onSubmit={(e) => {
         e.preventDefault();
         if (!busy && description.trim() !== "" && dir.trim() !== "") create.mutate();
       }}
     >
-      <h2 className="text-base font-semibold">New task</h2>
       <label className="flex flex-col gap-1 text-sm">
         Title (optional)
         <input
@@ -169,5 +172,50 @@ export function NewTaskForm(props: {
         </p>
       )}
     </form>
+  );
+}
+
+/**
+ * The New task form over the board, in the browser's own modal `<dialog>`, as the doc viewer is:
+ * the board dimmed behind and, by index.css, not scrolling; the form scrolls inside it.
+ * ✕, Escape and Cancel close it (not while a create is on its way); a click on the backdrop does not,
+ * so a stray click never loses what was typed.
+ */
+export function NewTaskDialog(props: Parameters<typeof NewTaskForm>[0]) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog === null || dialog.open) return;
+    // jsdom has no showModal: there the dialog is only marked open.
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+  }, []);
+  const close = () => {
+    if (!busy) props.onCancel();
+  };
+  return (
+    <dialog
+      ref={ref}
+      aria-label="New task"
+      data-new-task
+      className="m-auto max-h-[90vh] w-[calc(100%-2rem)] max-w-3xl overflow-hidden rounded-lg border border-slate-300 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-900/50"
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+    >
+      <div className="flex max-h-[90vh] flex-col">
+        <header className="flex shrink-0 items-center gap-3 border-b border-slate-200 px-5 py-3">
+          <h2 className="flex-1 text-lg font-semibold">New task</h2>
+          <button type="button" className={PLAIN} aria-label="Close" title="Close (Esc)" disabled={busy} onClick={close}>
+            ✕
+          </button>
+        </header>
+        <div className="min-h-0 overflow-y-auto overscroll-contain px-5 py-4">
+          <NewTaskForm {...props} onBusy={setBusy} />
+        </div>
+      </div>
+    </dialog>
   );
 }

@@ -119,8 +119,8 @@ Each task's agent works in the task's own directory: the one `switch task create
 
 ```bash
 mkdir /tmp/scratch && cd /tmp/scratch
-switch task create --type investigation "Ask me apples or pears, then write my answer in your findings"
-                        # Created task default#1 (ready, investigation) in /tmp/scratch (macOS: /private/tmp/scratch)
+switch task create --type investigator "Ask me apples or pears, then write my answer in your findings"
+                        # Created task default#1 (ready, investigator) in /tmp/scratch (macOS: /private/tmp/scratch)
 switch task list        # default#1  doing  …
 switch ask list         # Ask 1-1 · question: the agent's question (task 1, its first ask)
 switch task tell 1 "pears"    # Answered default#1 (question 1-1). Its agent resumes.
@@ -138,9 +138,9 @@ To write a task down without starting it, create it in the backlog; `task ready`
 Only a backlog task can be made ready, and a backlog task can be closed like any other:
 
 ```bash
-cd /work/app                                        # a git repository: a feature needs one
-switch task create --backlog --type feature "Add a --json option"  # Created task default#2 (backlog, feature) in /work/app
-switch task list                                    # default#2  backlog  [👷 feature] Add a --json option
+cd /work/app                                        # a git repository: a builder needs one
+switch task create --backlog --type builder "Add a --json option"  # Created task default#2 (backlog, builder) in /work/app
+switch task list                                    # default#2  backlog  [👷 builder] Add a --json option
 switch task ready 2                                 # Task 2 is ready.
 ```
 
@@ -185,8 +185,8 @@ The agent of a titled task reads the title above the description when it first s
 An agent always gives a title to the tasks it creates and the problems it files: `title` is required by `create_task` and `file_triage`.
 
 ```bash
-switch task create --type feature --title "JSON output for task list" "Add a --json option to task list, printing one object per task."
-switch task list                                       # default#3  ready  [👷 feature] JSON output for task list
+switch task create --type builder --title "JSON output for task list" "Add a --json option to task list, printing one object per task."
+switch task list                                       # default#3  ready  [👷 builder] JSON output for task list
 switch task show 3                                     # Title: JSON output for task list
 switch task edit 3 --title "task list --json"          # Task 3 is titled "task list --json" now.
 switch task edit 3 --no-title                          # Task 3 has no title now: it is named by the first line of its description.
@@ -196,43 +196,47 @@ A task can have a **type**, which says what kind of work it is: it chooses the r
 Types are built into Switch, the same for every project.
 There are four:
 
-- `feature`: plan, build with tests, open a pull request, make it green and mergeable; it hands back a pull request and works in a worktree on its own branch, so it is refused in a directory that is not in a git repository.
-- `bugfix` reproduces the bug with a failing test before fixing it (or, when a test is not possible, with exact steps and what they print), diagnoses the cause, plans, fixes as small as the cause allows, and hands back a pull request that names the reproducing test and shows it failed before the fix and passes after; if it cannot reproduce the bug it asks instead of guessing.
-  It works on a branch like `feature`.
-- `investigation`: read and measure, change nothing; it hands back a doc titled `Findings` on the task (the answer, the evidence with how each fact was found, what is not known, a recommendation, and proposed follow-up tasks).
+- `builder`: plan, build with tests, open a pull request, make it green and mergeable; it hands back a pull request and works in a worktree on its own branch, so it is refused in a directory that is not in a git repository.
+- `fixer` reproduces the bug with a failing test before fixing it (or, when a test is not possible, with exact steps and what they print), diagnoses the cause, plans, fixes as small as the cause allows, and hands back a pull request that names the reproducing test and shows it failed before the fix and passes after; if it cannot reproduce the bug it asks instead of guessing.
+  It works on a branch like `builder`.
+- `investigator`: read and measure, change nothing; it hands back a doc titled `Findings` on the task (the answer, the evidence with how each fact was found, what is not known, a recommendation, and proposed follow-up tasks).
   In a git repository it works in a worktree with no branch, at the tip of the remote's default branch, where it may run the code, the tests and scripts and leave scratch files: it does not commit, push or open a pull request, and the worktree is removed with everything in it when the task closes.
   Outside a repository it runs in its directory.
   When it proposes follow-up tasks it asks you to approve them (a plan); it creates in the Backlog, with their types and dependencies, only those you approve, then hands back naming them.
-- `design`: lay out the decisions a piece of work needs with their options, have you take the critical ones in rounds of questions (each a decision with at most three options and a recommendation), record them, and cut the work into slices.
-  It hands back a doc titled `Decision` on the task (or one whose title starts with `ADR`), and works where an investigation does, changing no code.
+- `designer`: lay out the decisions a piece of work needs with their options, have you take the critical ones in rounds of questions (each a decision with at most three options and a recommendation), record them, and cut the work into slices.
+  It hands back a doc titled `Decision` on the task (or one whose title starts with `ADR`), and works where an investigator does, changing no code.
   It proposes the slices as a plan, each with a type and what it depends on; it creates in the Backlog only those you approve, each depending on the slices before it, then hands back naming the doc and the tasks.
 
 Each type has its emoji, a person doing its job, shown before its name in `task list`, `task show` and on the page (its card, its screen, the board's Type filter and the new-task form):
 
-- 👷 `feature`, the construction worker who builds
-- 🧑‍🚒 `bugfix`, the firefighter who puts out what is burning
-- 🕵️ `investigation`, the detective who finds out
-- 🧙 `design`, the mage who weighs and decides
+- 👷 `builder`, the construction worker who builds
+- 🧑‍🚒 `fixer`, the firefighter who puts out what is burning
+- 🕵️ `investigator`, the detective who finds out
+- 🧙 `designer`, the mage who weighs and decides
 
-Every task has a type: `task create` without `--type` is refused with the list of types (`A task needs a type. The types are: feature, bugfix, investigation, design.`), and so are the New task form, the page's API and an agent's `create_task` and `file_triage`.
+The types were named after the work until 6 Dec 2026: `feature`, `bugfix`, `investigation` and `design` are now `builder`, `fixer`, `investigator` and `designer`.
+Tasks stored under the old names were renamed when the store was upgraded, and an old name given for a task (`--type`, the agents' tools, the page) is refused with its new name.
+
+Every task has a type: `task create` without `--type` is refused with the list of types (`A task needs a type. The types are: builder, fixer, investigator, designer.`), and so are the New task form, the page's API and an agent's `create_task` and `file_triage`.
 There is no default and no "None".
 
 ```bash
-switch task create --type feature "Add a --json option"  # Created task default#5 (ready, feature) in /work/app
-switch task create --type investigation "Why is the test suite slow?"  # Created task default#6 (ready, investigation) in /work/app
-switch task create --type design "Design tags for tasks"  # Created task default#7 (ready, design) in /work/app
-switch task create --type nonsense "x"                   # "nonsense" is not a type of task. The types are: feature, bugfix, investigation, design.
-switch task list                                         # default#5  ready  [👷 feature] Add a --json option
-switch task show 5                                       # Type: 👷 feature
-switch task edit 5 --type bugfix                         # Task 5 is a bugfix task now.
-switch task edit 5 --type feature                        # Task 5 is a feature task now.
+switch task create --type builder "Add a --json option"  # Created task default#5 (ready, builder) in /work/app
+switch task create --type investigator "Why is the test suite slow?"  # Created task default#6 (ready, investigator) in /work/app
+switch task create --type designer "Design tags for tasks"  # Created task default#7 (ready, designer) in /work/app
+switch task create --type nonsense "x"                   # "nonsense" is not a type of task. The types are: builder, fixer, investigator, designer.
+switch task create --type feature "x"                    # "feature" is no longer a type of task: it was renamed "builder". The types are: …
+switch task list                                         # default#5  ready  [👷 builder] Add a --json option
+switch task show 5                                       # Type: 👷 builder
+switch task edit 5 --type fixer                          # Task 5 is a fixer task now.
+switch task edit 5 --type builder                        # Task 5 is a builder task now.
 ```
 
 The type can be changed until the task first starts, never removed; after that `task edit --type` is refused (`Task 5 has started, so its type can no longer change: …`).
 An agent gives a type to every task it creates with `create_task` and every problem it files with `file_triage`.
-A task from before types got one when Switch upgraded its store: `feature` if it had worked on a branch or registered a pull request, `investigation` otherwise.
-Switch checks a typed task's hand-back: when the agent of a `feature` or `bugfix` task hands back without having registered a pull request, that of an `investigation` without a doc `Findings` on its task, or that of a `design` without a doc `Decision` (or one whose title starts with `ADR`) on its task, the hand-back is refused and the agent is told what is missing, so you are not disturbed for it.
-An investigation's or a design's agent that registers a pull request is refused too.
+A task from before types got one when Switch upgraded its store: `builder` if it had worked on a branch or registered a pull request, `investigator` otherwise.
+Switch checks a typed task's hand-back: when the agent of a `builder` or `fixer` task hands back without having registered a pull request, that of an `investigator` without a doc `Findings` on its task, or that of a `designer` without a doc `Decision` (or one whose title starts with `ADR`) on its task, the hand-back is refused and the agent is told what is missing, so you are not disturbed for it.
+An investigator's or a designer's agent that registers a pull request is refused too.
 An agent that cannot deliver says why (the `ask` tool's `impossible`), and its reason is shown with the hand-back, `Handed back without a pull request: <why>`.
 Questions and plans are never refused.
 
@@ -243,10 +247,10 @@ Nothing is released or dropped for you: a Backlog task stays in the backlog what
 Tasks of different projects can depend on each other.
 
 ```bash
-switch task create --backlog --type feature "Add the store"        # Created task default#3 (backlog, feature) in /work/app
-switch task create --depends-on 3 --type feature "Add the command" # Created task default#4 (ready, feature) in /work/app
+switch task create --backlog --type builder "Add the store"        # Created task default#3 (backlog, builder) in /work/app
+switch task create --depends-on 3 --type builder "Add the command" # Created task default#4 (ready, builder) in /work/app
                                                     # Depends on: default#3 (backlog)
-switch task list                                    # default#4  ready  [👷 feature] Add the command  (depends on default#3)
+switch task list                                    # default#4  ready  [👷 builder] Add the command  (depends on default#3)
 switch task show 4                                  # Depends on: default#3 (backlog)
                                                     # Held: waiting for default#3 to be Done.
 switch task show 3                                  # Needed by: default#4 (ready)
@@ -263,8 +267,8 @@ A longer description can come from a file, or from standard input with `--file -
 Give either text or `--file`, not both; a missing file or an empty one is refused:
 
 ```bash
-switch task create --type feature --file task.md
-cat task.md | switch task create --type feature --file -
+switch task create --type builder --file task.md
+cat task.md | switch task create --type builder --file -
 ```
 
 `switch task show <task-id>` prints everything about one task:
@@ -407,7 +411,7 @@ After an upgrade an open page reloads itself.
 
 The page's first screen shows every open task as a card in the column of its state: Backlog, Ready, Doing, Attention, Failed.
 A card moves by itself as its task goes on.
-It shows the task's name (`demo#12`), its title (or, when it has none, the first line of its description, cut at 80 characters), its type when it has one, the last folder name of its directory, its model when one was given, and how long it has been in its state (`5 min`, `3 h`, `2 d`).
+It shows the task's name (`demo#12`), its title (or, when it has none, the first line of its description, cut at 80 characters), its type, the last folder name of its directory, its model when one was given, and how long it has been in its state (`5 min`, `3 h`, `2 d`).
 A held task's card stays in Ready and names the tasks it waits for, `depends on demo#3 (doing)`, as a warning when one was dropped; the line goes when they are Done.
 A task whose pull requests you approved stays in Attention with the mark **✓ Approved** on its card: it waits to merge, not for you (see Approving a pull request, below).
 The card of a task with an approved pull request also says where it is in its merge queue, **✓ Approved · 2nd to merge** or **✓ Approved · waiting for CI** (see The merge queue, below), and follows the queue as it moves.
@@ -416,9 +420,9 @@ The card of a task with an approved pull request also says where it is in its me
   Archived projects are not offered, and their tasks are not shown.
 - **Type** chooses between all types (the default) and one type.
 - **Show closed** adds two columns, Done and Dropped.
-- The choices are part of the address (`http://127.0.0.1:4747/?project=demo&type=feature&closed=1`), so a view can be bookmarked.
+- The choices are part of the address (`http://127.0.0.1:4747/?project=demo&type=builder&closed=1`), so a view can be bookmarked.
 
-**New task** opens a form above the board, what `switch task create` takes:
+**New task** opens a form in a pop-up over the board (the board dimmed behind, not moved; ✕, Esc or Cancel close it, a click outside does not), what `switch task create` takes:
 
 - **Title**, optional: a short name for the card, at most 80 characters.
 - **Description**, Markdown, in a large box.
@@ -427,7 +431,7 @@ The card of a task with an approved pull request also says where it is in its me
   It suggests the directories the project's tasks already use, most recent first; there is no file browser.
   A directory that does not exist is refused with the reason, and nothing is created.
 - **Model**, optional.
-- **Type**, required: one of the types, each with what it hands back (`feature (hands back a pull request)`); none is chosen to begin with, and the form cannot be sent until one is.
+- **Type**, required: one of the types, each with what it hands back (`builder (hands back a pull request)`); none is chosen to begin with, and the form cannot be sent until one is.
 - **Depends on**, optional: the tasks it depends on, by number or as `project#number` (`25, default#30`), separated by commas or spaces.
   Typing suggests the open tasks whose number (`2`) or `project#number` (`def`, `default#2`) starts that way, each with its state and title; a click, or the arrow keys and Enter, fills it in the way it was being typed (`25` or `default#25`).
   The down arrow in an empty field lists them all, Escape closes the list.
@@ -590,8 +594,8 @@ A task keeps its number for life, across projects; lists show it with its projec
 
 ```bash
 switch project add switch            # Added project switch.
-switch task create --project switch --type feature "Add a --json option"
-                                     # Created task switch#3 (ready, feature) in /work/app
+switch task create --project switch --type builder "Add a --json option"
+                                     # Created task switch#3 (ready, builder) in /work/app
 switch task list                     # every active project's open tasks
 switch task list --project switch    # that project's only
 switch task move 3 default           # Moved task 3 to default (was switch).
@@ -703,14 +707,14 @@ Folders are set from the command line or by agents; editing a doc in the page ke
 When a task's directory is inside a git repository, its agent never touches your checkout.
 The daemon gives the task a worktree of its own, `$SWITCH_HOME/worktrees/task-<id>`, on a new branch `switch/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote.
 The daemon logs `Task 4: worktree <path> on switch/task-4`.
-An `investigation` gets its worktree at the same commit but with no branch (`git worktree list` shows it `(detached HEAD)`; the daemon logs `Task 4: worktree <path> with no branch`).
+An `investigator` gets its worktree at the same commit but with no branch (`git worktree list` shows it `(detached HEAD)`; the daemon logs `Task 4: worktree <path> with no branch`).
 A task created in a subdirectory of the repository starts in the same subdirectory of the worktree.
 
 To look at the work, `cd` to the worktree, or from your checkout `git log switch/task-<id>` / `git checkout switch/task-<id>` (once the worktree is gone).
 When the task is closed, the daemon removes the worktree if it has no uncommitted changes, then deletes the local branch if nothing on it would be lost: every commit is pushed (or already in your checkout's `HEAD`).
 The pushed branch on the remote is never touched.
 A worktree with changes, or a branch with unpushed commits, is kept, and the daemon says so.
-A worktree with no branch (an investigation's) is removed with whatever is in it, changes included: nothing in it is meant to be kept.
+A worktree with no branch (an investigator's) is removed with whatever is in it, changes included: nothing in it is meant to be kept.
 A task whose worktree could not be created ends Failed (`could not create worktree: …`); a task that ran before Switch made worktrees and is resumed in a repository gets one, and if its session is not found there, `switch task retry <id> --fresh` starts it over.
 
 An answered task goes back to Ready and is resumed before any task not yet started, even if you answered while the daemon was stopped.
@@ -814,9 +818,9 @@ An agent working in a worktree follows one routine:
 If your answer asks for changes, it makes them on the same branch and reports again.
 It never merges the pull request; that is yours.
 
-### What the agent does on an investigation
+### What the agent does on an investigator task
 
-An `investigation` task's agent follows a routine of its own:
+An `investigator` task's agent follows a routine of its own:
 
 1. It reads the repository's `CLAUDE.md` (or `README.md`).
 2. It restates the question and what would answer it.
@@ -829,13 +833,13 @@ An `investigation` task's agent follows a routine of its own:
 6. It hands back, naming `Findings` and the tasks it created.
    Close the task when you are done with it: its worktree goes with it.
 
-### What the agent does on a design
+### What the agent does on a designer task
 
-A `design` task's agent follows a routine of its own, in the same place as an investigation (a worktree with no branch, or the task's directory), changing no code:
+A `designer` task's agent follows a routine of its own, in the same place as an investigator (a worktree with no branch, or the task's directory), changing no code:
 
 1. It reads the repository's `CLAUDE.md` (or `README.md`).
 2. It grounds the design: the project's docs (the decisions already taken, the roadmap), then the code it touches, and states what exists and what constrains it.
-   If the design needs facts nobody has yet, it does not guess: it records what is known and proposes one `investigation` as its only slice.
+   If the design needs facts nobody has yet, it does not guess: it records what is known and proposes one `investigator` as its only slice.
 3. It lists the decisions in the order they constrain each other, marking the critical ones (yours) and the minor ones (it settles them and reports them).
 4. It asks the critical ones in rounds, a few at a time, as decisions with at most three options, each saying what it costs, one recommended.
    `switch task tell <n> --recommended` takes its recommendations.

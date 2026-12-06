@@ -37,15 +37,15 @@ beforeEach(() => {
         folder: null,
         model: null,
         stateSince: new Date().toISOString(),
-        triage: false, type: "feature",
+        triage: false, type: "builder",
         filedBy: null, seen: 0,
-        heldBy: [], approved: false, mergeQueue: null,
+        heldBy: [], approved: false, mergeQueue: null, mergePlace: null,
       };
       tasks.push(task);
       return Response.json({ id: task.id, project: task.project, state: task.state });
     }
     if (url.pathname === "/api/projects") return Response.json(projects);
-    if (url.pathname === "/api/types") return Response.json([{ name: "feature", icon: "👷", handsBack: "a pull request" }]);
+    if (url.pathname === "/api/types") return Response.json([{ name: "builder", icon: "👷", handsBack: "a pull request" }]);
     if (url.pathname === "/api/dirs") return Response.json(DIRS[url.searchParams.get("project")!] ?? []);
     const project = url.searchParams.get("project");
     return Response.json(tasks.filter((t) => project === null || t.project === project));
@@ -71,7 +71,7 @@ const field = (name: string | RegExp) => within(form()).getByLabelText(name) as 
 const suggestions = () => [...form().querySelectorAll("[data-field=dir-suggestions] option")].map((o) => o.getAttribute("value"));
 const type = (name: string | RegExp, value: string) => fireEvent.change(field(name), { target: { value } });
 // The types come from the daemon: choose one once they are offered.
-async function chooseType(name = "feature") {
+async function chooseType(name = "builder") {
   await waitFor(() => expect(within(form()).getByRole("option", { name: new RegExp(name) })).toBeTruthy());
   type("Type", name);
 }
@@ -122,7 +122,7 @@ describe("the New task form", () => {
     expect(posts).toEqual([
       {
         path: "/api/tasks",
-        body: { description: "# Ask me a colour\n\nThen tell me which I chose", dir: "/tmp/C6", project: "demo", type: "feature", state: "ready" },
+        body: { description: "# Ask me a colour\n\nThen tell me which I chose", dir: "/tmp/C6", project: "demo", type: "builder", state: "ready" },
       },
     ]);
     const ready = await screen.findByRole("region", { name: "Ready" });
@@ -144,7 +144,7 @@ describe("the New task form", () => {
       description: "Then tell me which I chose",
       dir: "/tmp/C6",
       project: "demo",
-      type: "feature",
+      type: "builder",
       state: "ready",
     });
   });
@@ -159,7 +159,7 @@ describe("the New task form", () => {
     fireEvent.click(within(form()).getByLabelText("Backlog"));
     fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
     await waitFor(() => expect(posts).toHaveLength(1));
-    expect(posts[0]!.body).toEqual({ description: "Go", dir: "/tmp/C6", project: "demo", model: "haiku", type: "feature", state: "backlog" });
+    expect(posts[0]!.body).toEqual({ description: "Go", dir: "/tmp/C6", project: "demo", model: "haiku", type: "builder", state: "backlog" });
   });
 
   it("offers the types, with no None among them and none chosen to begin with, and sends the one chosen", async () => {
@@ -169,15 +169,15 @@ describe("the New task form", () => {
     expect(select.value).toBe("");
     expect(select.required).toBe(true);
     await waitFor(() =>
-      expect([...select.options].map((o) => o.textContent)).toEqual(["Choose a type", "👷 feature (hands back a pull request)"]),
+      expect([...select.options].map((o) => o.textContent)).toEqual(["Choose a type", "👷 builder (hands back a pull request)"]),
     );
     expect(select.options[0]!.disabled).toBe(true);
     type("Description (Markdown)", "Go");
     type("Directory", "/tmp/C6");
-    type("Type", "feature");
+    type("Type", "builder");
     fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
     await waitFor(() => expect(posts).toHaveLength(1));
-    expect(posts[0]!.body).toEqual({ description: "Go", dir: "/tmp/C6", project: "demo", type: "feature", state: "ready" });
+    expect(posts[0]!.body).toEqual({ description: "Go", dir: "/tmp/C6", project: "demo", type: "builder", state: "ready" });
   });
 
   it("sends the tasks it depends on, as typed, when there are any", async () => {
@@ -195,7 +195,7 @@ describe("the New task form", () => {
   it("suggests tasks of the form's project first for what it depends on, and sends the one taken", async () => {
     const card = (id: number, project: string): TaskCard => ({
       id, project, state: "doing", title: `Task ${id}`, folder: null, model: null,
-      stateSince: new Date().toISOString(), triage: false, type: "feature", filedBy: null, seen: 0, heldBy: [], approved: false, mergeQueue: null,
+      stateSince: new Date().toISOString(), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, mergeQueue: null, mergePlace: null,
     });
     tasks = [card(1, "default"), card(10, "demo"), card(11, "default"), card(12, "demo")];
     renderBoard("/?project=demo");
@@ -241,6 +241,20 @@ describe("the New task form", () => {
     renderBoard();
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     fireEvent.click(within(form()).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("form", { name: "New task" })).toBeNull();
+    expect(posts).toEqual([]);
+  });
+
+  it("opens in a dialog over the board, which ✕ and Escape close", () => {
+    renderBoard();
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    const dialog = form().closest("dialog")!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.hasAttribute("open")).toBe(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("form", { name: "New task" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    fireEvent(form().closest("dialog")!, new Event("cancel", { cancelable: true }));
     expect(screen.queryByRole("form", { name: "New task" })).toBeNull();
     expect(posts).toEqual([]);
   });

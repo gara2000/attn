@@ -164,13 +164,13 @@ const version = (db: ReturnType<typeof openDatabase>) =>
 // project, id 1, record no creator (step 13), entered their state when they
 // were created, for all the upgrade knows (step 14), are not triage (step 16), and
 // have no first start recorded (step 20), no pause asked for (step 24), and a type
-// given by step 33 (feature for a task on a branch, investigation otherwise).
+// given by step 34 (builder for a task on a branch, investigator otherwise).
 const tasksWithoutProject = (db: ReturnType<typeof openDatabase>) => {
   const withPullRequest = new Set((db.prepare("SELECT task_id FROM pull_requests").all() as { task_id: number }[]).map((r) => r.task_id));
   return (db.prepare("SELECT * FROM tasks ORDER BY id").all() as Record<string, unknown>[]).map(
     ({ project_id, created_by, state_since, triage, started_at, pause_requested_at, type, title, ...rest }) => {
       expect(title).toBeNull();
-      expect(type).toBe(rest.branch !== null || withPullRequest.has(rest.id as number) ? "feature" : "investigation");
+      expect(type).toBe(rest.branch !== null || withPullRequest.has(rest.id as number) ? "builder" : "investigator");
       expect(pause_requested_at).toBeNull();
       expect(project_id).toBe(1);
       expect(started_at).toBeNull();
@@ -185,7 +185,7 @@ const tasksWithoutProject = (db: ReturnType<typeof openDatabase>) => {
 describe("core", () => {
   it("creates the tables and sets user_version 26 on a new database", () => {
     const db = openDatabase();
-    expect(version(db)).toBe(33);
+    expect(version(db)).toBe(34);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'tasks'").get()).toBeTruthy();
     db.close();
   });
@@ -193,13 +193,13 @@ describe("core", () => {
   it("does not re-apply steps when opened twice", () => {
     openDatabase().close();
     const db = openDatabase();
-    expect(version(db)).toBe(33);
+    expect(version(db)).toBe(34);
     db.close();
   });
 
   it("stores a ready task and returns it, trimmed", () => {
     const db = openDatabase();
-    const task = createTask(db, "  fix the login bug  ", home, "feature");
+    const task = createTask(db, "  fix the login bug  ", home, "builder");
     expect(task).toMatchObject({ id: 1, description: "fix the login bug", state: "ready" });
     expect(task.createdAt).toMatch(/^\d{4}-\d\d-\d\dT/);
     db.close();
@@ -207,22 +207,22 @@ describe("core", () => {
 
   it.each(["", "   ", "\n\t"])("refuses a blank description %j and stores nothing", (d) => {
     const db = openDatabase();
-    expect(() => createTask(db, d, home, "feature")).toThrow(/description is required/);
+    expect(() => createTask(db, d, home, "builder")).toThrow(/description is required/);
     expect(listTasks(db)).toEqual([]);
     db.close();
   });
 
   it("stores the task's model as given, trimmed; a task without one has none", () => {
     const db = openDatabase();
-    expect(createTask(db, "a", home, "feature", " claude-opus-4-1 ").model).toBe("claude-opus-4-1");
-    expect(createTask(db, "b", home, "feature").model).toBeNull();
+    expect(createTask(db, "a", home, "builder", " claude-opus-4-1 ").model).toBe("claude-opus-4-1");
+    expect(createTask(db, "b", home, "builder").model).toBeNull();
     expect(listTasks(db).map((t) => t.model)).toEqual(["claude-opus-4-1", null]);
     db.close();
   });
 
   it.each(["", "   ", "\n\t"])("refuses a blank model %j and stores nothing", (m) => {
     const db = openDatabase();
-    expect(() => createTask(db, "a", home, "feature", m)).toThrow(EmptyModelError);
+    expect(() => createTask(db, "a", home, "builder", m)).toThrow(EmptyModelError);
     expect(listTasks(db)).toEqual([]);
     db.close();
   });
@@ -244,7 +244,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 7");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(33);
+    expect(version(db)).toBe(34);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old task", model: null }]);
     db.close();
   });
@@ -252,10 +252,10 @@ describe("core", () => {
   it("counts open tasks by state in a fixed order, backlog first, leaving out empty and closed states", () => {
     const db = openDatabase();
     expect(countOpenTasks(db)).toEqual([]);
-    for (const d of ["a", "b", "c", "d", "e"]) createTask(db, d, home, "feature");
+    for (const d of ["a", "b", "c", "d", "e"]) createTask(db, d, home, "builder");
     db.exec("UPDATE tasks SET state = 'failed' WHERE id = 1; UPDATE tasks SET state = 'attention' WHERE id IN (2, 3)");
     db.exec("UPDATE tasks SET state = 'dropped' WHERE id = 4");
-    createTask(db, "f", home, "feature", undefined, "backlog");
+    createTask(db, "f", home, "builder", undefined, "backlog");
     expect(countOpenTasks(db)).toEqual([
       { state: "backlog", count: 1 },
       { state: "ready", count: 1 },
@@ -267,8 +267,8 @@ describe("core", () => {
 
   it("stores the task's directory as an absolute path", () => {
     const db = openDatabase();
-    expect(createTask(db, "x", home, "feature").dir).toBe(home);
-    expect(createTask(db, "y", relative(process.cwd(), home), "feature").dir).toBe(home);
+    expect(createTask(db, "x", home, "builder").dir).toBe(home);
+    expect(createTask(db, "y", relative(process.cwd(), home), "builder").dir).toBe(home);
     expect(listTasks(db).map((t) => t.dir)).toEqual([home, home]);
     db.close();
   });
@@ -278,8 +278,8 @@ describe("core", () => {
     ["a file", () => (writeFileSync(join(home, "f"), ""), join(home, "f")), /f is not a directory/],
   ])("refuses %s as the directory and stores nothing", (_, path, message) => {
     const db = openDatabase();
-    expect(() => createTask(db, "x", path(), "feature")).toThrow(WorkingDirectoryError);
-    expect(() => createTask(db, "x", path(), "feature")).toThrow(message);
+    expect(() => createTask(db, "x", path(), "builder")).toThrow(WorkingDirectoryError);
+    expect(() => createTask(db, "x", path(), "builder")).toThrow(message);
     expect(listTasks(db)).toEqual([]);
     db.close();
   });
@@ -298,7 +298,7 @@ describe("core", () => {
     old.exec("INSERT INTO tasks (description) VALUES ('old task'); PRAGMA user_version = 5");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(33);
+    expect(version(db)).toBe(34);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", dir: null, worktree: null, branch: null },
     ]);
@@ -307,7 +307,7 @@ describe("core", () => {
 
   it("records a task's worktree and branch, and clears the worktree but keeps the branch", () => {
     const db = openDatabase();
-    const task = createTask(db, "x", home, "feature");
+    const task = createTask(db, "x", home, "builder");
     expect(task).toMatchObject({ worktree: null, branch: null });
     recordWorktree(db, task.id, "/w/task-1", "switch/task-1");
     expect(listTasks(db)[0]).toMatchObject({ worktree: "/w/task-1", branch: "switch/task-1" });
@@ -320,7 +320,7 @@ describe("core", () => {
 
   it("lists only closed tasks that still have a worktree", () => {
     const db = openDatabase();
-    for (const d of ["open", "done", "dropped", "done, removed", "done, none"]) createTask(db, d, home, "feature");
+    for (const d of ["open", "done", "dropped", "done, removed", "done, none"]) createTask(db, d, home, "builder");
     for (const id of [1, 2, 3, 4]) recordWorktree(db, id, `/w/task-${id}`, `switch/task-${id}`);
     closeTask(db, 2, "done");
     closeTask(db, 3, "dropped");
@@ -333,8 +333,8 @@ describe("core", () => {
 
   it("lists tasks oldest first", () => {
     const db = openDatabase();
-    createTask(db, "first", home, "feature");
-    createTask(db, "second", home, "feature");
+    createTask(db, "first", home, "builder");
+    createTask(db, "second", home, "builder");
     expect(listTasks(db).map((t) => t.description)).toEqual(["first", "second"]);
     db.close();
   });
@@ -342,7 +342,7 @@ describe("core", () => {
   it("lets a second connection see the first one's task", () => {
     const a = openDatabase();
     const b = openDatabase();
-    createTask(a, "shared", home, "feature");
+    createTask(a, "shared", home, "builder");
     expect(listTasks(b).map((t) => t.description)).toEqual(["shared"]);
     a.close();
     b.close();
@@ -361,7 +361,7 @@ describe("core", () => {
     old.exec("PRAGMA user_version = 1");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(33);
+    expect(version(db)).toBe(34);
     expect(listTasks(db)).toMatchObject([
       { id: 1, description: "old task", state: "ready", sessionId: null, failureReason: null },
     ]);
@@ -370,8 +370,8 @@ describe("core", () => {
 
   it("claims the oldest ready task, sets doing and a session id", () => {
     const db = openDatabase();
-    createTask(db, "first", home, "feature");
-    createTask(db, "second", home, "feature");
+    createTask(db, "first", home, "builder");
+    createTask(db, "second", home, "builder");
     const claimed = claimNextReadyTask(db)!;
     expect(claimed).toMatchObject({ id: 1, state: "doing" });
     expect(claimed.sessionId).toMatch(/^[0-9a-f-]{36}$/);
@@ -383,7 +383,7 @@ describe("core", () => {
   it("returns undefined when nothing is ready", () => {
     const db = openDatabase();
     expect(claimNextReadyTask(db)).toBeUndefined();
-    createTask(db, "x", home, "feature");
+    createTask(db, "x", home, "builder");
     claimNextReadyTask(db);
     expect(claimNextReadyTask(db)).toBeUndefined();
     db.close();
@@ -391,7 +391,7 @@ describe("core", () => {
 
   it("fails a doing task with a reason, and refuses one that is not doing", () => {
     const db = openDatabase();
-    createTask(db, "x", home, "feature");
+    createTask(db, "x", home, "builder");
     expect(failTask(db, 1, "nope")).toBe(false);
     claimNextReadyTask(db);
     expect(failTask(db, 1, "boom")).toBe(true);
@@ -403,8 +403,8 @@ describe("core", () => {
 
   it("puts only doing tasks back to ready in interruptDoingTasks, sessions kept", () => {
     const db = openDatabase();
-    createTask(db, "a", home, "feature");
-    createTask(db, "b", home, "feature");
+    createTask(db, "a", home, "builder");
+    createTask(db, "b", home, "builder");
     const session = claimNextReadyTask(db)!.sessionId;
     expect(interruptDoingTasks(db)).toBe(1);
     expect(listTasks(db).map((t) => [t.state, t.sessionId])).toEqual([
@@ -419,7 +419,7 @@ describe("core", () => {
 
   it("interrupts one doing task, optionally forgetting its session", () => {
     const db = openDatabase();
-    createTask(db, "a", home, "feature");
+    createTask(db, "a", home, "builder");
     claimNextReadyTask(db);
     expect(interruptTask(db, 1, { forgetSession: true })).toBe(true);
     expect(listTasks(db)[0]).toMatchObject({ state: "ready", sessionId: null });
@@ -435,7 +435,7 @@ describe("core", () => {
 describe("asks", () => {
   const asksRows = (db: DatabaseSync) => askRows(db);
   const doingTask = (db: DatabaseSync, description = "x") => {
-    createTask(db, description, home, "feature");
+    createTask(db, description, home, "builder");
     return claimNextReadyTask(db)!.id;
   };
 
@@ -454,7 +454,7 @@ describe("asks", () => {
     old.exec("PRAGMA user_version = 2");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(33);
+    expect(version(db)).toBe(34);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", failureReason: "boom" }]);
     expect(asksRows(db)).toEqual([]);
     db.close();
@@ -482,7 +482,7 @@ describe("asks", () => {
 
   it("refuses a task that is not doing, stores nothing, changes nothing", () => {
     const db = openDatabase();
-    createTask(db, "ready one", home, "feature");
+    createTask(db, "ready one", home, "builder");
     expect(() => askDeveloper(db, 1, "q")).toThrow(TaskNotDoingError);
     expect(() => askDeveloper(db, 99, "q")).toThrow(TaskNotDoingError);
     expect(asksRows(db)).toEqual([]);
@@ -556,7 +556,7 @@ describe("answers", () => {
   const stateOf = (db: DatabaseSync, id: number) => listTasks(db).find((t) => t.id === id)!;
   // A task that has asked: Attention with one open ask. Returns the task and ask ids.
   const askedTask = (db: DatabaseSync, description = "x", question = "q?") => {
-    createTask(db, description, home, "feature");
+    createTask(db, description, home, "builder");
     const task = claimNextReadyTask(db)!;
     return { taskId: task.id, askId: askDeveloper(db, task.id, question).id };
   };
@@ -586,7 +586,7 @@ describe("answers", () => {
     old.exec("PRAGMA user_version = 3");
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(33);
+    expect(version(db)).toBe(34);
     expect(listTasks(db)).toMatchObject([{ id: 1, description: "old", state: "attention", sessionId: "s-1" }]);
     expect(asksRows(db)).toMatchObject([
       { id: 1, task_id: 1, question: "old question", answer: null, delivered_at: null },
@@ -637,7 +637,7 @@ describe("answers", () => {
 
   it("keeps a message to a working task as context, the state unchanged", () => {
     const db = openDatabase();
-    createTask(db, "x", home, "feature");
+    createTask(db, "x", home, "builder");
     const { id } = claimNextReadyTask(db)!;
     expect(tellTask(db, id, " also this ")).toMatchObject({ outcome: "kept", running: true, task: { state: "doing" } });
     expect(stateOf(db, id).state).toBe("doing");
@@ -648,7 +648,7 @@ describe("answers", () => {
   it("names each task's situation, the one its next message is decided by", () => {
     const db = openDatabase();
     const situation = (id: number) => taskSituation(db, getTask(db, id));
-    const backlog = createTask(db, "b", home, "feature", undefined, "backlog").id;
+    const backlog = createTask(db, "b", home, "builder", undefined, "backlog").id;
     expect(situation(backlog)).toBe("notRunning");
     const { taskId } = askedTask(db);
     expect(situation(taskId)).toBe("question");
@@ -681,7 +681,7 @@ describe("answers", () => {
     expect(tellTask(db, taskId, "now", { now: true })).toMatchObject({ running: true, urgent: true, task: { state: "doing" } });
     failTask(db, taskId, "boom");
     expect(tellTask(db, taskId, "failed", { now: true })).toMatchObject({ running: false, urgent: false });
-    const backlog = createTask(db, "b", home, "feature", undefined, "backlog").id;
+    const backlog = createTask(db, "b", home, "builder", undefined, "backlog").id;
     expect(tellTask(db, backlog, "later", { now: true })).toMatchObject({ running: false, urgent: false });
     closeTask(db, taskId, "done");
     expect(() => tellTask(db, taskId, "x", { now: true })).toThrow(TaskIsClosedError);
@@ -713,7 +713,7 @@ describe("answers", () => {
     const before = db.prepare("SELECT * FROM messages ORDER BY id").all();
     db.close();
     db = openDatabase();
-    expect(version(db)).toBe(33);
+    expect(version(db)).toBe(34);
     expect(db.prepare("SELECT * FROM messages ORDER BY id").all()).toEqual(before.map((r) => ({ ...r, urgent: 0, resumes: 0, seen_by: null })));
     expect(() => db.exec("UPDATE messages SET urgent = 1 WHERE answers IS NULL AND kind = 'developer'")).toThrow(/keeps its task/);
     db.close();
@@ -723,7 +723,7 @@ describe("answers", () => {
     const requested = (db: ReturnType<typeof openDatabase>, id: number) =>
       (db.prepare("SELECT pause_requested_at AS at FROM tasks WHERE id = ?").get(id) as { at: string | null }).at;
     const working = (db: ReturnType<typeof openDatabase>) => {
-      createTask(db, "x", home, "feature");
+      createTask(db, "x", home, "builder");
       return claimNextReadyTask(db)!.id;
     };
     const paused = (db: ReturnType<typeof openDatabase>) => {
@@ -757,7 +757,7 @@ describe("answers", () => {
       ["dropped", "dropped"],
     ])("is refused for a %s task, nothing changed", (state, said) => {
       const db = openDatabase();
-      const id = createTask(db, "x", home, "feature").id;
+      const id = createTask(db, "x", home, "builder").id;
       db.prepare("UPDATE tasks SET state = ? WHERE id = ?").run(state, id);
       expect(() => requestPause(db, id)).toThrow(`default#${id} is ${said}, no agent is working.`);
       expect(requested(db, id)).toBeNull();
@@ -824,7 +824,7 @@ describe("answers", () => {
     it("is kept by the next start for a task found in Doing, which is paused instead of resumed", () => {
       const db = openDatabase();
       const id = working(db);
-      createTask(db, "y", home, "feature");
+      createTask(db, "y", home, "builder");
       const other = claimNextReadyTask(db)!.id;
       requestPause(db, id);
       expect(interruptDoingTasks(db)).toBe(1);
@@ -911,9 +911,9 @@ describe("answers", () => {
       const tasks = db.prepare("SELECT * FROM tasks").all();
       db.close();
       db = openDatabase();
-      expect(version(db)).toBe(33);
+      expect(version(db)).toBe(34);
       expect(db.prepare("SELECT * FROM messages ORDER BY id").all()).toEqual(messages.map((r) => ({ ...r, resumes: 0, seen_by: null })));
-      expect(db.prepare("SELECT * FROM tasks").all()).toEqual(tasks.map((r) => ({ ...r, pause_requested_at: null, type: "investigation", title: null })));
+      expect(db.prepare("SELECT * FROM tasks").all()).toEqual(tasks.map((r) => ({ ...r, pause_requested_at: null, type: "investigator", title: null })));
       expect(readdirSync(join(home, "backups"))).toHaveLength(1);
       db.close();
     });
@@ -921,7 +921,7 @@ describe("answers", () => {
 
   it("gives a working task a new session, and no other task", () => {
     const db = openDatabase();
-    const id = createTask(db, "x", home, "feature").id;
+    const id = createTask(db, "x", home, "builder").id;
     const old = claimNextReadyTask(db)!.sessionId;
     const session = renewSession(db, id);
     expect(session).not.toBe(old);
@@ -934,17 +934,17 @@ describe("answers", () => {
 
   it("keeps a message to a Backlog, Ready or Failed task and starts nothing", () => {
     const db = openDatabase();
-    const failed = createTask(db, "failed", home, "feature").id;
+    const failed = createTask(db, "failed", home, "builder").id;
     claimNextReadyTask(db);
     failTask(db, failed, "boom");
-    const backlog = createTask(db, "backlog", home, "feature", undefined, "backlog").id;
+    const backlog = createTask(db, "backlog", home, "builder", undefined, "backlog").id;
     for (const id of [failed, backlog]) {
       const state = stateOf(db, id).state;
       expect(tellTask(db, id, "note")).toMatchObject({ outcome: "kept", running: false });
       expect(stateOf(db, id).state).toBe(state);
     }
     expect(claimNextReadyTask(db)).toBeUndefined();
-    const ready = createTask(db, "ready", home, "feature").id;
+    const ready = createTask(db, "ready", home, "builder").id;
     expect(tellTask(db, ready, "note")).toMatchObject({ outcome: "kept", running: false, task: { state: "ready" } });
     db.close();
   });
@@ -968,7 +968,7 @@ describe("answers", () => {
 
   it("hands kept messages to a first start, a retry and a resume, each once, after markHandedOver", () => {
     const db = openDatabase();
-    const id = createTask(db, "x", home, "feature", undefined, "backlog").id;
+    const id = createTask(db, "x", home, "builder", undefined, "backlog").id;
     tellTask(db, id, "one");
     tellTask(db, id, "two");
     readyTask(db, id);
@@ -994,7 +994,7 @@ describe("answers", () => {
 
   it("hands kept messages over again to a run interrupted before it was launched", () => {
     const db = openDatabase();
-    const id = createTask(db, "x", home, "feature").id;
+    const id = createTask(db, "x", home, "builder").id;
     claimNextReadyTask(db);
     tellTask(db, id, "keep me");
     interruptTask(db, id);
@@ -1008,13 +1008,13 @@ describe("answers", () => {
     const db = openDatabase();
     const a = askedTask(db, "a");
     const b = askedTask(db, "b");
-    createTask(db, "new c", home, "feature");
+    createTask(db, "new c", home, "builder");
     answerQuestion(db, b.askId, "for b");
     answerQuestion(db, a.askId, "for a");
     // Give the answers distinct times, b answered first.
     db.prepare("UPDATE messages SET created_at = '2026-01-01T00:00:00.000Z' WHERE answers = ?").run(b.askId);
     db.prepare("UPDATE messages SET created_at = '2026-01-02T00:00:00.000Z' WHERE answers = ?").run(a.askId);
-    createTask(db, "new d", home, "feature");
+    createTask(db, "new d", home, "builder");
     const order = [claimNextReadyTask(db), claimNextReadyTask(db), claimNextReadyTask(db), claimNextReadyTask(db)];
     expect(order.map((t) => t?.description)).toEqual(["b", "a", "new c", "new d"]);
     expect(order.map((t) => t?.resume?.askId)).toEqual([b.askId, a.askId, undefined, undefined]);
@@ -1034,7 +1034,7 @@ describe("answers", () => {
       sessionId: session,
       resume: { askId, question: "apples or pears?", answer: "pears" },
     });
-    createTask(db, "new", home, "feature");
+    createTask(db, "new", home, "builder");
     const fresh = claimNextReadyTask(db)!;
     expect(fresh.resume).toBeUndefined();
     expect(fresh.sessionId).toMatch(/^[0-9a-f-]{36}$/);
@@ -1102,17 +1102,17 @@ describe("closing", () => {
   const stateOf = (db: Db, id: number) => listTasks(db, { all: true }).find((t) => t.id === id)!;
   // A task in Attention with one open ask.
   const askedTask = (db: Db, description = "x") => {
-    createTask(db, description, home, "feature");
+    createTask(db, description, home, "builder");
     const task = claimNextReadyTask(db)!;
     return { taskId: task.id, askId: askDeveloper(db, task.id, "q?").id };
   };
   // One task in each closable state: 1 attention (open ask), 2 ready, 3 failed.
   const closable = (db: Db) => {
     askedTask(db, "in attention");
-    createTask(db, "failed one", home, "feature");
+    createTask(db, "failed one", home, "builder");
     claimNextReadyTask(db);
     failTask(db, 2, "boom");
-    createTask(db, "ready one", home, "feature");
+    createTask(db, "ready one", home, "builder");
     return { attention: 1, failed: 2, ready: 3 };
   };
 
@@ -1161,7 +1161,7 @@ describe("closing", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(33);
+    expect(version(db)).toBe(34);
     // Step 18 moved the asks into messages, each question taking id 2·ask − 1.
     const moved = before.asks.map((a) => ({ ...a, id: 2 * (a.id as number) - 1 }));
     expect({ ...snapshot(db), tasks: tasksWithoutProject(db) }).toEqual({ ...before, asks: moved });
@@ -1169,7 +1169,7 @@ describe("closing", () => {
     expect(db.prepare("PRAGMA foreign_key_list(messages)").all()).toEqual(
       expect.arrayContaining([expect.objectContaining({ table: "tasks", from: "task_id", to: "id" })]),
     );
-    expect(createTask(db, "next", home, "feature").id).toBe(9);
+    expect(createTask(db, "next", home, "builder").id).toBe(9);
     // The rebuilt tasks table still enforces the foreign key, and the open question stays unique.
     const question = (task: number) => `INSERT INTO messages (task_id, kind, body) VALUES (${task}, 'question', 'q')`;
     expect(() => db.exec(question(99))).toThrow(/FOREIGN KEY/);
@@ -1179,7 +1179,7 @@ describe("closing", () => {
 
   it("refuses a state outside the seven at the database", () => {
     const db = openDatabase();
-    createTask(db, "x", home, "feature");
+    createTask(db, "x", home, "builder");
     db.exec("UPDATE tasks SET state = 'dropped'");
     expect(() => db.exec("UPDATE tasks SET state = 'closed'")).toThrow(/CHECK constraint failed/);
     expect(stateOf(db, 1).state).toBe("dropped");
@@ -1235,7 +1235,7 @@ describe("closing", () => {
 
   it("refuses a task an agent is working on and changes nothing", () => {
     const db = openDatabase();
-    createTask(db, "x", home, "feature");
+    createTask(db, "x", home, "builder");
     claimNextReadyTask(db);
     const before = snapshot(db);
     for (const outcome of ["done", "dropped"] as const) {
@@ -1278,7 +1278,7 @@ describe("closing", () => {
   it("lists open tasks by default and every task with all", () => {
     const db = openDatabase();
     closable(db);
-    createTask(db, "to drop", home, "feature");
+    createTask(db, "to drop", home, "builder");
     closeTask(db, 1, "done");
     closeTask(db, 4, "dropped");
     expect(listTasks(db).map((t) => [t.id, t.state])).toEqual([
@@ -1300,7 +1300,7 @@ describe("closing", () => {
     answerQuestion(db, askId, "pears");
     expect(stateOf(db, taskId).state).toBe("ready");
     closeTask(db, taskId, "done");
-    createTask(db, "never started", home, "feature");
+    createTask(db, "never started", home, "builder");
     closeTask(db, 2, "dropped");
     expect(claimNextReadyTask(db)).toBeUndefined();
     expect(asksRows(db)).toMatchObject([{ id: askId, answer: "pears", delivered_at: null }]);
@@ -1314,7 +1314,7 @@ describe("retrying", () => {
   const stateOf = (db: Db, id: number) => listTasks(db, { all: true }).find((t) => t.id === id)!;
   // A task whose run started and failed. Returns its id and session id.
   const failedTask = (db: Db, description = "x", reason = "daemon stopped") => {
-    createTask(db, description, home, "feature");
+    createTask(db, description, home, "builder");
     const task = claimNextReadyTask(db)!;
     failTask(db, task.id, reason);
     return { taskId: task.id, session: task.sessionId! };
@@ -1392,18 +1392,18 @@ describe("retrying", () => {
 
   it("claims answered tasks first, then retried tasks oldest first, then tasks never started", () => {
     const db = openDatabase();
-    createTask(db, "new early", home, "feature"); // 1: never started, yet the oldest
+    createTask(db, "new early", home, "builder"); // 1: never started, yet the oldest
     db.prepare("UPDATE tasks SET state = 'dropped' WHERE id = 1").run();
     const r1 = failedTask(db, "retried a"); // 2
     const r2 = failedTask(db, "retried b"); // 3
-    createTask(db, "asked", home, "feature"); // 4
+    createTask(db, "asked", home, "builder"); // 4
     const asked = claimNextReadyTask(db)!;
     const { id: askId } = askDeveloper(db, asked.id, "q?");
     db.prepare("UPDATE tasks SET state = 'ready' WHERE id = 1").run();
     retryTask(db, r2.taskId);
     retryTask(db, r1.taskId);
     answerQuestion(db, askId, "a");
-    createTask(db, "new late", home, "feature"); // 5
+    createTask(db, "new late", home, "builder"); // 5
     const order = Array.from({ length: 5 }, () => claimNextReadyTask(db));
     expect(order.map((t) => t?.description)).toEqual([
       "asked",
@@ -1425,7 +1425,7 @@ describe("retrying", () => {
 
   it("keeps the ask history of a task that failed after its answers were delivered", () => {
     const db = openDatabase();
-    createTask(db, "x", home, "feature");
+    createTask(db, "x", home, "builder");
     const task = claimNextReadyTask(db)!;
     answerQuestion(db, askDeveloper(db, task.id, "first?").id, "one");
     claimNextReadyTask(db);
@@ -1468,7 +1468,7 @@ describe("backup before a schema change", () => {
   it("copies an older database aside before upgrading it", () => {
     makeV1Database();
     const db = openDatabase();
-    expect(version(db)).toBe(33);
+    expect(version(db)).toBe(34);
     db.close();
     const files = backups();
     expect(files).toHaveLength(1);
@@ -1542,8 +1542,8 @@ describe("backup before a schema change", () => {
 describe("one task and its asks", () => {
   it("returns a task by id in any state, with its recorded fields", () => {
     const db = openDatabase();
-    createTask(db, "first", home, "feature");
-    createTask(db, "second", home, "feature");
+    createTask(db, "first", home, "builder");
+    createTask(db, "second", home, "builder");
     const task = claimNextReadyTask(db)!;
     failTask(db, task.id, "boom");
     expect(getTask(db, 1)).toMatchObject({ id: 1, description: "first", state: "failed", failureReason: "boom", dir: home });
@@ -1561,15 +1561,15 @@ describe("one task and its asks", () => {
 
   it("lists no asks for a task that never asked", () => {
     const db = openDatabase();
-    createTask(db, "x", home, "feature");
+    createTask(db, "x", home, "builder");
     expect(listAsksForTask(db, 1)).toEqual([]);
     db.close();
   });
 
   it("lists a task's asks oldest first, answered and open, and only its own", () => {
     const db = openDatabase();
-    createTask(db, "mine", home, "feature");
-    createTask(db, "other", home, "feature");
+    createTask(db, "mine", home, "builder");
+    createTask(db, "other", home, "builder");
     let claimed = claimNextReadyTask(db)!;
     const first = askDeveloper(db, claimed.id, "first?\nline two");
     answerQuestion(db, first.id, "yes\nand more");
@@ -1591,15 +1591,15 @@ describe("one task and its asks", () => {
 describe("backlog", () => {
   it("creates a task in the backlog only when asked, Ready otherwise", () => {
     const db = openDatabase();
-    expect(createTask(db, "a", home, "feature")).toMatchObject({ id: 1, state: "ready" });
-    expect(createTask(db, "b", home, "feature", undefined, "backlog")).toMatchObject({ id: 2, state: "backlog" });
+    expect(createTask(db, "a", home, "builder")).toMatchObject({ id: 1, state: "ready" });
+    expect(createTask(db, "b", home, "builder", undefined, "backlog")).toMatchObject({ id: 2, state: "backlog" });
     expect(listTasks(db).map((t) => t.state)).toEqual(["ready", "backlog"]);
     db.close();
   });
 
   it("never claims a backlog task, until it is made ready", () => {
     const db = openDatabase();
-    createTask(db, "waiting", home, "feature", undefined, "backlog");
+    createTask(db, "waiting", home, "builder", undefined, "backlog");
     expect(claimNextReadyTask(db)).toBeUndefined();
     expect(getTask(db, 1).state).toBe("backlog");
     readyTask(db, 1);
@@ -1609,7 +1609,7 @@ describe("backlog", () => {
 
   it("makes a backlog task ready, changing only its state and when it entered it", () => {
     const db = openDatabase();
-    createTask(db, "waiting", home, "feature", undefined, "backlog");
+    createTask(db, "waiting", home, "builder", undefined, "backlog");
     const before = getTask(db, 1);
     const ready = readyTask(db, 1);
     expect(ready).toEqual({ ...before, state: "ready", stateSince: ready.stateSince });
@@ -1619,12 +1619,12 @@ describe("backlog", () => {
 
   it("refuses to ready a task in any other state, and changes nothing", () => {
     const db = openDatabase();
-    createTask(db, "ready", home, "feature");
-    createTask(db, "will be doing", home, "feature");
-    createTask(db, "will ask", home, "feature");
-    createTask(db, "will fail", home, "feature");
-    createTask(db, "will be done", home, "feature");
-    createTask(db, "will be dropped", home, "feature");
+    createTask(db, "ready", home, "builder");
+    createTask(db, "will be doing", home, "builder");
+    createTask(db, "will ask", home, "builder");
+    createTask(db, "will fail", home, "builder");
+    createTask(db, "will be done", home, "builder");
+    createTask(db, "will be dropped", home, "builder");
     claimNextReadyTask(db); // 1 doing
     failTask(db, 1, "boom"); // 1 failed
     claimNextReadyTask(db); // 2 doing
@@ -1654,7 +1654,7 @@ describe("backlog", () => {
   for (const outcome of ["done", "dropped"] as const) {
     it(`closes a backlog task as ${outcome}`, () => {
       const db = openDatabase();
-      createTask(db, "waiting", home, "feature", undefined, "backlog");
+      createTask(db, "waiting", home, "builder", undefined, "backlog");
       expect(closeTask(db, 1, outcome)).toMatchObject({ id: 1, state: outcome });
       expect(listTasks(db)).toEqual([]);
       db.close();
@@ -1705,11 +1705,11 @@ describe("backlog", () => {
     old.close();
 
     const db = openDatabase();
-    expect(version(db)).toBe(33);
+    expect(version(db)).toBe(34);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
     expect(askRows(db)).toEqual(before.asks); // one ask, id 1: its question keeps id 1
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
-    expect(createTask(db, "next", home, "feature", undefined, "backlog")).toMatchObject({ id: 9, state: "backlog" });
+    expect(createTask(db, "next", home, "builder", undefined, "backlog")).toMatchObject({ id: 9, state: "backlog" });
     expect(() => db.exec("UPDATE tasks SET state = 'closed'")).toThrow(/CHECK constraint failed/);
     const question = (task: number) => `INSERT INTO messages (task_id, kind, body) VALUES (${task}, 'question', 'q')`;
     expect(() => db.exec(question(99))).toThrow(/FOREIGN KEY/);
@@ -1735,7 +1735,7 @@ describe("pull requests", () => {
     first.exec("INSERT INTO tasks (description) VALUES ('kept'); PRAGMA user_version = 9");
     first.close();
     const db = openDatabase();
-    expect(version(db)).toBe(33);
+    expect(version(db)).toBe(34);
     expect(listTasks(db).map((t) => t.description)).toEqual(["kept"]);
     expect(listPullRequests(db, 1)).toEqual([]);
     db.close();
@@ -1743,8 +1743,8 @@ describe("pull requests", () => {
 
   it("registers a pull request on a task as open, and lists a task's own in order", () => {
     const db = openDatabase();
-    createTask(db, "a", home, "feature");
-    createTask(db, "b", home, "feature");
+    createTask(db, "a", home, "builder");
+    createTask(db, "b", home, "builder");
     expect(registerPullRequest(db, 1, ` ${ONE}\n`)).toMatchObject({
       added: true,
       pullRequest: { id: 1, taskId: 1, url: ONE, state: "open" },
@@ -1758,7 +1758,7 @@ describe("pull requests", () => {
 
   it("takes the same link twice without an error or a second row, keeping its state", () => {
     const db = openDatabase();
-    createTask(db, "a", home, "feature");
+    createTask(db, "a", home, "builder");
     const { pullRequest } = registerPullRequest(db, 1, ONE);
     recordPullRequestStatus(db, pullRequest.id, { state: "merged" });
     expect(registerPullRequest(db, 1, ONE)).toMatchObject({
@@ -1771,7 +1771,7 @@ describe("pull requests", () => {
 
   it("refuses anything but a GitHub pull request link", () => {
     const db = openDatabase();
-    createTask(db, "a", home, "feature");
+    createTask(db, "a", home, "builder");
     for (const bad of [
       "",
       "42",
@@ -1795,7 +1795,7 @@ describe("pull requests", () => {
 
   it("refuses a task that does not exist or is closed", () => {
     const db = openDatabase();
-    createTask(db, "a", home, "feature");
+    createTask(db, "a", home, "builder");
     closeTask(db, 1, "done");
     expect(() => registerPullRequest(db, 1, ONE)).toThrow(TaskClosedError);
     expect(() => registerPullRequest(db, 9, ONE)).toThrow(UnknownTaskError);
@@ -1804,7 +1804,7 @@ describe("pull requests", () => {
 
   it("lists to watch only open pull requests of tasks that are not closed", () => {
     const db = openDatabase();
-    for (const d of ["a", "b", "c"]) createTask(db, d, home, "feature");
+    for (const d of ["a", "b", "c"]) createTask(db, d, home, "builder");
     registerPullRequest(db, 1, ONE);
     const merged = registerPullRequest(db, 1, TWO).pullRequest;
     registerPullRequest(db, 2, ONE);
@@ -1821,7 +1821,7 @@ describe("pull requests", () => {
   it("finds a task closable when one pull request is merged, none is open and no agent runs", () => {
     const db = openDatabase();
     const set = (id: number, state: "open" | "merged" | "closed") => recordPullRequestStatus(db, id, { state });
-    createTask(db, "a", home, "feature");
+    createTask(db, "a", home, "builder");
     expect(tasksClosableByMerge(db)).toEqual([]); // no pull request
     const one = registerPullRequest(db, 1, ONE).pullRequest.id;
     const two = registerPullRequest(db, 1, TWO).pullRequest.id;
@@ -1847,7 +1847,7 @@ describe("pull requests", () => {
 
   it("adds the nudge columns to a step-16 database, leaving its pull requests as they were", () => {
     const made = openDatabase();
-    createTask(made, "a", home, "feature");
+    createTask(made, "a", home, "builder");
     registerPullRequest(made, 1, ONE);
     made.close();
     const old = new DatabaseSync(join(home, "switch.db"));
@@ -1857,7 +1857,7 @@ describe("pull requests", () => {
     const before = old.prepare("SELECT * FROM pull_requests").all();
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(33);
+    expect(version(db)).toBe(34);
     expect(db.prepare("SELECT * FROM pull_requests").all()).toEqual(
       before.map((row) => ({ ...row, nudged_head: null, nudges: 0, head: null, base: null, approved_head: null, approved_at: null, merge_refused: null, resolution_from: null, resolution_asked_at: null, merge_wait: null, checks_wait_from: null })),
     );
@@ -1868,7 +1868,7 @@ describe("pull requests", () => {
     const text = (n: number) => `nudge ${n}`;
     // Task 1 in Attention with an open ask and one open pull request; returns the pull request's id.
     const waitingWithPullRequest = (db: ReturnType<typeof openDatabase>): number => {
-      createTask(db, "a", home, "feature");
+      createTask(db, "a", home, "builder");
       claimNextReadyTask(db);
       const id = registerPullRequest(db, 1, ONE).pullRequest.id;
       askDeveloper(db, 1, "ready to check");
@@ -1924,7 +1924,7 @@ describe("pull requests", () => {
 
     it("does nothing unless the task waits in attention with an open ask, and records nothing", () => {
       const db = openDatabase();
-      createTask(db, "a", home, "feature");
+      createTask(db, "a", home, "builder");
       const pr = registerPullRequest(db, 1, ONE).pullRequest.id;
       const untouched = { nudged: false, reason: "not-waiting" };
       for (const state of ["backlog", "ready", "doing", "failed"]) {
@@ -1962,8 +1962,8 @@ describe("claiming around busy directories", () => {
 
   it("claims as before when no directory is busy", () => {
     const db = openDatabase();
-    createTask(db, "one", a, "feature");
-    createTask(db, "two", a, "feature");
+    createTask(db, "one", a, "builder");
+    createTask(db, "two", a, "builder");
     expect(claimNextReadyTask(db, { dirs: [] })).toMatchObject({ id: 1 });
     expect(claimNextReadyTask(db)).toMatchObject({ id: 2 });
     db.close();
@@ -1971,8 +1971,8 @@ describe("claiming around busy directories", () => {
 
   it("passes over a new task whose directory is busy and takes the next one", () => {
     const db = openDatabase();
-    createTask(db, "one", a, "feature");
-    createTask(db, "two", b, "feature");
+    createTask(db, "one", a, "builder");
+    createTask(db, "two", b, "builder");
     expect(claimNextReadyTask(db, { dirs: [a] })).toMatchObject({ id: 2, state: "doing" });
     expect(claimNextReadyTask(db, { dirs: [a, b] })).toBeUndefined();
     expect(getTask(db, 1)).toMatchObject({ state: "ready", sessionId: null });
@@ -1983,10 +1983,10 @@ describe("claiming around busy directories", () => {
 
   it("passes over an answered task whose directory is busy, for the next answered one, then lower ranks", () => {
     const db = openDatabase();
-    createTask(db, "answered in a", a, "feature");
-    createTask(db, "answered in b", b, "feature");
-    createTask(db, "retried in b", b, "feature");
-    createTask(db, "new in b", b, "feature");
+    createTask(db, "answered in a", a, "builder");
+    createTask(db, "answered in b", b, "builder");
+    createTask(db, "retried in b", b, "builder");
+    createTask(db, "new in b", b, "builder");
     for (let n = 0; n < 3; n++) claimNextReadyTask(db);
     for (const id of [1, 2]) answerQuestion(db, askDeveloper(db, id, "q").id, "yes");
     failTask(db, 3, "boom");
@@ -2006,8 +2006,8 @@ describe("claiming around busy directories", () => {
 
   it("passes over a retried task whose directory is busy", () => {
     const db = openDatabase();
-    createTask(db, "retried in a", a, "feature");
-    createTask(db, "new in b", b, "feature");
+    createTask(db, "retried in a", a, "builder");
+    createTask(db, "new in b", b, "builder");
     claimNextReadyTask(db);
     failTask(db, 1, "boom");
     retryTask(db, 1);
@@ -2018,7 +2018,7 @@ describe("claiming around busy directories", () => {
 
   it("still claims a task with a worktree when its directory is busy", () => {
     const db = openDatabase();
-    createTask(db, "x", a, "feature");
+    createTask(db, "x", a, "builder");
     claimNextReadyTask(db);
     recordWorktree(db, 1, join(home, "wt"), "switch/task-1");
     interruptTask(db, 1);
@@ -2028,10 +2028,10 @@ describe("claiming around busy directories", () => {
 
   it("passes over a running task, worktree or not, at every rank, and takes the next one", () => {
     const db = openDatabase();
-    createTask(db, "answered, worktree", a, "feature");
-    createTask(db, "retried", b, "feature");
-    createTask(db, "new", a, "feature");
-    createTask(db, "new too", b, "feature");
+    createTask(db, "answered, worktree", a, "builder");
+    createTask(db, "retried", b, "builder");
+    createTask(db, "new", a, "builder");
+    createTask(db, "new too", b, "builder");
     claimNextReadyTask(db);
     claimNextReadyTask(db);
     recordWorktree(db, 1, join(home, "wt"), "switch/task-1");
@@ -2048,7 +2048,7 @@ describe("claiming around busy directories", () => {
 
   it("counts a task with no recorded directory as the default directory", () => {
     const db = openDatabase();
-    createTask(db, "old", a, "feature");
+    createTask(db, "old", a, "builder");
     db.exec("UPDATE tasks SET dir = NULL");
     expect(claimNextReadyTask(db, { dirs: [a], defaultDir: a })).toBeUndefined();
     expect(claimNextReadyTask(db, { dirs: [a] })).toMatchObject({ id: 1 });
@@ -2112,7 +2112,7 @@ describe("projects", () => {
     };
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(33);
+    expect(version(db)).toBe(34);
     expect(tasksWithoutProject(db)).toEqual(before.tasks);
     expect(askRows(db)).toEqual(before.asks); // one ask, id 1: its question keeps id 1
     expect(db.prepare("SELECT * FROM pull_requests ORDER BY id").all()).toEqual(
@@ -2121,7 +2121,7 @@ describe("projects", () => {
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(listTasks(db, { all: true }).map((t) => t.project)).toEqual(Array(6).fill("default"));
     expect(listProjects(db)).toMatchObject([{ name: "default", isDefault: true, archivedAt: null, openTasks: 4 }]);
-    expect(createTask(db, "next", home, "feature").id).toBe(9);
+    expect(createTask(db, "next", home, "builder").id).toBe(9);
     db.close();
     expect(readdirSync(join(home, "backups"))).toEqual([expect.stringMatching(/^switch-v10-.*\.db$/)]);
   });
@@ -2136,8 +2136,8 @@ describe("projects", () => {
 
   it("enforces a project on every task, and a known one, at the database", () => {
     const db = openDatabase();
-    expect(() => db.exec("INSERT INTO tasks (description, type) VALUES ('x', 'feature')")).toThrow(/NOT NULL/);
-    expect(() => db.exec("INSERT INTO tasks (description, project_id, type) VALUES ('x', 99, 'feature')")).toThrow(/FOREIGN KEY/);
+    expect(() => db.exec("INSERT INTO tasks (description, type) VALUES ('x', 'builder')")).toThrow(/NOT NULL/);
+    expect(() => db.exec("INSERT INTO tasks (description, project_id, type) VALUES ('x', 99, 'builder')")).toThrow(/FOREIGN KEY/);
     expect(() => db.exec("INSERT INTO projects (name) VALUES ('Bad')")).toThrow(/CHECK/);
     expect(() => db.exec("INSERT INTO projects (name, is_default) VALUES ('two', 1)")).toThrow(/UNIQUE/);
     db.close();
@@ -2146,8 +2146,8 @@ describe("projects", () => {
   it("adds a project, and creates a task in it", () => {
     const db = openDatabase();
     expect(addProject(db, "switch")).toMatchObject({ name: "switch", isDefault: false, archivedAt: null, openTasks: 0 });
-    expect(createTask(db, "a", home, "feature", undefined, "ready", "switch")).toMatchObject({ id: 1, project: "switch" });
-    expect(createTask(db, "b", home, "feature").project).toBe("default");
+    expect(createTask(db, "a", home, "builder", undefined, "ready", "switch")).toMatchObject({ id: 1, project: "switch" });
+    expect(createTask(db, "b", home, "builder").project).toBe("default");
     expect(getTask(db, 1).project).toBe("switch");
     db.close();
   });
@@ -2181,8 +2181,8 @@ describe("projects", () => {
 
   it("refuses an unknown project everywhere", () => {
     const db = openDatabase();
-    createTask(db, "a", home, "feature");
-    expect(() => createTask(db, "b", home, "feature", undefined, "ready", "nope")).toThrow(UnknownProjectError);
+    createTask(db, "a", home, "builder");
+    expect(() => createTask(db, "b", home, "builder", undefined, "ready", "nope")).toThrow(UnknownProjectError);
     expect(() => listTasks(db, { project: "nope" })).toThrow(UnknownProjectError);
     expect(() => getProject(db, "nope")).toThrow(UnknownProjectError);
     expect(() => renameProject(db, "nope", "yes")).toThrow(UnknownProjectError);
@@ -2197,9 +2197,9 @@ describe("projects", () => {
   it("lists one project's tasks; counts open tasks, Backlog included, closed ones not", () => {
     const db = openDatabase();
     addProject(db, "switch");
-    createTask(db, "a", home, "feature", undefined, "backlog", "switch");
-    createTask(db, "b", home, "feature", undefined, "ready", "switch");
-    createTask(db, "c", home, "feature");
+    createTask(db, "a", home, "builder", undefined, "backlog", "switch");
+    createTask(db, "b", home, "builder", undefined, "ready", "switch");
+    createTask(db, "c", home, "builder");
     closeTask(db, 2, "done");
     expect(listTasks(db, { project: "switch" }).map((t) => t.id)).toEqual([1]);
     expect(listTasks(db, { project: "switch", all: true }).map((t) => t.id)).toEqual([1, 2]);
@@ -2213,10 +2213,10 @@ describe("projects", () => {
 
   it("renames the default project and keeps its role: create without a project goes to it", () => {
     const db = openDatabase();
-    createTask(db, "a", home, "feature");
+    createTask(db, "a", home, "builder");
     expect(renameProject(db, "default", "inbox")).toMatchObject({ name: "inbox", isDefault: true });
     expect(getTask(db, 1).project).toBe("inbox");
-    expect(createTask(db, "b", home, "feature").project).toBe("inbox");
+    expect(createTask(db, "b", home, "builder").project).toBe("inbox");
     expect(() => archiveProject(db, "inbox")).toThrow(DefaultProjectError);
     db.close();
   });
@@ -2224,7 +2224,7 @@ describe("projects", () => {
   it("archives a project with only closed tasks, hides it, and restores it", () => {
     const db = openDatabase();
     addProject(db, "switch");
-    createTask(db, "a", home, "feature", undefined, "ready", "switch");
+    createTask(db, "a", home, "builder", undefined, "ready", "switch");
     closeTask(db, 1, "dropped");
     expect(archiveProject(db, "switch").archivedAt).toMatch(/^\d{4}-/);
     expect(listProjects(db).map((p) => p.name)).toEqual(["default"]);
@@ -2241,8 +2241,8 @@ describe("projects", () => {
   it("refuses to archive a project with an open task, saying how many", () => {
     const db = openDatabase();
     addProject(db, "switch");
-    createTask(db, "a", home, "feature", undefined, "backlog", "switch");
-    createTask(db, "b", home, "feature", undefined, "ready", "switch");
+    createTask(db, "a", home, "builder", undefined, "backlog", "switch");
+    createTask(db, "b", home, "builder", undefined, "ready", "switch");
     expect(() => archiveProject(db, "switch")).toThrow(new ProjectHasOpenTasksError("switch", 2));
     expect(getProject(db, "switch").archivedAt).toBeNull();
     db.close();
@@ -2262,7 +2262,7 @@ describe("projects", () => {
     removeProject(db, "scratch");
     expect(listProjects(db, { all: true }).map((p) => p.name)).toEqual(["default"]);
     addProject(db, "switch");
-    createTask(db, "a", home, "feature", undefined, "ready", "switch");
+    createTask(db, "a", home, "builder", undefined, "ready", "switch");
     closeTask(db, 1, "done");
     expect(() => removeProject(db, "switch")).toThrow(ProjectHasTasksError);
     archiveProject(db, "switch");
@@ -2275,8 +2275,8 @@ describe("projects", () => {
     const db = openDatabase();
     addProject(db, "old");
     archiveProject(db, "old");
-    createTask(db, "a", home, "feature");
-    expect(() => createTask(db, "b", home, "feature", undefined, "ready", "old")).toThrow(ProjectArchivedError);
+    createTask(db, "a", home, "builder");
+    expect(() => createTask(db, "b", home, "builder", undefined, "ready", "old")).toThrow(ProjectArchivedError);
     expect(() => moveTask(db, 1, "old")).toThrow(ProjectArchivedError);
     expect(listTasks(db, { all: true }).map((t) => [t.id, t.project])).toEqual([[1, "default"]]);
     db.close();
@@ -2285,7 +2285,7 @@ describe("projects", () => {
   it("moves a Doing task: only its project changes, its asks and pull requests stay", () => {
     const db = openDatabase();
     addProject(db, "switch");
-    createTask(db, "a", home, "feature");
+    createTask(db, "a", home, "builder");
     claimNextReadyTask(db);
     recordWorktree(db, 1, "/w/task-1", "switch/task-1");
     registerPullRequest(db, 1, "https://github.com/a/b/pull/1");
@@ -2308,7 +2308,7 @@ describe("projects", () => {
     const db = openDatabase();
     const states = ["backlog", "ready", "doing", "attention", "failed"] as const;
     for (const state of states) {
-      const { id } = createTask(db, state, home, "feature", "sonnet");
+      const { id } = createTask(db, state, home, "builder", "sonnet");
       db.prepare("UPDATE tasks SET state = ?, session_id = ? WHERE id = ?").run(state, `s-${id}`, id);
       const before = getTask(db, id);
       const { task, previousModel } = editTask(db, id, { model: "  opus " });
@@ -2321,7 +2321,7 @@ describe("projects", () => {
 
   it("clears a task's model with null, and leaves it alone when none is given", () => {
     const db = openDatabase();
-    createTask(db, "a", home, "feature", "sonnet");
+    createTask(db, "a", home, "builder", "sonnet");
     expect(editTask(db, 1, {})).toMatchObject({ task: { model: "sonnet" }, previousModel: "sonnet" });
     expect(editTask(db, 1, { model: null })).toMatchObject({ task: { model: null }, previousModel: "sonnet" });
     expect(getTask(db, 1).model).toBeNull();
@@ -2331,9 +2331,9 @@ describe("projects", () => {
 
   it("refuses to change the model of a closed or unknown task, or to a blank name", () => {
     const db = openDatabase();
-    createTask(db, "a", home, "feature", "sonnet");
-    createTask(db, "b", home, "feature", "sonnet");
-    createTask(db, "c", home, "feature", "sonnet");
+    createTask(db, "a", home, "builder", "sonnet");
+    createTask(db, "b", home, "builder", "sonnet");
+    createTask(db, "c", home, "builder", "sonnet");
     closeTask(db, 1, "done");
     closeTask(db, 2, "dropped");
     expect(() => editTask(db, 1, { model: "opus" })).toThrow(TaskAlreadyClosedError);
@@ -2348,7 +2348,7 @@ describe("projects", () => {
     const db = openDatabase();
     const states = ["backlog", "ready", "doing", "attention", "failed"] as const;
     for (const state of states) {
-      const { id } = createTask(db, `old ${state}`, home, "feature", "sonnet");
+      const { id } = createTask(db, `old ${state}`, home, "builder", "sonnet");
       db.prepare("UPDATE tasks SET state = ?, session_id = ? WHERE id = ?").run(state, `s-${id}`, id);
       const before = getTask(db, id);
       const { task, previousDescription } = editTask(db, id, { description: "  new\n" });
@@ -2362,8 +2362,8 @@ describe("projects", () => {
 
   it("refuses a blank description, and a closed task's", () => {
     const db = openDatabase();
-    createTask(db, "a", home, "feature");
-    createTask(db, "b", home, "feature");
+    createTask(db, "a", home, "builder");
+    createTask(db, "b", home, "builder");
     closeTask(db, 2, "dropped");
     expect(() => editTask(db, 1, { description: " \n " })).toThrow(EmptyDescriptionError);
     expect(() => editTask(db, 1, { description: " ", model: "opus" })).toThrow(EmptyDescriptionError);
@@ -2376,15 +2376,15 @@ describe("projects", () => {
   it("lets an agent change a task of its own project only, and refuses an edit that changes nothing", () => {
     const db = openDatabase();
     addProject(db, "demo");
-    createTask(db, "caller", home, "feature", undefined, "ready", "demo");
-    createTask(db, "sibling", home, "feature", undefined, "backlog", "demo");
-    createTask(db, "elsewhere", home, "feature", undefined, "backlog");
+    createTask(db, "caller", home, "builder", undefined, "ready", "demo");
+    createTask(db, "sibling", home, "builder", undefined, "backlog", "demo");
+    createTask(db, "elsewhere", home, "builder", undefined, "backlog");
     expect(editTaskForAgent(db, 1, 2, { description: " clearer " })).toMatchObject({ task: { description: "clearer" }, previousDescription: "sibling" });
     expect(editTaskForAgent(db, 1, 1, { description: "me" }).task.description).toBe("me");
-    expect(editTaskForAgent(db, 1, 2, { title: "Sib", model: "haiku", type: "feature", dependsOn: [1] }).task).toMatchObject({
+    expect(editTaskForAgent(db, 1, 2, { title: "Sib", model: "haiku", type: "builder", dependsOn: [1] }).task).toMatchObject({
       title: "Sib",
       model: "haiku",
-      type: "feature",
+      type: "builder",
     });
     expect(listDependencies(db, 2).map((d) => d.id)).toEqual([1]);
     expect(() => editTaskForAgent(db, 1, 2, {})).toThrow(NothingToEditError);
@@ -2397,10 +2397,10 @@ describe("projects", () => {
   it("lets an agent make Ready and close a task of its own project only, never its own", () => {
     const db = openDatabase();
     addProject(db, "demo");
-    createTask(db, "caller", home, "feature", undefined, "backlog", "demo");
-    createTask(db, "sibling", home, "feature", undefined, "backlog", "demo");
-    createTask(db, "elsewhere", home, "feature", undefined, "backlog");
-    createTask(db, "another", home, "feature", undefined, "backlog", "demo");
+    createTask(db, "caller", home, "builder", undefined, "backlog", "demo");
+    createTask(db, "sibling", home, "builder", undefined, "backlog", "demo");
+    createTask(db, "elsewhere", home, "builder", undefined, "backlog");
+    createTask(db, "another", home, "builder", undefined, "backlog", "demo");
     expect(readyTaskForAgent(db, 1, 2).state).toBe("ready");
     expect(() => readyTaskForAgent(db, 1, 2)).toThrow(TaskNotInBacklogError);
     expect(() => readyTaskForAgent(db, 1, 3)).toThrow(TaskNotInProjectError);
@@ -2420,10 +2420,10 @@ describe("projects", () => {
   it("lets an agent read and list the tasks of its own project only", () => {
     const db = openDatabase();
     addProject(db, "demo");
-    createTask(db, "caller", home, "feature", undefined, "ready", "demo");
-    createTask(db, "sibling", home, "feature", undefined, "backlog", "demo");
-    createTask(db, "elsewhere", home, "feature", undefined, "backlog");
-    createTask(db, "closed", home, "feature", undefined, "backlog", "demo");
+    createTask(db, "caller", home, "builder", undefined, "ready", "demo");
+    createTask(db, "sibling", home, "builder", undefined, "backlog", "demo");
+    createTask(db, "elsewhere", home, "builder", undefined, "backlog");
+    createTask(db, "closed", home, "builder", undefined, "backlog", "demo");
     closeTask(db, 4, "done");
     expect(readTaskForAgent(db, 1, 4)).toMatchObject({ id: 4, state: "done" });
     expect(() => readTaskForAgent(db, 1, 3)).toThrow(/an agent can only read tasks of its own project/);
@@ -2435,7 +2435,7 @@ describe("projects", () => {
 
   it("refuses to move an unknown task, or a task into its own project", () => {
     const db = openDatabase();
-    createTask(db, "a", home, "feature");
+    createTask(db, "a", home, "builder");
     expect(() => moveTask(db, 99, "default")).toThrow(UnknownTaskError);
     expect(() => moveTask(db, 1, "default")).toThrow(TaskAlreadyInProjectError);
     db.close();
@@ -2446,7 +2446,7 @@ describe("docs", () => {
   it("adds a project doc and a task doc, numbered globally, written by the developer", () => {
     const db = openDatabase();
     addProject(db, "demo");
-    createTask(db, "a", home, "feature", undefined, "ready", "demo");
+    createTask(db, "a", home, "builder", undefined, "ready", "demo");
     const rules = addDoc(db, { project: "demo" }, "  House rules ", "\n# Goal\n\nEnd with END.\n");
     expect(rules).toMatchObject({ id: 1, title: "House rules", body: "# Goal\n\nEnd with END.", project: "demo", taskId: null, writtenBy: "developer" });
     expect(rules.updatedAt).toBe(rules.createdAt);
@@ -2459,8 +2459,8 @@ describe("docs", () => {
   it("keeps titles unique within their place only", () => {
     const db = openDatabase();
     addProject(db, "demo");
-    createTask(db, "a", home, "feature", undefined, "ready", "demo");
-    createTask(db, "b", home, "feature", undefined, "ready", "demo");
+    createTask(db, "a", home, "builder", undefined, "ready", "demo");
+    createTask(db, "b", home, "builder", undefined, "ready", "demo");
     addDoc(db, { project: "demo" }, "Plan", "p");
     // The same title is free in another project, on a task, and on another task.
     addDoc(db, {}, "Plan", "p");
@@ -2484,7 +2484,7 @@ describe("docs", () => {
     ["T", "x".repeat(MAX_DOC_BODY + 1), DocBodyError, /200001 characters long; a doc is at most 200000/],
   ])("refuses the title %j with that body and stores nothing", (title, body, type, message) => {
     const db = openDatabase();
-    createTask(db, "a", home, "feature");
+    createTask(db, "a", home, "builder");
     expect(() => addDoc(db, {}, title, body)).toThrow(type);
     expect(() => addDoc(db, {}, title, body)).toThrow(message);
     expect(() => writeAgentDoc(db, 1, "task", title, body)).toThrow(type);
@@ -2515,7 +2515,7 @@ describe("docs", () => {
     const db = openDatabase();
     addProject(db, "demo");
     addProject(db, "old");
-    createTask(db, "a", home, "feature", undefined, "ready", "demo");
+    createTask(db, "a", home, "builder", undefined, "ready", "demo");
     addDoc(db, { project: "demo" }, "Rules", "r");
     addDoc(db, { task: 1 }, "Plan", "p");
     addDoc(db, {}, "Inbox", "i");
@@ -2530,7 +2530,7 @@ describe("docs", () => {
 
   it("edits a title, a body or both; refuses a title taken in the same place", () => {
     const db = openDatabase();
-    createTask(db, "a", home, "feature");
+    createTask(db, "a", home, "builder");
     addDoc(db, {}, "One", "1");
     addDoc(db, {}, "Two", "2");
     writeAgentDoc(db, 1, "task", "Plan", "agent wrote");
@@ -2545,7 +2545,7 @@ describe("docs", () => {
 
   it("edits only the doc that was opened when `since` is given: a write in between refuses, changing nothing", () => {
     const db = openDatabase();
-    createTask(db, "a", home, "feature");
+    createTask(db, "a", home, "builder");
     const opened = addDoc(db, {}, "One", "1");
     const saved = editDoc(db, 1, { title: "Uno", body: "mine", since: opened.updatedAt });
     expect(saved).toMatchObject({ title: "Uno", body: "mine" });
@@ -2566,7 +2566,7 @@ describe("docs", () => {
 
   it("moves a doc's updatedAt forward on every write, even several in one millisecond", () => {
     const db = openDatabase();
-    createTask(db, "a", home, "feature");
+    createTask(db, "a", home, "builder");
     const times = [addDoc(db, {}, "One", "0").updatedAt];
     for (let i = 1; i <= 5; i++) {
       times.push((i % 2 === 0 ? editDoc(db, 1, { body: String(i) }) : writeAgentDoc(db, 1, "project", "One", String(i)).doc).updatedAt);
@@ -2588,7 +2588,7 @@ describe("docs", () => {
   it("upgrades a step-14 database: its docs are unchanged and have no folder", () => {
     const made = openDatabase();
     addProject(made, "demo");
-    createTask(made, "a", home, "feature", undefined, "ready", "demo");
+    createTask(made, "a", home, "builder", undefined, "ready", "demo");
     addDoc(made, { project: "demo" }, "Rules", "r");
     addDoc(made, { task: 1 }, "Plan", "p");
     made.close();
@@ -2602,7 +2602,7 @@ describe("docs", () => {
     const before = old.prepare("SELECT * FROM docs ORDER BY id").all();
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(33);
+    expect(version(db)).toBe(34);
     const after = db.prepare("SELECT * FROM docs ORDER BY id").all() as Record<string, unknown>[];
     expect(after.map(({ folder, ...rest }) => (expect(folder).toBeNull(), rest))).toEqual(before);
     expect(listDocs(db, { project: "demo" }).map((d) => [d.title, d.folder])).toEqual([["Rules", null], ["Plan", null]]);
@@ -2623,7 +2623,7 @@ describe("docs", () => {
 
   it("refuses a bad folder name and a folder on a task doc, in the core and in the database", () => {
     const db = openDatabase();
-    createTask(db, "a", home, "feature");
+    createTask(db, "a", home, "builder");
     for (const bad of ["", "ADR", "a/b", "a b", "x".repeat(33)]) {
       expect(() => addDoc(db, {}, "T", "b", bad), bad).toThrow(DocFolderError);
     }
@@ -2650,7 +2650,7 @@ describe("docs", () => {
   it("lists a project's own docs with no folder first, then by folder A to Z, then its tasks'; --folder keeps one", () => {
     const db = openDatabase();
     addProject(db, "demo");
-    createTask(db, "a", home, "feature", undefined, "ready", "demo");
+    createTask(db, "a", home, "builder", undefined, "ready", "demo");
     addDoc(db, { project: "demo" }, "Stages", "s", "roadmap"); // 1
     addDoc(db, { task: 1 }, "Plan", "p"); // 2
     addDoc(db, { project: "demo" }, "0001 Stack", "s", "adr"); // 3
@@ -2673,7 +2673,7 @@ describe("docs", () => {
 
   it("lets an agent put a project doc in a folder; replacing without a folder keeps it, with one moves it", () => {
     const db = openDatabase();
-    createTask(db, "a", home, "feature");
+    createTask(db, "a", home, "builder");
     expect(writeAgentDoc(db, 1, "project", "0001 Stack", "v1", "adr").doc.folder).toBe("adr");
     expect(writeAgentDoc(db, 1, "project", "0001 Stack", "v2")).toMatchObject({ replaced: true, doc: { folder: "adr", body: "v2" } });
     expect(writeAgentDoc(db, 1, "project", "0001 Stack", "v3", "old")).toMatchObject({ replaced: true, doc: { folder: "old" } });
@@ -2684,7 +2684,7 @@ describe("docs", () => {
   it("lets an agent write on its task or its project, replacing the same title", () => {
     const db = openDatabase();
     addProject(db, "demo");
-    createTask(db, "a", home, "feature", undefined, "ready", "demo");
+    createTask(db, "a", home, "builder", undefined, "ready", "demo");
     const first = writeAgentDoc(db, 1, "task", "Plan", "v1");
     expect(first).toMatchObject({ replaced: false, doc: { id: 1, taskId: 1, project: "demo", writtenBy: "agent" } });
     editDoc(db, 1, { body: "developer's" });
@@ -2701,9 +2701,9 @@ describe("docs", () => {
   it("lets an agent read every doc of its project, and nothing outside it", () => {
     const db = openDatabase();
     addProject(db, "demo");
-    createTask(db, "mine", home, "feature", undefined, "ready", "demo");
-    createTask(db, "sibling", home, "feature", undefined, "ready", "demo");
-    createTask(db, "other", home, "feature");
+    createTask(db, "mine", home, "builder", undefined, "ready", "demo");
+    createTask(db, "sibling", home, "builder", undefined, "ready", "demo");
+    createTask(db, "other", home, "builder");
     addDoc(db, { project: "demo" }, "Rules", "r");
     addDoc(db, { task: 2 }, "Sibling notes", "s");
     addDoc(db, {}, "Default rules", "d");
@@ -2719,7 +2719,7 @@ describe("docs", () => {
     const db = openDatabase();
     addProject(db, "demo");
     addProject(db, "other");
-    createTask(db, "a", home, "feature", undefined, "ready", "demo");
+    createTask(db, "a", home, "builder", undefined, "ready", "demo");
     addDoc(db, { project: "demo" }, "Rules", "r");
     addDoc(db, { task: 1 }, "Plan", "p");
     moveTask(db, 1, "other");
@@ -2751,20 +2751,20 @@ describe("tasks created by agents", () => {
     const db = openDatabase();
     mkdirSync(join(home, "repo"));
     addProject(db, "demo");
-    createTask(db, "caller", join(home, "repo"), "feature", "opus", "ready", "demo");
+    createTask(db, "caller", join(home, "repo"), "builder", "opus", "ready", "demo");
     claimNextReadyTask(db);
     return db;
   }
 
   it("records no creator on a task the developer creates", () => {
     const db = openDatabase();
-    expect(createTask(db, "mine", home, "feature").createdBy).toBeNull();
+    expect(createTask(db, "mine", home, "builder").createdBy).toBeNull();
     db.close();
   });
 
   it("takes what is left out from the caller: its project and directory, and no model; always in the backlog", () => {
     const db = setUp();
-    const task = createTaskForAgent(db, 1, { type: "feature", description: "  follow-up  " });
+    const task = createTaskForAgent(db, 1, { type: "builder", description: "  follow-up  " });
     expect(task).toMatchObject({
       id: 2,
       description: "follow-up",
@@ -2782,22 +2782,22 @@ describe("tasks created by agents", () => {
     const db = setUp();
     mkdirSync(join(home, "other"));
     addProject(db, "elsewhere");
-    expect(createTaskForAgent(db, 1, { type: "feature", description: "p", project: "elsewhere" })).toMatchObject({
+    expect(createTaskForAgent(db, 1, { type: "builder", description: "p", project: "elsewhere" })).toMatchObject({
       project: "elsewhere",
       dir: join(home, "repo"),
       model: null,
     });
-    expect(createTaskForAgent(db, 1, { type: "feature", description: "d", dir: join(home, "other") }).dir).toBe(join(home, "other"));
-    expect(createTaskForAgent(db, 1, { type: "feature", description: "m", model: " sonnet " }).model).toBe("sonnet");
-    expect(createTaskForAgent(db, 1, { type: "feature", description: "default", project: "default" }).project).toBe("default");
+    expect(createTaskForAgent(db, 1, { type: "builder", description: "d", dir: join(home, "other") }).dir).toBe(join(home, "other"));
+    expect(createTaskForAgent(db, 1, { type: "builder", description: "m", model: " sonnet " }).model).toBe("sonnet");
+    expect(createTaskForAgent(db, 1, { type: "builder", description: "default", project: "default" }).project).toBe("default");
     db.close();
   });
 
   it("takes a relative directory from the caller's directory, not the process's", () => {
     const db = setUp();
     mkdirSync(join(home, "repo", "sub"));
-    expect(createTaskForAgent(db, 1, { type: "feature", description: "x", dir: "sub" }).dir).toBe(join(home, "repo", "sub"));
-    expect(createTaskForAgent(db, 1, { type: "feature", description: "y", dir: ".." }).dir).toBe(home);
+    expect(createTaskForAgent(db, 1, { type: "builder", description: "x", dir: "sub" }).dir).toBe(join(home, "repo", "sub"));
+    expect(createTaskForAgent(db, 1, { type: "builder", description: "y", dir: ".." }).dir).toBe(home);
     db.close();
   });
 
@@ -2805,15 +2805,15 @@ describe("tasks created by agents", () => {
     const db = setUp();
     mkdirSync(join(home, "worktrees", "task-1"), { recursive: true });
     recordWorktree(db, 1, join(home, "worktrees", "task-1"), "switch/task-1");
-    expect(createTaskForAgent(db, 1, { type: "feature", description: "x" }).dir).toBe(join(home, "repo"));
+    expect(createTaskForAgent(db, 1, { type: "builder", description: "x" }).dir).toBe(join(home, "repo"));
     db.close();
   });
 
   it.each([
-    ["a blank description", { type: "feature", description: "  " }, EmptyDescriptionError, /description is required/],
-    ["a blank model", { type: "feature", description: "x", model: " " }, EmptyModelError, /model name is required/],
-    ["an unknown project", { type: "feature", description: "x", project: "nope" }, UnknownProjectError, /no project named nope/],
-    ["a missing directory", { type: "feature", description: "x", dir: "nowhere" }, WorkingDirectoryError, /repo\/nowhere does not exist/],
+    ["a blank description", { type: "builder", description: "  " }, EmptyDescriptionError, /description is required/],
+    ["a blank model", { type: "builder", description: "x", model: " " }, EmptyModelError, /model name is required/],
+    ["an unknown project", { type: "builder", description: "x", project: "nope" }, UnknownProjectError, /no project named nope/],
+    ["a missing directory", { type: "builder", description: "x", dir: "nowhere" }, WorkingDirectoryError, /repo\/nowhere does not exist/],
   ])("refuses %s and creates nothing", (_, request, error, message) => {
     const db = setUp();
     expect(() => createTaskForAgent(db, 1, request)).toThrow(error);
@@ -2826,32 +2826,32 @@ describe("tasks created by agents", () => {
     const db = setUp();
     addProject(db, "old");
     archiveProject(db, "old");
-    expect(() => createTaskForAgent(db, 1, { type: "feature", description: "x", project: "old" })).toThrow(ProjectArchivedError);
+    expect(() => createTaskForAgent(db, 1, { type: "builder", description: "x", project: "old" })).toThrow(ProjectArchivedError);
     // The caller's project archived under it (moved to an archived project is refused, so archive directly).
     db.exec("UPDATE projects SET archived_at = 'now' WHERE name = 'demo'");
-    expect(() => createTaskForAgent(db, 1, { type: "feature", description: "x" })).toThrow(ProjectArchivedError);
+    expect(() => createTaskForAgent(db, 1, { type: "builder", description: "x" })).toThrow(ProjectArchivedError);
     expect(listTasks(db, { all: true })).toHaveLength(1);
     db.close();
   });
 
   it(`allows ${MAX_TASKS_CREATED_BY_TASK} tasks per caller, closed ones counted, and refuses the next`, () => {
     const db = setUp();
-    for (let i = 0; i < MAX_TASKS_CREATED_BY_TASK; i++) createTaskForAgent(db, 1, { type: "feature", description: `t${i}` });
+    for (let i = 0; i < MAX_TASKS_CREATED_BY_TASK; i++) createTaskForAgent(db, 1, { type: "builder", description: `t${i}` });
     closeTask(db, 2, "dropped");
     expect(countTasksCreatedBy(db, 1)).toBe(MAX_TASKS_CREATED_BY_TASK);
-    expect(() => createTaskForAgent(db, 1, { type: "feature", description: "one more" })).toThrow(TaskLimitError);
-    expect(() => createTaskForAgent(db, 1, { type: "feature", description: "one more" })).toThrow(
+    expect(() => createTaskForAgent(db, 1, { type: "builder", description: "one more" })).toThrow(TaskLimitError);
+    expect(() => createTaskForAgent(db, 1, { type: "builder", description: "one more" })).toThrow(
       `Task 1 has already created ${MAX_TASKS_CREATED_BY_TASK} tasks, the most one task may create; no task was created.`,
     );
     expect(countTasksCreatedBy(db, 1)).toBe(MAX_TASKS_CREATED_BY_TASK);
     // The limit is per caller: a task created by the caller can create its own.
-    expect(createTaskForAgent(db, 3, { type: "feature", description: "grandchild" }).createdBy).toBe(3);
+    expect(createTaskForAgent(db, 3, { type: "builder", description: "grandchild" }).createdBy).toBe(3);
     db.close();
   });
 
   it("never claims a created task until it is made ready", () => {
     const db = setUp();
-    createTaskForAgent(db, 1, { type: "feature", description: "waits" });
+    createTaskForAgent(db, 1, { type: "builder", description: "waits" });
     expect(claimNextReadyTask(db)).toBeUndefined();
     expect(getTask(db, 2).state).toBe("backlog");
     readyTask(db, 2);
@@ -2862,7 +2862,7 @@ describe("tasks created by agents", () => {
   it("files a triage task from a description alone: backlog, marked, the caller's project and directory, no model", () => {
     const db = setUp();
     recordWorktree(db, 1, join(home, "worktrees", "task-1"), "switch/task-1");
-    const task = fileTriageTask(db, 1, "  README has a typo  ", "feature");
+    const task = fileTriageTask(db, 1, "  README has a typo  ", "builder");
     expect(task).toMatchObject({
       id: 2,
       description: "README has a typo",
@@ -2880,8 +2880,8 @@ describe("tasks created by agents", () => {
 
   it("files a triage task on the model the agent chose, trimmed, and refuses a blank one", () => {
     const db = setUp();
-    expect(fileTriageTask(db, 1, "README has a typo", "feature", "  haiku ")).toMatchObject({ id: 2, triage: true, model: "haiku" });
-    expect(() => fileTriageTask(db, 1, "x", "feature", "  ")).toThrow(EmptyModelError);
+    expect(fileTriageTask(db, 1, "README has a typo", "builder", "  haiku ")).toMatchObject({ id: 2, triage: true, model: "haiku" });
+    expect(() => fileTriageTask(db, 1, "x", "builder", "  ")).toThrow(EmptyModelError);
     expect(listTasks(db, { all: true })).toHaveLength(2);
     db.close();
   });
@@ -2889,14 +2889,14 @@ describe("tasks created by agents", () => {
   it("marks no other task as triage: the developer's, and one made with create_task", () => {
     const db = setUp();
     expect(getTask(db, 1).triage).toBe(false);
-    expect(createTaskForAgent(db, 1, { type: "feature", description: "follow-up" }).triage).toBe(false);
-    expect(createTask(db, "mine", home, "feature", undefined, "backlog").triage).toBe(false);
+    expect(createTaskForAgent(db, 1, { type: "builder", description: "follow-up" }).triage).toBe(false);
+    expect(createTask(db, "mine", home, "builder", undefined, "backlog").triage).toBe(false);
     db.close();
   });
 
   it("keeps the triage mark when the task is made ready, moved and closed", () => {
     const db = setUp();
-    fileTriageTask(db, 1, "noticed", "feature");
+    fileTriageTask(db, 1, "noticed", "builder");
     readyTask(db, 2);
     moveTask(db, 2, "default");
     expect(getTask(db, 2)).toMatchObject({ state: "ready", project: "default", triage: true, createdBy: 1 });
@@ -2907,28 +2907,28 @@ describe("tasks created by agents", () => {
 
   it("refuses a triage task with a blank description, or from a task of an archived project", () => {
     const db = setUp();
-    expect(() => fileTriageTask(db, 1, " \n ", "feature")).toThrow(EmptyDescriptionError);
+    expect(() => fileTriageTask(db, 1, " \n ", "builder")).toThrow(EmptyDescriptionError);
     failTask(db, 1, "stopped");
     closeTask(db, 1, "dropped");
     archiveProject(db, "demo");
-    expect(() => fileTriageTask(db, 1, "x", "feature")).toThrow(ProjectArchivedError);
+    expect(() => fileTriageTask(db, 1, "x", "builder")).toThrow(ProjectArchivedError);
     expect(listTasks(db, { all: true })).toHaveLength(1);
     db.close();
   });
 
   it(`counts triage tasks and created tasks together towards the ${MAX_TASKS_CREATED_BY_TASK} of one caller`, () => {
     const db = setUp();
-    for (let i = 0; i < MAX_TASKS_CREATED_BY_TASK - 1; i++) createTaskForAgent(db, 1, { type: "feature", description: `t${i}` });
-    fileTriageTask(db, 1, "the last one", "feature");
-    expect(() => fileTriageTask(db, 1, "one more", "feature")).toThrow(TaskLimitError);
-    expect(() => createTaskForAgent(db, 1, { type: "feature", description: "one more" })).toThrow(TaskLimitError);
+    for (let i = 0; i < MAX_TASKS_CREATED_BY_TASK - 1; i++) createTaskForAgent(db, 1, { type: "builder", description: `t${i}` });
+    fileTriageTask(db, 1, "the last one", "builder");
+    expect(() => fileTriageTask(db, 1, "one more", "builder")).toThrow(TaskLimitError);
+    expect(() => createTaskForAgent(db, 1, { type: "builder", description: "one more" })).toThrow(TaskLimitError);
     expect(countTasksCreatedBy(db, 1)).toBe(MAX_TASKS_CREATED_BY_TASK);
     db.close();
   });
 
   it("upgrades a step-15 database: every task is kept and none is triage", () => {
     const made = setUp();
-    createTaskForAgent(made, 1, { type: "feature", description: "follow-up" });
+    createTaskForAgent(made, 1, { type: "builder", description: "follow-up" });
     made.close();
     const old = new DatabaseSync(join(home, "switch.db"));
     old.exec(BACK_TO_ASKS);
@@ -2940,9 +2940,9 @@ describe("tasks created by agents", () => {
     const before = old.prepare("SELECT * FROM tasks ORDER BY id").all();
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(33);
+    expect(version(db)).toBe(34);
     const after = db.prepare("SELECT * FROM tasks ORDER BY id").all() as Record<string, unknown>[];
-    expect(after.map(({ triage, started_at, pause_requested_at, type, title, ...rest }) => (expect(title).toBeNull(), expect(type).toBe("investigation"), expect(pause_requested_at).toBeNull(), expect(triage).toBe(0), expect(started_at).toBeNull(), rest))).toEqual(before);
+    expect(after.map(({ triage, started_at, pause_requested_at, type, title, ...rest }) => (expect(title).toBeNull(), expect(type).toBe("investigator"), expect(pause_requested_at).toBeNull(), expect(triage).toBe(0), expect(started_at).toBeNull(), rest))).toEqual(before);
     expect(listTasks(db).map((t) => t.triage)).toEqual([false, false]);
     expect(() => db.exec("UPDATE tasks SET triage = 2 WHERE id = 1")).toThrow();
     db.close();
@@ -2971,14 +2971,14 @@ describe("the time a task entered its state", () => {
 
   it("is the creation time for a new task, Ready or Backlog", () => {
     for (const state of ["ready", "backlog"] as const) {
-      const task = createTask(db, "new", home, "feature", undefined, state);
+      const task = createTask(db, "new", home, "builder", undefined, state);
       expect(task.stateSince).toBe(task.createdAt);
       expect(task.stateSince).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
     }
   });
 
   it("moves at every change of state, and the task returned carries it", () => {
-    const { id } = createTask(db, "walk", home, "feature", undefined, "backlog");
+    const { id } = createTask(db, "walk", home, "builder", undefined, "backlog");
     expect(moves(id, () => expect(readyTask(db, id).stateSince).not.toBe(LONG_AGO))).toBe(true);
     // A first start.
     expect(moves(id, () => expect(claimNextReadyTask(db)!.stateSince).not.toBe(LONG_AGO))).toBe(true);
@@ -3000,7 +3000,7 @@ describe("the time a task entered its state", () => {
   });
 
   it("stays when something else about the task changes", () => {
-    const { id } = createTask(db, "stay", home, "feature");
+    const { id } = createTask(db, "stay", home, "builder");
     addProject(db, "demo");
     expect(moves(id, () => moveTask(db, id, "demo"))).toBe(false);
     expect(moves(id, () => recordWorktree(db, id, "/w/1", "switch/task-1"))).toBe(false);
@@ -3014,10 +3014,10 @@ describe("listTasks with closed", () => {
   it("adds Done and Dropped, and still hides the tasks of archived projects, unlike all", () => {
     const db = openDatabase();
     addProject(db, "old");
-    const open = createTask(db, "open", home, "feature");
-    const done = createTask(db, "done", home, "feature");
+    const open = createTask(db, "open", home, "builder");
+    const done = createTask(db, "done", home, "builder");
     closeTask(db, done.id, "done");
-    const archived = createTask(db, "in an archived project", home, "feature", undefined, "ready", "old");
+    const archived = createTask(db, "in an archived project", home, "builder", undefined, "ready", "old");
     closeTask(db, archived.id, "dropped");
     archiveProject(db, "old");
     expect(listTasks(db).map((t) => t.id)).toEqual([open.id]);
@@ -3036,12 +3036,12 @@ describe("listTaskDirs", () => {
     const b = join(home, "b");
     mkdirSync(a);
     mkdirSync(b);
-    createTask(db, "one", a, "feature", undefined, "backlog", "demo");
-    const two = createTask(db, "two", b, "feature", undefined, "backlog", "demo");
+    createTask(db, "one", a, "builder", undefined, "backlog", "demo");
+    const two = createTask(db, "two", b, "builder", undefined, "backlog", "demo");
     closeTask(db, two.id, "dropped");
-    createTask(db, "elsewhere", home, "feature");
+    createTask(db, "elsewhere", home, "builder");
     expect(listTaskDirs(db, "demo")).toEqual([b, a]);
-    createTask(db, "three", a, "feature", undefined, "backlog", "demo");
+    createTask(db, "three", a, "builder", undefined, "backlog", "demo");
     expect(listTaskDirs(db, "demo")).toEqual([a, b]);
     expect(listTaskDirs(db, "default")).toEqual([home]);
     addProject(db, "empty");
@@ -3060,9 +3060,9 @@ describe("the title of a task", () => {
   afterEach(() => db.close());
 
   it("is kept as given, trimmed, and names the task; without one the first line of the description does, cut at 80", () => {
-    const titled = createTask(db, `${LONG}\n\nmore`, home, "feature", undefined, "ready", undefined, [], "  Short name ");
-    const untitled = createTask(db, `# ${LONG}\n\nmore`, home, "feature");
-    const short = createTask(db, "Fix the build\nmore", home, "feature");
+    const titled = createTask(db, `${LONG}\n\nmore`, home, "builder", undefined, "ready", undefined, [], "  Short name ");
+    const untitled = createTask(db, `# ${LONG}\n\nmore`, home, "builder");
+    const short = createTask(db, "Fix the build\nmore", home, "builder");
     expect(titled.title).toBe("Short name");
     expect(titled.description).toBe(`${LONG}\n\nmore`);
     expect(untitled.title).toBeNull();
@@ -3075,7 +3075,7 @@ describe("the title of a task", () => {
   });
 
   it("takes exactly 80 characters, and refuses a blank one, one over 80 and one with a line break, creating nothing", () => {
-    const make = (title: string) => createTask(db, "d", home, "feature", undefined, "ready", undefined, [], title);
+    const make = (title: string) => createTask(db, "d", home, "builder", undefined, "ready", undefined, [], title);
     expect(make("x".repeat(80)).title).toHaveLength(80);
     expect(() => make("   ")).toThrow(new TaskTitleError("The title is blank."));
     expect(() => make("x".repeat(81))).toThrow("The title has 81 characters. A task's title is one line of at most 80 characters.");
@@ -3087,14 +3087,14 @@ describe("the title of a task", () => {
   });
 
   it("names the task in dependency lists, the open asks, the paused tasks and the stats", () => {
-    const a = createTask(db, LONG, home, "feature", undefined, "ready", undefined, [], "First");
-    const b = createTask(db, "second", home, "feature", undefined, "ready", undefined, [a.id]);
+    const a = createTask(db, LONG, home, "builder", undefined, "ready", undefined, [], "First");
+    const b = createTask(db, "second", home, "builder", undefined, "ready", undefined, [a.id]);
     expect(listDependencies(db, b.id).map((d) => d.title)).toEqual(["First"]);
     claimNextReadyTask(db);
     askDeveloper(db, a.id, "q?");
     expect(listOpenAsks(db).map((q) => q.taskName)).toEqual(["First"]);
     closeTask(db, a.id, "done");
-    const c = createTask(db, LONG, home, "feature", undefined, "ready", undefined, [], "Third");
+    const c = createTask(db, LONG, home, "builder", undefined, "ready", undefined, [], "Third");
     expect(claimNextReadyTask(db)?.id).toBe(b.id);
     expect(claimNextReadyTask(db)?.id).toBe(c.id);
     requestPause(db, c.id);
@@ -3104,7 +3104,7 @@ describe("the title of a task", () => {
   });
 
   it("changes at any time while the task is open, the description and the agent untouched; null removes it", () => {
-    const task = createTask(db, "First line\nrest", home, "feature");
+    const task = createTask(db, "First line\nrest", home, "builder");
     claimNextReadyTask(db);
     const named = editTask(db, task.id, { title: " Named " }).task;
     expect(named).toMatchObject({ title: "Named", description: "First line\nrest", state: "doing", sessionId: getTask(db, task.id).sessionId });
@@ -3121,27 +3121,27 @@ describe("the title of a task", () => {
   });
 
   it("is given by an agent creating a task or filing a triage task, and listed with the open triage tasks", () => {
-    const caller = createTask(db, "caller", home, "feature");
-    const made = createTaskForAgent(db, caller.id, { type: "feature", title: "Made", description: LONG });
-    const filed = fileTriageTask(db, caller.id, LONG, "feature", undefined, "Filed");
+    const caller = createTask(db, "caller", home, "builder");
+    const made = createTaskForAgent(db, caller.id, { type: "builder", title: "Made", description: LONG });
+    const filed = fileTriageTask(db, caller.id, LONG, "builder", undefined, "Filed");
     expect(made.title).toBe("Made");
     expect(filed).toMatchObject({ title: "Filed", triage: true });
     expect(listOpenTriage(db).map((t) => t.title)).toEqual(["Filed"]);
     expect(readTriage(db, filed.id)).toMatchObject({ title: "Filed", description: LONG });
-    expect(() => createTaskForAgent(db, caller.id, { type: "feature", title: "x".repeat(81), description: "d" })).toThrow(TaskTitleError);
-    expect(() => fileTriageTask(db, caller.id, "d", "feature", undefined, "x".repeat(81))).toThrow(TaskTitleError);
+    expect(() => createTaskForAgent(db, caller.id, { type: "builder", title: "x".repeat(81), description: "d" })).toThrow(TaskTitleError);
+    expect(() => fileTriageTask(db, caller.id, "d", "builder", undefined, "x".repeat(81))).toThrow(TaskTitleError);
     expect(listTasks(db)).toHaveLength(3);
   });
 
   it("is added to an existing store by step 31: every task kept, none titled, a backup taken", () => {
-    createTask(db, "old one", home, "feature");
-    createTask(db, LONG, home, "feature");
+    createTask(db, "old one", home, "builder");
+    createTask(db, LONG, home, "builder");
     db.exec(BEFORE_TITLE);
     const before = db.prepare("SELECT * FROM tasks ORDER BY id").all();
     db.close();
     db = openDatabase();
-    expect(version(db)).toBe(33);
-    expect(db.prepare("SELECT * FROM tasks ORDER BY id").all()).toEqual(before.map((r) => ({ ...r, title: null })));
+    expect(version(db)).toBe(34);
+    expect(db.prepare("SELECT * FROM tasks ORDER BY id").all()).toEqual(before.map((r) => ({ ...r, title: null, type: "builder" })));
     expect(listTasks(db).map(taskName)).toEqual(["old one", `${LONG.slice(0, 79)}…`]);
     expect(readdirSync(join(home, "backups"))).toHaveLength(1);
   });
@@ -3165,7 +3165,7 @@ describe("the conversation", () => {
   function makeV17Database(): void {
     const made = openDatabase();
     for (const d of ["delivered twice", "waiting to resume", "asking again", "closed while asking", "silent"]) {
-      createTask(made, d, home, "feature");
+      createTask(made, d, home, "builder");
     }
     made.close();
     const old = new DatabaseSync(join(home, "switch.db"));
@@ -3193,7 +3193,7 @@ describe("the conversation", () => {
     const before = old.prepare("SELECT * FROM asks ORDER BY id").all() as Record<string, unknown>[];
     old.close();
     const db = openDatabase();
-    expect(version(db)).toBe(33);
+    expect(version(db)).toBe(34);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'asks'").get()).toBeUndefined();
     // Every ask is there, as its question and its answer, the question's id 2·ask − 1.
     expect(askRows(db)).toEqual(before.map((a) => ({ ...a, id: 2 * (a.id as number) - 1 })));
@@ -3267,8 +3267,8 @@ describe("the conversation", () => {
     let db: Db;
     beforeEach(() => {
       db = openDatabase();
-      createTask(db, "one", home, "feature");
-      createTask(db, "two", home, "feature");
+      createTask(db, "one", home, "builder");
+      createTask(db, "two", home, "builder");
     });
     afterEach(() => db.close());
     const insert = (cols: string, values: string) => () => db.exec(`INSERT INTO messages (${cols}) VALUES (${values})`);
@@ -3315,7 +3315,7 @@ describe("the conversation", () => {
 
   it("lists every message of a task in order, each kind as stored, and refuses an unknown task", () => {
     const db = openDatabase();
-    createTask(db, "x", home, "feature");
+    createTask(db, "x", home, "builder");
     claimNextReadyTask(db);
     db.exec(`INSERT INTO messages (task_id, kind, body) VALUES (1, 'note', 'started'), (1, 'system', 'Paused by you')`);
     db.exec("INSERT INTO messages (task_id, kind, body) VALUES (1, 'developer', 'some context')");
@@ -3335,7 +3335,7 @@ describe("the conversation", () => {
 
 describe("ask kinds", () => {
   const doingTask = (db: DatabaseSync) => {
-    createTask(db, "x", home, "feature");
+    createTask(db, "x", home, "builder");
     return claimNextReadyTask(db)!.id;
   };
 
@@ -3421,7 +3421,7 @@ describe("ask kinds", () => {
 
 describe("decisions on an ask", () => {
   const doingTask = (db: DatabaseSync) => {
-    createTask(db, "x", home, "feature");
+    createTask(db, "x", home, "builder");
     return claimNextReadyTask(db)!.id;
   };
   const decision = (over: Partial<Decision> = {}): Decision => ({
@@ -3519,7 +3519,7 @@ describe("decisions on an ask", () => {
     const before = db.prepare("SELECT * FROM messages ORDER BY id").all();
     db.close();
     db = openDatabase();
-    expect(version(db)).toBe(33);
+    expect(version(db)).toBe(34);
     expect(db.prepare("SELECT * FROM messages ORDER BY id").all()).toEqual(before.map((r) => ({ ...r, decisions: null, urgent: 0, resumes: 0, seen_by: null })));
     expect(listAsksForTask(db, id)).toMatchObject([
       { kind: "plan", question: "see the Plan", answer: "Approved.", decisions: [] },
@@ -3630,7 +3630,7 @@ describe("notes", () => {
   const notesOf = (db: ReturnType<typeof openDatabase>, id: number) =>
     listConversation(db, id).filter((m) => m.kind === "note").map((m) => m.body);
   const doing = (db: ReturnType<typeof openDatabase>) => {
-    createTask(db, "x", home, "feature");
+    createTask(db, "x", home, "builder");
     return claimNextReadyTask(db)!.id;
   };
 
@@ -3681,7 +3681,7 @@ describe("notes", () => {
     const db = openDatabase();
     const refused = (id: number, state: string) =>
       expect(() => addNote(db, id, "n")).toThrow(`Task ${id} is ${state}, not doing, so its agent cannot add a note.`);
-    const backlog = createTask(db, "b", home, "feature", undefined, "backlog").id;
+    const backlog = createTask(db, "b", home, "builder", undefined, "backlog").id;
     refused(backlog, "backlog");
     const taskId = doing(db);
     askDeveloper(db, taskId, "q");

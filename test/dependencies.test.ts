@@ -49,22 +49,22 @@ afterEach(() => {
 });
 
 const ready = (description: string, dependsOn: number[] = []) =>
-  createTask(db, description, home, "investigation", undefined, "ready", undefined, dependsOn).id;
+  createTask(db, description, home, "investigator", undefined, "ready", undefined, dependsOn).id;
 const backlog = (description: string, dependsOn: number[] = []) =>
-  createTask(db, description, home, "investigation", undefined, "backlog", undefined, dependsOn).id;
+  createTask(db, description, home, "investigator", undefined, "backlog", undefined, dependsOn).id;
 const ids = (refs: { id: number }[]) => refs.map((r) => r.id);
 const rows = () => db.prepare("SELECT task_id, depends_on FROM task_dependencies ORDER BY 1, 2").all();
 
 describe("the schema step", () => {
   it("upgrades an existing store with a backup, its tasks unchanged and without dependencies", () => {
-    createTask(db, "an old task", home, "investigation");
+    createTask(db, "an old task", home, "investigator");
     const before = db.prepare("SELECT * FROM tasks").all();
     // The store as it was before the step: everything but the new table.
     db.exec(BEFORE_URGENT + "DROP TABLE task_dependencies; PRAGMA user_version = 21");
     db.close();
 
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 33 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 34 });
     expect(db.prepare("SELECT * FROM tasks").all()).toEqual(before);
     expect(rows()).toEqual([]);
     expect(listDependencies(db, 1)).toEqual([]);
@@ -174,7 +174,7 @@ describe("setting and reading dependencies", () => {
   it("refuses a circle through several tasks and projects, naming each task in order", () => {
     addProject(db, "demo");
     const a = backlog("a");
-    const b = createTask(db, "b", home, "investigation", undefined, "backlog", "demo", [a]).id;
+    const b = createTask(db, "b", home, "investigator", undefined, "backlog", "demo", [a]).id;
     const c = backlog("c", [b]);
     const other = backlog("other");
     const call = () => editTask(db, a, { dependsOn: [other, c] });
@@ -203,7 +203,7 @@ describe("setting and reading dependencies", () => {
 
   it("links tasks of different projects, and moving a task changes nothing", () => {
     addProject(db, "demo");
-    const a = createTask(db, "a", home, "investigation", undefined, "backlog", "demo").id;
+    const a = createTask(db, "a", home, "investigator", undefined, "backlog", "demo").id;
     const b = ready("b", [a]);
     expect(listDependencies(db, b)).toMatchObject([{ id: a, project: "demo" }]);
     moveTask(db, b, "demo");
@@ -333,8 +333,8 @@ describe("a task created by an agent", () => {
     addProject(db, "demo");
     const caller = ready("caller");
     claimNextReadyTask(db);
-    const other = createTask(db, "other", home, "investigation", undefined, "backlog", "demo").id;
-    const task = createTaskForAgent(db, caller, { type: "investigation", description: "after both", dependsOn: [other, caller, other] });
+    const other = createTask(db, "other", home, "investigator", undefined, "backlog", "demo").id;
+    const task = createTaskForAgent(db, caller, { type: "investigator", description: "after both", dependsOn: [other, caller, other] });
     expect(task.state).toBe("backlog");
     expect(ids(listDependencies(db, task.id))).toEqual([caller, other]);
     expect(ids(listDependents(db, caller))).toEqual([task.id]);
@@ -342,7 +342,7 @@ describe("a task created by an agent", () => {
 
   it("is not created when a dependency is refused, and does not count towards the limit", () => {
     const caller = ready("caller");
-    const refused = (dependsOn: number[]) => () => createTaskForAgent(db, caller, { type: "investigation", description: "x", dependsOn });
+    const refused = (dependsOn: number[]) => () => createTaskForAgent(db, caller, { type: "investigator", description: "x", dependsOn });
     expect(refused([caller, 99])).toThrow(UnknownTaskError);
     expect(refused([caller + 1])).toThrow(SelfDependencyError);
     expect(listTasks(db, { all: true })).toHaveLength(1);
@@ -353,9 +353,9 @@ describe("a task created by an agent", () => {
   it("runs in its place in a chain released together, after the caller when it names it", () => {
     const caller = ready("caller");
     claimNextReadyTask(db);
-    const a = createTaskForAgent(db, caller, { type: "investigation", description: "a", dependsOn: [caller] }).id;
-    const b = createTaskForAgent(db, caller, { type: "investigation", description: "b", dependsOn: [a] }).id;
-    const c = createTaskForAgent(db, caller, { type: "investigation", description: "c", dependsOn: [b] }).id;
+    const a = createTaskForAgent(db, caller, { type: "investigator", description: "a", dependsOn: [caller] }).id;
+    const b = createTaskForAgent(db, caller, { type: "investigator", description: "b", dependsOn: [a] }).id;
+    const c = createTaskForAgent(db, caller, { type: "investigator", description: "c", dependsOn: [b] }).id;
     for (const id of [c, b, a]) readyTask(db, id);
     expect([...listHeld(db).keys()]).toEqual([a, b, c]);
     expect(claimNextReadyTask(db)).toBeUndefined();

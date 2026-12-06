@@ -27,7 +27,7 @@ test("tell a working task from its page, see it handed over, cut in, pause and r
   const problems: string[] = [];
   page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
   page.on("pageerror", (e) => problems.push(e.message));
-  const id = Number(/#(\d+)/.exec(sw("task", "create", "--type", "investigation", "# Sleep twice"))![1]);
+  const id = Number(/#(\d+)/.exec(sw("task", "create", "--type", "investigator", "# Sleep twice"))![1]);
   const doing = () => expect.poll(() => sw("task", "list"), { timeout: 10_000 }).toContain(`default#${id}  doing`);
   await doing();
   await page.goto(`${daemon.url}/tasks/${id}`);

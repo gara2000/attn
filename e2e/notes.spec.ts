@@ -16,7 +16,7 @@ test.beforeAll(async () => {
 test.afterAll(() => daemon.stop());
 
 test("a note shows on the open task page without reloading, and the task is still doing", async ({ page }) => {
-  const id = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--type", "investigation", "# Two files"))![1]);
+  const id = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--type", "investigator", "# Two files"))![1]);
   await expect.poll(() => daemon.sw("task", "list"), { timeout: 10_000 }).toContain(`default#${id}  doing`);
   await page.goto(`${daemon.url}/tasks/${id}`);
   await expect(page.getByText("No messages yet.")).toBeVisible();

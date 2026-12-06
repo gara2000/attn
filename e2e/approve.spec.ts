@@ -29,7 +29,7 @@ test.beforeAll(async () => {
     SWITCH_GH_BIN: join(import.meta.dirname, "..", "test", "fixtures", "fake-gh.mjs"),
     FAKE_GH_STATES: join(home, "gh.json"),
     FAKE_AGENT_RUNS: JSON.stringify([{ pullRequests: [PR], ask: "Done, **check it**.", askKind: "handback" }]),
-    // Absolute: each feature task runs in a worktree of its own, and the runs are counted from this one file.
+    // Absolute: each builder task runs in a worktree of its own, and the runs are counted from this one file.
     FAKE_AGENT_RECORD: join(home, "agent.jsonl"),
   }));
 });
@@ -39,7 +39,7 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
   const problems: string[] = [];
   page.on("pageerror", (e) => problems.push(e.message));
   github(HEAD);
-  const id = Number(/#(\d+)/.exec(sw("task", "create", "--type", "feature", "--dir", repo(), "# Widgets"))![1]);
+  const id = Number(/#(\d+)/.exec(sw("task", "create", "--type", "builder", "--dir", repo(), "# Widgets"))![1]);
   await page.goto(`${daemon.url}/attention`);
   const entry = page.locator(`[data-ask="${id}-1"]`);
   await expect(entry).toContainText("check it", { timeout: 10_000 });
@@ -66,7 +66,8 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
   await expect(page.getByText("Nothing is waiting for you.")).toBeVisible();
   await expect(page).toHaveTitle("Switch");
   await page.goto(daemon.url);
-  await expect(page.locator(`[data-state=attention] [data-task="${id}"] [data-field=approved]`)).toHaveText("✓ Approved");
+  await expect(page.locator(`[data-state=merging] [data-task="${id}"] [data-field=approved]`)).toHaveText("✓ Approved");
+  await expect(page.locator(`[data-state=attention] [data-task="${id}"]`)).toHaveCount(0);
 
   // The branch gets another commit: on its next round the daemon dismisses the approval. After a restart, too.
   github(NEXT);
@@ -79,7 +80,8 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
   expect(sw("ask", "list")).toContain(reason);
   await page.goto(daemon.url);
   await expect(page.locator(`[data-task="${id}"]`)).toBeVisible();
-  await expect(page.locator(`[data-task="${id}"] [data-field=approved]`)).toHaveCount(0);
+  await expect(page.locator(`[data-state=attention] [data-task="${id}"]`)).toBeVisible();
+  await expect(page.locator(`[data-state=merging] [data-task="${id}"]`)).toHaveCount(0);
 
   await page.goto(`${daemon.url}/tasks/${id}`);
   await expect(page.locator("[data-callout=attention] [data-field=dismissal]")).toHaveText(reason);
@@ -94,5 +96,8 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
   await expect(page.locator("header [data-field=approved]")).toHaveCount(0);
   expect(sw("task", "show", String(id))).toContain("Approval of acme/widgets#1 withdrawn by you");
   expect(sw("ask", "list")).toContain(`Ask ${id}-1 · handback`);
+  await page.goto(daemon.url);
+  await expect(page.locator(`[data-state=attention] [data-task="${id}"]`)).toBeVisible();
+  await expect(page.locator(`[data-state=merging] [data-task="${id}"]`)).toHaveCount(0);
   expect(problems).toEqual([]);
 });

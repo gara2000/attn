@@ -1,0 +1,1 @@
+- 2026-12-06 — The `lead` task type was designed (ADR 0010, `docs/adr/0010-the-lead-type.md`): one agent scopes a feature with the developer, releases its slices and answers their agents where it can, bringing the developer only what needs them; it is recorded in the repository so the design lives beside the code it changes.

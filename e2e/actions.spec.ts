@@ -29,18 +29,24 @@ test("a task created in the page appears on the board, and its menu makes it rea
   await page.evaluate(() => ((window as unknown as { kept: boolean }).kept = true));
 
   // A directory that does not exist is refused, and nothing is created.
+  // The form opens in a modal dialog over the board: the board does not move.
+  const controls = page.getByLabel("Show closed");
+  const before = await controls.boundingBox();
   await page.getByRole("button", { name: "New task" }).click();
   const form = page.getByRole("form", { name: "New task" });
+  await expect(page.locator("dialog[data-new-task]")).toBeVisible();
+  expect(await page.locator("dialog[data-new-task]").evaluate((d) => d.matches(":modal"))).toBe(true);
+  expect(await controls.boundingBox()).toEqual(before);
   await expect(form.getByLabel("Project")).toHaveValue("demo");
   await form.getByLabel("Description (Markdown)").fill("Ask me a colour, then tell me which I chose");
   await form.getByLabel("Directory").fill(join(dir, "missing"));
-  await form.getByLabel("Type").selectOption("investigation");
+  await form.getByLabel("Type").selectOption("investigator");
   await form.getByRole("button", { name: "Create task" }).click();
   await expect(form.getByRole("alert")).toHaveText(`${join(dir, "missing")} does not exist; a task's directory must be an existing directory.`);
   expect(daemon.sw("task", "list", "--all")).not.toContain("demo#");
 
   await form.getByLabel("Directory").fill(dir);
-  await form.getByLabel("Type").selectOption("investigation");
+  await form.getByLabel("Type").selectOption("investigator");
   await form.getByLabel("Backlog").check();
   await form.getByRole("button", { name: "Create task" }).click();
   await expect(form).toHaveCount(0);
@@ -51,7 +57,8 @@ test("a task created in the page appears on the board, and its menu makes it rea
   // The next form suggests the directory just used.
   await page.getByRole("button", { name: "New task" }).click();
   await expect(form.locator("datalist option")).toHaveAttribute("value", dir);
-  await form.getByRole("button", { name: "Cancel" }).click();
+  await page.keyboard.press("Escape");
+  await expect(form).toHaveCount(0);
 
   await page.getByRole("button", { name: "Menu of demo#1" }).click();
   await page.getByRole("button", { name: "Make ready" }).click();

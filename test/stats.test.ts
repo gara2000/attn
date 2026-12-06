@@ -47,7 +47,7 @@ function closed(t: {
   project?: string;
   session?: string | null;
 }): number {
-  const task = createTask(db, `task created at ${t.created}`, home, "investigation", undefined, "ready", t.project);
+  const task = createTask(db, `task created at ${t.created}`, home, "investigator", undefined, "ready", t.project);
   db.prepare(
     "UPDATE tasks SET state = ?, created_at = ?, state_since = ?, started_at = ?, session_id = ? WHERE id = ?",
   ).run(
@@ -209,7 +209,7 @@ describe("flowStats", () => {
     closed({ created: -8 * DAY, closed: -7 * DAY - 1 }); // closed just before the period
     closed({ created: -60, closed: -30, state: "dropped" });
     closed({ created: -9 * DAY, closed: -8 * DAY, state: "dropped" }); // dropped before the period
-    createTask(db, "still open", home, "investigation");
+    createTask(db, "still open", home, "investigator");
     const s = stats();
     expect(s.days).toBe(7);
     expect(s.tasks.map((t) => t.id)).toEqual([inside]);
@@ -304,7 +304,7 @@ describe("a failure and its retry", () => {
     db.prepare("SELECT body FROM messages WHERE task_id = ? AND kind = 'system' ORDER BY id").all(id).map((r) => r.body);
 
   it("each write Switch's line in the task's conversation, a failure that changes nothing none", () => {
-    const task = createTask(db, "x", home, "investigation");
+    const task = createTask(db, "x", home, "investigator");
     expect(failTask(db, task.id, "not doing")).toBe(false);
     claimNextReadyTask(db);
     expect(failTask(db, task.id, "boom")).toBe(true);
@@ -329,7 +329,7 @@ describe("when a task first started", () => {
     (db.prepare("SELECT started_at FROM tasks WHERE id = ?").get(id) as { started_at: string | null }).started_at;
 
   it("is empty until the first claim, set by it, and kept by a retry and a fresh retry", () => {
-    const task = createTask(db, "x", home, "investigation");
+    const task = createTask(db, "x", home, "investigator");
     expect(startedAt(task.id)).toBeNull();
     const claimed = claimNextReadyTask(db)!;
     expect(startedAt(task.id)).toBe(claimed.stateSince);
@@ -344,7 +344,7 @@ describe("when a task first started", () => {
   });
 
   it("is added empty to the tasks of a database from before it (step 20)", () => {
-    createTask(db, "old task", home, "investigation");
+    createTask(db, "old task", home, "investigator");
     claimNextReadyTask(db);
     // Step 21's column is in a trigger: the trigger goes first, and the upgrade drops and creates it again.
     db.exec(`${BEFORE_URGENT} DROP TRIGGER messages_fixed;
@@ -354,7 +354,7 @@ describe("when a task first started", () => {
       ALTER TABLE tasks DROP COLUMN started_at; DROP TABLE task_dependencies; PRAGMA user_version = 19`);
     db.close();
     db = openDatabase();
-    expect((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(33);
+    expect((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(34);
     expect(startedAt(1)).toBeNull();
     expect(db.prepare("SELECT state FROM tasks WHERE id = 1").get()).toEqual({ state: "doing" });
   });

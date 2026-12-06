@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { checkDecisions, composeAnswer, PicksError, type Decision, type Picks } from "./decisions.js";
-import { ADR_PREFIX, DECISION_DOC, deliverableName, FINDINGS_DOC, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
+import { ADR_PREFIX, DECISION_DOC, deliverableName, FINDINGS_DOC, RENAMED_TYPES, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
 
 export * from "./decisions.js";
 export * from "./task-types.js";
@@ -358,13 +358,22 @@ const MIGRATIONS: string[] = [
   // running dismiss the approval. It goes with the approval, and starts afresh when the
   // approval is carried to a resolution's merge commit.
   `ALTER TABLE pull_requests ADD COLUMN checks_wait_from TEXT`,
+  // The types named after roles (task 136): every task's type renamed, open or closed.
+  // Written out rather than taken from RENAMED_TYPES, as a step never changes once shipped.
+  `UPDATE tasks SET type = CASE type
+     WHEN 'feature' THEN 'builder'
+     WHEN 'bugfix' THEN 'fixer'
+     WHEN 'investigation' THEN 'investigator'
+     WHEN 'design' THEN 'designer'
+   END
+   WHERE type IN ('feature', 'bugfix', 'investigation', 'design')`,
   // Every task has a type (task 133; supersedes the untyped task of ADR 0008, decision
-  // 5). A task that had none gets one: feature when it worked on a branch (it has one,
-  // or registered a pull request), investigation otherwise. From now on the store
+  // 5). A task that had none gets one: builder when it worked on a branch (it has one,
+  // or registered a pull request), investigator otherwise. From now on the store
   // refuses a task with no type; SQLite cannot add NOT NULL to a column in place.
   `UPDATE tasks SET type = CASE
-       WHEN branch IS NOT NULL OR EXISTS (SELECT 1 FROM pull_requests p WHERE p.task_id = tasks.id) THEN 'feature'
-       ELSE 'investigation' END
+       WHEN branch IS NOT NULL OR EXISTS (SELECT 1 FROM pull_requests p WHERE p.task_id = tasks.id) THEN 'builder'
+       ELSE 'investigator' END
      WHERE type IS NULL;
    CREATE TRIGGER tasks_type_insert BEFORE INSERT ON tasks WHEN NEW.type IS NULL
    BEGIN SELECT RAISE(ABORT, 'a task has a type'); END;
@@ -591,9 +600,17 @@ export class EmptyDescriptionError extends Error {
 }
 
 export class UnknownTaskTypeError extends Error {
-  constructor(name: string) {
-    super(`"${name}" is not a type of task. The types are: ${TASK_TYPES.map((t) => t.name).join(", ")}.`);
+  constructor(name: string, why = "is not a type of task") {
+    super(`"${name}" ${why}. The types are: ${TASK_TYPES.map((t) => t.name).join(", ")}.`);
     this.name = "UnknownTaskTypeError";
+  }
+}
+
+/** An old name of a type (RENAMED_TYPES), refused with its new name: there is no alias. */
+export class RenamedTaskTypeError extends UnknownTaskTypeError {
+  constructor(name: string, renamed: string) {
+    super(name, `is no longer a type of task: it was renamed "${renamed}"`);
+    this.name = "RenamedTaskTypeError";
   }
 }
 
@@ -641,7 +658,11 @@ export function inGitRepository(dir: string): boolean {
 function checkType(type: string | null | undefined, dir: string | null): string {
   if (type === undefined || type === null || type.trim() === "") throw new TaskTypeRequiredError();
   const known = taskType(type.trim());
-  if (known === undefined) throw new UnknownTaskTypeError(type.trim());
+  if (known === undefined) {
+    const renamed = Object.hasOwn(RENAMED_TYPES, type.trim()) ? RENAMED_TYPES[type.trim()] : undefined;
+    if (renamed !== undefined) throw new RenamedTaskTypeError(type.trim(), renamed);
+    throw new UnknownTaskTypeError(type.trim());
+  }
   if (known.worktree === "branch" && (dir === null || !inGitRepository(dir))) {
     throw new TypeNeedsRepositoryError(known.name, dir ?? process.cwd());
   }

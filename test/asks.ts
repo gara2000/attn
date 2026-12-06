@@ -16,11 +16,16 @@ export const ASKS_TABLE = `CREATE TABLE asks (
     delivered_at TEXT
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
-/** Takes a database at the current version back to before step 33, which gave every task a type and refuses a task without one. */
-export const BEFORE_EVERY_TYPED = `DROP TRIGGER tasks_type_insert; DROP TRIGGER tasks_type_update; PRAGMA user_version = 32;`;
+/** Takes a database at the current version back to before step 34, which gave every task a type and refuses a task without one. */
+export const BEFORE_EVERY_TYPED = `DROP TRIGGER tasks_type_insert; DROP TRIGGER tasks_type_update; PRAGMA user_version = 33;`;
+
+/** Takes a database at the current version back to before step 33, which renamed the types after roles: its tasks get the old names back. */
+export const BEFORE_ROLE_NAMES = `${BEFORE_EVERY_TYPED} UPDATE tasks SET type = CASE type
+    WHEN 'builder' THEN 'feature' WHEN 'fixer' THEN 'bugfix' WHEN 'investigator' THEN 'investigation' WHEN 'designer' THEN 'design' END
+  WHERE type IN ('builder', 'fixer', 'investigator', 'designer'); PRAGMA user_version = 32;`;
 
 /** Takes a database at the current version back to before step 32, which added the time a head of queue started waiting for its checks. */
-export const BEFORE_CHECKS_WAIT = `${BEFORE_EVERY_TYPED} ALTER TABLE pull_requests DROP COLUMN checks_wait_from; PRAGMA user_version = 31;`;
+export const BEFORE_CHECKS_WAIT = `${BEFORE_ROLE_NAMES} ALTER TABLE pull_requests DROP COLUMN checks_wait_from; PRAGMA user_version = 31;`;
 
 /** Takes a database at the current version back to before step 31, which added the title of a task. */
 export const BEFORE_TITLE = `${BEFORE_CHECKS_WAIT} ALTER TABLE tasks DROP COLUMN title; PRAGMA user_version = 30;`;

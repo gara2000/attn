@@ -21,9 +21,9 @@ const card = (id: number, state: TaskCard["state"], more: Partial<TaskCard> = {}
   folder: "work",
   model: null,
   stateSince: ago(5),
-  triage: false, type: "feature",
+  triage: false, type: "builder",
   filedBy: null, seen: 0,
-  heldBy: [], approved: false, mergeQueue: null,
+  heldBy: [], approved: false, mergeQueue: null, mergePlace: null,
   ...more,
 });
 
@@ -92,8 +92,8 @@ describe("Board", () => {
 
   it("puts each open task in the column of its state, columns in order", () => {
     renderBoard(tasks.filter((t) => t.state !== "done" && t.state !== "dropped"), false);
-    expect(Object.keys(columns())).toEqual(["Backlog", "Ready", "Doing", "Attention", "Failed"]);
-    expect(columns()).toEqual({ Backlog: [1], Ready: [2], Doing: [3], Attention: [4, 5], Failed: [6] });
+    expect(Object.keys(columns())).toEqual(["Backlog", "Ready", "Doing", "Attention", "Merging", "Failed"]);
+    expect(columns()).toEqual({ Backlog: [1], Ready: [2], Doing: [3], Attention: [4, 5], Merging: [], Failed: [6] });
   });
 
   it("adds Done and Dropped when closed tasks are shown", () => {
@@ -103,6 +103,7 @@ describe("Board", () => {
       Ready: [2],
       Doing: [3],
       Attention: [4, 5],
+      Merging: [],
       Failed: [6],
       Done: [7],
       Dropped: [8],
@@ -124,28 +125,37 @@ describe("Board", () => {
     expect(backlog.querySelector("[data-field=model]")).toBeNull();
   });
 
-  it("marks the card of a task that waits to merge as Approved, in the Attention column, and no other", () => {
-    renderBoard([card(4, "attention", { approved: true }), card(5, "attention")], false);
-    const cards = within(screen.getByRole("region", { name: "Attention" })).getAllByRole("listitem");
-    expect(cards.map((c) => c.querySelector("[data-field=approved]")?.textContent ?? null)).toEqual(["✓ Approved", null]);
+  it("draws a task that waits to merge in the Merging column, after Attention, and not in Attention", () => {
+    renderBoard([card(4, "attention", { approved: true, mergePlace: 1 }), card(5, "attention")], false);
+    const titles = screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"));
+    expect(titles.indexOf("Merging")).toBe(titles.indexOf("Attention") + 1);
+    const attention = within(screen.getByRole("region", { name: "Attention" })).getAllByRole("listitem");
+    expect(attention.map((c) => c.getAttribute("data-task"))).toEqual(["5"]);
+    const merging = within(screen.getByRole("region", { name: "Merging" })).getAllByRole("listitem");
+    expect(merging.map((c) => [c.getAttribute("data-task"), c.querySelector("[data-field=approved]")?.textContent])).toEqual([["4", "✓ Approved"]]);
   });
 
-  it("says on an approved task's card where its pull request is in its merge queue, and nothing on another", () => {
+  it("shows the Merging column with its heading and a count of 0 when nothing waits to merge", () => {
+    renderBoard([card(5, "attention")], false);
+    const merging = screen.getByRole("region", { name: "Merging" });
+    expect(within(merging).queryAllByRole("listitem")).toEqual([]);
+    expect(within(merging).getByRole("heading").textContent).toContain("0");
+  });
+
+  it("orders the Merging column by place in the merge queue, with each card's line", () => {
     renderBoard(
       [
-        card(4, "attention", { approved: true, mergeQueue: "waiting for CI" }),
-        card(5, "attention", { approved: true, mergeQueue: "2nd to merge" }),
-        card(6, "attention"),
+        card(4, "attention", { approved: true, mergeQueue: "2nd to merge", mergePlace: 2 }),
+        card(5, "attention", { approved: true, mergeQueue: "waiting for CI", mergePlace: 1 }),
       ],
       false,
     );
-    const cards = within(screen.getByRole("region", { name: "Attention" })).getAllByRole("listitem");
-    expect(cards.map((c) => c.querySelector("[data-field=queue]")?.textContent ?? null)).toEqual([
-      "waiting for CI",
-      "2nd to merge",
-      null,
+    const cards = within(screen.getByRole("region", { name: "Merging" })).getAllByRole("listitem");
+    expect(cards.map((c) => c.getAttribute("data-task"))).toEqual(["5", "4"]);
+    expect(cards.map((c) => c.querySelector("[data-field=approved]")?.parentElement?.textContent)).toEqual([
+      "✓ Approved · waiting for CI",
+      "✓ Approved · 2nd to merge",
     ]);
-    expect(cards[1]!.querySelector("[data-field=approved]")?.parentElement?.textContent).toBe("✓ Approved · 2nd to merge");
   });
 
   it("marks the card of a task in Doing whose approval stands as Approved, with its place in the merge queue", () => {
@@ -158,21 +168,21 @@ describe("Board", () => {
   });
 
   it("shows each task's type on its card", () => {
-    renderBoard([card(1, "backlog", { type: "feature", folder: null }), card(2, "ready", { type: "investigation", folder: null })], false);
+    renderBoard([card(1, "backlog", { type: "builder", folder: null }), card(2, "ready", { type: "investigator", folder: null })], false);
     const backlog = within(screen.getByRole("region", { name: "Backlog" })).getByRole("listitem");
-    expect(backlog.querySelector("[data-field=type]")?.textContent).toBe("feature");
+    expect(backlog.querySelector("[data-field=type]")?.textContent).toBe("builder");
     const ready = within(screen.getByRole("region", { name: "Ready" })).getByRole("listitem");
-    expect(ready.querySelector("[data-field=type]")?.textContent).toBe("investigation");
+    expect(ready.querySelector("[data-field=type]")?.textContent).toBe("investigator");
   });
 
   it("puts the type's emoji before its name on the card, once the types are known", () => {
     render(
       <MemoryRouter>
-        <Board tasks={[card(1, "backlog", { type: "feature", folder: null }), card(2, "ready", { type: "unknown", folder: null })]} showClosed={false} now={NOW} types={TYPES} />
+        <Board tasks={[card(1, "backlog", { type: "builder", folder: null }), card(2, "ready", { type: "unknown", folder: null })]} showClosed={false} now={NOW} types={TYPES} />
       </MemoryRouter>,
     );
     const backlog = within(screen.getByRole("region", { name: "Backlog" })).getByRole("listitem");
-    expect(backlog.querySelector("[data-field=type]")?.textContent).toBe("👷feature");
+    expect(backlog.querySelector("[data-field=type]")?.textContent).toBe("👷builder");
     expect(backlog.querySelector("[data-field=type-icon]")?.getAttribute("aria-hidden")).toBe("true");
     const ready = within(screen.getByRole("region", { name: "Ready" })).getByRole("listitem");
     expect(ready.querySelector("[data-field=type-icon]")).toBeNull();
@@ -236,7 +246,7 @@ describe("Board", () => {
   });
 });
 
-const TYPES = [{ name: "feature", icon: "👷", handsBack: "a pull request" }];
+const TYPES = [{ name: "builder", icon: "👷", handsBack: "a pull request" }];
 
 /** Renders the Board screen at `address`, the API answered from `answers` by path (the types always). */
 function renderView(address: string, answer: (url: URL) => unknown) {
@@ -281,7 +291,7 @@ describe("BoardView", () => {
   it("shows every active project's open tasks by default, and offers the projects", async () => {
     const view = renderView("/", api);
     await screen.findByText("Waiting in the backlog");
-    expect(columns()).toEqual({ Backlog: [1], Ready: [2], Doing: [3], Attention: [4, 5], Failed: [6] });
+    expect(columns()).toEqual({ Backlog: [1], Ready: [2], Doing: [3], Attention: [4, 5], Merging: [], Failed: [6] });
     expect(view.requests()).toContain("/api/tasks");
     const select = screen.getByRole("combobox", { name: "Project" }) as HTMLSelectElement;
     await waitFor(() =>
@@ -293,23 +303,23 @@ describe("BoardView", () => {
 
   it("filters by type beside the other filters: all, or one type, with no 'No type' choice, kept in the address", async () => {
     const typed = (url: URL) =>
-      url.pathname === "/api/projects" ? projects : [card(1, "backlog", { type: "feature" }), card(2, "ready", { type: "investigation" })];
+      url.pathname === "/api/projects" ? projects : [card(1, "backlog", { type: "builder" }), card(2, "ready", { type: "investigator" })];
     const view = renderView("/", typed);
     await screen.findByText("Task 1");
     const select = screen.getByRole("combobox", { name: "Type" }) as HTMLSelectElement;
-    await waitFor(() => expect([...select.options].map((o) => o.textContent)).toEqual(["All types", "👷 feature"]));
+    await waitFor(() => expect([...select.options].map((o) => o.textContent)).toEqual(["All types", "👷 builder"]));
     expect(columns()).toMatchObject({ Backlog: [1], Ready: [2] });
-    fireEvent.change(select, { target: { value: "feature" } });
+    fireEvent.change(select, { target: { value: "builder" } });
     await waitFor(() => expect(columns()).toMatchObject({ Backlog: [1], Ready: [] }));
-    expect(view.address()).toBe("/?type=feature");
+    expect(view.address()).toBe("/?type=builder");
     fireEvent.change(select, { target: { value: "" } });
     await waitFor(() => expect(columns()).toMatchObject({ Backlog: [1], Ready: [2] }));
     expect(view.address()).toBe("/");
   });
 
   it("names the type in the empty state when the filter leaves no task", async () => {
-    renderView("/?type=feature", (url) => (url.pathname === "/api/projects" ? projects : [card(2, "ready", { type: "bugfix" })]));
-    expect(await screen.findByText("No open feature tasks.")).toBeTruthy();
+    renderView("/?type=builder", (url) => (url.pathname === "/api/projects" ? projects : [card(2, "ready", { type: "fixer" })]));
+    expect(await screen.findByText("No open builder tasks.")).toBeTruthy();
   });
 
   it("shows one project when chosen, and keeps the choice in the address", async () => {
@@ -317,7 +327,7 @@ describe("BoardView", () => {
     await screen.findByText("Waiting in the backlog");
     await waitFor(() => expect(screen.getByRole("option", { name: "demo" })).toBeTruthy());
     fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "demo" } });
-    await waitFor(() => expect(columns()).toEqual({ Backlog: [1], Ready: [], Doing: [], Attention: [4], Failed: [] }));
+    await waitFor(() => expect(columns()).toEqual({ Backlog: [1], Ready: [], Doing: [], Attention: [4], Merging: [], Failed: [] }));
     expect(view.address()).toBe("/?project=demo");
     expect(view.requests()).toContain("/api/tasks?project=demo");
 
@@ -334,6 +344,7 @@ describe("BoardView", () => {
       Ready: [2],
       Doing: [3],
       Attention: [5],
+      Merging: [],
       Failed: [6],
       Done: [7],
       Dropped: [8],

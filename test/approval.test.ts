@@ -78,7 +78,7 @@ afterEach(() => {
 
 /** A task whose agent registered these pull requests and asked (a hand-back unless said otherwise); the daemon has seen each head. */
 function handedBack(links: string[] = [ONE], kind: AskKind = "handback"): number {
-  const id = createTask(db, "Widgets", work, "feature").id;
+  const id = createTask(db, "Widgets", work, "builder").id;
   expect(claimNextReadyTask(db)).toMatchObject({ id });
   for (const link of links) {
     const { pullRequest } = registerPullRequest(db, id, link);
@@ -93,13 +93,13 @@ const pr = (id: number, n = 0) => listPullRequests(db, id)[n]!;
 
 describe("the schema step", () => {
   it("adds the head, the base and the approval to the pull requests of an existing store, empty, with a backup", () => {
-    const id = createTask(db, "old", work, "feature").id;
+    const id = createTask(db, "old", work, "builder").id;
     registerPullRequest(db, id, ONE);
     db.exec(BEFORE_APPROVAL);
     const before = db.prepare("SELECT * FROM pull_requests").all();
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 33 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 34 });
     expect(db.prepare("SELECT * FROM pull_requests").all()).toEqual(
       before.map((row) => ({
         ...row,
@@ -276,7 +276,7 @@ describe("the resolution of a conflicting head of queue (task 103)", () => {
   it("claims the run of a resolution before an older answer and a new task", () => {
     const other = handedBack([TWO], "question");
     const id = handedBack();
-    createTask(db, "new", work, "feature");
+    createTask(db, "new", work, "builder");
     tellTask(db, other, "an older answer");
     approvePullRequest(db, id);
     askResolution(db, pr(id).id, HEAD, "resolve");
@@ -317,7 +317,7 @@ describe("approving", () => {
   });
 
   it("is refused with no head recorded, for a pull request not open, while the agent works, and on a closed or unknown task", () => {
-    const fresh = createTask(db, "no head yet", work, "feature").id;
+    const fresh = createTask(db, "no head yet", work, "builder").id;
     registerPullRequest(db, fresh, ONE);
     db.prepare("UPDATE tasks SET state = 'attention' WHERE id = ?").run(fresh);
     expect(() => approvePullRequest(db, fresh)).toThrow(/head commit of acme\/widgets#1 is not known yet/);
