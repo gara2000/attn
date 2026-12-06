@@ -65,11 +65,12 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The limit is `MAX_TASK_TITLE` in `src/core/index.ts`, and the same number in the store's CHECK.
   What names a task in every list, card and heading is `taskName` in `src/core/index.ts`: its title, else the first line of its description, cut.
 - Every task has a type (`task create --type builder`, required; `task edit <task-id> --type <name>`, until it first starts; there is no `--no-type`).
-  The types are in `src/core/task-types.ts`, the last two working in a worktree with no branch, removed with whatever is in it when the task closes:
+  The types are in `src/core/task-types.ts`, the last three working in a worktree with no branch, removed with whatever is in it when the task closes:
   - `builder`
   - `fixer`
   - `investigator`
   - `designer`
+  - `lead`
   An old name (`feature`, `bugfix`, `investigation`, `design`) is refused naming the new one (`RENAMED_TYPES`); the routine keys and files keep the old names, as they name the work.
 - A task's open pull request is approved with `task approve <task-id> [--pr <number>]` and the approval withdrawn with `task unapprove` (ADR 0009).
   The rule that says which tasks then no longer wait for the developer is `WAITS_TO_MERGE` in `src/core/index.ts`, and nowhere else.
@@ -111,6 +112,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   A test that runs a process with an environment of its own keeps `process.env` in it, which is how its daemons are recognised.
 - The daemon runs `gh` only through `src/daemon/github.ts`, as it runs `git` only through `src/daemon/git.ts`.
 - A routine's text depends only on where its agent works (`Place` in `src/daemon/instructions/assemble.ts`: a worktree or not, its branch or none), never on the task: `test/fixtures/instructions/` holds one file per routine and place (`code-routine.txt`, `investigation-routine.txt` and `design-routine.txt` in a worktree, `investigation-routine-directory.txt` and `design-routine-directory.txt` in the task's directory).
+  A lead's are `lead-routine.txt` and `lead-routine-directory.txt`.
 - The types of task live in `src/core/task-types.ts`, one entry each (its name, the key of its routine, what it hands back, its kind of worktree); `src/daemon/instructions.ts` maps a routine's key to its text.
   The store records only a task's type's name.
 - The agent's instruction text (appended to its system prompt) lives in `src/daemon/instructions/` and nowhere else: the base every agent gets (`base.ts`), the blocks, each a step written once (`blocks/`, one file each), and one file per routine, naming its blocks in order (`routines/`).

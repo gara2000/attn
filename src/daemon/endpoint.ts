@@ -74,6 +74,7 @@ import {
   addNote,
   EmptyQuestionError,
   MAX_NOTE,
+  MAX_NOTES_PER_LEAD,
   MAX_NOTES_PER_TASK,
   NoteLimitError,
   NoteTaskNotDoingError,
@@ -304,7 +305,7 @@ export function taskText(db: DatabaseSync, task: Task): string {
   return lines.join("\n");
 }
 
-export const NOTE_DESCRIPTION = `Add a line to this task's conversation and carry on working: to acknowledge a message the developer sent while you worked, or for a milestone the task asked to be told about. It notifies nobody and does not end your turn; it is not an ask, and you must still call ask before you stop. Never for a question or the final report: those go through ask. At most ${MAX_NOTE} characters, and at most ${MAX_NOTES_PER_TASK} notes per task.`;
+export const NOTE_DESCRIPTION = `Add a line to this task's conversation and carry on working: to acknowledge a message the developer sent while you worked, or for a milestone the task asked to be told about. It notifies nobody and does not end your turn; it is not an ask, and you must still call ask before you stop. Never for a question or the final report: those go through ask. At most ${MAX_NOTE} characters, and at most ${MAX_NOTES_PER_TASK} notes per task (${MAX_NOTES_PER_LEAD} for a lead).`;
 
 /** The reply to a note recorded by `note`. */
 export const NOTE_RECORDED =

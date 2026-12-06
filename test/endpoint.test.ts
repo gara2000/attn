@@ -650,7 +650,7 @@ describe("tool endpoint", () => {
       const client = await setUp();
       const unknown = await client.callTool({ name: "create_task", arguments: { title: "A title", description: "x", type: "nonsense" } });
       expect(unknown.isError).toBe(true);
-      expect(text(unknown)).toBe('"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer.');
+      expect(text(unknown)).toBe('"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer, lead.');
       const outside = await client.callTool({ name: "create_task", arguments: { title: "A title", description: "x", type: "builder" } });
       expect(outside.isError).toBe(true);
       expect(text(outside)).toMatch(/^A builder task works in a git worktree on its own branch, and .* is not in a git repository\./);
@@ -666,7 +666,7 @@ describe("tool endpoint", () => {
       const client = await setUp();
       const created = await client.callTool({ name: "create_task", arguments: { title: "A title", description: "x", type: "investigation" } });
       expect(created.isError).toBe(true);
-      expect(text(created)).toBe('"investigation" is no longer a type of task: it was renamed "investigator". The types are: builder, fixer, investigator, designer.');
+      expect(text(created)).toBe('"investigation" is no longer a type of task: it was renamed "investigator". The types are: builder, fixer, investigator, designer, lead.');
       expect(listTasks(db, { all: true })).toHaveLength(1);
       await client.close();
     });
@@ -1061,7 +1061,7 @@ describe("tool endpoint", () => {
       const client = await setUp();
       const edited = await client.callTool({ name: "edit_task", arguments: { task: 2, type: "bugfix" } });
       expect(edited.isError).toBe(true);
-      expect(text(edited)).toBe('"bugfix" is no longer a type of task: it was renamed "fixer". The types are: builder, fixer, investigator, designer.');
+      expect(text(edited)).toBe('"bugfix" is no longer a type of task: it was renamed "fixer". The types are: builder, fixer, investigator, designer, lead.');
       expect(getTask(db, 2).type).toBe("investigator");
       await client.close();
     });

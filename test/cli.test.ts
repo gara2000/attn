@@ -2495,29 +2495,44 @@ describe("the type of a task", () => {
     expect(run("task", "list")).toMatchObject(ok("default#1  backlog  [👷 builder] Add hello.txt\ndefault#2  backlog  [🕵️ investigator] why?\n"));
     expect(run("task", "show", "1").out).toContain("Project: default\nType: 👷 builder\n");
     expect(run("task", "show", "2").out).toContain("Project: default\nType: 🕵️ investigator\n");
+    expect(runIn(plain, "task", "create", "--backlog", "--type", "lead", "--title", "Try the lead", "Add a --json option to task list")).toMatchObject(
+      ok(`Created task default#3 (backlog, lead) in ${plain}\n`),
+    );
+    expect(run("task", "show", "3").out).toContain("Type: 🧑‍✈️ lead\n");
   });
 
   it("refuses a task with no type, an unknown type, listing the types, and builder outside a git repository", () => {
     expect(runIn(repo, "task", "create", "x")).toMatchObject(
-      refused("A task needs a type. The types are: builder, fixer, investigator, designer.\n"),
+      refused("A task needs a type. The types are: builder, fixer, investigator, designer, lead.\n"),
     );
     expect(runIn(repo, "task", "create", "--type", "nonsense", "x")).toMatchObject(
-      refused('"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer.\n'),
+      refused('"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer, lead.\n'),
     );
     expect(runIn(plain, "task", "create", "--type", "builder", "x")).toMatchObject(
       refused(
-        `A builder task works in a git worktree on its own branch, and ${plain} is not in a git repository. Create it in a directory of a repository, or give it a type that works without a branch (investigator, designer).\n`,
+        `A builder task works in a git worktree on its own branch, and ${plain} is not in a git repository. Create it in a directory of a repository, or give it a type that works without a branch (investigator, designer, lead).\n`,
       ),
     );
     expect(run("task", "list", "--all")).toMatchObject(ok("No tasks.\n"));
+  });
+
+  it("refuses an old type name on create and edit, naming the new one", () => {
+    expect(runIn(repo, "task", "create", "--type", "feature", "x")).toMatchObject(
+      refused('"feature" is no longer a type of task: it was renamed "builder". The types are: builder, fixer, investigator, designer, lead.\n'),
+    );
+    runIn(repo, "task", "create", "--backlog", "--type", "builder", "x");
+    expect(run("task", "edit", "1", "--type", "design")).toMatchObject(
+      refused('"design" is no longer a type of task: it was renamed "designer". The types are: builder, fixer, investigator, designer, lead.\n'),
+    );
+    expect(run("task", "list")).toMatchObject(ok("default#1  backlog  [👷 builder] x\n"));
   });
 
   it("changes the type until the task starts, then refuses, saying why", () => {
     runIn(repo, "task", "create", "--backlog", "--type", "builder", "x");
     expect(run("task", "edit", "1", "--type", "fixer")).toMatchObject(ok("Task 1 is a fixer task now.\n"));
     expect(run("task", "edit", "1", "--type", "builder")).toMatchObject(ok("Task 1 is a builder task now.\n"));
-    expect(run("task", "edit", "1", "--type", "nonsense")).toMatchObject(refused('"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer.\n'));
-    expect(run("task", "edit", "1", "--type", " ")).toMatchObject(refused("A task needs a type. The types are: builder, fixer, investigator, designer.\n"));
+    expect(run("task", "edit", "1", "--type", "nonsense")).toMatchObject(refused('"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer, lead.\n'));
+    expect(run("task", "edit", "1", "--type", " ")).toMatchObject(refused("A task needs a type. The types are: builder, fixer, investigator, designer, lead.\n"));
     sql("UPDATE tasks SET state = 'doing', session_id = 's-1', started_at = '2026-12-02T00:00:00.000Z'");
     const fixed = refused("Task 1 has started, so its type can no longer change: its agent follows the routine the type chose.\n");
     expect(run("task", "edit", "1", "--type", "fixer")).toMatchObject(fixed);

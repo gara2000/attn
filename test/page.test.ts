@@ -1372,6 +1372,7 @@ describe("the actions' API", () => {
           { name: "fixer", icon: "🧑‍🚒", handsBack: "a pull request" },
           { name: "investigator", icon: "🕵️", handsBack: "a doc titled Findings" },
           { name: "designer", icon: "🧙", handsBack: "a doc titled Decision (or one whose title starts with ADR)" },
+          { name: "lead", icon: "🧑‍✈️", handsBack: "a doc titled Brief" },
         ],
       });
     });
@@ -1399,11 +1400,11 @@ describe("the actions' API", () => {
       const url = await serve();
       expect(await post(`${url}/api/tasks`, { description: "x", dir: work })).toEqual({
         status: 400,
-        body: { error: "A task needs a type. The types are: builder, fixer, investigator, designer." },
+        body: { error: "A task needs a type. The types are: builder, fixer, investigator, designer, lead." },
       });
       expect(await post(`${url}/api/tasks`, { description: "x", dir: work, type: "nonsense" })).toEqual({
         status: 400,
-        body: { error: '"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer.' },
+        body: { error: '"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer, lead.' },
       });
       expect((await post(`${url}/api/tasks`, { description: "x", dir: work, type: "builder" })).body.error).toMatch(
         /is not in a git repository/,

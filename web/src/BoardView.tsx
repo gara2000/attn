@@ -108,22 +108,20 @@ function Card({ task, now, types }: { task: TaskCard; now: number; types?: TaskT
           )}
         </p>
       )}
-      {(task.type !== null || task.filedBy !== null || task.folder !== null || task.model !== null) && (
-        <div className="mt-2 flex flex-wrap gap-1 text-xs text-slate-600">
-          <TypeBadge type={task.type} icon={iconOf(types, task.type)} className="px-1.5 py-0.5" />
-          <TriageBadge filedBy={task.filedBy} seen={task.seen} className="px-1.5 py-0.5" />
-          {task.folder !== null && (
-            <span data-field="folder" className="rounded bg-slate-100 px-1.5 py-0.5 font-mono">
-              {task.folder}
-            </span>
-          )}
-          {task.model !== null && (
-            <span data-field="model" className="rounded bg-indigo-50 px-1.5 py-0.5 text-indigo-700">
-              {task.model}
-            </span>
-          )}
-        </div>
-      )}
+      <div className="mt-2 flex flex-wrap gap-1 text-xs text-slate-600">
+        <TypeBadge type={task.type} icon={iconOf(types, task.type)} className="px-1.5 py-0.5" />
+        <TriageBadge filedBy={task.filedBy} seen={task.seen} className="px-1.5 py-0.5" />
+        {task.folder !== null && (
+          <span data-field="folder" className="rounded bg-slate-100 px-1.5 py-0.5 font-mono">
+            {task.folder}
+          </span>
+        )}
+        {task.model !== null && (
+          <span data-field="model" className="rounded bg-indigo-50 px-1.5 py-0.5 text-indigo-700">
+            {task.model}
+          </span>
+        )}
+      </div>
       {open && (
         <div data-menu className="relative z-10 mt-2 border-t border-slate-200 pt-2">
           <TaskActions task={task} onDone={close} />
