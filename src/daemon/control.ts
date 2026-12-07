@@ -1,12 +1,13 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AwakeState } from "./awake.js";
-import { switchHome } from "../core/index.js";
+import { attnHome } from "../core/index.js";
+import { env } from "../core/env.js";
 
 /** What a running daemon says about itself in `daemon.json`, beside `daemon.pid`. */
 export interface DaemonInfo {
   pid: number;
-  /** The version line, e.g. "switch 0.1.0 (0d2c00e)". */
+  /** The version line, e.g. "attn 0.1.0 (0d2c00e)". */
   version: string;
   /** When it started, as an ISO timestamp (UTC). */
   startedAt: string;
@@ -36,12 +37,12 @@ export class MaxAgentsError extends Error {
 
 /**
  * The limit on agents running at the same time: the `--max-agents` option, else
- * `SWITCH_MAX_AGENTS`, else 10. Throws MaxAgentsError for a value that is not a
+ * `ATTN_MAX_AGENTS`, else 10. Throws MaxAgentsError for a value that is not a
  * whole number of 1 or more.
  */
-export function maxAgentsFrom(option: string | undefined, env = process.env.SWITCH_MAX_AGENTS): number {
+export function maxAgentsFrom(option: string | undefined, fromEnv = env("MAX_AGENTS")): number {
   const [source, value] =
-    option !== undefined ? ["--max-agents", option] : ["SWITCH_MAX_AGENTS", env];
+    option !== undefined ? ["--max-agents", option] : ["ATTN_MAX_AGENTS", fromEnv];
   if (value === undefined) return DEFAULT_MAX_AGENTS;
   if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) {
     throw new MaxAgentsError(source!, value);
@@ -54,26 +55,26 @@ export const DEFAULT_PAGE_PORT = 4747;
 
 export class PagePortError extends Error {
   constructor(value: string) {
-    super(`SWITCH_PORT must be a port number from 0 to 65535 (0: any free port), not "${value}".`);
+    super(`ATTN_PORT must be a port number from 0 to 65535 (0: any free port), not "${value}".`);
     this.name = "PagePortError";
   }
 }
 
 /**
- * The web page's port: `SWITCH_PORT`, else 4747. 0 takes any free port (the tests
+ * The web page's port: `ATTN_PORT`, else 4747. 0 takes any free port (the tests
  * use it so they never take the developer's). Throws PagePortError for anything else.
  */
-export function pagePortFrom(env = process.env.SWITCH_PORT): number {
-  if (env === undefined || env === "") return DEFAULT_PAGE_PORT;
-  if (!/^\d{1,5}$/.test(env) || Number(env) > 65535) throw new PagePortError(env);
-  return Number(env);
+export function pagePortFrom(value = env("PORT")): number {
+  if (value === undefined || value === "") return DEFAULT_PAGE_PORT;
+  if (!/^\d{1,5}$/.test(value) || Number(value) > 65535) throw new PagePortError(value);
+  return Number(value);
 }
 
-export function daemonInfoPath(home = switchHome()): string {
+export function daemonInfoPath(home = attnHome()): string {
   return join(home, "daemon.json");
 }
 
-export function daemonLogPath(home = switchHome()): string {
+export function daemonLogPath(home = attnHome()): string {
   return join(home, "daemon.log");
 }
 
@@ -87,11 +88,11 @@ export function isAlive(pid: number): boolean {
   }
 }
 
-export function writeDaemonInfo(info: DaemonInfo, home = switchHome()): void {
+export function writeDaemonInfo(info: DaemonInfo, home = attnHome()): void {
   writeFileSync(daemonInfoPath(home), JSON.stringify(info) + "\n");
 }
 
-export function removeDaemonInfo(home = switchHome()): void {
+export function removeDaemonInfo(home = attnHome()): void {
   rmSync(daemonInfoPath(home), { force: true });
 }
 
@@ -99,7 +100,7 @@ export function removeDaemonInfo(home = switchHome()): void {
  * The running daemon's description, or undefined when there is none: no file,
  * a file that cannot be read, or one whose process is gone.
  */
-export function readDaemonInfo(home = switchHome()): DaemonInfo | undefined {
+export function readDaemonInfo(home = attnHome()): DaemonInfo | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(daemonInfoPath(home), "utf8"));
@@ -134,6 +135,6 @@ function stringRecord(value: unknown): Record<string, string> | undefined {
 }
 
 /** The settings' variables of the daemon running on this store: none when no daemon runs (or an older one). */
-export function daemonVariables(home = switchHome()): Record<string, string> {
+export function daemonVariables(home = attnHome()): Record<string, string> {
   return readDaemonInfo(home)?.variables ?? {};
 }

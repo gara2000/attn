@@ -6,7 +6,7 @@ import { formatVersion, readBuildInfo } from "../src/version.js";
 
 let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "switch-version-"));
+  dir = mkdtempSync(join(tmpdir(), "attn-version-"));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -33,8 +33,8 @@ describe("build info", () => {
 
 describe("formatVersion", () => {
   it("prints version and commit, with +dirty for uncommitted changes", () => {
-    expect(formatVersion("0.1.0", { commit: "0d2c00e", dirty: false })).toBe("switch 0.1.0 (0d2c00e)");
-    expect(formatVersion("0.1.0", { commit: "0d2c00e", dirty: true })).toBe("switch 0.1.0 (0d2c00e+dirty)");
-    expect(formatVersion("0.1.0", { commit: "unknown", dirty: false })).toBe("switch 0.1.0 (unknown)");
+    expect(formatVersion("0.1.0", { commit: "0d2c00e", dirty: false })).toBe("attn 0.1.0 (0d2c00e)");
+    expect(formatVersion("0.1.0", { commit: "0d2c00e", dirty: true })).toBe("attn 0.1.0 (0d2c00e+dirty)");
+    expect(formatVersion("0.1.0", { commit: "unknown", dirty: false })).toBe("attn 0.1.0 (unknown)");
   });
 });

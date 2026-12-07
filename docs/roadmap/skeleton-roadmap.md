@@ -6,11 +6,11 @@ Every slice task carries a **Test it yourself** section: how to go to the task's
 
 | # | Slice | What it adds | How it is demonstrated |
 | --- | --- | --- | --- |
-| 1 | Create and list | The package, the core module, the SQLite file with the `tasks` table, `switch create`, `switch tasks` | Create two tasks, list them, both Ready |
-| 2 | The daemon runs an agent | `switch daemon`: a polling loop that takes a Ready task to Doing and runs `claude -p` on it; a process that exits with the task still Doing makes it Failed | Start the daemon, create a task, watch it go Ready → Doing → Failed in `switch tasks` (Failed is the expected end here: the agent cannot ask yet) |
-| 3 | The agent asks | The `ask` tool over MCP on the daemon, the `asks` table, the Attention state, `switch asks` | Create a task that needs a question answered; it lands in Attention and `switch asks` shows the question |
-| 4 | You answer, the agent resumes | `switch answer`; the daemon resumes the same session with the answer | Answer the ask; the task returns to Doing and the agent carries on with what you said, then asks again |
-| 5 | You close | `switch close` (Done) and `switch close --drop` (Dropped); `switch tasks` shows open tasks, `--all` shows everything | Close a task in Attention; it leaves the list and its ask leaves `switch asks`; the daemon leaves it alone |
+| 1 | Create and list | The package, the core module, the SQLite file with the `tasks` table, `attn create`, `attn tasks` | Create two tasks, list them, both Ready |
+| 2 | The daemon runs an agent | `attn daemon`: a polling loop that takes a Ready task to Doing and runs `claude -p` on it; a process that exits with the task still Doing makes it Failed | Start the daemon, create a task, watch it go Ready → Doing → Failed in `attn tasks` (Failed is the expected end here: the agent cannot ask yet) |
+| 3 | The agent asks | The `ask` tool over MCP on the daemon, the `asks` table, the Attention state, `attn asks` | Create a task that needs a question answered; it lands in Attention and `attn asks` shows the question |
+| 4 | You answer, the agent resumes | `attn answer`; the daemon resumes the same session with the answer | Answer the ask; the task returns to Doing and the agent carries on with what you said, then asks again |
+| 5 | You close | `attn close` (Done) and `attn close --drop` (Dropped); `attn tasks` shows open tasks, `--all` shows everything | Close a task in Attention; it leaves the list and its ask leaves `attn asks`; the daemon leaves it alone |
 
 ## After slice 5
 

@@ -1,5 +1,5 @@
 {
-  "name": "switch",
+  "name": "attn",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
     "dist"
   ],
   "bin": {
-    "switch": "dist/cli.js"
+    "attn": "dist/cli.js"
   },
   "scripts": {
     "check:claude": "tsc && node scripts/check-claude-channel.mjs",

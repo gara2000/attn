@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A stand-in for the notifier in tests (SWITCH_NOTIFY_CMD). Appends its arguments (the title
+// A stand-in for the notifier in tests (ATTN_NOTIFY_CMD). Appends its arguments (the title
 // and the message) as one JSON line to FAKE_NOTIFIER_RECORD, and exits with the code in
 // FAKE_NOTIFIER_EXIT (default 0).
 import { appendFileSync } from "node:fs";

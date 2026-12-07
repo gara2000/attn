@@ -73,8 +73,8 @@ let home: string;
 let work: string;
 let db: DatabaseSync;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "switch-lead-"));
-  process.env.SWITCH_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "attn-lead-"));
+  process.env.ATTN_HOME = home;
   work = join(home, "work");
   mkdirSync(work);
   execFileSync("git", ["init", "-q", work]); // a builder slice, which registers a pull request, needs a repository
@@ -82,7 +82,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   db.close();
-  process.env.SWITCH_HOME = RUN_HOME;
+  process.env.ATTN_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 

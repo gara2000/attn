@@ -1,13 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
-import { startSwitch, type Switch } from "./switch.js";
+import { startAttn, type Attn } from "./attn.js";
 
 // The task page's callout (where the task stands, under the heading) and the folded conversation.
 
-let daemon: Switch;
+let daemon: Attn;
 
 test.beforeAll(async () => {
   // Four runs that ask, then one that exits without asking: the task fails with four answered asks.
-  daemon = await startSwitch({
+  daemon = await startAttn({
     FAKE_AGENT_RUNS: JSON.stringify([{ ask: "First?" }, { ask: "Second?" }, { ask: "Third?" }, { ask: "Fourth?" }, {}]),
     FAKE_AGENT_RECORD: "agent.jsonl",
   });

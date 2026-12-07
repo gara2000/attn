@@ -97,7 +97,7 @@ import {
   renameProject,
   restoreProject,
   retryTask,
-  switchHome,
+  attnHome,
   TaskAlreadyClosedError,
   TaskAlreadyInProjectError,
   TaskDoingError,
@@ -139,15 +139,16 @@ import { startDaemon } from "./daemon/index.js";
 import { isAutomaticAnswer } from "./daemon/messages.js";
 import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
 import { versionString } from "./version.js";
+import { env } from "./core/env.js";
 
 const USAGE = `Usage:
-  switch task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] "<description>"
-  switch task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] --file <path>
+  attn task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] "<description>"
+  attn task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] --file <path>
                                   Create a task in the project <name> (default:
                                   the default project); its agent works in <path>
                                   (default: the current directory) on the model
                                   <name>, as Claude Code understands it (default:
-                                  from switch config, else Claude Code's own). --file
+                                  from attn config, else Claude Code's own). --file
                                   reads the description from a file (--file -:
                                   from standard input) instead of the command line.
                                   --backlog creates it waiting, not Ready.
@@ -161,18 +162,18 @@ const USAGE = `Usage:
                                   --title names it on the board and in lists
                                   (one line, at most ${MAX_TASK_TITLE} characters); default:
                                   the first line of its description, cut
-  switch task list [--all] [--project <name>]
+  attn task list [--all] [--project <name>]
                                   List open tasks of every active project, shown
                                   as <project>#<number> (--all: closed tasks and
                                   archived projects too; --project: that
                                   project's only)
-  switch task show <task-id>      Show a task: its details, full description, and
+  attn task show <task-id>      Show a task: its details, full description, and
                                   its conversation: every ask with its answer,
                                   your messages, and the agent's notes
-  switch task tell <task-id> "<text>"
-  switch task tell <task-id> --file <path>
-  switch task tell <task-id> --now "<text>" | --file <path>
-  switch task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
+  attn task tell <task-id> "<text>"
+  attn task tell <task-id> --file <path>
+  attn task tell <task-id> --now "<text>" | --file <path>
+  attn task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
                                   Tell a task something (--file -: from standard
                                   input). Waiting on a question, it is the answer
                                   and the agent resumes; paused, it resumes the
@@ -187,26 +188,26 @@ const USAGE = `Usage:
                                   --pick answers with one option number per
                                   decision, in order, and --recommended with
                                   every recommended option
-  switch task pause <task-id>     Stop a working agent; its task waits in Attention
+  attn task pause <task-id>     Stop a working agent; its task waits in Attention
                                   until you tell it something, which resumes it
-  switch task approve <task-id> [--pr <number>]
+  attn task approve <task-id> [--pr <number>]
                                   Approve the task's open pull request at the head
-                                  commit Switch last saw, whose short hash is
+                                  commit attn last saw, whose short hash is
                                   printed (--pr: which one, when it has several).
                                   Its task then no longer waits for you. Refused
                                   while its agent works, and until a head is known.
                                   A message to the task withdraws it; a new commit
                                   or a close without merging dismisses it
-  switch task unapprove <task-id> [--pr <number>]
+  attn task unapprove <task-id> [--pr <number>]
                                   Withdraw that approval
-  switch task ready <task-id>     Release a backlog task: set it Ready
-  switch task move <task-id> <project>
+  attn task ready <task-id>     Release a backlog task: set it Ready
+  attn task move <task-id> <project>
                                   Move a task, in any state, to another project
-  switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]
+  attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]
                        [--depends-on <id>,<id> | --no-depends-on] [--type <name>]
                        [--title "<title>" | --no-title]
                                   Change the model of an open task (--default-model:
-                                  back to switch config's, else Claude Code's own);
+                                  back to attn config's, else Claude Code's own);
                                   it is used from the task's next run, a running
                                   agent keeps the one it started on. Change its
                                   description (--description-file -: from
@@ -217,128 +218,128 @@ const USAGE = `Usage:
                                   already started is never held. --type changes
                                   its type, only until the task first starts. --title changes its title,
                                   --no-title removes it, at any time
-  switch task close <task-id> [--drop]
+  attn task close <task-id> [--drop]
                                   Close a task as done (--drop: as dropped)
-  switch task retry <task-id> [--fresh]
+  attn task retry <task-id> [--fresh]
                                   Put a failed task back to work, resuming its
                                   session (--fresh: start over in a new one)
-  switch task watch <task-id> [--all] [--follow]
+  attn task watch <task-id> [--all] [--follow]
                                   Follow what a task's agent does, as it
                                   happens: its text, its actions, how each run
                                   ends. Starts at the task's last run (--all:
                                   the first), exits when the task is not
                                   working (--follow: stay open and wait for the
                                   next run). Ctrl-C leaves it; it only reads
-  switch ask list [--kind <kind>] List the questions agents are waiting on, and
+  attn ask list [--kind <kind>] List the questions agents are waiting on, and
                                   the tasks you paused (--kind: only question,
                                   plan or handback)
-  switch ask show <ask>           Show one ask (e.g. 3-1): its task, the question,
+  attn ask show <ask>           Show one ask (e.g. 3-1): its task, the question,
                                   and your answer
-  switch project add <name>       Create a project (lowercase letters, digits and
+  attn project add <name>       Create a project (lowercase letters, digits and
                                   hyphens, up to 32)
-  switch project list [--all]     List projects and their open tasks (--all:
+  attn project list [--all]     List projects and their open tasks (--all:
                                   archived ones too)
-  switch project rename <name> <new-name>
+  attn project rename <name> <new-name>
                                   Rename a project
-  switch project archive <name>   Hide a project with no open task, keeping it
-  switch project restore <name>   Make an archived project active again
-  switch project remove <name>    Delete a project that has no task and no doc
-  switch doc add --title "<title>" [--project <name> [--folder <name>] | --task <task-id>] --file <path>
+  attn project archive <name>   Hide a project with no open task, keeping it
+  attn project restore <name>   Make an archived project active again
+  attn project remove <name>    Delete a project that has no task and no doc
+  attn doc add --title "<title>" [--project <name> [--folder <name>] | --task <task-id>] --file <path>
                                   Add a doc from a file (--file -: from standard
                                   input) to a project's own docs (default: the
                                   default project), in a folder if given, or
                                   to a task
-  switch doc list [--project <name> | --task <task-id>] [--folder <name>]
+  attn doc list [--project <name> | --task <task-id>] [--folder <name>]
                                   List docs of every active project (--project:
                                   that project's, its tasks' included; --task:
                                   that task's), a project's own grouped by
                                   folder (--folder: that folder's only)
-  switch doc show <doc-id>        Show a doc: its title, where it belongs, who
+  attn doc show <doc-id>        Show a doc: its title, where it belongs, who
                                   last wrote it, and its text
-  switch doc edit <doc-id> [--title "<title>"] [--file <path>] [--folder <name> | --no-folder]
+  attn doc edit <doc-id> [--title "<title>"] [--file <path>] [--folder <name> | --no-folder]
                                   Change a doc's title, its text, its folder
                                   (--no-folder: out of its folder), or several
-  switch doc remove <doc-id>      Delete a doc
-  switch config list [--project <name>]
+  attn doc remove <doc-id>      Delete a doc
+  attn config list [--project <name>]
                                   Every option you can set for yourself (--project:
                                   for that project), with the value that acts
                                   and where it comes from
-  switch config get <key> [--project <name>]
+  attn config get <key> [--project <name>]
                                   One option's value and where it comes from
-  switch config set <key> <value> [--project <name>]
+  attn config set <key> <value> [--project <name>]
                                   Set an option for yourself (--project: for that
                                   project); it acts from its next use, with no
                                   restart. Options: ${SETTING_OPTIONS.map((o) => o.key).join(", ")}
-  switch config unset <key> [--project <name>]
+  attn config unset <key> [--project <name>]
                                   Remove a value you set: the next level's acts
-  switch start [--max-agents <n>] Start the daemon in the background; it runs
+  attn start [--max-agents <n>] Start the daemon in the background; it runs
                                   agents on Ready tasks, up to <n> at the same
-                                  time (default: SWITCH_MAX_AGENTS, else 10;
+                                  time (default: ATTN_MAX_AGENTS, else 10;
                                   output: daemon.log in the data directory;
-                                  web page on port SWITCH_PORT, else 4747)
-  switch stop                     Stop the background daemon
-  switch stop --others            Stop every other Switch daemon of yours on this
+                                  web page on port ATTN_PORT, else 4747)
+  attn stop                     Stop the background daemon
+  attn stop --others            Stop every other attn daemon of yours on this
                                   machine, never the one of the store this shell
                                   uses; one with agents working is left running
-  switch status                   The data directory this shell uses (where
+  attn status                   The data directory this shell uses (where
                                   task create puts a task), whether its daemon
                                   runs, its version, the web page's address,
                                   and how many open tasks are in each state
-  switch status --all             Every Switch daemon of yours running on this
+  attn status --all             Every attn daemon of yours running on this
                                   machine, one line each: its pid, when it
                                   started, its version, its store, its page and
                                   how many agents it is running. It only reads
-  switch stats [--days <n>] [--project <name>]
+  attn stats [--days <n>] [--project <name>]
                                   Where the time of tasks closed as done in the
                                   last <n> days (default 7) went: not started,
                                   the agent, waiting on you (by kind of ask),
                                   for every project or one. It only reads
-  switch daemon [--max-agents <n>]
+  attn daemon [--max-agents <n>]
                                   Run the daemon in the foreground (until Ctrl-C)
-  switch --version                Print the version and the commit it was built from
+  attn --version                Print the version and the commit it was built from
 `;
 
-const TELL_USAGE = `Usage: switch task tell <task-id> "<text>"\n       switch task tell <task-id> --file <path>\n       switch task tell <task-id> --now "<text>" | --file <path>\n       switch task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]\n`;
-const SHOW_USAGE = `Usage: switch task show <task-id>\n`;
-const ASK_SHOW_USAGE = `Usage: switch ask show <ask>\n`;
-const CLOSE_USAGE = `Usage: switch task close <task-id> [--drop]\n`;
-const PAUSE_USAGE = `Usage: switch task pause <task-id>\n`;
-const APPROVE_USAGE = `Usage: switch task approve <task-id> [--pr <number>]\n`;
-const UNAPPROVE_USAGE = `Usage: switch task unapprove <task-id> [--pr <number>]\n`;
-const READY_USAGE = `Usage: switch task ready <task-id>\n`;
-const WATCH_USAGE = `Usage: switch task watch <task-id> [--all] [--follow]\n`;
-const RETRY_USAGE = `Usage: switch task retry <task-id> [--fresh]\n`;
-const MOVE_USAGE = `Usage: switch task move <task-id> <project>\n`;
-const EDIT_USAGE = `Usage: switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title]\n`;
+const TELL_USAGE = `Usage: attn task tell <task-id> "<text>"\n       attn task tell <task-id> --file <path>\n       attn task tell <task-id> --now "<text>" | --file <path>\n       attn task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]\n`;
+const SHOW_USAGE = `Usage: attn task show <task-id>\n`;
+const ASK_SHOW_USAGE = `Usage: attn ask show <ask>\n`;
+const CLOSE_USAGE = `Usage: attn task close <task-id> [--drop]\n`;
+const PAUSE_USAGE = `Usage: attn task pause <task-id>\n`;
+const APPROVE_USAGE = `Usage: attn task approve <task-id> [--pr <number>]\n`;
+const UNAPPROVE_USAGE = `Usage: attn task unapprove <task-id> [--pr <number>]\n`;
+const READY_USAGE = `Usage: attn task ready <task-id>\n`;
+const WATCH_USAGE = `Usage: attn task watch <task-id> [--all] [--follow]\n`;
+const RETRY_USAGE = `Usage: attn task retry <task-id> [--fresh]\n`;
+const MOVE_USAGE = `Usage: attn task move <task-id> <project>\n`;
+const EDIT_USAGE = `Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title]\n`;
 const DOC_USAGE = `Usage:
-  switch doc add --title "<title>" [--project <name> [--folder <name>] | --task <task-id>] --file <path>
-  switch doc list [--project <name> | --task <task-id>] [--folder <name>]
-  switch doc show <doc-id>
-  switch doc edit <doc-id> [--title "<title>"] [--file <path>] [--folder <name> | --no-folder]
-  switch doc remove <doc-id>
+  attn doc add --title "<title>" [--project <name> [--folder <name>] | --task <task-id>] --file <path>
+  attn doc list [--project <name> | --task <task-id>] [--folder <name>]
+  attn doc show <doc-id>
+  attn doc edit <doc-id> [--title "<title>"] [--file <path>] [--folder <name> | --no-folder]
+  attn doc remove <doc-id>
 `;
 const TASK_USAGE = `Usage:
-  switch task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] "<description>" | --file <path>
-  switch task list [--all] [--project <name>]
-  switch task show <task-id>
-  switch task tell <task-id> [--now] "<text>" | --file <path>
-  switch task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
-  switch task pause <task-id>
-  switch task approve <task-id> [--pr <number>]
-  switch task unapprove <task-id> [--pr <number>]
-  switch task ready <task-id>
-  switch task move <task-id> <project>
-  switch task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title]
-  switch task close <task-id> [--drop]
-  switch task retry <task-id> [--fresh]
-  switch task watch <task-id> [--all] [--follow]
+  attn task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] "<description>" | --file <path>
+  attn task list [--all] [--project <name>]
+  attn task show <task-id>
+  attn task tell <task-id> [--now] "<text>" | --file <path>
+  attn task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
+  attn task pause <task-id>
+  attn task approve <task-id> [--pr <number>]
+  attn task unapprove <task-id> [--pr <number>]
+  attn task ready <task-id>
+  attn task move <task-id> <project>
+  attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title]
+  attn task close <task-id> [--drop]
+  attn task retry <task-id> [--fresh]
+  attn task watch <task-id> [--all] [--follow]
 `;
 const ASK_USAGE = `Usage:
-  switch ask list [--kind <kind>]
-  switch ask show <ask>
+  attn ask list [--kind <kind>]
+  attn ask show <ask>
 `;
 
-// The subcommands of `switch task` and `switch ask`, with the usage printed for a missing or unknown one.
+// The subcommands of `attn task` and `attn ask`, with the usage printed for a missing or unknown one.
 const GROUPS: Record<string, { subcommands: string[]; usage: string }> = {
   task: { subcommands: ["create", "list", "show", "tell", "pause", "approve", "unapprove", "ready", "move", "edit", "close", "retry", "watch"], usage: TASK_USAGE },
   ask: { subcommands: ["list", "show"], usage: ASK_USAGE },
@@ -357,21 +358,21 @@ const MOVED: Record<string, string> = {
   answer: "task tell",
 };
 const PROJECT_USAGE = `Usage:
-  switch project add <name>
-  switch project list [--all]
-  switch project rename <name> <new-name>
-  switch project archive <name>
-  switch project restore <name>
-  switch project remove <name>
+  attn project add <name>
+  attn project list [--all]
+  attn project rename <name> <new-name>
+  attn project archive <name>
+  attn project restore <name>
+  attn project remove <name>
 `;
 
 const CONFIG_USAGE = `Usage:
-  switch config list [--project <name>]
-  switch config get <key> [--project <name>]
-  switch config set <key> <value> [--project <name>]
-  switch config unset <key> [--project <name>]
+  attn config list [--project <name>]
+  attn config get <key> [--project <name>]
+  attn config set <key> <value> [--project <name>]
+  attn config unset <key> [--project <name>]
 `;
-const STATS_USAGE = `Usage: switch stats [--days <n>] [--project <name>]\n`;
+const STATS_USAGE = `Usage: attn stats [--days <n>] [--project <name>]\n`;
 
 /** A length of time in its two largest units, down to seconds: `3 h 12 min`, `4 min`, `42 s`. */
 function duration(ms: number): string {
@@ -394,7 +395,7 @@ function table(rows: string[][]): string {
 
 const KIND_NAMES = { plan: "plan approval", handback: "hand-back", question: "question", waiting: "waiting" } as const;
 
-/** What `switch stats` prints. */
+/** What `attn stats` prints. */
 function statsText(stats: FlowStats): string {
   const { total } = stats;
   const where = stats.project === null ? "all projects" : `project ${stats.project}`;
@@ -433,13 +434,13 @@ function statsText(stats: FlowStats): string {
   }
   const perTask = (total.asks / stats.tasks.length).toFixed(1);
   const medianWait = stats.medianWaitMs === null ? "" : `Median wait per ask: ${duration(stats.medianWaitMs)}. `;
-  text += `\n${medianWait}Asks per task: ${perTask}. Answered by Switch, not counted: ${stats.automatic}.${stats.byLead > 0 ? ` Answered by a lead, not counted: ${stats.byLead}.` : ""}\n`;
+  text += `\n${medianWait}Asks per task: ${perTask}. Answered by attn, not counted: ${stats.automatic}.${stats.byLead > 0 ? ` Answered by a lead, not counted: ${stats.byLead}.` : ""}\n`;
   text += "Agent time includes queueing between runs and waiting for CI.\n";
   text += "Waiting on you includes time paused and time Failed before a retry.\n";
   return text;
 }
 
-/** How a task is shown: its project and its global number, `switch#4`. */
+/** How a task is shown: its project and its global number, `attn#4`. */
 function label(task: { id: number; project: string }): string {
   return `${task.project}#${task.id}`;
 }
@@ -464,7 +465,7 @@ const MAX_DESCRIPTION = 60;
 function dismissalLine(reason: string | null, task: string): string {
   if (reason === null) return "";
   const [first, ...rest] = reason.split("\n");
-  return `    Approval dismissed: ${first}${rest.length > 0 ? ` (the rest: switch task show ${task})` : ""}\n`;
+  return `    Approval dismissed: ${first}${rest.length > 0 ? ` (the rest: attn task show ${task})` : ""}\n`;
 }
 
 /** A task's name (`taskName`) cut to fit a line of a list. */
@@ -536,11 +537,11 @@ async function startInBackground(maxAgents: number): Promise<number> {
     process.stdout.write(`Already running (pid ${running.pid}).\n`);
     return 0;
   }
-  mkdirSync(switchHome(), { recursive: true });
+  mkdirSync(attnHome(), { recursive: true });
   const log = daemonLogPath();
   const fd = openSync(log, "a");
   const from = statSync(log).size;
-  // The same program, with the caller's environment (SWITCH_HOME, SWITCH_MODEL, ...).
+  // The same program, with the caller's environment (ATTN_HOME, ATTN_MODEL, ...).
   // The limit is passed as checked here, whether it came from the option or the variable.
   const args = [fileURLToPath(import.meta.url), "daemon", "--max-agents", String(maxAgents)];
   const child = spawn(process.execPath, args, {
@@ -595,11 +596,11 @@ async function stopDaemon(): Promise<number> {
   return 0;
 }
 
-/** The `switch status` line on keeping the Mac awake; nothing for a daemon that does not say. */
+/** The `attn status` line on keeping the Mac awake; nothing for a daemon that does not say. */
 export function awakeLine(awake: AwakeState | undefined): string {
   if (awake === undefined) return "";
   if (awake.holding) return `Keeping the Mac awake, for ${awake.agents} agent${awake.agents === 1 ? "" : "s"}.\n`;
-  if (awake.unavailable === "off") return "Not keeping the Mac awake (SWITCH_KEEP_AWAKE=off).\n";
+  if (awake.unavailable === "off") return "Not keeping the Mac awake (ATTN_KEEP_AWAKE=off).\n";
   if (awake.unavailable === "unavailable") return "Not keeping the Mac awake (not available here).\n";
   return "Not keeping the Mac awake (no agent is working).\n";
 }
@@ -615,7 +616,7 @@ function showStatus(): number {
   // Unknown when no daemon runs, or when the running one is an older build.
   const limit = running?.maxAgents;
   process.stdout.write(
-    `Home: ${switchHome()}\n` +
+    `Home: ${attnHome()}\n` +
     (running === undefined
       ? "Not running.\n"
       : `Running (pid ${running.pid}) since ${localMinute(running.startedAt)}, ${running.version}${
@@ -635,12 +636,12 @@ function showStatus(): number {
 
 /** Whether a daemon is the one of the store this shell uses; either sign is enough, so that one is never taken for another's. */
 function isCurrent(entry: DaemonEntry, current: DaemonInfo | undefined): boolean {
-  return sameStore(entry.store, switchHome()) || entry.pid === current?.pid;
+  return sameStore(entry.store, attnHome()) || entry.pid === current?.pid;
 }
 
 const agentCount = (n: number): string => `${n} agent${n === 1 ? "" : "s"}`;
 
-/** `switch status --all`: the running daemons, whatever their store. Opens no database. */
+/** `attn status --all`: the running daemons, whatever their store. Opens no database. */
 function showAllDaemons(): number {
   const entries = listEntries();
   const current = readDaemonInfo();
@@ -665,7 +666,7 @@ function showAllDaemons(): number {
       `The daemon of this store (pid ${current.pid}) runs but is not in the list: an older version does not write itself there. Once restarted on this version, it is.\n`,
     );
   } else if (entries.length === 0) {
-    process.stdout.write("No Switch daemon is running.\n");
+    process.stdout.write("No attn daemon is running.\n");
   }
   return 0;
 }
@@ -675,7 +676,7 @@ function shellWord(text: string): string {
   return /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
 }
 
-/** `switch stop --others`: 1 when a daemon of another store is still running at the end. */
+/** `attn stop --others`: 1 when a daemon of another store is still running at the end. */
 async function stopOtherDaemons(): Promise<number> {
   const entries = listEntries();
   const current = readDaemonInfo();
@@ -689,8 +690,8 @@ async function stopOtherDaemons(): Promise<number> {
     if (entry === undefined) continue;
     if (entry.agents > 0) {
       code = 1;
-      // The store may be gone, and `switch stop` could not find the daemon through it.
-      const command = readDaemonInfo(entry.store)?.pid === pid ? `SWITCH_HOME=${shellWord(entry.store)} switch stop` : `kill ${pid}`;
+      // The store may be gone, and `attn stop` could not find the daemon through it.
+      const command = readDaemonInfo(entry.store)?.pid === pid ? `ATTN_HOME=${shellWord(entry.store)} attn stop` : `kill ${pid}`;
       process.stdout.write(`Left ${name(entry)}: ${agentCount(entry.agents)} working. To stop it: ${command}\n`);
       continue;
     }
@@ -711,9 +712,9 @@ async function stopOtherDaemons(): Promise<number> {
       process.stdout.write(`Stopped ${name(entry)}.\n`);
     }
   }
-  if (others.length === 0) process.stdout.write("No other Switch daemon is running.\n");
+  if (others.length === 0) process.stdout.write("No other attn daemon is running.\n");
   const own = entries.find((e) => isCurrent(e, current))?.pid ?? current?.pid;
-  if (own !== undefined) process.stdout.write(`Left pid ${own} (${switchHome()}): the daemon of this store.\n`);
+  if (own !== undefined) process.stdout.write(`Left pid ${own} (${attnHome()}): the daemon of this store.\n`);
   return code;
 }
 
@@ -735,7 +736,7 @@ async function watchTask(id: number, opts: { all: boolean; follow: boolean }): P
     process.stderr.write(`${new UnknownTaskError(id).message}\n`);
     return 1;
   }
-  const logPath = join(switchHome(), "logs", `task-${id}.log`);
+  const logPath = join(attnHome(), "logs", `task-${id}.log`);
   const colour = process.stdout.isTTY === true && !process.env.NO_COLOR;
   const renderer = createRenderer();
   let offset = 0;
@@ -814,10 +815,10 @@ function decisionLines(decisions: readonly Decision[]): string[] {
 }
 
 async function main(argv: string[]): Promise<number> {
-  if (isAgentHome(switchHome())) {
+  if (isAgentHome(attnHome())) {
     process.stderr.write(
-      "This is an agent's home: agents change Switch only through the MCP tools (mcp__switch__*), never the switch command.\n" +
-        "To try the command in a test, set SWITCH_HOME to a directory of your own.\n",
+      "This is an agent's home: agents change attn only through the MCP tools (mcp__switch__*), never the attn command.\n" +
+        "To try the command in a test, set ATTN_HOME to a directory of your own.\n",
     );
     return 1;
   }
@@ -937,13 +938,13 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (Object.hasOwn(MOVED, command)) {
-    process.stderr.write(`Unknown command: ${command}. Use "switch ${MOVED[command]}".\n`);
+    process.stderr.write(`Unknown command: ${command}. Use "attn ${MOVED[command]}".\n`);
     return 1;
   }
 
   // One path to talk to a task (ADR 0006): answering an ask became telling its task.
   if (command === "ask" && rest[0] === "answer") {
-    process.stderr.write(`switch ask answer was removed: use switch task tell <task-id> "<text>". A message to a task waiting on a question is its answer.\n`);
+    process.stderr.write(`attn ask answer was removed: use attn task tell <task-id> "<text>". A message to a task waiting on a question is its answer.\n`);
     return 1;
   }
 
@@ -978,7 +979,7 @@ async function main(argv: string[]): Promise<number> {
       }
     }
     if (description.trim() === "") {
-      process.stderr.write("A task description is required: switch task create \"<description>\" or --file <path>\n");
+      process.stderr.write("A task description is required: attn task create \"<description>\" or --file <path>\n");
       return 1;
     }
     const dependsOn = dependsOnOption === undefined ? [] : parseDependsOn(dependsOnOption);
@@ -1015,7 +1016,7 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "task list") {
     if (rest.length > 0) {
-      process.stderr.write("Usage: switch task list [--all] [--project <name>]\n");
+      process.stderr.write("Usage: attn task list [--all] [--project <name>]\n");
       return 1;
     }
     const db = openDatabase();
@@ -1046,7 +1047,7 @@ async function main(argv: string[]): Promise<number> {
     }
     if (tasks.length === 0) {
       process.stdout.write(all ? "No tasks.\n" : "No open tasks.\n");
-      if (anyClosed) process.stdout.write('Use "switch task list --all" to see closed tasks.\n');
+      if (anyClosed) process.stdout.write('Use "attn task list --all" to see closed tasks.\n');
       return 0;
     }
     const labelWidth = Math.max(...tasks.map((t) => label(t).length));
@@ -1093,7 +1094,7 @@ async function main(argv: string[]): Promise<number> {
     const entries = asks.map((a) => {
       const question = a.question.replace(/^(?=.)/gm, "    ");
       const n = a.decisions.length;
-      const more = n === 0 ? "" : `    (${n} decision${n === 1 ? "" : "s"}: switch ask show ${askLabel(a)})\n`;
+      const more = n === 0 ? "" : `    (${n} decision${n === 1 ? "" : "s"}: attn ask show ${askLabel(a)})\n`;
       const dismissed = dismissalLine(a.dismissal, label({ id: a.taskId, project: a.taskProject }));
       const passed = recommendationLines(a.recommendation, a.passedBy ?? undefined).map((l) => l.replace(/^(?=.)/gm, "    ") + "\n").join("");
       const text = `Ask ${askLabel(a)} · ${a.kind} · task ${label({ id: a.taskId, project: a.taskProject })} · ${oneLine(a.taskName)}\n${dismissed}${passed}${question}\n${more}`;
@@ -1144,12 +1145,12 @@ async function main(argv: string[]): Promise<number> {
       ...decisionLines(ask.decisions),
       "",
     ];
-    if (ask.answer !== null) lines.push(ask.answeredBy !== null ? `Answered by lead ${label(ask.answeredBy)}:` : isAutomaticAnswer(ask.answer) ? "Switch's automatic answer:" : "Your answer:", ask.answer);
+    if (ask.answer !== null) lines.push(ask.answeredBy !== null ? `Answered by lead ${label(ask.answeredBy)}:` : isAutomaticAnswer(ask.answer) ? "Attn's automatic answer:" : "Your answer:", ask.answer);
     else if (task.state === "attention" && ask.kind === "waiting") lines.push("Waiting for its slices, not for you.");
-    else if (itsLead !== undefined) lines.push(`With its lead ${label(itsLead)}, not in your queue; you can still answer it: switch task tell ${task.id} <answer>.`);
+    else if (itsLead !== undefined) lines.push(`With its lead ${label(itsLead)}, not in your queue; you can still answer it: attn task tell ${task.id} <answer>.`);
     else if (task.state === "attention" && ask.decisions.length > 0) {
       const all = ask.decisions.every((d) => d.recommended !== undefined) ? ", --recommended" : "";
-      lines.push(`Waiting for your answer: switch task tell ${task.id} --pick <n> (one number per decision, as in 1,2)${all}, or your own words.`);
+      lines.push(`Waiting for your answer: attn task tell ${task.id} --pick <n> (one number per decision, as in 1,2)${all}, or your own words.`);
     } else lines.push(task.state === "attention" ? "Waiting for your answer." : "Never answered.");
     process.stdout.write(lines.join("\n") + "\n");
     return 0;
@@ -1216,7 +1217,7 @@ async function main(argv: string[]): Promise<number> {
     const dropped = dependsOn.filter((d) => d.state === "dropped");
     if (dropped.length > 0 && (holders.length > 0 || task.state === "backlog")) {
       const names = `${dropped.map(label).join(", ")} ${dropped.length === 1 ? "was" : "were"} dropped`;
-      const ways = `Remove the dependency (switch task edit ${task.id} --no-depends-on) or drop this task (switch task close ${task.id} --drop).`;
+      const ways = `Remove the dependency (attn task edit ${task.id} --no-depends-on) or drop this task (attn task close ${task.id} --drop).`;
       lines.push(
         holders.length > 0
           ? `Held by a dropped task: ${names}, so this task will not start. ${ways}`
@@ -1268,7 +1269,7 @@ async function main(argv: string[]): Promise<number> {
       } else if (m.kind === "developer" && m.answers !== null) {
         // An answer is stamped when the run carrying it asks again or ends: during that run it is with the agent.
         const waiting = m.deliveredAt === null && task.state !== "doing" ? " (not handed over yet)" : "";
-        lines.push("", `${isAutomaticAnswer(m.body) ? "Switch's automatic answer" : "Your answer"}${waiting}:`, m.body);
+        lines.push("", `${isAutomaticAnswer(m.body) ? "Attn's automatic answer" : "Your answer"}${waiting}:`, m.body);
       } else if (m.kind === "developer") {
         // Context you sent, stamped when Claude Code gave it to the agent: when its current
         // action ended if it was at work, else at the start of its next run.
@@ -1278,8 +1279,8 @@ async function main(argv: string[]): Promise<number> {
         // A sighting: the agent of another task saw this triage task's problem again.
         lines.push("", rule(`Seen again by ${m.seenBy.project}#${m.seenBy.id} (${localMinute(m.createdAt)})`), m.body);
       } else {
-        // The agent's notes, and Switch's lines (a pause).
-        lines.push("", rule(m.kind === "note" ? "Note from the agent" : "Switch"), m.body);
+        // The agent's notes, and attn's lines (a pause).
+        lines.push("", rule(m.kind === "note" ? "Note from the agent" : "Attn"), m.body);
       }
     }
     process.stdout.write(lines.join("\n") + "\n");
@@ -1678,7 +1679,7 @@ async function main(argv: string[]): Promise<number> {
   if (command === "start" || command === "stop" || command === "status") {
     if (rest.length > 0 || (all && command !== "status") || (others && command !== "stop")) {
       const options = { start: " [--max-agents <n>]", stop: " [--others]", status: " [--all]" }[command];
-      process.stderr.write(`Usage: switch ${command}${options}\n`);
+      process.stderr.write(`Usage: attn ${command}${options}\n`);
       return 1;
     }
     if (command === "start") {
@@ -1741,7 +1742,7 @@ async function main(argv: string[]): Promise<number> {
   return 1;
 }
 
-// `switch project <subcommand> ...`.
+// `attn project <subcommand> ...`.
 function projectCommand(args: string[], all: boolean): number {
   const [sub, ...names] = args;
   const arity: Record<string, number> = { add: 1, list: 0, rename: 2, archive: 1, restore: 1, remove: 1 };
@@ -1795,7 +1796,7 @@ function projectCommand(args: string[], all: boolean): number {
   }
 }
 
-// `switch config <subcommand> ...`: the values read with the variables of the daemon
+// `attn config <subcommand> ...`: the values read with the variables of the daemon
 // running on this store, which act there, and none when no daemon runs.
 function configCommand(args: string[], project: string | undefined): number {
   const [sub, ...words] = args;
@@ -1854,7 +1855,7 @@ function docPlace(doc: Doc): string {
 
 const ID = /^[1-9]\d*$/;
 
-// `switch doc <subcommand> ...`.
+// `attn doc <subcommand> ...`.
 async function docCommand(
   args: string[],
   options: { title?: string; file?: string; project?: string; task?: string; folder?: string; noFolder?: true },
@@ -1894,7 +1895,7 @@ async function docCommand(
     body = read.text;
   }
   if (sub === "add" && (title === undefined || body === undefined)) {
-    return fail(`A doc needs a title and a text: switch doc add --title "<title>" --file <path>\n`);
+    return fail(`A doc needs a title and a text: attn doc add --title "<title>" --file <path>\n`);
   }
   if (sub === "edit" && title === undefined && body === undefined && folder === undefined && noFolder === undefined) {
     return fail(`Nothing to change: give --title, --file, --folder or --no-folder.\n`);
@@ -1952,11 +1953,11 @@ async function docCommand(
   }
 }
 
-// The reader of a pipe went away (`switch status | head -1`): whatever was
+// The reader of a pipe went away (`attn status | head -1`): whatever was
 // written is all it wanted, so stop quietly rather than print a stack trace.
 process.stdout.on("error", (err: NodeJS.ErrnoException) => {
   if (err.code === "EPIPE") process.exit(0);
-  process.stderr.write(`switch: ${err.message}\n`);
+  process.stderr.write(`attn: ${err.message}\n`);
   process.exit(1);
 });
 
@@ -1966,8 +1967,8 @@ try {
   // Anything that escapes a command is reported in one line, never as a stack
   // trace. A refused upgrade already says what happened; anything else (a
   // corrupt or locked database, an unusable data directory) is a raw message
-  // from SQLite or the file system, so it is marked as coming from switch.
+  // from SQLite or the file system, so it is marked as coming from attn.
   const message = err instanceof Error ? err.message : String(err);
-  process.stderr.write(err instanceof BackupFailedError ? `${message}\n` : `switch: ${message}\n`);
+  process.stderr.write(err instanceof BackupFailedError ? `${message}\n` : `attn: ${message}\n`);
   process.exitCode = 1;
 }

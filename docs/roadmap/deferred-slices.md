@@ -1,6 +1,6 @@
 # Deferred slices
 
-What was left out of `product/Walking skeleton` while deciding its five slices (`roadmap/Skeleton roadmap`). Each line is one small slice. A checked box means the slice is merged on `main`. The order of work is in `roadmap/Path to self-hosting` (stages A to C, finished) and `roadmap/Switch runs Switch` (works D and E); the slice number is given in brackets.
+What was left out of `product/Walking skeleton` while deciding its five slices (`roadmap/Skeleton roadmap`). Each line is one small slice. A checked box means the slice is merged on `main`. The order of work is in `roadmap/Path to self-hosting` (stages A to C, finished) and `roadmap/attn runs attn` (works D and E); the slice number is given in brackets.
 
 Last checked against `main`: 28 Nov 2026.
 
@@ -8,39 +8,39 @@ Last checked against `main`: 28 Nov 2026.
 
 - [ ] **Ask kinds**: an ask says whether it is a question or a "finished, please check" report, and the queue shows which.
 - [ ] **Suggested answers**: the agent can attach a few options; you answer by number.
-- [x] **Long answers**: `switch ask answer <ask> --file <path>`, or `--file -` for standard input. (A6) Opening your editor is not built.
+- [x] **Long answers**: `attn ask answer <ask> --file <path>`, or `--file -` for standard input. (A6) Opening your editor is not built.
 - [x] **Notification**: a system notification when a task lands in Attention. (B3)
-- [ ] **Talk to a working agent**: one path to the task, `switch task tell`; context while it works, `--now` to cut in, `pause`, and the agent's `note` tool. (Work D, `adr/0006 Talking to an agent`)
+- [ ] **Talk to a working agent**: one path to the task, `attn task tell`; context while it works, `--now` to cut in, `pause`, and the agent's `note` tool. (Work D, `adr/0006 Talking to an agent`)
 
 ## Running agents
 
 - [x] **Several agents at once**: a limit above one, with the per-session rule kept. (B5)
-- [x] **Working directory per task**: `switch task create --dir <path>`. (A2)
+- [x] **Working directory per task**: `attn task create --dir <path>`. (A2)
 - [x] **A git worktree per task**: the daemon creates and removes it, so parallel tasks in one repository do not collide. (A3)
 - [ ] **Confinement**: run the agent limited to its working directory instead of with full permissions.
-- [x] **Model per task**: `switch task create --model <name>`. (B6)
-- [x] **Change the model of an open task**: `switch task edit <task-id> --model <name>`.
-- [ ] **Only Switch's tools**: an option to hide your own MCP servers from the agent.
+- [x] **Model per task**: `attn task create --model <name>`. (B6)
+- [x] **Change the model of an open task**: `attn task edit <task-id> --model <name>`.
+- [ ] **Only attn's tools**: an option to hide your own MCP servers from the agent.
 - [ ] **Run time limit**: stop an agent that has run too long without asking.
 - [ ] **Stop asking twice**: end an agent that keeps working after it has asked.
 
 ## Failure and recovery
 
-- [x] **Retry**: `switch task retry <task-id>` puts a Failed task back to work, resuming its session. (A7)
+- [x] **Retry**: `attn task retry <task-id>` puts a Failed task back to work, resuming its session. (A7)
 - [x] **Resume after a daemon restart**: a task interrupted by a stop or a crash is resumed instead of failed. (B4)
-- [ ] **Fresh session when resume fails**: start again with the description and the question-and-answer history. (`switch task retry --fresh` exists, by hand and without the history.)
+- [ ] **Fresh session when resume fails**: start again with the description and the question-and-answer history. (`attn task retry --fresh` exists, by hand and without the history.)
 - [ ] **Pause on rate limit or expired login**: hold all tasks and say why, instead of failing them one by one.
-- [ ] **Close a running task**: `switch task close` on a Doing task stops its agent.
+- [ ] **Close a running task**: `attn task close` on a Doing task stops its agent.
 - [ ] **Doing with no agent**: a task that says Doing while no agent works on it is noticed and can be retried or closed.
 - [ ] **Reopen**: bring a Done or Dropped task back.
 
 ## Tasks
 
-- [x] **Backlog**: `switch task create --backlog`, and `switch task ready` to release the task. (B1)
+- [x] **Backlog**: `attn task create --backlog`, and `attn task ready` to release the task. (B1)
 - [ ] **Priority**: a priority on tasks, used to choose which Ready task goes first.
 - [ ] **Title and description**: a short title separate from the full description; edit either.
-- [x] **Long descriptions**: `switch task create --file <path>`, or `--file -` for standard input. (A5)
-- [x] **Task detail**: `switch task show <task-id>` with the description, every ask and answer, and the failure reason. (A6)
+- [x] **Long descriptions**: `attn task create --file <path>`, or `--file -` for standard input. (A5)
+- [x] **Task detail**: `attn task show <task-id>` with the description, every ask and answer, and the failure reason. (A6)
 - [x] **Work routine for code tasks**: plan, approval, branch, pull request, hand back. (A4) The single routine that agent types will later replace.
 - [ ] **Agent types**: a type on the task (feature, bug fix, investigation, design) that selects the agent's routine, what it hands back and the kind of worktree. (Work F, `adr/0008 Agent types`)
 - [x] **Projects**: user-created projects, a default one, tasks moved between them. (C1)
@@ -54,15 +54,15 @@ Last checked against `main`: 28 Nov 2026.
 
 ## Seeing what happens
 
-- [x] **Follow an agent**: `switch task watch <task-id>` shows or follows the agent's output in readable form.
+- [x] **Follow an agent**: `attn task watch <task-id>` shows or follows the agent's output in readable form.
 - [ ] **Cost**: record tokens and cost per run and show them per task.
 - [ ] **Attach** (after work D): watch a working agent's actions and output as they happen on its task page, beside its conversation.
 
 ## The daemon and the product around it
 
-- [x] **Background daemon**: `switch start`, `switch stop`, `switch status`. (B2)
+- [x] **Background daemon**: `attn start`, `attn stop`, `attn status`. (B2)
 - [ ] **Start at login**: run the daemon as a system service.
-- [x] **Install**: `switch` on your PATH with one command, and `switch --version`. (A1)
+- [x] **Install**: `attn` on your PATH with one command, and `attn --version`. (A1)
 - [x] **Database backup**: the database is copied aside before a schema step. (A8)
 - [x] **HTTP API**: the operations exposed over HTTP under `/api`, on a fixed port, as the base of the page. (C3a)
 - [x] **Web board**: tasks by state, live. (C3)

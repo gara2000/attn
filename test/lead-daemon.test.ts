@@ -24,7 +24,7 @@ import { RUN_HOME } from "./run-home.js";
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
 const FAKE_GH = join(import.meta.dirname, "fixtures", "fake-gh.mjs");
-const ENV_KEYS = ["SWITCH_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_RUNS", "SWITCH_NOTIFY_CMD", "FAKE_NOTIFIER_RECORD", "SWITCH_GH_BIN", "FAKE_GH_STATES"];
+const ENV_KEYS = ["ATTN_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_RUNS", "ATTN_NOTIFY_CMD", "FAKE_NOTIFIER_RECORD", "ATTN_GH_BIN", "FAKE_GH_STATES"];
 
 let home: string;
 let work: string;
@@ -34,25 +34,25 @@ let lines: string[];
 let daemon: Daemon | undefined;
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "switch-lead-daemon-")));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-lead-daemon-")));
   work = join(home, "work");
   mkdirSync(work);
   record = join(home, "record.jsonl");
   notified = join(home, "notified.jsonl");
   lines = [];
-  process.env.SWITCH_HOME = home;
-  process.env.SWITCH_CLAUDE_BIN = FAKE_AGENT;
+  process.env.ATTN_HOME = home;
+  process.env.ATTN_CLAUDE_BIN = FAKE_AGENT;
   process.env.FAKE_AGENT_RECORD = record;
-  delete process.env.SWITCH_NOTIFY;
-  process.env.SWITCH_NOTIFY_CMD = FAKE_NOTIFIER;
+  delete process.env.ATTN_NOTIFY;
+  process.env.ATTN_NOTIFY_CMD = FAKE_NOTIFIER;
   process.env.FAKE_NOTIFIER_RECORD = notified;
 });
 afterEach(async () => {
   await daemon?.stop();
   daemon = undefined;
   for (const k of ENV_KEYS) delete process.env[k];
-  process.env.SWITCH_NOTIFY = "off";
-  process.env.SWITCH_HOME = RUN_HOME;
+  process.env.ATTN_NOTIFY = "off";
+  process.env.ATTN_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -231,7 +231,7 @@ describe("a lead through a merge, with the daemon", () => {
     execFileSync("git", ["init", "-q", "-b", "main", work]);
     execFileSync("git", ["-C", work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
     states = join(home, "gh-states.json");
-    process.env.SWITCH_GH_BIN = FAKE_GH;
+    process.env.ATTN_GH_BIN = FAKE_GH;
     process.env.FAKE_GH_STATES = states;
   });
   const github = (answers: Record<string, unknown>) => writeFileSync(states, JSON.stringify(answers));

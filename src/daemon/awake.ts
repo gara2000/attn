@@ -1,21 +1,22 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { env } from "../core/env.js";
 
-/** What `switch status` and the Status screen say about keeping the Mac awake. */
+/** What `attn status` and the Status screen say about keeping the Mac awake. */
 export interface AwakeState {
   /** Whether the daemon is keeping the Mac from idle sleep right now. */
   holding: boolean;
   /** For how many agents, while holding. */
   agents: number;
-  /** Why it never holds, when it cannot or may not: "off" (SWITCH_KEEP_AWAKE=off) or "unavailable". */
+  /** Why it never holds, when it cannot or may not: "off" (ATTN_KEEP_AWAKE=off) or "unavailable". */
   unavailable?: "off" | "unavailable";
 }
 
 // The program and its arguments up to the daemon's pid. `caffeinate -i -w <pid>` prevents idle
 // system sleep (never the display's) and exits by itself when the pid is gone, so nothing
-// outlives the daemon, however it ends. SWITCH_KEEP_AWAKE_CMD replaces it in tests.
+// outlives the daemon, however it ends. ATTN_KEEP_AWAKE_CMD replaces it in tests.
 function mechanism(): { program: string; args: string[] } | "off" | undefined {
-  if (process.env.SWITCH_KEEP_AWAKE === "off") return "off";
-  const custom = process.env.SWITCH_KEEP_AWAKE_CMD;
+  if (env("KEEP_AWAKE") === "off") return "off";
+  const custom = env("KEEP_AWAKE_CMD");
   if (custom) return { program: custom, args: [] };
   if (process.platform === "darwin") return { program: "caffeinate", args: ["-i", "-w"] };
   return undefined;

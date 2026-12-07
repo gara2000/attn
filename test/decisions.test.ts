@@ -55,7 +55,7 @@ describe("decisions", () => {
 describe("two branches that each record a decision", () => {
   let dir: string;
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "switch-decisions-"));
+    dir = mkdtempSync(join(tmpdir(), "attn-decisions-"));
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 

@@ -42,7 +42,7 @@ export function DocList({ docs, project, now, label }: { docs: DocSummary[]; pro
 }
 
 /**
- * A project's own docs grouped by folder, as `switch doc list` orders them: those
+ * A project's own docs grouped by folder, as `attn doc list` orders them: those
  * with no folder first, then each folder in alphabetical order; each group keeps
  * the order it is given (most recently written first).
  */

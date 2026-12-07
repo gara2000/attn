@@ -3,7 +3,7 @@
 // (src/daemon/channel.ts). The protocol is not a documented contract, so run this
 // after every Claude Code upgrade: `npm run check:claude`. It is not part of
 // `npm test` or CI: it needs a logged-in `claude` and spends a few cents on a cheap
-// model (haiku, or SWITCH_CHECK_MODEL). Prints each fact with `holds` or
+// model (haiku, or ATTN_CHECK_MODEL). Prints each fact with `holds` or
 // `does not hold` and exits 1 if one does not.
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
@@ -11,14 +11,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { CHANNEL_ARGS, interruptLine, openChannel, readOutputLine, userLine } from "../dist/daemon/channel.js";
+import { env } from "../dist/core/env.js";
 
-const bin = process.env.SWITCH_CLAUDE_BIN || "claude";
-const model = process.env.SWITCH_CHECK_MODEL || "haiku";
+const bin = env("CLAUDE_BIN") || "claude";
+const model = env("CHECK_MODEL") || "haiku";
 const SLEEP_S = 8;
 const LONG_S = 60;
 const LIMIT_MS = 120_000;
 
-const dir = mkdtempSync(join(tmpdir(), "switch-check-claude-"));
+const dir = mkdtempSync(join(tmpdir(), "attn-check-claude-"));
 const logFd = openSync(join(dir, "claude.log"), "a");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

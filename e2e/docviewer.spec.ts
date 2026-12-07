@@ -2,20 +2,20 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startSwitch, type Switch } from "./switch.js";
+import { startAttn, type Attn } from "./attn.js";
 
 // A task's doc opens in a viewer over the task page, in a real browser: only there do the modal
 // dialog, Escape, the backdrop, Back and the page's scroll position behave as they do for a person.
 
-let daemon: Switch;
+let daemon: Attn;
 let id: number;
 let plan: number;
 
 test.beforeAll(async () => {
-  daemon = await startSwitch({ FAKE_AGENT_ASK: "Is the plan right?" });
+  daemon = await startAttn({ FAKE_AGENT_ASK: "Is the plan right?" });
   const long = Array.from({ length: 80 }, (_, i) => `Line ${i + 1} of a long description.`).join("\n\n");
   id = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--type", "investigator", `# Viewer task\n\n${long}`))![1]);
-  const dir = mkdtempSync(join(tmpdir(), "switch-e2e-viewer-"));
+  const dir = mkdtempSync(join(tmpdir(), "attn-e2e-viewer-"));
   try {
     const body = Array.from({ length: 150 }, (_, i) => `Step ${i + 1} of the plan.`).join("\n\n");
     writeFileSync(join(dir, "plan.md"), `# Plan\n\n${body}`);

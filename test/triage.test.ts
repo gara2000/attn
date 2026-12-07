@@ -36,13 +36,13 @@ import { RUN_HOME } from "./run-home.js";
 let home: string;
 let db: ReturnType<typeof openDatabase>;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "switch-triage-"));
-  process.env.SWITCH_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "attn-triage-"));
+  process.env.ATTN_HOME = home;
   db = openDatabase();
 });
 afterEach(() => {
   db.close();
-  process.env.SWITCH_HOME = RUN_HOME;
+  process.env.ATTN_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 

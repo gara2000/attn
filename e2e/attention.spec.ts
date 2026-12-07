@@ -1,15 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
-import { startSwitch, type Switch } from "./switch.js";
+import { startAttn, type Attn } from "./attn.js";
 
 // Answering from the page, in a real browser: only there does the browser itself say where a
 // request comes from (Sec-Fetch-Site), which is the proof the daemon asks of every write.
 // The fake agent asks the same question on every run, so each answer brings the task's next ask.
 
-let daemon: Switch;
+let daemon: Attn;
 const sw = (...args: string[]) => daemon.sw(...args);
 
 test.beforeAll(async () => {
-  daemon = await startSwitch({ FAKE_AGENT_ASK: "Tea or **coffee**?" });
+  daemon = await startAttn({ FAKE_AGENT_ASK: "Tea or **coffee**?" });
 });
 test.afterAll(() => daemon.stop());
 
@@ -39,7 +39,7 @@ test("an answer typed in the page resumes the agent, and its next ask arrives", 
   const problems = watch(page);
   await page.goto(`${daemon.url}/attention`);
   await expect(page.getByText("Nothing is waiting for you.")).toBeVisible();
-  await expect(page).toHaveTitle("Switch");
+  await expect(page).toHaveTitle("Attn");
   await mark(page);
 
   const id = create("# Drinks\n\nAsk me tea or coffee");
@@ -59,7 +59,7 @@ test("an answer typed in the page resumes the agent, and its next ask arrives", 
   await expect(first).toBeVisible();
   await page.getByRole("button", { name: "All (1)" }).click();
   await expect(page).toHaveURL(/\/attention$/);
-  await expect(page).toHaveTitle("(1) Switch");
+  await expect(page).toHaveTitle("(1) Attn");
   await expect(page.getByRole("link", { name: "Attention (1)" })).toBeVisible();
 
   await first.getByRole("textbox").fill("tea");
@@ -67,12 +67,12 @@ test("an answer typed in the page resumes the agent, and its next ask arrives", 
   await expect(first).toHaveCount(0);
   // The agent was resumed with the answer and asks again.
   await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 10_000 });
-  await expect(page).toHaveTitle("(1) Switch");
+  await expect(page).toHaveTitle("(1) Attn");
   expect(sw("ask", "show", `${id}-1`)).toContain("tea");
   expect(await kept(page)).toBe(true);
   expect(problems).toEqual([]);
   sw("task", "close", String(id));
-  await expect(page).toHaveTitle("Switch");
+  await expect(page).toHaveTitle("Attn");
 });
 
 test("Approve sends the answer Approved., and Close task closes the task as Done once confirmed", async ({ page }) => {
@@ -97,7 +97,7 @@ test("Approve sends the answer Approved., and Close task closes the task as Done
   await expect(next.getByText("Never answered")).toBeVisible();
   await expect(page.getByRole("form")).toHaveCount(0);
   expect(sw("task", "list", "--all")).toContain(`default#${id}  done`);
-  await expect(page).toHaveTitle(`default#${id} Report when done · Switch`);
+  await expect(page).toHaveTitle(`default#${id} Report when done · Attn`);
   expect(problems).toEqual([]);
 });
 

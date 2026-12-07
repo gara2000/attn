@@ -323,7 +323,7 @@ function Yours({ message, now }: { message: Kind<"developer">; now: number }) {
     >
       <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
         {message.automatic ? (
-          <span className="font-semibold text-slate-700">Switch</span>
+          <span className="font-semibold text-slate-700">Attn</span>
         ) : lead === null ? (
           <span className="font-semibold text-slate-700">You</span>
         ) : (
@@ -374,7 +374,7 @@ function Note({ message, now }: { message: Kind<"note">; now: number }) {
   );
 }
 
-/** A line Switch wrote, such as a pause. */
+/** A line attn wrote, such as a pause. */
 function Line({ message, now }: { message: Kind<"system">; now: number }) {
   return (
     <li data-message="system" className="flex flex-wrap items-baseline justify-center gap-2 text-sm text-slate-600">
@@ -418,7 +418,7 @@ type Draft = [string, (text: string) => void];
 function Callout({ task, now, draft }: { task: TaskDetail; now: number; draft: Draft }) {
   const question = waitingQuestion(task);
   if (question !== undefined && task.leadWaiting) {
-    // A lead's `waiting` ask (ADR 0010): Switch answers it when a slice needs the lead; nothing is asked of the developer.
+    // A lead's `waiting` ask (ADR 0010): attn answers it when a slice needs the lead; nothing is asked of the developer.
     return (
       <div data-callout="leading" className={`${CALLOUT} ${stateCallout("doing")}`}>
         <p data-field="leading" className="mb-1 flex flex-wrap items-baseline gap-2 text-sm font-medium text-violet-950">
@@ -684,7 +684,7 @@ const CLIP_REM = 18;
 
 /**
  * Whether the description starts open: while the task is in Backlog or Ready and nothing has
- * been said yet (no ask, no pause: Switch's only line is "Paused by you"), it is the subject of the page; once there is a conversation,
+ * been said yet (no ask, no pause: attn's only line is "Paused by you"), it is the subject of the page; once there is a conversation,
  * or in any other state, it is clipped so the conversation comes up the page.
  */
 export const descriptionOpenByDefault = (task: TaskDetail) =>
@@ -746,7 +746,7 @@ function ClippedText({ task }: { task: TaskDetail }) {
 
 /**
  * The task's name under its heading, with a ✎ while the task is open: a box holding its title
- * (empty when it has none and is named by its description), saved as `switch task edit --title`
+ * (empty when it has none and is named by its description), saved as `attn task edit --title`
  * does, or `--no-title` when emptied. A refusal is shown as the daemon said it, and what was typed is kept.
  */
 function Title({ task }: { task: TaskDetail }) {
@@ -822,7 +822,7 @@ function Title({ task }: { task: TaskDetail }) {
 
 /**
  * The Description section: the description, clipped when long, with Edit in the section's heading
- * while the task is open: a text box holding the whole text, saved as `switch task edit --description`
+ * while the task is open: a text box holding the whole text, saved as `attn task edit --description`
  * does. A refusal is shown as the daemon said it, and what was typed is kept.
  */
 function Description({ task }: { task: TaskDetail }) {

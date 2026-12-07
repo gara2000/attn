@@ -23,13 +23,13 @@ import { BEFORE_URGENT } from "./asks.js";
 let home: string;
 let db: ReturnType<typeof openDatabase>;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "switch-stats-"));
-  process.env.SWITCH_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "attn-stats-"));
+  process.env.ATTN_HOME = home;
   db = openDatabase();
 });
 afterEach(() => {
   db.close();
-  process.env.SWITCH_HOME = RUN_HOME;
+  process.env.ATTN_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -76,7 +76,7 @@ function ask(taskId: number, kind: AskKind | null, asked: number, answered?: num
   }
 }
 
-/** A line of Switch's in the task's conversation at `minutes`, such as an approval's. */
+/** A line of attn's in the task's conversation at `minutes`, such as an approval's. */
 function system(taskId: number, minutes: number, body: string): void {
   db.prepare("INSERT INTO messages (task_id, kind, body, created_at) VALUES (?, 'system', ?, ?)").run(taskId, body, at(minutes));
 }
@@ -182,7 +182,7 @@ describe("flowStats", () => {
     expect(stats().tasks[0]).toMatchObject({ waitingMs: 50 * MIN });
   });
 
-  it("does not count an ask Switch answered: not in the asks, the waits or the medians", () => {
+  it("does not count an ask attn answered: not in the asks, the waits or the medians", () => {
     const id = closed({ created: -100, closed: -10 });
     ask(id, "handback", -90, -60, "Automatic: CI failed"); // 30 min, Switch's
     ask(id, "handback", -50, -40); // 10 min, the developer's

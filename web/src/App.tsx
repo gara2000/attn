@@ -34,17 +34,17 @@ export function App() {
   const connection = useEvents(useQueryClient());
   // How many asks and paused tasks wait, on every screen: beside "Attention" in the header and at the start of the tab's title.
   const waiting = useQuery(asksQuery).data?.length ?? 0;
-  // On a task's page the title names the task: `(2) demo#12 Fruit · Switch`; elsewhere `Switch`.
+  // On a task's page the title names the task: `(2) demo#12 Fruit · Attn`; elsewhere `Attn`.
   const taskId = useMatch("/tasks/:id")?.params.id;
   const task = useQuery({ ...taskQuery(taskId ?? ""), enabled: taskId !== undefined }).data;
-  const what = taskId !== undefined && task !== undefined ? `${task.project}#${task.id} ${task.title} · Switch` : "Switch";
+  const what = taskId !== undefined && task !== undefined ? `${task.project}#${task.id} ${task.title} · Attn` : "Attn";
   useEffect(() => {
     document.title = waiting > 0 ? `(${waiting}) ${what}` : what;
   }, [waiting, what]);
   return (
     <div className="min-h-screen bg-white text-slate-900">
       <header className="flex items-center gap-8 border-b border-slate-200 px-6 py-3">
-        <span className="text-lg font-bold">Switch</span>
+        <span className="text-lg font-bold">Attn</span>
         <nav className="flex flex-1 gap-4">
           {SCREENS.map(({ to, name }) => (
             <NavLink key={to} to={to} end={to !== "/docs"} className={({ isActive }) => (isActive ? "font-semibold" : "text-slate-600")}>
