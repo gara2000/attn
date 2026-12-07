@@ -209,7 +209,7 @@ Accepted limit: inside the walls the agent does anything, a force push with the 
 ### 3. Nothing in the home is readable outside the worktree, except a list Switch allows
 
 Allowed: toolchains found on PATH, `~/.gitconfig`, `gh`'s config, what SSH needs to push and sign (not private keys where an SSH agent holds them), package caches.
-The exact list is found by slice A and accepted by the developer with A's hand-back before C builds it.
+The exact list is found by slice A (#172) and accepted by the developer with its hand-back before C (#174) builds it.
 
 Why: it matches "a machine with real projects and credentials"; a list of known secret places would leave other projects and unlisted secrets readable.
 
@@ -343,7 +343,7 @@ Other consequences:
 Unknowns and assumptions:
 
 - **Unknown: the exact profile under which a builder's routine passes with the home unreadable** (toolchain paths, SSH and signing, package caches, Switch's own tests, a resumed session, a directory that is not a worktree, the failure when the sandbox cannot start).
-  The lists of readable paths and hosts are in the doc `Findings` of the slice "The confined profile" (A), and are not copied here.
+  The lists of readable paths and hosts are in the doc `Findings` of business#172 (slice A, "The confined profile"), and are not copied here.
 - **Unknown: Linux.**
   Assumed: `failIfUnavailable` makes a confined task fail closed there.
 - **Assumed: system-config#155, #156 and one-command-install#146, #149 merge as their ADRs describe.**
@@ -365,29 +365,29 @@ Unknowns and assumptions:
   `task show` says `Permissions: full (started before confinement)`.
 - **m7. The developer's own hooks** (user settings) keep running at both levels: they are the person's code.
   Slice A reports what they can reach.
+- **m8. The core refuses `full` without a confirmation passed by its caller**, so the page cannot skip it.
+  The CLI asks and passes it; with no terminal it refuses and names `--yes`.
 
 ## The slices
 
-Letters become task numbers when the tasks are created.
-
-| | Title | Type | Model | Depends on | After it, you can |
-|---|---|---|---|---|---|
-| A | The confined profile: the settings under which a builder's routine passes on macOS | investigator | opus | nothing | read the exact settings, the lists of readable paths and hosts, and what was tried, and accept or correct them before anything is built |
-| B | Record the permissions decision as ADR 0013 | builder | sonnet | nothing | read the ADR in `docs/adr/` |
-| C | Agents run confined by default, full permissions by a confirmed setting | builder | opus | A, system-config#155 | start a task with nothing set and see it confined in `task show`; set full permissions with `config set` after confirming the warning |
-| D | Allow a host or a path for confined agents | builder | sonnet | C | add a host or a path at the user, project or repository level and see a resumed task reach it |
-| E | Keep your own MCP servers for confined agents | builder | sonnet | C | set one option and see a confined agent list your servers again |
-| F | The page shows the permission level and asks before full permissions | builder | sonnet | C, system-config#156 | see the mark on a task page and the board, and the warning dialog on the Settings screen |
-| G | Check the Claude Code facts confinement relies on | builder | sonnet | C | run one command by hand after a Claude Code upgrade and read which facts still hold |
-| H | First run and doctor say how agents are confined | builder | sonnet | C, one-command-install#146, one-command-install#149 | read in `doctor` whether confinement can start, and in the first run what agents can and cannot reach |
+| | Task | Title | Type | Model | Depends on | After it, you can |
+|---|---|---|---|---|---|---|
+| A | business#172 | The confined profile: settings under which a builder's routine passes on macOS | investigator | fable | nothing | read the exact settings, the lists of readable paths and hosts, and what was tried, and accept or correct them before anything is built |
+| B | business#173 | Record the permissions decision as ADR 0013 | builder | sonnet | nothing | read the ADR in `docs/adr/` |
+| C | business#174 | Agents run confined by default, full permissions by a confirmed setting | builder | opus | #172, system-config#155 | start a task with nothing set and see it confined in `task show`; set full permissions with `config set` after confirming the warning |
+| D | business#175 | Allow a host or a path for confined agents | builder | opus | #174 | add a host or a path at the user, project or repository level and see a resumed task reach it |
+| E | business#176 | Keep your own MCP servers for confined agents | builder | sonnet | #174 | set one option and see a confined agent list your servers again |
+| F | business#177 | The page shows the permission level and asks before full permissions | builder | opus | #174, system-config#156 | see the mark on a task page and the board, and the warning dialog on the Settings screen |
+| G | business#178 | Check the Claude Code facts confinement relies on | builder | opus | #174 | run one command by hand after a Claude Code upgrade and read which facts still hold |
+| H | business#179 | First run and doctor say how agents are confined | builder | sonnet | #174, one-command-install#146, one-command-install#149 | read in `doctor` whether confinement can start, and in the first run what agents can and cannot reach |
 
 ```
-A profile (investigator) ──┐
-                           ├── C confined by default ──┬── D allow a host or path
-system-config#155 ─────────┘                           ├── E keep own MCP servers
-                                                       ├── F the page            (+ system-config#156)
-B the ADR  (alone, any time)                           ├── G check the facts
-                                                       └── H first run, doctor   (+ one-command-install#146, #149)
+#172 A profile (investigator) ──┐
+                                ├── #174 C confined by default ──┬── #175 D allow a host or path
+system-config#155 ──────────────┘                                ├── #176 E keep own MCP servers
+                                                                 ├── #177 F the page            (+ system-config#156)
+#173 B the ADR  (alone)                                          ├── #178 G check the facts
+                                                                 └── #179 H first run, doctor   (+ one-command-install#146, #149)
 ```
 
-The reaching of the outcome ("you have, on a fresh store and without setting anything, started a task in a real repository, and read the level it runs at, and seen the refusals, and the commit, push and pull request work; then given one project full permissions, been told what that means, and seen the page say so") comes after slices C, D and F.
+The outcome ("you have, on a fresh store and without setting anything, started a task in a real repository, and read the level it runs at, and seen the refusals, and the commit, push and pull request work; then given one project full permissions, been told what that means, and seen the page say so") is reached after slices C (#174), D (#175) and F (#177).
