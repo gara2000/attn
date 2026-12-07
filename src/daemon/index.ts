@@ -62,6 +62,8 @@ import {
   type KeptMessage,
   type Task,
   taskType,
+  settingValue,
+  settingVariables,
 } from "../core/index.js";
 import { DEFAULT_MAX_AGENTS, isAlive, pagePortFrom, removeDaemonInfo, writeDaemonInfo } from "./control.js";
 import type { PageListener } from "./page.js";
@@ -363,7 +365,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   publish = () => {
     try {
       writeDaemonInfo(
-        { pid: process.pid, version, startedAt, port: endpoint.port, maxAgents, pageUrl: page?.url, pageError, awake: keepAwake.state() },
+        { pid: process.pid, version, startedAt, port: endpoint.port, maxAgents, pageUrl: page?.url, pageError, awake: keepAwake.state(), variables: settingVariables(process.env) },
         home,
       );
     } catch {
@@ -372,7 +374,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   };
   try {
     writeDaemonInfo(
-      { pid: process.pid, version, startedAt, port: endpoint.port, maxAgents, pageUrl: page?.url, pageError, awake: keepAwake.state() },
+      { pid: process.pid, version, startedAt, port: endpoint.port, maxAgents, pageUrl: page?.url, pageError, awake: keepAwake.state(), variables: settingVariables(process.env) },
       home,
     );
   } catch (err) {
@@ -476,8 +478,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             ? "resumed after a pause"
             : "retry, session resumed"
           : `session ${task.sessionId}`;
-    // The task's own model, else SWITCH_MODEL, else Claude Code's default.
-    const model = task.model ?? (process.env.SWITCH_MODEL || null);
+    // Worked out at each run's start from the store (settingValue's order), SWITCH_MODEL
+    // replacing the user's stored model: a value set since acts with no restart.
+    const model = settingValue(db, "model", { task }, settingVariables(process.env)).value;
     const messages = kept.length > 0 ? `, with ${kept.length} message(s)` : "";
     say(`Task ${task.id}: doing (${how}${messages}) in ${dir}${model ? ` on model ${model}` : ""}`);
     if (!isDirectory(dir)) {

@@ -8,6 +8,7 @@ import { ADR_PREFIX, BRIEF_DOC, DECISION_DOC, deliverableName, FINDINGS_DOC, isL
 
 export * from "./decisions.js";
 export * from "./task-types.js";
+export * from "./settings.js";
 
 export type TaskState = "backlog" | "ready" | "doing" | "attention" | "done" | "failed" | "dropped";
 
@@ -29,7 +30,7 @@ export interface Task {
   worktree: string | null;
   /** The worktree's branch; cleared once the daemon deletes it, after the worktree. */
   branch: string | null;
-  /** The model the agent runs on, as given to `create`; null: SWITCH_MODEL, else Claude Code's default. */
+  /** The model the agent runs on, as given to `create`; null: the settings' (`settingValue`), else Claude Code's default. */
   model: string | null;
   /** The name of the project the task belongs to. */
   project: string;
@@ -448,6 +449,22 @@ const MIGRATIONS: string[] = [
      told_at    TEXT
    );
    CREATE INDEX lead_events_lead ON lead_events(lead_id, id)`,
+  // Settings (src/core/settings.ts): a row per value set, at a level and for its
+  // target: the user (none), a repository by its GitHub name in lower case, a project
+  // by its id (kept on rename, gone with the project). The value is JSON text.
+  `CREATE TABLE settings (
+     id         INTEGER PRIMARY KEY AUTOINCREMENT,
+     level      TEXT NOT NULL CHECK (level IN ('user','repository','project')),
+     project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+     repository TEXT CHECK (repository IS NULL OR (length(repository) > 0 AND repository = lower(repository))),
+     key        TEXT NOT NULL CHECK (length(key) > 0),
+     value      TEXT NOT NULL CHECK (json_valid(value)),
+     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+     CHECK ((level = 'user' AND project_id IS NULL AND repository IS NULL)
+         OR (level = 'repository' AND project_id IS NULL AND repository IS NOT NULL)
+         OR (level = 'project' AND project_id IS NOT NULL AND repository IS NULL))
+   );
+   CREATE UNIQUE INDEX settings_one ON settings(level, coalesce(project_id, 0), coalesce(repository, ''), key)`,
 ];
 
 export function switchHome(): string {
