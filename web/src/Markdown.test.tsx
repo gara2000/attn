@@ -22,7 +22,7 @@ describe("Markdown", () => {
   });
 
   it("keeps a code block's text exactly, so a text diagram stays aligned", () => {
-    const diagram = "CLI ──▶ Core ──▶ switch.db\n         ▲\n         │\nDaemon ──┘";
+    const diagram = "CLI ──▶ Core ──▶ attn.db\n         ▲\n         │\nDaemon ──┘";
     const page = show("```\n" + diagram + "\n```\n");
     const block = page.querySelector("pre > code");
     expect(block?.textContent).toBe(diagram + "\n");

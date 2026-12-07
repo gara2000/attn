@@ -2,11 +2,11 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startSwitch, type Switch } from "./switch.js";
+import { startAttn, type Attn } from "./attn.js";
 
-let daemon: Switch;
+let daemon: Attn;
 test.beforeAll(async () => {
-  daemon = await startSwitch();
+  daemon = await startAttn();
 });
 test.afterAll(() => daemon.stop());
 
@@ -37,7 +37,7 @@ test("a doc written in the page is a doc for the CLI, and the page follows a doc
   // A doc written from the CLI appears in the list by itself.
   await page.getByRole("link", { name: "← Docs of demo" }).click();
   await expect(page.locator("[data-doc]")).toHaveCount(1);
-  const dir = mkdtempSync(join(tmpdir(), "switch-e2e-doc-"));
+  const dir = mkdtempSync(join(tmpdir(), "attn-e2e-doc-"));
   try {
     writeFileSync(join(dir, "roadmap.md"), "# Roadmap\n\nFirst A, then B.");
     sw("doc", "add", "--project", "demo", "--title", "Roadmap", "--file", join(dir, "roadmap.md"));

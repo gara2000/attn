@@ -61,8 +61,8 @@ const codeRoutine = (branch: string) => assembleRoutine(CODE_ROUTINE, branch);
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const ENV_KEYS = [
-  "SWITCH_MODEL",
-  "SWITCH_CLAUDE_BIN",
+  "ATTN_MODEL",
+  "ATTN_CLAUDE_BIN",
   "FAKE_AGENT_RECORD",
   "FAKE_AGENT_SLEEP_MS",
   "FAKE_AGENT_EXIT",
@@ -70,14 +70,14 @@ const ENV_KEYS = [
   "FAKE_AGENT_ASK_TIMES",
   "FAKE_AGENT_ASK_DECISIONS",
   "FAKE_AGENT_RUNS",
-  "SWITCH_GH_BIN",
+  "ATTN_GH_BIN",
   "FAKE_GH_STATES",
   "FAKE_GH_RECORD",
-  "SWITCH_NOTIFY_CMD",
+  "ATTN_NOTIFY_CMD",
   "FAKE_NOTIFIER_RECORD",
   "FAKE_NOTIFIER_EXIT",
-  "SWITCH_KEEP_AWAKE",
-  "SWITCH_KEEP_AWAKE_CMD",
+  "ATTN_KEEP_AWAKE",
+  "ATTN_KEEP_AWAKE_CMD",
   "FAKE_KEEP_AWAKE_RECORD",
 ];
 
@@ -88,23 +88,23 @@ let lines: string[];
 let daemons: Daemon[];
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "switch-daemon-"))); // macOS: tmpdir is behind a symlink
+  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-daemon-"))); // macOS: tmpdir is behind a symlink
   record = join(home, "record.jsonl");
   work = join(home, "work");
   mkdirSync(work);
   lines = [];
   daemons = [];
   for (const k of ENV_KEYS) delete process.env[k];
-  process.env.SWITCH_HOME = home;
-  process.env.SWITCH_CLAUDE_BIN = FAKE_AGENT;
+  process.env.ATTN_HOME = home;
+  process.env.ATTN_CLAUDE_BIN = FAKE_AGENT;
   process.env.FAKE_AGENT_RECORD = record;
-  process.env.SWITCH_NOTIFY = "off"; // as vitest.config.ts sets it; the notification tests turn it on
-  process.env.SWITCH_KEEP_AWAKE = "off"; // likewise; the keep-awake tests turn it on
+  process.env.ATTN_NOTIFY = "off"; // as vitest.config.ts sets it; the notification tests turn it on
+  process.env.ATTN_KEEP_AWAKE = "off"; // likewise; the keep-awake tests turn it on
 });
 afterEach(async () => {
   for (const d of daemons) await d.stop();
-  process.env.SWITCH_NOTIFY = "off";
-  process.env.SWITCH_KEEP_AWAKE = "off";
+  process.env.ATTN_NOTIFY = "off";
+  process.env.ATTN_KEEP_AWAKE = "off";
   for (const k of ENV_KEYS) delete process.env[k];
   rmSync(home, { recursive: true, force: true });
 });
@@ -224,7 +224,7 @@ describe("daemon", () => {
   });
 
   it("reports a program that cannot be started", async () => {
-    process.env.SWITCH_CLAUDE_BIN = join(home, "no-such-program");
+    process.env.ATTN_CLAUDE_BIN = join(home, "no-such-program");
     addTask("x");
     await start();
     await until(settled(1), "task 1 to fail");
@@ -290,12 +290,12 @@ describe("daemon", () => {
     expect(records()[0]!.cwd).toBe(process.cwd());
   });
 
-  it("passes --model only when SWITCH_MODEL is set", async () => {
+  it("passes --model only when ATTN_MODEL is set", async () => {
     addTask("one");
     await start();
     await until(settled(1), "task 1 to fail");
     await daemons.pop()!.stop();
-    process.env.SWITCH_MODEL = "haiku";
+    process.env.ATTN_MODEL = "haiku";
     addTask("two");
     await start();
     await until(settled(2), "task 2 to fail");
@@ -347,30 +347,30 @@ describe("daemon", () => {
   });
 
   it("runs, and says why, when it cannot write its entry", async () => {
-    const before = process.env.SWITCH_DAEMONS_DIR;
-    process.env.SWITCH_DAEMONS_DIR = join(home, "a-file");
+    const before = process.env.ATTN_DAEMONS_DIR;
+    process.env.ATTN_DAEMONS_DIR = join(home, "a-file");
     writeFileSync(join(home, "a-file"), "");
     try {
       await (await start()).stop();
-      expect(lines.join("\n")).toMatch(/Not listed by switch status --all: /);
+      expect(lines.join("\n")).toMatch(/Not listed by attn status --all: /);
     } finally {
-      process.env.SWITCH_DAEMONS_DIR = before;
+      process.env.ATTN_DAEMONS_DIR = before;
     }
   });
 
   it("describes itself in daemon.json while running, and removes it when stopped", async () => {
-    const daemon = await startDaemon({ pollMs: 20, print: () => {}, version: "switch 9.9.9 (abc1234)" });
+    const daemon = await startDaemon({ pollMs: 20, print: () => {}, version: "attn 9.9.9 (abc1234)" });
     if ("alreadyRunning" in daemon) throw new Error("daemon already running");
     const info = JSON.parse(readFileSync(join(home, "daemon.json"), "utf8"));
     expect(info).toEqual({
       pid: process.pid,
-      version: "switch 9.9.9 (abc1234)",
+      version: "attn 9.9.9 (abc1234)",
       startedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
       port: daemon.daemon.port,
-      awake: { holding: false, agents: 0, unavailable: "off", offBy: "SWITCH_KEEP_AWAKE=off" },
+      awake: { holding: false, agents: 0, unavailable: "off", offBy: "ATTN_KEEP_AWAKE=off" },
       maxAgents: 10, // the default: no limit was given
       pageUrl: daemon.daemon.pageUrl,
-      variables: { SWITCH_KEEP_AWAKE: "off" }, // the suite's; no other option variable set
+      variables: { ATTN_KEEP_AWAKE: "off" }, // the suite's; no other option variable set
     });
     expect(daemon.daemon.pageUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     await daemon.daemon.stop();
@@ -379,7 +379,7 @@ describe("daemon", () => {
 
   it("prints the tool endpoint's port in the start line", async () => {
     const daemon = await start();
-    expect(lines[0]).toMatch(new RegExp(`switch started \\(tool endpoint on port ${daemon.port}, up to 1 agent\\)`));
+    expect(lines[0]).toMatch(new RegExp(`attn started \\(tool endpoint on port ${daemon.port}, up to 1 agent\\)`));
   });
 
   it("leaves a task that asked and exited in attention, with one open ask and no failure", async () => {
@@ -435,13 +435,32 @@ describe("daemon", () => {
     await until(settled(1), "task 1 to fail");
     const { env, home: held } = records()[0]!;
     const agentHome = join(home, "runs", "task-1.home");
-    expect(env!.SWITCH_HOME).toBe(agentHome);
-    expect(held).toEqual([".switch-agent-home", "daemons"]);
-    expect(env!.SWITCH_DAEMONS_DIR).toBe(join(agentHome, "daemons"));
-    expect(env!.SWITCH_PORT).toBe("0");
-    expect(env!.SWITCH_NOTIFY).toBe("off");
-    expect(env!.SWITCH_KEEP_AWAKE).toBe("off");
+    expect(env!.ATTN_HOME).toBe(agentHome);
+    expect(held).toEqual([".attn-agent-home", "daemons"]);
+    expect(env!.ATTN_DAEMONS_DIR).toBe(join(agentHome, "daemons"));
+    expect(env!.ATTN_PORT).toBe("0");
+    expect(env!.ATTN_NOTIFY).toBe("off");
+    expect(env!.ATTN_KEEP_AWAKE).toBe("off");
     expect(existsSync(agentHome)).toBe(false);
+  });
+
+  it("gives the agent each of those variables under its old name too, with the same value, whatever the daemon's own", async () => {
+    // The old `switch` command, still installed beside attn, reads only the old names.
+    const names = ["HOME", "DAEMONS_DIR", "PORT", "NOTIFY", "KEEP_AWAKE"];
+    for (const name of names) process.env[`SWITCH_${name}`] = `the developer's ${name}`;
+    try {
+      addTask("x");
+      await start();
+      await until(settled(1), "task 1 to fail");
+    } finally {
+      for (const name of names) delete process.env[`SWITCH_${name}`];
+    }
+    const { env } = records()[0]!;
+    expect(env!.SWITCH_HOME).toBe(join(home, "runs", "task-1.home"));
+    for (const name of names) {
+      expect(env![`ATTN_${name}`], name).toBeDefined();
+      expect(env![`SWITCH_${name}`], name).toBe(env![`ATTN_${name}`]);
+    }
   });
 
   it("refuses the run's token once its process has exited", async () => {
@@ -696,8 +715,8 @@ describe("daemon and models", () => {
     expect(starts().map(modelOf)).toEqual(["opus", "haiku", undefined]);
   });
 
-  it("prefers the task's model to SWITCH_MODEL, and falls back to it", async () => {
-    process.env.SWITCH_MODEL = "haiku";
+  it("prefers the task's model to ATTN_MODEL, and falls back to it", async () => {
+    process.env.ATTN_MODEL = "haiku";
     addTask("one", work, "opus");
     addTask("two");
     await start();
@@ -707,8 +726,8 @@ describe("daemon and models", () => {
     expect(lines.some((l) => l.includes("Task 2: doing") && l.endsWith(" on model haiku"))).toBe(true);
   });
 
-  it("takes a stored model at each run's start, with no restart: project, user's type, SWITCH_MODEL over the user's", async () => {
-    process.env.SWITCH_MODEL = "";
+  it("takes a stored model at each run's start, with no restart: project, user's type, ATTN_MODEL over the user's", async () => {
+    process.env.ATTN_MODEL = "";
     await start();
     withDb((db) => {
       setSetting(db, "model", "sonnet", { level: "user" });
@@ -729,7 +748,7 @@ describe("daemon and models", () => {
     expect(starts().map(modelOf)).toEqual(["sonnet", "haiku", "opus"]);
     await daemons.pop()!.stop();
     // The variable replaces the user's stored model, not a type's or a project's.
-    process.env.SWITCH_MODEL = "fable";
+    process.env.ATTN_MODEL = "fable";
     withDb((db) => {
       createTask(db, "four", work, "designer");
       createTask(db, "five", work, "investigator");
@@ -739,8 +758,8 @@ describe("daemon and models", () => {
     expect(starts().map(modelOf).slice(3)).toEqual(["fable", "haiku"]);
   });
 
-  it("passes no --model, and names none, for a task without one when SWITCH_MODEL is unset or empty", async () => {
-    process.env.SWITCH_MODEL = "";
+  it("passes no --model, and names none, for a task without one when ATTN_MODEL is unset or empty", async () => {
+    process.env.ATTN_MODEL = "";
     addTask("one");
     await start();
     await until(settled(1), "task 1 to fail");
@@ -1701,7 +1720,7 @@ describe("daemon and pull requests", () => {
     execFileSync("git", ["-C", work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
     states = join(home, "gh-states.json");
     ghRecord = join(home, "gh-record.jsonl");
-    process.env.SWITCH_GH_BIN = FAKE_GH;
+    process.env.ATTN_GH_BIN = FAKE_GH;
     process.env.FAKE_GH_STATES = states;
     process.env.FAKE_GH_RECORD = ghRecord;
   });
@@ -1779,8 +1798,8 @@ describe("daemon and pull requests", () => {
 
     beforeEach(() => {
       notified = join(home, "notified.jsonl");
-      delete process.env.SWITCH_NOTIFY;
-      process.env.SWITCH_NOTIFY_CMD = FAKE_NOTIFIER;
+      delete process.env.ATTN_NOTIFY;
+      process.env.ATTN_NOTIFY_CMD = FAKE_NOTIFIER;
       process.env.FAKE_NOTIFIER_RECORD = notified;
     });
 
@@ -1819,9 +1838,9 @@ describe("daemon and pull requests", () => {
       expect(pr()).toMatchObject({ head: NEXT, approvedAt: null });
       expect(systemLines()).toEqual(["Approved acme/widgets#1 at abc1234", `Approval dismissed: ${reason}`]);
       expect(waitingForYou()).toEqual([[1, reason]]);
-      await until(() => notifications().some(([title]) => title === "Switch — task 1: approval dismissed"), "the notification");
-      expect(notifications().filter(([title]) => title === "Switch — task 1: approval dismissed")).toEqual([
-        ["Switch — task 1: approval dismissed", reason],
+      await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
+      expect(notifications().filter(([title]) => title === "Attn — task 1: approval dismissed")).toEqual([
+        ["Attn — task 1: approval dismissed", reason],
       ]);
       await rounds(5);
       expect(said(`Task 1: approval dismissed: ${reason}`)).toHaveLength(1);
@@ -1843,7 +1862,7 @@ describe("daemon and pull requests", () => {
       const reason = "acme/widgets#1 was closed without merging";
       expect(systemLines().at(-1)).toBe(`Approval dismissed: ${reason}`);
       expect(waitingForYou()).toEqual([[1, reason]]);
-      await until(() => notifications().some(([title]) => title === "Switch — task 1: approval dismissed"), "the notification");
+      await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
       expect(pr().state).toBe("closed");
     });
 
@@ -2094,7 +2113,7 @@ describe("daemon and pull requests", () => {
         await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
         expect(linesOf(1).at(-1)).toBe(`Approval dismissed: ${reason}`);
         expect(prOf(1).checksWaitFrom).toBeNull();
-        await until(() => notifications().some(([title]) => title === "Switch — task 1: approval dismissed"), "the notification");
+        await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
         expect(waitingForYou()).toEqual([[1, reason]]);
         await until(() => stateOf(2).state === "done", "task 2, next in the queue, to be merged");
         expect(merges()).toEqual([["pr", "merge", TWO, "--merge", "--match-head-commit", HEAD]]);
@@ -2266,7 +2285,7 @@ describe("daemon and pull requests", () => {
       const dismissedWith = async (reason: string) => {
         await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
         expect(linesOf(1).at(-1)).toBe(`Approval dismissed: ${reason}`);
-        await until(() => notifications().some(([title]) => title === "Switch — task 1: approval dismissed"), "the notification");
+        await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
         expect(waitingForYou()).toEqual([[1, reason]]);
         expect(merges()).toEqual([]);
       };
@@ -2343,7 +2362,7 @@ describe("daemon and pull requests", () => {
         const dismissedThenNext = async (reason: string, h2: string) => {
           await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
           expect(linesOf(1).filter((l) => l.startsWith("Approval dismissed"))).toEqual([`Approval dismissed: ${reason}`]);
-          await until(() => notifications().some(([title]) => title === "Switch — task 1: approval dismissed"), "the notification");
+          await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
           await until(() => stateOf(2).state === "done", "task 2, next in the queue, to be merged");
           expect(merges().map((c) => [c[2], c[5]])).toEqual([[TWO, h2]]);
           expect(prOf(1).state).toBe("open");
@@ -2379,7 +2398,7 @@ describe("daemon and pull requests", () => {
           expect(waitingForYou()).toEqual([[1, reason]]);
           await dismissedThenNext(reason, h2);
           // The notification says the first line: the files.
-          expect(notifications().find(([title]) => title === "Switch — task 1: approval dismissed")![1]).toBe(firstLine(reason));
+          expect(notifications().find(([title]) => title === "Attn — task 1: approval dismissed")![1]).toBe(firstLine(reason));
         });
 
         it("dismisses when the agent asks a question instead of handing back, the question left open", async () => {
@@ -2538,7 +2557,7 @@ describe("daemon and pull requests", () => {
   });
 
   it("says once that gh is missing, and keeps running tasks", async () => {
-    process.env.SWITCH_GH_BIN = join(home, "no-such-gh");
+    process.env.ATTN_GH_BIN = join(home, "no-such-gh");
     await handedBack(ONE);
     await until(says("Pull requests are not being checked"), "the failure to be said");
     await rounds(5);
@@ -2804,23 +2823,23 @@ describe("several agents at once", () => {
     expect(lines.some((l) => l.includes("Up to 1 agent at the same time now"))).toBe(true);
   });
 
-  it("takes the limit from --max-agents, then SWITCH_MAX_AGENTS, then the store, and says which in daemon.json", async () => {
+  it("takes the limit from --max-agents, then ATTN_MAX_AGENTS, then the store, and says which in daemon.json", async () => {
     const db = openDatabase();
     setSetting(db, "agents.max", "7", { level: "user" });
     db.close();
     const info = () => JSON.parse(readFileSync(join(home, "daemon.json"), "utf8"));
-    process.env.SWITCH_MAX_AGENTS = "5";
+    process.env.ATTN_MAX_AGENTS = "5";
     try {
       const a = await startDaemon({ pollMs: 20, print: () => {}, maxAgents: 2 });
       if ("alreadyRunning" in a) throw new Error("daemon already running");
-      expect(info()).toMatchObject({ maxAgents: 2, variables: { SWITCH_MAX_AGENTS: "5", "--max-agents": "2" } });
+      expect(info()).toMatchObject({ maxAgents: 2, variables: { ATTN_MAX_AGENTS: "5", "--max-agents": "2" } });
       await a.daemon.stop();
       const b = await startDaemon({ pollMs: 20, print: () => {} });
       if ("alreadyRunning" in b) throw new Error("daemon already running");
-      expect(info()).toMatchObject({ maxAgents: 5, variables: { SWITCH_MAX_AGENTS: "5" } });
+      expect(info()).toMatchObject({ maxAgents: 5, variables: { ATTN_MAX_AGENTS: "5" } });
       await b.daemon.stop();
     } finally {
-      delete process.env.SWITCH_MAX_AGENTS;
+      delete process.env.ATTN_MAX_AGENTS;
     }
     const c = await startDaemon({ pollMs: 20, print: () => {} });
     if ("alreadyRunning" in c) throw new Error("daemon already running");
@@ -2923,8 +2942,8 @@ describe("notifications", () => {
 
   beforeEach(() => {
     notified = join(home, "notified.jsonl");
-    delete process.env.SWITCH_NOTIFY;
-    process.env.SWITCH_NOTIFY_CMD = FAKE_NOTIFIER;
+    delete process.env.ATTN_NOTIFY;
+    process.env.ATTN_NOTIFY_CMD = FAKE_NOTIFIER;
     process.env.FAKE_NOTIFIER_RECORD = notified;
   });
 
@@ -2932,7 +2951,7 @@ describe("notifications", () => {
     const { default: config } = await import("../vitest.config.js");
     const projects = (config as { test?: { projects?: { test?: { name?: string; env?: Record<string, string> } }[] } })
       .test?.projects;
-    expect(projects?.find((p) => p.test?.name === "node")?.test?.env?.SWITCH_NOTIFY).toBe("off");
+    expect(projects?.find((p) => p.test?.name === "node")?.test?.env?.ATTN_NOTIFY).toBe("off");
   });
 
   it("sends nothing for a note, and fails a task whose agent only wrote notes", async () => {
@@ -2946,8 +2965,8 @@ describe("notifications", () => {
     await pause();
     expect(sorted(notifications())).toEqual(
       sorted([
-        ["Switch — task 1 needs you (ask 1-1)", "Done?"],
-        ["Switch — task 2 failed", "exited without asking"],
+        ["Attn — task 1 needs you (ask 1-1)", "Done?"],
+        ["Attn — task 2 failed", "exited without asking"],
       ]),
     );
     expect(stateOf(2)).toMatchObject({ state: "failed", failureReason: "exited without asking" });
@@ -2965,7 +2984,7 @@ describe("notifications", () => {
 
   it("notifies once per ask, with the first non-empty line of the question", async () => {
     // Task 1 fails without asking, so task 2 still gets the label 2-1 (task id, then its own count):
-    // the title carries it, the one `switch answer` takes.
+    // the title carries it, the one `attn task tell` takes.
     runs({}, { ask: "\n  Tea or coffee?  \nTake your time." });
     addTask("x");
     addTask("y");
@@ -2975,8 +2994,8 @@ describe("notifications", () => {
     await pause();
     expect(sorted(notifications())).toEqual(
       sorted([
-        ["Switch — task 1 failed", "exited without asking"],
-        ["Switch — task 2 needs you (ask 2-1)", "Tea or coffee?"],
+        ["Attn — task 1 failed", "exited without asking"],
+        ["Attn — task 2 needs you (ask 2-1)", "Tea or coffee?"],
       ]),
     );
     expect(stateOf(2).state).toBe("attention");
@@ -3000,8 +3019,8 @@ describe("notifications", () => {
     await pause();
     expect(sorted(notifications())).toEqual(
       sorted([
-        ["Switch — task 1 failed", "exited without asking"],
-        ["Switch — task 2 failed", "exited without asking"],
+        ["Attn — task 1 failed", "exited without asking"],
+        ["Attn — task 2 failed", "exited without asking"],
       ]),
     );
   });
@@ -3017,8 +3036,8 @@ describe("notifications", () => {
     expect(notifications()).toEqual([]);
   });
 
-  it("sends nothing with SWITCH_NOTIFY=off, and the ask is still recorded", async () => {
-    process.env.SWITCH_NOTIFY = "off";
+  it("sends nothing with ATTN_NOTIFY=off, and the ask is still recorded", async () => {
+    process.env.ATTN_NOTIFY = "off";
     runs({ ask: "Cats or dogs?" }, {});
     addTask("x");
     addTask("y");
@@ -3031,7 +3050,7 @@ describe("notifications", () => {
 
   for (const [what, setUp, why] of [
     ["exits non-zero", () => (process.env.FAKE_NOTIFIER_EXIT = "7"), "exit code 7"],
-    ["does not exist", () => (process.env.SWITCH_NOTIFY_CMD = join(home, "no-such-notifier")), "ENOENT"],
+    ["does not exist", () => (process.env.ATTN_NOTIFY_CMD = join(home, "no-such-notifier")), "ENOENT"],
   ] as const) {
     it(`changes nothing for the task when the notifier ${what}, and says so once`, async () => {
       setUp();
@@ -3047,7 +3066,7 @@ describe("notifications", () => {
       expect(stateOf(2)).toMatchObject({ state: "failed", failureReason: "exited without asking" });
       const said = lines.filter((l) => l.includes("Notifications:"));
       expect(said).toHaveLength(1);
-      expect(said[0]).toContain(`${process.env.SWITCH_NOTIFY_CMD} failed`);
+      expect(said[0]).toContain(`${process.env.ATTN_NOTIFY_CMD} failed`);
       expect(said[0]).toContain(why);
     });
   }
@@ -3060,8 +3079,8 @@ describe("daemon keeps the Mac awake", () => {
   const info = () => JSON.parse(readFileSync(join(home, "daemon.json"), "utf8"));
   beforeEach(() => {
     kept = join(home, "kept.txt");
-    delete process.env.SWITCH_KEEP_AWAKE;
-    process.env.SWITCH_KEEP_AWAKE_CMD = FAKE;
+    delete process.env.ATTN_KEEP_AWAKE;
+    process.env.ATTN_KEEP_AWAKE_CMD = FAKE;
     process.env.FAKE_KEEP_AWAKE_RECORD = kept;
   });
 
@@ -3069,7 +3088,7 @@ describe("daemon keeps the Mac awake", () => {
     const { default: config } = await import("../vitest.config.js");
     const projects = (config as { test?: { projects?: { test?: { name?: string; env?: Record<string, string> } }[] } })
       .test?.projects;
-    expect(projects?.find((p) => p.test?.name === "node")?.test?.env?.SWITCH_KEEP_AWAKE).toBe("off");
+    expect(projects?.find((p) => p.test?.name === "node")?.test?.env?.ATTN_KEEP_AWAKE).toBe("off");
   });
 
   it("holds while an agent works, for the daemon's pid, and lets go when none does", async () => {
@@ -3095,14 +3114,14 @@ describe("daemon keeps the Mac awake", () => {
     await until(() => events().includes("end"), "the mechanism to end");
   });
 
-  it("does not hold with SWITCH_KEEP_AWAKE=off, and says so", async () => {
-    process.env.SWITCH_KEEP_AWAKE = "off";
+  it("does not hold with ATTN_KEEP_AWAKE=off, and says so", async () => {
+    process.env.ATTN_KEEP_AWAKE = "off";
     process.env.FAKE_AGENT_SLEEP_MS = "400";
     addTask("x");
     const daemon = await start();
     await until(() => records().length > 0, "the agent to start");
     expect(events()).toEqual([]);
-    expect(info().awake).toEqual({ holding: false, agents: 0, unavailable: "off", offBy: "SWITCH_KEEP_AWAKE=off" });
+    expect(info().awake).toEqual({ holding: false, agents: 0, unavailable: "off", offBy: "ATTN_KEEP_AWAKE=off" });
     await daemon.stop();
   });
 
@@ -3128,7 +3147,7 @@ describe("daemon keeps the Mac awake", () => {
   });
 
   it("runs as usual, says once, and reports unavailable when the mechanism is missing", async () => {
-    process.env.SWITCH_KEEP_AWAKE_CMD = join(home, "no-such-program");
+    process.env.ATTN_KEEP_AWAKE_CMD = join(home, "no-such-program");
     process.env.FAKE_AGENT_SLEEP_MS = "400";
     addTask("x");
     const daemon = await start();
@@ -3735,8 +3754,8 @@ describe("daemon pausing", () => {
 
   it("sends no notification for a pause", async () => {
     const notified = join(home, "notified.jsonl");
-    delete process.env.SWITCH_NOTIFY;
-    process.env.SWITCH_NOTIFY_CMD = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
+    delete process.env.ATTN_NOTIFY;
+    process.env.ATTN_NOTIFY_CMD = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
     process.env.FAKE_NOTIFIER_RECORD = notified;
     runs({ sleepMs: 30_000 });
     await begin();
@@ -3744,7 +3763,7 @@ describe("daemon pausing", () => {
     await until(paused, "the pause");
     await new Promise((r) => setTimeout(r, 500));
     expect(existsSync(notified)).toBe(false);
-    delete process.env.SWITCH_NOTIFY_CMD;
+    delete process.env.ATTN_NOTIFY_CMD;
     delete process.env.FAKE_NOTIFIER_RECORD;
   });
 
@@ -3951,7 +3970,7 @@ describe("daemon and an agent that stops without asking", () => {
     expect(said(retried(1))).toBe(1);
     expect(said("Task 1: failed")).toBe(0);
     expect(switchLines(1)).toEqual([resumedWithoutAskLine(1, 2)]);
-    expect(resumedWithoutAskLine(1, 2)).toBe("The agent stopped without asking; Switch resumed it (1 of 2).");
+    expect(resumedWithoutAskLine(1, 2)).toBe("The agent stopped without asking; attn resumed it (1 of 2).");
   });
 
   it("fails the task after two retries in a row, and a retry by the developer gets two again", async () => {

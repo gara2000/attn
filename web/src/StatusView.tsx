@@ -8,12 +8,12 @@ const awakeText = (a: StatusResponse["awake"]) =>
   a.holding
     ? `Kept awake, for ${a.agents} agent${a.agents === 1 ? "" : "s"}`
     : a.unavailable === "off"
-      ? `Not kept awake (${a.offBy ?? "SWITCH_KEEP_AWAKE=off"})`
+      ? `Not kept awake (${a.offBy ?? "ATTN_KEEP_AWAKE=off"})`
       : a.unavailable === "unavailable"
         ? "Not kept awake (not available here)"
         : "Not kept awake (no agent is working)";
 
-/** What `switch status` shows, from the data given. */
+/** What `attn status` shows, from the data given. */
 export function Status({ status }: { status: StatusResponse }) {
   return (
     <dl className="grid max-w-xl grid-cols-[auto_1fr] gap-x-6 gap-y-3">

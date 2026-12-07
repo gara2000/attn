@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A stand-in for `caffeinate -i -w <pid>` in tests (SWITCH_KEEP_AWAKE_CMD). Appends "start <pid>" to
+// A stand-in for `caffeinate -i -w <pid>` in tests (ATTN_KEEP_AWAKE_CMD). Appends "start <pid>" to
 // FAKE_KEEP_AWAKE_RECORD, stays until it is terminated, then appends "end". It never keeps anything awake.
 import { appendFileSync } from "node:fs";
 

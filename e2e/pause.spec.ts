@@ -1,14 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { startSwitch, type Switch } from "./switch.js";
+import { startAttn, type Attn } from "./attn.js";
 
 // Pausing from the command line (ADR 0006, decision 4), and what the page shows of it: the
 // paused task in the queue and on its own page, each with the box whose message resumes it.
 
-let daemon: Switch;
+let daemon: Attn;
 const sw = (...args: string[]) => daemon.sw(...args);
 
 test.beforeAll(async () => {
-  daemon = await startSwitch({
+  daemon = await startAttn({
     FAKE_AGENT_RUNS: JSON.stringify([{ sleepMs: 60_000 }, { sleepMs: 60_000 }, { ask: "Resumed twice, all right?" }]),
     FAKE_AGENT_RECORD: "agent.jsonl",
   });
@@ -30,7 +30,7 @@ test("a paused task waits in the queue and is resumed from there, then from its 
   await expect(entry).toBeVisible({ timeout: 10_000 });
   await expect(entry).toContainText("Paused by you");
   await expect(entry).toContainText("Long work");
-  await expect(page).toHaveTitle("(1) Switch");
+  await expect(page).toHaveTitle("(1) Attn");
   expect(sw("ask", "list")).toContain(`default#${id}: Paused by you`);
 
   await entry.getByRole("textbox").fill("go on");

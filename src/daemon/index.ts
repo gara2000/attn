@@ -56,7 +56,7 @@ import {
   openDatabase,
   renewSession,
   recordWorktree,
-  switchHome,
+  attnHome,
   type ClaimedTask,
   type PullRequest,
   type KeptMessage,
@@ -65,6 +65,7 @@ import {
   settingValue,
   settingVariables,
 } from "../core/index.js";
+import { env } from "../core/env.js";
 import { type DaemonInfo, isAlive, pagePortFrom, removeDaemonInfo, writeDaemonInfo } from "./control.js";
 import type { PageListener } from "./page.js";
 import { processIdentity, removeEntry, writeEntry } from "./registry.js";
@@ -102,12 +103,12 @@ export interface DaemonOptions {
   pullRequestCheckMs?: number;
   /** Where event lines go. Default: standard output. */
   print?: (line: string) => void;
-  /** The version line to print when starting, e.g. "switch 0.1.0 (0d2c00e)". Default "switch". */
+  /** The version line to print when starting, e.g. "attn 0.1.0 (0d2c00e)". Default "attn". */
   version?: string;
   /** How many agents may run at the same time. Default 10. */
   /** The limit given with `--max-agents`: it wins over the variable and the stored `agents.max`. Absent: those say. */
   maxAgents?: number;
-  /** The web page's port on 127.0.0.1; 0 takes any free port. Default: SWITCH_PORT, else 4747. */
+  /** The web page's port on 127.0.0.1; 0 takes any free port. Default: ATTN_PORT, else 4747. */
   pagePort?: number;
   /** Milliseconds an agent has to exit once its turn is over and its input closed, before it is stopped. Default 10000. */
   exitGraceMs?: number;
@@ -244,7 +245,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // Rewrites daemon.json (set below) when what the Mac is kept awake for, or the limit, changes.
   let publish = () => {};
 
-  const home = switchHome();
+  const home = attnHome();
   mkdirSync(join(home, "logs"), { recursive: true });
   mkdirSync(join(home, "runs"), { recursive: true });
   const pidFile = join(home, "daemon.pid");
@@ -315,7 +316,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // Found in Doing just now, or put back to Ready when the last daemon stopped.
   const toResume = countTasksToResume(db);
   const left = toResume > 0 ? `, ${toResume} task(s) will resume` : "";
-  const version = options.version ?? "switch";
+  const version = options.version ?? "attn";
   const startedAt = new Date().toISOString();
   // Without the page the daemon still runs agents: it says why the page is missing.
   let page: PageListener | undefined;
@@ -348,7 +349,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   }
   const agents = new Map<number, Agent>();
 
-  // Its entry in the user's list of daemons (`switch status --all`), rewritten when the
+  // Its entry in the user's list of daemons (`attn status --all`), rewritten when the
   // number of agents changes. Without it the daemon works all the same.
   let processStartedAt: string | undefined;
   let unlisted = false; // told once
@@ -369,12 +370,12 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     } catch (err) {
       if (unlisted) return;
       unlisted = true;
-      say(`Not listed by switch status --all: ${(err as Error).message}`);
+      say(`Not listed by attn status --all: ${(err as Error).message}`);
     }
   };
 
-  // Listed before the info file is written: `switch start` returns once that file is
-  // there, and `switch status --all` run next must find this daemon.
+  // Listed before the info file is written: `attn start` returns once that file is
+  // there, and `attn status --all` run next must find this daemon.
   announce();
 
   // Written once the daemon is up, so `switch start` can wait for it.
@@ -499,7 +500,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             ? "resumed after a pause"
             : "retry, session resumed"
           : `session ${task.sessionId}`;
-    // Worked out at each run's start from the store (settingValue's order), SWITCH_MODEL
+    // Worked out at each run's start from the store (settingValue's order), ATTN_MODEL (else SWITCH_MODEL)
     // replacing the user's stored model: a value set since acts with no restart.
     const model = settingValue(db, "model", { task }, settingVariables(process.env)).value as string | null;
     const messages = kept.length > 0 ? `, with ${kept.length} message(s)` : "";
@@ -595,16 +596,28 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     const agentHome = join(home, "runs", `task-${task.id}.home`);
     rmSync(agentHome, { recursive: true, force: true });
     mkdirSync(join(agentHome, "daemons"), { recursive: true });
-    writeFileSync(join(agentHome, AGENT_HOME_MARKER), "An agent's home: use the MCP tools, not the switch command.\n");
-    const child = spawn(process.env.SWITCH_CLAUDE_BIN || "claude", args, {
+    writeFileSync(join(agentHome, AGENT_HOME_MARKER), "An agent's home: use the MCP tools, not the attn command.\n");
+    // Each variable under both names, the same value: the old `switch` command, which may
+    // still be installed beside attn, reads only SWITCH_HOME (else ~/.switch), so it too lands
+    // in the agent's home and is refused there. The old names go in the slice that removes
+    // the fallbacks (src/core/env.ts).
+    const agentEnv: Record<string, string> = {
+      HOME: agentHome,
+      DAEMONS_DIR: join(agentHome, "daemons"),
+      PORT: "0",
+      NOTIFY: "off",
+      KEEP_AWAKE: "off",
+    };
+    const child = spawn(env("CLAUDE_BIN") || "claude", args, {
       cwd,
       env: {
         ...process.env,
-        SWITCH_HOME: agentHome,
-        SWITCH_DAEMONS_DIR: join(agentHome, "daemons"),
-        SWITCH_PORT: "0",
-        SWITCH_NOTIFY: "off",
-        SWITCH_KEEP_AWAKE: "off",
+        ...Object.fromEntries(
+          Object.entries(agentEnv).flatMap(([name, value]) => [
+            [`ATTN_${name}`, value],
+            [`SWITCH_${name}`, value],
+          ]),
+        ),
       },
       stdio: ["pipe", "pipe", logFd],
     });
@@ -891,7 +904,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const leftFailing = new Set<number>();
 
   // Dismiss the approval of a pull request (ADR 0009, decision 2): the approval goes,
-  // Switch says why in the task's conversation, and the developer is notified. The one
+  // Attn says why in the task's conversation, and the developer is notified. The one
   // way an approval is dismissed, whatever the reason. `approvedHead` is the approved
   // commit as the round read it, so that an approval given again meanwhile is left
   // alone; null dismisses whatever approval the row has now. No agent runs for it.
@@ -907,7 +920,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // closed without merging, has its approval dismissed.
   // A gh that is missing or fails never fails a task: it is said once, the round
   // goes on with the other pull requests, and the next round tries again.
-  // An open pull request with a failed check nudges its task's agent: Switch answers
+  // An open pull request with a failed check nudges its task's agent: attn answers
   // the task's open ask itself, once per head commit and MAX_CI_NUDGES times at most.
   // A task whose agent is at work, or still running after asking, is passed over and
   // seen again on a later round.

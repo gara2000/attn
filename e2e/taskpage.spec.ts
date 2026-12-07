@@ -1,15 +1,15 @@
 import { expect, test } from "@playwright/test";
-import { startSwitch, type Switch } from "./switch.js";
+import { startAttn, type Attn } from "./attn.js";
 
 // The task page's layout: two columns with a rail on a wide window, one column on a narrow one.
 
-let daemon: Switch;
+let daemon: Attn;
 let id: number;
 let asked: number;
 const SIXTY = Array.from({ length: 60 }, (_, i) => `Row ${i + 1} of sixty.`).join("\n");
 
 test.beforeAll(async () => {
-  daemon = await startSwitch({ FAKE_AGENT_ASK: "Ready to go?" });
+  daemon = await startAttn({ FAKE_AGENT_ASK: "Ready to go?" });
   const long = Array.from({ length: 120 }, (_, i) => `Line ${i + 1} of a long description.`).join("\n\n");
   id = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--type", "investigator", "--backlog", `# Long task\n\n${long}`))![1]);
   // Started at once: its agent asks, and the task is in Attention. Each row is a paragraph's line of its own.
@@ -20,7 +20,7 @@ test.afterAll(() => daemon.stop());
 test("on a wide window the rail stays in view beside the main column, scrolled to the end", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${daemon.url}/tasks/${id}`);
-  await expect(page).toHaveTitle(`default#${id} Long task · Switch`);
+  await expect(page).toHaveTitle(`default#${id} Long task · Attn`);
   await expect(page.locator("header [data-field=title]")).toHaveText("Long task");
   const rail = page.getByRole("complementary", { name: "Task rail" });
   const description = page.getByRole("region", { name: "Description" });

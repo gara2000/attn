@@ -17,19 +17,19 @@ export interface RunProcess {
 
 /** A directory for one run: its daemons are recognised by it. */
 export function makeRunDir(): string {
-  return realpathSync(mkdtempSync(join(tmpdir(), "switch-run-"))); // macOS: tmpdir is behind a symlink
+  return realpathSync(mkdtempSync(join(tmpdir(), "attn-run-"))); // macOS: tmpdir is behind a symlink
 }
 
 /**
  * The processes of a run, from the process table: those whose environment names the run
- * (SWITCH_RUN_HOME, which everything a run starts inherits) or a store inside its directory.
+ * (ATTN_RUN_HOME, which everything a run starts inherits) or a store inside its directory.
  */
 export function runProcesses(runDir: string): RunProcess[] {
   // "e" adds each process's environment after its command; macOS and Linux agree on this form.
   const ps = spawnSync("ps", ["axeww", "-o", "pid=,command="], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   if (ps.status !== 0) throw new Error(`Could not list the processes: ${ps.error?.message ?? ps.stderr}`);
   const escaped = runDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const ours = new RegExp(` SWITCH_(RUN_)?HOME=${escaped}(?=[/ ]|$)`);
+  const ours = new RegExp(` ATTN_(RUN_)?HOME=${escaped}(?=[/ ]|$)`);
   return ps.stdout
     .split("\n")
     .filter((line) => ours.test(line))
@@ -83,8 +83,8 @@ export async function stopRecordedDaemons(runDir: string, records: string, keep:
 export function beginRun(runDir: string): () => Promise<void> {
   mkdirSync(runDir, { recursive: true }); // watch mode begins again after an end
   const env = { ...process.env };
-  delete env.SWITCH_RUN_HOME; // the guard is not one of the run's processes
-  delete env.SWITCH_HOME;
+  delete env.ATTN_RUN_HOME; // the guard is not one of the run's processes
+  delete env.ATTN_HOME;
   // It holds the other end of a pipe from this process, which the system closes when this process ends: no signal,
   // SIGKILL included, prevents that. Detached, so that Ctrl-C does not reach the guard itself.
   const guard = spawn(process.execPath, [join(import.meta.dirname, "daemon-guard.mjs"), runDir], {

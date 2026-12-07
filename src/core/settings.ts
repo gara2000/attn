@@ -1,6 +1,6 @@
 // Settings (the Decision of task system-config#109, ADR to come): values the developer
 // sets for themselves (the user level) or for a project, read whenever they are used,
-// so a change acts with no restart. The options are built into Switch, one entry each,
+// so a change acts with no restart. The options are built into attn, one entry each,
 // as the task types are: the store records only the values set, a row each.
 //
 // The repository level is in the table already and in the types below, but no option
@@ -8,6 +8,7 @@
 
 import type { DatabaseSync } from "node:sqlite";
 import { TASK_TYPES } from "./task-types.js";
+import { env } from "./env.js";
 import { UnknownProjectError } from "./index.js";
 
 /** Where a value can be set: for the user, for a repository (none yet), for a project. */
@@ -23,12 +24,12 @@ export type SettingKind = "text" | "number" | "onoff";
 export type SettingStored = string | number | boolean;
 
 export interface SettingOption {
-  /** The key typed in `switch config`, e.g. `model` or `model.builder`. */
+  /** The key typed in `attn config`, e.g. `model` or `model.builder`. */
   key: string;
   kind: SettingKind;
   /** For a `number`: its lowest and highest value. */
   range?: { min: number; max: number };
-  /** What acts when the value is set nowhere; null: nothing Switch chooses (`defaultText` says what then). */
+  /** What acts when the value is set nowhere; null: nothing attn chooses (`defaultText` says what then). */
   default: SettingStored | null;
   /** How the default is shown when it is null. */
   defaultText: string;
@@ -54,7 +55,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     default: null,
     defaultText: MODEL_DEFAULT,
     levels: ["user", "project"],
-    variable: "SWITCH_MODEL",
+    variable: "ATTN_MODEL",
     about: "The model of a task created without one",
   },
   ...TASK_TYPES.map(
@@ -75,7 +76,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     default: 10,
     defaultText: "10",
     levels: ["user"],
-    variable: "SWITCH_MAX_AGENTS",
+    variable: "ATTN_MAX_AGENTS",
     flag: "--max-agents",
     about: "How many agents run at the same time",
   },
@@ -85,7 +86,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     default: true,
     defaultText: "on",
     levels: ["user"],
-    variable: "SWITCH_KEEP_AWAKE",
+    variable: "ATTN_KEEP_AWAKE",
     about: "Keep the Mac awake while agents run",
   },
 ];
@@ -94,10 +95,11 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
 export const SETTING_VARIABLES: readonly string[] = SETTING_OPTIONS.flatMap((o) => (o.variable ? [o.variable] : []));
 
 /** The option variables set (and not empty) in `env`: what a daemon started with that environment uses. */
-export function settingVariables(env: NodeJS.ProcessEnv): Record<string, string> {
+export function settingVariables(vars: NodeJS.ProcessEnv): Record<string, string> {
   const found: Record<string, string> = {};
   for (const name of SETTING_VARIABLES) {
-    const value = env[name];
+    // ATTN_<x>, else the old SWITCH_<x> (src/core/env.ts).
+    const value = env(name.replace(/^ATTN_/, ""), vars);
     if (value !== undefined && value.trim() !== "") found[name] = value.trim();
   }
   return found;
@@ -177,12 +179,12 @@ export type SettingOrigin =
   | { kind: "default" };
 
 export interface SettingValue {
-  /** The value that acts; null: the option's default is nothing Switch chooses. */
+  /** The value that acts; null: the option's default is nothing attn chooses. */
   value: SettingStored | null;
   origin: SettingOrigin;
 }
 
-/** How an origin is shown: `project demo`, `user`, `user's model.designer`, `set by SWITCH_MODEL for this daemon`. */
+/** How an origin is shown: `project demo`, `user`, `user's model.designer`, `set by ATTN_MODEL for this daemon`. */
 export function originText(origin: SettingOrigin, key?: string): string {
   switch (origin.kind) {
     case "task":

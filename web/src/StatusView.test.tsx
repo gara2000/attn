@@ -10,8 +10,8 @@ afterEach(() => {
 });
 
 const status: StatusResponse = {
-  home: "/Users/me/.switch",
-  build: "switch 0.1.0 (abc1234)",
+  home: "/Users/me/.attn",
+  build: "attn 0.1.0 (abc1234)",
   startedAt: "2026-11-27T09:30:00.000Z",
   maxAgents: 2,
   awake: { holding: true, agents: 1 },
@@ -25,8 +25,8 @@ const status: StatusResponse = {
 describe("Status", () => {
   it("shows the home, the build, since when the daemon runs, and the open tasks per state", () => {
     render(<Status status={status} />);
-    expect(screen.getByText("Home").nextElementSibling?.textContent).toBe("/Users/me/.switch");
-    expect(screen.getByText("switch 0.1.0 (abc1234)")).toBeTruthy();
+    expect(screen.getByText("Home").nextElementSibling?.textContent).toBe("/Users/me/.attn");
+    expect(screen.getByText("attn 0.1.0 (abc1234)")).toBeTruthy();
     expect(document.querySelector("time")?.getAttribute("datetime")).toBe("2026-11-27T09:30:00.000Z");
     expect(screen.getByText(/up to 2 agents/)).toBeTruthy();
     const items = within(screen.getByRole("list", { name: "Open tasks" })).getAllByRole("listitem");
@@ -39,7 +39,7 @@ describe("Status", () => {
     rerender(<Status status={{ ...status, awake: { holding: false, agents: 0 } }} />);
     expect(screen.getByText("Not kept awake (no agent is working)")).toBeTruthy();
     rerender(<Status status={{ ...status, awake: { holding: false, agents: 0, unavailable: "off" } }} />);
-    expect(screen.getByText(/SWITCH_KEEP_AWAKE=off/)).toBeTruthy();
+    expect(screen.getByText(/ATTN_KEEP_AWAKE=off/)).toBeTruthy();
   });
 
   it("says when there are no open tasks", () => {
@@ -59,7 +59,7 @@ describe("StatusView", () => {
         <StatusView />
       </QueryClientProvider>,
     );
-    expect(await screen.findByText("switch 0.1.0 (abc1234)")).toBeTruthy();
+    expect(await screen.findByText("attn 0.1.0 (abc1234)")).toBeTruthy();
     expect(fetch).toHaveBeenCalledWith("/api/status", expect.anything());
   });
 });

@@ -1,13 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { spawnSync } from "node:child_process";
-import { CLI, startSwitch, type Switch } from "./switch.js";
+import { CLI, startAttn, type Attn } from "./attn.js";
 
-let daemon: Switch;
+let daemon: Attn;
 let url: string;
 const sw = (...args: string[]) => daemon.sw(...args);
 
 test.beforeAll(async () => {
-  daemon = await startSwitch();
+  daemon = await startAttn();
   url = daemon.url;
 });
 
@@ -20,7 +20,7 @@ test("the page shows the board and the status, and follows changes made from the
 
   // The board is the first screen.
   await page.goto(url);
-  await expect(page.getByText("Switch", { exact: true })).toBeVisible();
+  await expect(page.getByText("Attn", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Board" })).toBeVisible();
   await expect(page.getByRole("status")).toHaveText("Connected");
   await expect(page.getByText("No open tasks.")).toBeVisible();

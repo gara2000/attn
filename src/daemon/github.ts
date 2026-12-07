@@ -1,8 +1,9 @@
 // The one place the daemon talks to GitHub: `gh`, run with an argument array,
 // never through a shell, and asynchronously, so a slow answer does not hold up
-// the agent tool endpoint. SWITCH_GH_BIN names a program to run instead of `gh`.
+// the agent tool endpoint. ATTN_GH_BIN names a program to run instead of `gh`.
 import { execFile } from "node:child_process";
 import type { PullRequestState } from "../core/index.js";
+import { env } from "../core/env.js";
 
 /** How long one `gh` call may take. */
 const GH_TIMEOUT_MS = 30_000;
@@ -106,7 +107,7 @@ const NOT_MERGEABLE = /^(?:X )?(Pull request .* is not mergeable.*)$/;
  * and GhError when gh is missing or fails otherwise. `signal` abandons the call.
  */
 export function mergePullRequest(url: string, commit: string, signal?: AbortSignal): Promise<void> {
-  const program = process.env.SWITCH_GH_BIN || "gh";
+  const program = env("GH_BIN") || "gh";
   return new Promise((resolve, reject) => {
     execFile(
       program,
@@ -130,7 +131,7 @@ export function mergePullRequest(url: string, commit: string, signal?: AbortSign
  * fails, or answers something else. `signal` abandons the call.
  */
 export function pullRequestStatus(url: string, signal?: AbortSignal): Promise<PullRequestStatus> {
-  const program = process.env.SWITCH_GH_BIN || "gh";
+  const program = env("GH_BIN") || "gh";
   return new Promise((resolve, reject) => {
     execFile(
       program,

@@ -29,14 +29,14 @@ import { BEFORE_SETTINGS } from "./asks.js";
 let home: string;
 let db: ReturnType<typeof openDatabase>;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "switch-settings-"));
-  process.env.SWITCH_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "attn-settings-"));
+  process.env.ATTN_HOME = home;
   db = openDatabase();
   addProject(db, "demo");
 });
 afterEach(() => {
   db.close();
-  process.env.SWITCH_HOME = RUN_HOME;
+  process.env.ATTN_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -45,17 +45,18 @@ const DEMO = { level: "project", project: "demo" } as const;
 const task = (type = "builder", model: string | null = null, project = "demo") => ({ model, project, type });
 
 describe("the list of options", () => {
-  it("has model, at the user and project levels with SWITCH_MODEL, model.<type> for each type, agents.max and keep-awake, the rest at the user level", () => {
+  it("has model, at the user and project levels with ATTN_MODEL, model.<type> for each type, agents.max and keep-awake, the rest at the user level", () => {
     expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "agents.max", "keep-awake"]);
-    expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "project"], variable: "SWITCH_MODEL", default: null });
+    expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "project"], variable: "ATTN_MODEL", default: null });
     for (const o of SETTING_OPTIONS.slice(1)) expect(o.levels).toEqual(["user"]);
-    expect(settingOption("agents.max")).toMatchObject({ kind: "number", range: { min: 1, max: 1000 }, default: 10, variable: "SWITCH_MAX_AGENTS", flag: "--max-agents" });
-    expect(settingOption("keep-awake")).toMatchObject({ kind: "onoff", default: true, variable: "SWITCH_KEEP_AWAKE" });
+    expect(settingOption("agents.max")).toMatchObject({ kind: "number", range: { min: 1, max: 1000 }, default: 10, variable: "ATTN_MAX_AGENTS", flag: "--max-agents" });
+    expect(settingOption("keep-awake")).toMatchObject({ kind: "onoff", default: true, variable: "ATTN_KEEP_AWAKE" });
   });
 
   it("takes from an environment the option variables that are set and not blank", () => {
-    expect(settingVariables({ SWITCH_MODEL: " haiku ", SWITCH_HOME: "/x" })).toEqual({ SWITCH_MODEL: "haiku" });
-    expect(settingVariables({ SWITCH_MODEL: "" })).toEqual({});
+    expect(settingVariables({ ATTN_MODEL: " haiku ", ATTN_HOME: "/x" })).toEqual({ ATTN_MODEL: "haiku" });
+    expect(settingVariables({ ATTN_MODEL: "" })).toEqual({});
+    expect(settingVariables({ SWITCH_MODEL: "opus" })).toEqual({ ATTN_MODEL: "opus" }); // the old name, when the new one is not set
   });
 });
 
@@ -84,18 +85,18 @@ describe("the kinds of value", () => {
 
   it("a variable replaces the stored value, the command's option replaces the variable; one of the wrong kind is ignored", () => {
     setSetting(db, "agents.max", "3", USER);
-    expect(settingValue(db, "agents.max", USER, { SWITCH_MAX_AGENTS: "5" })).toEqual({
+    expect(settingValue(db, "agents.max", USER, { ATTN_MAX_AGENTS: "5" })).toEqual({
       value: 5,
-      origin: { kind: "variable", name: "SWITCH_MAX_AGENTS" },
+      origin: { kind: "variable", name: "ATTN_MAX_AGENTS" },
     });
-    expect(settingValue(db, "agents.max", USER, { SWITCH_MAX_AGENTS: "5", "--max-agents": "2" })).toEqual({
+    expect(settingValue(db, "agents.max", USER, { ATTN_MAX_AGENTS: "5", "--max-agents": "2" })).toEqual({
       value: 2,
       origin: { kind: "variable", name: "--max-agents" },
     });
-    expect(settingValue(db, "agents.max", USER, { SWITCH_MAX_AGENTS: "x" }).origin).toEqual({ kind: "user", key: "agents.max" });
-    expect(settingValue(db, "keep-awake", USER, { SWITCH_KEEP_AWAKE: "off" })).toEqual({
+    expect(settingValue(db, "agents.max", USER, { ATTN_MAX_AGENTS: "x" }).origin).toEqual({ kind: "user", key: "agents.max" });
+    expect(settingValue(db, "keep-awake", USER, { ATTN_KEEP_AWAKE: "off" })).toEqual({
       value: false,
-      origin: { kind: "variable", name: "SWITCH_KEEP_AWAKE" },
+      origin: { kind: "variable", name: "ATTN_KEEP_AWAKE" },
     });
     expect(originText({ kind: "variable", name: "--max-agents" })).toBe("set by --max-agents for this daemon");
   });
@@ -148,12 +149,12 @@ describe("setting and unsetting", () => {
 });
 
 describe("the value that acts", () => {
-  it("for a task: its own, the project's, the user's for its type, the user's (or SWITCH_MODEL), the default", () => {
-    const vars = { SWITCH_MODEL: "fable" };
+  it("for a task: its own, the project's, the user's for its type, the user's (or ATTN_MODEL), the default", () => {
+    const vars = { ATTN_MODEL: "fable" };
     expect(settingValue(db, "model", { task: task() })).toEqual({ value: null, origin: { kind: "default" } });
     expect(settingValue(db, "model", { task: task() }, vars)).toEqual({
       value: "fable",
-      origin: { kind: "variable", name: "SWITCH_MODEL" },
+      origin: { kind: "variable", name: "ATTN_MODEL" },
     });
     setSetting(db, "model", "sonnet", USER);
     expect(settingValue(db, "model", { task: task() })).toEqual({ value: "sonnet", origin: { kind: "user", key: "model" } });
@@ -182,7 +183,7 @@ describe("the value that acts", () => {
     expect(settingValue(db, "model", DEMO)).toEqual({ value: "sonnet", origin: { kind: "user", key: "model" } });
     setSetting(db, "model", "opus", DEMO);
     expect(settingValue(db, "model", DEMO).value).toBe("opus");
-    expect(settingValue(db, "model", USER, { SWITCH_MODEL: "haiku" }).origin).toEqual({ kind: "variable", name: "SWITCH_MODEL" });
+    expect(settingValue(db, "model", USER, { ATTN_MODEL: "haiku" }).origin).toEqual({ kind: "variable", name: "ATTN_MODEL" });
     expect(() => settingValue(db, "model.builder", DEMO)).toThrow(SettingLevelError);
   });
 

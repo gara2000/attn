@@ -21,10 +21,10 @@ export function readBuildInfo(path: string): BuildInfo {
 }
 
 export function formatVersion(version: string, info: BuildInfo): string {
-  return `switch ${version} (${info.commit}${info.dirty ? "+dirty" : ""})`;
+  return `attn ${version} (${info.commit}${info.dirty ? "+dirty" : ""})`;
 }
 
-/** "switch 0.1.0 (0d2c00e)" for the running build; reads package.json and dist/build-info.json. */
+/** "attn 0.1.0 (0d2c00e)" for the running build; reads package.json and dist/build-info.json. */
 export function versionString(): string {
   const { version } = JSON.parse(
     readFileSync(new URL("../package.json", import.meta.url), "utf8"),

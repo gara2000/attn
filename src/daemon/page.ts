@@ -124,11 +124,11 @@ import {
 // The page listener: the web page's files, its JSON API under /api, and the event
 // stream that tells the page to fetch again. Separate from the agent tool endpoint.
 
-/** `GET /api/status`: what `switch status` shows. The front end imports this type. */
+/** `GET /api/status`: what `attn status` shows. The front end imports this type. */
 export interface StatusResponse {
-  /** The daemon's data directory (SWITCH_HOME, else ~/.switch), where its tasks are stored. */
+  /** The daemon's data directory (ATTN_HOME, else ~/.attn or an existing ~/.switch), where its tasks are stored. */
   home: string;
-  /** The version line of the running daemon, e.g. "switch 0.1.0 (0d2c00e)". */
+  /** The version line of the running daemon, e.g. "attn 0.1.0 (0d2c00e)". */
   build: string;
   /** When the daemon started, as an ISO timestamp (UTC). */
   startedAt: string;
@@ -163,11 +163,11 @@ export interface ProjectDetail extends ProjectSummary {
   archivedAt: string | null;
 }
 
-/** The body of `POST /api/projects`: the new project's name, as `switch project add` takes it. */
+/** The body of `POST /api/projects`: the new project's name, as `attn project add` takes it. */
 export const NewProjectRequest = z.object({ name: z.string() });
 export type NewProjectRequest = z.infer<typeof NewProjectRequest>;
 
-/** The body of `POST /api/projects/<name>/rename`: the new name, as `switch project rename` takes it. */
+/** The body of `POST /api/projects/<name>/rename`: the new name, as `attn project rename` takes it. */
 export const RenameProjectRequest = z.object({ name: z.string() });
 export type RenameProjectRequest = z.infer<typeof RenameProjectRequest>;
 
@@ -265,7 +265,7 @@ function filedBy(db: DatabaseSync, t: Task): TaskCard["filedBy"] {
 export type ConversationMessage = { id: number; text: string; createdAt: string } & (
   | {
       kind: "question";
-      /** The name `switch ask show` takes, e.g. "3-1". */
+      /** The name `attn ask show` takes, e.g. "3-1". */
       label: string;
       /** What the ask wants from the developer, fixed when asked. */
       askKind: AskKind;
@@ -287,9 +287,9 @@ export type ConversationMessage = { id: number; text: string; createdAt: string 
       kind: "developer";
       /** The label of the question it answered; null when it is context. */
       answers: string | null;
-      /** The lead whose agent wrote this answer (`Answered by lead <project>#<n>`); null for the developer's and Switch's own. */
+      /** The lead whose agent wrote this answer (`Answered by lead <project>#<n>`); null for the developer's and attn's own. */
       answeredBy: { id: number; project: string } | null;
-      /** Whether Switch wrote this answer itself (the CI nudge, a merge resolution, a lead's wake), not the developer. */
+      /** Whether attn wrote this answer itself (the CI nudge, a merge resolution, a lead's wake), not the developer. */
       automatic: boolean;
       /** Sent to cut in on a working agent. */
       urgent: boolean;
@@ -342,7 +342,7 @@ function conversationOf(messages: Message[], state: TaskState, situation: Situat
   });
 }
 
-/** `GET /api/tasks/<number>`: everything the task page shows, what `switch task show` prints and more. */
+/** `GET /api/tasks/<number>`: everything the task page shows, what `attn task show` prints and more. */
 export interface TaskDetail {
   id: number;
   project: string;
@@ -430,7 +430,7 @@ export interface ApprovalResponse {
 }
 
 /**
- * An entry of `GET /api/asks`, what waits for the developer as `switch ask list` shows
+ * An entry of `GET /api/asks`, what waits for the developer as `attn ask list` shows
  * it: an ask, or a task they paused, which has no ask and so no label.
  */
 export type WaitingSummary = OpenAskSummary | PausedSummary;
@@ -463,7 +463,7 @@ export interface PausedSummary {
 
 /** An ask waiting for the developer. */
 export interface OpenAskSummary {
-  /** The name `switch ask show` takes, e.g. "3-1". */
+  /** The name `attn ask show` takes, e.g. "3-1". */
   label: string;
   /** Its task's number, project and first line. */
   taskId: number;
@@ -489,7 +489,7 @@ export interface OpenAskSummary {
 
 /**
  * The body of `POST /api/tasks/<number>/messages`: a message to the task. `now` cuts
- * in on the agent at work, as `switch task tell --now`; with none it changes nothing. With
+ * in on the agent at work, as `attn task tell --now`; with none it changes nothing. With
  * `picks` (an option number per decision of the open question, null for one left
  * to the comment; or "recommended"), `text` is the comment beside them and may be
  * left out, and `ask` is the label of the question they were made for.
@@ -569,7 +569,7 @@ export type EditDocRequest = z.infer<typeof EditDocRequest>;
 export const DeleteDocRequest = z.object({});
 export type DeleteDocRequest = z.infer<typeof DeleteDocRequest>;
 /**
- * The body of `POST /api/tasks`, as `switch task create` takes it. `dir` is an
+ * The body of `POST /api/tasks`, as `attn task create` takes it. `dir` is an
  * absolute path (a leading `~/` is the developer's home); `project` left out is
  * the default project, `model` left out is no choice, `state` left out is Backlog.
  * `dependsOn` names the tasks it depends on, each `25` or `default#25`; `type` is required (left out, refused with the list of types).
@@ -594,20 +594,20 @@ export type ReadyRequest = z.infer<typeof ReadyRequest>;
 export const PauseRequest = z.object({});
 export type PauseRequest = z.infer<typeof PauseRequest>;
 
-/** The body of `POST /api/tasks/<number>/close`: Done, or Dropped with `drop`, as `switch task close [--drop]`. */
+/** The body of `POST /api/tasks/<number>/close`: Done, or Dropped with `drop`, as `attn task close [--drop]`. */
 export const CloseRequest = z.object({ drop: z.boolean().optional() });
 export type CloseRequest = z.infer<typeof CloseRequest>;
 
-/** The body of `POST /api/tasks/<number>/retry`: `fresh` starts over in a new session, as `switch task retry --fresh`. */
+/** The body of `POST /api/tasks/<number>/retry`: `fresh` starts over in a new session, as `attn task retry --fresh`. */
 export const RetryRequest = z.object({ fresh: z.boolean().optional() });
 export type RetryRequest = z.infer<typeof RetryRequest>;
 
-/** The body of `POST /api/tasks/<number>/move`: the project to move the task to, as `switch task move`. */
+/** The body of `POST /api/tasks/<number>/move`: the project to move the task to, as `attn task move`. */
 export const MoveRequest = z.object({ project: z.string() });
 export type MoveRequest = z.infer<typeof MoveRequest>;
 
 /**
- * The body of `POST /api/tasks/<number>/edit`, as `switch task edit`: the model to run on
+ * The body of `POST /api/tasks/<number>/edit`, as `attn task edit`: the model to run on
  * from the next run (null for the default), the new description, its type (only until it
  * first starts), or several; left out, unchanged.
  */
@@ -1043,7 +1043,7 @@ export function pageApp(
   /** The request's body as JSON; undefined when it is not JSON at all, which no schema accepts. */
   const body = (c: { req: { json(): Promise<unknown> } }) => c.req.json().catch(() => undefined);
 
-  // Tell a task something, as `switch task tell` does: the answer to its open
+  // Tell a task something, as `attn task tell` does: the answer to its open
   // question (the daemon resumes its agent), else context: handed to its agent when its current action ends (with `now`, at once), or kept for its next run.
   app.post("/api/tasks/:number/messages", async (c) => {
     const parsed = MessageRequest.safeParse(await body(c));
@@ -1071,7 +1071,7 @@ export function pageApp(
   });
 
   // Approve a task's open pull request at the head last seen, and withdraw that
-  // approval, as `switch task approve` and `unapprove` do.
+  // approval, as `attn task approve` and `unapprove` do.
   for (const [action, change] of [
     ["approve", approvePullRequest],
     ["unapprove", withdrawApproval],
@@ -1094,7 +1094,7 @@ export function pageApp(
   const changed = (task: { id: number; project: string; state: TaskState }) =>
     Response.json({ id: task.id, project: task.project, state: task.state } satisfies TaskChanged);
 
-  // Create a task, as `switch task create` does: Backlog unless the body says Ready.
+  // Create a task, as `attn task create` does: Backlog unless the body says Ready.
   app.post("/api/tasks", async (c) => {
     const parsed = CreateRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
@@ -1132,17 +1132,17 @@ export function pageApp(
       }
     });
 
-  // Release a Backlog task, as `switch task ready` does.
+  // Release a Backlog task, as `attn task ready` does.
   taskAction("ready", ReadyRequest, (id) => readyTask(db, id));
-  // Pause a working task, as `switch task pause` does: the daemon stops its agent on its next poll.
+  // Pause a working task, as `attn task pause` does: the daemon stops its agent on its next poll.
   taskAction("pause", PauseRequest, (id) => requestPause(db, id));
-  // Close a task as Done, or Dropped with `drop`, as `switch task close [--drop]` does.
+  // Close a task as Done, or Dropped with `drop`, as `attn task close [--drop]` does.
   taskAction("close", CloseRequest, (id, { drop }) => closeTask(db, id, drop === true ? "dropped" : "done"));
-  // Put a Failed task back to work, as `switch task retry [--fresh]` does.
+  // Put a Failed task back to work, as `attn task retry [--fresh]` does.
   taskAction("retry", RetryRequest, (id, { fresh }) => retryTask(db, id, { fresh: fresh === true }));
-  // Move a task to another active project, as `switch task move` does.
+  // Move a task to another active project, as `attn task move` does.
   taskAction("move", MoveRequest, (id, { project }) => moveTask(db, id, project).task);
-  // Change an open task's model, title, description or type, as `switch task edit` does.
+  // Change an open task's model, title, description or type, as `attn task edit` does.
   taskAction("edit", EditTaskRequest, (id, { model, title, description, type }) => editTask(db, id, { model, title, description, type }).task);
   // Add to and remove from the tasks an open task depends on: the list as it is now, so one set meanwhile elsewhere stays.
   taskAction("dependencies", DependenciesRequest, (id, { add = [], remove = [] }) => {
@@ -1152,7 +1152,7 @@ export function pageApp(
     return editTask(db, id, { dependsOn: [...kept, ...add.map((d) => namedTask(db, d))] }).task;
   });
 
-  // Add an empty project, as `switch project add` does.
+  // Add an empty project, as `attn project add` does.
   app.post("/api/projects", async (c) => {
     const parsed = NewProjectRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
@@ -1175,13 +1175,13 @@ export function pageApp(
       }
     });
 
-  // Give a project a new name, as `switch project rename` does.
+  // Give a project a new name, as `attn project rename` does.
   projectAction("rename", RenameProjectRequest, (name, request): ProjectDetail => projectDetail(renameProject(db, name, request.name)));
-  // Hide a project with no open task, as `switch project archive` does.
+  // Hide a project with no open task, as `attn project archive` does.
   projectAction("archive", ProjectActionRequest, (name): ProjectDetail => projectDetail(archiveProject(db, name)));
-  // Make an archived project active again, as `switch project restore` does.
+  // Make an archived project active again, as `attn project restore` does.
   projectAction("restore", ProjectActionRequest, (name): ProjectDetail => projectDetail(restoreProject(db, name)));
-  // Delete a project that has no task and no doc, as `switch project remove` does.
+  // Delete a project that has no task and no doc, as `attn project remove` does.
   projectAction("remove", ProjectActionRequest, (name): ProjectRemoved => {
     removeProject(db, name);
     return { name };
@@ -1227,7 +1227,7 @@ export function pageApp(
     }
   });
 
-  // Add a project doc, as `switch doc add --project <name>` does.
+  // Add a project doc, as `attn doc add --project <name>` does.
   app.post("/api/projects/:name/docs", async (c) => {
     const parsed = NewDocRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
@@ -1239,7 +1239,7 @@ export function pageApp(
     }
   });
 
-  // Change a doc's title and text, as `switch doc edit` does, unless it was written since the page opened it.
+  // Change a doc's title and text, as `attn doc edit` does, unless it was written since the page opened it.
   app.post("/api/docs/:id/edit", async (c) => {
     const parsed = EditDocRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
@@ -1253,7 +1253,7 @@ export function pageApp(
     }
   });
 
-  // Delete a doc for good, as `switch doc remove` does.
+  // Delete a doc for good, as `attn doc remove` does.
   app.post("/api/docs/:id/delete", async (c) => {
     if (!DeleteDocRequest.safeParse(await body(c)).success) return badBody();
     const text = c.req.param("id");

@@ -17,33 +17,33 @@ async function freePort(): Promise<number> {
 }
 
 /** A daemon of its own for one spec file, run from dist/ with the fake agent, in a throwaway data directory. */
-export interface Switch {
+export interface Attn {
   /** The page's address. */
   url: string;
   /** Its data directory, where a spec can put the files its fakes read. */
   home: string;
-  /** Runs a `switch` command against this daemon's data and returns what it printed. */
+  /** Runs an `attn` command against this daemon's data and returns what it printed. */
   sw(...args: string[]): string;
   /** Stops the daemon and starts it again on the same data and port: what is shown afterwards was stored. */
   restart(): Promise<void>;
   stop(): Promise<void>;
 }
 
-/** Start one. `agent` sets the fake agent's variables (FAKE_AGENT_ASK, …), or any other of the daemon's (SWITCH_GH_BIN, a function of its home). */
-export async function startSwitch(
+/** Start one. `agent` sets the fake agent's variables (FAKE_AGENT_ASK, …), or any other of the daemon's (ATTN_GH_BIN, a function of its home). */
+export async function startAttn(
   agent: Record<string, string> | ((home: string) => Record<string, string>) = {},
-): Promise<Switch> {
+): Promise<Attn> {
   expect(existsSync(join(ROOT, "dist", "web", "index.html")), "run npm run build first").toBe(true);
-  const home = realpathSync(mkdtempSync(join(process.env.SWITCH_RUN_HOME!, "switch-e2e-")));
+  const home = realpathSync(mkdtempSync(join(process.env.ATTN_RUN_HOME!, "attn-e2e-")));
   const work = join(home, "work");
   mkdirSync(work);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    SWITCH_HOME: home,
-    SWITCH_DAEMONS_DIR: join(home, "daemons"), // never the developer's list of daemons
-    SWITCH_PORT: String(await freePort()),
-    SWITCH_CLAUDE_BIN: join(ROOT, "test", "fixtures", "fake-agent.mjs"),
-    SWITCH_NOTIFY: "off",
+    ATTN_HOME: home,
+    ATTN_DAEMONS_DIR: join(home, "daemons"), // never the developer's list of daemons
+    ATTN_PORT: String(await freePort()),
+    ATTN_CLAUDE_BIN: join(ROOT, "test", "fixtures", "fake-agent.mjs"),
+    ATTN_NOTIFY: "off",
     ...(typeof agent === "function" ? agent(home) : agent),
   };
   let daemon: ChildProcess;
@@ -88,7 +88,7 @@ export function gitRepository(home: string): string {
   if (!existsSync(repo)) {
     const git = (...args: string[]) => expect(spawnSync("git", args, { encoding: "utf8" }).status).toBe(0);
     git("init", "-q", "-b", "main", repo);
-    git("-C", repo, "-c", "user.name=Switch", "-c", "user.email=switch@example.invalid", "commit", "-q", "--allow-empty", "-m", "init");
+    git("-C", repo, "-c", "user.name=Attn", "-c", "user.email=attn@example.invalid", "commit", "-q", "--allow-empty", "-m", "init");
   }
   return repo;
 }

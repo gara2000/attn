@@ -1,8 +1,8 @@
-# Switch
+# Attn
 
 [![ci](https://github.com/gara2000/switch/actions/workflows/ci.yml/badge.svg)](https://github.com/gara2000/switch/actions/workflows/ci.yml)
 
-Switch is a task workspace for a developer who runs several Claude Code sessions in parallel.
+Attn is a task workspace for a developer who runs several Claude Code sessions in parallel.
 Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue.
 Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
 
@@ -16,16 +16,16 @@ A local web page shows:
 - the daemon's status
 
 It does from the board and the task page what the CLI does to a task: create, make ready, close, drop, retry, move.
-You create a task; the daemon (`switch start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default).
-When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `switch ask list` shows the question.
-`switch task tell` gives the agent your answer, and the daemon resumes the same session with it; told to a task that is not waiting on a question, it is kept and handed to the agent at its next run.
-`switch task pause` halts a working agent; the task then waits in Attention for your next message, which resumes it.
-When the work is accepted, `switch task close` ends the task as Done; `switch task close --drop` ends it as Dropped.
+You create a task; the daemon (`attn start` runs it in the background) runs Claude Code on Ready tasks, several at the same time (up to 10 by default).
+When the agent needs you, or believes the work is done, it asks: the task moves to Attention and `attn ask list` shows the question.
+`attn task tell` gives the agent your answer, and the daemon resumes the same session with it; told to a task that is not waiting on a question, it is kept and handed to the agent at its next run.
+`attn task pause` halts a working agent; the task then waits in Attention for your next message, which resumes it.
+When the work is accepted, `attn task close` ends the task as Done; `attn task close --drop` ends it as Dropped.
 A task whose agent opened a pull request closes by itself as Done once you merge it, and when CI fails on that pull request the agent is sent back to fix it without you.
-A pull request you approve in Switch is merged by the daemon once its checks are green, so you need not merge it yourself.
+A pull request you approve in attn is merged by the daemon once its checks are green, so you need not merge it yourself.
 Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own.
 A task can be closed whenever no agent is working on it.
-An agent that stops without asking ends Failed (`exited without asking`); `switch task retry` puts a Failed task back to work, continuing its session.
+An agent that stops without asking ends Failed (`exited without asking`); `attn task retry` puts a Failed task back to work, continuing its session.
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
 
 ## Install
@@ -37,98 +37,106 @@ From a checkout:
 ```bash
 npm install
 npm run install-global      # build, pack, install a copy on your PATH
-switch --version            # switch 0.1.0 (0d2c00e): the version and the commit it was built from
+attn --version            # attn 0.1.0 (0d2c00e): the version and the commit it was built from
 ```
 
-`install-global` installs a copy of the files (from `npm pack`), not a link back to the checkout, so rebuilding `dist/` in the checkout never changes the installed `switch`.
+`install-global` installs a copy of the files (from `npm pack`), not a link back to the checkout, so rebuilding `dist/` in the checkout never changes the installed `attn`.
 A build from a tree with uncommitted changes prints `+dirty` after the commit.
 
 ## Upgrade
 
-In the main clone: `git pull`, `npm install`, `npm run install-global`, then `switch stop` and `switch start`.
-`switch status` says which build the daemon runs.
+In the main clone: `git pull`, `npm install`, `npm run install-global`, then `attn stop` and `attn start`.
+`attn status` says which build the daemon runs.
 
 Restarting the daemon needs no retry.
 Stopping it puts the task an agent was working on back to Ready (`Task 4: interrupted, will resume`), and the next start resumes its session, with the same answer if the agent was receiving one.
 The same happens after a crash or `kill -9`: the start line says `N task(s) will resume`, and an agent the dead daemon left running is stopped first.
 A task that had already asked stays in Attention.
 
-**Run the daemon from the installed `switch`, never from a checkout's `dist/`.** Rebuilding the checkout would change the program under a running daemon.
-`switch status`, and the daemon's start line in its log, say which build it runs.
+**Run the daemon from the installed `attn`, never from a checkout's `dist/`.** Rebuilding the checkout would change the program under a running daemon.
+`attn status`, and the daemon's start line in its log, say which build it runs.
 
 When an upgrade changes the database schema, the first command run against the existing database copies it aside before changing it, and says so on stderr: `Database upgraded from version 3 to 5; backup: <path>`.
-Backups are in `$SWITCH_HOME/backups/` (default `~/.switch/backups`), named `switch-v<old version>-<UTC time>.db`; the five newest are kept.
+Backups are in `$ATTN_HOME/backups/` (default `~/.attn/backups`), named `attn-v<old version>-<UTC time>.db`; the five newest are kept.
 If the copy cannot be written, the upgrade is not applied and the command fails.
-To restore a backup: stop the daemon, copy the backup over `switch.db` in the data directory, and delete `switch.db-wal` and `switch.db-shm` beside it.
+To restore a backup: stop the daemon, copy the backup over `attn.db` in the data directory, and delete `attn.db-wal` and `attn.db-shm` beside it.
+
+### The old names
+
+Attn was called Switch, and the old names still work for now.
+Each variable `ATTN_X` is read as `SWITCH_X` when `ATTN_X` is not set (`SWITCH_HOME`, `SWITCH_MODEL`, …).
+With no `ATTN_HOME` or `SWITCH_HOME`, the data directory is `~/.attn`, else an existing `~/.switch` used in place; nothing is moved.
+In it, the database is `attn.db`, else an existing `switch.db`, and backups named `switch-v…` before the rename count among the five kept.
+The list of running daemons is in `~/.local/state/attn/daemons`, else an existing `~/.local/state/switch/daemons`.
 
 ## Run it
 
-The commands below use the installed `switch`.
+The commands below use the installed `attn`.
 To try a checkout without installing, use `node dist/cli.js` after `npm run build`.
 
 ```bash
-export SWITCH_HOME=$(mktemp -d)        # optional: keep data out of ~/.switch
+export ATTN_HOME=$(mktemp -d)        # optional: keep data out of ~/.attn
 ```
 
 Start the daemon in the background, from any directory; it runs agents on Ready tasks, and keeps running after the terminal is closed:
 
 ```bash
-SWITCH_MODEL=haiku switch start   # Started (pid 4242). Log: ~/.switch/daemon.log
-switch status                     # Home: /Users/you/.switch   (where this shell's tasks go)
-                                  # Running (pid 4242) since 2026-11-26 14:02, switch 0.1.0 (0d2c00e), up to 10 agents
+ATTN_MODEL=haiku attn start   # Started (pid 4242). Log: ~/.attn/daemon.log
+attn status                     # Home: /Users/you/.attn   (where this shell's tasks go)
+                                  # Running (pid 4242) since 2026-11-26 14:02, attn 0.1.0 (0d2c00e), up to 10 agents
                                   # doing 1 of 10, attention 2   (open tasks in each state)
-switch stop                       # Stopped.
-switch status --all               # every daemon of yours on this machine, one line each
-switch stop --others              # stop those of other stores
+attn stop                       # Stopped.
+attn status --all               # every daemon of yours on this machine, one line each
+attn stop --others              # stop those of other stores
 ```
 
 `start` and `status` also print the page's address (below): `Page: http://127.0.0.1:4747`.
-The `Home:` line of `status` is the data directory of the shell you run it in (`SWITCH_HOME`, else `~/.switch`): where `switch task create` there would put a task, and whose daemon the next line is about.
+The `Home:` line of `status` is the data directory of the shell you run it in (`ATTN_HOME`, else `~/.attn`): where `attn task create` there would put a task, and whose daemon the next line is about.
 
-`start` passes your environment (`SWITCH_HOME`, `SWITCH_MODEL`, …) to the daemon and appends its output to `daemon.log` in the data directory.
+`start` passes your environment (`ATTN_HOME`, `ATTN_MODEL`, …) to the daemon and appends its output to `daemon.log` in the data directory.
 Starting a running daemon says `Already running (pid N).`; if the daemon fails to start, `start` prints the end of its log.
-There is no service manager: after a reboot, run `switch start` again.
-`switch daemon` runs the same daemon in the foreground instead, until Ctrl-C.
+There is no service manager: after a reboot, run `attn start` again.
+`attn daemon` runs the same daemon in the foreground instead, until Ctrl-C.
 
 `status` and `stop` are about the daemon of the store this shell uses.
 Two options reach the others, such as one left by a test in a throwaway store or started from another checkout:
 
-- `switch status --all` lists every Switch daemon of yours running on this machine, one line each: its pid, when it started, its version, its store, its page's address, how many agents it is running, and `(current)` for the one of the store this shell uses.
+- `attn status --all` lists every attn daemon of yours running on this machine, one line each: its pid, when it started, its version, its store, its page's address, how many agents it is running, and `(current)` for the one of the store this shell uses.
   It opens no store.
-- `switch stop --others` stops every daemon except the current store's, and says what it stopped and what it left.
-  Unlike `switch stop`, it leaves a daemon that has agents working: it prints the command that stops it, and exits with 1.
-  A shell's current store is `SWITCH_HOME`, else `~/.switch`, so check it with `status --all` first.
+- `attn stop --others` stops every daemon except the current store's, and says what it stopped and what it left.
+  Unlike `attn stop`, it leaves a daemon that has agents working: it prints the command that stops it, and exits with 1.
+  A shell's current store is `ATTN_HOME`, else `~/.attn`, so check it with `status --all` first.
 
-Each daemon writes a small file in `~/.local/state/switch/daemons` while it runs (`SWITCH_DAEMONS_DIR` names another directory; set it for the daemons and for these commands alike).
+Each daemon writes a small file in `~/.local/state/attn/daemons` while it runs (`ATTN_DAEMONS_DIR` names another directory; set it for the daemons and for these commands alike).
 The file of a daemon that died is ignored and removed, and a process is listed or stopped only if it is yours and started when the file says.
 A daemon of a version older than this does not write one: it is neither listed nor stopped by `--others` until it has been restarted on this version.
 
 The daemon runs up to 10 agents at the same time.
-`switch start --max-agents 4` (or `switch daemon --max-agents 4`) sets another limit for that daemon; so does `SWITCH_MAX_AGENTS=4`, and the option wins when both are given.
+`attn start --max-agents 4` (or `attn daemon --max-agents 4`) sets another limit for that daemon; so does `ATTN_MAX_AGENTS=4`, and the option wins when both are given.
 The limit must be a whole number of 1 or more, or the daemon is not started.
-Without the option or the variable, the stored option `agents.max` says (`switch config set agents.max 3`), and it is read on every poll: raising it starts waiting tasks, lowering it stops no running agent, fewer are started until the count is under it.
-`switch status` shows the limit that acts, and how many places are taken: `doing 2 of 4`.
+Without the option or the variable, the stored option `agents.max` says (`attn config set agents.max 3`), and it is read on every poll: raising it starts waiting tasks, lowering it stops no running agent, fewer are started until the count is under it.
+`attn status` shows the limit that acts, and how many places are taken: `doing 2 of 4`.
 
 Two tasks never run at the same time in the same directory.
 Tasks in a git repository each get a worktree of their own (below), so they run together.
 Tasks that share a plain directory (the same path) run one after the other; a task waiting for its directory stays Ready and does not hold up the tasks after it.
 The order is otherwise unchanged: tasks you have just answered first, then retried or interrupted ones, then new ones.
 
-Then take a task from creation to close (same `SWITCH_HOME`).
-Each task's agent works in the task's own directory: the one `switch task create` is run in, or the one given with `--dir`:
+Then take a task from creation to close (same `ATTN_HOME`).
+Each task's agent works in the task's own directory: the one `attn task create` is run in, or the one given with `--dir`:
 
 ```bash
 mkdir /tmp/scratch && cd /tmp/scratch
-switch task create --type investigator "Ask me apples or pears, then write my answer in your findings"
+attn task create --type investigator "Ask me apples or pears, then write my answer in your findings"
                         # Created task default#1 (ready, investigator) in /tmp/scratch (macOS: /private/tmp/scratch)
-switch task list        # default#1  doing  …
-switch ask list         # Ask 1-1 · question: the agent's question (task 1, its first ask)
-switch task tell 1 "pears"    # Answered default#1 (question 1-1). Its agent resumes.
-switch task show 1      # the task in full: state, directory, description, the conversation
-switch ask list         # Ask 1-2 · handback: the agent says the work is done
-switch task close 1     # accept it: Closed task 1 (done).
-switch task list        # open tasks only: No open tasks.
-switch task list --all  # closed tasks too: default#1  done  …
+attn task list        # default#1  doing  …
+attn ask list         # Ask 1-1 · question: the agent's question (task 1, its first ask)
+attn task tell 1 "pears"    # Answered default#1 (question 1-1). Its agent resumes.
+attn task show 1      # the task in full: state, directory, description, the conversation
+attn ask list         # Ask 1-2 · handback: the agent says the work is done
+attn task close 1     # accept it: Closed task 1 (done).
+attn task list        # open tasks only: No open tasks.
+attn task list --all  # closed tasks too: default#1  done  …
 ```
 
 To abandon a task instead, `task close <task-id> --drop` ends it as Dropped.
@@ -139,41 +147,41 @@ Only a backlog task can be made ready, and a backlog task can be closed like any
 
 ```bash
 cd /work/app                                        # a git repository: a builder needs one
-switch task create --backlog --type builder "Add a --json option"  # Created task default#2 (backlog, builder) in /work/app
-switch task list                                    # default#2  backlog  [👷 builder] Add a --json option
-switch task ready 2                                 # Task 2 is ready.
+attn task create --backlog --type builder "Add a --json option"  # Created task default#2 (backlog, builder) in /work/app
+attn task list                                    # default#2  backlog  [👷 builder] Add a --json option
+attn task ready 2                                 # Task 2 is ready.
 ```
 
 An agent can open tasks too, with its `create_task` tool, when its task asks for follow-up work or a plan split into pieces.
 Such a task always waits in the backlog until you make it ready; it is in the same project and directory as the task that created it (the directory that task was created with, not its worktree), unless the agent names others, and runs on the model the agent chose for its work (its tool tells it to pick one, such as `haiku` for small mechanical work, `sonnet` for ordinary features and fixes, `opus` for hard design or investigation), or the default model if it names none.
-`switch task list` marks it `(from demo#1)` and `switch task show` says `Created by: demo#1`.
+`attn task list` marks it `(from demo#1)` and `attn task show` says `Created by: demo#1`.
 One task can create at most 20.
 The agent can give the tasks the new one depends on, its own task included (the tool's `depends_on`), so a plan split into pieces arrives in order: released together, the pieces run one after the other (dependencies, below).
-They are visible on the waiting tasks (`switch task show`, the page) before you release anything.
+They are visible on the waiting tasks (`attn task show`, the page) before you release anything.
 
 An agent that notices a problem outside its task (a bug, a wrong doc) files it with its `file_triage` tool, instead of fixing it.
-The agent gives a title, the description and the model suited to the fix (the default model if it names none); Switch does the rest: the task is always in the backlog, in the same project and directory as the task that filed it, and marked as triage.
-`switch task list` marks it `(triage from demo#1)`, `switch task show` says `Triage: filed by demo#1`, and the page shows a `triage from demo#1` badge on its card and its screen, where `demo#1` is a link to the task that filed it.
+The agent gives a title, the description and the model suited to the fix (the default model if it names none); attn does the rest: the task is always in the backlog, in the same project and directory as the task that filed it, and marked as triage.
+`attn task list` marks it `(triage from demo#1)`, `attn task show` says `Triage: filed by demo#1`, and the page shows a `triage from demo#1` badge on its card and its screen, where `demo#1` is a link to the task that filed it.
 The mark stays when you make the task ready.
 Triage tasks count towards the same 20.
 
 Before filing, the agent looks at what is already filed: `triage_list` lists the open triage tasks of every project (the same problem may have been filed from any of them), with how many times each was seen, and `triage_read` reads one in full.
 When its problem is already there (the same cause, or the same symptom in the same place, not merely the same file), the agent adds a sighting with `triage_seen` instead of filing it again: a short note of what it saw, where and on which commit.
 The sighting lands in the triage task's conversation, starts nothing, notifies nobody and does not count towards the 20.
-You see how often the problem was seen: `(triage from demo#1, seen 3 times)` in `switch task list`, `Triage: filed by demo#1, seen 3 times` and each sighting under `Seen again by other#7` in `switch task show`, and `triage from demo#1 · seen 3 times` on the page, where each sighting is headed `Seen again by other#7` in the conversation.
+You see how often the problem was seen: `(triage from demo#1, seen 3 times)` in `attn task list`, `Triage: filed by demo#1, seen 3 times` and each sighting under `Seen again by other#7` in `attn task show`, and `triage from demo#1 · seen 3 times` on the page, where each sighting is headed `Seen again by other#7` in the conversation.
 As a safety net, `file_triage` files nothing when the description is close to an open triage task (at least 3 significant words in common, making up at least 40% of the shorter description's); it names that task and the agent either adds a sighting or confirms (`confirm: true`) that it is a different problem.
 Nothing is merged or dropped for you.
 
 A task's description can be changed while it is open (not Done or Dropped), from the command line, from the page (**Edit** in the Description heading of the task page) or by an agent with its `edit_task` tool (only for tasks of its own project).
-An agent reads the description when its task first starts, so change it before the task is made ready: a task that has started keeps the description it started with, and Switch says so.
-The same tool changes the title, the model, the type and the dependencies of a task of the agent's project, under the rules of `switch task edit` (the type only until the task first starts, the title's limit, no circle of dependencies).
-An agent reads its project's tasks with its `task_list` tool (the open ones, or all with `closed`) and one in full with `task_read`, as `switch task list` and `switch task show` print them: it never needs the `switch` command for them.
-When you ask it to, in the task's description or in an answer, an agent makes a Backlog task of its project Ready with its `ready_task` tool, as `switch task ready` does, and closes one as Done or as Dropped with `close_task` (`drop: true`), as `switch task close [--drop]` does.
+An agent reads the description when its task first starts, so change it before the task is made ready: a task that has started keeps the description it started with, and attn says so.
+The same tool changes the title, the model, the type and the dependencies of a task of the agent's project, under the rules of `attn task edit` (the type only until the task first starts, the title's limit, no circle of dependencies).
+An agent reads its project's tasks with its `task_list` tool (the open ones, or all with `closed`) and one in full with `task_read`, as `attn task list` and `attn task show` print them: it never needs the `attn` command for them.
+When you ask it to, in the task's description or in an answer, an agent makes a Backlog task of its project Ready with its `ready_task` tool, as `attn task ready` does, and closes one as Done or as Dropped with `close_task` (`drop: true`), as `attn task close [--drop]` does.
 Both refuse a task of another project and the agent's own task, and `close_task` refuses a task an agent is working on; each tool's description tells the agent to use it only when you asked for it, and its reply tells it to mention what it did in its ask.
 
 ```bash
-switch task edit 2 --description "Add a --json option to task list"   # Task 2's description changed.
-switch task edit 2 --description-file task.md                          # or from a file (--description-file -: standard input)
+attn task edit 2 --description "Add a --json option to task list"   # Task 2's description changed.
+attn task edit 2 --description-file task.md                          # or from a file (--description-file -: standard input)
 ```
 
 A task can have a **title**: a short name, one line of at most 80 characters, shown on its card on the board and wherever tasks are listed.
@@ -185,15 +193,15 @@ The agent of a titled task reads the title above the description when it first s
 An agent always gives a title to the tasks it creates and the problems it files: `title` is required by `create_task` and `file_triage`.
 
 ```bash
-switch task create --type builder --title "JSON output for task list" "Add a --json option to task list, printing one object per task."
-switch task list                                       # default#3  ready  [👷 builder] JSON output for task list
-switch task show 3                                     # Title: JSON output for task list
-switch task edit 3 --title "task list --json"          # Task 3 is titled "task list --json" now.
-switch task edit 3 --no-title                          # Task 3 has no title now: it is named by the first line of its description.
+attn task create --type builder --title "JSON output for task list" "Add a --json option to task list, printing one object per task."
+attn task list                                       # default#3  ready  [👷 builder] JSON output for task list
+attn task show 3                                     # Title: JSON output for task list
+attn task edit 3 --title "task list --json"          # Task 3 is titled "task list --json" now.
+attn task edit 3 --no-title                          # Task 3 has no title now: it is named by the first line of its description.
 ```
 
 A task can have a **type**, which says what kind of work it is: it chooses the routine its agent follows and what the agent must hand back.
-Types are built into Switch, the same for every project.
+Types are built into attn, the same for every project.
 There are five:
 
 - `builder`: plan, build with tests, open a pull request, make it green and mergeable; it hands back a pull request and works in a worktree on its own branch, so it is refused in a directory that is not in a git repository.
@@ -227,22 +235,22 @@ Every task has a type: `task create` without `--type` is refused with the list o
 There is no default and no "None".
 
 ```bash
-switch task create --type builder "Add a --json option"  # Created task default#5 (ready, builder) in /work/app
-switch task create --type investigator "Why is the test suite slow?"  # Created task default#6 (ready, investigator) in /work/app
-switch task create --type designer "Design tags for tasks"  # Created task default#7 (ready, designer) in /work/app
-switch task create --type lead "Add a --json option to task list"  # Created task default#8 (ready, lead) in /work/app
-switch task create --type nonsense "x"                   # "nonsense" is not a type of task. The types are: builder, fixer, investigator, designer, lead.
-switch task create --type feature "x"                    # "feature" is no longer a type of task: it was renamed "builder". The types are: …
-switch task list                                         # default#5  ready  [👷 builder] Add a --json option
-switch task show 5                                       # Type: 👷 builder
-switch task edit 5 --type fixer                          # Task 5 is a fixer task now.
-switch task edit 5 --type builder                        # Task 5 is a builder task now.
+attn task create --type builder "Add a --json option"  # Created task default#5 (ready, builder) in /work/app
+attn task create --type investigator "Why is the test suite slow?"  # Created task default#6 (ready, investigator) in /work/app
+attn task create --type designer "Design tags for tasks"  # Created task default#7 (ready, designer) in /work/app
+attn task create --type lead "Add a --json option to task list"  # Created task default#8 (ready, lead) in /work/app
+attn task create --type nonsense "x"                   # "nonsense" is not a type of task. The types are: builder, fixer, investigator, designer, lead.
+attn task create --type feature "x"                    # "feature" is no longer a type of task: it was renamed "builder". The types are: …
+attn task list                                         # default#5  ready  [👷 builder] Add a --json option
+attn task show 5                                       # Type: 👷 builder
+attn task edit 5 --type fixer                          # Task 5 is a fixer task now.
+attn task edit 5 --type builder                        # Task 5 is a builder task now.
 ```
 
 The type can be changed until the task first starts, never removed; after that `task edit --type` is refused (`Task 5 has started, so its type can no longer change: …`).
 An agent gives a type to every task it creates with `create_task` and every problem it files with `file_triage`.
-A task from before types got one when Switch upgraded its store: `builder` if it had worked on a branch or registered a pull request, `investigator` otherwise.
-Switch checks a typed task's hand-back: when the agent of a `builder` or `fixer` task hands back without having registered a pull request, that of an `investigator` without a doc `Findings` on its task, or that of a `designer` without a doc `Decision` (or one whose title starts with `ADR`) on its task, the hand-back is refused and the agent is told what is missing, so you are not disturbed for it.
+A task from before types got one when attn upgraded its store: `builder` if it had worked on a branch or registered a pull request, `investigator` otherwise.
+Attn checks a typed task's hand-back: when the agent of a `builder` or `fixer` task hands back without having registered a pull request, that of an `investigator` without a doc `Findings` on its task, or that of a `designer` without a doc `Decision` (or one whose title starts with `ADR`) on its task, the hand-back is refused and the agent is told what is missing, so you are not disturbed for it.
 A `lead`'s hand-back is refused in the same way while its task has no doc `Brief`.
 An investigator's or a designer's agent that registers a pull request is refused too.
 A lead's is refused too.
@@ -256,31 +264,31 @@ Nothing is released or dropped for you: a Backlog task stays in the backlog what
 Tasks of different projects can depend on each other.
 
 ```bash
-switch task create --backlog --type builder "Add the store"        # Created task default#3 (backlog, builder) in /work/app
-switch task create --depends-on 3 --type builder "Add the command" # Created task default#4 (ready, builder) in /work/app
+attn task create --backlog --type builder "Add the store"        # Created task default#3 (backlog, builder) in /work/app
+attn task create --depends-on 3 --type builder "Add the command" # Created task default#4 (ready, builder) in /work/app
                                                     # Depends on: default#3 (backlog)
-switch task list                                    # default#4  ready  [👷 builder] Add the command  (depends on default#3)
-switch task show 4                                  # Depends on: default#3 (backlog)
+attn task list                                    # default#4  ready  [👷 builder] Add the command  (depends on default#3)
+attn task show 4                                  # Depends on: default#3 (backlog)
                                                     # Held: waiting for default#3 to be Done.
-switch task show 3                                  # Needed by: default#4 (ready)
-switch task edit 4 --depends-on 3,2                 # replaces the list (any open task)
-switch task edit 4 --no-depends-on                  # clears it: Task 4 depends on nothing now.
+attn task show 3                                  # Needed by: default#4 (ready)
+attn task edit 4 --depends-on 3,2                 # replaces the list (any open task)
+attn task edit 4 --no-depends-on                  # clears it: Task 4 depends on nothing now.
 ```
 
 `--depends-on` takes task numbers separated by commas.
 Refused, with nothing changed: a task that does not exist, a task depending on itself, and a dependency that would close a circle (`That would close a circle: default#3 depends on default#4, which depends on default#3.`).
-`switch task list` names, on a held task's line, the tasks it still waits for; `switch task show` lists every dependency with its state, and says in words when one was dropped.
+`attn task list` names, on a held task's line, the tasks it still waits for; `attn task show` lists every dependency with its state, and says in words when one was dropped.
 The page shows and sets the same (see The board and The task page, below).
 
-A longer description can come from a file, or from standard input with `--file -`; it is stored as written (line breaks kept, trimmed at both ends), and `switch task list` shows its first non-empty line without a leading `#`.
+A longer description can come from a file, or from standard input with `--file -`; it is stored as written (line breaks kept, trimmed at both ends), and `attn task list` shows its first non-empty line without a leading `#`.
 Give either text or `--file`, not both; a missing file or an empty one is refused:
 
 ```bash
-switch task create --type builder --file task.md
-cat task.md | switch task create --type builder --file -
+attn task create --type builder --file task.md
+cat task.md | attn task create --type builder --file -
 ```
 
-`switch task show <task-id>` prints everything about one task:
+`attn task show <task-id>` prints everything about one task:
 
 - its state and when it was created
 - its project
@@ -298,24 +306,24 @@ cat task.md | switch task create --type builder --file -
   - every ask with its kind and your answer, an unanswered one marked `(waiting for your answer)`
   - the messages you sent as context, under `Your message`
   - the agent's notes, under `Note from the agent`
-  - Switch's own lines, under `Switch` (`Paused by you`)
+  - Attn's own lines, under `attn` (`Paused by you`)
 
 An answer or message the agent does not have yet is marked `(not handed over yet)`; a message it has says `(handed over at <time>)`.
 
 Every ask says what the agent wants from you, its kind: `question` (it needs a decision or information), `plan` (a plan waits for your approval) or `handback` (the work is finished: please check it).
 A fourth kind, `waiting`, asks nothing of you: a lead ends its turn on it while it waits for its slices, and it is in no list of what waits for you.
 The agent chooses it when it asks; it never changes.
-`switch ask list` shows it after the ask's name (`Ask 3-2 · plan · task default#3 · …`), and so do `switch ask show` and `switch task show`; the page shows it as a small label on the Attention screen and the task page.
+`attn ask list` shows it after the ask's name (`Ask 3-2 · plan · task default#3 · …`), and so do `attn ask show` and `attn task show`; the page shows it as a small label on the Attention screen and the task page.
 Asks recorded before kinds existed show as `question`.
-`switch ask list --kind <kind>` lists only the asks of one kind (`switch ask list --kind plan`: every plan waiting for approval), and says `No open plan asks.` when there is none; a word that is not a kind is refused.
+`attn ask list --kind <kind>` lists only the asks of one kind (`attn ask list --kind plan`: every plan waiting for approval), and says `No open plan asks.` when there is none; a word that is not a kind is refused.
 On the page, the Attention screen has the same choice (below).
 
-`switch ask show <ask>` prints one ask: its kind, its task with its state, when it was asked, the question, then your answer, `Waiting for your answer.` while the task is in Attention, or `Never answered.`
+`attn ask show <ask>` prints one ask: its kind, its task with its state, when it was asked, the question, then your answer, `Waiting for your answer.` while the task is in Attention, or `Never answered.`
 
-Task commands are grouped under `switch task` and ask commands under `switch ask`.
-The old top-level names (`switch create`, `switch tasks`, `switch answer`, …) are refused with the command that replaces them, and so is `switch ask answer`, replaced by `switch task tell`.
+Task commands are grouped under `attn task` and ask commands under `attn ask`.
+The old top-level names (`attn create`, `attn tasks`, `attn answer`, …) are refused with the command that replaces them, and so is `attn ask answer`, replaced by `attn task tell`.
 
-You talk to a task, never to a question: `switch task tell <task-id> "<text>"`.
+You talk to a task, never to a question: `attn task tell <task-id> "<text>"`.
 What the message is depends on the task's situation when you send it, and the command says which in one line:
 
 | The task is … | The message … | `task tell` says |
@@ -335,34 +343,34 @@ One that arrives too late, when the agent has no action left before its run ends
 Kept messages are given the same way at the start of the agent's next run, after its description (first start), your answer (resume) or the notice that its run was interrupted (retry).
 Each message reaches the agent under a line saying it is from you and not an answer to a question.
 
-`switch task tell <task-id> --now "<text>"` (or with `--file`) does interrupt it.
+`attn task tell <task-id> --now "<text>"` (or with `--file`) does interrupt it.
 The daemon sees the message within about two seconds, cancels what the agent is doing (a running command is killed, a half-written answer dropped) and hands the message over; the agent carries on in the same run, knowing you stopped it on purpose, and the task stays Doing.
 Use it when the agent is going the wrong way or is waiting for something pointless; use a plain message for a remark, which should not kill a long build.
 Messages not taken yet go with it, in the order you sent them.
 Urgent messages the daemon sees together cause one interrupt; one sent a moment later interrupts again.
 If the action cannot be stopped within five seconds, the daemon stops the agent and at once starts another that continues its session with the message.
 With no agent working, `--now` changes nothing and the command says so: `No agent is working on demo#4, so --now changed nothing.` It does not go with `--pick` or `--recommended`.
-`switch task show` marks the message `Your urgent message`.
+`attn task show` marks the message `Your urgent message`.
 
 An agent can also speak without stopping, with its `note` tool: to say what it understood of a message you sent while it worked, or to report a milestone its task asked to be told about.
-A note is a line in the task's conversation (`switch task show`, and the task page) and nothing else: the agent carries on, the task's state does not change, no notification is sent, and nothing waits for you.
+A note is a line in the task's conversation (`attn task show`, and the task page) and nothing else: the agent carries on, the task's state does not change, no notification is sent, and nothing waits for you.
 Questions and the final report still come as asks, and an agent that ends its turn after only a note has failed (`exited without asking`).
 A note is at most 2,000 characters, and a task has at most 50.
 A `lead` task may have 500, since it notes each step of its scoping, each slice it releases and each answer it gives a slice.
 
-`switch task pause <task-id>` halts a working agent without saying why: `Pausing demo#4.`
+`attn task pause <task-id>` halts a working agent without saying why: `Pausing demo#4.`
 Within about two seconds the daemon cancels what the agent is doing (commands it runs in the background are killed too) and ends the run; the task goes to Attention with the line `Paused by you`, which is not a failure and sends no notification.
-`switch ask list` shows it, without an ask's name (`demo#4: Paused by you · Add a --json option`; `--kind` leaves it out), and so do the Attention screen and the task page.
-It stays paused, through restarts of the daemon, until your next message (`switch task tell`, or the page), which resumes the agent in its session with the messages it does not have yet; or close it, as any task in Attention.
+`attn ask list` shows it, without an ask's name (`demo#4: Paused by you · Add a --json option`; `--kind` leaves it out), and so do the Attention screen and the task page.
+It stays paused, through restarts of the daemon, until your next message (`attn task tell`, or the page), which resumes the agent in its session with the messages it does not have yet; or close it, as any task in Attention.
 If the agent asks a question at that instant, the question wins and the task waits on it instead.
 With no agent working, pausing is refused and nothing changes: `demo#4 is in attention, no agent is working.`
 
 When the agent needs a choice, it can attach decisions to its ask: up to 5, each with 2 to 4 options and, if it recommends one, that one marked.
-`switch ask list` says how many there are (`(2 decisions: switch ask show 3-1)`); `switch ask show` and `switch task show` print them numbered:
+`attn ask list` says how many there are (`(2 decisions: attn ask show 3-1)`); `attn ask show` and `attn task show` print them numbered:
 
 ```
 1. How the agent is nudged
-   1) Switch answers the open ask itself (recommended)
+   1) attn answers the open ask itself (recommended)
       No schema change; reuses the answer path.
    2) A new nudge concept
 
@@ -375,12 +383,12 @@ Answer by picking one option number per decision, in order, or accept every reco
 Text or `--file` beside them is a comment:
 
 ```bash
-switch task tell 3 --pick 1,1
-switch task tell 3 --pick 1,1 "and log each nudge"
-switch task tell 3 --recommended
+attn task tell 3 --pick 1,1
+attn task tell 3 --pick 1,1 "and log each nudge"
+attn task tell 3 --recommended
 ```
 
-The agent gets your choices as plain sentences (`1. How the agent is nudged: Switch answers the open ask itself`, then `Comment: …`), and `task tell` prints them, so you see at once what you picked.
+The agent gets your choices as plain sentences (`1. How the agent is nudged: Attn answers the open ask itself`, then `Comment: …`), and `task tell` prints them, so you see at once what you picked.
 Nothing is chosen unless you choose it, and you can always answer in your own words instead.
 Picks that do not fit the question, or sent to a task that is not waiting on one, are refused.
 The page shows the same decisions as groups to choose from (below, under the Attention screen).
@@ -389,32 +397,32 @@ A longer message, too, can come from a file or standard input; line breaks are k
 Give either text or `--file`, not both:
 
 ```bash
-switch task tell 1 --file answer.txt
-echo "thanks" | switch task tell 1 --file -
+attn task tell 1 --file answer.txt
+echo "thanks" | attn task tell 1 --file -
 ```
 
-`switch task create --dir <path> "<description>"` puts the task's agent in `<path>` instead; a relative path is taken from where you run the command.
+`attn task create --dir <path> "<description>"` puts the task's agent in `<path>` instead; a relative path is taken from where you run the command.
 The directory must exist, or `task create` refuses.
 If it has been removed by the time the agent is about to start or resume, the task ends Failed (`working directory not found: <path>`).
-Tasks created before Switch recorded directories run where the daemon was started.
+Tasks created before attn recorded directories run where the daemon was started.
 
 ### The page
 
-The daemon serves a page in your browser at `http://127.0.0.1:4747`; `switch status` prints the address (`Page: …`).
+The daemon serves a page in your browser at `http://127.0.0.1:4747`; `attn status` prints the address (`Page: …`).
 It has five screens named in its header:
 
 - the board (below), which is the first one and leads to each task's own page
 - Attention (below), where you answer
 - Docs (below), where you read and write a project's docs
 - Projects (below), where you add, rename, archive and delete projects
-- Status, which shows what `switch status` shows: the daemon's data directory, the build it runs, since when, and how many open tasks are in each state
+- Status, which shows what `attn status` shows: the daemon's data directory, the build it runs, since when, and how many open tasks are in each state
 
 It keeps itself up to date: a task created or changed from the command line, or by an agent, shows within a few seconds without reloading.
 A mark in the header says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back.
 After an upgrade an open page reloads itself.
 
-- `SWITCH_PORT=<port>` (set where you run `switch start`) serves the page on another port.
-- If the port is taken, the daemon still starts and runs agents without the page, and says why: `Page not available: port 4747 is in use`, in `switch start`, `switch status` and its log.
+- `ATTN_PORT=<port>` (set where you run `attn start`) serves the page on another port.
+- If the port is taken, the daemon still starts and runs agents without the page, and says why: `Page not available: port 4747 is in use`, in `attn start`, `attn status` and its log.
 - The page is reachable only as `127.0.0.1` or `localhost` on this machine, and refuses requests made by other sites.
   Other users of the same machine can reach it.
 
@@ -433,7 +441,7 @@ The card of a task with an approved pull request also says where it is in its me
 - **Show closed** adds two columns, Done and Dropped.
 - The choices are part of the address (`http://127.0.0.1:4747/?project=demo&type=builder&closed=1`), so a view can be bookmarked.
 
-**New task** opens a form in a pop-up over the board (the board dimmed behind, not moved; ✕, Esc or Cancel close it, a click outside does not), what `switch task create` takes:
+**New task** opens a form in a pop-up over the board (the board dimmed behind, not moved; ✕, Esc or Cancel close it, a click outside does not), what `attn task create` takes:
 
 - **Title**, optional: a short name for the card, at most 80 characters.
 - **Description**, Markdown, in a large box.
@@ -455,17 +463,17 @@ Once created, the task is on the board.
 
 Each card's **⋯** menu opens the task's actions in the card, one under the other, only those that apply to its state; the task page (below) has the same actions, grouped by what they do, and where each is there is said after it:
 
-- **Make ready** (Backlog): `switch task ready`.
+- **Make ready** (Backlog): `attn task ready`.
   On the task page: the filled button at the top of the rail.
-- **Close as done** and **Drop** (any state no agent works in: Backlog, Ready, Attention, Failed): `switch task close [--drop]`, each after a confirmation.
+- **Close as done** and **Drop** (any state no agent works in: Backlog, Ready, Attention, Failed): `attn task close [--drop]`, each after a confirmation.
   On the task page: two quiet buttons under the next step, Drop in red text, each confirming under itself.
-- **Retry** and **Retry from scratch** (Failed): `switch task retry [--fresh]`.
+- **Retry** and **Retry from scratch** (Failed): `attn task retry [--fresh]`.
   On the task page: Retry is the filled button at the top of the rail, Retry from scratch a quiet one beside it.
-- **Move to project…** (any state, when another active project exists): `switch task move`, choosing the project.
+- **Move to project…** (any state, when another active project exists): `attn task move`, choosing the project.
   On the task page: the ✎ beside **Project** in the details.
-- **Change model…** (any open state: Backlog, Ready, Doing, Attention, Failed): `switch task edit --model`, typing the model's name; an emptied field goes back to the default.
+- **Change model…** (any open state: Backlog, Ready, Doing, Attention, Failed): `attn task edit --model`, typing the model's name; an emptied field goes back to the default.
   On the task page: the ✎ beside **Model** in the details.
-- **Change type…** (Backlog): `switch task edit --type`, choosing one of the types; a task that has already started once is refused as the daemon says.
+- **Change type…** (Backlog): `attn task edit --type`, choosing one of the types; a task that has already started once is refused as the daemon says.
   On the task page: the ✎ beside **Type** in the details.
 
 After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said.
@@ -482,7 +490,7 @@ Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/
 On a window at least 1024px wide the page has two columns.
 The main column, on the left, holds the heading (the task's name, state, the mark **✓ Approved** when its pull requests are approved, its type when it has one, the triage badge, time in that state, and under them the task's title, as on the board, with a ✎ beside it while the task is open, which opens a box to change it, emptied to remove it), the callout, the description and the conversation.
 A rail about 20rem wide on the right stays in view while the page scrolls (and scrolls by itself when taller than the window), and holds the actions, the details, the dependencies (while the task is open, or when it has any), the pull requests and the docs (each when it has any).
-The browser tab's title names the task too: `(2) demo#12 Fruit · Switch` (the number of asks waiting stays in front; other screens say `Switch`).
+The browser tab's title names the task too: `(2) demo#12 Fruit · attn` (the number of asks waiting stays in front; other screens say `attn`).
 Below 1024px there is one column: heading and callout, the actions, then everything else of the rail folded in one closed **Details**, then the description and the conversation.
 
 The details show:
@@ -518,7 +526,7 @@ A number that is not a task says "No such task".
 At the top of the rail are the task's actions, grouped: the next step as one filled button (**Make ready** in Backlog, **Retry** with **Retry from scratch** beside it when Failed; the other states have none), then **Close as done** and **Drop** where they apply; the confirmation opens under the button pressed, and a refusal shows beside what was attempted.
 A description taller than about twelve lines can be clipped to that height, with a fade at its lower edge and **Show all** (open, the button says **Show less**); a shorter one has neither.
 It is open while the task is in Backlog or Ready and nothing has been said on it yet, and clipped once the task has a conversation (an ask, or a pause) or is in any other state; the button's choice holds while the page stays open and is not remembered.
-While the task is open, **Edit**, at the right of the Description heading (so a long description need not be scrolled), opens the whole text in a box, saved as `switch task edit --description` does; a blank one is refused and what you typed stays.
+While the task is open, **Edit**, at the right of the Description heading (so a long description need not be scrolled), opens the whole text in a box, saved as `attn task edit --description` does; a blank one is refused and what you typed stays.
 **Add dependency**, under the dependencies, takes task names as the New task form does, with the same suggestions (without the task itself and those it already depends on), and **Remove** beside a dependency takes it off at once, without a confirmation: a Ready task held by it alone starts.
 Each changes only the tasks it names, so a dependency set meanwhile in the terminal stays; a refusal (an unknown task, itself, a circle) is shown as said.
 While the task is open, its message box is in the callout or above the conversation (below).
@@ -529,13 +537,13 @@ A task's page shows its whole conversation, newest first (**Newest first ↓** a
 
 - the agent's questions, on white, with their kind as a small label; the open one is in the callout, under the heading, marked "Waiting for you"; one the task left without an answer says "Never answered";
 - the agent's notes, lighter, with nothing to answer;
-- your messages, on a tinted background with a left edge: "answer to ask 3-1" when one answered a question, "sent now" when it cut in, and whether the agent has it: "not handed over yet", or "handed over at 14:02" (an answer says "handed over" with no time, as Switch knows only that the run carrying it has started);
-- Switch's lines, such as "Paused by you".
+- your messages, on a tinted background with a left edge: "answer to ask 3-1" when one answered a question, "sent now" when it cut in, and whether the agent has it: "not handed over yet", or "handed over at 14:02" (an answer says "handed over" with no time, as attn knows only that the run carrying it has started);
+- Attn's lines, such as "Paused by you".
 
 The latest question is shown in full; older answered ones are one line each (kind, the question's first line, when), their answers folded with them: a click opens one (**Fold** closes it again), **Expand all** opens them all and **Collapse** folds them again.
 Times are relative ("2 h ago"), the exact time on hover.
 
-Every open task has one message box, the same as `switch task tell`: in the callout under the heading while a question waits or the task is paused, above the conversation otherwise.
+Every open task has one message box, the same as `attn task tell`: in the callout under the heading while a question waits or the task is paused, above the conversation otherwise.
 Its hint says what sending will do, from the task's situation as the daemon reads it:
 
 | The task is … | The hint says |
@@ -546,7 +554,7 @@ Its hint says what sending will do, from the task's situation as the daemon read
 | Backlog, Ready, Failed, or being paused | Kept until the agent next runs |
 
 **Send** (or Cmd+Enter, Ctrl+Enter) sends it.
-While the agent works, two more buttons, neither asking for confirmation: **Send now**, which is `switch task tell --now` (the agent's action is stopped and it gets your message at once; the task stays Doing), and **Pause**, which is `switch task pause` (the box says "Pausing…" until the agent has stopped, then "Paused by you" appears and the task waits under Attention).
+While the agent works, two more buttons, neither asking for confirmation: **Send now**, which is `attn task tell --now` (the agent's action is stopped and it gets your message at once; the task stays Doing), and **Pause**, which is `attn task pause` (the box says "Pausing…" until the agent has stopped, then "Paused by you" appears and the task waits under Attention).
 With a question open, the task's docs are named above the box, in the callout, as links ("Docs: Plan · Findings"; nothing when it has none), each opening the doc in the viewer over the page, and what you typed in the box is still there when you close it.
 With a question open, **Approve** and **Close task** are there, and the question's decisions, as on the Attention screen (below); a paused task has **Close task** too.
 What you type stays in the box while the page follows the task, even when its situation changes under it and the box moves; it is emptied only once sent (Approve sends `Approved.` and leaves it).
@@ -566,13 +574,13 @@ A paused task shows `Paused by you` in place of a question, has no kind (it is u
 
 Under each ask:
 
-- The message box, saying "Answers the question above", and **Send**: what `switch task tell` does, sending your text to the task.
+- The message box, saying "Answers the question above", and **Send**: what `attn task tell` does, sending your text to the task.
   Waiting on this ask, the task takes it as the answer: it goes back to Ready and the daemon resumes its agent with your text.
   (If the ask was answered elsewhere meanwhile, your text is kept for the agent's next run instead.)
 - **Approve** sends the answer `Approved.` without typing it.
-- **Close task** closes the task as Done, as `switch task close` does, after you confirm (**Close as Done**, or **Cancel**).
+- **Close task** closes the task as Done, as `attn task close` does, after you confirm (**Close as Done**, or **Cancel**).
   The ask stays unanswered and the agent is not resumed.
-- On a hand-back, each open pull request of the task not yet approved is shown (`acme/fruit#8`, a link) with **Approve PR at abc1234**: what `switch task approve --pr 8` does, the same as the button on the task page (see Approving a pull request, below).
+- On a hand-back, each open pull request of the task not yet approved is shown (`acme/fruit#8`, a link) with **Approve PR at abc1234**: what `attn task approve --pr 8` does, the same as the button on the task page (see Approving a pull request, below).
   Once every open pull request of the task is approved it waits to merge, not for you, and leaves the queue.
   A refusal, such as a head that moved since, is shown under the ask.
 
@@ -589,11 +597,11 @@ When the ask carries decisions, they come first in that box, and you answer by c
 - **Approve** is not there on such an ask: it would not say which options you mean.
   **Close task** is unchanged.
 
-The agent gets the same plain sentences as from `switch task tell --pick` (`1. How the agent is nudged: Switch answers the open ask itself`, then `Comment: …`), and the task page shows them as your answer.
+The agent gets the same plain sentences as from `attn task tell --pick` (`1. How the agent is nudged: Attn answers the open ask itself`, then `Comment: …`), and the task page shows them as your answer.
 If the task has asked something else since your screen was drawn, the choices are refused and nothing is sent.
 
 After any of these the ask leaves the queue and the next one is in place, without reloading.
-The header shows how many asks and paused tasks wait on every screen, `Attention (2)`, and the browser tab's title starts with it, `(2) Switch`, so a tab left in the background says when it is your turn.
+The header shows how many asks and paused tasks wait on every screen, `Attention (2)`, and the browser tab's title starts with it, `(2) attn`, so a tab left in the background says when it is your turn.
 A new ask appears within a few seconds; an ask answered from the command line disappears by itself.
 
 When the daemon refuses, the page says why under the box, in the words of the command line (`Ask 3-1 is already answered.`, `An agent is working on task 3; it can be closed once the agent hands it back.`), and what you typed stays.
@@ -603,25 +611,25 @@ Answering resumes an agent that runs with full permissions, so the daemon takes 
 ### Projects
 
 Every task belongs to one project.
-Switch starts with one, `default`, and a task created without `--project` goes there.
+Attn starts with one, `default`, and a task created without `--project` goes there.
 A task keeps its number for life, across projects; lists show it with its project, `switch#4`, and commands take the bare number.
 
 ```bash
-switch project add switch            # Added project switch.
-switch task create --project switch --type builder "Add a --json option"
+attn project add switch            # Added project switch.
+attn task create --project switch --type builder "Add a --json option"
                                      # Created task switch#3 (ready, builder) in /work/app
-switch task list                     # every active project's open tasks
-switch task list --project switch    # that project's only
-switch task move 3 default           # Moved task 3 to default (was switch).
-switch project list                  # default  2 open
+attn task list                     # every active project's open tasks
+attn task list --project switch    # that project's only
+attn task move 3 default           # Moved task 3 to default (was switch).
+attn project list                  # default  2 open
                                      # switch   0 open
-switch project rename default inbox  # the default keeps its role under the new name
+attn project rename default inbox  # the default keeps its role under the new name
 ```
 
 - A name is 1 to 32 lowercase letters, digits and hyphens, unique among all projects, archived ones included.
 - `task move` works in any state, even while an agent runs: only the project changes; number, branch, worktree, log and asks stay.
   Moving into an archived project is refused.
-- `project archive <name>` hides a project with no open task (only Done and Dropped ones) from `project list` and its tasks from `switch task list`; `project list --all` and `task list --all` still show them, and `project restore <name>` brings it back.
+- `project archive <name>` hides a project with no open task (only Done and Dropped ones) from `project list` and its tasks from `attn task list`; `project list --all` and `task list --all` still show them, and `project restore <name>` brings it back.
   Creating a task in an archived project is refused.
 - `project remove <name>` deletes a project that has no task and no doc at all; one with history can only be archived.
 - The default project can be renamed, never archived or removed.
@@ -631,43 +639,43 @@ The daemon runs Ready tasks from every project the same way; its log still says 
 ### Projects in the page
 
 **Projects** in the header opens `http://127.0.0.1:4747/projects`: every project, the active ones first (each with its number of open tasks and links to its board and its docs), then the archived ones.
-Each action is the `switch project` command of the same name, with the same rules and the same refusals, shown as said:
+Each action is the `attn project` command of the same name, with the same rules and the same refusals, shown as said:
 
-- **Add project**, with a name typed in the box above the list: `switch project add`.
-- **Rename…**: `switch project rename`, also for the default project and for an archived one.
-- **Archive** (asks you to confirm): `switch project archive`; refused while the project has an open task.
+- **Add project**, with a name typed in the box above the list: `attn project add`.
+- **Rename…**: `attn project rename`, also for the default project and for an archived one.
+- **Archive** (asks you to confirm): `attn project archive`; refused while the project has an open task.
   Close its tasks or move them first, with **Move to project…** on a card's menu or the ✎ beside Project on the task page.
-- **Restore**, on an archived project: `switch project restore`.
-- **Delete** (asks you to confirm): `switch project remove`; only a project with no task and no doc can be deleted, any other is refused and can be archived instead.
+- **Restore**, on an archived project: `attn project restore`.
+- **Delete** (asks you to confirm): `attn project remove`; only a project with no task and no doc can be deleted, any other is refused and can be archived instead.
 
 The default project offers only **Rename…**.
 A board or docs address that names a renamed or deleted project (`/?project=old-name`) no longer finds it.
 
 ### Docs
 
-A doc is a titled Markdown text kept in Switch's database (never as a file).
+A doc is a titled Markdown text kept in attn's database (never as a file).
 It belongs to a project: either among the project's own docs (rules, context, notes for every task), or attached to one of its tasks (a plan, a report).
 Docs have a number of their own, like tasks.
 
 ```bash
-switch doc add --project demo --title "House rules" --file rules.md   # Added doc 1 to demo.
-cat notes.md | switch doc add --task 4 --title "Notes" --file -        # Added doc 2 to demo#4.
-switch doc list --project demo     # 1  House rules  demo    2026-11-27 14:02
+attn doc add --project demo --title "House rules" --file rules.md   # Added doc 1 to demo.
+cat notes.md | attn doc add --task 4 --title "Notes" --file -        # Added doc 2 to demo#4.
+attn doc list --project demo     # 1  House rules  demo    2026-11-27 14:02
                                    # 2  Notes        demo#4  2026-11-27 14:05
-switch doc show 1                  # the title, where it belongs, who last wrote it, then the text
-switch doc edit 1 --title "Rules" --file rules-v2.md                  # either option, or both
-switch doc remove 2
+attn doc show 1                  # the title, where it belongs, who last wrote it, then the text
+attn doc edit 1 --title "Rules" --file rules-v2.md                  # either option, or both
+attn doc remove 2
 ```
 
 A project's own docs can be sorted into folders, so that decisions, a roadmap and notes are not one flat list:
 
 ```bash
-switch doc add --project demo --folder adr --title "0001 Stack" --file stack.md
-switch doc list --project demo     # 1  House rules     demo
+attn doc add --project demo --folder adr --title "0001 Stack" --file stack.md
+attn doc list --project demo     # 1  House rules     demo
                                    # 3  adr/0001 Stack  demo
-switch doc list --project demo --folder adr                           # that folder only
-switch doc edit 3 --folder decisions                                  # move it to another folder
-switch doc edit 3 --no-folder                                         # take it out of its folder
+attn doc list --project demo --folder adr                           # that folder only
+attn doc edit 3 --folder decisions                                  # move it to another folder
+attn doc edit 3 --no-folder                                         # take it out of its folder
 ```
 
 - A folder is one name on a project doc: lower case letters, digits and dashes, up to 32, one level.
@@ -683,7 +691,7 @@ switch doc edit 3 --no-folder                                         # take it 
 - A title is one line of up to 200 characters, unique among a project's own docs and among one task's docs.
   The text is at most 200,000 characters, stored as written (trimmed at both ends).
   There is no history of earlier versions.
-- `switch task show <task-id>` lists the task's docs.
+- `attn task show <task-id>` lists the task's docs.
   A task's docs move with it to another project.
   A project that has docs cannot be removed.
 
@@ -693,7 +701,7 @@ Agents are told to put long material in a doc and keep their asks short, and to 
 
 ### Docs in the page
 
-**Docs** in the header lists a project's docs (`http://127.0.0.1:4747/docs?project=demo`; without a project, the default project's) in two groups: **Project docs**, its own, grouped by folder as `switch doc list` orders them (those in no folder first, then each folder in alphabetical order, its docs shown as `adr/0001 Stack`), and **Task docs**, those of its tasks, each beside a link straight to its task (`demo#12` and the task's first line).
+**Docs** in the header lists a project's docs (`http://127.0.0.1:4747/docs?project=demo`; without a project, the default project's) in two groups: **Project docs**, its own, grouped by folder as `attn doc list` orders them (those in no folder first, then each folder in alphabetical order, its docs shown as `adr/0001 Stack`), and **Task docs**, those of its tasks, each beside a link straight to its task (`demo#12` and the task's first line).
 Both are most recently written first, each with how long ago and whether you or an agent wrote it last.
 **Project** chooses another one.
 The list follows changes by itself: a doc written by an agent or from the command line appears within a few seconds.
@@ -712,14 +720,14 @@ The list follows changes by itself: a doc written by an agent or from the comman
   If the doc was written by anyone else after you opened it (an agent, the command line, another tab), the page says so, and **Save** is refused rather than overwriting it: your text stays in the box to copy.
 - **Delete** asks you to confirm (**Delete doc**, or **Cancel**), then deletes the doc for good.
 
-The page refuses the same things as `switch doc` (an empty title or text, a title already taken in the same place, a project that is archived), in the same words, and keeps what you typed.
+The page refuses the same things as `attn doc` (an empty title or text, a title already taken in the same place, a project that is archived), in the same words, and keeps what you typed.
 Docs are added to tasks from the command line or by agents; the page edits and deletes them.
 Folders are set from the command line or by agents; editing a doc in the page keeps its folder.
 
 ### Tasks in a git repository
 
 When a task's directory is inside a git repository, its agent never touches your checkout.
-The daemon gives the task a worktree of its own, `$SWITCH_HOME/worktrees/task-<id>`, on a new branch `switch/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote.
+The daemon gives the task a worktree of its own, `$ATTN_HOME/worktrees/task-<id>`, on a new branch `switch/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote.
 The daemon logs `Task 4: worktree <path> on switch/task-4`.
 An `investigator` gets its worktree at the same commit but with no branch (`git worktree list` shows it `(detached HEAD)`; the daemon logs `Task 4: worktree <path> with no branch`).
 A task created in a subdirectory of the repository starts in the same subdirectory of the worktree.
@@ -729,7 +737,7 @@ When the task is closed, the daemon removes the worktree if it has no uncommitte
 The pushed branch on the remote is never touched.
 A worktree with changes, or a branch with unpushed commits, is kept, and the daemon says so.
 A worktree with no branch (an investigator's) is removed with whatever is in it, changes included: nothing in it is meant to be kept.
-A task whose worktree could not be created ends Failed (`could not create worktree: …`); a task that ran before Switch made worktrees and is resumed in a repository gets one, and if its session is not found there, `switch task retry <id> --fresh` starts it over.
+A task whose worktree could not be created ends Failed (`could not create worktree: …`); a task that ran before attn made worktrees and is resumed in a repository gets one, and if its session is not found there, `attn task retry <id> --fresh` starts it over.
 
 An answered task goes back to Ready and is resumed before any task not yet started, even if you answered while the daemon was stopped.
 
@@ -739,9 +747,9 @@ An agent in Doing is quiet until it asks or opens a pull request.
 To see what it is doing, from a second terminal:
 
 ```bash
-switch task watch 1            # what the agent says, each action it takes, how each run ends; stays open while the task is Doing
-switch task watch 1 --all      # from the task's first run, not its last
-switch task watch 1 --follow   # stay open even when the task is not working, waiting for the next run
+attn task watch 1            # what the agent says, each action it takes, how each run ends; stays open while the task is Doing
+attn task watch 1 --all      # from the task's first run, not its last
+attn task watch 1 --follow   # stay open even when the task is not working, waiting for the next run
 ```
 
 It reads the task's log (`logs/task-<id>.log` in the data directory) and prints it in a readable form: the agent's text, one line per action (the command, the file, the question), the result of an action only when it failed, and where each run starts and ends, with its duration and cost.
@@ -752,46 +760,46 @@ Ctrl-C leaves it; it never changes the task or the agent.
 Colours are used only on a terminal.
 
 An agent that ends its turn without calling `ask` (the one thing it must not do) does not fail its task at once: the daemon resumes its session itself, with a prompt saying what happened, and the task stays Doing.
-The daemon logs `Task 4: exited without asking, retried automatically (1 of 2)`, and the task's conversation (`switch task show`, the task page) gets the line `The agent stopped without asking; Switch resumed it (1 of 2).`
+The daemon logs `Task 4: exited without asking, retried automatically (1 of 2)`, and the task's conversation (`attn task show`, the task page) gets the line `The agent stopped without asking; attn resumed it (1 of 2).`
 After 2 such retries in a row the task ends Failed (`exited without asking`) and you are notified; the count starts again once the agent asks.
 Nothing else is retried for you: an error from Claude Code, an exit code, an agent that could not start all fail the task at once.
 
 A Failed task can be put back to work:
 
 ```bash
-switch task list             # default#1  failed  …  (exit code 1)
-switch task retry 1          # Task 1 is ready again; its session will be resumed.
-switch task retry 1 --fresh  # … or start over in a new session, from the description
+attn task list             # default#1  failed  …  (exit code 1)
+attn task retry 1          # Task 1 is ready again; its session will be resumed.
+attn task retry 1 --fresh  # … or start over in a new session, from the description
 ```
 
 `task retry` resumes the agent's session with a prompt saying its previous run was interrupted, so it continues from what is already done.
 `--fresh` starts a new session instead, for when the old one cannot be resumed; the agent then does not remember earlier asks and answers.
 Only a Failed task can be retried.
 A retried task runs after tasks with a fresh answer and before tasks never started.
-Switch never retries by itself.
+Attn never retries by itself.
 
 **Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the task's directory.
 Create tasks in an empty scratch directory, never in a real project.
-Each task's agent output is in `$SWITCH_HOME/logs/task-<id>.log` (default `~/.switch/logs`).
-`switch task create --model <name>` picks the model for that task (`opus`, `sonnet`, a full id: passed to Claude Code as written, not checked); without it the model comes from your [settings](#settings), and without one Claude Code's default.
-Every run of a task, including resumes and retries, uses the task's model; `switch task show` prints it (`Model: default` when none is set).
-`switch task edit <task-id> --model <name>` changes it for an open task (Backlog, Ready, Doing, Attention or Failed), and `--default-model` clears it; the task's next run uses it.
+Each task's agent output is in `$ATTN_HOME/logs/task-<id>.log` (default `~/.attn/logs`).
+`attn task create --model <name>` picks the model for that task (`opus`, `sonnet`, a full id: passed to Claude Code as written, not checked); without it the model comes from your [settings](#settings), and without one Claude Code's default.
+Every run of a task, including resumes and retries, uses the task's model; `attn task show` prints it (`Model: default` when none is set).
+`attn task edit <task-id> --model <name>` changes it for an open task (Backlog, Ready, Doing, Attention or Failed), and `--default-model` clears it; the task's next run uses it.
 An agent already at work is not touched: it finishes its run on the model it started on, and the new one applies when the task resumes or is retried.
-A model Claude Code rejects fails the task, and `switch task list` shows Claude Code's message.
+A model Claude Code rejects fails the task, and `attn task list` shows Claude Code's message.
 
 ### Settings
 
-`switch config` sets options for yourself, or for one project with `--project <name>`.
+`attn config` sets options for yourself, or for one project with `--project <name>`.
 Values are kept in the store and read each time they are used: a change acts from the next use, with no daemon restart.
 
 ```bash
-switch config list                              # every option you can set, its value and where it comes from
-switch config set model sonnet                  # Set model to sonnet for you.
-switch config set model opus --project demo     # Set model to opus for project demo.
-switch config set model.designer opus           # the model of designer tasks
-switch config get model --project demo          # opus (project demo)
-switch config list --project demo               # model  opus  project demo
-switch config unset model --project demo        # the user's value acts again
+attn config list                              # every option you can set, its value and where it comes from
+attn config set model sonnet                  # Set model to sonnet for you.
+attn config set model opus --project demo     # Set model to opus for project demo.
+attn config set model.designer opus           # the model of designer tasks
+attn config get model --project demo          # opus (project demo)
+attn config list --project demo               # model  opus  project demo
+attn config unset model --project demo        # the user's value acts again
 ```
 
 The options:
@@ -803,23 +811,23 @@ The options:
 
 A task's model is, in order: its own (`--model`), its project's `model`, your `model.<type>` for its type, your `model`, Claude Code's default.
 It is worked out when each run starts.
-`SWITCH_MODEL`, when the daemon was started with it, replaces your stored `model` in that daemon; a project's or a type's still wins.
-`switch config list` then shows `set by SWITCH_MODEL for this daemon`, and `switch task show` too.
-`SWITCH_MAX_AGENTS` and `SWITCH_KEEP_AWAKE` do the same for `agents.max` and `keep-awake`, and `--max-agents` on `start` and `daemon` wins over `SWITCH_MAX_AGENTS`: `config list` then shows `set by --max-agents for this daemon`.
+`ATTN_MODEL`, when the daemon was started with it, replaces your stored `model` in that daemon; a project's or a type's still wins.
+`attn config list` then shows `set by ATTN_MODEL for this daemon`, and `attn task show` too.
+`ATTN_MAX_AGENTS` and `ATTN_KEEP_AWAKE` do the same for `agents.max` and `keep-awake`, and `--max-agents` on `start` and `daemon` wins over `ATTN_MAX_AGENTS`: `config list` then shows `set by --max-agents for this daemon`.
 The CLI reads that from the running daemon (`daemon.json`), not from the shell it runs in: with no daemon running, no variable acts.
 An unknown option, a level the option does not have, an empty value and an unknown project are refused.
 A project's settings are kept when it is renamed and removed with it.
 
 ### Notifications
 
-You do not have to watch `switch ask list`.
-The daemon shows a system notification when an agent asks, `Switch — task 4 needs you (ask 7)` (the label `switch ask show` takes), and when a task fails, `Switch — task 4 failed`, with the first line of the question or the failure reason (cut at 120 characters).
-It shows one too when an approval is dismissed, `Switch — task 4: approval dismissed`, with the reason.
+You do not have to watch `attn ask list`.
+The daemon shows a system notification when an agent asks, `attn — task 4 needs you (ask 7)` (the label `attn ask show` takes), and when a task fails, `attn — task 4 failed`, with the first line of the question or the failure reason (cut at 120 characters).
+It shows one too when an approval is dismissed, `attn — task 4: approval dismissed`, with the reason.
 On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default.
-Set these where you run `switch start`:
+Set these where you run `attn start`:
 
-- `SWITCH_NOTIFY_CMD=<program>` runs your program instead, with two arguments: the title and the message.
-- `SWITCH_NOTIFY=off` sends nothing.
+- `ATTN_NOTIFY_CMD=<program>` runs your program instead, with two arguments: the title and the message.
+- `ATTN_NOTIFY=off` sends nothing.
 
 A notifier that fails never affects a task; the daemon's log says so once.
 
@@ -828,20 +836,20 @@ A notifier that fails never affects a task; the daemon's log says so once.
 While at least one agent is working, the daemon keeps the Mac from going to sleep by itself (it runs `caffeinate -i -w <daemon pid>`); with no agent working, the Mac sleeps as usual.
 Only idle sleep is prevented: the display can still go dark, the screen can be locked, and a sleep you ask for still happens.
 It ends with the daemon, however the daemon ends.
-`switch status` and the Status screen say whether it is on and for how many agents.
-Set where you run `switch start`:
+`attn status` and the Status screen say whether it is on and for how many agents.
+Set where you run `attn start`:
 
-- `switch config set keep-awake off` turns it off, `on` turns it back on, with no restart.
-- `SWITCH_KEEP_AWAKE=off` turns it off in the daemon started with it, whatever is stored.
+- `attn config set keep-awake off` turns it off, `on` turns it back on, with no restart.
+- `ATTN_KEEP_AWAKE=off` turns it off in the daemon started with it, whatever is stored.
 
-Where there is no `caffeinate` (not macOS), nothing changes except that `switch status` says the Mac is not being kept awake.
+Where there is no `caffeinate` (not macOS), nothing changes except that `attn status` says the Mac is not being kept awake.
 
 ### What the agent does on a code task
 
 An agent working in a worktree follows one routine:
 
 1. It reads the repository's `CLAUDE.md` (or `README.md`) and follows it; where that is stricter than the routine, it wins.
-2. Before changing any file, it writes a plan as a doc of the task titled `Plan` (what it will change, how it will test it, what it is unsure about): `switch task show <task-id>` lists the doc, `switch doc show <doc-id>` prints it.
+2. Before changing any file, it writes a plan as a doc of the task titled `Plan` (what it will change, how it will test it, what it is unsure about): `attn task show <task-id>` lists the doc, `attn doc show <doc-id>` prints it.
    It asks for your approval, in a few lines naming the doc, only when the plan calls for it:
    - it has an open question, or a choice between options (a library, a storage format, a boundary, a name);
    - it adds a schema step or changes stored data;
@@ -875,7 +883,7 @@ An `investigator` task's agent follows a routine of its own:
    If answering needs a change to the code (a prototype, an instrumented build), it says so and asks.
 4. It writes the doc `Findings` on the task: the answer, the evidence, what is not known, a recommendation, and proposed follow-up tasks, each with a title, a type, what it depends on and two lines.
 5. When it proposes tasks, it asks you with a plan.
-   Approve, or say which to strike out or change: it then creates the approved ones in the Backlog with `create_task` (`switch task list` marks them `(from default#<n>)`).
+   Approve, or say which to strike out or change: it then creates the approved ones in the Backlog with `create_task` (`attn task list` marks them `(from default#<n>)`).
 6. It hands back, naming `Findings` and the tasks it created.
    Close the task when you are done with it: its worktree goes with it.
 
@@ -888,7 +896,7 @@ A `designer` task's agent follows a routine of its own, in the same place as an 
    If the design needs facts nobody has yet, it does not guess: it records what is known and proposes one `investigator` as its only slice.
 3. It lists the decisions in the order they constrain each other, marking the critical ones (yours) and the minor ones (it settles them and reports them).
 4. It asks the critical ones in rounds, a few at a time, as decisions with at most three options, each saying what it costs, one recommended.
-   `switch task tell <n> --recommended` takes its recommendations.
+   `attn task tell <n> --recommended` takes its recommendations.
    It never asks about slices before the decisions.
 5. It writes the doc `Decision` on the task: the context, the decisions numbered with why, what was rejected, the consequences, and the smaller points it settled.
 6. It cuts the slices (one task and one pull request each, with a type, what it depends on, what it adds and what you can do after it, and a diagram of their order) and asks you with a plan.
@@ -914,7 +922,7 @@ It adds a note to the task at each step it reaches and for each slice it release
 10. It rehearses: under each contract, the questions that slice's agent is expected to ask, answered from the Brief; those it cannot answer it asks you now.
     Then it asks you to approve the Brief (a plan).
 11. Once you approve, it creates the slices, each description being its contract and naming the doc `Brief`, and makes Ready those that depend on nothing.
-12. It waits for its slices, on an ask of kind `waiting` that is never in your queue, and Switch wakes it when a slice's agent asks, or a slice is merged, fails, or is closed or dropped by you.
+12. It waits for its slices, on an ask of kind `waiting` that is never in your queue, and attn wakes it when a slice's agent asks, or a slice is merged, fails, or is closed or dropped by you.
 13. It answers each ask, or passes it on to you, with one note per answer saying what it rests on, then waits again.
 14. After a merge it reads what was merged, revises the contracts of the slices that depend on it, and releases those whose dependencies are all Done.
     A revision that changes what was agreed comes to you first, as a plan.
@@ -924,15 +932,15 @@ It adds a note to the task at each step it reaches and for each slice it release
 ### A lead answers its slices first
 
 A task created by a lead is its slice.
-When a slice's agent asks, whatever the kind, the ask goes to the lead first: it is not in `switch ask list`, not on the Attention screen, not in the `attention` count of `switch status`, and you are not notified.
+When a slice's agent asks, whatever the kind, the ask goes to the lead first: it is not in `attn ask list`, not on the Attention screen, not in the `attention` count of `attn status`, and you are not notified.
 
 ```
-switch task list              # default#9  attention  Add the flag  (from default#8)  (with its lead default#8)
+attn task list              # default#9  attention  Add the flag  (from default#8)  (with its lead default#8)
                               # default#8  attention  [🧑‍✈️ lead] JSON output  (waiting for its slices)
-switch ask list               # No open asks.
-switch status                 # … with lead 1, leading 1
-switch task show 9            # With its lead: default#8 …; later: Answered by lead default#8: …
-switch task show 8            # Waiting for its slices; one note per answer, saying what it rests on
+attn ask list               # No open asks.
+attn status                 # … with lead 1, leading 1
+attn task show 9            # With its lead: default#8 …; later: Answered by lead default#8: …
+attn task show 8            # Waiting for its slices; one note per answer, saying what it rests on
 ```
 
 The lead reads the slice and its Brief, then:
@@ -941,15 +949,15 @@ The lead reads the slice and its Brief, then:
 - a `plan`: it approves a plan that fits the slice's contract, and passes on one that holds something the contract did not foresee.
 - a `handback`: it checks each acceptance criterion against the pull request; it sends the work back to the slice's agent when one is unmet or unproved, and otherwise passes it on with what it checked.
 
-An answer of the lead's shows as `Answered by lead default#8` in `switch task show` and `switch ask show`, and the slice's agent is told it is its lead's answer, not yours.
-An ask passed on is in your queue from then, and you are notified then: `switch ask list`, `ask show` and `task show` print `Passed on by lead default#8, who recommends:` and its recommendation above the question.
-You answer the slice directly, as any task (`switch task tell 9 …`), and the lead is told your answer the next time it is woken.
+An answer of the lead's shows as `Answered by lead default#8` in `attn task show` and `attn ask show`, and the slice's agent is told it is its lead's answer, not yours.
+An ask passed on is in your queue from then, and you are notified then: `attn ask list`, `ask show` and `task show` print `Passed on by lead default#8, who recommends:` and its recommendation above the question.
+You answer the slice directly, as any task (`attn task tell 9 …`), and the lead is told your answer the next time it is woken.
 
 - You can always answer a slice yourself, even while its ask is with its lead: the lead's later answer is refused, and it is told yours.
 - A lead that failed, is paused, hands back, or is closed, cannot answer: its slices' asks are in your queue at once.
 - While a lead waits for you on a question or a plan of its own, its slices' asks stay with it, out of your queue, and it is told them when it next waits.
 - A slice whose pull request you approved, and which waits to merge, is not its lead's: when the merge queue sends it to resolve a conflict and it hands back again, the lead is not woken and your approval stays.
-- A message to a lead that waits (`switch task tell 8 …`) answers its `waiting` ask and resumes it.
+- A message to a lead that waits (`attn task tell 8 …`) answers its `waiting` ask and resumes it.
 - The lead never approves a pull request and never closes a slice.
 - It releases the slices that depend on others itself, after the merge that unblocks them (below).
 
@@ -968,13 +976,13 @@ On the page (task 139):
 ### A lead follows its slices to the end
 
 From your approval of the Brief to its hand-back, you answer what the lead passes on and approve pull requests; the lead does the rest.
-Switch wakes the waiting lead when a slice is merged (closed Done by its pull request), fails, or is closed or dropped by you, as it does when a slice asks.
+Attn wakes the waiting lead when a slice is merged (closed Done by its pull request), fails, or is closed or dropped by you, as it does when a slice asks.
 What happens while the lead is at work, paused or waiting on you is kept, and told at its next wait.
 
 ```
-switch task show 8            # notes: Merge read: default#9 …; Contract of default#10 revised: …; Released default#10
-switch task list              # default#10  ready  Second slice  (from default#8)
-switch ask list               # default#8  handback  Built: … (once every slice is Done)
+attn task show 8            # notes: Merge read: default#9 …; Contract of default#10 revised: …; Released default#10
+attn task list              # default#10  ready  Second slice  (from default#8)
+attn ask list               # default#8  handback  Built: … (once every slice is Done)
 ```
 
 - After a merge, the lead brings its worktree to the tip of the default branch, reads what was merged, revises the contracts of the slices that depend on it (`edit_task`, possible because they have not started) and the Brief, with one note per contract revised.
@@ -991,23 +999,23 @@ switch ask list               # default#8  handback  Built: … (once every slic
 ### Merging closes the task
 
 Merge the pull request on GitHub and the task closes as Done, within about a minute: the daemon logs `Task 4: done — pull request merged (<url>)` and removes the worktree as for any closed task.
-There is no need to run `switch task close`, which stays for work without a pull request, and for dropping a task.
+There is no need to run `attn task close`, which stays for work without a pull request, and for dropping a task.
 
-- The daemon asks GitHub about each registered pull request about once a minute, and once when it starts, so a merge made while it was stopped is seen at the next `switch start`.
+- The daemon asks GitHub about each registered pull request about once a minute, and once when it starts, so a merge made while it was stopped is seen at the next `attn start`.
 - A task closes only when no agent is working on it.
   If you merge while the agent is still running, the task closes when the agent stops.
 - With several pull requests on one task, it closes when at least one is merged and none is still open.
   A pull request closed without merging never closes the task by itself.
 - The task closes even if its last question is unanswered: merging is the answer.
 - If `gh` is missing, not logged in, or fails, the daemon says so once (`Pull requests are not being checked: …`) and keeps trying; no task fails because of it.
-  `switch task close` still works.
+  `attn task close` still works.
 
 When a check fails on a registered pull request (a failed or timed-out GitHub Actions job, or a failed commit status), the daemon sends the agent back to work, within about a minute and without you: it answers the agent's open ask itself, and the agent resumes with that answer.
-The daemon logs `Task 4: CI failed on <url> (ci, e2e), agent nudged (1 of 3, ask 4-2)`, and the answer shows wherever answers show (`switch ask show`, `switch task show`, the task's page).
+The daemon logs `Task 4: CI failed on <url> (ci, e2e), agent nudged (1 of 3, ask 4-2)`, and the answer shows wherever answers show (`attn ask show`, `attn task show`, the task's page).
 Its first line says who wrote it:
 
 ```
-Automatic (Switch), not written by the developer: CI failed on <url> at commit 1a2b3c4.
+Automatic (attn), not written by the developer: CI failed on <url> at commit 1a2b3c4.
 
 Failed checks:
 - ci: <link to the job>
@@ -1025,19 +1033,19 @@ Failed checks:
 A pull request that has merge conflicts with its base is not sent back for them, unless it is approved and at the head of its merge queue (The merge queue, below).
 If a check also failed on it, the CI nudge goes out as above, about the failed checks alone.
 
-Switch reads the pull request's state, head commit, base branch, checks and mergeability.
+Attn reads the pull request's state, head commit, base branch, checks and mergeability.
 The one thing it writes to GitHub is the merge of a pull request you approved, at the commit you approved (The merge queue, below).
 It never pushes, opens, closes, comments or re-runs anything, and deletes no branch.
 
 ### Approving a pull request
 
-When you have reviewed a task's pull request, approve it in Switch: the task then stops waiting for you.
+When you have reviewed a task's pull request, approve it in attn: the task then stops waiting for you.
 The daemon then merges it for you, at the commit you approved, once it is green (The merge queue, below).
 
 ```
-switch task approve 4            # Approved acme/widgets#12 at 1a2b3c4.
-switch task approve 4 --pr 12    # which one, when the task has several open pull requests
-switch task unapprove 4          # Approval of acme/widgets#12 withdrawn.
+attn task approve 4            # Approved acme/widgets#12 at 1a2b3c4.
+attn task approve 4 --pr 12    # which one, when the task has several open pull requests
+attn task unapprove 4          # Approval of acme/widgets#12 withdrawn.
 ```
 
 - What you approve is one commit: the head the daemon last saw on GitHub, which it records with the base branch on every check, about once a minute.
@@ -1045,13 +1053,13 @@ switch task unapprove 4          # Approval of acme/widgets#12 withdrawn.
 - On the page, the button is on the task page, beside the pull request, and **Withdraw** takes the approval back.
 - It is refused, with the reason, when no head is known yet (the daemon has not asked GitHub since the pull request was registered), when the pull request is not open, and while the task's agent is working, since it may be about to push.
 - The approval belongs to the pull request, and the task keeps its state.
-  A task in Attention on a hand-back, or paused, whose open pull requests are all approved no longer waits for you: it is left out of `switch ask list`, of the Attention screen and its count, and `switch status` counts it as `approved`, not `attention`.
-  Its card stays in the Attention column, marked **✓ Approved**, and its page and `switch task show` say Approved.
+  A task in Attention on a hand-back, or paused, whose open pull requests are all approved no longer waits for you: it is left out of `attn ask list`, of the Attention screen and its count, and `attn status` counts it as `approved`, not `attention`.
+  Its card stays in the Attention column, marked **✓ Approved**, and its page and `attn task show` say Approved.
   A task waiting on a question or a plan stays listed, whatever is approved.
 - Telling the task anything withdraws the approval, since the agent may push: the reply says so (`Approval of acme/widgets#12 withdrawn.`), and the page's message box warns before you send.
 - The daemon dismisses the approval when the head is no longer the commit you approved, or when the pull request was closed without merging.
-  It adds a line to the task's conversation, `Approval dismissed: the head of acme/widgets#12 moved from 1a2b3c4, the commit approved, to 5d6e7f8`, and sends the notification `Switch — task 4: approval dismissed`.
-  The task is back among what waits for you, with that reason shown above its open hand-back in `switch ask list`, on the Attention screen and on its page, until you approve again or answer.
+  It adds a line to the task's conversation, `Approval dismissed: the head of acme/widgets#12 moved from 1a2b3c4, the commit approved, to 5d6e7f8`, and sends the notification `attn — task 4: approval dismissed`.
+  The task is back among what waits for you, with that reason shown above its open hand-back in `attn ask list`, on the Attention screen and on its page, until you approve again or answer.
   No agent runs for a dismissal.
 - Approving, withdrawing and dismissing each leave a line in the task's conversation, which is the approval's history.
 - Everything is stored: a restart of the daemon changes none of it.
@@ -1061,8 +1069,8 @@ switch task unapprove 4          # Approval of acme/widgets#12 withdrawn.
 The daemon merges an approved pull request itself, as a merge commit, and its task closes as Done as for any merge (ADR 0009).
 
 ```
-switch task approve 4 ; switch task approve 5
-tail -f ~/.switch/daemon.log
+attn task approve 4 ; attn task approve 5
+tail -f ~/.attn/daemon.log
 # Task 4: merged acme/widgets#12 at 1a2b3c4, the commit approved
 # Task 4: done — pull request merged (https://github.com/acme/widgets/pull/12)
 # Task 5: merged acme/widgets#13 at 5d6e7f8, the commit approved
@@ -1078,7 +1086,7 @@ tail -f ~/.switch/daemon.log
   A repository with no checks at all is merged on the second check.
 - The head of a queue waits, and the daemon says for what once (`Task 4: acme/widgets#12 waits to merge: checks are running (ci, e2e)`), while checks run, while GitHub has not said whether it can be merged, and while its task's agent is running.
 - A pull request at the head of its queue that conflicts with its base is resolved, and the pull requests behind it wait.
-  Switch answers its task's open ask itself (`Automatic (Switch), not written by the developer: the developer approved <url> at commit 1a2b3c4 and it is next to merge, but it conflicts with its base branch main.`), sending its agent to merge the base branch in as exactly one merge commit, resolve the conflicts, change nothing else, run the checks, push and hand back.
+  Attn answers its task's open ask itself (`Automatic (attn), not written by the developer: the developer approved <url> at commit 1a2b3c4 and it is next to merge, but it conflicts with its base branch main.`), sending its agent to merge the base branch in as exactly one merge commit, resolve the conflicts, change nothing else, run the checks, push and hand back.
   The daemon logs `Task 4: acme/widgets#12 conflicts with its base at 1a2b3c4: agent sent to resolve it (ask 4-3)`, and that run is started before any other waiting run.
   Once the agent has handed back, the daemon fetches the new head in the task's repository and checks that it is one merge commit whose first parent is the commit you approved and whose second parent is a commit of the base branch.
   It then compares that merge commit with git's own merge of its two parents (`git merge-tree --write-tree`): outside the files git reports as conflicted, they must be the same.
@@ -1088,7 +1096,7 @@ tail -f ~/.switch/daemon.log
   The agent is sent once per approval: a resolved commit that conflicts again dismisses the approval, and so does a conflict when the agent cannot be sent (the task failed, or it has no open question).
   A resolution is not one of the 3 CI nudges and is not limited by them.
   An approved pull request further back in its queue, and one that is not approved, are left alone however much they conflict.
-- A resolution that changes a file outside the conflicted ones is dismissed, showing the difference in the task's conversation: the files on the first line (which the notification and `switch ask list` show), then the merge commit's link and the diff from git's own merge, cut past 3000 characters with the `git diff` command that shows all of it in the task's repository.
+- A resolution that changes a file outside the conflicted ones is dismissed, showing the difference in the task's conversation: the files on the first line (which the notification and `attn ask list` show), then the merge commit's link and the diff from git's own merge, cut past 3000 characters with the `git diff` command that shows all of it in the task's repository.
   For example `Approval dismissed: the resolution of acme/widgets#12 changes 1 file outside the conflict: test/a.test.ts`.
   Look at the diff, then approve again (the merge commit is now the head) or answer the agent.
   On this repository's history about 1 resolution in 4 does this, mostly a test adapted to both sides.
@@ -1098,7 +1106,7 @@ tail -f ~/.switch/daemon.log
   The time is kept in the store, so a restart does not reset it, and it starts again on a resolution's merge commit.
   A flaky or stuck CI therefore dismisses like a failure: approving again is one action, and nothing is re-run for you.
 - After any dismissal the next approved pull request of the queue is its head, and is merged or resolved on the same or the next check.
-- How often resolutions are dismissed is recorded only in those lines; to count them, run `sqlite3 ~/.switch/switch.db "SELECT body LIKE 'Approval dismissed: the resolution of % outside the conflict%', count(*) FROM messages WHERE kind = 'system' AND (body LIKE 'Resolution of % accepted:%' OR body LIKE 'Approval dismissed: the resolution of % outside the conflict%') GROUP BY 1"` (1: dismissed for a change outside the conflict, 0: accepted).
+- How often resolutions are dismissed is recorded only in those lines; to count them, run `sqlite3 ~/.attn/attn.db "SELECT body LIKE 'Approval dismissed: the resolution of % outside the conflict%', count(*) FROM messages WHERE kind = 'system' AND (body LIKE 'Resolution of % accepted:%' OR body LIKE 'Approval dismissed: the resolution of % outside the conflict%') GROUP BY 1"` (1: dismissed for a change outside the conflict, 0: accepted).
 - A branch that does not conflict is never brought up to date with its base before merging.
 - A check that failed on the approved commit dismisses the approval, wherever the pull request is in its queue: `Approval dismissed: CI failed on acme/widgets#12 at 1a2b3c4, the commit approved (ci)`.
   The agent is then sent back for the failed check as for any pull request.
@@ -1109,7 +1117,7 @@ tail -f ~/.switch/daemon.log
 - The daemon never deletes the branch: GitHub does when the repository's setting "Automatically delete head branches" is on.
 - The queue is read from the store on every check, so a daemon stopped and started carries on where it was.
 - You can still merge on GitHub yourself at any time: the task closes the same way.
-- Where each approved pull request is in its queue is shown on its task page, on its task's card and in `switch task show`, in the same words:
+- Where each approved pull request is in its queue is shown on its task page, on its task's card and in `attn task show`, in the same words:
   - behind the head, its place: `2nd to merge`, `3rd to merge`;
   - at the head, what it waits for as the daemon last saw it: `waiting for CI`, `waiting for GitHub` (it has not said whether it can be merged), `conflicts with its base`, `waiting for its agent`, or `merging`;
   - `next to merge` at the head before the daemon's next check of it.
@@ -1118,13 +1126,13 @@ tail -f ~/.switch/daemon.log
 
 ### Where the time went
 
-`switch stats` shows where the time of the tasks you closed went, so you can see how much of it was spent waiting on you.
+`attn stats` shows where the time of the tasks you closed went, so you can see how much of it was spent waiting on you.
 It only reads, and works with the daemon stopped.
 
 ```
-switch stats                     # tasks closed as done in the last 7 days, every project
-switch stats --days 30           # another period
-switch stats --project demo      # one project
+attn stats                     # tasks closed as done in the last 7 days, every project
+attn stats --days 30           # another period
+attn stats --project demo      # one project
 ```
 
 ```
@@ -1141,7 +1149,7 @@ plan approval           1     30 min  2%     30 min
 hand-back               1     20 min  1%     20 min
 before kinds            1     2 h     8%     2 h
 
-Median wait per ask: 30 min. Asks per task: 1.5. Answered by Switch, not counted: 1.
+Median wait per ask: 30 min. Asks per task: 1.5. Answered by attn, not counted: 1.
 Agent time includes queueing between runs and waiting for CI.
 Waiting on you includes time paused and time Failed before a retry.
 ```
@@ -1156,7 +1164,7 @@ Waiting on you includes time paused and time Failed before a retry.
   The time a hand-back spends approved, waiting to merge, is not counted: from your approval to its withdrawal or dismissal, or to the task's close.
   It includes the time a task stood paused, from your pause to the message that resumes it, or to the close; time paused while every pull request is approved is not counted.
   It includes the time a task stood Failed, from its failure to your retry, or to the close.
-  Switch writes a line in the task's conversation when a task fails (`Failed: <reason>`) and when you retry it (`Retried by you`): a failure from before these lines is not seen, and its time stays in the agent's.
+  Attn writes a line in the task's conversation when a task fails (`Failed: <reason>`) and when you retry it (`Retried by you`): a failure from before these lines is not seen, and its time stays in the agent's.
   A moment that is in two of these waits is counted once.
 - **Agent:** the rest.
   It includes the queue between runs and the agent waiting for CI.
@@ -1164,7 +1172,7 @@ Waiting on you includes time paused and time Failed before a retry.
 - **Share:** each part in percent of the total lead time; the shares in the second table are of the same total.
 - **By ask:** the waiting by the kind the agent gave the ask.
   "before kinds" are asks made before asks had a kind.
-- **Answered by Switch:** an ask Switch answered itself (CI failed, a resolution of conflicts) was not waiting on you: it is in no count, and its time is in the agent's.
+- **Answered by attn:** an ask attn answered itself (CI failed, a resolution of conflicts) was not waiting on you: it is in no count, and its time is in the agent's.
 - **Answered by a lead:** an ask a slice's lead answered was not waiting on you either: it is in no count, its time is in the agent's, and the line says how many there were.
   An ask the lead passed on waits on you from the moment it was passed, and a lead's own `waiting` asks are in no count.
 

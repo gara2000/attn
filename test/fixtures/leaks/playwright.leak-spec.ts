@@ -1,17 +1,17 @@
 import { test } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startSwitch, type Switch } from "../../../e2e/switch.js";
+import { startAttn, type Attn } from "../../../e2e/attn.js";
 
 const LEAK = process.env.LEAK;
-let daemon: Switch | undefined;
+let daemon: Attn | undefined;
 
 test.beforeAll(async () => {
-  writeFileSync(process.env.LEAK_REPORT!, JSON.stringify({ runDir: process.env.SWITCH_RUN_HOME }));
+  writeFileSync(process.env.LEAK_REPORT!, JSON.stringify({ runDir: process.env.ATTN_RUN_HOME }));
   const hang = `--require ${JSON.stringify(join(import.meta.dirname, "hang.cjs"))}`;
-  daemon = await startSwitch(LEAK === "never up" ? { NODE_OPTIONS: hang } : {});
+  daemon = await startAttn(LEAK === "never up" ? { NODE_OPTIONS: hang } : {});
   const pid = Number(/pid (\d+)/.exec(daemon.sw("status"))![1]);
-  writeFileSync(process.env.LEAK_REPORT!, JSON.stringify({ runDir: process.env.SWITCH_RUN_HOME, pid }));
+  writeFileSync(process.env.LEAK_REPORT!, JSON.stringify({ runDir: process.env.ATTN_RUN_HOME, pid }));
 });
 test.afterAll(async () => {
   if (LEAK !== "pass") await daemon?.stop();

@@ -6,10 +6,13 @@ import { makeRunDir } from "./test/daemons.js";
 
 // Every test and every CLI process or daemon a test starts lands in this directory: `home` is the data directory
 // unless the test names its own, `tmp` is where tmpdir() puts those. test/global-setup.ts removes it when the run
-// ends. Never the developer's real ~/.switch.
+// ends. Never the developer's real ~/.attn or ~/.switch.
 // The config is evaluated more than once in a run (in the main process and in its children), so the first
 // evaluation names the directory in the environment and the others reuse it.
-const runDir = (process.env.SWITCH_RUN_HOME ??= makeRunDir());
+const runDir = (process.env.ATTN_RUN_HOME ??= makeRunDir());
+// The old names of the variables (SWITCH_*) are still read when the new one is not set, so none from the
+// developer's shell may reach a test: a test that unsets ATTN_NOTIFY would otherwise read SWITCH_NOTIFY.
+for (const name of Object.keys(process.env)) if (name.startsWith("SWITCH_")) delete process.env[name];
 const home = join(runDir, "home");
 const tmp = join(runDir, "tmp");
 for (const dir of [home, tmp]) mkdirSync(dir, { recursive: true });
@@ -24,12 +27,12 @@ export const nodeTests = {
   // Every daemon a test starts serves its page on a free port, never on the developer's 4747, and records itself
   // (test/daemons.ts).
   env: {
-    SWITCH_NOTIFY: "off",
-    SWITCH_KEEP_AWAKE: "off",
-    SWITCH_PORT: "0",
-    SWITCH_HOME: home,
-    // Its daemons never enter the developer's list of them (switch status --all).
-    SWITCH_DAEMONS_DIR: join(runDir, "entries"),
+    ATTN_NOTIFY: "off",
+    ATTN_KEEP_AWAKE: "off",
+    ATTN_PORT: "0",
+    ATTN_HOME: home,
+    // Its daemons never enter the developer's list of them (attn status --all).
+    ATTN_DAEMONS_DIR: join(runDir, "entries"),
     TMPDIR: tmp,
     NODE_OPTIONS: recordDaemon,
   },

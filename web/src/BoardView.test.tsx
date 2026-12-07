@@ -30,7 +30,7 @@ const card = (id: number, state: TaskCard["state"], more: Partial<TaskCard> = {}
 const tasks: TaskCard[] = [
   card(1, "backlog", { title: "Waiting in the backlog", project: "demo" }),
   card(2, "ready"),
-  card(3, "doing", { model: "haiku", folder: "switch", stateSince: ago(180) }),
+  card(3, "doing", { model: "haiku", folder: "attn", stateSince: ago(180) }),
   card(4, "attention", { project: "demo" }),
   card(5, "attention"),
   card(6, "failed"),
@@ -115,7 +115,7 @@ describe("Board", () => {
     const doing = within(screen.getByRole("region", { name: "Doing" })).getByRole("listitem");
     expect(within(doing).getByText("default#3")).toBeTruthy();
     expect(within(doing).getByText("Task 3")).toBeTruthy();
-    expect(doing.querySelector("[data-field=folder]")?.textContent).toBe("switch");
+    expect(doing.querySelector("[data-field=folder]")?.textContent).toBe("attn");
     expect(doing.querySelector("[data-field=model]")?.textContent).toBe("haiku");
     expect(doing.querySelector("time")?.textContent).toBe("3 h");
     expect(doing.querySelector("time")?.getAttribute("datetime")).toBe(ago(180));

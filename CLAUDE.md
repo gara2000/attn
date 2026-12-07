@@ -1,7 +1,7 @@
-# Working in Switch
+# Working in attn
 
 Rules and commands for agents.
-What Switch is: [README.md](README.md).
+What attn is: [README.md](README.md).
 How it is built: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Read before working
@@ -10,8 +10,8 @@ How it is built: [ARCHITECTURE.md](ARCHITECTURE.md).
   Every change serves one step of that loop.
 - The decisions: the list in ARCHITECTURE.md (up to 1 Dec 2026, where ADR 0001 to ADR 0007 are named) and, after it, one file each in `decisions/` (`cat decisions/*.md`).
   The full text of each ADR is a file in [`docs/adr/`](docs/adr/), named `NNNN-short-slug.md`.
-- The rest of Switch's own design docs, in [`docs/`](docs/): `roadmap/` (what comes next), `product/` (what Switch is for), `explorations/` (options weighed before a decision).
-  They are files in git, not Switch project docs, because Switch's own work is split across several Switch projects and an agent reads and writes only its own project's docs.
+- The rest of attn's own design docs, in [`docs/`](docs/): `roadmap/` (what comes next), `product/` (what attn is for), `explorations/` (options weighed before a decision).
+  They are files in git, not attn project docs, because attn's own work is split across several attn projects and an agent reads and writes only its own project's docs.
 
 ## How work is done
 
@@ -38,19 +38,19 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Install: `npm install`
 - Build: `npm run build`
 - Test: `npm test` (the CLI tests run `dist/cli.js`, so build first)
-- Check Claude Code's input protocol: `npm run check:claude` (by hand, never in `npm test` or CI: it starts the real `claude` on a cheap model, `SWITCH_CHECK_MODEL` or haiku, and says which facts `src/daemon/channel.ts` relies on hold, interrupts included).
+- Check Claude Code's input protocol: `npm run check:claude` (by hand, never in `npm test` or CI: it starts the real `claude` on a cheap model, `ATTN_CHECK_MODEL` or haiku, and says which facts `src/daemon/channel.ts` relies on hold, interrupts included).
   Run it after every Claude Code upgrade, and before changing that module.
 - Typecheck: `npm run typecheck` (both tsconfigs: `tsconfig.json` for `src/`, `web/tsconfig.json` for `web/` and `e2e/`)
 - Web page: `npm run build` puts it in `dist/web`, served by the daemon.
-  `npm run dev:web` runs Vite's server with live reload, forwarding `/api` to a daemon already running on `SWITCH_PORT` (default 4747).
+  `npm run dev:web` runs Vite's server with live reload, forwarding `/api` to a daemon already running on `ATTN_PORT` (default 4747).
   Component tests (`web/**/*.test.tsx`, jsdom) run in `npm test`.
 - Browser flows: `npm run test:e2e` (Playwright, Chromium; build first, and `npx playwright install chromium` once).
   `npm test` never needs a browser.
 - Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball).
   Agents never run it: upgrading the installed copy is the developer's action.
-  `switch --version` says which build is installed.
+  `attn --version` says which build is installed.
 - Run the CLI: `node dist/cli.js <command>`.
-  Set `SWITCH_HOME` to a throwaway directory to keep data out of `~/.switch`.
+  Set `ATTN_HOME` to a throwaway directory to keep data out of `~/.attn`.
   The commands:
   - `task create|list|show|tell|pause|approve|unapprove|ready|move|edit|close|retry|watch`
   - `ask list|show`
@@ -84,24 +84,27 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Its kind is `text`, `number` (with its `range`) or `onoff`, each checked and shown by `checkValue` and `valueText` there, never by code of the option's own.
 - A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
   A Ready task never started is held, not started, until each is Done.
-- Run the daemon: `node dist/cli.js start [--max-agents <n>]` (background, output in `$SWITCH_HOME/daemon.log`), `node dist/cli.js status`, `node dist/cli.js stop`; or `node dist/cli.js daemon` in the foreground, where Ctrl-C stops it.
+- Run the daemon: `node dist/cli.js start [--max-agents <n>]` (background, output in `$ATTN_HOME/daemon.log`), `node dist/cli.js status`, `node dist/cli.js stop`; or `node dist/cli.js daemon` in the foreground, where Ctrl-C stops it.
   Each agent runs with full permissions in its task's directory (`task create --dir <path>`, default the directory `task create` is run in), so create test tasks in an empty scratch directory.
 - Environment variables:
-  - `SWITCH_HOME` (data directory, default `~/.switch`; `vitest.config.ts` points it at a throwaway directory for every test run, removed when the run ends, so a test that sets no home never reaches `~/.switch`, and a test that sets its own puts back `RUN_HOME` from `test/run-home.ts`, never deletes the variable)
-  - An agent's `SWITCH_HOME` is a directory of its own, `runs/task-<id>.home`, holding `.switch-agent-home` and removed when the run ends (the daemon's `launch`).
-    The CLI refuses to work in it: agents change Switch only through the MCP tools, and set a `SWITCH_HOME` of their own to try the CLI.
-    The agent also gets `SWITCH_DAEMONS_DIR` in that directory, `SWITCH_PORT=0`, and `SWITCH_NOTIFY` and `SWITCH_KEEP_AWAKE` off.
-  - `SWITCH_DAEMONS_DIR` (the directory of the user's list of running daemons, default `~/.local/state/switch/daemons`; `vitest.config.ts` and `e2e/switch.ts` set it, and a daemon started by hand for a test sets it too, so that `stop --others` run there never stops the developer's daemon)
-  - `SWITCH_MODEL` (in the daemon started with it, replaces the user's stored `model` setting; the CLI reads the running daemon's from `daemon.json`, never its own shell's)
-  - `SWITCH_PORT` (the web page's port, default 4747; `0` takes any free port, and `vitest.config.ts` sets that for every test run so tests never take 4747)
-  - `SWITCH_MAX_AGENTS` (how many agents the daemon runs at the same time, replacing the stored `agents.max` in that daemon, default 10; `--max-agents` on `start` and `daemon` wins over it)
-  - `SWITCH_CLAUDE_BIN` (program to run instead of `claude`; tests point it at `test/fixtures/fake-agent.mjs`)
-  - `SWITCH_GH_BIN` (program to run instead of `gh`; tests point it at `test/fixtures/fake-gh.mjs`)
-  - `SWITCH_NOTIFY=off` (the daemon sends no notifications; `vitest.config.ts` sets it for every test run)
-  - `SWITCH_KEEP_AWAKE=off` (the daemon does not keep the Mac awake, replacing the stored `keep-awake`; `vitest.config.ts` sets it for every test run; `SWITCH_KEEP_AWAKE_CMD` replaces `caffeinate`, tests point it at `test/fixtures/fake-keep-awake.mjs`)
-  - `SWITCH_NOTIFY_CMD` (program the daemon runs instead of the system notifier, with two arguments: the title and the message; tests point it at `test/fixtures/fake-notifier.mjs`)
+  - Each is read through `env` in `src/core/env.ts`, and nowhere else: `ATTN_X`, else, when it is not set, the old `SWITCH_X`.
+    The home, the database file and the list of daemons fall back the same way, to an existing `~/.switch`, `switch.db` and `~/.local/state/switch` used in place.
+  - `ATTN_HOME` (data directory, default `~/.attn`; `vitest.config.ts` points it at a throwaway directory for every test run, removed when the run ends, so a test that sets no home never reaches `~/.attn`, and a test that sets its own puts back `RUN_HOME` from `test/run-home.ts`, never deletes the variable)
+  - An agent's `ATTN_HOME` is a directory of its own, `runs/task-<id>.home`, holding `.attn-agent-home` and removed when the run ends (the daemon's `launch`).
+    The CLI refuses to work in it: agents change attn only through the MCP tools, and set an `ATTN_HOME` of their own to try the CLI.
+    The agent also gets `ATTN_DAEMONS_DIR` in that directory, `ATTN_PORT=0`, and `ATTN_NOTIFY` and `ATTN_KEEP_AWAKE` off.
+    Each of these five is also set under its old name (`SWITCH_HOME`, …), the same value, so the old `switch` command, if still installed, lands in the agent's home too.
+  - `ATTN_DAEMONS_DIR` (the directory of the user's list of running daemons, default `~/.local/state/attn/daemons`; `vitest.config.ts` and `e2e/attn.ts` set it, and a daemon started by hand for a test sets it too, so that `stop --others` run there never stops the developer's daemon)
+  - `ATTN_MODEL` (in the daemon started with it, replaces the user's stored `model` setting; the CLI reads the running daemon's from `daemon.json`, never its own shell's)
+  - `ATTN_PORT` (the web page's port, default 4747; `0` takes any free port, and `vitest.config.ts` sets that for every test run so tests never take 4747)
+  - `ATTN_MAX_AGENTS` (how many agents the daemon runs at the same time, replacing the stored `agents.max` in that daemon, default 10; `--max-agents` on `start` and `daemon` wins over it)
+  - `ATTN_CLAUDE_BIN` (program to run instead of `claude`; tests point it at `test/fixtures/fake-agent.mjs`)
+  - `ATTN_GH_BIN` (program to run instead of `gh`; tests point it at `test/fixtures/fake-gh.mjs`)
+  - `ATTN_NOTIFY=off` (the daemon sends no notifications; `vitest.config.ts` sets it for every test run)
+  - `ATTN_KEEP_AWAKE=off` (the daemon does not keep the Mac awake, replacing the stored `keep-awake`; `vitest.config.ts` sets it for every test run; `ATTN_KEEP_AWAKE_CMD` replaces `caffeinate`, tests point it at `test/fixtures/fake-keep-awake.mjs`)
+  - `ATTN_NOTIFY_CMD` (program the daemon runs instead of the system notifier, with two arguments: the title and the message; tests point it at `test/fixtures/fake-notifier.mjs`)
 - Agent tools, served by the daemon:
-  - `ask` (`mcp__switch__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires; its kind `waiting` is a lead's, which Switch answers itself when a slice asks)
+  - `ask` (`mcp__switch__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires; its kind `waiting` is a lead's, which attn answers itself when a slice asks)
   - `pull_request` (`mcp__switch__pull_request`, registers a pull request link on the calling task)
   - the docs tools `doc_write`, `doc_read`, `doc_list` (`mcp__switch__doc_*`, reaching the calling task's project)
   - `create_task` (`mcp__switch__create_task`, creates a Backlog task recording the calling task as its creator; `title` names it, required; `depends_on` lists the numbers of the tasks it depends on, `type` its type, required)
@@ -130,7 +133,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The prompts, automatic answers and message headings live in `src/daemon/messages.ts`.
 - Tests import these texts rather than copying them, with one exception: `test/fixtures/instructions/` holds the assembled instruction text byte for byte, so a change of wording edits it too and its diff shows the text as the agent reads it.
 - A change to that instruction text needs the plan approved before any file is changed: every agent of every task reads it.
-- A new ADR, roadmap or other design doc of Switch is a Markdown file in `docs/<folder>/` (lower-case slug, an ADR numbered `NNNN-`), added by a pull request, never a Switch project doc.
+- A new ADR, roadmap or other design doc of attn is a Markdown file in `docs/<folder>/` (lower-case slug, an ADR numbered `NNNN-`), added by a pull request, never an attn project doc.
   A `designer` task cannot commit: it hands back its doc `Decision`, and making it an ADR is a pull request adding it to `docs/adr/`.
 - A decision is recorded as a new file in `decisions/`, named `YYYY-MM-DD-short-slug.md`, holding one line: `- YYYY-MM-DD — what was chosen, and why`.
   Never add a line to the Decisions list in `ARCHITECTURE.md`: it is closed, and `npm test` fails if it grows.

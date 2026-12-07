@@ -128,7 +128,7 @@ export const allProjectsQuery = {
 
 const projectPath = (name: string, action: string) => `/api/projects/${encodeURIComponent(name)}/${action}`;
 
-/** Add an empty project, as `switch project add` does. */
+/** Add an empty project, as `attn project add` does. */
 export const addProject = (name: string) => postJson<ProjectDetail>("/api/projects", { name } satisfies NewProjectRequest);
 
 /** Give a project a new name; its tasks and docs stay with it. */
@@ -212,7 +212,7 @@ export function dirsQuery(project: string) {
   };
 }
 
-/** Create a task, as `switch task create` does. */
+/** Create a task, as `attn task create` does. */
 export const createTask = (request: CreateRequest) => postJson<TaskChanged>("/api/tasks", request);
 
 /** Release a Backlog task: it goes to Ready. */
@@ -230,7 +230,7 @@ export const retryTask = (id: number, fresh = false) =>
 export const moveTask = (id: number, project: string) =>
   postJson<TaskChanged>(`/api/tasks/${id}/move`, { project } satisfies MoveRequest);
 
-/** Change an open task's model (null: the default), its title (null: none), its description, or several, as `switch task edit` does. */
+/** Change an open task's model (null: the default), its title (null: none), its description, or several, as `attn task edit` does. */
 export const editTask = (id: number, changes: EditTaskRequest) =>
   postJson<TaskChanged>(`/api/tasks/${id}/edit`, changes satisfies EditTaskRequest);
 

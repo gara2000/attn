@@ -5,12 +5,12 @@ import type { Daemon } from "../src/daemon/index.js";
 import { recordedDaemons, stopRecordedDaemons } from "./daemons.js";
 import { RUN_HOME } from "./run-home.js";
 
-const runDir = process.env.SWITCH_RUN_HOME!;
+const runDir = process.env.ATTN_RUN_HOME!;
 
 // Daemons that are processes: record-daemon.cjs records them in this worker's directory.
 const records = join(runDir, "daemons", String(process.pid));
 mkdirSync(records, { recursive: true });
-process.env.SWITCH_TEST_DAEMONS = records;
+process.env.ATTN_TEST_DAEMONS = records;
 
 // Daemons inside the test's process: every startDaemon a test calls is this one.
 const inProcess: Daemon[] = [];
@@ -40,7 +40,7 @@ async function stopDaemons(keep: typeof before): Promise<void> {
 afterEach(() => stopDaemons(before));
 afterAll(() => stopDaemons({ recorded: [], inProcess: 0 }));
 
-// Whatever a test did to SWITCH_HOME, the next one starts on the run's throwaway directory.
+// Whatever a test did to ATTN_HOME, the next one starts on the run's throwaway directory.
 afterEach(() => {
-  process.env.SWITCH_HOME = RUN_HOME;
+  process.env.ATTN_HOME = RUN_HOME;
 });

@@ -2,17 +2,17 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startSwitch, type Switch } from "./switch.js";
+import { startAttn, type Attn } from "./attn.js";
 
 // Managing projects from the page, in a real browser: each step is checked through the CLI,
 // which reads the same database.
 
-let daemon: Switch;
+let daemon: Attn;
 let dir: string;
 
 test.beforeAll(async () => {
-  daemon = await startSwitch();
-  dir = realpathSync(mkdtempSync(join(tmpdir(), "switch-e2e-dir-")));
+  daemon = await startAttn();
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "attn-e2e-dir-")));
 });
 test.afterAll(async () => {
   await daemon.stop();
