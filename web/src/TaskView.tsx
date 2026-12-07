@@ -1047,6 +1047,11 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
           <Docs task={task} now={now} />
         </Section>
       )}
+      {task.slices.length > 0 && (
+        <Section title="Slices">
+          <Slices slices={task.slices} />
+        </Section>
+      )}
     </>
   );
   return (
@@ -1109,11 +1114,6 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
       </aside>
       <div className="lg:col-start-1 lg:row-start-2">
         <Description task={task} />
-        {task.slices.length > 0 && (
-          <Section title="Slices">
-            <Slices slices={task.slices} />
-          </Section>
-        )}
         <Section title="Conversation">
           <Conversation task={task} now={now} draft={draft} />
         </Section>

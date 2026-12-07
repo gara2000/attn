@@ -682,6 +682,7 @@ describe("led work (ADR 0010, task 139)", () => {
       "Droppeddemo#15Dropped",
     ]);
     expect(within(rows[0]!).getByRole("link").getAttribute("href")).toBe("/tasks/10");
+    expect(slices.closest("aside")?.getAttribute("aria-label")).toBe("Task rail");
   });
 
   it("has no Slices section for a task that leads none", () => {
