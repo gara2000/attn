@@ -1493,6 +1493,25 @@ describe("cli", () => {
       expect(sw({}, "status").out).toBe(`Home: ${home}\nNot running.\nready 3\n`);
     });
 
+    it("says in config list which agents.max and keep-awake act: the option, the variable, or the store", () => {
+      sw({}, "config", "set", "agents.max", "6");
+      expect(sw({}, "config", "get", "agents.max").out).toBe("6 (user)\n");
+      expect(sw({ SWITCH_MAX_AGENTS: "4" }, "start", "--max-agents", "2").code).toBe(0);
+      const list = sw({ SWITCH_MAX_AGENTS: "" }, "config", "list").out;
+      expect(list).toMatch(/\nagents\.max +2 +set by --max-agents for this daemon\n/);
+      expect(list).toMatch(/\nkeep-awake +off +set by SWITCH_KEEP_AWAKE for this daemon\n/);
+      expect(sw({}, "config", "set", "agents.max", "3").out).toBe(
+        "Set agents.max to 3 for you.\nThe running daemon uses 2 (set by --max-agents for this daemon) until it is restarted without it.\n",
+      );
+      expect(sw({}, "stop").out).toBe("Stopped.\n");
+      expect(sw({ SWITCH_MAX_AGENTS: "4" }, "start").code).toBe(0);
+      expect(sw({}, "status").out).toMatch(/, up to 4 agents\n/);
+      expect(sw({}, "stop").out).toBe("Stopped.\n");
+      expect(sw({}, "start").code).toBe(0);
+      expect(sw({}, "status").out).toMatch(/, up to 3 agents\n/);
+      expect(sw({}, "stop").out).toBe("Stopped.\n");
+    });
+
     it("says `up to 1 agent` for a limit of 1, and shows no limit for a daemon.json without one", () => {
       expect(sw({}, "start", "--max-agents", "1").code).toBe(0);
       expect(sw({}, "status").out).toMatch(/, up to 1 agent\nPage: \S+\nNot keeping the Mac awake \(SWITCH_KEEP_AWAKE=off\)\.\nNo open tasks\.\n$/);
@@ -2717,7 +2736,9 @@ describe("config", () => {
           "model.fixer         the user's model       default\n" +
           "model.investigator  the user's model       default\n" +
           "model.designer      the user's model       default\n" +
-          "model.lead          the user's model       default\n",
+          "model.lead          the user's model       default\n" +
+          "agents.max          10                     default\n" +
+          "keep-awake          on                     default\n",
       ),
     );
     run("project", "add", "demo");
@@ -2733,7 +2754,7 @@ describe("config", () => {
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(
@@ -2743,6 +2764,20 @@ describe("config", () => {
     expect(run("config", "get", "model.feature").code).toBe(1);
     expect(run("config", "set", "model")).toMatchObject({ code: 1, err: expect.stringContaining("switch config set <key> <value>") });
     expect(run("config", "list")).toMatchObject({ out: expect.stringMatching(/^model +Claude Code's default +default\n/) });
+  });
+
+  it("sets a number and an on/off option, refusing what is not of the kind", () => {
+    expect(run("config", "set", "agents.max", "3")).toEqual(ok("Set agents.max to 3 for you.\n"));
+    expect(run("config", "get", "agents.max")).toEqual(ok("3 (user)\n"));
+    expect(run("config", "set", "keep-awake", "off")).toEqual(ok("Set keep-awake to off for you.\n"));
+    expect(run("config", "get", "keep-awake")).toEqual(ok("off (user)\n"));
+    expect(run("config", "set", "agents.max", "0")).toEqual(refused("agents.max must be a whole number from 1 to 1000, not \"0\".\n"));
+    expect(run("config", "set", "agents.max", "two")).toEqual(refused("agents.max must be a whole number from 1 to 1000, not \"two\".\n"));
+    expect(run("config", "set", "keep-awake", "maybe")).toEqual(refused("keep-awake must be on or off, not \"maybe\".\n"));
+    expect(run("config", "set", "agents.max", "2", "--project", "default")).toEqual(
+      refused("agents.max cannot be set for a project: only for the user.\n"),
+    );
+    expect(run("config", "get", "agents.max")).toEqual(ok("3 (user)\n"));
   });
 
   it("unsets a value: the next level's acts", () => {

@@ -656,7 +656,7 @@ export interface PageListenerOptions {
   home: string;
   build: string;
   startedAt: string;
-  maxAgents: number;
+  maxAgents: () => number;
   /** Whether the daemon keeps the Mac awake right now. */
   awake: () => AwakeState;
   /**
@@ -865,7 +865,7 @@ export function pageApp(
       home: options.home,
       build: options.build,
       startedAt: options.startedAt,
-      maxAgents: options.maxAgents,
+      maxAgents: options.maxAgents(),
       counts: countOpenTasks(db),
       awake: options.awake(),
     } satisfies StatusResponse),

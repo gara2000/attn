@@ -530,7 +530,7 @@ function pageLine(info: DaemonInfo): string {
   return "";
 }
 
-async function startInBackground(maxAgents: number): Promise<number> {
+async function startInBackground(maxAgents: number | undefined): Promise<number> {
   const running = readDaemonInfo();
   if (running !== undefined) {
     process.stdout.write(`Already running (pid ${running.pid}).\n`);
@@ -541,8 +541,8 @@ async function startInBackground(maxAgents: number): Promise<number> {
   const fd = openSync(log, "a");
   const from = statSync(log).size;
   // The same program, with the caller's environment (SWITCH_HOME, SWITCH_MODEL, ...).
-  // The limit is passed as checked here, whether it came from the option or the variable.
-  const args = [fileURLToPath(import.meta.url), "daemon", "--max-agents", String(maxAgents)];
+  // The option is passed as checked here; the variable and the stored limit are the daemon's to read.
+  const args = [fileURLToPath(import.meta.url), "daemon", ...(maxAgents === undefined ? [] : ["--max-agents", String(maxAgents)])];
   const child = spawn(process.execPath, args, {
     detached: true,
     stdio: ["ignore", fd, fd],
@@ -599,7 +599,7 @@ async function stopDaemon(): Promise<number> {
 export function awakeLine(awake: AwakeState | undefined): string {
   if (awake === undefined) return "";
   if (awake.holding) return `Keeping the Mac awake, for ${awake.agents} agent${awake.agents === 1 ? "" : "s"}.\n`;
-  if (awake.unavailable === "off") return "Not keeping the Mac awake (SWITCH_KEEP_AWAKE=off).\n";
+  if (awake.unavailable === "off") return `Not keeping the Mac awake (${awake.offBy ?? "SWITCH_KEEP_AWAKE=off"}).\n`;
   if (awake.unavailable === "unavailable") return "Not keeping the Mac awake (not available here).\n";
   return "Not keeping the Mac awake (no agent is working).\n";
 }
@@ -1683,7 +1683,7 @@ async function main(argv: string[]): Promise<number> {
     }
     if (command === "start") {
       // Refused here, before anything is launched.
-      let maxAgents: number;
+      let maxAgents: number | undefined;
       try {
         maxAgents = maxAgentsFrom(maxAgentsOption);
         pagePortFrom();
@@ -1699,7 +1699,7 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (command === "daemon") {
-    let maxAgents: number;
+    let maxAgents: number | undefined;
     let pagePort: number;
     try {
       maxAgents = maxAgentsFrom(maxAgentsOption);
@@ -1822,11 +1822,12 @@ function configCommand(args: string[], project: string | undefined): number {
       const setting = settingValue(db, key, place, variables);
       process.stdout.write(`${valueText(option, setting.value)} (${originText(setting.origin, key)})\n`);
     } else if (sub === "set") {
+      const option = settingOption(key);
       const stored = setSetting(db, key, value, place);
-      process.stdout.write(`Set ${key} to ${stored} ${where}.\n`);
+      process.stdout.write(`Set ${key} to ${valueText(option, stored)} ${where}.\n`);
       const acting = settingValue(db, key, place, variables);
       if (acting.origin.kind === "variable") {
-        process.stdout.write(`The running daemon uses ${acting.value} (${originText(acting.origin)}) until it is restarted without it.\n`);
+        process.stdout.write(`The running daemon uses ${valueText(option, acting.value)} (${originText(acting.origin)}) until it is restarted without it.\n`);
       }
     } else {
       const removed = unsetSetting(db, key, place);

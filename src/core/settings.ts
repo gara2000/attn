@@ -13,21 +13,31 @@ import { UnknownProjectError } from "./index.js";
 /** Where a value can be set: for the user, for a repository (none yet), for a project. */
 export type SettingLevel = "user" | "repository" | "project";
 
-/** The kinds of value. `text`: one line, not blank, kept trimmed. */
-export type SettingKind = "text";
+/**
+ * The kinds of value. `text`: one line, not blank, kept trimmed. `number`: a whole number
+ * within the option's `range`. `onoff`: typed and shown `on` or `off`, stored as a boolean.
+ */
+export type SettingKind = "text" | "number" | "onoff";
+
+/** A value as stored (as JSON): what `SettingKind` says. */
+export type SettingStored = string | number | boolean;
 
 export interface SettingOption {
   /** The key typed in `switch config`, e.g. `model` or `model.builder`. */
   key: string;
   kind: SettingKind;
+  /** For a `number`: its lowest and highest value. */
+  range?: { min: number; max: number };
   /** What acts when the value is set nowhere; null: nothing Switch chooses (`defaultText` says what then). */
-  default: string | null;
+  default: SettingStored | null;
   /** How the default is shown when it is null. */
   defaultText: string;
   /** The levels it can be set at, the user's first. */
   levels: readonly SettingLevel[];
   /** The environment variable that replaces the user's stored value in the daemon that has it. */
   variable?: string;
+  /** The option of a command that replaces the variable and the stored value in the daemon given it (`--max-agents`). */
+  flag?: string;
   /** For a per-type variant (`model.<type>`): the option it refines and the type it is for. */
   variantOf?: { key: string; type: string };
   /** One line saying what it chooses. */
@@ -58,6 +68,26 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
       about: `The model of ${t.name} tasks created without one, unless their project has one`,
     }),
   ),
+  {
+    key: "agents.max",
+    kind: "number",
+    range: { min: 1, max: 1000 },
+    default: 10,
+    defaultText: "10",
+    levels: ["user"],
+    variable: "SWITCH_MAX_AGENTS",
+    flag: "--max-agents",
+    about: "How many agents run at the same time",
+  },
+  {
+    key: "keep-awake",
+    kind: "onoff",
+    default: true,
+    defaultText: "on",
+    levels: ["user"],
+    variable: "SWITCH_KEEP_AWAKE",
+    about: "Keep the Mac awake while agents run",
+  },
 ];
 
 /** The environment variables options read, by name. */
@@ -102,11 +132,37 @@ export function settingOption(key: string): SettingOption {
 }
 
 /** The value as stored, checked against its option's kind; throws SettingValueError. */
-function checkValue(option: SettingOption, text: string): string {
+export function checkValue(option: SettingOption, text: string): SettingStored {
   const value = text.trim();
   if (value === "") throw new SettingValueError(option, "needs a value: give one, or unset it.");
   if (/[\r\n]/.test(value)) throw new SettingValueError(option, "takes one line.");
-  return value;
+  switch (option.kind) {
+    case "text":
+      return value;
+    case "number": {
+      const { min, max } = option.range!;
+      const n = Number(value);
+      if (!/^\d+$/.test(value) || !Number.isSafeInteger(n) || n < min || n > max) {
+        throw new SettingValueError(option, `must be a whole number from ${min} to ${max}, not "${value}".`);
+      }
+      return n;
+    }
+    case "onoff":
+      if (value !== "on" && value !== "off") throw new SettingValueError(option, `must be on or off, not "${value}".`);
+      return value === "on";
+  }
+}
+
+/** Whether a value read from the store is of the option's kind (a row written by hand may not be). */
+function fits(option: SettingOption, value: unknown): value is SettingStored {
+  switch (option.kind) {
+    case "text":
+      return typeof value === "string";
+    case "number":
+      return typeof value === "number" && Number.isInteger(value) && value >= option.range!.min && value <= option.range!.max;
+    case "onoff":
+      return typeof value === "boolean";
+  }
 }
 
 /** A level and its target: the user, or a project by name. */
@@ -122,7 +178,7 @@ export type SettingOrigin =
 
 export interface SettingValue {
   /** The value that acts; null: the option's default is nothing Switch chooses. */
-  value: string | null;
+  value: SettingStored | null;
   origin: SettingOrigin;
 }
 
@@ -136,15 +192,16 @@ export function originText(origin: SettingOrigin, key?: string): string {
     case "user":
       return origin.key === key || key === undefined ? "user" : `user's ${origin.key}`;
     case "variable":
-      return `set by ${origin.name} for this daemon`;
+      return `set by ${origin.name} for this daemon`; // a variable, or the option of the command that started it
     case "default":
       return "default";
   }
 }
 
 /** How a value is shown: itself, or what its default means. */
-export function valueText(option: SettingOption, value: string | null): string {
-  return value ?? option.defaultText;
+export function valueText(option: SettingOption, value: SettingStored | null): string {
+  if (value === null) return option.defaultText;
+  return option.kind === "onoff" ? (value ? "on" : "off") : String(value);
 }
 
 function projectId(db: DatabaseSync, name: string): number {
@@ -158,11 +215,13 @@ function checkLevel(option: SettingOption, level: SettingLevel): void {
 }
 
 /** The stored value of `key` at a level, or undefined when none is set there. */
-function stored(db: DatabaseSync, key: string, level: SettingLevel, projectIdOrNull: number | null): string | undefined {
+function stored(db: DatabaseSync, key: string, level: SettingLevel, projectIdOrNull: number | null): SettingStored | undefined {
   const row = db
     .prepare("SELECT value FROM settings WHERE level = ? AND key = ? AND project_id IS ? AND repository IS NULL")
     .get(level, key, projectIdOrNull) as { value: string } | undefined;
-  return row === undefined ? undefined : (JSON.parse(row.value) as string);
+  if (row === undefined) return undefined;
+  const value: unknown = JSON.parse(row.value);
+  return fits(settingOption(key), value) ? value : undefined;
 }
 
 /**
@@ -170,7 +229,7 @@ function stored(db: DatabaseSync, key: string, level: SettingLevel, projectIdOrN
  * level the option does not have (SettingLevelError), a value of the wrong kind
  * (SettingValueError) and an unknown project (UnknownProjectError). Returns the value stored.
  */
-export function setSetting(db: DatabaseSync, key: string, text: string, place: SettingPlace): string {
+export function setSetting(db: DatabaseSync, key: string, text: string, place: SettingPlace): SettingStored {
   const option = settingOption(key);
   checkLevel(option, place.level);
   const value = checkValue(option, text);
@@ -195,8 +254,15 @@ export function unsetSetting(db: DatabaseSync, key: string, place: SettingPlace)
 
 /** The value at the user level: the variable when the daemon has it, else the stored value, else the default. */
 function userValue(db: DatabaseSync, option: SettingOption, variables: Record<string, string>): SettingValue | undefined {
-  if (option.variable !== undefined && variables[option.variable] !== undefined) {
-    return { value: variables[option.variable]!, origin: { kind: "variable", name: option.variable } };
+  // The command's option, then the variable; one that is not of the kind is ignored (the CLI refuses it before a daemon starts).
+  for (const name of [option.flag, option.variable]) {
+    const text = name === undefined ? undefined : variables[name];
+    if (name === undefined || text === undefined) continue;
+    try {
+      return { value: checkValue(option, text), origin: { kind: "variable", name } };
+    } catch (err) {
+      if (!(err instanceof SettingValueError)) throw err;
+    }
   }
   const value = stored(db, option.key, "user", null);
   return value === undefined ? undefined : { value, origin: { kind: "user", key: option.key } };

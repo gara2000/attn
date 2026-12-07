@@ -6,15 +6,22 @@ export interface AwakeState {
   holding: boolean;
   /** For how many agents, while holding. */
   agents: number;
-  /** Why it never holds, when it cannot or may not: "off" (SWITCH_KEEP_AWAKE=off) or "unavailable". */
+  /** Why it does not hold, when it cannot or may not: "off" (the option keep-awake) or "unavailable". */
   unavailable?: "off" | "unavailable";
+  /** With "off": what turned it off, as `switch status` says it: `SWITCH_KEEP_AWAKE=off` or `keep-awake is off`. */
+  offBy?: string;
+}
+
+/** Whether the option keep-awake is on right now, and when it is not, what says so. */
+export interface AwakeSetting {
+  on: boolean;
+  offBy: string;
 }
 
 // The program and its arguments up to the daemon's pid. `caffeinate -i -w <pid>` prevents idle
 // system sleep (never the display's) and exits by itself when the pid is gone, so nothing
 // outlives the daemon, however it ends. SWITCH_KEEP_AWAKE_CMD replaces it in tests.
-function mechanism(): { program: string; args: string[] } | "off" | undefined {
-  if (process.env.SWITCH_KEEP_AWAKE === "off") return "off";
+function mechanism(): { program: string; args: string[] } | undefined {
   const custom = process.env.SWITCH_KEEP_AWAKE_CMD;
   if (custom) return { program: custom, args: [] };
   if (process.platform === "darwin") return { program: "caffeinate", args: ["-i", "-w"] };
@@ -22,16 +29,18 @@ function mechanism(): { program: string; args: string[] } | "off" | undefined {
 }
 
 /**
- * Keeps the Mac awake while `update` is last given a number above 0. It never throws; a
- * mechanism that cannot start is said once through `say` and the state says unavailable.
+ * Keeps the Mac awake while `update` is last given a number above 0 and `setting` says on;
+ * `setting` is read at each `update`, so a change acts when it is next called. It never
+ * throws; a mechanism that cannot start is said once through `say` and the state says unavailable.
  */
-export function createKeepAwake(say: (message: string) => void, onChange: () => void) {
+export function createKeepAwake(say: (message: string) => void, onChange: () => void, setting: () => AwakeSetting) {
   const how = mechanism();
+  let now = setting();
   let child: ChildProcess | undefined;
   let agents = 0;
   let broken = false;
   const unavailable = (): AwakeState["unavailable"] =>
-    how === "off" ? "off" : how === undefined || broken ? "unavailable" : undefined;
+    !now.on ? "off" : how === undefined || broken ? "unavailable" : undefined;
 
   const stop = () => {
     const c = child;
@@ -41,13 +50,19 @@ export function createKeepAwake(say: (message: string) => void, onChange: () => 
 
   return {
     state(): AwakeState {
-      return { holding: child !== undefined, agents: child !== undefined ? agents : 0, unavailable: unavailable() };
+      return {
+        holding: child !== undefined,
+        agents: child !== undefined ? agents : 0,
+        unavailable: unavailable(),
+        ...(now.on ? {} : { offBy: now.offBy }),
+      };
     },
     update(count: number): void {
       const before = JSON.stringify(this.state());
       agents = count;
-      if (count === 0) stop();
-      else if (child === undefined && how !== undefined && how !== "off" && !broken) {
+      now = setting();
+      if (count === 0 || !now.on) stop();
+      else if (child === undefined && how !== undefined && !broken) {
         try {
           const c = spawn(how.program, [...how.args, String(process.pid)], { stdio: "ignore" });
           child = c;

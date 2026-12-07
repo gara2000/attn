@@ -106,8 +106,8 @@ A daemon of a version older than this does not write one: it is neither listed n
 The daemon runs up to 10 agents at the same time.
 `switch start --max-agents 4` (or `switch daemon --max-agents 4`) sets another limit for that daemon; so does `SWITCH_MAX_AGENTS=4`, and the option wins when both are given.
 The limit must be a whole number of 1 or more, or the daemon is not started.
-It is fixed while the daemon runs: to change it, `switch stop` and start again (running tasks are resumed).
-`switch status` shows it, and how many places are taken: `doing 2 of 4`.
+Without the option or the variable, the stored option `agents.max` says (`switch config set agents.max 3`), and it is read on every poll: raising it starts waiting tasks, lowering it stops no running agent, fewer are started until the count is under it.
+`switch status` shows the limit that acts, and how many places are taken: `doing 2 of 4`.
 
 Two tasks never run at the same time in the same directory.
 Tasks in a git repository each get a worktree of their own (below), so they run together.
@@ -798,11 +798,14 @@ The options:
 
 - `model` (for you or a project): the model of a task created without `--model`.
 - `model.<type>` (for you; `model.builder`, `model.fixer`, `model.investigator`, `model.designer`, `model.lead`): the model of that type's tasks created without one.
+- `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.
+- `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
 
 A task's model is, in order: its own (`--model`), its project's `model`, your `model.<type>` for its type, your `model`, Claude Code's default.
 It is worked out when each run starts.
 `SWITCH_MODEL`, when the daemon was started with it, replaces your stored `model` in that daemon; a project's or a type's still wins.
 `switch config list` then shows `set by SWITCH_MODEL for this daemon`, and `switch task show` too.
+`SWITCH_MAX_AGENTS` and `SWITCH_KEEP_AWAKE` do the same for `agents.max` and `keep-awake`, and `--max-agents` on `start` and `daemon` wins over `SWITCH_MAX_AGENTS`: `config list` then shows `set by --max-agents for this daemon`.
 The CLI reads that from the running daemon (`daemon.json`), not from the shell it runs in: with no daemon running, no variable acts.
 An unknown option, a level the option does not have, an empty value and an unknown project are refused.
 A project's settings are kept when it is renamed and removed with it.
@@ -828,7 +831,8 @@ It ends with the daemon, however the daemon ends.
 `switch status` and the Status screen say whether it is on and for how many agents.
 Set where you run `switch start`:
 
-- `SWITCH_KEEP_AWAKE=off` turns it off.
+- `switch config set keep-awake off` turns it off, `on` turns it back on, with no restart.
+- `SWITCH_KEEP_AWAKE=off` turns it off in the daemon started with it, whatever is stored.
 
 Where there is no `caffeinate` (not macOS), nothing changes except that `switch status` says the Mac is not being kept awake.
 

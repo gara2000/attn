@@ -367,10 +367,10 @@ describe("daemon", () => {
       version: "switch 9.9.9 (abc1234)",
       startedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
       port: daemon.daemon.port,
-      awake: { holding: false, agents: 0, unavailable: "off" },
+      awake: { holding: false, agents: 0, unavailable: "off", offBy: "SWITCH_KEEP_AWAKE=off" },
       maxAgents: 10, // the default: no limit was given
       pageUrl: daemon.daemon.pageUrl,
-      variables: {}, // no option variable set
+      variables: { SWITCH_KEEP_AWAKE: "off" }, // the suite's; no other option variable set
     });
     expect(daemon.daemon.pageUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     await daemon.daemon.stop();
@@ -2777,6 +2777,57 @@ describe("several agents at once", () => {
     expect(lines[0]).toMatch(/up to 2 agents\)$/);
   });
 
+  it("follows the stored agents.max with no restart: lowering stops no agent, raising starts the others", async () => {
+    process.env.FAKE_AGENT_SLEEP_MS = "30000";
+    const set = (value: string) => {
+      const db = openDatabase();
+      setSetting(db, "agents.max", value, { level: "user" });
+      db.close();
+    };
+    const limit = () => JSON.parse(readFileSync(join(home, "daemon.json"), "utf8")).maxAgents;
+    set("1");
+    for (const name of ["a", "b", "c"]) addTask(name, dirNamed(name));
+    // No `maxAgents` option: the stored value says.
+    const started = await startDaemon({ pollMs: 20, pullRequestCheckMs: 20, print: (l) => lines.push(l) });
+    if ("alreadyRunning" in started) throw new Error("daemon already running");
+    daemons.push(started.daemon);
+    await until(() => starts().length === 1, "one agent to start");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(tasks().map((t) => t.state)).toEqual(["doing", "ready", "ready"]);
+    expect(limit()).toBe(1);
+    set("3");
+    await until(() => starts().length === 3, "the others to start");
+    await until(() => limit() === 3, "daemon.json to say 3");
+    set("1");
+    await until(() => limit() === 1, "daemon.json to say 1");
+    expect(tasks().map((t) => t.state)).toEqual(["doing", "doing", "doing"]);
+    expect(lines.some((l) => l.includes("Up to 1 agent at the same time now"))).toBe(true);
+  });
+
+  it("takes the limit from --max-agents, then SWITCH_MAX_AGENTS, then the store, and says which in daemon.json", async () => {
+    const db = openDatabase();
+    setSetting(db, "agents.max", "7", { level: "user" });
+    db.close();
+    const info = () => JSON.parse(readFileSync(join(home, "daemon.json"), "utf8"));
+    process.env.SWITCH_MAX_AGENTS = "5";
+    try {
+      const a = await startDaemon({ pollMs: 20, print: () => {}, maxAgents: 2 });
+      if ("alreadyRunning" in a) throw new Error("daemon already running");
+      expect(info()).toMatchObject({ maxAgents: 2, variables: { SWITCH_MAX_AGENTS: "5", "--max-agents": "2" } });
+      await a.daemon.stop();
+      const b = await startDaemon({ pollMs: 20, print: () => {} });
+      if ("alreadyRunning" in b) throw new Error("daemon already running");
+      expect(info()).toMatchObject({ maxAgents: 5, variables: { SWITCH_MAX_AGENTS: "5" } });
+      await b.daemon.stop();
+    } finally {
+      delete process.env.SWITCH_MAX_AGENTS;
+    }
+    const c = await startDaemon({ pollMs: 20, print: () => {} });
+    if ("alreadyRunning" in c) throw new Error("daemon already running");
+    expect(info().maxAgents).toBe(7);
+    await c.daemon.stop();
+  });
+
   it("never runs two tasks in the same plain directory together, even with free places", async () => {
     process.env.FAKE_AGENT_SLEEP_MS = "300";
     const other = dirNamed("other");
@@ -3051,7 +3102,28 @@ describe("daemon keeps the Mac awake", () => {
     const daemon = await start();
     await until(() => records().length > 0, "the agent to start");
     expect(events()).toEqual([]);
-    expect(info().awake).toEqual({ holding: false, agents: 0, unavailable: "off" });
+    expect(info().awake).toEqual({ holding: false, agents: 0, unavailable: "off", offBy: "SWITCH_KEEP_AWAKE=off" });
+    await daemon.stop();
+  });
+
+  it("follows the stored keep-awake while running: off lets go, on holds again, the variable wins", async () => {
+    process.env.FAKE_AGENT_SLEEP_MS = "30000";
+    addTask("x");
+    const daemon = await start();
+    await until(() => events().length > 0, "the mechanism to start");
+    expect(info().awake).toEqual({ holding: true, agents: 1 });
+    const set = (value: string) => {
+      const db = openDatabase();
+      setSetting(db, "keep-awake", value, { level: "user" });
+      db.close();
+    };
+    set("off");
+    await until(() => events().includes("end"), "the mechanism to end");
+    await until(() => info().awake.unavailable === "off", "the state to say off");
+    expect(info().awake).toEqual({ holding: false, agents: 0, unavailable: "off", offBy: "keep-awake is off" });
+    set("on");
+    await until(() => info().awake.holding === true, "the mechanism to start again");
+    await until(() => events().filter((e) => e.startsWith("start")).length === 2, "its second start");
     await daemon.stop();
   });
 

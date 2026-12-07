@@ -565,7 +565,7 @@ describe("the page's API", () => {
       home,
       build: "switch 9.9.9 (test)",
       startedAt: new Date().toISOString(),
-      maxAgents: 1,
+      maxAgents: () => 1,
       watch: openDatabase(),
       watchMs: 20,
       awake: () => ({ holding: false, agents: 0 }),

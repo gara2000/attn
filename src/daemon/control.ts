@@ -24,9 +24,6 @@ export interface DaemonInfo {
   variables?: Record<string, string>;
 }
 
-/** How many agents run at the same time when nothing says otherwise. */
-export const DEFAULT_MAX_AGENTS = 10;
-
 export class MaxAgentsError extends Error {
   constructor(source: string, value: string) {
     super(`${source} must be a whole number of 1 or more, not "${value}".`);
@@ -35,18 +32,18 @@ export class MaxAgentsError extends Error {
 }
 
 /**
- * The limit on agents running at the same time: the `--max-agents` option, else
- * `SWITCH_MAX_AGENTS`, else 10. Throws MaxAgentsError for a value that is not a
- * whole number of 1 or more.
+ * The limit given with `--max-agents`, or undefined when none is (the variable, the stored
+ * `agents.max` and the default then say, as `settingValue` works out). Throws MaxAgentsError
+ * for that option, or for `SWITCH_MAX_AGENTS`, when it is not a whole number of 1 or more.
  */
-export function maxAgentsFrom(option: string | undefined, env = process.env.SWITCH_MAX_AGENTS): number {
-  const [source, value] =
-    option !== undefined ? ["--max-agents", option] : ["SWITCH_MAX_AGENTS", env];
-  if (value === undefined) return DEFAULT_MAX_AGENTS;
-  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) {
-    throw new MaxAgentsError(source!, value);
-  }
-  return Number(value);
+export function maxAgentsFrom(option: string | undefined, env = process.env.SWITCH_MAX_AGENTS): number | undefined {
+  const check = (source: string, value: string): number => {
+    if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) throw new MaxAgentsError(source, value);
+    return Number(value);
+  };
+  if (option !== undefined) return check("--max-agents", option);
+  if (env !== undefined) check("SWITCH_MAX_AGENTS", env);
+  return undefined;
 }
 
 /** The port of the web page when nothing says otherwise. */
