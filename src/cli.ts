@@ -139,6 +139,7 @@ import { startDaemon } from "./daemon/index.js";
 import { isAutomaticAnswer } from "./daemon/messages.js";
 import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
 import { versionString } from "./version.js";
+import { checkPrerequisites, line as checkLine, type Check } from "./daemon/prerequisites.js";
 import { env } from "./core/env.js";
 
 const USAGE = `Usage:
@@ -272,11 +273,18 @@ const USAGE = `Usage:
                                   restart. Options: ${SETTING_OPTIONS.map((o) => o.key).join(", ")}
   attn config unset <key> [--project <name>]
                                   Remove a value you set: the next level's acts
-  attn start [--max-agents <n>] Start the daemon in the background; it runs
+  attn doctor                   Check what attn needs (Node 24, git, claude and
+                                  its login, gh and its login): one line each,
+                                  exit 1 when a blocking one fails
+  attn start [--max-agents <n>] [--skip-checks]
+                                Start the daemon in the background; it runs
                                   agents on Ready tasks, up to <n> at the same
                                   time (default: ATTN_MAX_AGENTS, else 10;
                                   output: daemon.log in the data directory;
-                                  web page on port ATTN_PORT, else 4747)
+                                  web page on port ATTN_PORT, else 4747).
+                                  It first runs the checks of attn doctor and
+                                  refuses when a blocking one fails, unless
+                                  --skip-checks
   attn stop                     Stop the background daemon
   attn stop --others            Stop every other attn daemon of yours on this
                                   machine, never the one of the store this shell
@@ -294,7 +302,7 @@ const USAGE = `Usage:
                                   last <n> days (default 7) went: not started,
                                   the agent, waiting on you (by kind of ask),
                                   for every project or one. It only reads
-  attn daemon [--max-agents <n>]
+  attn daemon [--max-agents <n>] [--skip-checks]
                                   Run the daemon in the foreground (until Ctrl-C)
   attn --version                Print the version and the commit it was built from
 `;
@@ -531,11 +539,22 @@ function pageLine(info: DaemonInfo): string {
   return "";
 }
 
-async function startInBackground(maxAgents: number): Promise<number> {
+/** Runs the checks of `attn doctor`, says only what fails or warns, and tells whether a blocking one failed. */
+async function refusedByChecks(): Promise<boolean> {
+  const failed = (await checkPrerequisites()).filter((c: Check) => c.level !== "ok");
+  for (const c of failed) process.stderr.write(`${checkLine(c)}\n`);
+  return failed.some((c) => c.level === "block");
+}
+
+async function startInBackground(maxAgents: number, skipChecks: boolean): Promise<number> {
   const running = readDaemonInfo();
   if (running !== undefined) {
     process.stdout.write(`Already running (pid ${running.pid}).\n`);
     return 0;
+  }
+  if (!skipChecks && (await refusedByChecks())) {
+    process.stderr.write("attn did not start. To start anyway: attn start --skip-checks\n");
+    return 1;
   }
   mkdirSync(attnHome(), { recursive: true });
   const log = daemonLogPath();
@@ -543,7 +562,7 @@ async function startInBackground(maxAgents: number): Promise<number> {
   const from = statSync(log).size;
   // The same program, with the caller's environment (ATTN_HOME, ATTN_MODEL, ...).
   // The limit is passed as checked here, whether it came from the option or the variable.
-  const args = [fileURLToPath(import.meta.url), "daemon", "--max-agents", String(maxAgents)];
+  const args = [fileURLToPath(import.meta.url), "daemon", "--max-agents", String(maxAgents), "--skip-checks"];
   const child = spawn(process.execPath, args, {
     detached: true,
     stdio: ["ignore", fd, fd],
@@ -815,7 +834,8 @@ function decisionLines(decisions: readonly Decision[]): string[] {
 }
 
 async function main(argv: string[]): Promise<number> {
-  if (isAgentHome(attnHome())) {
+  // `doctor` opens no store and reads nothing of the home, so it works in an agent's home too.
+  if (argv[0] !== "doctor" && isAgentHome(attnHome())) {
     process.stderr.write(
       "This is an agent's home: agents change attn only through the MCP tools (mcp__switch__*), never the attn command.\n" +
         "To try the command in a test, set ATTN_HOME to a directory of your own.\n",
@@ -852,6 +872,7 @@ async function main(argv: string[]): Promise<number> {
   let typeOption: string | undefined;
   let noTitle: boolean;
   let now: boolean;
+  let skipChecks: boolean;
   let prOption: string | undefined;
   try {
     const parsed = parseArgs({
@@ -888,6 +909,7 @@ async function main(argv: string[]): Promise<number> {
         type: { type: "string" },
         "no-title": { type: "boolean" },
         pr: { type: "string" },
+        "skip-checks": { type: "boolean" },
       },
     });
     positionals = parsed.positionals;
@@ -913,6 +935,7 @@ async function main(argv: string[]): Promise<number> {
     noFolder = parsed.values["no-folder"] === true ? true : undefined;
     taskOption = parsed.values.task;
     maxAgentsOption = parsed.values["max-agents"];
+    skipChecks = parsed.values["skip-checks"] === true;
     daysOption = parsed.values.days;
     kindOption = parsed.values.kind;
     dependsOnOption = parsed.values["depends-on"];
@@ -1676,9 +1699,19 @@ async function main(argv: string[]): Promise<number> {
     }
   }
 
+  if (command === "doctor") {
+    if (rest.length > 0) {
+      process.stderr.write("Usage: attn doctor\n");
+      return 1;
+    }
+    const checks = await checkPrerequisites();
+    for (const c of checks) process.stdout.write(`${checkLine(c)}\n`);
+    return checks.some((c) => c.level === "block") ? 1 : 0;
+  }
+
   if (command === "start" || command === "stop" || command === "status") {
     if (rest.length > 0 || (all && command !== "status") || (others && command !== "stop")) {
-      const options = { start: " [--max-agents <n>]", stop: " [--others]", status: " [--all]" }[command];
+      const options = { start: " [--max-agents <n>] [--skip-checks]", stop: " [--others]", status: " [--all]" }[command];
       process.stderr.write(`Usage: attn ${command}${options}\n`);
       return 1;
     }
@@ -1693,7 +1726,7 @@ async function main(argv: string[]): Promise<number> {
         process.stderr.write(`${err.message}\n`);
         return 1;
       }
-      return startInBackground(maxAgents);
+      return startInBackground(maxAgents, skipChecks);
     }
     if (command === "stop") return others ? stopOtherDaemons() : stopDaemon();
     return all ? showAllDaemons() : showStatus();
@@ -1708,6 +1741,10 @@ async function main(argv: string[]): Promise<number> {
     } catch (err) {
       if (!(err instanceof MaxAgentsError) && !(err instanceof PagePortError)) throw err;
       process.stderr.write(`${err.message}\n`);
+      return 1;
+    }
+    if (!skipChecks && (await refusedByChecks())) {
+      process.stderr.write("attn did not start. To start anyway: attn daemon --skip-checks\n");
       return 1;
     }
     // Listen before starting: the pid file is written early in startup, and a

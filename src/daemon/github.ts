@@ -171,3 +171,21 @@ export function pullRequestStatus(url: string, signal?: AbortSignal): Promise<Pu
     );
   });
 }
+
+/**
+ * Whether `gh` is there and logged in, by `gh auth status` (exit status non-zero when logged out):
+ * "missing" when the program is not found, "logged-out", or "ok". Throws GhError when gh does not
+ * answer within `timeout` ms.
+ */
+export function ghLogin(timeout: number): Promise<"ok" | "missing" | "logged-out"> {
+  const program = env("GH_BIN") || "gh";
+  return new Promise((resolve, reject) => {
+    execFile(program, ["auth", "status"], { env: { ...process.env, GH_PROMPT_DISABLED: "1" }, timeout }, (err) => {
+      if (!err) return resolve("ok");
+      const e = err as NodeJS.ErrnoException & { killed?: boolean };
+      if (e.code === "ENOENT") return resolve("missing");
+      if (e.killed) return reject(new GhError(`${program} did not answer in time`));
+      resolve("logged-out");
+    });
+  });
+}

@@ -18,6 +18,17 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 if (process.env.FAKE_GH_RECORD) appendFileSync(process.env.FAKE_GH_RECORD, JSON.stringify(args) + "\n");
 
+// The prerequisite check (src/daemon/prerequisites.ts): `auth status` exits non-zero when logged out, as gh does.
+//   FAKE_GH_LOGGED_OUT   when set, `auth status` fails
+if (args[0] === "auth" && args[1] === "status") {
+  if (process.env.FAKE_GH_LOGGED_OUT !== undefined) {
+    process.stderr.write("You are not logged into any GitHub hosts. To log in, run: gh auth login\n");
+    process.exit(1);
+  }
+  process.stdout.write("github.com\n  ✓ Logged in\n");
+  process.exit(0);
+}
+
 const [pr, view, url, json, fields] = args;
 let state;
 let states = {};

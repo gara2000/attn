@@ -1621,7 +1621,7 @@ describe("cli", () => {
         [["stop", "--all"], "stop [--others]"],
         [["stop", "--others", "x"], "stop [--others]"],
         [["status", "--others"], "status [--all]"],
-        [["start", "--others"], "start [--max-agents <n>]"],
+        [["start", "--others"], "start [--max-agents <n>] [--skip-checks]"],
       ])("refuses %j", (args, usage) => {
         expect(on(home, {}, ...args)).toEqual({ out: "", err: `Usage: attn ${usage}\n`, code: 1 });
       });

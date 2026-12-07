@@ -31,7 +31,12 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
 ## Install
 
 Needs Node 24 or newer, and the `claude` command for the daemon.
+Also needed: `git`, and `claude` logged in (`claude auth login`).
 The daemon uses `gh` (logged in) to see merged pull requests and failed checks, and to merge the pull requests you approved; without it everything else works.
+`attn doctor` prints one line per prerequisite, each saying OK or what to run, and exits 1 when a blocking one fails.
+Blocking: Node below 24, `claude` missing or not logged in, `git` missing.
+A warning only: `gh` missing or not logged in ("Pull request features are off"), and a Claude Code older than the one attn was checked against.
+Paste its output when you ask for help.
 From a checkout:
 
 ```bash
@@ -95,6 +100,7 @@ The `Home:` line of `status` is the data directory of the shell you run it in (`
 
 `start` passes your environment (`ATTN_HOME`, `ATTN_MODEL`, …) to the daemon and appends its output to `daemon.log` in the data directory.
 Starting a running daemon says `Already running (pid N).`; if the daemon fails to start, `start` prints the end of its log.
+`start` and `daemon` first run the checks of `attn doctor`, print only what fails or warns, and refuse to start on a blocking failure; `--skip-checks` starts anyway.
 There is no service manager: after a reboot, run `attn start` again.
 `attn daemon` runs the same daemon in the foreground instead, until Ctrl-C.
 
