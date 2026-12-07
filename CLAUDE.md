@@ -110,17 +110,17 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `ATTN_KEEP_AWAKE=off` (the daemon does not keep the Mac awake; `vitest.config.ts` sets it for every test run; `ATTN_KEEP_AWAKE_CMD` replaces `caffeinate`, tests point it at `test/fixtures/fake-keep-awake.mjs`)
   - `ATTN_NOTIFY_CMD` (program the daemon runs instead of the system notifier, with two arguments: the title and the message; tests point it at `test/fixtures/fake-notifier.mjs`)
 - Agent tools, served by the daemon:
-  - `ask` (`mcp__switch__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires; its kind `waiting` is a lead's, which attn answers itself when a slice asks)
-  - `pull_request` (`mcp__switch__pull_request`, registers a pull request link on the calling task)
-  - the docs tools `doc_write`, `doc_read`, `doc_list` (`mcp__switch__doc_*`, reaching the calling task's project)
-  - `create_task` (`mcp__switch__create_task`, creates a Backlog task recording the calling task as its creator; `title` names it, required; `depends_on` lists the numbers of the tasks it depends on, `type` its type, required)
-  - `file_triage` (`mcp__switch__file_triage`, files a Backlog task marked triage from a title, a description and a type, required; when the description is close to an open triage task it files nothing and names it, unless `confirm` is true)
-  - `triage_list`, `triage_read` and `triage_seen` (`mcp__switch__triage_*`: the open triage tasks of every project, one in full, and a sighting added to one, a note in its conversation recording the calling task, from which the count of sightings is worked out)
-  - `task_list` and `task_read` (`mcp__switch__task_*`: the tasks of the calling task's project, open ones or with `closed` all, and one in full, in any state)
-  - `edit_task` (`mcp__switch__edit_task`, changes an open task of the calling task's project: its description, title, model, type and dependencies, under the rules of `task edit`; `null` clears a field, `depends_on: []` the list)
-  - `ready_task` and `close_task` (`mcp__switch__ready_task`, `mcp__switch__close_task`: a Backlog task of the calling task's project made Ready, and a task of it closed as Done or, with `drop`, Dropped, under the rules of `task ready` and `task close`, never the calling task itself; each description says to use it only when the developer asked)
-  - `note` (`mcp__switch__note`, adds a line to the calling task's conversation without stopping the agent)
-  - `answer_task` and `pass_to_developer` (`mcp__switch__answer_task`, `mcp__switch__pass_to_developer`: a lead answers the open ask of a task it created, so that its agent resumes, or passes it on to the developer with a recommendation; both refused unless the calling task is a `lead` and the task named was created by it)
+  - `ask` (`mcp__attn__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires; its kind `waiting` is a lead's, which attn answers itself when a slice asks)
+  - `pull_request` (`mcp__attn__pull_request`, registers a pull request link on the calling task)
+  - the docs tools `doc_write`, `doc_read`, `doc_list` (`mcp__attn__doc_*`, reaching the calling task's project)
+  - `create_task` (`mcp__attn__create_task`, creates a Backlog task recording the calling task as its creator; `title` names it, required; `depends_on` lists the numbers of the tasks it depends on, `type` its type, required)
+  - `file_triage` (`mcp__attn__file_triage`, files a Backlog task marked triage from a title, a description and a type, required; when the description is close to an open triage task it files nothing and names it, unless `confirm` is true)
+  - `triage_list`, `triage_read` and `triage_seen` (`mcp__attn__triage_*`: the open triage tasks of every project, one in full, and a sighting added to one, a note in its conversation recording the calling task, from which the count of sightings is worked out)
+  - `task_list` and `task_read` (`mcp__attn__task_*`: the tasks of the calling task's project, open ones or with `closed` all, and one in full, in any state)
+  - `edit_task` (`mcp__attn__edit_task`, changes an open task of the calling task's project: its description, title, model, type and dependencies, under the rules of `task edit`; `null` clears a field, `depends_on: []` the list)
+  - `ready_task` and `close_task` (`mcp__attn__ready_task`, `mcp__attn__close_task`: a Backlog task of the calling task's project made Ready, and a task of it closed as Done or, with `drop`, Dropped, under the rules of `task ready` and `task close`, never the calling task itself; each description says to use it only when the developer asked)
+  - `note` (`mcp__attn__note`, adds a line to the calling task's conversation without stopping the agent)
+  - `answer_task` and `pass_to_developer` (`mcp__attn__answer_task`, `mcp__attn__pass_to_developer`: a lead answers the open ask of a task it created, so that its agent resumes, or passes it on to the developer with a recommendation; both refused unless the calling task is a `lead` and the task named was created by it)
 
 ## Conventions
 

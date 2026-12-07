@@ -837,7 +837,7 @@ async function main(argv: string[]): Promise<number> {
   // `doctor` opens no store and reads nothing of the home, so it works in an agent's home too.
   if (argv[0] !== "doctor" && isAgentHome(attnHome())) {
     process.stderr.write(
-      "This is an agent's home: agents change attn only through the MCP tools (mcp__switch__*), never the attn command.\n" +
+      "This is an agent's home: agents change attn only through the MCP tools (mcp__attn__*), never the attn command.\n" +
         "To try the command in a test, set ATTN_HOME to a directory of your own.\n",
     );
     return 1;

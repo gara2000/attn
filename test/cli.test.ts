@@ -26,7 +26,7 @@ import {
 import { RUN_HOME } from "./run-home.js";
 import * as lead from "../src/core/index.js";
 import { askRows, TWO_DECISIONS } from "./asks.js";
-import { AUTOMATIC_ANSWER_START } from "../src/daemon/messages.js";
+import { AUTOMATIC_ANSWER_START, OLD_AUTOMATIC_ANSWER_START } from "../src/daemon/messages.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let home: string;
@@ -2417,6 +2417,12 @@ Waiting on you includes time paused and time Failed before a retry.
     });
   });
 
+  it("counts an answer stored before the rename, with the old start, as answered by attn", () => {
+    prepare();
+    sql(`UPDATE messages SET body = '${OLD_AUTOMATIC_ANSWER_START} CI failed' WHERE body = '${AUTOMATIC_ANSWER_START} CI failed'`);
+    expect(run("stats").out).toContain("Answered by attn, not counted: 1.");
+  });
+
   it("takes a period and a project", () => {
     prepare();
     const day = run("stats", "--days", "1");
@@ -2643,6 +2649,16 @@ describe("a lead and its slices (ADR 0010, task 137)", () => {
   it("says Attn's automatic answer over an answer attn wrote itself, in task show and ask show", () => {
     led((db, _id, slice) => {
       lead.tellTask(db, slice, `${AUTOMATIC_ANSWER_START} CI failed on a pull request.`);
+    });
+    const shown = run("task", "show", "2").out;
+    expect(shown).toContain("Attn's automatic answer");
+    expect(shown).not.toContain("Your answer");
+    expect(run("ask", "show", "2-1").out).toContain("Attn's automatic answer:\nAutomatic (attn)");
+  });
+
+  it("still says Attn's automatic answer over one stored before the rename, with the old start", () => {
+    led((db, _id, slice) => {
+      lead.tellTask(db, slice, `${OLD_AUTOMATIC_ANSWER_START} CI failed on a pull request.`);
     });
     const shown = run("task", "show", "2").out;
     expect(shown).toContain("Attn's automatic answer");

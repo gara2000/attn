@@ -29,6 +29,7 @@ import {
   FAILED_LINE_START,
   type Task,
   inGitRepository,
+  recordWorktree,
 } from "../src/core/index.js";
 import { NO_ASK_RETRIES, startDaemon, type Daemon } from "../src/daemon/index.js";
 import { daemonsDir, readEntry } from "../src/daemon/registry.js";
@@ -45,7 +46,7 @@ import { CODE_ROUTINE } from "../src/daemon/instructions/routines/code.js";
 import {
   NO_ASK_PROMPT,
   RETRY_PROMPT,
-  ciFailureAnswer, isAutomaticAnswer, resolutionAnswer,
+  AUTOMATIC_ANSWER_START, ciFailureAnswer, isAutomaticAnswer, resolutionAnswer,
   CONTEXT_MESSAGE_HEADING,
   URGENT_MESSAGE_HEADING,
   urgentMessage,
@@ -421,7 +422,7 @@ describe("daemon", () => {
     const configPath = args[args.indexOf("--mcp-config") + 1]!;
     expect(configPath).toBe(join(home, "runs", "task-1.mcp.json"));
     const config = JSON.parse(first!.mcpConfig!);
-    expect(config.mcpServers.switch).toMatchObject({
+    expect(config.mcpServers.attn).toMatchObject({
       type: "http",
       url: `http://127.0.0.1:${daemon.port}/mcp`,
       headers: { Authorization: expect.stringMatching(/^Bearer \S+$/) },
@@ -467,7 +468,7 @@ describe("daemon", () => {
     addTask("x");
     await start();
     await until(settled(1), "task 1 to fail");
-    const { url, headers } = JSON.parse(records()[0]!.mcpConfig!).mcpServers.switch;
+    const { url, headers } = JSON.parse(records()[0]!.mcpConfig!).mcpServers.attn;
     const r = await fetch(url, {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
@@ -516,7 +517,7 @@ describe("daemon resume", () => {
   const waitingOn = (id: number, askId: number) => () =>
     lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${id}-${askId})`)) &&
     runsOver();
-  const tokenOf = (r: AgentRecord) => JSON.parse(r.mcpConfig!).mcpServers.switch;
+  const tokenOf = (r: AgentRecord) => JSON.parse(r.mcpConfig!).mcpServers.attn;
   const listTools = async (r: AgentRecord) => {
     const { url, headers } = tokenOf(r);
     const res = await fetch(url, {
@@ -1041,10 +1042,10 @@ describe("daemon and git worktrees", () => {
     await until(settled(1), "task 1 to fail");
     const worktree = worktreeOf(1);
     expect(starts()[0]!.cwd).toBe(worktree);
-    expect(stateOf(1)).toMatchObject({ worktree, branch: "switch/task-1" });
+    expect(stateOf(1)).toMatchObject({ worktree, branch: "attn/task-1" });
     expect(git(worktree, "rev-parse", "HEAD")).toBe(remoteMain);
-    expect(git(worktree, "branch", "--show-current")).toBe("switch/task-1");
-    expect(lines.some((l) => l.endsWith(`Task 1: worktree ${worktree} on switch/task-1`))).toBe(true);
+    expect(git(worktree, "branch", "--show-current")).toBe("attn/task-1");
+    expect(lines.some((l) => l.endsWith(`Task 1: worktree ${worktree} on attn/task-1`))).toBe(true);
     // The main checkout is untouched.
     expect(git(repo, "branch", "--show-current")).toBe("feature");
     expect(git(repo, "status", "--porcelain")).toBe("");
@@ -1093,10 +1094,10 @@ describe("daemon and git worktrees", () => {
     await start();
     await until(settled(1), "task 1 to fail");
     const text = arg(starts()[0]!, "--append-system-prompt");
-    expect(text).toBe(agentInstructions("builder", "switch/task-1"));
+    expect(text).toBe(agentInstructions("builder", "attn/task-1"));
     expect(text.startsWith(AGENT_INSTRUCTIONS)).toBe(true);
-    expect(text).toContain(codeRoutine("switch/task-1"));
-    expect(text).toContain("on the branch `switch/task-1`");
+    expect(text).toContain(codeRoutine("attn/task-1"));
+    expect(text).toContain("on the branch `attn/task-1`");
     expect(text).not.toContain("{branch}");
   });
 
@@ -1106,9 +1107,9 @@ describe("daemon and git worktrees", () => {
     await start();
     await until(settled(1), "task 1 to fail");
     const text = arg(starts()[0]!, "--append-system-prompt");
-    expect(text).toBe(agentInstructions("builder", "switch/task-1"));
-    expect(text).toBe(agentInstructions("builder", "switch/task-1"));
-    expect(text).toBe(`${AGENT_INSTRUCTIONS}\n\n${codeRoutine("switch/task-1")}`);
+    expect(text).toBe(agentInstructions("builder", "attn/task-1"));
+    expect(text).toBe(agentInstructions("builder", "attn/task-1"));
+    expect(text).toBe(`${AGENT_INSTRUCTIONS}\n\n${codeRoutine("attn/task-1")}`);
     expect(starts()[0]!.cwd).toBe(worktreeOf(1));
   });
 
@@ -1118,7 +1119,7 @@ describe("daemon and git worktrees", () => {
     await start();
     await until(settled(1), "task 1 to fail");
     const text = arg(starts()[0]!, "--append-system-prompt");
-    expect(text).toBe(`${AGENT_INSTRUCTIONS}\n\n${assembleRoutine(BUGFIX_ROUTINE, "switch/task-1")}`);
+    expect(text).toBe(`${AGENT_INSTRUCTIONS}\n\n${assembleRoutine(BUGFIX_ROUTINE, "attn/task-1")}`);
     expect(text).toContain("**Reproduce the bug.**");
   });
 
@@ -1150,7 +1151,7 @@ describe("daemon and git worktrees", () => {
     withDb((db) => retryTask(db, 1));
     await until(() => starts().length === 3 && settled(1)(), "the retried run to fail");
     const texts = starts().map((r) => arg(r, "--append-system-prompt"));
-    expect(texts).toEqual(Array(3).fill(agentInstructions("builder", "switch/task-1")));
+    expect(texts).toEqual(Array(3).fill(agentInstructions("builder", "attn/task-1")));
   });
 
   it("gives a task whose directory is not in a repository no worktree", async () => {
@@ -1193,12 +1194,12 @@ describe("daemon and git worktrees", () => {
 
   it("fails a task whose worktree cannot be created, with git's reason", async () => {
     repoWithoutRemote();
-    git(repo, "branch", "switch/task-1");
+    git(repo, "branch", "attn/task-1");
     addTask("x", repo);
     await start();
     await until(settled(1), "task 1 to fail");
     expect(stateOf(1).failureReason).toBe(
-      "could not create worktree: fatal: a branch named 'switch/task-1' already exists",
+      "could not create worktree: fatal: a branch named 'attn/task-1' already exists",
     );
     expect(stateOf(1).worktree).toBeNull();
     expect(starts()).toHaveLength(0);
@@ -1214,13 +1215,13 @@ describe("daemon and git worktrees", () => {
     await until(
       () =>
         lines.some((l) =>
-          l.endsWith(`Task 1: worktree ${worktreeOf(1)} removed, branch switch/task-1 deleted`),
+          l.endsWith(`Task 1: worktree ${worktreeOf(1)} removed, branch attn/task-1 deleted`),
         ),
       "the worktree and branch to be removed",
     );
     expect(existsSync(worktreeOf(1))).toBe(false);
     expect(stateOf(1)).toMatchObject({ worktree: null, branch: null });
-    expect(git(repo, "branch", "--list", "switch/task-1")).toBe("");
+    expect(git(repo, "branch", "--list", "attn/task-1")).toBe("");
     expect(git(repo, "worktree", "list")).not.toContain("task-1");
   });
 
@@ -1231,14 +1232,14 @@ describe("daemon and git worktrees", () => {
     await start();
     await until(waitingOn(1, 1), "task 1 to wait");
     commit(worktreeOf(1), "note.txt", "hi\n");
-    git(worktreeOf(1), "push", "-q", "-u", "origin", "switch/task-1");
+    git(worktreeOf(1), "push", "-q", "-u", "origin", "attn/task-1");
     withDb((db) => closeTask(db, 1, "done"));
     await until(
-      () => lines.some((l) => l.endsWith("branch switch/task-1 deleted")),
+      () => lines.some((l) => l.endsWith("branch attn/task-1 deleted")),
       "the branch to be deleted",
     );
-    expect(git(repo, "branch", "--list", "switch/task-1")).toBe("");
-    expect(git(repo, "ls-remote", "--heads", "origin", "switch/task-1")).toContain("switch/task-1");
+    expect(git(repo, "branch", "--list", "attn/task-1")).toBe("");
+    expect(git(repo, "ls-remote", "--heads", "origin", "attn/task-1")).toContain("attn/task-1");
   });
 
   it("removes a closed task's clean worktree but keeps a branch with unpushed commits, and says so once", async () => {
@@ -1251,15 +1252,15 @@ describe("daemon and git worktrees", () => {
     withDb((db) => closeTask(db, 1, "done"));
     const kept = () =>
       lines.filter((l) =>
-        l.includes(`Task 1: worktree ${worktreeOf(1)} removed, branch switch/task-1 kept: `),
+        l.includes(`Task 1: worktree ${worktreeOf(1)} removed, branch attn/task-1 kept: `),
       );
     await until(() => kept().length > 0, "the kept line");
     await new Promise((r) => setTimeout(r, 200));
     expect(kept()).toHaveLength(1);
     expect(kept()[0]).toMatch(/not fully merged/);
     expect(existsSync(worktreeOf(1))).toBe(false);
-    expect(stateOf(1)).toMatchObject({ worktree: null, branch: "switch/task-1" });
-    expect(git(repo, "log", "--format=%s", "-1", "switch/task-1")).toBe("note.txt");
+    expect(stateOf(1)).toMatchObject({ worktree: null, branch: "attn/task-1" });
+    expect(git(repo, "log", "--format=%s", "-1", "attn/task-1")).toBe("note.txt");
   });
 
   const investigation = (dir = repo) =>
@@ -1295,7 +1296,7 @@ describe("daemon and git worktrees", () => {
     await until(settled(1), "task 1 to fail");
     expect(git(worktreeOf(1), "rev-parse", "HEAD")).toBe(head);
     expect(git(worktreeOf(1), "branch", "--show-current")).toBe("");
-    expect(git(repo, "branch", "--list", "switch/*")).toBe("");
+    expect(git(repo, "branch", "--list", "attn/*")).toBe("");
   });
 
   it("runs an investigation outside a repository in its directory, with the routine saying so", async () => {
@@ -1372,8 +1373,8 @@ describe("agent instructions", () => {
   // The text as an agent reads it, byte for byte. A change of wording changes these files too.
   it.each([
     ["base.txt", () => agentInstructions("builder", null)],
-    ["code-routine.txt", () => agentInstructions("builder", "switch/task-1")],
-    ["bugfix-routine.txt", () => agentInstructions("fixer", "switch/task-1")],
+    ["code-routine.txt", () => agentInstructions("builder", "attn/task-1")],
+    ["bugfix-routine.txt", () => agentInstructions("fixer", "attn/task-1")],
     ["investigation-routine.txt", () => agentInstructions("investigator", null, true)],
     ["investigation-routine-directory.txt", () => agentInstructions("investigator", null, false)],
     ["design-routine.txt", () => agentInstructions("designer", null, true)],
@@ -1443,7 +1444,7 @@ describe("agent instructions", () => {
   });
 
   it("names the note tool by its real name, says when to use it, and that it is no ask", () => {
-    expect(AGENT_INSTRUCTIONS).toContain("use `note` (`mcp__switch__note`): to acknowledge a message the developer sent while you worked");
+    expect(AGENT_INSTRUCTIONS).toContain("use `note` (`mcp__attn__note`): to acknowledge a message the developer sent while you worked");
     expect(AGENT_INSTRUCTIONS).toContain("for a milestone the task asked to be told about");
     expect(AGENT_INSTRUCTIONS).toContain("never use it for a question or for the final report, which go through `ask`");
   });
@@ -1454,10 +1455,10 @@ describe("agent instructions", () => {
   });
 
   it("appends the code routine with the branch filled in everywhere", () => {
-    const text = agentInstructions("builder", "switch/task-7");
-    expect(text).toBe(`${AGENT_INSTRUCTIONS}\n\n${codeRoutine("switch/task-7")}`);
-    expect(text.match(/`switch\/task-7`/g)).toHaveLength(2);
-    expect(text).toMatch(/gh pr create`, then register it with the `pull_request` tool \(`mcp__switch__pull_request`\)/);
+    const text = agentInstructions("builder", "attn/task-7");
+    expect(text).toBe(`${AGENT_INSTRUCTIONS}\n\n${codeRoutine("attn/task-7")}`);
+    expect(text.match(/`attn\/task-7`/g)).toHaveLength(2);
+    expect(text).toMatch(/gh pr create`, then register it with the `pull_request` tool \(`mcp__attn__pull_request`\)/);
     expect(text).not.toMatch(/\{branch\}|undefined|null/);
   });
 
@@ -1470,7 +1471,7 @@ describe("agent instructions", () => {
     for (const tool of ["doc_write", "doc_read", "doc_list"]) {
       expect(AGENT_INSTRUCTIONS).toContain(`\`${tool}\``);
     }
-    expect(AGENT_INSTRUCTIONS).toContain("`mcp__switch__doc_write`");
+    expect(AGENT_INSTRUCTIONS).toContain("`mcp__attn__doc_write`");
     expect(codeRoutine("b")).toMatch(/with `doc_write` as a doc of this task titled `Plan`[^]*ask for approval with `ask`, `kind` `plan`, in a few lines that name the doc/);
   });
 
@@ -1508,7 +1509,7 @@ describe("agent instructions", () => {
 
   it("has a worktree agent look at the open triage tasks first, add a sighting or file the problems it notices, and still not fix them", () => {
     expect(codeRoutine("b")).toContain(
-      "if you notice other problems, do not fix them. First list the open triage tasks with `triage_list` (`mcp__switch__triage_list`). When a problem is already there (the same cause, or the same symptom in the same place, not merely the same file), add what you saw to that task with `triage_seen` instead of filing it again; otherwise file it with the `file_triage` tool (`mcp__switch__file_triage`). Mention them in the pull request.",
+      "if you notice other problems, do not fix them. First list the open triage tasks with `triage_list` (`mcp__attn__triage_list`). When a problem is already there (the same cause, or the same symptom in the same place, not merely the same file), add what you saw to that task with `triage_seen` instead of filing it again; otherwise file it with the `file_triage` tool (`mcp__attn__file_triage`). Mention them in the pull request.",
     );
     expect(AGENT_INSTRUCTIONS).not.toContain("file_triage");
   });
@@ -1918,6 +1919,34 @@ describe("daemon and pull requests", () => {
         expect(said(`Task 1: done — pull request merged (${ONE})`)).toHaveLength(1);
         expect(said("Task 1: acme/widgets#1 waits to merge")).toEqual([]); // Never said of one behind the head while it waited.
         expect(said("approval dismissed")).toEqual([]);
+      });
+
+      it("still watches and merges the pull request of a task begun before the rename, on its switch/task-N branch", async () => {
+        const git = (dir: string, ...args: string[]) =>
+          execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
+        const repo = join(home, "repo");
+        const worktree = join(home, "worktrees", "task-1");
+        git(home, "init", "-q", "-b", "main", repo);
+        writeFileSync(join(repo, "README.md"), "hello\n");
+        git(repo, "add", "README.md");
+        git(repo, "commit", "-qm", "init");
+        // What a build from before the rename made for it: a worktree on switch/task-1, recorded on the task.
+        git(repo, "worktree", "add", "-q", "-b", "switch/task-1", worktree);
+        addTask("x", repo);
+        inDb((db) => recordWorktree(db, 1, worktree, "switch/task-1"));
+        github({ [ONE]: open(HEAD) });
+        runs({ pullRequests: [ONE], ask: "ready to check", askKind: "handback" });
+        await start();
+        await until(waiting(1), "task 1 to wait");
+        await until(() => prOf(1).head === HEAD, "the head to be recorded");
+        expect(records().find((r) => r.event === "start")!.cwd).toBe(worktree);
+        expect(stateOf(1)).toMatchObject({ worktree, branch: "switch/task-1" });
+        expect(git(repo, "branch", "--list", "attn/*")).toBe("");
+        await approve(1);
+        github({ [ONE]: green(HEAD) });
+        await until(() => stateOf(1).state === "done", "the task to be done");
+        expect(merges()).toEqual([["pr", "merge", ONE, "--merge", "--match-head-commit", HEAD]]);
+        expect(said(`Task 1: done — pull request merged (${ONE})`)).toHaveLength(1);
       });
 
       it("records what the head of the queue waits for, and the places move up as each merges", async () => {
@@ -2620,10 +2649,12 @@ describe("daemon and pull requests", () => {
       const nudge = ciFailureAnswer(ONE, A, [{ name: "ci", link: "https://github.com/acme/widgets/actions/runs/1/job/ci" }], 1, 3);
       expect(said(`Task 1: CI failed on ${ONE} (ci), agent nudged (1 of 3, ask 1-1)`)).toHaveLength(1);
       expect(answers()).toEqual([nudge, null]);
-      expect(nudge).toMatch(/^Automatic \(Switch\), not written by the developer: CI failed on .*pull\/1 at commit aaaaaaa\./);
-      // The stored answer is recognised as Switch's by the line that wrote it; a developer's is not.
+      expect(nudge).toMatch(/^Automatic \(attn\), not written by the developer: CI failed on .*pull\/1 at commit aaaaaaa\./);
+      // The stored answer is recognised as attn's by the line that wrote it; a developer's is not.
       expect(isAutomaticAnswer(answers()[0]!)).toBe(true);
       expect(isAutomaticAnswer("Approved. Automatic (Switch), not written by the developer: no")).toBe(false);
+      // An answer stored before the rename to attn, with the old start, is still attn's.
+      expect(isAutomaticAnswer(nudge.replace(AUTOMATIC_ANSWER_START, "Automatic (Switch), not written by the developer:"))).toBe(true);
       expect(starts()[1]!.prompt).toBe(resumePrompt("ready to check", nudge));
       expect(said("Task 1: doing (resumed with the answer to ask 1-1)")).toHaveLength(1);
       // The same commit still failing nudges nobody again.
@@ -2831,9 +2862,9 @@ describe("several agents at once", () => {
       join(home, "worktrees", "task-1"),
       join(home, "worktrees", "task-2"),
     ]);
-    expect(git(repo, "branch", "--list", "switch/*").split("\n").map((b) => b.trim().replace(/^\+ /, ""))).toEqual([
-      "switch/task-1",
-      "switch/task-2",
+    expect(git(repo, "branch", "--list", "attn/*").split("\n").map((b) => b.trim().replace(/^\+ /, ""))).toEqual([
+      "attn/task-1",
+      "attn/task-2",
     ]);
   });
 
