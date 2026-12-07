@@ -323,7 +323,7 @@ function Yours({ message, now }: { message: Kind<"developer">; now: number }) {
     >
       <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
         {message.automatic ? (
-          <span className="font-semibold text-slate-700">Switch</span>
+          <span className="font-semibold text-slate-700">Attn</span>
         ) : lead === null ? (
           <span className="font-semibold text-slate-700">You</span>
         ) : (
@@ -418,7 +418,7 @@ type Draft = [string, (text: string) => void];
 function Callout({ task, now, draft }: { task: TaskDetail; now: number; draft: Draft }) {
   const question = waitingQuestion(task);
   if (question !== undefined && task.leadWaiting) {
-    // A lead's `waiting` ask (ADR 0010): Switch answers it when a slice needs the lead; nothing is asked of the developer.
+    // A lead's `waiting` ask (ADR 0010): attn answers it when a slice needs the lead; nothing is asked of the developer.
     return (
       <div data-callout="leading" className={`${CALLOUT} ${stateCallout("doing")}`}>
         <p data-field="leading" className="mb-1 flex flex-wrap items-baseline gap-2 text-sm font-medium text-violet-950">

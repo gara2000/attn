@@ -289,7 +289,7 @@ export type ConversationMessage = { id: number; text: string; createdAt: string 
       answers: string | null;
       /** The lead whose agent wrote this answer (`Answered by lead <project>#<n>`); null for the developer's and attn's own. */
       answeredBy: { id: number; project: string } | null;
-      /** Whether Switch wrote this answer itself (the CI nudge, a merge resolution, a lead's wake), not the developer. */
+      /** Whether attn wrote this answer itself (the CI nudge, a merge resolution, a lead's wake), not the developer. */
       automatic: boolean;
       /** Sent to cut in on a working agent. */
       urgent: boolean;

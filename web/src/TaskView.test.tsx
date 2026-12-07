@@ -474,7 +474,7 @@ describe("the conversation", () => {
     for (const li of [theNote!, paused!]) expect(li.querySelector("[data-waiting], button, form")).toBeNull();
   });
 
-  it("heads an answer Switch wrote itself \"Switch\", not \"You\"", () => {
+  it("heads an answer attn wrote itself \"Attn\", not \"You\"", () => {
     renderTask(
       bare({
         state: "doing",
@@ -484,7 +484,7 @@ describe("the conversation", () => {
     );
     const [auto] = entries() as HTMLElement[];
     expect(auto!.hasAttribute("data-automatic")).toBe(true);
-    expect(auto!.textContent).toContain("Switchanswer to ask 12-1");
+    expect(auto!.textContent).toContain("Attnanswer to ask 12-1");
     expect(auto!.textContent).not.toContain("You");
   });
 
