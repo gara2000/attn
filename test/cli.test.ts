@@ -115,7 +115,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 35; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 36; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
@@ -888,14 +888,20 @@ describe("cli", () => {
     const utc = (...args: string[]) => runWithEnv(home, undefined, { TZ: "UTC", ATTN_MODEL: "" }, ...args);
     const created = "UPDATE tasks SET created_at = '2026-11-25T14:02:31.123Z'";
 
-    it("shows the task's model, else ATTN_MODEL, else 'default'", () => {
+    it("shows the model the next run would take, and where it comes from; the shell's ATTN_MODEL is not the daemon's", () => {
       runWithInput(home, "x", "task", "create", "--type", "investigator", "--model", "sonnet", "--file", "-");
       runWithInput(home, "y", "task", "create", "--type", "investigator", "--file", "-");
       const withEnv = (model: string, id: string) =>
         runWithEnv(home, undefined, { ATTN_MODEL: model }, "task", "show", id).out;
       expect(withEnv("haiku", "1")).toContain(`Directory: ${home}\nModel: sonnet\n`);
-      expect(withEnv("haiku", "2")).toContain(`Directory: ${home}\nModel: haiku\n`);
-      expect(withEnv("", "2")).toContain(`Directory: ${home}\nModel: default\n`);
+      // No daemon runs: no variable acts.
+      expect(withEnv("haiku", "2")).toContain(`Directory: ${home}\nModel: default\n`);
+      run("config", "set", "model", "opus");
+      expect(withEnv("", "2")).toContain(`Directory: ${home}\nModel: opus (user)\n`);
+      run("config", "set", "model.investigator", "haiku");
+      expect(withEnv("", "2")).toContain(`Directory: ${home}\nModel: haiku (user's model.investigator)\n`);
+      run("config", "set", "model", "sonnet", "--project", "default");
+      expect(withEnv("", "2")).toContain(`Directory: ${home}\nModel: sonnet (project default)\n`);
     });
 
     it("shows a task with no asks: header, the lines that apply, the description as written", () => {
@@ -1627,7 +1633,26 @@ describe("cli", () => {
       await until(() => existsSync(record) && readFileSync(record, "utf8").includes('"end"'), "the agent to run");
       const args = (JSON.parse(readFileSync(record, "utf8").split("\n")[0]) as { args: string[] }).args;
       expect(args[args.indexOf("--model") + 1]).toBe("haiku");
+      // It replaces the stored user model in that daemon, which the CLI says, whatever its own shell has.
+      sw({}, "config", "set", "model", "opus");
+      expect(sw({ ATTN_MODEL: "" }, "config", "get", "model").out).toBe("haiku (set by ATTN_MODEL for this daemon)\n");
+      expect(sw({ ATTN_MODEL: "" }, "config", "list").out).toMatch(/^model +haiku +set by ATTN_MODEL for this daemon\n/);
+      expect(sw({ ATTN_MODEL: "" }, "task", "show", "1").out).toContain("Model: haiku (set by ATTN_MODEL for this daemon)\n");
       expect(sw({}, "stop").out).toBe("Stopped.\n");
+      expect(sw({ ATTN_MODEL: "haiku" }, "config", "get", "model").out).toBe("opus (user)\n");
+    });
+
+    it("runs a task on a model set since the daemon started, with no restart", async () => {
+      expect(sw({ ATTN_MODEL: "" }, "start").code).toBe(0);
+      sw({}, "project", "add", "demo");
+      sw({}, "config", "set", "model", "sonnet");
+      sw({}, "config", "set", "model", "opus", "--project", "demo");
+      sw({}, "task", "create", "--type", "investigator", "--project", "demo", "x");
+      await until(() => existsSync(record) && readFileSync(record, "utf8").includes('"end"'), "the agent to run");
+      const args = (JSON.parse(readFileSync(record, "utf8").split("\n")[0]) as { args: string[] }).args;
+      expect(args[args.indexOf("--model") + 1]).toBe("opus");
+      expect(sw({}, "stop").out).toBe("Stopped.\n");
+      expect(readFileSync(join(home, "daemon.log"), "utf8")).toContain(" on model opus\n");
     });
   });
 
@@ -1798,8 +1823,7 @@ describe("cli", () => {
       expect(run("task", "edit", "1", "--model", "opus")).toMatchObject(ok("Task 1 runs on model opus (was sonnet).\n"));
       expect(run("task", "show", "1").out).toContain("Model: opus\n");
       expect(run("task", "edit", "1", "--default-model")).toMatchObject(ok("Task 1 runs on the default model (was opus).\n"));
-      // Without ATTN_MODEL, whatever the shell running the tests has.
-      expect(runWithEnv(home, undefined, { ATTN_MODEL: "" }, "task", "show", "1").out).toContain("Model: default\n");
+      expect(run("task", "show", "1").out).toContain("Model: default\n");
       expect(run("task", "edit", "1", "--model", "haiku")).toMatchObject(ok("Task 1 runs on model haiku (was the default).\n"));
     });
 
@@ -2678,5 +2702,56 @@ describe("a lead and its slices (ADR 0010, task 137)", () => {
       lead.closeTask(db, id, "done");
     });
     expect(run("stats").out).toContain("Answered by attn, not counted: 0. Answered by a lead, not counted: 1.\n");
+  });
+});
+
+describe("config", () => {
+  const ok = (out: string) => ({ out, err: "", code: 0 });
+  const refused = (err: string) => ({ out: "", err, code: 1 });
+
+  it("lists every option of a level with its value and where it comes from", () => {
+    expect(run("config", "list")).toEqual(
+      ok(
+        "model               Claude Code's default  default\n" +
+          "model.builder       the user's model       default\n" +
+          "model.fixer         the user's model       default\n" +
+          "model.investigator  the user's model       default\n" +
+          "model.designer      the user's model       default\n" +
+          "model.lead          the user's model       default\n",
+      ),
+    );
+    run("project", "add", "demo");
+    expect(run("config", "set", "model", "sonnet")).toEqual(ok("Set model to sonnet for you.\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model  sonnet  user\n"));
+    expect(run("config", "set", "model", "opus", "--project", "demo")).toEqual(ok("Set model to opus for project demo.\n"));
+    expect(run("config", "set", "model.designer", "opus")).toEqual(ok("Set model.designer to opus for you.\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model  opus  project demo\n"));
+    expect(run("config", "get", "model", "--project", "demo")).toEqual(ok("opus (project demo)\n"));
+    expect(run("config", "get", "model")).toEqual(ok("sonnet (user)\n"));
+    expect(run("config", "list").out).toContain("model.designer      opus              user\n");
+  });
+
+  it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
+    expect(run("config", "set", "colour", "blue")).toEqual(
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead.\n"),
+    );
+    expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
+    expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(
+      refused("model.designer cannot be set for a project: only for the user.\n"),
+    );
+    expect(run("config", "set", "model", " ")).toEqual(refused("model needs a value: give one, or unset it.\n"));
+    expect(run("config", "get", "model.feature").code).toBe(1);
+    expect(run("config", "set", "model")).toMatchObject({ code: 1, err: expect.stringContaining("attn config set <key> <value>") });
+    expect(run("config", "list")).toMatchObject({ out: expect.stringMatching(/^model +Claude Code's default +default\n/) });
+  });
+
+  it("unsets a value: the next level's acts", () => {
+    run("config", "set", "model", "sonnet");
+    run("config", "set", "model", "opus", "--project", "default");
+    expect(run("config", "unset", "model", "--project", "default")).toEqual(ok("Unset model for project default.\n"));
+    expect(run("config", "get", "model", "--project", "default")).toEqual(ok("sonnet (user)\n"));
+    expect(run("config", "unset", "model")).toEqual(ok("Unset model for you.\n"));
+    expect(run("config", "unset", "model")).toEqual(ok("model was not set for you.\n"));
+    expect(run("config", "get", "model")).toEqual(ok("Claude Code's default (default)\n"));
   });
 });

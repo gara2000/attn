@@ -56,6 +56,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `ask list|show`
   - `project add|list|rename|archive|restore|remove`
   - `doc add|list|show|edit|remove`
+  - `config list|get|set|unset`
   - `stats`
   - `start`
   - `stop`
@@ -77,6 +78,9 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A task created by a `lead` task is its slice: its ask is with its lead first (ADR 0010), which `task list` and `task show` say (`with its lead <project>#<n>`, `Waiting for its slices`).
   The rule that says which asks are with a lead and not the developer's is `WAITS_FOR_LEAD` in `src/core/index.ts`, and nowhere else.
   What only a lead may do reads `leads` on its type's entry (`isLead` in `src/core/task-types.ts`), never the type's name or its routine's key.
+- Settings are options listed as data in `src/core/settings.ts` (`SETTING_OPTIONS`) and values in the store's `settings` table, set with `config set <key> <value> [--project <name>]`.
+  What acts for a task or at a level, and where it comes from, is `settingValue` there, and nowhere else.
+  A later option is a new entry in that list; its keys are those of the settings `Decision` (task system-config#109).
 - A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
   A Ready task never started is held, not started, until each is Done.
 - Run the daemon: `node dist/cli.js start [--max-agents <n>]` (background, output in `$ATTN_HOME/daemon.log`), `node dist/cli.js status`, `node dist/cli.js stop`; or `node dist/cli.js daemon` in the foreground, where Ctrl-C stops it.
@@ -90,7 +94,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
     The agent also gets `ATTN_DAEMONS_DIR` in that directory, `ATTN_PORT=0`, and `ATTN_NOTIFY` and `ATTN_KEEP_AWAKE` off.
     Each of these five is also set under its old name (`SWITCH_HOME`, …), the same value, so the old `switch` command, if still installed, lands in the agent's home too.
   - `ATTN_DAEMONS_DIR` (the directory of the user's list of running daemons, default `~/.local/state/attn/daemons`; `vitest.config.ts` and `e2e/attn.ts` set it, and a daemon started by hand for a test sets it too, so that `stop --others` run there never stops the developer's daemon)
-  - `ATTN_MODEL` (model for tasks created without `--model`, default: Claude Code's own)
+  - `ATTN_MODEL` (in the daemon started with it, replaces the user's stored `model` setting; the CLI reads the running daemon's from `daemon.json`, never its own shell's)
   - `ATTN_PORT` (the web page's port, default 4747; `0` takes any free port, and `vitest.config.ts` sets that for every test run so tests never take 4747)
   - `ATTN_MAX_AGENTS` (how many agents the daemon runs at the same time, default 10; `--max-agents` on `start` and `daemon` wins over it)
   - `ATTN_CLAUDE_BIN` (program to run instead of `claude`; tests point it at `test/fixtures/fake-agent.mjs`)
