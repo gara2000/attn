@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
+import { isAutomaticAnswer } from "./messages.js";
 import type { DatabaseSync } from "node:sqlite";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -318,6 +319,8 @@ export function taskText(db: DatabaseSync, task: Task): string {
       }
     } else if (m.answeredBy !== null) {
       heading = `Answered by lead ${label(m.answeredBy)}, ${m.createdAt}`;
+    } else if (m.kind === "developer" && m.answers !== null && isAutomaticAnswer(m.body)) {
+      heading = `Switch's automatic answer, ${m.createdAt}`;
     } else if (m.kind === "developer") {
       heading = `${m.answers !== null ? "The developer's answer" : `The developer's ${m.urgent ? "urgent " : ""}message`}, ${m.createdAt}`;
     } else if (m.seenBy !== null) {

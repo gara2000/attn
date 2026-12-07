@@ -2967,6 +2967,61 @@ export function leadsWaiting(db: DatabaseSync): Set<number> {
   return new Set(rows.map((r) => r.id));
 }
 
+// A slice (ADR 0010): a task `t` created, not filed as triage, by a task `l` of a type that leads.
+const SLICE_OF = (t: string, l: string): string => `(${t}.triage = 0 AND ${l}.id = ${t}.created_by AND ${l}.type IN (${LEAD_TYPES_SQL}))`;
+
+/** Every slice's lead, by the slice's id, whatever the state of either: what a slice's card and page name. */
+export function leadsOfSlices(db: DatabaseSync): Map<number, { id: number; project: string }> {
+  const rows = db
+    .prepare(
+      `SELECT t.id, l.id AS lead, p.name AS project FROM tasks t JOIN tasks l ON ${SLICE_OF("t", "l")} JOIN projects p ON p.id = l.project_id`,
+    )
+    .all() as { id: number; lead: number; project: string }[];
+  return new Map(rows.map((r) => [r.id, { id: r.lead, project: r.project }]));
+}
+
+/** The lead a task is a slice of; undefined when it is not a slice. */
+export function leadOf(db: DatabaseSync, taskId: number): { id: number; project: string } | undefined {
+  const row = db
+    .prepare(
+      `SELECT l.id, p.name AS project FROM tasks t JOIN tasks l ON ${SLICE_OF("t", "l")} JOIN projects p ON p.id = l.project_id WHERE t.id = ?`,
+    )
+    .get(taskId) as { id: number; project: string } | undefined;
+  return row === undefined ? undefined : { id: row.id, project: row.project };
+}
+
+/** How many of each lead's slices are Done, out of those not Dropped, by the lead's id; a lead with no such slice is not in the map. */
+export function sliceCounts(db: DatabaseSync): Map<number, { done: number; total: number }> {
+  const rows = db
+    .prepare(
+      `SELECT l.id, SUM(t.state = 'done') AS done, count(*) AS total
+       FROM tasks t JOIN tasks l ON ${SLICE_OF("t", "l")} WHERE t.state <> 'dropped' GROUP BY l.id`,
+    )
+    .all() as { id: number; done: number; total: number }[];
+  return new Map(rows.map((r) => [r.id, { done: Number(r.done), total: Number(r.total) }]));
+}
+
+/** A slice as its lead's page lists it: its name and state, and the conditions it is in. */
+export interface Slice extends TaskRef {
+  /** Its open ask is with its lead (`WAITS_FOR_LEAD`). */
+  withLead: boolean;
+  /** It waits to merge (`WAITS_TO_MERGE`). */
+  approved: boolean;
+  /** It is Ready and held by a task it depends on (`HELD`). */
+  held: boolean;
+}
+
+/** A lead's slices, in the order they were created, in any state; empty for a task that is not a lead. */
+export function listSlices(db: DatabaseSync, leadId: number): Slice[] {
+  const rows = db
+    .prepare(
+      `SELECT ${REF_COLUMNS}, ${WAITS_FOR_LEAD} AS with_lead, ${WAITS_TO_MERGE} AS approved, ${HELD} AS held
+       FROM tasks b JOIN tasks t ON t.id = b.id JOIN tasks l ON ${SLICE_OF("t", "l")} WHERE l.id = ? ORDER BY b.id`,
+    )
+    .all(leadId) as unknown as (RefRow & { with_lead: number; approved: number; held: number })[];
+  return rows.map((r) => ({ ...toRef(r), withLead: r.with_lead === 1, approved: r.approved === 1, held: r.held === 1 }));
+}
+
 /**
  * What a lead is told happened to a task it created: its agent asked, the developer
  * answered its ask themselves, its pull request was merged (the task closed Done by it),

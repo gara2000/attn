@@ -152,8 +152,11 @@ Its actions are `POST`s to the API:
 Its screens:
 
 - the board (`/`, tasks as cards in a column per state, for one project or all, and a column `Merging`, after Attention, for the tasks that wait to merge)
+  A column `With lead`, between Doing and Attention and only when it has a card, holds the tasks whose ask is with their lead; a lead that waits for its slices is drawn in Doing with its count of slices Done; a slice's card names its lead.
 - a task (`/tasks/<number>`, a callout under its heading saying where it stands, its whole conversation and its message box, in the callout or above the conversation, whose hint says what sending will do from the situation the API gives)
+  On a slice's page, an answer its lead wrote is headed as the lead's, and a passed-on ask shows the lead's recommendation above it; a lead's page lists its slices with their states (`GET /api/tasks/<number>` gives them as `slices`).
 - Attention (`/attention`, every ask waiting and every paused task, each with the box to answer or resume it)
+  An ask passed on by a lead shows its recommendation above the question.
   Each names its task's docs under it, opening in the same viewer as the task page's, over the queue (`GET /api/asks` gives them with their bodies).
 - Docs (`/docs?project=<name>`, a project's docs in two groups, its own (grouped by folder) and its tasks', a task doc linking to its task; a doc at `/docs/<number>`, written at `/docs/new` and `/docs/<number>/edit`)
 - Projects (`/projects`, every project, active then archived, each with its actions)

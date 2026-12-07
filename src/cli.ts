@@ -1114,7 +1114,7 @@ async function main(argv: string[]): Promise<number> {
       ...decisionLines(ask.decisions),
       "",
     ];
-    if (ask.answer !== null) lines.push(ask.answeredBy !== null ? `Answered by lead ${label(ask.answeredBy)}:` : "Your answer:", ask.answer);
+    if (ask.answer !== null) lines.push(ask.answeredBy !== null ? `Answered by lead ${label(ask.answeredBy)}:` : isAutomaticAnswer(ask.answer) ? "Switch's automatic answer:" : "Your answer:", ask.answer);
     else if (task.state === "attention" && ask.kind === "waiting") lines.push("Waiting for its slices, not for you.");
     else if (itsLead !== undefined) lines.push(`With its lead ${label(itsLead)}, not in your queue; you can still answer it: attn task tell ${task.id} <answer>.`);
     else if (task.state === "attention" && ask.decisions.length > 0) {
@@ -1235,7 +1235,7 @@ async function main(argv: string[]): Promise<number> {
       } else if (m.kind === "developer" && m.answers !== null) {
         // An answer is stamped when the run carrying it asks again or ends: during that run it is with the agent.
         const waiting = m.deliveredAt === null && task.state !== "doing" ? " (not handed over yet)" : "";
-        lines.push("", `Your answer${waiting}:`, m.body);
+        lines.push("", `${isAutomaticAnswer(m.body) ? "Switch's automatic answer" : "Your answer"}${waiting}:`, m.body);
       } else if (m.kind === "developer") {
         // Context you sent, stamped when Claude Code gave it to the agent: when its current
         // action ended if it was at work, else at the start of its next run.

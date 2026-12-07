@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { AwakeState } from "./awake.js";
+import { isAutomaticAnswer } from "./messages.js";
 import {
   addDoc,
   addProject,
@@ -97,6 +98,11 @@ import {
   waitsForLead,
   leadWaits,
   leadsWaiting,
+  leadsOfSlices,
+  leadOf,
+  sliceCounts,
+  listSlices,
+  type Slice,
   type Decision,
   type Message,
   type Project,
@@ -207,6 +213,10 @@ export interface TaskCard {
   withLead: { id: number; project: string } | null;
   /** A lead that waits for its slices, not for the developer: in Attention on its `waiting` ask. */
   leadWaiting: boolean;
+  /** The lead it is a slice of (ADR 0010: created by a lead, not filed as triage), whatever its state; null when it is not a slice. */
+  lead: { id: number; project: string } | null;
+  /** A lead's slices: how many are Done, out of those not Dropped; null for a task that is not a lead, or has none. */
+  slicesDone: { done: number; total: number } | null;
   /** Where its approved pull request is in its merge queue, in words ("2nd to merge", "waiting for CI"); the first in the queue of several; null when none is approved. */
   mergeQueue: string | null;
   /** Its approved pull request's nearest place in its merge queue (1 is next to merge), which orders the Merging column; null when none is approved. */
@@ -279,6 +289,8 @@ export type ConversationMessage = { id: number; text: string; createdAt: string 
       answers: string | null;
       /** The lead whose agent wrote this answer (`Answered by lead <project>#<n>`); null for the developer's and attn's own. */
       answeredBy: { id: number; project: string } | null;
+      /** Whether Switch wrote this answer itself (the CI nudge, a merge resolution, a lead's wake), not the developer. */
+      automatic: boolean;
       /** Sent to cut in on a working agent. */
       urgent: boolean;
       /** Whether the agent has it. */
@@ -316,6 +328,7 @@ function conversationOf(messages: Message[], state: TaskState, situation: Situat
           kind: "developer",
           answers: m.answers === null ? null : labels.get(m.answers)!,
           answeredBy: m.answeredBy,
+          automatic: m.answers !== null && isAutomaticAnswer(m.body),
           urgent: m.urgent,
           // An answer not stamped yet is with the agent while the run carrying it works.
           handedOver: m.deliveredAt !== null || (m.answers !== null && state === "doing"),
@@ -378,6 +391,10 @@ export interface TaskDetail {
   withLead: { id: number; project: string } | null;
   /** A lead that waits for its slices, not for the developer: in Attention on its `waiting` ask. */
   leadWaiting: boolean;
+  /** The lead it is a slice of, whatever its state; null when it is not a slice. */
+  lead: { id: number; project: string } | null;
+  /** A lead's slices, in the order they were created, each with its state and conditions; empty for a task that is not a lead. */
+  slices: Slice[];
   /** Why its approval was dismissed, while that is the last thing that happened to it; null otherwise. */
   dismissal: string | null;
 }
@@ -880,6 +897,8 @@ export function pageApp(
       const approved = tasksWaitingToMerge(db);
       const withLead = tasksWithLead(db);
       const leading = leadsWaiting(db);
+      const leads = leadsOfSlices(db);
+      const counts = sliceCounts(db);
       const queued = nearestByTask(mergeQueuePlaces(db));
       return c.json(
         listTasks(db, { project, closed }).map((t) => ({
@@ -898,6 +917,8 @@ export function pageApp(
           approved: approved.has(t.id),
           withLead: withLead.get(t.id) ?? null,
           leadWaiting: leading.has(t.id),
+          lead: leads.get(t.id) ?? null,
+          slicesDone: counts.get(t.id) ?? null,
           mergeQueue: queued.has(t.id) ? queuePlaceWords(queued.get(t.id)!) : null,
           mergePlace: queued.get(t.id)?.place ?? null,
         })) satisfies TaskCard[],
@@ -949,6 +970,8 @@ export function pageApp(
         approved: waitsToMerge(db, id),
         withLead: waitsForLead(db, id) ?? null,
         leadWaiting: leadWaits(db, id),
+        lead: leadOf(db, id) ?? null,
+        slices: listSlices(db, id),
         dismissal: dismissalReason(db, id),
       } satisfies TaskDetail);
     } catch (err) {

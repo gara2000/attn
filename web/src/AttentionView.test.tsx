@@ -83,7 +83,7 @@ const detail = (taskId: number): TaskDetail => {
     triage: false,
     type: "builder",
     filedBy: null, seen: 0,
-    dependsOn: [], neededBy: [], heldBy: [], approved: false, withLead: null, leadWaiting: false,
+    dependsOn: [], neededBy: [], heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slices: [],
     createdAt: new Date().toISOString(),
     title: `Task ${taskId}`,
     givenTitle: null,
@@ -99,7 +99,7 @@ const detail = (taskId: number): TaskDetail => {
         ? [{ ...question, status: "waiting" }]
         : [
             { ...question, status: "answered" },
-            { id: 2, kind: "developer", text: "tea", createdAt: new Date().toISOString(), answers: `${taskId}-1`, answeredBy: null, urgent: false, handedOver: false, handedOverAt: null },
+            { id: 2, kind: "developer", text: "tea", createdAt: new Date().toISOString(), answers: `${taskId}-1`, answeredBy: null, automatic: false, urgent: false, handedOver: false, handedOverAt: null },
           ],
     docs: [],
     dismissal: null,
@@ -252,6 +252,18 @@ describe("the Attention screen", () => {
       "Approval dismissed: the head of acme/fruit#8 moved",
     );
     expect(item("4-1").querySelector("[data-field=dismissal]")).toBeNull();
+  });
+
+  it("shows the recommendation of the lead that passed an ask on above its question, a link to the lead, and nothing on the others (task 139)", async () => {
+    asks = [ask(3, { kind: "plan", passedBy: { id: 2, project: "demo" }, recommendation: "Approve: it fits the contract." }), ask(4)];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1", "4-1"]));
+    const rec = item("3-1").querySelector<HTMLElement>("[data-field=recommendation]")!;
+    expect(rec.textContent).toBe("Recommendation of lead demo#2Approve: it fits the contract.");
+    expect(within(rec).getByRole("link").getAttribute("href")).toBe("/tasks/2");
+    const question = within(item("3-1")).getByText("Question of task 3?");
+    expect(rec.compareDocumentPosition(question) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(item("4-1").querySelector("[data-field=recommendation]")).toBeNull();
   });
 
   it("lists every ask waiting, in the order given, each with its task, a link to it and the question from Markdown", async () => {

@@ -9,7 +9,7 @@ import {
   type TaskDocSummary,
   type WaitingSummary,
 } from "./api.js";
-import { pullRequestLabel } from "./TaskView.js";
+import { pullRequestLabel, Recommendation } from "./TaskView.js";
 import { age, useNow } from "./BoardView.js";
 import { Markdown } from "./Markdown.js";
 import { writer } from "./DocsView.js";
@@ -40,6 +40,7 @@ export function Attention({ asks, now }: { asks: WaitingSummary[]; now: number }
           </div>
           <div className="p-3">
             <Dismissal reason={ask.dismissal} />
+            {ask.label !== null && <Recommendation lead={ask.passedBy} text={ask.recommendation} />}
             <Markdown text={ask.label === null ? ask.line : ask.question} />
           </div>
           <QueueDocs docs={ask.docs} now={now} />
