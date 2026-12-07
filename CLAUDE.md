@@ -88,6 +88,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - An agent's `ATTN_HOME` is a directory of its own, `runs/task-<id>.home`, holding `.attn-agent-home` and removed when the run ends (the daemon's `launch`).
     The CLI refuses to work in it: agents change attn only through the MCP tools, and set an `ATTN_HOME` of their own to try the CLI.
     The agent also gets `ATTN_DAEMONS_DIR` in that directory, `ATTN_PORT=0`, and `ATTN_NOTIFY` and `ATTN_KEEP_AWAKE` off.
+    Each of these five is also set under its old name (`SWITCH_HOME`, …), the same value, so the old `switch` command, if still installed, lands in the agent's home too.
   - `ATTN_DAEMONS_DIR` (the directory of the user's list of running daemons, default `~/.local/state/attn/daemons`; `vitest.config.ts` and `e2e/attn.ts` set it, and a daemon started by hand for a test sets it too, so that `stop --others` run there never stops the developer's daemon)
   - `ATTN_MODEL` (model for tasks created without `--model`, default: Claude Code's own)
   - `ATTN_PORT` (the web page's port, default 4747; `0` takes any free port, and `vitest.config.ts` sets that for every test run so tests never take 4747)

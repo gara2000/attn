@@ -28,7 +28,7 @@ export interface DaemonEntry {
 }
 
 /**
- * Where the files are: `ATTN_DAEMONS_DIR` (else `ATTN_DAEMONS_DIR`), else
+ * Where the files are: `ATTN_DAEMONS_DIR` (else `SWITCH_DAEMONS_DIR`), else
  * `.local/state/attn/daemons` in the user's home as the system records it (not `$HOME`),
  * so that every shell agrees, or the existing `.local/state/switch/daemons` of a build
  * from before the rename, used in place when there is no `attn` one.

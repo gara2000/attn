@@ -441,6 +441,25 @@ describe("daemon", () => {
     expect(existsSync(agentHome)).toBe(false);
   });
 
+  it("gives the agent each of those variables under its old name too, with the same value, whatever the daemon's own", async () => {
+    // The old `switch` command, still installed beside attn, reads only the old names.
+    const names = ["HOME", "DAEMONS_DIR", "PORT", "NOTIFY", "KEEP_AWAKE"];
+    for (const name of names) process.env[`SWITCH_${name}`] = `the developer's ${name}`;
+    try {
+      addTask("x");
+      await start();
+      await until(settled(1), "task 1 to fail");
+    } finally {
+      for (const name of names) delete process.env[`SWITCH_${name}`];
+    }
+    const { env } = records()[0]!;
+    expect(env!.SWITCH_HOME).toBe(join(home, "runs", "task-1.home"));
+    for (const name of names) {
+      expect(env![`ATTN_${name}`], name).toBeDefined();
+      expect(env![`SWITCH_${name}`], name).toBe(env![`ATTN_${name}`]);
+    }
+  });
+
   it("refuses the run's token once its process has exited", async () => {
     addTask("x");
     await start();

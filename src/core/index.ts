@@ -452,7 +452,7 @@ const MIGRATIONS: string[] = [
 ];
 
 /**
- * The data directory: ATTN_HOME (else ATTN_HOME), else ~/.attn, or an existing
+ * The data directory: ATTN_HOME (else SWITCH_HOME), else ~/.attn, or an existing
  * ~/.switch used in place when there is no ~/.attn.
  */
 export function attnHome(vars: NodeJS.ProcessEnv = process.env, home = homedir()): string {

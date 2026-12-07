@@ -573,19 +573,27 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     rmSync(agentHome, { recursive: true, force: true });
     mkdirSync(join(agentHome, "daemons"), { recursive: true });
     writeFileSync(join(agentHome, AGENT_HOME_MARKER), "An agent's home: use the MCP tools, not the attn command.\n");
-    // The old names of these variables are left out, so none of the developer's is read in place of the agent's.
-    const inherited = Object.fromEntries(
-      Object.entries(process.env).filter(([name]) => !/^SWITCH_(HOME|DAEMONS_DIR|PORT|NOTIFY|KEEP_AWAKE)$/.test(name)),
-    );
+    // Each variable under both names, the same value: the old `switch` command, which may
+    // still be installed beside attn, reads only SWITCH_HOME (else ~/.switch), so it too lands
+    // in the agent's home and is refused there. The old names go in the slice that removes
+    // the fallbacks (src/core/env.ts).
+    const agentEnv: Record<string, string> = {
+      HOME: agentHome,
+      DAEMONS_DIR: join(agentHome, "daemons"),
+      PORT: "0",
+      NOTIFY: "off",
+      KEEP_AWAKE: "off",
+    };
     const child = spawn(env("CLAUDE_BIN") || "claude", args, {
       cwd,
       env: {
-        ...inherited,
-        ATTN_HOME: agentHome,
-        ATTN_DAEMONS_DIR: join(agentHome, "daemons"),
-        ATTN_PORT: "0",
-        ATTN_NOTIFY: "off",
-        ATTN_KEEP_AWAKE: "off",
+        ...process.env,
+        ...Object.fromEntries(
+          Object.entries(agentEnv).flatMap(([name, value]) => [
+            [`ATTN_${name}`, value],
+            [`SWITCH_${name}`, value],
+          ]),
+        ),
       },
       stdio: ["pipe", "pipe", logFd],
     });
