@@ -1,0 +1,393 @@
+# ADR 0013 A safe default for agent permissions
+
+Status: **accepted**, 7 Dec 2026 (Firas). Decided in task business#118.
+
+## Context
+
+The problem:
+
+- **Every agent is started with `--dangerously-skip-permissions`.**
+  On the author's machine that is a known risk.
+  On a stranger's machine with real projects and credentials it is the objection that ends a trial before it starts (doc `Findings` of task 116, "three things block any outreach").
+- **Who has it.**
+  The first outside users: solo developers on Claude Code, macOS first, Linux once it is stated as supported (ADR 0011, decision 3).
+- **What will be different.**
+  No agent starts with more access to the machine than the person knowingly chose.
+  Out of the box an agent is confined to its task's worktree as far as the routines allow (commit, push, pull request, install, tests and Switch's own tools keep working).
+  Full permissions stay possible, as a choice made in so many words.
+  The page and the CLI say which level each task runs at.
+
+### What exists today
+
+Read at `origin/main` 379b817, 7 Dec 2026.
+
+- **One line gives the permissions.**
+  `src/daemon/index.ts`, in `run`: `["-p", ...CHANNEL_ARGS, "--dangerously-skip-permissions"]`, then `--append-system-prompt`, `--mcp-config <runs/task-N.mcp.json>`, `--session-id` or `--resume`.
+  No `--settings`, no `--strict-mcp-config`.
+  The agent inherits the daemon's whole environment.
+- **Where an agent works.**
+  A worktree in `$SWITCH_HOME/worktrees/task-<n>` (the repository's `.git` is elsewhere), or the task's directory itself when it is not a git repository.
+- **Switch's tools are HTTP.**
+  The MCP server is the daemon, at `http://127.0.0.1:<port>/mcp` with a token per task.
+  Claude Code itself calls it, not a shell command.
+- **The agent's own home.**
+  `SWITCH_HOME` is a throwaway directory (`runs/task-<n>.home`) and the CLI refuses to work in it, but nothing stops a shell command from reading or writing the real `~/.switch`.
+- **What the routines need:**
+  `git` (commit, fetch, push), `gh` (`gh pr create|view|diff|checks`, `gh run`), the project's own install and tests (for Switch: `npm install`, `npm test`, which listens on local ports and starts daemons), and the MCP tools.
+- **Settings exist** (system-config#154, merged).
+  `src/core/settings.ts` holds one entry per option (`SETTING_OPTIONS`: key, kind, default, levels, variable, about).
+  The only kind of value is `text`.
+  `switch config list|get|set|unset [--project <name>]`.
+  The repository level is in the table and the types but no option has it yet: it is system-config#155 (in Attention on 7 Dec).
+  The Settings screen is system-config#156 (Backlog).
+- **The rename to `attn`** (ADR 0011) is under way in the project `one-command-install`.
+  #144 is the command, #145 the tools, the branch prefix and the instruction text, #148 the removal of old names.
+  `doctor` is #146, the first run `attn try` is #149, the Linux run is #150, the README's first screen #152.
+  None merged on 7 Dec: the code says `switch`.
+- **Recorded decisions that bind this:**
+  - ARCHITECTURE.md, 25 Nov: "The agent runs with `--dangerously-skip-permissions`; confinement is a later slice."
+  - `docs/roadmap/deferred-slices.md`: "Confinement" and "Only Switch's tools" unchecked.
+  - ADR 0011: "What a stranger is told or asked before the first agent starts is task business#118's decision"; "The first-run slice leaves a place for what business#118 decides".
+  - ADR 0012: "hide your own MCP servers" (7) and "permissions" (8) are left for later, "a new entry in the same list when its feature exists".
+    Its order is task, repository, project, user.
+    Settings are in the database, where no agent can change them.
+  - CLAUDE.md: what speaks Claude Code's input protocol lives in `src/daemon/channel.ts`; a change to the instruction text needs its plan approved first; a new ADR is a file in `docs/adr/` added by a pull request; a decision is a new file in `decisions/`.
+- **The machine it was tried on:**
+  macOS 27.2 arm64, Claude Code 2.1.323; no `docker`, `podman` or `bwrap`.
+  `git` pushes over SSH and signs commits with an SSH key; `gh` keeps its token in the keychain; `node` is installed under `~/.local/share/mise`.
+
+### What Claude Code offers
+
+Docs read on 6 Dec 2026 (`code.claude.com/docs/en/`) and `claude --help` of 2.1.323.
+
+- **The Bash sandbox** (`sandboxing.md`, `settings-reference.md`), off by default, set with `--settings '{"sandbox":{…}}'`.
+  - It covers "shell commands only. Claude's file tools, MCP servers, and hooks run outside it."
+  - Writes: the working directory, a temp directory, added directories.
+    In a linked worktree it "also allows writes to the main repository's shared `.git` directory"; `hooks/` and `config` there stay denied.
+  - Reads: "Most of the machine, including credential files", narrowed with `filesystem.denyRead` and `allowRead`.
+  - Network: through a proxy with an allowlist of domains "which start empty".
+    Under `bypassPermissions` a new host is "allowed without a prompt"; `network.strictAllowlist: true` refuses it in every mode.
+  - The escape: the agent may retry a command with `dangerouslyDisableSandbox`.
+    `allowUnsandboxedCommands: false` turns that off, and passed by `--settings` it also makes a repository's own settings unable to widen the sandbox (2.1.285+).
+  - macOS: Seatbelt, nothing to install.
+    Linux and WSL2: `bubblewrap` and `socat`, sometimes an AppArmor profile.
+    When it cannot start, commands run **unsandboxed** unless `failIfUnavailable: true`.
+  - Named incompatibilities: `docker`; `gh` and other Go tools "may fail TLS verification under Seatbelt"; git over SSH "can fail" on macOS.
+    `enableWeakerNetworkIsolation` gives macOS's trust service to Go tools.
+- **File tools:** `permissions.blockWritesOutsideWorkingDirectories` (2.1.314+) and `blockReadsOutsideWorkingDirectories` make Read, Edit and Write refuse outside paths "in every permission mode, including `bypassPermissions`".
+  Deny rules also hold in every mode.
+- **Permission modes** in `-p`: `manual`, `acceptEdits`, `dontAsk`, `auto` (a classifier), `bypassPermissions`.
+  `--permission-prompt-tool` lets an MCP tool answer prompts (documented, absent from `--help`).
+- **Rules are not a boundary for the shell** (docs).
+- **For unattended runs the docs say:** "The sandboxed Bash tool on its own constrains only shell commands, so it is not sufficient for fully unattended runs".
+  They recommend a container, a VM or the sandbox runtime (`srt claude`, beta) around `--dangerously-skip-permissions`.
+- **Other flags:** `--strict-mcp-config` (only the servers of `--mcp-config`), `--setting-sources`.
+
+### What was tried
+
+Claude Code 2.1.323, macOS, a scratch repository with a linked worktree, model haiku, `-p`.
+Attempts from a shell command:
+
+| Attempt | Unconfined | Sandbox alone | Sandbox, GitHub and npm allowed, strict list, weaker network isolation |
+|---|---|---|---|
+| Write in the worktree | works | works | works |
+| Write outside it, or in `$HOME` | works | refused | refused |
+| `git commit` in the worktree (signed with an SSH key) | works | works | works |
+| Write `.git/hooks` or `.git/config` of the repository | works | refused | refused |
+| List `~/.ssh`, `~/.aws`, `~/.claude`, `~/.switch`, other projects | works | **works** | works (refused with the read block below) |
+| `curl` a host not allowed | works | refused | refused: "host is not on the allow list" |
+| `git ls-remote` over SSH to GitHub | works | refused | works |
+| `npm view` | works | refused | works once `~/.npm` is writable |
+| `gh api user`, `gh pr list` | works | fails (TLS) | **works** with `enableWeakerNetworkIsolation` |
+| Listen on a local port, reach `127.0.0.1` | works | refused | works with `allowLocalBinding` |
+| Command retried with `dangerouslyDisableSandbox` | — | still sandboxed | still sandboxed |
+
+The settings of the last column, as passed:
+
+```
+{"sandbox":{"enabled":true,"failIfUnavailable":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false,"enableWeakerNetworkIsolation":true,"network":{"strictAllowlist":true,"allowedDomains":["github.com","api.github.com","registry.npmjs.org"],"allowLocalBinding":true},"filesystem":{"allowWrite":["~/.npm"]}},"permissions":{"blockWritesOutsideWorkingDirectories":true}}
+```
+
+They were passed with `--dangerously-skip-permissions --strict-mcp-config`.
+
+File tools under `--dangerously-skip-permissions`:
+
+- With the sandbox alone the Write tool **wrote outside the worktree**.
+- With `blockWritesOutsideWorkingDirectories` it was refused.
+- Read of `/etc/hosts` was refused with `blockReadsOutsideWorkingDirectories`.
+
+With `blockReadsOutsideWorkingDirectories`, shell commands lost the home too.
+`~/.ssh`, `~/work`, `~/.switch` were unreadable, but also `gh`'s config (`~/.config/gh/config.yml`), the SSH `known_hosts` and public key (so push and signed commits failed), and `node` itself (`command not found`: it lives under the home).
+So the read block needs a list of what stays readable.
+
+Not tried: Linux, any container, `srt`, a whole builder routine under the sandbox, a resumed session, a task that is not in a worktree.
+
+### What constrains the feature
+
+1. **Pushing and `gh` need a credential the agent can use.**
+   Whatever lets the agent push lets it push anywhere that credential reaches.
+   Narrower credentials are out; this is a stated limit.
+2. **The home is unreadable only with a list of exceptions** that differs per machine: where the toolchain is, how git authenticates (SSH agent, key files, HTTPS helper), how commits are signed.
+3. **The network allowlist is per project in practice.**
+   Someone must be able to add a host.
+4. **The repository level of settings and the Settings screen are not merged**, and the rename to `attn` is under way.
+5. **Linux cannot be checked from the machine this was decided on.**
+6. **Claude Code's facts move.**
+   `autoAllowBashIfSandboxed` changes default in 2.1.324.
+   What Switch relies on needs a check like `npm run check:claude`.
+
+### The four options weighed
+
+| | Protects against | Breaks in the routines | Set-up for the user | macOS and Linux |
+|---|---|---|---|---|
+| **Claude Code's sandbox and settings** (chosen) | A destructive command outside the worktree; reading secrets (with the read block); a fetched page making the agent send data to an unlisted host. Not: a push or `gh` call wherever the login reaches; anything inside the worktree. | Nothing once configured, as tried: `gh` needs weaker network isolation, installs need their cache writable and their registry listed, tests need local ports. Unknown hosts and unusual toolchain paths fail until allowed. | None on macOS; two packages on Linux. | macOS tried; Linux by the docs, not tried. |
+| **A container or VM per agent** | The same and more: the whole process, tools and MCP servers included. | Logins for `claude`, `git` and `gh` inside; each project's toolchain as an image; the MCP server reached from inside. | Docker (a VM on macOS), images, a heavy first run. | Both, with a runtime installed. Not tried. |
+| **Permission modes with an allowlist, prompts in the Attention queue** | What a person refuses when asked. Rules are not a boundary for shell commands. | Every unlisted command waits for an answer; a new kind of ask; an undocumented tool contract. | None. | Both. |
+| **No confinement, informed consent** | Nothing; it informs. | Nothing. | None. | Both. |
+
+## Boundaries
+
+### In
+
+- **A permission level per agent run**, with a confined level as the default and full permissions as an explicit choice: how the daemon launches Claude Code at each level.
+- **What "confined" covers**: writes outside the worktree, reads of secrets, the network, and Claude Code's own file tools, not only shell commands.
+- **The routines still working when confined**: commit, push, pull request, install, tests, Switch's tools, including whatever `gh` needs.
+- **Where the level is set and what wins**, as an entry in ADR 0012's settings.
+- **What the person is told before full permissions take effect**, and at first start.
+- **Showing the level**: the task page, `task show`, the place where it is set.
+- **Seeing a refusal and acting on it**: a host or a path the agent was refused is visible to the developer, who can allow it.
+- **Never silently unconfined**: where confinement cannot start, the task does not run at full permissions without the person having chosen it.
+- **A check of the facts relied on**, in the manner of `npm run check:claude`.
+- **Linux**: stated plainly (decision 9).
+- **The record**: this ADR, a line in `decisions/`, README (its warning), ARCHITECTURE.md, the two boxes of `deferred-slices.md`.
+
+### Out, and staying out
+
+- **A container or VM per agent built by Switch**, and the sandbox runtime `srt` (decision 1).
+- **Narrower GitHub credentials** (a fine-grained token, a GitHub App, a deploy key per repository) and anything else that limits what a push or `gh` can reach on GitHub.
+  A confined agent can still push to, or call `gh` on, anything the person's login reaches: a known limit.
+- **Guarding what the agent does inside its worktree**: a destructive command there, a bad commit, a malicious dependency it installs.
+  The pull request and its review are the guard.
+- **Building the settings system** (ADR 0012's slices) and **the rename and install** (ADR 0011's slices).
+  This feature depends on them and adds its entries; it does not build them.
+- **A run time limit, quotas and cost** (task #119).
+- **Confining the daemon itself, or authenticating the page.**
+- **Windows.**
+- **Changing the person's own Claude Code settings** (`~/.claude/settings.json`) or anything in the repositories worked on (ADR 0002).
+- **Organisation-managed policy.**
+- **Auto mode, permission prompts in the Attention queue, a per-task level, detection of refusals with an Allow button** (decisions 2, 6, 7): each a possible later task, none built here.
+
+### Must not change
+
+- **The loop and the routines' steps, and the instruction text.**
+  No decision taken needs a change to it.
+  A slice that finds it needs one stops and asks.
+- **The input protocol** (`src/daemon/channel.ts`) and its twin `test/fixtures/fake-agent.mjs`.
+- **Full permissions remain possible** for whoever chooses them: the author's own work must not get slower or break.
+- **Tests never start the real `claude`** and never need a sandbox to pass (`npm test`, CI).
+- **ADR 0012's order and store**: repository, project, user; in the database; an agent cannot change its own level.
+- **The agent's throwaway home** and the token per task on the MCP server.
+- **A task that has started keeps the level it started with**, as it keeps its plan rule (ADR 0012).
+
+## Decisions
+
+### 1. Claude Code's own sandbox and settings confine the agent, passed at launch by the daemon
+
+Why: nothing to install on macOS, no new dependency, tried and working with `gh` included.
+
+Extends to: any hardening that stays within Claude Code's own settings.
+Does not extend to adding a wrapper or a runtime.
+
+### 2. What is outside the limits is refused; the agent reads why and carries on, or asks
+
+Inside the walls nothing prompts: bypass mode within the sandbox, with the file-tool keys.
+
+Why: no cost in attention, no change to the instruction text.
+
+Accepted limit: inside the walls the agent does anything, a force push with the person's credentials included.
+
+### 3. Nothing in the home is readable outside the worktree, except a list Switch allows
+
+Allowed: toolchains found on PATH, `~/.gitconfig`, `gh`'s config, what SSH needs to push and sign (not private keys where an SSH agent holds them), package caches.
+The exact list is found by slice A and accepted by the developer with A's hand-back before C builds it.
+
+Why: it matches "a machine with real projects and credentials"; a list of known secret places would leave other projects and unlisted secrets readable.
+
+Extends to: `~/.switch` (the live store) and `~/.claude` credentials, unreadable to shell commands.
+
+### 4. A confined agent gets only Switch's tools; a setting keeps the person's own MCP servers
+
+Why hidden: those servers run outside the sandbox with full access, a way out and a way in.
+
+The developer chose the setting over "hidden, no setting" (the lead's recommendation), so that people who rely on their servers can keep them, knowingly.
+
+At full permissions the person's servers are kept, as today.
+
+### 5. A built-in list of hosts: GitHub and the common package registries, plus localhost; the rest refused until allowed
+
+Strict in every mode (`strictAllowlist`).
+Hosts are added at the user, project or repository level.
+
+Why: limits where a secret or the source can be sent, while a first `npm install` works.
+
+### 6. A refusal reaches the developer through the agent's own ask; the developer allows the host or path in the settings; it applies when the task resumes
+
+Why: no new mechanism; answering starts a new run, which reads the settings again.
+
+Accepted limit: a refusal the agent worked around is only in the task's log.
+
+### 7. The level is set at the user, project and repository levels; confined is the default for every store, the developer's included
+
+No per-task option, so an agent creating tasks can never choose the level.
+
+Why: one rule, and the developer uses what strangers get; one command gives full permissions back at the user level.
+
+### 8. Choosing full permissions takes a warning that must be confirmed; it is recorded, and every task that runs with it carries a mark
+
+The CLI prints the warning and asks to confirm (or takes `--yes` for scripts); the page shows the same text in a dialog.
+The mark is on the task page, the card, `task list` and `task show`.
+
+### 9. Fail closed everywhere; Linux is checked by ADR 0011's Linux investigation, not here
+
+Where the sandbox cannot start, the task does not start and says what to install or which setting to choose.
+The README says confinement is checked on macOS and not yet on Linux.
+ADR 0011's Linux run (one-command-install#150) gains one line, added by the developer: a confined task end to end.
+
+### 10. The names
+
+- The setting `permissions`, values `confined` (default) and `full`.
+- The lists `permissions.hosts`, `permissions.read`, `permissions.write`.
+- `permissions.own-tools`, values `hidden` (default) and `kept`.
+
+### 11. Lists add up across levels
+
+A host or path allowed for the user, the project or the repository is allowed, with the built-in list.
+
+Why: replacing would silently drop what was allowed everywhere.
+
+It differs, for lists only, from ADR 0012's decision 7 (the most specific level wins), which still holds for `permissions` and `permissions.own-tools`.
+
+### 12. Slice C adds a schema step and a file
+
+A nullable column on `tasks` for the level the task started with.
+`src/daemon/confinement.ts` builds the settings given to Claude Code at launch, kept out of `channel.ts`.
+ARCHITECTURE.md's map gains that line.
+
+### 13. Slice C waits for the settings' repository level (system-config#155)
+
+Extends to: no environment variable sets the level, in any slice.
+
+### 14. The warning's text
+
+> Full permissions: agents run Claude Code with every permission check off and no sandbox. An agent can read, change and delete any file your account can, run any command, reach any host, and use every credential on this machine (SSH keys, cloud logins, your GitHub login). A page or an issue it reads can make it do so. Set it only where that is acceptable.
+
+The CLI then asks `Type yes to set it:`; `--yes` confirms for a script.
+
+### 15. What is shown
+
+`task show` has a line `Permissions: confined` or `Permissions: full`.
+A task at full permissions carries the mark `full permissions` on its page, its card and in `task list`.
+A confined task carries no mark.
+
+### The decision of 25 Nov ends with slice C
+
+ARCHITECTURE.md's closed list says, on 25 Nov: "The agent runs with `--dangerously-skip-permissions`; confinement is a later slice."
+That decision ends when the slice "Agents run confined by default" (C) merges.
+This ADR does not edit that closed list.
+
+## Rejected
+
+- **Decision 1:**
+  - The sandbox runtime around the whole process (`srt`): a beta dependency, untried with Switch's channel.
+  - A container per agent: Docker for the user, logins inside, weeks of work, a heavy first run.
+  - Consent alone: it is the outcome the task refused.
+- **Decision 2:**
+  - Auto mode on top: tokens, can stall a routine after three blocks, untried under `-p`.
+  - Each prompt as an ask in the queue: a new kind of ask and tool on an undocumented contract, many interruptions.
+- **Decision 3:** everything readable except known secret places.
+- **Decision 4:** the person's own servers kept by default.
+- **Decision 5:**
+  - GitHub only: almost every first task would fail on its install.
+  - An open network: the prompt-injection case.
+- **Decision 6:** for now, the daemon detecting refusals and an Allow button on the task page (a possible follow-up once this is in use).
+- **Decision 7:**
+  - Existing stores keeping full permissions: a second rule to build and explain.
+  - A per-task option: can be added later.
+- **Decision 8:** a warning printed with no confirmation.
+- **Decision 9:** an investigation slice of this feature on Linux (no Linux machine today).
+- **Decision 10:**
+  - `sandbox` on/off: names the mechanism, and "off" hides what it means.
+  - `confinement` worktree/none: less familiar.
+- **Decision 11:** the most specific level's list replaces the others.
+- **Decision 12:** no column, the level worked out at every run (a task would change level mid-work).
+- **Decision 13:** shipping first with an environment variable (a variable giving full permissions with no confirmation, and a second way to set it).
+
+## Consequences
+
+Known limits, stated in the README by slice C and here:
+
+- A confined agent can push and call `gh` wherever the person's login reaches.
+- Inside its worktree it does anything.
+- The person's own hooks, and their MCP servers when kept, run outside the confinement.
+- Claude Code's WebFetch reads any page.
+- A refusal the agent worked around is only in the task's log.
+
+Other consequences:
+
+- Unknown hosts and unusual toolchain paths fail until allowed.
+- A host allowed while a task works acts at its next run: a message sent to a working agent does not restart it.
+- Confinement is checked on macOS and not yet on Linux, until one-command-install#150 does.
+- ADR 0012 gains entries: `permissions`, `permissions.hosts`, `permissions.read`, `permissions.write`, `permissions.own-tools`.
+- The store gains one nullable column on `tasks`, and the daemon one file, `src/daemon/confinement.ts`.
+
+Unknowns and assumptions:
+
+- **Unknown: the exact profile under which a builder's routine passes with the home unreadable** (toolchain paths, SSH and signing, package caches, Switch's own tests, a resumed session, a directory that is not a worktree, the failure when the sandbox cannot start).
+  The lists of readable paths and hosts are in the doc `Findings` of the slice "The confined profile" (A), and are not copied here.
+- **Unknown: Linux.**
+  Assumed: `failIfUnavailable` makes a confined task fail closed there.
+- **Assumed: system-config#155, #156 and one-command-install#146, #149 merge as their ADRs describe.**
+- **Assumed: answering an ask starts a new `claude` process**, so settings are read again (decision 6).
+- **Assumed: each slice uses the names the code has when it starts** (`switch` or `attn`).
+
+## Smaller points settled by the lead
+
+- **m1. `gh` runs inside the sandbox**, with `enableWeakerNetworkIsolation` on macOS.
+  Tried and working.
+  No exemption of `gh` from the sandbox (an exempted `gh` runs with full access and can run shell aliases).
+- **m2. WebFetch and WebSearch stay available** to a confined agent: they read pages, outside the shell sandbox; what a page can make the agent do is limited by the walls.
+- **m3. The agent's escape is off** (`allowUnsandboxedCommands: false`), which also stops a repository's own `.claude` settings from widening the walls.
+- **m4. A task keeps the level it started with**, recorded at its first start; a change of the setting acts on tasks that start after it.
+  The lists of hosts and paths, and `permissions.own-tools`, are read at every run (decision 6 needs it).
+- **m5. What a confined agent is told** is one line in its first prompt, in `src/daemon/messages.ts` (as ADR 0012's decision 9 does for the plan rule), not in the instruction text.
+  It says that the agent runs confined, and that a refused host or path is asked for by name with `ask`.
+- **m6. A task that started before the upgrade** has no level recorded and keeps full permissions for its later runs.
+  `task show` says `Permissions: full (started before confinement)`.
+- **m7. The developer's own hooks** (user settings) keep running at both levels: they are the person's code.
+  Slice A reports what they can reach.
+
+## The slices
+
+Letters become task numbers when the tasks are created.
+
+| | Title | Type | Model | Depends on | After it, you can |
+|---|---|---|---|---|---|
+| A | The confined profile: the settings under which a builder's routine passes on macOS | investigator | opus | nothing | read the exact settings, the lists of readable paths and hosts, and what was tried, and accept or correct them before anything is built |
+| B | Record the permissions decision as ADR 0013 | builder | sonnet | nothing | read the ADR in `docs/adr/` |
+| C | Agents run confined by default, full permissions by a confirmed setting | builder | opus | A, system-config#155 | start a task with nothing set and see it confined in `task show`; set full permissions with `config set` after confirming the warning |
+| D | Allow a host or a path for confined agents | builder | sonnet | C | add a host or a path at the user, project or repository level and see a resumed task reach it |
+| E | Keep your own MCP servers for confined agents | builder | sonnet | C | set one option and see a confined agent list your servers again |
+| F | The page shows the permission level and asks before full permissions | builder | sonnet | C, system-config#156 | see the mark on a task page and the board, and the warning dialog on the Settings screen |
+| G | Check the Claude Code facts confinement relies on | builder | sonnet | C | run one command by hand after a Claude Code upgrade and read which facts still hold |
+| H | First run and doctor say how agents are confined | builder | sonnet | C, one-command-install#146, one-command-install#149 | read in `doctor` whether confinement can start, and in the first run what agents can and cannot reach |
+
+```
+A profile (investigator) ──┐
+                           ├── C confined by default ──┬── D allow a host or path
+system-config#155 ─────────┘                           ├── E keep own MCP servers
+                                                       ├── F the page            (+ system-config#156)
+B the ADR  (alone, any time)                           ├── G check the facts
+                                                       └── H first run, doctor   (+ one-command-install#146, #149)
+```
+
+The reaching of the outcome ("you have, on a fresh store and without setting anything, started a task in a real repository, and read the level it runs at, and seen the refusals, and the commit, push and pull request work; then given one project full permissions, been told what that means, and seen the page say so") comes after slices C, D and F.

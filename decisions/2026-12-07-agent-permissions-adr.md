@@ -1,0 +1,1 @@
+- 2026-12-07 — Record the agent permissions design as ADR 0013: agents run confined by default with Claude Code's own sandbox and settings, full permissions only as a confirmed setting, because no agent should start with more access to a stranger's machine than the person knowingly chose (ADR 0013, `docs/adr/0013-agent-permissions.md`).
