@@ -244,6 +244,18 @@ try {
 }
 console.log(`Checking the open channel against ${bin} (${version}), model ${model}. About three minutes.`);
 
+// What `attn doctor` reads (src/daemon/prerequisites.ts): `claude auth status` prints JSON with a boolean
+// `loggedIn`, and `--version` starts with the version. Neither is a documented contract; neither costs anything.
+let authStatus = "did not run";
+let loginFact = false;
+try {
+  const said = execFileSync(bin, ["auth", "status"], { encoding: "utf8", timeout: 20_000 });
+  authStatus = `printed ${JSON.stringify(said.slice(0, 60))}`;
+  loginFact = typeof JSON.parse(said).loggedIn === "boolean" && /^\d+\.\d+\.\d+/.test(version);
+} catch (err) {
+  authStatus = `failed: ${err.message.split("\n")[0]}`;
+}
+
 const one = await duringAnAction();
 const two = await afterTheTurn();
 const three = await interrupted();
@@ -313,6 +325,11 @@ const facts = [
       five.t.taken !== undefined &&
       /MANGO/i.test(five.reply),
     `turn ended ${s(five.t.interrupt || undefined, five.t.ended)} after the interrupt, exit ${s(five.t.ended, five.t.exited)} later, killed command reported before the prompt: ${five.t.orphans === true}, resumed reply: ${JSON.stringify(five.reply.slice(0, 40))}`,
+  ],
+  [
+    "`claude auth status` prints JSON with a boolean `loggedIn` and `claude --version` starts with the version (what `attn doctor` reads)",
+    loginFact,
+    `${authStatus}, version: ${JSON.stringify(version)}`,
   ],
 ];
 

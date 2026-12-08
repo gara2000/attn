@@ -1068,6 +1068,37 @@ describe("daemon and git worktrees", () => {
     expect(stateOf(1)).toMatchObject({ state: "attention", failureReason: null });
   });
 
+  it("learns a task's GitHub repository from origin at its first start, before its model: the repository's wins over the project's", async () => {
+    repoWithoutRemote();
+    git(repo, "remote", "add", "origin", "git@github.com:Acme/demo.git");
+    const plain = join(home, "plain");
+    git(home, "init", "-q", "-b", "main", plain);
+    commit(plain, "README.md", "hello\n");
+    // The fetch from GitHub fails at once, and the task branches from HEAD.
+    const ssh = process.env.GIT_SSH_COMMAND;
+    process.env.GIT_SSH_COMMAND = "false";
+    process.env.ATTN_MODEL = "";
+    try {
+      withDb((db) => {
+        addProject(db, "demo");
+        setSetting(db, "model", "sonnet", { level: "project", project: "demo" });
+        setSetting(db, "model", "opus", { level: "repository", repository: "acme/demo" });
+        createTask(db, "one", repo, "investigator", undefined, "ready", "demo");
+        createTask(db, "two", plain, "investigator", undefined, "ready", "demo");
+      });
+      await start();
+      await until(() => settled(1)() && settled(2)(), "both tasks to fail");
+    } finally {
+      if (ssh === undefined) delete process.env.GIT_SSH_COMMAND;
+      else process.env.GIT_SSH_COMMAND = ssh;
+    }
+    expect(stateOf(1).repository).toBe("acme/demo");
+    expect(stateOf(2).repository).toBe(null);
+    expect(lines.some((l) => l.endsWith("Task 1: repository acme/demo"))).toBe(true);
+    expect(lines.some((l) => l.includes("Task 1: doing") && l.endsWith(" on model opus"))).toBe(true);
+    expect(lines.some((l) => l.includes("Task 2: doing") && l.endsWith(" on model sonnet"))).toBe(true);
+  });
+
   it("branches from the checkout's HEAD when the repository has no remote", async () => {
     const head = repoWithoutRemote();
     addTask("x", repo);

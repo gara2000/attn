@@ -55,7 +55,9 @@ import {
   nudgeForFailedChecks,
   openDatabase,
   renewSession,
+  recordRepository,
   recordWorktree,
+  repositoryFromRemote,
   attnHome,
   type ClaimedTask,
   type PullRequest,
@@ -75,6 +77,7 @@ import {
   baseRef,
   deleteBranch,
   isClean,
+  originUrl,
   removeWorktree,
   repositoryOf,
   resolutionDifference,
@@ -500,6 +503,19 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             ? "resumed after a pause"
             : "retry, session resumed"
           : `session ${task.sessionId}`;
+    // The task's GitHub repository, learnt from origin's address at each run's start,
+    // before its settings are read, so a repository's values act from its first start.
+    // Recorded when found; a directory with no GitHub remote keeps what was recorded.
+    if (task.dir !== null && isDirectory(dir)) {
+      const repo = await repositoryOf(dir);
+      const url = repo === undefined ? undefined : await originUrl(repo.root);
+      const name = url === undefined ? undefined : repositoryFromRemote(url);
+      if (name !== undefined && name !== task.repository) {
+        recordRepository(db, task.id, name);
+        task.repository = name;
+        say(`Task ${task.id}: repository ${name}`);
+      }
+    }
     // Worked out at each run's start from the store (settingValue's order), ATTN_MODEL (else SWITCH_MODEL)
     // replacing the user's stored model: a value set since acts with no restart.
     const model = settingValue(db, "model", { task }, settingVariables(process.env)).value as string | null;

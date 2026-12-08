@@ -1,7 +1,5 @@
 # Attn
 
-[![ci](https://github.com/gara2000/switch/actions/workflows/ci.yml/badge.svg)](https://github.com/gara2000/switch/actions/workflows/ci.yml)
-
 Attn is a task workspace for a developer who runs several Claude Code sessions in parallel.
 Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue.
 Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
@@ -31,7 +29,12 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
 ## Install
 
 Needs Node 24 or newer, and the `claude` command for the daemon.
+Also needed: `git`, and `claude` logged in (`claude auth login`).
 The daemon uses `gh` (logged in) to see merged pull requests and failed checks, and to merge the pull requests you approved; without it everything else works.
+`attn doctor` prints one line per prerequisite, each saying OK or what to run, and exits 1 when a blocking one fails.
+Blocking: Node below 24, `claude` missing or not logged in, `git` missing.
+A warning only: `gh` missing or not logged in ("Pull request features are off"), and a Claude Code older than the one attn was checked against.
+Paste its output when you ask for help.
 From a checkout:
 
 ```bash
@@ -95,6 +98,7 @@ The `Home:` line of `status` is the data directory of the shell you run it in (`
 
 `start` passes your environment (`ATTN_HOME`, `ATTN_MODEL`, …) to the daemon and appends its output to `daemon.log` in the data directory.
 Starting a running daemon says `Already running (pid N).`; if the daemon fails to start, `start` prints the end of its log.
+`start` and `daemon` first run the checks of `attn doctor`, print only what fails or warns, and refuse to start on a blocking failure; `--skip-checks` starts anyway.
 There is no service manager: after a reboot, run `attn start` again.
 `attn daemon` runs the same daemon in the foreground instead, until Ctrl-C.
 
@@ -296,6 +300,7 @@ cat task.md | attn task create --type builder --file -
 - the task that created it if an agent did
 - its failure reason
 - directory
+- its GitHub repository once the daemon has started it in one (`Repository: acme/demo`)
 - the model its next run takes and where it comes from (`Model: opus (project demo)`; see [Settings](#settings)), `default` when nothing chooses one
 - worktree and branch when it has them
 - its pull requests with their state (`open`, `merged`, `closed`)
@@ -790,6 +795,7 @@ A model Claude Code rejects fails the task, and `attn task list` shows Claude Co
 ### Settings
 
 `attn config` sets options for yourself, or for one project with `--project <name>`.
+It sets them for one GitHub repository with `--repo <owner/repo>`, whichever clone or project its tasks are in.
 Values are kept in the store and read each time they are used: a change acts from the next use, with no daemon restart.
 
 ```bash
@@ -800,18 +806,23 @@ attn config set model.designer opus           # the model of designer tasks
 attn config get model --project demo          # opus (project demo)
 attn config list --project demo               # model  opus  project demo
 attn config unset model --project demo        # the user's value acts again
+attn config set model opus --repo acme/demo   # Set model to opus for repository acme/demo.
+attn config list --repo acme/demo             # model  opus  repository acme/demo
 ```
 
 The options:
 
-- `model` (for you or a project): the model of a task created without `--model`.
+- `model` (for you, a repository or a project): the model of a task created without `--model`.
 - `model.<type>` (for you; `model.builder`, `model.fixer`, `model.investigator`, `model.designer`, `model.lead`): the model of that type's tasks created without one.
 - `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.
 - `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
 
-A task's model is, in order: its own (`--model`), its project's `model`, your `model.<type>` for its type, your `model`, Claude Code's default.
+A task's model is, in order: its own (`--model`), its repository's `model`, its project's `model`, your `model.<type>` for its type, your `model`, Claude Code's default.
 It is worked out when each run starts.
-`ATTN_MODEL`, when the daemon was started with it, replaces your stored `model` in that daemon; a project's or a type's still wins.
+A task's repository is learnt by the daemon when it starts the task, from the address of the `origin` remote of its directory: `https://github.com/<owner>/<repo>`, `git@github.com:<owner>/<repo>` or `ssh://git@github.com/<owner>/<repo>`, with or without `.git`.
+Before its first start, and in a directory with no such remote, a task has no repository, and its project's and your values act.
+A repository is named `owner/repo`, in lower case whatever case you type; anything else given to `--repo` is refused, as is `--repo` with `--project`.
+`ATTN_MODEL`, when the daemon was started with it, replaces your stored `model` in that daemon; a repository's, a project's or a type's still wins.
 `attn config list` then shows `set by ATTN_MODEL for this daemon`, and `attn task show` too.
 `ATTN_MAX_AGENTS` and `ATTN_KEEP_AWAKE` do the same for `agents.max` and `keep-awake`, and `--max-agents` on `start` and `daemon` wins over `ATTN_MAX_AGENTS`: `config list` then shows `set by --max-agents for this daemon`.
 The CLI reads that from the running daemon (`daemon.json`), not from the shell it runs in: with no daemon running, no variable acts.

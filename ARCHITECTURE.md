@@ -49,6 +49,8 @@ Core owns:
   The kinds of value are `text`, `number` (a whole number within the option's `range`) and `onoff` (typed `on` or `off`, stored as a boolean); a new option of a kind is one entry of the list, and the kind checks and shows its values.
   An option's `flag` (`--max-agents`) replaces its variable, and is kept with the variables in a daemon's `variables`.
   It never reads the environment: the daemon passes the variables it was started with, the CLI those the running daemon wrote in `daemon.json`.
+  A repository is its GitHub name `owner/repo`, in lower case (`repositoryName`); the core turns a remote's address (`repositoryFromRemote`) and a pull request's link (`repositoryOfPullRequest`) into one, and lists the repositories seen on tasks, pull requests and settings (`listRepositories`).
+- The repository of a task (`tasks.repository`), written by the daemon (`recordRepository`), null until its first start and when its directory has no GitHub remote.
 
 ### CLI
 
@@ -70,6 +72,7 @@ The daemon owns:
   `daemon.json` is rewritten when the limit changes, which the daemon reads from the settings (`agents.max`) on every poll; `keep-awake` is read then too.
   It also names the settings' variables it was started with (`variables`), which replace the user's stored values in it.
 - The model of each run, worked out at the run's start through `settingValue`.
+- A task's GitHub repository, learnt at each run's start from `origin`'s address (`originUrl` in `src/daemon/git.ts`) before the model is worked out, and recorded on the task when found.
 - Its entry in the user's list of running daemons (`src/daemon/registry.ts`: one file per daemon, outside every store, in `~/.local/state/attn/daemons`).
 - The polling loop.
 - The agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`.
@@ -175,7 +178,7 @@ Its screens:
 - `Daemon → Core`
 - `Daemon → claude process` (started by the daemon, then talked to through `src/daemon/channel.ts`: lines on its standard input, its output read)
 - `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, task_list, task_read, edit_task, ready_task, close_task, note, answer_task and pass_to_developer tools, MCP over HTTP) → Core`
-- `Daemon → git` (worktrees, and the fetch and reading of a resolution's merge commit and its comparison with `git merge-tree`, through `src/daemon/git.ts`)
+- `Daemon → git` (worktrees, `origin`'s address, and the fetch and reading of a resolution's merge commit and its comparison with `git merge-tree`, through `src/daemon/git.ts`)
 - `Daemon → gh` (pull request state, head, base branch and checks, read, and one call that writes, the merge of an approved pull request at the approved commit, all through `src/daemon/github.ts`)
 - `Daemon → notifier program` (through `src/daemon/notify.ts`)
 - `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`)

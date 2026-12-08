@@ -111,6 +111,8 @@ import {
   article,
   listSettings,
   originText,
+  RepositoryNameError,
+  repositoryName,
   SETTING_OPTIONS,
   SettingLevelError,
   settingOption,
@@ -139,6 +141,7 @@ import { startDaemon } from "./daemon/index.js";
 import { isAutomaticAnswer } from "./daemon/messages.js";
 import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
 import { versionString } from "./version.js";
+import { checkPrerequisites, line as checkLine, type Check } from "./daemon/prerequisites.js";
 import { env } from "./core/env.js";
 
 const USAGE = `Usage:
@@ -272,11 +275,18 @@ const USAGE = `Usage:
                                   restart. Options: ${SETTING_OPTIONS.map((o) => o.key).join(", ")}
   attn config unset <key> [--project <name>]
                                   Remove a value you set: the next level's acts
-  attn start [--max-agents <n>] Start the daemon in the background; it runs
+  attn doctor                   Check what attn needs (Node 24, git, claude and
+                                  its login, gh and its login): one line each,
+                                  exit 1 when a blocking one fails
+  attn start [--max-agents <n>] [--skip-checks]
+                                Start the daemon in the background; it runs
                                   agents on Ready tasks, up to <n> at the same
                                   time (default: ATTN_MAX_AGENTS, else 10;
                                   output: daemon.log in the data directory;
-                                  web page on port ATTN_PORT, else 4747)
+                                  web page on port ATTN_PORT, else 4747).
+                                  It first runs the checks of attn doctor and
+                                  refuses when a blocking one fails, unless
+                                  --skip-checks
   attn stop                     Stop the background daemon
   attn stop --others            Stop every other attn daemon of yours on this
                                   machine, never the one of the store this shell
@@ -294,7 +304,7 @@ const USAGE = `Usage:
                                   last <n> days (default 7) went: not started,
                                   the agent, waiting on you (by kind of ask),
                                   for every project or one. It only reads
-  attn daemon [--max-agents <n>]
+  attn daemon [--max-agents <n>] [--skip-checks]
                                   Run the daemon in the foreground (until Ctrl-C)
   attn --version                Print the version and the commit it was built from
 `;
@@ -367,10 +377,10 @@ const PROJECT_USAGE = `Usage:
 `;
 
 const CONFIG_USAGE = `Usage:
-  attn config list [--project <name>]
-  attn config get <key> [--project <name>]
-  attn config set <key> <value> [--project <name>]
-  attn config unset <key> [--project <name>]
+  attn config list [--repo <owner/repo> | --project <name>]
+  attn config get <key> [--repo <owner/repo> | --project <name>]
+  attn config set <key> <value> [--repo <owner/repo> | --project <name>]
+  attn config unset <key> [--repo <owner/repo> | --project <name>]
 `;
 const STATS_USAGE = `Usage: attn stats [--days <n>] [--project <name>]\n`;
 
@@ -531,11 +541,22 @@ function pageLine(info: DaemonInfo): string {
   return "";
 }
 
-async function startInBackground(maxAgents: number | undefined): Promise<number> {
+/** Runs the checks of `attn doctor`, says only what fails or warns, and tells whether a blocking one failed. */
+async function refusedByChecks(): Promise<boolean> {
+  const failed = (await checkPrerequisites()).filter((c: Check) => c.level !== "ok");
+  for (const c of failed) process.stderr.write(`${checkLine(c)}\n`);
+  return failed.some((c) => c.level === "block");
+}
+
+async function startInBackground(maxAgents: number | undefined, skipChecks: boolean): Promise<number> {
   const running = readDaemonInfo();
   if (running !== undefined) {
     process.stdout.write(`Already running (pid ${running.pid}).\n`);
     return 0;
+  }
+  if (!skipChecks && (await refusedByChecks())) {
+    process.stderr.write("attn did not start. To start anyway: attn start --skip-checks\n");
+    return 1;
   }
   mkdirSync(attnHome(), { recursive: true });
   const log = daemonLogPath();
@@ -543,7 +564,12 @@ async function startInBackground(maxAgents: number | undefined): Promise<number>
   const from = statSync(log).size;
   // The same program, with the caller's environment (ATTN_HOME, ATTN_MODEL, ...).
   // The option is passed as checked here; the variable and the stored limit are the daemon's to read.
-  const args = [fileURLToPath(import.meta.url), "daemon", ...(maxAgents === undefined ? [] : ["--max-agents", String(maxAgents)])];
+  const args = [
+    fileURLToPath(import.meta.url),
+    "daemon",
+    ...(maxAgents === undefined ? [] : ["--max-agents", String(maxAgents)]),
+    "--skip-checks",
+  ];
   const child = spawn(process.execPath, args, {
     detached: true,
     stdio: ["ignore", fd, fd],
@@ -815,7 +841,8 @@ function decisionLines(decisions: readonly Decision[]): string[] {
 }
 
 async function main(argv: string[]): Promise<number> {
-  if (isAgentHome(attnHome())) {
+  // `doctor` opens no store and reads nothing of the home, so it works in an agent's home too.
+  if (argv[0] !== "doctor" && isAgentHome(attnHome())) {
     process.stderr.write(
       "This is an agent's home: agents change attn only through the MCP tools (mcp__switch__*), never the attn command.\n" +
         "To try the command in a test, set ATTN_HOME to a directory of your own.\n",
@@ -852,7 +879,9 @@ async function main(argv: string[]): Promise<number> {
   let typeOption: string | undefined;
   let noTitle: boolean;
   let now: boolean;
+  let skipChecks: boolean;
   let prOption: string | undefined;
+  let repoOption: string | undefined;
   try {
     const parsed = parseArgs({
       args: argv,
@@ -888,6 +917,8 @@ async function main(argv: string[]): Promise<number> {
         type: { type: "string" },
         "no-title": { type: "boolean" },
         pr: { type: "string" },
+        "skip-checks": { type: "boolean" },
+        repo: { type: "string" },
       },
     });
     positionals = parsed.positionals;
@@ -913,6 +944,7 @@ async function main(argv: string[]): Promise<number> {
     noFolder = parsed.values["no-folder"] === true ? true : undefined;
     taskOption = parsed.values.task;
     maxAgentsOption = parsed.values["max-agents"];
+    skipChecks = parsed.values["skip-checks"] === true;
     daysOption = parsed.values.days;
     kindOption = parsed.values.kind;
     dependsOnOption = parsed.values["depends-on"];
@@ -921,6 +953,7 @@ async function main(argv: string[]): Promise<number> {
     noTitle = parsed.values["no-title"] === true;
     now = parsed.values.now === true;
     prOption = parsed.values.pr;
+    repoOption = parsed.values.repo;
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n${USAGE}`);
     return 1;
@@ -1226,6 +1259,7 @@ async function main(argv: string[]): Promise<number> {
     }
     if (neededBy.length > 0) lines.push(`Needed by: ${neededBy.map(refWithState).join(", ")}`);
     if (task.dir) lines.push(`Directory: ${task.dir}`);
+    if (task.repository !== null) lines.push(`Repository: ${task.repository}`);
     const from = model.origin.kind === "task" || model.origin.kind === "default" ? "" : ` (${originText(model.origin, "model")})`;
     lines.push(`Model: ${model.value ?? "default"}${from}`);
     if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
@@ -1644,7 +1678,7 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (command === "config") {
-    return configCommand(rest, project);
+    return configCommand(rest, project, repoOption);
   }
 
   if (command === "doc") {
@@ -1676,9 +1710,19 @@ async function main(argv: string[]): Promise<number> {
     }
   }
 
+  if (command === "doctor") {
+    if (rest.length > 0) {
+      process.stderr.write("Usage: attn doctor\n");
+      return 1;
+    }
+    const checks = await checkPrerequisites();
+    for (const c of checks) process.stdout.write(`${checkLine(c)}\n`);
+    return checks.some((c) => c.level === "block") ? 1 : 0;
+  }
+
   if (command === "start" || command === "stop" || command === "status") {
     if (rest.length > 0 || (all && command !== "status") || (others && command !== "stop")) {
-      const options = { start: " [--max-agents <n>]", stop: " [--others]", status: " [--all]" }[command];
+      const options = { start: " [--max-agents <n>] [--skip-checks]", stop: " [--others]", status: " [--all]" }[command];
       process.stderr.write(`Usage: attn ${command}${options}\n`);
       return 1;
     }
@@ -1693,7 +1737,7 @@ async function main(argv: string[]): Promise<number> {
         process.stderr.write(`${err.message}\n`);
         return 1;
       }
-      return startInBackground(maxAgents);
+      return startInBackground(maxAgents, skipChecks);
     }
     if (command === "stop") return others ? stopOtherDaemons() : stopDaemon();
     return all ? showAllDaemons() : showStatus();
@@ -1708,6 +1752,10 @@ async function main(argv: string[]): Promise<number> {
     } catch (err) {
       if (!(err instanceof MaxAgentsError) && !(err instanceof PagePortError)) throw err;
       process.stderr.write(`${err.message}\n`);
+      return 1;
+    }
+    if (!skipChecks && (await refusedByChecks())) {
+      process.stderr.write("attn did not start. To start anyway: attn daemon --skip-checks\n");
       return 1;
     }
     // Listen before starting: the pid file is written early in startup, and a
@@ -1798,16 +1846,37 @@ function projectCommand(args: string[], all: boolean): number {
 
 // `attn config <subcommand> ...`: the values read with the variables of the daemon
 // running on this store, which act there, and none when no daemon runs.
-function configCommand(args: string[], project: string | undefined): number {
+function configCommand(args: string[], project: string | undefined, repo: string | undefined): number {
   const [sub, ...words] = args;
   const arity: Record<string, number> = { list: 0, get: 1, set: 2, unset: 1 };
   if (sub === undefined || !(sub in arity) || words.length !== arity[sub]) {
     process.stderr.write(CONFIG_USAGE);
     return 1;
   }
+  if (project !== undefined && repo !== undefined) {
+    process.stderr.write("Give --repo or --project, not both: a value is set at one level.\n");
+    return 1;
+  }
   const [key, value] = words as [string, string];
-  const place: SettingPlace = project === undefined ? { level: "user" } : { level: "project", project };
-  const where = project === undefined ? "for you" : `for project ${project}`;
+  let place: SettingPlace;
+  let where: string;
+  try {
+    if (repo !== undefined) {
+      const repository = repositoryName(repo);
+      place = { level: "repository", repository };
+      where = `for repository ${repository}`;
+    } else if (project !== undefined) {
+      place = { level: "project", project };
+      where = `for project ${project}`;
+    } else {
+      place = { level: "user" };
+      where = "for you";
+    }
+  } catch (err) {
+    if (!(err instanceof RepositoryNameError)) throw err;
+    process.stderr.write(`${err.message}\n`);
+    return 1;
+  }
   const db = openDatabase();
   try {
     const variables = daemonVariables();

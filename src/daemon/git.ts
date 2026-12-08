@@ -51,6 +51,16 @@ export async function repositoryOf(dir: string): Promise<Repository | undefined>
   }
 }
 
+/** The address of the remote `origin` of the repository at `root`, or undefined when it has none. */
+export async function originUrl(root: string): Promise<string | undefined> {
+  try {
+    const url = (await git(root, ["remote", "get-url", "origin"])).trim();
+    return url === "" ? undefined : url;
+  } catch {
+    return undefined;
+  }
+}
+
 async function resolves(root: string, ref: string): Promise<boolean> {
   try {
     await git(root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
@@ -203,4 +213,17 @@ export async function resolutionDifference(root: string, merge: string): Promise
       ? ""
       : await git(root, ["diff", "--no-color", "--no-ext-diff", "--no-renames", tree, merge, "--", ...outside.map((f) => `:(literal)${f}`)]);
   return { tree, conflicted, outside, diff };
+}
+
+/** What `git --version` says (`git version 2.46.0`), or undefined when git is not found. Throws GitError when git fails otherwise or takes longer than `timeout` ms. */
+export function gitVersion(timeout: number): Promise<string | undefined> {
+  return new Promise((resolve, reject) => {
+    execFile("git", ["--version"], { timeout }, (err, stdout, stderr) => {
+      if (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") return resolve(undefined);
+        return reject(new GitError(err.killed ? "git did not answer in time" : stderr.trim().split("\n")[0] || err.message));
+      }
+      resolve(stdout.trim());
+    });
+  });
 }
