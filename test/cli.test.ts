@@ -115,7 +115,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 36; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 37; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
@@ -902,6 +902,11 @@ describe("cli", () => {
       expect(withEnv("", "2")).toContain(`Directory: ${home}\nModel: haiku (user's model.investigator)\n`);
       run("config", "set", "model", "sonnet", "--project", "default");
       expect(withEnv("", "2")).toContain(`Directory: ${home}\nModel: sonnet (project default)\n`);
+      // Its repository is unknown until the daemon starts it: the repository's value waits.
+      run("config", "set", "model", "opus", "--repo", "acme/demo");
+      expect(withEnv("", "2")).toContain(`Directory: ${home}\nModel: sonnet (project default)\n`);
+      sql("UPDATE tasks SET repository = 'acme/demo' WHERE id = 2");
+      expect(withEnv("", "2")).toContain(`Directory: ${home}\nRepository: acme/demo\nModel: opus (repository acme/demo)\n`);
     });
 
     it("shows a task with no asks: header, the lines that apply, the description as written", () => {
@@ -2743,6 +2748,27 @@ describe("config", () => {
     expect(run("config", "get", "model.feature").code).toBe(1);
     expect(run("config", "set", "model")).toMatchObject({ code: 1, err: expect.stringContaining("attn config set <key> <value>") });
     expect(run("config", "list")).toMatchObject({ out: expect.stringMatching(/^model +Claude Code's default +default\n/) });
+  });
+
+  it("sets, reads, lists and unsets a value for a repository, named in lower case", () => {
+    expect(run("config", "set", "model", "opus", "--repo", "Acme/Demo")).toEqual(ok("Set model to opus for repository acme/demo.\n"));
+    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model  opus  repository acme/demo\n"));
+    expect(run("config", "get", "model", "--repo", "acme/demo")).toEqual(ok("opus (repository acme/demo)\n"));
+    expect(run("config", "get", "model")).toEqual(ok("Claude Code's default (default)\n"));
+    expect(run("config", "unset", "model", "--repo", "acme/demo")).toEqual(ok("Unset model for repository acme/demo.\n"));
+    expect(run("config", "get", "model", "--repo", "acme/demo")).toEqual(ok("Claude Code's default (default)\n"));
+  });
+
+  it("refuses a repository that is no owner/repo, an option with no repository level, and --repo with --project", () => {
+    expect(run("config", "set", "model", "x", "--repo", "not-a-name")).toEqual(
+      refused('"not-a-name" is not a GitHub repository: give it as owner/repo, e.g. acme/demo.\n'),
+    );
+    expect(run("config", "set", "model.builder", "x", "--repo", "acme/demo")).toEqual(
+      refused("model.builder cannot be set for a repository: only for the user.\n"),
+    );
+    expect(run("config", "list", "--repo", "acme/demo", "--project", "default")).toEqual(
+      refused("Give --repo or --project, not both: a value is set at one level.\n"),
+    );
   });
 
   it("unsets a value: the next level's acts", () => {

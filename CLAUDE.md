@@ -59,7 +59,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `ask list|show`
   - `project add|list|rename|archive|restore|remove`
   - `doc add|list|show|edit|remove`
-  - `config list|get|set|unset`
+  - `config list|get|set|unset`, each with `--repo <owner/repo>` or `--project <name>` for that level
   - `stats`
   - `doctor`
   - `start`
@@ -85,6 +85,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Settings are options listed as data in `src/core/settings.ts` (`SETTING_OPTIONS`) and values in the store's `settings` table, set with `config set <key> <value> [--project <name>]`.
   What acts for a task or at a level, and where it comes from, is `settingValue` there, and nowhere else.
   A later option is a new entry in that list; its keys are those of the settings `Decision` (task system-config#109).
+  A repository is its GitHub name in lower case (`repositoryName` there); a task's is recorded by the daemon at each run's start from `origin`'s address, a pull request's read from its link, and an option is read for a repository by name alone with `settingValue(db, key, { level: "repository", repository })`.
 - A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
   A Ready task never started is held, not started, until each is Done.
 - `attn doctor` and the checks `start` and `daemon` run first are in `src/daemon/prerequisites.ts`; `start --skip-checks` and `daemon --skip-checks` skip them.

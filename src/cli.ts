@@ -111,6 +111,8 @@ import {
   article,
   listSettings,
   originText,
+  RepositoryNameError,
+  repositoryName,
   SETTING_OPTIONS,
   SettingLevelError,
   settingOption,
@@ -375,10 +377,10 @@ const PROJECT_USAGE = `Usage:
 `;
 
 const CONFIG_USAGE = `Usage:
-  attn config list [--project <name>]
-  attn config get <key> [--project <name>]
-  attn config set <key> <value> [--project <name>]
-  attn config unset <key> [--project <name>]
+  attn config list [--repo <owner/repo> | --project <name>]
+  attn config get <key> [--repo <owner/repo> | --project <name>]
+  attn config set <key> <value> [--repo <owner/repo> | --project <name>]
+  attn config unset <key> [--repo <owner/repo> | --project <name>]
 `;
 const STATS_USAGE = `Usage: attn stats [--days <n>] [--project <name>]\n`;
 
@@ -874,6 +876,7 @@ async function main(argv: string[]): Promise<number> {
   let now: boolean;
   let skipChecks: boolean;
   let prOption: string | undefined;
+  let repoOption: string | undefined;
   try {
     const parsed = parseArgs({
       args: argv,
@@ -910,6 +913,7 @@ async function main(argv: string[]): Promise<number> {
         "no-title": { type: "boolean" },
         pr: { type: "string" },
         "skip-checks": { type: "boolean" },
+        repo: { type: "string" },
       },
     });
     positionals = parsed.positionals;
@@ -944,6 +948,7 @@ async function main(argv: string[]): Promise<number> {
     noTitle = parsed.values["no-title"] === true;
     now = parsed.values.now === true;
     prOption = parsed.values.pr;
+    repoOption = parsed.values.repo;
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n${USAGE}`);
     return 1;
@@ -1249,6 +1254,7 @@ async function main(argv: string[]): Promise<number> {
     }
     if (neededBy.length > 0) lines.push(`Needed by: ${neededBy.map(refWithState).join(", ")}`);
     if (task.dir) lines.push(`Directory: ${task.dir}`);
+    if (task.repository !== null) lines.push(`Repository: ${task.repository}`);
     const from = model.origin.kind === "task" || model.origin.kind === "default" ? "" : ` (${originText(model.origin, "model")})`;
     lines.push(`Model: ${model.value ?? "default"}${from}`);
     if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
@@ -1667,7 +1673,7 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (command === "config") {
-    return configCommand(rest, project);
+    return configCommand(rest, project, repoOption);
   }
 
   if (command === "doc") {
@@ -1835,16 +1841,37 @@ function projectCommand(args: string[], all: boolean): number {
 
 // `attn config <subcommand> ...`: the values read with the variables of the daemon
 // running on this store, which act there, and none when no daemon runs.
-function configCommand(args: string[], project: string | undefined): number {
+function configCommand(args: string[], project: string | undefined, repo: string | undefined): number {
   const [sub, ...words] = args;
   const arity: Record<string, number> = { list: 0, get: 1, set: 2, unset: 1 };
   if (sub === undefined || !(sub in arity) || words.length !== arity[sub]) {
     process.stderr.write(CONFIG_USAGE);
     return 1;
   }
+  if (project !== undefined && repo !== undefined) {
+    process.stderr.write("Give --repo or --project, not both: a value is set at one level.\n");
+    return 1;
+  }
   const [key, value] = words as [string, string];
-  const place: SettingPlace = project === undefined ? { level: "user" } : { level: "project", project };
-  const where = project === undefined ? "for you" : `for project ${project}`;
+  let place: SettingPlace;
+  let where: string;
+  try {
+    if (repo !== undefined) {
+      const repository = repositoryName(repo);
+      place = { level: "repository", repository };
+      where = `for repository ${repository}`;
+    } else if (project !== undefined) {
+      place = { level: "project", project };
+      where = `for project ${project}`;
+    } else {
+      place = { level: "user" };
+      where = "for you";
+    }
+  } catch (err) {
+    if (!(err instanceof RepositoryNameError)) throw err;
+    process.stderr.write(`${err.message}\n`);
+    return 1;
+  }
   const db = openDatabase();
   try {
     const variables = daemonVariables();
