@@ -59,9 +59,15 @@ const task = (type = "builder", model: string | null = null, project = "demo", r
 
 describe("the list of options", () => {
   it("has model, at the user, repository and project levels with ATTN_MODEL, model.<type> for each type, agents.max and keep-awake, the rest at the user level", () => {
-    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "agents.max", "keep-awake"]);
+    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "agents.max", "keep-awake", "ci.nudges", "merge.checks-time-limit"]);
     expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "ATTN_MODEL", default: null });
-    for (const o of SETTING_OPTIONS.slice(1)) expect(o.levels).toEqual(["user"]);
+    for (const o of SETTING_OPTIONS.slice(1)) {
+      if (o.key === "ci.nudges") expect(o.levels).toEqual(["user", "repository"]);
+      else if (o.key === "merge.checks-time-limit") expect(o.levels).toEqual(["repository"]);
+      else expect(o.levels).toEqual(["user"]);
+    }
+    expect(settingOption("ci.nudges")).toMatchObject({ kind: "number", range: { min: 0, max: 10 }, default: 3 });
+    expect(settingOption("merge.checks-time-limit")).toMatchObject({ kind: "number", range: { min: 5, max: 240 }, default: 30 });
     expect(settingOption("agents.max")).toMatchObject({ kind: "number", range: { min: 1, max: 1000 }, default: 10, variable: "ATTN_MAX_AGENTS", flag: "--max-agents" });
     expect(settingOption("keep-awake")).toMatchObject({ kind: "onoff", default: true, variable: "ATTN_KEEP_AWAKE" });
   });
@@ -204,7 +210,7 @@ describe("the value that acts", () => {
   });
 
   it("lists every option of a level", () => {
-    expect(listSettings(db, USER).map((s) => s.option.key)).toEqual(SETTING_OPTIONS.map((o) => o.key));
+    expect(listSettings(db, USER).map((s) => s.option.key)).toEqual(SETTING_OPTIONS.filter((o) => o.levels.includes("user")).map((o) => o.key));
     expect(listSettings(db, DEMO).map((s) => s.option.key)).toEqual(["model"]);
     expect(() => listSettings(db, { level: "project", project: "nope" })).toThrow(UnknownProjectError);
   });
@@ -253,7 +259,7 @@ describe("repositories", () => {
   it("sets, reads, lists and unsets a value for a repository by its name, in lower case", () => {
     expect(setSetting(db, "model", "opus", { level: "repository", repository: "Acme/Demo" })).toBe("opus");
     expect(settingValue(db, "model", ACME)).toEqual({ value: "opus", origin: { kind: "repository", repository: "acme/demo" } });
-    expect(listSettings(db, ACME).map((s) => [s.option.key, s.setting.value])).toEqual([["model", "opus"]]);
+    expect(listSettings(db, ACME).map((s) => [s.option.key, s.setting.value])).toEqual([["model", "opus"], ["ci.nudges", 3], ["merge.checks-time-limit", 30]]);
     expect(settingValue(db, "model", USER)).toEqual({ value: null, origin: { kind: "default" } });
     expect(settingValue(db, "model", DEMO).value).toBe(null);
     expect(unsetSetting(db, "model", ACME)).toBe(true);

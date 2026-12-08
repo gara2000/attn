@@ -2743,7 +2743,8 @@ describe("config", () => {
           "model.designer      the user's model       default\n" +
           "model.lead          the user's model       default\n" +
           "agents.max          10                     default\n" +
-          "keep-awake          on                     default\n",
+          "keep-awake          on                     default\n" +
+          "ci.nudges           3                      default\n",
       ),
     );
     run("project", "add", "demo");
@@ -2759,7 +2760,7 @@ describe("config", () => {
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake, ci.nudges, merge.checks-time-limit.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(
@@ -2787,7 +2788,7 @@ describe("config", () => {
 
   it("sets, reads, lists and unsets a value for a repository, named in lower case", () => {
     expect(run("config", "set", "model", "opus", "--repo", "Acme/Demo")).toEqual(ok("Set model to opus for repository acme/demo.\n"));
-    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model  opus  repository acme/demo\n"));
+    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model                    opus  repository acme/demo\nci.nudges                3     default\nmerge.checks-time-limit  30    default\n"));
     expect(run("config", "get", "model", "--repo", "acme/demo")).toEqual(ok("opus (repository acme/demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("Claude Code's default (default)\n"));
     expect(run("config", "unset", "model", "--repo", "acme/demo")).toEqual(ok("Unset model for repository acme/demo.\n"));

@@ -816,6 +816,8 @@ The options:
 - `model.<type>` (for you; `model.builder`, `model.fixer`, `model.investigator`, `model.designer`, `model.lead`): the model of that type's tasks created without one.
 - `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.
 - `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
+- `ci.nudges` (for you or a repository, the repository's wins): how many times attn sends an agent back for failed CI on one pull request, a whole number from 0 to 10, default 3; 0 never sends it back.
+- `merge.checks-time-limit` (for a repository): the minutes checks may run on a pull request at the head of its queue before its approval is dismissed, a whole number from 5 to 240, default 30.
 
 A task's model is, in order: its own (`--model`), its repository's `model`, its project's `model`, your `model.<type>` for its type, your `model`, Claude Code's default.
 It is worked out when each run starts.
@@ -825,6 +827,7 @@ A repository is named `owner/repo`, in lower case whatever case you type; anythi
 `ATTN_MODEL`, when the daemon was started with it, replaces your stored `model` in that daemon; a repository's, a project's or a type's still wins.
 `attn config list` then shows `set by ATTN_MODEL for this daemon`, and `attn task show` too.
 `ATTN_MAX_AGENTS` and `ATTN_KEEP_AWAKE` do the same for `agents.max` and `keep-awake`, and `--max-agents` on `start` and `daemon` wins over `ATTN_MAX_AGENTS`: `config list` then shows `set by --max-agents for this daemon`.
+Both CI options are read on every round of the check, for the repository of the pull request (from its link), so a change acts with no restart; a pull request that already had more nudges than a lowered `ci.nudges` gets no more.
 The CLI reads that from the running daemon (`daemon.json`), not from the shell it runs in: with no daemon running, no variable acts.
 An unknown option, a level the option does not have, an empty value and an unknown project are refused.
 A project's settings are kept when it is renamed and removed with it.
@@ -1113,7 +1116,7 @@ tail -f ~/.attn/daemon.log
   On this repository's history about 1 resolution in 4 does this, mostly a test adapted to both sides.
 - An agent sent to resolve that does not hand back a resolution has the approval dismissed, the question it asked staying open for you: `Approval dismissed: its agent did not hand back a resolution of acme/widgets#12: it asked a question instead, left open for you (ask 4-5)`.
   So do a task that failed or was paused during the resolution, and a hand-back that pushed nothing while the pull request still conflicts.
-- Checks that have not finished 30 minutes after the pull request reached the head of its queue with nothing else to wait for dismiss the approval: `Approval dismissed: checks on acme/widgets#12 have not finished 30 minutes after it reached the head of its queue, at 1a2b3c4 (ci)`.
+- Checks that have not finished `merge.checks-time-limit` minutes (30 unless the repository says otherwise) after the pull request reached the head of its queue with nothing else to wait for dismiss the approval: `Approval dismissed: checks on acme/widgets#12 have not finished 30 minutes after it reached the head of its queue, at 1a2b3c4 (ci)`.
   The time is kept in the store, so a restart does not reset it, and it starts again on a resolution's merge commit.
   A flaky or stuck CI therefore dismisses like a failure: approving again is one action, and nothing is re-run for you.
 - After any dismissal the next approved pull request of the queue is its head, and is merged or resolved on the same or the next check.
