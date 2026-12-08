@@ -732,12 +732,13 @@ Folders are set from the command line or by agents; editing a doc in the page ke
 ### Tasks in a git repository
 
 When a task's directory is inside a git repository, its agent never touches your checkout.
-The daemon gives the task a worktree of its own, `$ATTN_HOME/worktrees/task-<id>`, on a new branch `switch/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote.
-The daemon logs `Task 4: worktree <path> on switch/task-4`.
+The daemon gives the task a worktree of its own, `$ATTN_HOME/worktrees/task-<id>`, on a new branch `attn/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote.
+The daemon logs `Task 4: worktree <path> on attn/task-4`.
+A task begun before the rename to attn keeps its `switch/task-<id>` branch and worktree, and its pull requests are still watched and merged.
 An `investigator` gets its worktree at the same commit but with no branch (`git worktree list` shows it `(detached HEAD)`; the daemon logs `Task 4: worktree <path> with no branch`).
 A task created in a subdirectory of the repository starts in the same subdirectory of the worktree.
 
-To look at the work, `cd` to the worktree, or from your checkout `git log switch/task-<id>` / `git checkout switch/task-<id>` (once the worktree is gone).
+To look at the work, `cd` to the worktree, or from your checkout `git log attn/task-<id>` / `git checkout attn/task-<id>` (once the worktree is gone).
 When the task is closed, the daemon removes the worktree if it has no uncommitted changes, then deletes the local branch if nothing on it would be lost: every commit is pushed (or already in your checkout's `HEAD`).
 The pushed branch on the remote is never touched.
 A worktree with changes, or a branch with unpushed commits, is kept, and the daemon says so.

@@ -461,7 +461,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         return undefined;
       }
       worktree = join(home, "worktrees", `task-${task.id}`);
-      branch = type?.worktree === "detached" ? null : `switch/task-${task.id}`;
+      branch = type?.worktree === "detached" ? null : `attn/task-${task.id}`;
       try {
         mkdirSync(join(home, "worktrees"), { recursive: true });
         const base = await baseRef(repo.root);
@@ -596,7 +596,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       mcpConfig,
       JSON.stringify({
         mcpServers: {
-          switch: { type: "http", url, headers: { Authorization: `Bearer ${token}` } },
+          attn: { type: "http", url, headers: { Authorization: `Bearer ${token}` } },
         },
       }),
       { mode: 0o600 },

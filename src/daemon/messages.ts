@@ -1,5 +1,5 @@
-// Every text Switch writes to an agent besides its instructions (instructions.ts):
-// the prompts of resumed and retried runs, the answers Switch gives itself, and the
+// Every text attn writes to an agent besides its instructions (instructions.ts):
+// the prompts of resumed and retried runs, the answers attn gives itself, and the
 // lines over the developer's messages; and the reason of a dismissal too long to write inline.
 import { commitLink, pullRequestName, type LeadEvent } from "../core/index.js";
 
@@ -38,19 +38,23 @@ Continue the task with this answer. The same rules apply: the \`ask\` tool is th
 // The prompt of a retried run, which resumes the session of a run that failed.
 export const RETRY_PROMPT = `Your previous run on this task was interrupted before you handed it back. Look at what is already done, then continue the task. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
 
-// The prompt of the run Switch starts itself when the agent ended its turn without asking.
-export const NO_ASK_PROMPT = `Your turn ended without a call to the \`ask\` tool, so the developer was told nothing and Switch resumed you. If the work is not finished, continue it. If you were waiting for something (a background command, a check), wait for it inside your turn. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
+// The prompt of the run attn starts itself when the agent ended its turn without asking.
+export const NO_ASK_PROMPT = `Your turn ended without a call to the \`ask\` tool, so the developer was told nothing and attn resumed you. If the work is not finished, continue it. If you were waiting for something (a background command, a check), wait for it inside your turn. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
 
-// How every answer Switch writes itself begins (the CI nudge, the resolution of conflicts). The
+// How every answer attn writes itself begins (the CI nudge, the resolution of conflicts). The
 // store marks such an answer only by this text, so it is also how one is recognised.
-export const AUTOMATIC_ANSWER_START = "Automatic (Switch), not written by the developer:";
+export const AUTOMATIC_ANSWER_START = "Automatic (attn), not written by the developer:";
 
-/** Whether an ask's answer was written by Switch itself, not by the developer. */
+// How such an answer began before the rename to attn. Old conversations stay in the store,
+// so it is recognised for good.
+export const OLD_AUTOMATIC_ANSWER_START = "Automatic (Switch), not written by the developer:";
+
+/** Whether an ask's answer was written by attn itself, not by the developer: either start, new or old. */
 export function isAutomaticAnswer(answer: string): boolean {
-  return answer.startsWith(AUTOMATIC_ANSWER_START);
+  return answer.startsWith(AUTOMATIC_ANSWER_START) || answer.startsWith(OLD_AUTOMATIC_ANSWER_START);
 }
 
-// The answer Switch itself gives to a task's open ask when a check failed on its
+// The answer attn itself gives to a task's open ask when a check failed on its
 // pull request (the CI nudge). Its first line says the developer did not write it.
 export function ciFailureAnswer(
   url: string,
@@ -68,14 +72,14 @@ ${list}
 Read the failing logs (\`gh pr checks ${url}\`, then \`gh run view <run id> --log-failed\`), fix the cause on the same branch and push. Other checks may still have been running when this was sent, and you will not be told again about this commit, so wait for all of them to finish and fix every failure. Then report again with \`ask\`. This is automatic nudge ${nudge} of ${max} for this pull request${nudge >= max ? ": there will be no other, so if CI still fails, say so in your ask" : ""}.`;
 }
 
-// The answer Switch itself gives to the task's open ask when its approved pull request
+// The answer attn itself gives to the task's open ask when its approved pull request
 // conflicts with its base at the head of its merge queue (ADR 0009, task 103): resolve
 // it as one merge commit and hand back. Its first line says the developer did not write it.
 export function resolutionAnswer(url: string, approved: string, base: string): string {
   const commit = approved.slice(0, 7);
   return `${AUTOMATIC_ANSWER_START} the developer approved ${url} at commit ${commit} and it is next to merge, but it conflicts with its base branch ${base}.
 
-Merge the base branch into your branch as exactly one merge commit on top of ${commit}: \`git fetch origin\`, then \`git merge origin/${base}\`, with no other commit before or after it (no rebase, no squash, no separate fix-up commit: if a check fails because of the merge, amend the merge commit before pushing). Resolve the conflicts keeping both sides' intent, and change nothing else. Run the repository's checks, push, wait for the pull request's checks, then hand back with \`ask\`, kind \`handback\`, saying how you resolved each conflict. Switch then checks that the new head is one merge commit of ${base} on ${commit}, carries the approval to it and merges it once its checks are green; anything else dismisses the approval. This is the one attempt for this approval: if you cannot resolve it that way, push nothing and say so with \`ask\`.`;
+Merge the base branch into your branch as exactly one merge commit on top of ${commit}: \`git fetch origin\`, then \`git merge origin/${base}\`, with no other commit before or after it (no rebase, no squash, no separate fix-up commit: if a check fails because of the merge, amend the merge commit before pushing). Resolve the conflicts keeping both sides' intent, and change nothing else. Run the repository's checks, push, wait for the pull request's checks, then hand back with \`ask\`, kind \`handback\`, saying how you resolved each conflict. Attn then checks that the new head is one merge commit of ${base} on ${commit}, carries the approval to it and merges it once its checks are green; anything else dismisses the approval. This is the one attempt for this approval: if you cannot resolve it that way, push nothing and say so with \`ask\`.`;
 }
 
 // One event as a lead is told it: a task of its asked, the developer answered one
@@ -110,7 +114,7 @@ ${answer ?? ""}`;
 
 ${ask.question}`;
   if (answer !== null) {
-    const who = isAutomaticAnswer(answer) ? "Switch itself" : "the developer";
+    const who = isAutomaticAnswer(answer) ? "attn itself" : "the developer";
     return `${asked}
 
 It was answered meanwhile by ${who}, so there is nothing to answer: take it into account.
@@ -126,7 +130,7 @@ ${answer}`;
 It waits for you: answer it with \`answer_task\` or pass it on with \`pass_to_developer\`, task ${slice.id}.`;
 }
 
-// The answer Switch itself gives to a lead's open \`waiting\` ask when tasks it created
+// The answer attn itself gives to a lead's open \`waiting\` ask when tasks it created
 // asked (ADR 0010, decision 10): every event since it was last told, oldest first. Its
 // first line says the developer did not write it.
 export function leadWakeAnswer(events: readonly LeadEvent[]): string {

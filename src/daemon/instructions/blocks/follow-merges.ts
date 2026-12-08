@@ -13,9 +13,9 @@ export const FOLLOW_MERGES: Block = {
        ? "Bring your worktree to the tip of the default branch: `git fetch`, then `git checkout --detach origin/<default branch>` (its name: `git symbolic-ref --short refs/remotes/origin/HEAD`). Read what was merged: the slice's pull request (`gh pr view`, `gh pr diff`) and the code as it now is."
        : "Read what was merged: the slice's pull request (`gh pr view`, `gh pr diff`)."
    } Add a note saying what you read and what it changes for the slices left.
-   - Read each slice that depends on it with \`task_read\`: the developer may have edited or released it meanwhile, and a slice that has started keeps its contract. Revise the contract of each that has not started, with \`edit_task\` (\`mcp__switch__edit_task\`), and the \`${BRIEF_DOC}\` with it, so that it fits what was merged. One note per contract revised, saying what changed; none when nothing did.
+   - Read each slice that depends on it with \`task_read\`: the developer may have edited or released it meanwhile, and a slice that has started keeps its contract. Revise the contract of each that has not started, with \`edit_task\` (\`mcp__attn__edit_task\`), and the \`${BRIEF_DOC}\` with it, so that it fits what was merged. One note per contract revised, saying what changed; none when nothing did.
    - A revision that changes what was agreed (an acceptance criterion, the scope, a decision, or the list of slices) needs the developer: ask with \`ask\`, \`kind\` \`plan\`, on your own task, saying what changes and why, and release nothing before the answer. A change of detail (a file moved, a name the merged slice chose) is a note.
    - Then make Ready with \`ready_task\` each slice whose dependencies are now all Done, and only those: a slice is never made Ready before then. One note per slice released.
 
-   Then go on with the next event, and wait again as in step ${stepOf(WAIT_FOR_SLICES)}: Switch refuses it while a slice the merge unblocked is neither released nor asked about.`,
+   Then go on with the next event, and wait again as in step ${stepOf(WAIT_FOR_SLICES)}: attn refuses it while a slice the merge unblocked is neither released nor asked about.`,
 };

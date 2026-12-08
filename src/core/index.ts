@@ -3277,7 +3277,7 @@ export class NoSliceAskError extends Error {
       `Refused: ${task.project}#${task.id} is ${inState(task.state)} and has no ask waiting` +
         (last === undefined
           ? "."
-          : `: its ask ${last} was answered meanwhile, by the developer or by Switch itself. Read the answer with task_read and take it into account; there is nothing left to answer.`) +
+          : `: its ask ${last} was answered meanwhile, by the developer or by attn itself. Read the answer with task_read and take it into account; there is nothing left to answer.`) +
         " Nothing was changed.",
     );
     this.name = "NoSliceAskError";
