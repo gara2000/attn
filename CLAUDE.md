@@ -29,7 +29,9 @@ How it is built: [ARCHITECTURE.md](ARCHITECTURE.md).
 - Updates ARCHITECTURE.md if the map changed: a component added, what a component owns, or how two components connect.
 - Updates README.md if what a user can do changed.
 - Says how to demonstrate the change.
-- Has green checks (the `ci` workflow: build, typecheck, test) before review is asked for.
+- Passes `npm run verify` on the branch with the base branch merged in before review is asked for (GitHub's checks run by hand only, ADR A11).
+  The description carries the last lines of that run: the test counts of `npm test` and of the browser flows.
+  A known flaky test that fails is rerun alone and named in the description with its triage task; any other failure is fixed.
 
 ## Commands
 
@@ -40,6 +42,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Test: `npm test` (the CLI tests run `dist/cli.js`, so build first)
 - Check Claude Code's input protocol: `npm run check:claude` (by hand, never in `npm test` or CI: it starts the real `claude` on a cheap model, `ATTN_CHECK_MODEL` or haiku, and says which facts `src/daemon/channel.ts` relies on hold, interrupts included).
   Run it after every Claude Code upgrade, and before changing that module.
+- Before review: `npm run verify` (build, typecheck, `npm test`, `npm run test:e2e`, stopping at the first failure; run `npx playwright install chromium` once).
 - Typecheck: `npm run typecheck` (both tsconfigs: `tsconfig.json` for `src/`, `web/tsconfig.json` for `web/` and `e2e/`)
 - Web page: `npm run build` puts it in `dist/web`, served by the daemon.
   `npm run dev:web` runs Vite's server with live reload, forwarding `/api` to a daemon already running on `ATTN_PORT` (default 4747).

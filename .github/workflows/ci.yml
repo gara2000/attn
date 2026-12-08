@@ -1,9 +1,9 @@
 name: ci
 
+# Runs by hand only (`gh workflow run ci`) while the repository is private: GitHub refuses to start the jobs (billing), and a refused check reads as a failure.
+# Put the `pull_request` and `push` (branches: [main]) triggers back when the repository is public. Until then `npm run verify` is the check.
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
