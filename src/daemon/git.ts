@@ -51,6 +51,16 @@ export async function repositoryOf(dir: string): Promise<Repository | undefined>
   }
 }
 
+/** The address of the remote `origin` of the repository at `root`, or undefined when it has none. */
+export async function originUrl(root: string): Promise<string | undefined> {
+  try {
+    const url = (await git(root, ["remote", "get-url", "origin"])).trim();
+    return url === "" ? undefined : url;
+  } catch {
+    return undefined;
+  }
+}
+
 async function resolves(root: string, ref: string): Promise<boolean> {
   try {
     await git(root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
