@@ -12,6 +12,7 @@ import { basename, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { AwakeState } from "./awake.js";
 import { isAutomaticAnswer } from "./messages.js";
+import { versionString } from "../version.js";
 import {
   addDoc,
   addProject,
@@ -130,6 +131,8 @@ export interface StatusResponse {
   home: string;
   /** The version line of the running daemon, e.g. "attn 0.1.0 (0d2c00e)". */
   build: string;
+  /** The version line of the build installed now, read from disk on each request: not `build` once a new one is installed under the running daemon. */
+  installed: string;
   /** When the daemon started, as an ISO timestamp (UTC). */
   startedAt: string;
   /** How many agents it runs at the same time. */
@@ -655,6 +658,8 @@ export interface PageListenerOptions {
   /** The daemon's data directory, shown by `GET /api/status`. */
   home: string;
   build: string;
+  /** The version line of the build installed now. Default: read from this package's files on each call (`versionString`). */
+  installed?: () => string;
   startedAt: string;
   maxAgents: () => number;
   /** Whether the daemon keeps the Mac awake right now. */
@@ -864,6 +869,7 @@ export function pageApp(
     c.json({
       home: options.home,
       build: options.build,
+      installed: (options.installed ?? versionString)(),
       startedAt: options.startedAt,
       maxAgents: options.maxAgents(),
       counts: countOpenTasks(db),

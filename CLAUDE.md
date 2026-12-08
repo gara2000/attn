@@ -63,6 +63,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `stats`
   - `doctor`
   - `start`
+  - `restart`
   - `stop`
   - `status`
   - `daemon`
@@ -90,9 +91,10 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
   A Ready task never started is held, not started, until each is Done.
 - `attn doctor` and the checks `start` and `daemon` run first are in `src/daemon/prerequisites.ts`; `start --skip-checks` and `daemon --skip-checks` skip them.
+  `restart` runs them before it stops anything, and refuses without stopping on a blocking one; `restart --skip-checks` skips them.
   The program `attn` runs is `dist/bin.js` (`src/bin.ts`), which checks the Node version (`src/node-check.ts`) before loading `dist/cli.js`; tests run either.
   The checks run `CLAUDE_BIN` and `GH_BIN` (through `env`), and `vitest.config.ts` points both at the fakes, which answer `--version` and `auth status`.
-- Run the daemon: `node dist/cli.js start [--max-agents <n>]` (background, output in `$ATTN_HOME/daemon.log`), `node dist/cli.js status`, `node dist/cli.js stop`; or `node dist/cli.js daemon` in the foreground, where Ctrl-C stops it.
+- Run the daemon: `node dist/cli.js start [--max-agents <n>]` (background, output in `$ATTN_HOME/daemon.log`), `node dist/cli.js status`, `node dist/cli.js stop`, `node dist/cli.js restart [--max-agents <n>] [--skip-checks]` (the checks, then stop and start); or `node dist/cli.js daemon` in the foreground, where Ctrl-C stops it.
   Each agent runs with full permissions in its task's directory (`task create --dir <path>`, default the directory `task create` is run in), so create test tasks in an empty scratch directory.
 - Environment variables:
   - Each is read through `env` in `src/core/env.ts`, and nowhere else: `ATTN_X`, else, when it is not set, the old `SWITCH_X`.

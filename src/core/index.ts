@@ -1,9 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { env, newOrOld } from "./env.js";
+import { versionString } from "../version.js";
 import { checkDecisions, composeAnswer, PicksError, type Decision, type Picks } from "./decisions.js";
 import { ADR_PREFIX, BRIEF_DOC, DECISION_DOC, deliverableName, FINDINGS_DOC, isLead, LEAD_TYPES, RENAMED_TYPES, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
 
@@ -505,9 +506,12 @@ export function openDatabase(): DatabaseSync {
   const home = attnHome();
   mkdirSync(home, { recursive: true });
   const db = new DatabaseSync(databasePath(home), { timeout: 5000 });
-  db.exec("PRAGMA journal_mode = WAL");
-  db.exec("PRAGMA foreign_keys = ON");
   try {
+    // Before anything is written: a newer build's store is left as it is.
+    const { user_version: version } = db.prepare("PRAGMA user_version").get() as { user_version: number };
+    if (version > MIGRATIONS.length) throw new NewerStoreError(version, MIGRATIONS.length);
+    db.exec("PRAGMA journal_mode = WAL");
+    db.exec("PRAGMA foreign_keys = ON");
     migrate(db, home);
   } catch (err) {
     db.close();
@@ -524,6 +528,10 @@ const BACKUP_NAME = /^(?:attn|switch)-v\d+-(\d{8}T\d{9}Z)\.db$/;
 function migrate(db: DatabaseSync, home: string): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number };
   if (row.user_version >= MIGRATIONS.length) return;
+  // A daemon running on the store has the old schema in mind: nothing is applied
+  // under it (any daemon: one of this build would have applied the steps already).
+  const running = runningDaemon(home);
+  if (running !== undefined) throw new SchemaStepRefusedError(running, versionString());
   // An existing database is copied aside first, so a bad step cannot lose it.
   // VACUUM INTO cannot run inside a transaction, so this comes before the lock;
   // if another process migrates in between, the extra copy is harmless.
@@ -547,6 +555,57 @@ function migrate(db: DatabaseSync, home: string): void {
       `Database upgraded from version ${row.user_version} to ${MIGRATIONS.length}; backup: ${backup}\n`,
     );
     pruneBackups(join(home, "backups"));
+  }
+}
+
+/** Whether a process with this pid exists (one owned by another user counts). */
+export function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * The daemon running on the store in `home`, other than this process, as its
+ * `daemon.json` says: its pid and its version line; undefined when there is none,
+ * the file cannot be read, or its process is gone. The daemon opens the store
+ * before it writes the file, and tests run daemons in their own process, hence
+ * this process is left out.
+ */
+export function runningDaemon(home: string): { pid: number; version: string } | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(join(home, "daemon.json"), "utf8"));
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== "object" || parsed === null) return undefined;
+  const { pid, version } = parsed as Record<string, unknown>;
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0 || pid === process.pid) return undefined;
+  if (!isAlive(pid)) return undefined;
+  return { pid, version: typeof version === "string" ? version : "an unknown build" };
+}
+
+/** The store has schema steps to apply and a daemon runs on it: nothing was applied, and nothing read or written. */
+export class SchemaStepRefusedError extends Error {
+  constructor(running: { pid: number; version: string }, installed: string) {
+    super(
+      `The running daemon (pid ${running.pid}) is ${running.version}; ${installed} is installed and must upgrade the store first. Run: attn restart`,
+    );
+    this.name = "SchemaStepRefusedError";
+  }
+}
+
+/** The store was written by a newer build than this one: nothing was read or written. */
+export class NewerStoreError extends Error {
+  constructor(store: number, known: number) {
+    super(
+      `This store was written by a newer attn (schema ${store}; this build knows ${known}). Upgrade: npm i -g attn@latest`,
+    );
+    this.name = "NewerStoreError";
   }
 }
 

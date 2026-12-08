@@ -51,6 +51,7 @@ Core owns:
   It never reads the environment: the daemon passes the variables it was started with, the CLI those the running daemon wrote in `daemon.json`.
   A repository is its GitHub name `owner/repo`, in lower case (`repositoryName`); the core turns a remote's address (`repositoryFromRemote`) and a pull request's link (`repositoryOfPullRequest`) into one, and lists the repositories seen on tasks, pull requests and settings (`listRepositories`).
 - The repository of a task (`tasks.repository`), written by the daemon (`recordRepository`), null until its first start and when its directory has no GitHub remote.
+- The guards on the schema (`openDatabase`): a store of a newer schema than the build knows is refused before anything is written (`NewerStoreError`), and no schema step is applied while a daemon runs on the store (`SchemaStepRefusedError`), which the core learns from the store's `daemon.json` and its pid (`runningDaemon`).
 
 ### CLI
 
@@ -185,10 +186,12 @@ Its screens:
 - `CLI → daemon process`:
   - `attn start` launches `attn daemon` in the background
   - `stop` signals it
+  - `restart` signals it, then launches `attn daemon` again
   - `status` reads `daemon.json`
   - `status --all` and `stop --others` read the list of running daemons, check each process with `ps`, and open no store
 - `Browser (Web) → Daemon: page listener (files, /api, events over HTTP) → Core`
 - `Daemon: page listener → SQLite file` (a connection of its own, only watching for changes)
+- `Daemon: page listener → package files` (`package.json` and `build-info.json`, read on each status request, to say which build is installed)
 
 The front end imports the API's types from `src/daemon/page.ts`, type-only.
 Dependencies point one way.

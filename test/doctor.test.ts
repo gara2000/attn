@@ -160,6 +160,36 @@ describe("attn start and attn daemon run the checks", () => {
     expect(r.out).toMatch(/^Started/);
   });
 
+  it("restart refuses on a blocking failure before stopping anything, and --skip-checks restarts anyway", () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "attn-doctor-")));
+    const run = (extra: Record<string, string>, ...args: string[]) => {
+      const r = spawnSync(process.execPath, [BIN, ...args], { env: { ...process.env, ATTN_HOME: home, ...extra }, encoding: "utf8" });
+      return { out: r.stdout, err: r.stderr, code: r.status };
+    };
+    try {
+      const started = run({}, "start");
+      expect(started.code).toBe(0);
+      const pid = /pid (\d+)/.exec(started.out)![1];
+
+      const refused = run({ ATTN_CLAUDE_BIN: NOWHERE }, "restart");
+      expect(refused.code).toBe(1);
+      expect(refused.out).toBe("");
+      expect(refused.err).toMatch(/^claude: not found/m);
+      expect(refused.err).toContain("attn did not restart, and nothing was stopped. To restart anyway: attn restart --skip-checks\n");
+      // The same daemon still runs.
+      expect(run({}, "status").out).toContain(`Running (pid ${pid})`);
+
+      const forced = run({ ATTN_CLAUDE_BIN: NOWHERE }, "restart", "--skip-checks");
+      expect(forced.code).toBe(0);
+      expect(forced.err).toBe("");
+      expect(forced.out).toMatch(/^Stopped\.\nStarted \(pid \d+\)/);
+      expect(forced.out).not.toContain(`pid ${pid})`);
+    } finally {
+      spawnSync(process.execPath, [BIN, "stop"], { env: { ...process.env, ATTN_HOME: home } });
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("a check that does not answer in time is a warning, not a block", () => {
     const r = attn({ FAKE_AGENT_AUTH_HANG: "1" }, "doctor");
     expect(r.code).toBe(0);
