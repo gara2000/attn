@@ -117,29 +117,29 @@ export const ASK_DESCRIPTION =
 
 /** What the agent is told about the `kind` argument of `ask`. */
 export const ASK_KIND_DESCRIPTION =
-  "question: you need a decision or information (the default, so a plain question needs no kind). plan: a plan waits for the developer's approval. handback: the work is finished, please check it. waiting: only for a lead task, which waits for its slices; it is not for the developer, and Switch answers it itself when a slice asks.";
+  "question: you need a decision or information (the default, so a plain question needs no kind). plan: a plan waits for the developer's approval. handback: the work is finished, please check it. waiting: only for a lead task, which waits for its slices; it is not for the developer, and attn answers it itself when a slice asks.";
 
 /** What the agent is told about the `decisions` argument of `ask`. */
 export const ASK_DECISIONS_DESCRIPTION = `At most ${MAX_DECISIONS} decisions. Each has a title (one line), ${MIN_OPTIONS} to ${MAX_OPTIONS} options (a label of one line, different from the others', and optionally a detail of at most ${MAX_DETAIL_LINES} lines), and optionally recommended: the number of the option you recommend, counted from 1.`;
 
 /** What the agent is told about the `impossible` argument of `ask`. */
 export const ASK_IMPOSSIBLE_DESCRIPTION =
-  "Only with kind handback, and only when this task's type requires a deliverable (such as a pull request) that cannot be delivered: say why. Switch refuses a hand-back that lacks the deliverable unless this says why; the developer reads it with your hand-back.";
+  "Only with kind handback, and only when this task's type requires a deliverable (such as a pull request) that cannot be delivered: say why. Attn refuses a hand-back that lacks the deliverable unless this says why; the developer reads it with your hand-back.";
 
 export const ASK_RECORDED =
   "Recorded: the developer has been asked. End your turn now. Do not continue working and do not call ask again.";
 
 /** The reply to a lead's ask of kind `waiting`. */
 export const WAITING_RECORDED =
-  "Recorded: you wait for your slices. The developer has not been asked. End your turn now: Switch resumes you when a slice asks.";
+  "Recorded: you wait for your slices. The developer has not been asked. End your turn now: attn resumes you when a slice asks.";
 
 export const PULL_REQUEST_DESCRIPTION =
-  "Register a pull request you opened for this task, by its full link (https://github.com/<owner>/<repo>/pull/<number>). Switch then watches it and closes the task once it is merged. Call it once for each pull request, right after opening it. It does not reach the developer: report with ask as usual.";
+  "Register a pull request you opened for this task, by its full link (https://github.com/<owner>/<repo>/pull/<number>). Attn then watches it and closes the task once it is merged. Call it once for each pull request, right after opening it. It does not reach the developer: report with ask as usual.";
 
 export const PULL_REQUEST_RECORDED =
   "Recorded: this pull request is now watched, and merging it will close the task. Carry on: the developer has not been told, so report with ask as usual.";
 
-export const DOC_WRITE_DESCRIPTION = `Write a doc: a titled Markdown text kept by Switch, for anything too long for an ask (a plan, findings, a report). scope "task" (the default) attaches it to this task; scope "project" puts it among the project's own docs, for every task of the project; use it only when the developer or the task explicitly asks. A project doc can be put in a folder (folder: one name of lower case letters, digits and dashes, such as "adr" for decisions; a task doc has none); omitted when replacing, the doc keeps its folder. A doc with the same title in that place is replaced, titles being unique across the project's folders. At most ${MAX_DOC_BODY} characters. It does not reach the developer: name the doc in your ask when they should read it.`;
+export const DOC_WRITE_DESCRIPTION = `Write a doc: a titled Markdown text kept by attn, for anything too long for an ask (a plan, findings, a report). scope "task" (the default) attaches it to this task; scope "project" puts it among the project's own docs, for every task of the project; use it only when the developer or the task explicitly asks. A project doc can be put in a folder (folder: one name of lower case letters, digits and dashes, such as "adr" for decisions; a task doc has none); omitted when replacing, the doc keeps its folder. A doc with the same title in that place is replaced, titles being unique across the project's folders. At most ${MAX_DOC_BODY} characters. It does not reach the developer: name the doc in your ask when they should read it.`;
 
 export const DOC_READ_DESCRIPTION =
   "Read a doc of this task's project by its number (from doc_list): this task's docs, the project's own docs, and other tasks' docs of the project.";
@@ -166,7 +166,7 @@ const TYPE_GUIDE =
 export const TYPE_ARGUMENT_DESCRIPTION = `The new task's type, required: one of ${TASK_TYPES.map((t) => t.name).join(", ")} (${TYPE_GUIDE}).`;
 
 /** create_task's description for the agent of task `taskId`, which it names so that a new task can depend on it. */
-export const createTaskDescription = (taskId: number): string => `Create a new task for Switch: the title names it in a few words, and the description says what its agent is to do. It is created in the developer's backlog and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. project and dir are optional: by default the new task is in this task's project and works in this task's directory; a relative dir is taken from this task's directory. Choose its model: ${MODEL_CHOICE} depends_on (optional) lists the numbers of existing tasks, this one (number ${taskId}) included, that must be Done before the new task starts: use it when the new task needs an earlier one merged. type (required) is one of ${TASK_TYPES.map((t) => t.name).join(", ")}; it chooses the new task's routine and what it hands back (${TYPE_GUIDE}). To order several tasks, create them in order, naming in each call the numbers earlier replies gave you. At most ${MAX_TASKS_CREATED_BY_TASK} tasks per task. It does not reach the developer: report with ask as usual.`;
+export const createTaskDescription = (taskId: number): string => `Create a new task for attn: the title names it in a few words, and the description says what its agent is to do. It is created in the developer's backlog and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. project and dir are optional: by default the new task is in this task's project and works in this task's directory; a relative dir is taken from this task's directory. Choose its model: ${MODEL_CHOICE} depends_on (optional) lists the numbers of existing tasks, this one (number ${taskId}) included, that must be Done before the new task starts: use it when the new task needs an earlier one merged. type (required) is one of ${TASK_TYPES.map((t) => t.name).join(", ")}; it chooses the new task's routine and what it hands back (${TYPE_GUIDE}). To order several tasks, create them in order, naming in each call the numbers earlier replies gave you. At most ${MAX_TASKS_CREATED_BY_TASK} tasks per task. It does not reach the developer: report with ask as usual.`;
 
 /** The reply to a task created by `create_task`; `label` is `<project>#<number>`, `dependsOn` the tasks it depends on. */
 export function taskCreatedReply(label: string, dependsOn: readonly TaskRef[] = []): string {
@@ -177,7 +177,7 @@ export function taskCreatedReply(label: string, dependsOn: readonly TaskRef[] = 
   return `Created task ${label}.${depends} It waits in the backlog until it is made ready (by the developer, or with ready_task when the developer asked for it); the developer has not been told, so mention it in your ask when it matters.`;
 }
 
-export const FILE_TRIAGE_DESCRIPTION = `File a problem you noticed that is outside your task (a bug, a wrong doc, something worth a look), for the developer to triage, instead of fixing it yourself. Look first: list the open triage tasks with triage_list, and when the problem is already there (the same cause, or the same symptom in the same place, not merely the same file), add what you saw to it with triage_seen instead of filing it again. Give the title, the problem in a few words, and the description: what is wrong, where, and how you saw it, written for someone without your context. Give its type, the kind of work it calls for: fixer for a bug, builder for something to build, investigator when the cause or the answer is still to be found, designer for a choice to weigh. Choose its model: ${MODEL_CHOICE} Switch does the rest: the task is created in the developer's backlog, marked as triage filed by this task, in this task's project and directory, and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. When the description is close to an open triage task, nothing is filed and the reply names that task: add a sighting with triage_seen if it is the same problem, or call file_triage again with confirm true if it is not. Counts towards the ${MAX_TASKS_CREATED_BY_TASK} tasks one task may create. It does not reach the developer: report with ask as usual.`;
+export const FILE_TRIAGE_DESCRIPTION = `File a problem you noticed that is outside your task (a bug, a wrong doc, something worth a look), for the developer to triage, instead of fixing it yourself. Look first: list the open triage tasks with triage_list, and when the problem is already there (the same cause, or the same symptom in the same place, not merely the same file), add what you saw to it with triage_seen instead of filing it again. Give the title, the problem in a few words, and the description: what is wrong, where, and how you saw it, written for someone without your context. Give its type, the kind of work it calls for: fixer for a bug, builder for something to build, investigator when the cause or the answer is still to be found, designer for a choice to weigh. Choose its model: ${MODEL_CHOICE} Attn does the rest: the task is created in the developer's backlog, marked as triage filed by this task, in this task's project and directory, and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. When the description is close to an open triage task, nothing is filed and the reply names that task: add a sighting with triage_seen if it is the same problem, or call file_triage again with confirm true if it is not. Counts towards the ${MAX_TASKS_CREATED_BY_TASK} tasks one task may create. It does not reach the developer: report with ask as usual.`;
 
 /** What the agent is told about the `confirm` argument of `file_triage`. */
 export const FILE_TRIAGE_CONFIRM_DESCRIPTION =
@@ -233,9 +233,9 @@ export const EDIT_TASK_ARGUMENTS = {
 export const ONLY_WHEN_ASKED =
   "Use it only when the developer asked for it, in this task's description or in an answer to one of your asks; never on your own initiative.";
 
-export const READY_TASK_DESCRIPTION = `Make a Backlog task of this task's project Ready, by its number, as the developer does with switch task ready: the daemon then starts its agent, or holds it until each task it depends on is Done. Only a task in the Backlog, and never this task itself. ${ONLY_WHEN_ASKED} It does not reach the developer: mention it in your ask.`;
+export const READY_TASK_DESCRIPTION = `Make a Backlog task of this task's project Ready, by its number, as the developer does with attn task ready: the daemon then starts its agent, or holds it until each task it depends on is Done. Only a task in the Backlog, and never this task itself. ${ONLY_WHEN_ASKED} It does not reach the developer: mention it in your ask.`;
 
-export const CLOSE_TASK_DESCRIPTION = `Close a task of this task's project, by its number, as the developer does with switch task close: as Done (the work is accepted, or not needed any more), or with drop true as Dropped (abandoned). A task an agent is working on (Doing) is refused, and so is one already closed, and this task itself: hand it back with ask instead. Closing cannot be undone. ${ONLY_WHEN_ASKED} It does not reach the developer: mention it in your ask.`;
+export const CLOSE_TASK_DESCRIPTION = `Close a task of this task's project, by its number, as the developer does with attn task close: as Done (the work is accepted, or not needed any more), or with drop true as Dropped (abandoned). A task an agent is working on (Doing) is refused, and so is one already closed, and this task itself: hand it back with ask instead. Closing cannot be undone. ${ONLY_WHEN_ASKED} It does not reach the developer: mention it in your ask.`;
 
 /** What the agent is told about the `drop` argument of `close_task`. */
 export const CLOSE_TASK_DROP_DESCRIPTION = "true: close it as Dropped (abandoned). Left out: as Done.";
@@ -255,7 +255,7 @@ export function taskClosedReply(task: Pick<Task, "id" | "project" | "state">): s
 }
 
 export const TASK_READ_DESCRIPTION =
-  "Read one task of this task's project, this one included, by its number (from task_list), in any state: its state, title, type, model, who created it, what it depends on and what needs it, its directory, worktree and branch, its pull requests, its docs (read them with doc_read), its description and its whole conversation (questions, answers, the developer's messages, notes, sightings, Switch's lines). Tasks of other projects cannot be read.";
+  "Read one task of this task's project, this one included, by its number (from task_list), in any state: its state, title, type, model, who created it, what it depends on and what needs it, its directory, worktree and branch, its pull requests, its docs (read them with doc_read), its description and its whole conversation (questions, answers, the developer's messages, notes, sightings, attn's lines). Tasks of other projects cannot be read.";
 
 export const TASK_LIST_DESCRIPTION =
   "List the tasks of this task's project, oldest first, one per line: its number, its state, its type and its name, and when it is held, the tasks it waits for. Only open tasks (Backlog, Ready, Doing, Attention, Failed) unless closed is true, which adds Done and Dropped ones. Read one in full with task_read.";
@@ -320,13 +320,13 @@ export function taskText(db: DatabaseSync, task: Task): string {
     } else if (m.answeredBy !== null) {
       heading = `Answered by lead ${label(m.answeredBy)}, ${m.createdAt}`;
     } else if (m.kind === "developer" && m.answers !== null && isAutomaticAnswer(m.body)) {
-      heading = `Switch's automatic answer, ${m.createdAt}`;
+      heading = `Attn's automatic answer, ${m.createdAt}`;
     } else if (m.kind === "developer") {
       heading = `${m.answers !== null ? "The developer's answer" : `The developer's ${m.urgent ? "urgent " : ""}message`}, ${m.createdAt}`;
     } else if (m.seenBy !== null) {
       heading = `Seen again by ${label(m.seenBy)}, ${m.createdAt}`;
     } else {
-      heading = `${m.kind === "note" ? "Note from the agent" : "Switch"}, ${m.createdAt}`;
+      heading = `${m.kind === "note" ? "Note from the agent" : "Attn"}, ${m.createdAt}`;
     }
     const decisions = m.decisions.flatMap((d, i) => [
       `${i + 1}. ${d.title}`,
@@ -338,7 +338,7 @@ export function taskText(db: DatabaseSync, task: Task): string {
 }
 
 export const ANSWER_TASK_DESCRIPTION =
-  "Only for a lead task: answer the open ask of a task you created, by its number, in the developer's place. text is your whole answer, written for that task's agent: it gets it marked as its lead's, not the developer's, and resumes. Use it for what the Brief settles, for a detail that stays inside the slice and is cheap to undo, to approve a plan that fits its contract, or to send a hand-back back when a criterion is unmet or unproved. Refused when the caller is not a lead, when the task was not created by it, when it has no ask waiting (the developer or Switch answered it meanwhile), and when you already passed the ask on. It does not reach the developer.";
+  "Only for a lead task: answer the open ask of a task you created, by its number, in the developer's place. text is your whole answer, written for that task's agent: it gets it marked as its lead's, not the developer's, and resumes. Use it for what the Brief settles, for a detail that stays inside the slice and is cheap to undo, to approve a plan that fits its contract, or to send a hand-back back when a criterion is unmet or unproved. Refused when the caller is not a lead, when the task was not created by it, when it has no ask waiting (the developer or attn answered it meanwhile), and when you already passed the ask on. It does not reach the developer.";
 
 export const PASS_TO_DEVELOPER_DESCRIPTION =
   "Only for a lead task: pass the open ask of a task you created, by its number, on to the developer, instead of answering it. recommendation says what you recommend and why you did not answer yourself (for a hand-back you checked: what you checked, criterion by criterion); the developer reads it above the ask. The ask then appears in the developer's queue and they are notified; they answer the task directly, and you are told their answer with a later event. Refused when the caller is not a lead, when the task was not created by it, when it has no ask waiting, and when the ask was already passed on.";
@@ -425,7 +425,7 @@ export interface ToolEndpointOptions {
 }
 
 function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOptions): McpServer {
-  const server = new McpServer({ name: "switch", version: "0.0.0" });
+  const server = new McpServer({ name: "attn", version: "0.0.0" });
   server.registerTool(
     "ask",
     {
