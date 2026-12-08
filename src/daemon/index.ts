@@ -90,7 +90,7 @@ import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./chan
 import { agentInstructions } from "./instructions.js";
 import { NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
-import { askTitle, createNotifier, dismissalTitle, failureTitle } from "./notify.js";
+import { askTitle, createNotifier, notifySettings, dismissalTitle, failureTitle } from "./notify.js";
 
 /** Where an agent runs: its directory, and whether that is a worktree, on which branch. */
 interface Place {
@@ -244,7 +244,6 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const say = (message: string) => print(`${new Date().toISOString()}  ${message}`);
   const pagePort = options.pagePort ?? pagePortFrom();
 
-  const notify = createNotifier(say);
   // Rewrites daemon.json (set below) when what the Mac is kept awake for, or the limit, changes.
   let publish = () => {};
 
@@ -267,6 +266,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     ...settingVariables(process.env),
     ...(options.maxAgents !== undefined ? { "--max-agents": String(options.maxAgents) } : {}),
   });
+  const notify = createNotifier(say, () => notifySettings(db, variables()));
   // Both read from the store when used, so a change acts with no restart.
   const readLimit = () => settingValue(db, "agents.max", { level: "user" }, variables()).value as number;
   let maxAgents = readLimit();
@@ -299,12 +299,12 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           return;
         }
         say(`Task ${ask.taskId}: waiting for the developer (ask ${askLabel(ask)})`);
-        notify(askTitle(ask.taskId, askLabel(ask)), ask.question);
+        notify("ask", askTitle(ask.taskId, askLabel(ask)), ask.question);
       },
       onAnswered: ({ lead, task, label }) => say(`Task ${task}: answered by its lead, task ${lead} (ask ${label})`),
       onPassed: (ask) => {
         say(`Task ${ask.taskId}: passed on to the developer by its lead (ask ${askLabel(ask)})`);
-        notify(askTitle(ask.taskId, askLabel(ask)), ask.question);
+        notify("ask", askTitle(ask.taskId, askLabel(ask)), ask.question);
       },
       onPullRequest: (pr) => say(`Task ${pr.taskId}: pull request registered (${pr.url})`),
     });
@@ -429,7 +429,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const fail = (id: number, reason: string) => {
     if (!failTask(db, id, reason)) return;
     say(`Task ${id}: failed — ${reason}`);
-    notify(failureTitle(id), reason);
+    notify("failure", failureTitle(id), reason);
   };
   // Pause a task whose agent is gone, if the developer asked for it. Not a failure, and
   // not notified: the developer did it.
@@ -927,7 +927,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   function dismiss(pr: PullRequest, approvedHead: string | null, reason: string): void {
     if (dismissApproval(db, pr.id, approvedHead, reason) === undefined) return;
     say(`Task ${pr.taskId}: approval dismissed: ${reason}`);
-    notify(dismissalTitle(pr.taskId), reason);
+    notify("dismissal", dismissalTitle(pr.taskId), reason);
   }
 
   // Ask GitHub about every pull request still to watch and record what changed: its

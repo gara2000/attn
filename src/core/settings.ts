@@ -19,11 +19,12 @@ export type SettingLevel = "user" | "repository" | "project";
 /**
  * The kinds of value. `text`: one line, not blank, kept trimmed. `number`: a whole number
  * within the option's `range`. `onoff`: typed and shown `on` or `off`, stored as a boolean.
+ * `choices`: one or more of the option's `choices`, typed and shown comma-separated, stored as an array in the list's order.
  */
-export type SettingKind = "text" | "number" | "onoff";
+export type SettingKind = "text" | "number" | "onoff" | "choices";
 
 /** A value as stored (as JSON): what `SettingKind` says. */
-export type SettingStored = string | number | boolean;
+export type SettingStored = string | number | boolean | string[];
 
 export interface SettingOption {
   /** The key typed in `attn config`, e.g. `model` or `model.builder`. */
@@ -31,6 +32,8 @@ export interface SettingOption {
   kind: SettingKind;
   /** For a `number`: its lowest and highest value. */
   range?: { min: number; max: number };
+  /** For `choices`: the values that can be listed, in the order they are stored and shown. */
+  choices?: readonly string[];
   /** What acts when the value is set nowhere; null: nothing attn chooses (`defaultText` says what then). */
   default: SettingStored | null;
   /** How the default is shown when it is null. */
@@ -46,6 +49,10 @@ export interface SettingOption {
   /** One line saying what it chooses. */
   about: string;
 }
+
+/** The events that can notify, in the order they are stored and shown. */
+export const NOTIFY_EVENTS = ["ask", "failure", "dismissal"] as const;
+export type NotifyEvent = (typeof NOTIFY_EVENTS)[number];
 
 const MODEL_DEFAULT = "Claude Code's default";
 
@@ -90,6 +97,33 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     levels: ["user"],
     variable: "ATTN_KEEP_AWAKE",
     about: "Keep the Mac awake while agents run",
+  },
+  {
+    key: "notify.enabled",
+    kind: "onoff",
+    default: true,
+    defaultText: "on",
+    levels: ["user"],
+    variable: "ATTN_NOTIFY",
+    about: "Send notifications",
+  },
+  {
+    key: "notify.events",
+    kind: "choices",
+    choices: NOTIFY_EVENTS,
+    default: [...NOTIFY_EVENTS],
+    defaultText: NOTIFY_EVENTS.join(","),
+    levels: ["user"],
+    about: "Which events notify: ask (a task asks), failure (a task fails), dismissal (an approval is dismissed)",
+  },
+  {
+    key: "notify.command",
+    kind: "text",
+    default: null,
+    defaultText: "the system's notifier",
+    levels: ["user"],
+    variable: "ATTN_NOTIFY_CMD",
+    about: "A program run with the title and the message instead of the system's notifier",
   },
 ];
 
@@ -154,6 +188,14 @@ export function checkValue(option: SettingOption, text: string): SettingStored {
     case "onoff":
       if (value !== "on" && value !== "off") throw new SettingValueError(option, `must be on or off, not "${value}".`);
       return value === "on";
+    case "choices": {
+      const given = value.split(",").map((c) => c.trim());
+      const bad = given.find((c) => !option.choices!.includes(c));
+      if (bad !== undefined) {
+        throw new SettingValueError(option, `takes ${option.choices!.join(", ")}, separated by commas, not "${bad}".`);
+      }
+      return option.choices!.filter((c) => given.includes(c));
+    }
   }
 }
 
@@ -166,6 +208,13 @@ function fits(option: SettingOption, value: unknown): value is SettingStored {
       return typeof value === "number" && Number.isInteger(value) && value >= option.range!.min && value <= option.range!.max;
     case "onoff":
       return typeof value === "boolean";
+    case "choices":
+      return (
+        Array.isArray(value) &&
+        value.length > 0 &&
+        value.every((c) => typeof c === "string" && option.choices!.includes(c)) &&
+        new Set(value).size === value.length
+      );
   }
 }
 
@@ -264,7 +313,8 @@ export function originText(origin: SettingOrigin, key?: string): string {
 /** How a value is shown: itself, or what its default means. */
 export function valueText(option: SettingOption, value: SettingStored | null): string {
   if (value === null) return option.defaultText;
-  return option.kind === "onoff" ? (value ? "on" : "off") : String(value);
+  if (option.kind === "onoff") return value ? "on" : "off";
+  return Array.isArray(value) ? value.join(",") : String(value);
 }
 
 function projectId(db: DatabaseSync, name: string): number {

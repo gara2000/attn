@@ -837,8 +837,11 @@ It shows one too when an approval is dismissed, `attn — task 4: approval dismi
 On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default.
 Set these where you run `attn start`:
 
-- `ATTN_NOTIFY_CMD=<program>` runs your program instead, with two arguments: the title and the message.
-- `ATTN_NOTIFY=off` sends nothing.
+- `attn config set notify.enabled off` sends nothing (`on`, the default, sends).
+- `attn config set notify.events ask,failure` chooses which events notify, from `ask`, `failure` and `dismissal`; the default is all three, and an unknown event is refused.
+- `attn config set notify.command <program>` runs your program instead, with two arguments: the title and the message.
+- Each acts at the next notification, with no restart.
+- `ATTN_NOTIFY=off` and `ATTN_NOTIFY_CMD=<program>` replace the stored `notify.enabled` and `notify.command` for the daemon that has them, and `attn config list` says so; an `ATTN_NOTIFY` that is neither `on` nor `off` does nothing.
 
 A notifier that fails never affects a task; the daemon's log says so once.
 

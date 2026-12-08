@@ -2743,7 +2743,10 @@ describe("config", () => {
           "model.designer      the user's model       default\n" +
           "model.lead          the user's model       default\n" +
           "agents.max          10                     default\n" +
-          "keep-awake          on                     default\n",
+          "keep-awake          on                     default\n" +
+          "notify.enabled      on                     default\n" +
+          "notify.events       ask,failure,dismissal  default\n" +
+          "notify.command      the system's notifier  default\n",
       ),
     );
     run("project", "add", "demo");
@@ -2754,12 +2757,12 @@ describe("config", () => {
     expect(run("config", "list", "--project", "demo")).toEqual(ok("model  opus  project demo\n"));
     expect(run("config", "get", "model", "--project", "demo")).toEqual(ok("opus (project demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("sonnet (user)\n"));
-    expect(run("config", "list").out).toContain("model.designer      opus              user\n");
+    expect(run("config", "list").out).toContain("model.designer      opus                   user\n");
   });
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake, notify.enabled, notify.events, notify.command.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(
