@@ -1,7 +1,5 @@
 # Attn
 
-[![ci](https://github.com/gara2000/switch/actions/workflows/ci.yml/badge.svg)](https://github.com/gara2000/switch/actions/workflows/ci.yml)
-
 Attn is a task workspace for a developer who runs several Claude Code sessions in parallel.
 Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue.
 Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
