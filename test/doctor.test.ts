@@ -1,0 +1,168 @@
+import { describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { nodeProblem } from "../src/node-check.js";
+import { olderThan } from "../src/daemon/prerequisites.js";
+import { CHECKED_CLAUDE_VERSION } from "../src/daemon/channel.js";
+
+const BIN = join(import.meta.dirname, "..", "dist", "bin.js");
+const NOWHERE = "/nonexistent/program";
+
+/** Runs `attn <args>` in a home of its own, with the fakes (vitest.config.ts) unless `extra` says otherwise. */
+function attn(extra: Record<string, string>, ...args: string[]) {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "attn-doctor-")));
+  try {
+    const r = spawnSync(process.execPath, [BIN, ...args], { env: { ...process.env, ATTN_HOME: home, ...extra }, encoding: "utf8" });
+    return { out: r.stdout, err: r.stderr, code: r.status };
+  } finally {
+    // a daemon, if one was started, is stopped here
+    spawnSync(process.execPath, [BIN, "stop"], { env: { ...process.env, ATTN_HOME: home } });
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+describe("the Node check", () => {
+  it("accepts Node 24 and newer", () => {
+    expect(nodeProblem("24.0.0")).toBeUndefined();
+    expect(nodeProblem("26.13.1")).toBeUndefined();
+  });
+  it("says what to do on an older Node", () => {
+    expect(nodeProblem("20.11.1")).toBe("attn needs Node 24 or newer; this is Node 20.11. On macOS: brew install node");
+    expect(nodeProblem("23.9.0")).toMatch(/this is Node 23\.9/);
+  });
+  it("is made before the CLI is loaded: the bin runs with the CLI's own arguments", () => {
+    const r = attn({}, "--version");
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/^attn \d+\.\d+\.\d+/);
+  });
+});
+
+describe("versions", () => {
+  it("compares dotted versions", () => {
+    expect(olderThan("2.0.9", "2.1.323")).toBe(true);
+    expect(olderThan("2.1.322", "2.1.323")).toBe(true);
+    expect(olderThan("2.1.323", "2.1.323")).toBe(false);
+    expect(olderThan("2.2.0", "2.1.323")).toBe(false);
+  });
+});
+
+describe("attn doctor", () => {
+  it("says OK for every prerequisite and exits 0", () => {
+    const r = attn({}, "doctor");
+    expect(r.code).toBe(0);
+    const lines = r.out.trimEnd().split("\n");
+    expect(lines.map((l) => l.split(":")[0])).toEqual(["node", "git", "claude", "gh"]);
+    expect(lines.every((l) => l.includes(": OK"))).toBe(true);
+    expect(r.err).toBe("");
+  });
+
+  it("blocks on a claude that is not found", () => {
+    const r = attn({ ATTN_CLAUDE_BIN: NOWHERE }, "doctor");
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/^claude: not found \(\/nonexistent\/program\)\. Install Claude Code/m);
+    expect(r.out).toMatch(/^gh: OK/m);
+  });
+
+  it("blocks on a claude that is not logged in", () => {
+    const r = attn({ FAKE_AGENT_LOGGED_OUT: "1" }, "doctor");
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("claude: not logged in. Run: claude auth login\n");
+  });
+
+  it("only warns on a gh that is not found or not logged in", () => {
+    const missing = attn({ ATTN_GH_BIN: NOWHERE }, "doctor");
+    expect(missing.code).toBe(0);
+    expect(missing.out).toMatch(/^gh: not found\. Pull request features are off: .*gh auth login/m);
+    const out = attn({ FAKE_GH_LOGGED_OUT: "1" }, "doctor");
+    expect(out.code).toBe(0);
+    expect(out.out).toContain("gh: not logged in. Pull request features are off: run: gh auth login\n");
+  });
+
+  it("only warns on a Claude Code older than the one attn was checked against", () => {
+    const r = attn({ FAKE_AGENT_VERSION: "2.0.1" }, "doctor");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`claude: 2.0.1 is older than ${CHECKED_CLAUDE_VERSION}`);
+    expect(r.out).toContain("claude: OK (2.0.1), logged in");
+  });
+
+  it("only warns when claude's login cannot be read", () => {
+    const r = attn({ FAKE_AGENT_AUTH_GARBAGE: "not json" }, "doctor");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("claude: its login could not be read");
+  });
+
+  it("blocks on a git that is not found", () => {
+    const empty = realpathSync(mkdtempSync(join(tmpdir(), "attn-nopath-")));
+    try {
+      // PATH holds no git; node is run by its full path, and the fakes by theirs.
+      const r = attn({ PATH: empty }, "doctor");
+      expect(r.code).toBe(1);
+      expect(r.out).toMatch(/^git: not found\. On macOS: xcode-select --install$/m);
+    } finally {
+      rmSync(empty, { recursive: true, force: true });
+    }
+  });
+
+  it("takes no argument", () => {
+    const r = attn({}, "doctor", "now");
+    expect(r.code).toBe(1);
+    expect(r.err).toBe("Usage: attn doctor\n");
+  });
+
+  it("works in an agent's home", () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "attn-agent-home-")));
+    try {
+      writeFileSync(join(home, ".attn-agent-home"), "");
+      const r = spawnSync(process.execPath, [BIN, "doctor"], { env: { ...process.env, ATTN_HOME: home }, encoding: "utf8" });
+      expect(r.status).toBe(0);
+      expect(r.stdout).toMatch(/^node: OK/);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("attn start and attn daemon run the checks", () => {
+  it.each([["start"], ["daemon"]])("%s refuses on a blocking failure, naming it and --skip-checks, and starts nothing", (command) => {
+    const r = attn({ ATTN_CLAUDE_BIN: NOWHERE }, command);
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^claude: not found/m);
+    expect(r.err).toContain(`attn ${command} --skip-checks`);
+    expect(r.out).toBe("");
+  });
+
+  it("start refuses for a claude not logged in", () => {
+    const r = attn({ FAKE_AGENT_LOGGED_OUT: "1" }, "start");
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("claude: not logged in. Run: claude auth login\n");
+  });
+
+  it("start prints only what fails: nothing when all is well", () => {
+    const r = attn({}, "start");
+    expect(r.code).toBe(0);
+    expect(r.err).toBe("");
+    expect(r.out).toMatch(/^Started \(pid \d+\)/);
+  });
+
+  it("start warns about gh and starts", () => {
+    const r = attn({ ATTN_GH_BIN: NOWHERE }, "start");
+    expect(r.code).toBe(0);
+    expect(r.err).toMatch(/^gh: not found\. Pull request features are off/);
+    expect(r.out).toMatch(/^Started/);
+  });
+
+  it("--skip-checks starts anyway, with nothing said of the checks", () => {
+    const r = attn({ ATTN_CLAUDE_BIN: NOWHERE }, "start", "--skip-checks");
+    expect(r.code).toBe(0);
+    expect(r.err).toBe("");
+    expect(r.out).toMatch(/^Started/);
+  });
+
+  it("a check that does not answer in time is a warning, not a block", () => {
+    const r = attn({ FAKE_AGENT_AUTH_HANG: "1" }, "doctor");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("claude: did not answer in time");
+  }, 20_000);
+});

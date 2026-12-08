@@ -204,3 +204,16 @@ export async function resolutionDifference(root: string, merge: string): Promise
       : await git(root, ["diff", "--no-color", "--no-ext-diff", "--no-renames", tree, merge, "--", ...outside.map((f) => `:(literal)${f}`)]);
   return { tree, conflicted, outside, diff };
 }
+
+/** What `git --version` says (`git version 2.46.0`), or undefined when git is not found. Throws GitError when git fails otherwise or takes longer than `timeout` ms. */
+export function gitVersion(timeout: number): Promise<string | undefined> {
+  return new Promise((resolve, reject) => {
+    execFile("git", ["--version"], { timeout }, (err, stdout, stderr) => {
+      if (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") return resolve(undefined);
+        return reject(new GitError(err.killed ? "git did not answer in time" : stderr.trim().split("\n")[0] || err.message));
+      }
+      resolve(stdout.trim());
+    });
+  });
+}

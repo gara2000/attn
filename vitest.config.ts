@@ -27,6 +27,9 @@ export const nodeTests = {
   // Every daemon a test starts serves its page on a free port, never on the developer's 4747, and records itself
   // (test/daemons.ts).
   env: {
+    // The prerequisite checks of start and daemon run in every test, against the fakes: a logged-in claude and gh.
+    ATTN_CLAUDE_BIN: join(import.meta.dirname, "test", "fixtures", "fake-agent.mjs"),
+    ATTN_GH_BIN: join(import.meta.dirname, "test", "fixtures", "fake-gh.mjs"),
     ATTN_NOTIFY: "off",
     ATTN_KEEP_AWAKE: "off",
     ATTN_PORT: "0",

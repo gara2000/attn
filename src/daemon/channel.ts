@@ -35,6 +35,9 @@ import { randomUUID } from "node:crypto";
 import { writeSync } from "node:fs";
 import type { Readable, Writable } from "node:stream";
 
+/** The Claude Code this module was last checked against (`npm run check:claude`); an older one makes `attn doctor` warn. */
+export const CHECKED_CLAUDE_VERSION = "2.1.323";
+
 /** The arguments that make `claude -p` speak the protocol. No prompt argument goes with them. */
 export const CHANNEL_ARGS: readonly string[] = [
   "--input-format",

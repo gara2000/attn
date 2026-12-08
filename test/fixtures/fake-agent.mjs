@@ -9,6 +9,10 @@
 // and exit with the code in FAKE_AGENT_EXIT (default 0).
 // An interrupt during the sleep is answered as Claude Code does: acknowledged, the sleep cut short,
 // a result line of subtype error_during_execution, then a new turn taking every line there is.
+//   FAKE_AGENT_VERSION    what `--version` says (default 2.1.323)
+//   FAKE_AGENT_LOGGED_OUT when set, `auth status` says loggedIn false and exits 1
+//   FAKE_AGENT_AUTH_GARBAGE  when set, `auth status` prints this instead of JSON
+//   FAKE_AGENT_AUTH_HANG  when set, `auth status` never answers
 //   FAKE_AGENT_RECORD     file to append one JSON line to: "start" (at launch, with the --mcp-config
 //                         file's contents, the ATTN_* and SWITCH_* variables it was given and what its ATTN_HOME holds), "prompt" (the first line taken, with its text),
 //                         "pull_request", "note", "call" (with the tool's name) and "ask" (with the tool's result), "message" (each later
@@ -50,6 +54,18 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 const args = process.argv.slice(2);
+// The prerequisite checks (src/daemon/prerequisites.ts): `--version`, and `auth status`, which says what
+// `claude auth status` does on Claude Code 2.1.323 (JSON with `loggedIn`). Neither starts a run.
+if (args[0] === "--version") {
+  process.stdout.write(`${process.env.FAKE_AGENT_VERSION ?? "2.1.323"} (Claude Code)\n`);
+  process.exit(0);
+}
+if (args[0] === "auth" && args[1] === "status") {
+  if (process.env.FAKE_AGENT_AUTH_HANG) await new Promise((resolve) => setTimeout(resolve, 600_000));
+  const loggedIn = process.env.FAKE_AGENT_LOGGED_OUT === undefined;
+  process.stdout.write(process.env.FAKE_AGENT_AUTH_GARBAGE ?? JSON.stringify(loggedIn ? { loggedIn, authMethod: "claude.ai" } : { loggedIn }) + "\n");
+  process.exit(loggedIn ? 0 : 1);
+}
 const record = process.env.FAKE_AGENT_RECORD;
 // This run's behaviour: its FAKE_AGENT_RUNS entry, else the variables.
 const runIndex =
