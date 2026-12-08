@@ -120,6 +120,19 @@ import {
   UnknownTaskTypeError,
   triageSeenCount,
   triageSeenCounts,
+  listSettings,
+  setSetting,
+  unsetSetting,
+  settingValue,
+  settingVariables,
+  settingOption,
+  originText,
+  valueText,
+  UnknownSettingError,
+  SettingLevelError,
+  SettingValueError,
+  type SettingOption,
+  type SettingValue,
 } from "../core/index.js";
 
 // The page listener: the web page's files, its JSON API under /api, and the event
@@ -141,6 +154,45 @@ export interface StatusResponse {
   counts: { state: CountedState; count: number }[];
   /** Whether the daemon is keeping the Mac awake right now. */
   awake: AwakeState;
+}
+
+/**
+ * One option of `GET /api/settings` (the user's level), and what `POST /api/settings` and
+ * `POST /api/settings/reset` answer: the option, the value that acts and where it comes from.
+ */
+export interface SettingRow {
+  key: string;
+  kind: SettingOption["kind"];
+  /** For a `choice`: the values it takes. */
+  choices: readonly string[] | null;
+  /** The value that acts; null when the default is nothing attn chooses. */
+  value: string | number | boolean | null;
+  /** The value as shown: itself, or what the default means. */
+  shown: string;
+  /** Where it comes from, as `attn config list` says it. */
+  origin: string;
+  /** True when the user's stored value is what acts, so a reset would change it. */
+  stored: boolean;
+}
+
+/** The body of `POST /api/settings`: the option and its new value, as `attn config set` takes them. */
+export const SetSettingRequest = z.object({ key: z.string(), value: z.string() });
+export type SetSettingRequest = z.infer<typeof SetSettingRequest>;
+
+/** The body of `POST /api/settings/reset`: the option, as `attn config unset` takes it. */
+export const ResetSettingRequest = z.object({ key: z.string() });
+export type ResetSettingRequest = z.infer<typeof ResetSettingRequest>;
+
+function settingRow(option: SettingOption, setting: SettingValue): SettingRow {
+  return {
+    key: option.key,
+    kind: option.kind,
+    choices: option.choices ?? null,
+    value: setting.value,
+    shown: valueText(option, setting.value),
+    origin: originText(setting.origin, option.key),
+    stored: setting.origin.kind === "user",
+  };
 }
 
 /** One entry of `GET /api/types`: a type a task can have, and what it hands back. */
@@ -800,6 +852,9 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof TaskTypeRequiredError ||
     err instanceof TypeNeedsRepositoryError ||
     err instanceof TaskTitleError ||
+    err instanceof UnknownSettingError ||
+    err instanceof SettingLevelError ||
+    err instanceof SettingValueError ||
     err instanceof TaskNameError
   ) {
     return 400;
@@ -875,6 +930,11 @@ export function pageApp(
       counts: countOpenTasks(db),
       awake: options.awake(),
     } satisfies StatusResponse),
+  );
+
+  // The user's settings, as `attn config list` shows them.
+  app.get("/api/settings", (c) =>
+    c.json(listSettings(db, { level: "user" }, settingVariables(process.env)).map(({ option, setting }) => settingRow(option, setting)) satisfies SettingRow[]),
   );
 
   // The types a task can have, in the order they are offered.
@@ -1048,6 +1108,30 @@ export function pageApp(
   const badBody = () => Response.json({ error: "The body is not what this address takes." } satisfies ErrorResponse, { status: 400 });
   /** The request's body as JSON; undefined when it is not JSON at all, which no schema accepts. */
   const body = (c: { req: { json(): Promise<unknown> } }) => c.req.json().catch(() => undefined);
+
+  // Set and reset a user setting, as `attn config set` and `unset` do.
+  const settingAnswer = (key: string) =>
+    Response.json(settingRow(settingOption(key), settingValue(db, key, { level: "user" }, settingVariables(process.env))) satisfies SettingRow);
+  app.post("/api/settings", async (c) => {
+    const parsed = SetSettingRequest.safeParse(await body(c));
+    if (!parsed.success) return badBody();
+    try {
+      setSetting(db, parsed.data.key, parsed.data.value, { level: "user" });
+      return settingAnswer(parsed.data.key);
+    } catch (err) {
+      return refused(err);
+    }
+  });
+  app.post("/api/settings/reset", async (c) => {
+    const parsed = ResetSettingRequest.safeParse(await body(c));
+    if (!parsed.success) return badBody();
+    try {
+      unsetSetting(db, parsed.data.key, { level: "user" });
+      return settingAnswer(parsed.data.key);
+    } catch (err) {
+      return refused(err);
+    }
+  });
 
   // Tell a task something, as `attn task tell` does: the answer to its open
   // question (the daemon resumes its agent), else context: handed to its agent when its current action ends (with `now`, at once), or kept for its next run.

@@ -294,6 +294,34 @@ describe("page listener", () => {
     ]);
   });
 
+  it("reads, sets and resets the user's settings, refusing a value outside the choices", async () => {
+    const daemon = await start();
+    const url = `${daemon.pageUrl}/api/settings`;
+    const send = async (path: string, body: unknown) => {
+      const r = await fetch(`${url}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
+        body: JSON.stringify(body),
+      });
+      return { status: r.status, body: await r.json() };
+    };
+    const order = async () => ((await (await fetch(url)).json()) as { key: string; value: string; origin: string }[]).find((r) => r.key === "page.conversation-order")!;
+    expect(await order()).toMatchObject({ value: "newest", origin: "default" });
+    expect((await send("", { key: "page.conversation-order", value: "oldest" })).body).toMatchObject({
+      value: "oldest",
+      choices: ["newest", "oldest"],
+      origin: "user",
+      stored: true,
+    });
+    expect(await order()).toMatchObject({ value: "oldest" });
+    const bad = await send("", { key: "page.conversation-order", value: "sideways" });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toContain("newest, oldest");
+    expect((await send("", { key: "nope", value: "x" })).status).toBe(400);
+    expect((await send("/reset", { key: "page.conversation-order" })).body).toMatchObject({ value: "newest", stored: false });
+    expect(await order()).toMatchObject({ value: "newest", origin: "default" });
+  });
+
   it("writes the page's address to daemon.json", async () => {
     const daemon = await start();
     expect(JSON.parse(readFileSync(join(home, "daemon.json"), "utf8"))).toMatchObject({ pageUrl: daemon.pageUrl });
