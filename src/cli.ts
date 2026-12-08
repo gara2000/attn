@@ -23,6 +23,8 @@ import {
   UnknownDocError,
   TaskDocFolderError,
   BackupFailedError,
+  NewerStoreError,
+  SchemaStepRefusedError,
   tellTask,
   type Decision,
   type Picks,
@@ -286,6 +288,13 @@ const USAGE = `Usage:
                                   refuses when a blocking one fails, unless
                                   --skip-checks
   attn stop                     Stop the background daemon
+  attn restart [--max-agents <n>] [--skip-checks]
+                                  Stop the daemon, then start it again (or just
+                                  start it when none runs): after an upgrade,
+                                  to run the installed build; working tasks
+                                  resume. It first runs the checks of attn
+                                  doctor and, when a blocking one fails, stops
+                                  nothing, unless --skip-checks
   attn stop --others            Stop every other attn daemon of yours on this
                                   machine, never the one of the store this shell
                                   uses; one with agents working is left running
@@ -630,7 +639,21 @@ function recommendationLines(recommendation: string | null, lead: { id: number; 
   return [`Passed on by ${lead === undefined ? "its lead" : `lead ${label(lead)}`}, who recommends:`, recommendation, ""];
 }
 
+/** The `attn status` line when the running daemon is not the installed build; nothing when it is. */
+export function installedLine(running: string, installed: string): string {
+  return running === installed ? "" : `Installed: ${installed}. Run: attn restart\n`;
+}
+
 function showStatus(): number {
+  // Opened first: a newer build's store is refused before anything is said. One
+  // with schema steps to apply under the running daemon is not read, and the
+  // Installed line says to restart.
+  let db: ReturnType<typeof openDatabase> | undefined;
+  try {
+    db = openDatabase();
+  } catch (err) {
+    if (!(err instanceof SchemaStepRefusedError)) throw err;
+  }
   const running = readDaemonInfo();
   // Unknown when no daemon runs, or when the running one is an older build.
   const limit = running?.maxAgents;
@@ -640,9 +663,9 @@ function showStatus(): number {
       ? "Not running.\n"
       : `Running (pid ${running.pid}) since ${localMinute(running.startedAt)}, ${running.version}${
           limit === undefined ? "" : `, up to ${limit} agent${limit === 1 ? "" : "s"}`
-        }\n${pageLine(running)}${awakeLine(running.awake)}`),
+        }\n${installedLine(running.version, versionString())}${pageLine(running)}${awakeLine(running.awake)}`),
   );
-  const db = openDatabase();
+  if (db === undefined) return 0;
   const counts = countOpenTasks(db);
   db.close();
   process.stdout.write(
@@ -1709,14 +1732,14 @@ async function main(argv: string[]): Promise<number> {
     return checks.some((c) => c.level === "block") ? 1 : 0;
   }
 
-  if (command === "start" || command === "stop" || command === "status") {
+  if (command === "start" || command === "restart" || command === "stop" || command === "status") {
     if (rest.length > 0 || (all && command !== "status") || (others && command !== "stop")) {
-      const options = { start: " [--max-agents <n>] [--skip-checks]", stop: " [--others]", status: " [--all]" }[command];
+      const options = { start: " [--max-agents <n>] [--skip-checks]", restart: " [--max-agents <n>] [--skip-checks]", stop: " [--others]", status: " [--all]" }[command];
       process.stderr.write(`Usage: attn ${command}${options}\n`);
       return 1;
     }
-    if (command === "start") {
-      // Refused here, before anything is launched.
+    if (command === "start" || command === "restart") {
+      // Refused here, before anything is launched (or stopped).
       let maxAgents: number;
       try {
         maxAgents = maxAgentsFrom(maxAgentsOption);
@@ -1725,6 +1748,16 @@ async function main(argv: string[]): Promise<number> {
         if (!(err instanceof MaxAgentsError) && !(err instanceof PagePortError)) throw err;
         process.stderr.write(`${err.message}\n`);
         return 1;
+      }
+      if (command === "restart") {
+        // Checked before anything is stopped: a refusal leaves the running daemon as it is.
+        if (!skipChecks && (await refusedByChecks())) {
+          process.stderr.write("attn did not restart, and nothing was stopped. To restart anyway: attn restart --skip-checks\n");
+          return 1;
+        }
+        const stopped = await stopDaemon();
+        if (stopped !== 0) return stopped;
+        return startInBackground(maxAgents, true);
       }
       return startInBackground(maxAgents, skipChecks);
     }
@@ -2006,6 +2039,7 @@ try {
   // corrupt or locked database, an unusable data directory) is a raw message
   // from SQLite or the file system, so it is marked as coming from attn.
   const message = err instanceof Error ? err.message : String(err);
-  process.stderr.write(err instanceof BackupFailedError ? `${message}\n` : `attn: ${message}\n`);
+  const said = err instanceof BackupFailedError || err instanceof SchemaStepRefusedError || err instanceof NewerStoreError;
+  process.stderr.write(said ? `${message}\n` : `attn: ${message}\n`);
   process.exitCode = 1;
 }

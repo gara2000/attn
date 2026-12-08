@@ -143,7 +143,7 @@ beforeEach(() => {
       if (pathname === "/api/asks") return Response.json(asks);
       if (pathname === "/api/projects") return Response.json([]);
       if (pathname === "/api/tasks") return Response.json([]);
-      if (pathname === "/api/status") return Response.json({ build: "b", startedAt: new Date().toISOString(), maxAgents: 1, awake: { holding: false, agents: 0 }, counts: [] });
+      if (pathname === "/api/status") return Response.json({ build: "b", installed: "b", startedAt: new Date().toISOString(), maxAgents: 1, awake: { holding: false, agents: 0 }, counts: [] });
       const task = /^\/api\/tasks\/(\d+)$/.exec(pathname);
       if (task) return Response.json(detail(Number(task[1])));
       return Response.json({ error: "Not found" }, { status: 404 });

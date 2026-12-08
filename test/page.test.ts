@@ -45,6 +45,7 @@ import * as core from "../src/core/index.js";
 import { answerQuestion, TWO_DECISIONS } from "./asks.js";
 import { DEFAULT_PAGE_PORT, PagePortError, pagePortFrom } from "../src/daemon/control.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
+import { versionString } from "../src/version.js";
 import { CONTENT_SECURITY_POLICY, startPageListener, watchDatabase, type PageListener, type TaskCard, type TaskDetail } from "../src/daemon/page.js";
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
@@ -254,6 +255,28 @@ async function serve(): Promise<string> {
 }
 
 describe("page listener", () => {
+  it("says on GET /api/status which build is installed, read on each request", async () => {
+    const db = openDatabase();
+    let installed = BUILD;
+    const page = await startPageListener(db, {
+      port: 0,
+      home,
+      build: BUILD,
+      installed: () => installed,
+      startedAt: new Date().toISOString(),
+      maxAgents: 1,
+      awake: () => ({ holding: false, agents: 0 }),
+      watch: openDatabase(),
+      watchMs: 20,
+    });
+    closers.push(() => db.close(), () => page.close());
+    expect((await (await fetch(`${page.url}/api/status`)).json()).installed).toBe(BUILD);
+    installed = "attn 9.9.9 (newer00)";
+    const body = await (await fetch(`${page.url}/api/status`)).json();
+    expect(body.build).toBe(BUILD);
+    expect(body.installed).toBe("attn 9.9.9 (newer00)");
+  });
+
   it("answers GET /api/status with what attn status shows", async () => {
     const daemon = await start();
     expect(daemon.pageUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
@@ -262,7 +285,7 @@ describe("page listener", () => {
     const empty = await fetch(`${daemon.pageUrl}/api/status`);
     expect(empty.status).toBe(200);
     const body = await empty.json();
-    expect(body).toEqual({ home, build: BUILD, startedAt: expect.any(String), maxAgents: 1, counts: [], awake: { holding: false, agents: 0, unavailable: "off" } });
+    expect(body).toEqual({ home, build: BUILD, installed: versionString(), startedAt: expect.any(String), maxAgents: 1, counts: [], awake: { holding: false, agents: 0, unavailable: "off" } });
     expect(Date.parse(body.startedAt)).not.toBeNaN();
 
     withDb((db) => createTask(db, "later", work, "investigator", undefined, "backlog"));

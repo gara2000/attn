@@ -47,6 +47,7 @@ Core owns:
 - The turning of an agent's log lines into readable blocks (`src/core/watch.ts`, no terminal, so the page can show the same view).
 - Settings (`src/core/settings.ts`): the list of options as data (key, kind of value, default, levels, environment variable), the table `settings` (a row per value set, by level and target: the user, a repository, a project by its id), and the one reading function `settingValue`, which gives the value that acts for a task or at a level and where it comes from.
   It never reads the environment: the daemon passes the variables it was started with, the CLI those the running daemon wrote in `daemon.json`.
+- The guards on the schema (`openDatabase`): a store of a newer schema than the build knows is refused before anything is written (`NewerStoreError`), and no schema step is applied while a daemon runs on the store (`SchemaStepRefusedError`), which the core learns from the store's `daemon.json` and its pid (`runningDaemon`).
 
 ### CLI
 
@@ -179,10 +180,12 @@ Its screens:
 - `CLI → daemon process`:
   - `attn start` launches `attn daemon` in the background
   - `stop` signals it
+  - `restart` signals it, then launches `attn daemon` again
   - `status` reads `daemon.json`
   - `status --all` and `stop --others` read the list of running daemons, check each process with `ps`, and open no store
 - `Browser (Web) → Daemon: page listener (files, /api, events over HTTP) → Core`
 - `Daemon: page listener → SQLite file` (a connection of its own, only watching for changes)
+- `Daemon: page listener → package files` (`package.json` and `build-info.json`, read on each status request, to say which build is installed)
 
 The front end imports the API's types from `src/daemon/page.ts`, type-only.
 Dependencies point one way.
