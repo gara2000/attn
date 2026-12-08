@@ -1410,7 +1410,7 @@ describe("tool endpoint", () => {
       tellTask(db, slice, "Tabs.");
       const late = await client.callTool({ name: "answer_task", arguments: { task: slice, text: "Spaces." } });
       expect(late.isError).toBe(true);
-      expect(text(late)).toContain(`its ask ${slice}-1 was answered meanwhile, by the developer or by Switch itself`);
+      expect(text(late)).toContain(`its ask ${slice}-1 was answered meanwhile, by the developer or by attn itself`);
       expect(listAsksForTask(db, slice)[0]).toMatchObject({ answer: "Tabs.", answeredBy: null });
     });
   });

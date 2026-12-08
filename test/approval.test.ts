@@ -99,7 +99,7 @@ describe("the schema step", () => {
     const before = db.prepare("SELECT * FROM pull_requests").all();
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 36 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 37 });
     expect(db.prepare("SELECT * FROM pull_requests").all()).toEqual(
       before.map((row) => ({
         ...row,
@@ -565,7 +565,7 @@ describe("the page's API", () => {
       home,
       build: "attn 9.9.9 (test)",
       startedAt: new Date().toISOString(),
-      maxAgents: 1,
+      maxAgents: () => 1,
       watch: openDatabase(),
       watchMs: 20,
       awake: () => ({ holding: false, agents: 0 }),

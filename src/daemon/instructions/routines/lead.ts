@@ -44,7 +44,7 @@ export const LEAD_ROUTINE: Routine = {
     (worktree
       ? "You are in a git worktree made for this task, at the tip of the default branch, with no branch (a detached HEAD). It is removed with everything in it when the task closes. Do not create a branch, and do not touch any other checkout of this repository."
       : "You are in the task's directory, which is the developer's own: change no file in it.") +
-    ` Write the Brief with \`doc_write\` as a doc of this task titled \`${BRIEF_DOC}\` (writing it again under the same title replaces it), filling its sections as the steps reach them, in this order: ${BRIEF_HEADINGS}. It is the source you answer a slice's agent from: what is not in it, nobody can answer in the developer's place. Add a note with \`note\` (\`mcp__switch__note\`) each time you reach a step from step ${stepOf(GROUND_FEATURE)} on, naming it and what was agreed, in a line, and one for each slice you release: one note per step and per slice, never several in one note.`,
+    ` Write the Brief with \`doc_write\` as a doc of this task titled \`${BRIEF_DOC}\` (writing it again under the same title replaces it), filling its sections as the steps reach them, in this order: ${BRIEF_HEADINGS}. It is the source you answer a slice's agent from: what is not in it, nobody can answer in the developer's place. Add a note with \`note\` (\`mcp__attn__note\`) each time you reach a step from step ${stepOf(GROUND_FEATURE)} on, naming it and what was agreed, in a line, and one for each slice you release: one note per step and per slice, never several in one note.`,
   steps: [
     READ_RULES,
     GROUND_FEATURE,
@@ -66,5 +66,5 @@ export const LEAD_ROUTINE: Routine = {
     HAND_BACK_BRIEF,
   ],
   closing: ({ stepOf }) =>
-    `If the developer's answer to a hand-back asks for more, revise the Brief, change the slices that have not started with \`edit_task\` (\`mcp__switch__edit_task\`), and wait again as in step ${stepOf(WAIT_FOR_SLICES)}. Never approve a pull request, close a slice, widen the scope or reverse a recorded decision. Never commit, push or open a pull request.`,
+    `If the developer's answer to a hand-back asks for more, revise the Brief, change the slices that have not started with \`edit_task\` (\`mcp__attn__edit_task\`), and wait again as in step ${stepOf(WAIT_FOR_SLICES)}. Never approve a pull request, close a slice, widen the scope or reverse a recorded decision. Never commit, push or open a pull request.`,
 };

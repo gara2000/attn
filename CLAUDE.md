@@ -59,7 +59,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `ask list|show`
   - `project add|list|rename|archive|restore|remove`
   - `doc add|list|show|edit|remove`
-  - `config list|get|set|unset`
+  - `config list|get|set|unset`, each with `--repo <owner/repo>` or `--project <name>` for that level
   - `stats`
   - `doctor`
   - `start`
@@ -86,6 +86,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Settings are options listed as data in `src/core/settings.ts` (`SETTING_OPTIONS`) and values in the store's `settings` table, set with `config set <key> <value> [--project <name>]`.
   What acts for a task or at a level, and where it comes from, is `settingValue` there, and nowhere else.
   A later option is a new entry in that list; its keys are those of the settings `Decision` (task system-config#109).
+  Its kind is `text`, `number` (with its `range`) or `onoff`, each checked and shown by `checkValue` and `valueText` there, never by code of the option's own.
+  A repository is its GitHub name in lower case (`repositoryName` there); a task's is recorded by the daemon at each run's start from `origin`'s address, a pull request's read from its link, and an option is read for a repository by name alone with `settingValue(db, key, { level: "repository", repository })`.
 - A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
   A Ready task never started is held, not started, until each is Done.
 - `attn doctor` and the checks `start` and `daemon` run first are in `src/daemon/prerequisites.ts`; `start --skip-checks` and `daemon --skip-checks` skip them.
@@ -105,24 +107,24 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `ATTN_DAEMONS_DIR` (the directory of the user's list of running daemons, default `~/.local/state/attn/daemons`; `vitest.config.ts` and `e2e/attn.ts` set it, and a daemon started by hand for a test sets it too, so that `stop --others` run there never stops the developer's daemon)
   - `ATTN_MODEL` (in the daemon started with it, replaces the user's stored `model` setting; the CLI reads the running daemon's from `daemon.json`, never its own shell's)
   - `ATTN_PORT` (the web page's port, default 4747; `0` takes any free port, and `vitest.config.ts` sets that for every test run so tests never take 4747)
-  - `ATTN_MAX_AGENTS` (how many agents the daemon runs at the same time, default 10; `--max-agents` on `start` and `daemon` wins over it)
+  - `ATTN_MAX_AGENTS` (how many agents the daemon runs at the same time, replacing the stored `agents.max` in that daemon, default 10; `--max-agents` on `start` and `daemon` wins over it)
   - `ATTN_CLAUDE_BIN` (program to run instead of `claude`; tests point it at `test/fixtures/fake-agent.mjs`)
   - `ATTN_GH_BIN` (program to run instead of `gh`; tests point it at `test/fixtures/fake-gh.mjs`)
   - `ATTN_NOTIFY=off` (the daemon sends no notifications; `vitest.config.ts` sets it for every test run)
-  - `ATTN_KEEP_AWAKE=off` (the daemon does not keep the Mac awake; `vitest.config.ts` sets it for every test run; `ATTN_KEEP_AWAKE_CMD` replaces `caffeinate`, tests point it at `test/fixtures/fake-keep-awake.mjs`)
+  - `ATTN_KEEP_AWAKE=off` (the daemon does not keep the Mac awake, replacing the stored `keep-awake`; `vitest.config.ts` sets it for every test run; `ATTN_KEEP_AWAKE_CMD` replaces `caffeinate`, tests point it at `test/fixtures/fake-keep-awake.mjs`)
   - `ATTN_NOTIFY_CMD` (program the daemon runs instead of the system notifier, with two arguments: the title and the message; tests point it at `test/fixtures/fake-notifier.mjs`)
 - Agent tools, served by the daemon:
-  - `ask` (`mcp__switch__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires; its kind `waiting` is a lead's, which attn answers itself when a slice asks)
-  - `pull_request` (`mcp__switch__pull_request`, registers a pull request link on the calling task)
-  - the docs tools `doc_write`, `doc_read`, `doc_list` (`mcp__switch__doc_*`, reaching the calling task's project)
-  - `create_task` (`mcp__switch__create_task`, creates a Backlog task recording the calling task as its creator; `title` names it, required; `depends_on` lists the numbers of the tasks it depends on, `type` its type, required)
-  - `file_triage` (`mcp__switch__file_triage`, files a Backlog task marked triage from a title, a description and a type, required; when the description is close to an open triage task it files nothing and names it, unless `confirm` is true)
-  - `triage_list`, `triage_read` and `triage_seen` (`mcp__switch__triage_*`: the open triage tasks of every project, one in full, and a sighting added to one, a note in its conversation recording the calling task, from which the count of sightings is worked out)
-  - `task_list` and `task_read` (`mcp__switch__task_*`: the tasks of the calling task's project, open ones or with `closed` all, and one in full, in any state)
-  - `edit_task` (`mcp__switch__edit_task`, changes an open task of the calling task's project: its description, title, model, type and dependencies, under the rules of `task edit`; `null` clears a field, `depends_on: []` the list)
-  - `ready_task` and `close_task` (`mcp__switch__ready_task`, `mcp__switch__close_task`: a Backlog task of the calling task's project made Ready, and a task of it closed as Done or, with `drop`, Dropped, under the rules of `task ready` and `task close`, never the calling task itself; each description says to use it only when the developer asked)
-  - `note` (`mcp__switch__note`, adds a line to the calling task's conversation without stopping the agent)
-  - `answer_task` and `pass_to_developer` (`mcp__switch__answer_task`, `mcp__switch__pass_to_developer`: a lead answers the open ask of a task it created, so that its agent resumes, or passes it on to the developer with a recommendation; both refused unless the calling task is a `lead` and the task named was created by it)
+  - `ask` (`mcp__attn__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires; its kind `waiting` is a lead's, which attn answers itself when a slice asks)
+  - `pull_request` (`mcp__attn__pull_request`, registers a pull request link on the calling task)
+  - the docs tools `doc_write`, `doc_read`, `doc_list` (`mcp__attn__doc_*`, reaching the calling task's project)
+  - `create_task` (`mcp__attn__create_task`, creates a Backlog task recording the calling task as its creator; `title` names it, required; `depends_on` lists the numbers of the tasks it depends on, `type` its type, required)
+  - `file_triage` (`mcp__attn__file_triage`, files a Backlog task marked triage from a title, a description and a type, required; when the description is close to an open triage task it files nothing and names it, unless `confirm` is true)
+  - `triage_list`, `triage_read` and `triage_seen` (`mcp__attn__triage_*`: the open triage tasks of every project, one in full, and a sighting added to one, a note in its conversation recording the calling task, from which the count of sightings is worked out)
+  - `task_list` and `task_read` (`mcp__attn__task_*`: the tasks of the calling task's project, open ones or with `closed` all, and one in full, in any state)
+  - `edit_task` (`mcp__attn__edit_task`, changes an open task of the calling task's project: its description, title, model, type and dependencies, under the rules of `task edit`; `null` clears a field, `depends_on: []` the list)
+  - `ready_task` and `close_task` (`mcp__attn__ready_task`, `mcp__attn__close_task`: a Backlog task of the calling task's project made Ready, and a task of it closed as Done or, with `drop`, Dropped, under the rules of `task ready` and `task close`, never the calling task itself; each description says to use it only when the developer asked)
+  - `note` (`mcp__attn__note`, adds a line to the calling task's conversation without stopping the agent)
+  - `answer_task` and `pass_to_developer` (`mcp__attn__answer_task`, `mcp__attn__pass_to_developer`: a lead answers the open ask of a task it created, so that its agent resumes, or passes it on to the developer with a recommendation; both refused unless the calling task is a `lead` and the task named was created by it)
 
 ## Conventions
 

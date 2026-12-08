@@ -5,14 +5,24 @@ import { join } from "node:path";
 import {
   addProject,
   createTask,
+  getTask,
+  listRepositories,
   listSettings,
+  recordRepository,
+  repositoryFromRemote,
+  repositoryName,
+  RepositoryNameError,
+  repositoryOfPullRequest,
   openDatabase,
+  originText,
   removeProject,
   renameProject,
   SETTING_OPTIONS,
   SettingLevelError,
+  settingOption,
   settingValue,
   settingVariables,
+  valueText,
   SettingValueError,
   setSetting,
   TASK_TYPES,
@@ -21,7 +31,7 @@ import {
   unsetSetting,
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
-import { BEFORE_SETTINGS } from "./asks.js";
+import { BEFORE_REPOSITORY, BEFORE_SETTINGS } from "./asks.js";
 
 let home: string;
 let db: ReturnType<typeof openDatabase>;
@@ -39,19 +49,77 @@ afterEach(() => {
 
 const USER = { level: "user" } as const;
 const DEMO = { level: "project", project: "demo" } as const;
-const task = (type = "builder", model: string | null = null, project = "demo") => ({ model, project, type });
+const ACME = { level: "repository", repository: "acme/demo" } as const;
+const task = (type = "builder", model: string | null = null, project = "demo", repository: string | null = null) => ({
+  model,
+  project,
+  type,
+  repository,
+});
 
 describe("the list of options", () => {
-  it("has model, at the user and project levels with ATTN_MODEL, and model.<type> for each type, at the user level", () => {
-    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`)]);
-    expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "project"], variable: "ATTN_MODEL", default: null });
+  it("has model, at the user, repository and project levels with ATTN_MODEL, model.<type> for each type, agents.max and keep-awake, the rest at the user level", () => {
+    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "agents.max", "keep-awake"]);
+    expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "ATTN_MODEL", default: null });
     for (const o of SETTING_OPTIONS.slice(1)) expect(o.levels).toEqual(["user"]);
+    expect(settingOption("agents.max")).toMatchObject({ kind: "number", range: { min: 1, max: 1000 }, default: 10, variable: "ATTN_MAX_AGENTS", flag: "--max-agents" });
+    expect(settingOption("keep-awake")).toMatchObject({ kind: "onoff", default: true, variable: "ATTN_KEEP_AWAKE" });
   });
 
   it("takes from an environment the option variables that are set and not blank", () => {
     expect(settingVariables({ ATTN_MODEL: " haiku ", ATTN_HOME: "/x" })).toEqual({ ATTN_MODEL: "haiku" });
     expect(settingVariables({ ATTN_MODEL: "" })).toEqual({});
     expect(settingVariables({ SWITCH_MODEL: "opus" })).toEqual({ ATTN_MODEL: "opus" }); // the old name, when the new one is not set
+  });
+});
+
+describe("the kinds of value", () => {
+  it("a number is a whole number in the option's range, stored as a number", () => {
+    expect(setSetting(db, "agents.max", " 3 ", USER)).toBe(3);
+    expect(db.prepare("SELECT value FROM settings WHERE key = 'agents.max'").get()).toEqual({ value: "3" });
+    expect(settingValue(db, "agents.max", USER)).toEqual({ value: 3, origin: { kind: "user", key: "agents.max" } });
+    for (const bad of ["0", "-1", "2.5", "two", "1001", "1e2", "0x10"]) {
+      expect(() => setSetting(db, "agents.max", bad, USER), bad).toThrow(
+        new SettingValueError(settingOption("agents.max"), `must be a whole number from 1 to 1000, not "${bad}".`),
+      );
+    }
+    expect(settingValue(db, "agents.max", USER).value).toBe(3);
+  });
+
+  it("on or off is typed on or off, stored as a boolean, shown the same way", () => {
+    expect(settingValue(db, "keep-awake", USER)).toEqual({ value: true, origin: { kind: "default" } });
+    expect(setSetting(db, "keep-awake", "off", USER)).toBe(false);
+    expect(db.prepare("SELECT value FROM settings WHERE key = 'keep-awake'").get()).toEqual({ value: "false" });
+    expect(valueText(settingOption("keep-awake"), settingValue(db, "keep-awake", USER).value)).toBe("off");
+    expect(valueText(settingOption("agents.max"), 4)).toBe("4");
+    expect(() => setSetting(db, "keep-awake", "maybe", USER)).toThrow('keep-awake must be on or off, not "maybe".');
+    expect(() => setSetting(db, "keep-awake", "true", USER)).toThrow(SettingValueError);
+  });
+
+  it("a variable replaces the stored value, the command's option replaces the variable; one of the wrong kind is ignored", () => {
+    setSetting(db, "agents.max", "3", USER);
+    expect(settingValue(db, "agents.max", USER, { ATTN_MAX_AGENTS: "5" })).toEqual({
+      value: 5,
+      origin: { kind: "variable", name: "ATTN_MAX_AGENTS" },
+    });
+    expect(settingValue(db, "agents.max", USER, { ATTN_MAX_AGENTS: "5", "--max-agents": "2" })).toEqual({
+      value: 2,
+      origin: { kind: "variable", name: "--max-agents" },
+    });
+    expect(settingValue(db, "agents.max", USER, { ATTN_MAX_AGENTS: "x" }).origin).toEqual({ kind: "user", key: "agents.max" });
+    expect(settingValue(db, "keep-awake", USER, { ATTN_KEEP_AWAKE: "off" })).toEqual({
+      value: false,
+      origin: { kind: "variable", name: "ATTN_KEEP_AWAKE" },
+    });
+    expect(originText({ kind: "variable", name: "--max-agents" })).toBe("set by --max-agents for this daemon");
+  });
+
+  it("a stored value of the wrong kind (written by hand) is as if not set", () => {
+    db.prepare("INSERT INTO settings (level, key, value) VALUES ('user', 'agents.max', '\"many\"')").run();
+    expect(settingValue(db, "agents.max", USER)).toEqual({ value: 10, origin: { kind: "default" } });
+    // At a repository too: the row is read through the same check.
+    db.prepare("INSERT INTO settings (level, repository, key, value) VALUES ('repository', 'acme/demo', 'model', '7')").run();
+    expect(settingValue(db, "model", ACME)).toEqual({ value: null, origin: { kind: "default" } });
   });
 });
 
@@ -142,13 +210,128 @@ describe("the value that acts", () => {
   });
 });
 
+describe("repositories", () => {
+  it("names a repository owner/repo, in lower case, refusing anything else", () => {
+    expect(repositoryName(" Acme/Demo.JS ")).toBe("acme/demo.js");
+    expect(repositoryName("a-b/c_d")).toBe("a-b/c_d");
+    for (const bad of ["acme", "acme/", "/demo", "acme/demo/x", "acme demo/x", "-acme/demo", "acme-/demo", "acme/..", "acme/.", "a_b/c"]) {
+      expect(() => repositoryName(bad), bad).toThrow(RepositoryNameError);
+    }
+  });
+
+  it("reads the repository of a GitHub remote in its three forms, with or without .git, and nothing else", () => {
+    for (const url of [
+      "git@github.com:acme/demo.git",
+      "git@github.com:acme/demo",
+      "https://github.com/acme/demo.git",
+      "https://github.com/Acme/Demo",
+      "https://github.com/acme/demo/",
+      "ssh://git@github.com/acme/demo.git",
+      "ssh://git@github.com/acme/demo",
+    ]) {
+      expect(repositoryFromRemote(url), url).toBe("acme/demo");
+    }
+    for (const url of [
+      "https://gitlab.com/acme/demo.git",
+      "git@gitlab.com:acme/demo.git",
+      "http://github.com/acme/demo",
+      "https://github.com/acme",
+      "https://github.com/acme/demo/tree/main",
+      "/srv/git/demo.git",
+      "file:///srv/git/demo.git",
+      "",
+    ]) {
+      expect(repositoryFromRemote(url), url).toBeUndefined();
+    }
+  });
+
+  it("reads a pull request's repository from its link", () => {
+    expect(repositoryOfPullRequest("https://github.com/Acme/Demo/pull/12")).toBe("acme/demo");
+    expect(repositoryOfPullRequest("https://example.com/acme/demo/pull/12")).toBeUndefined();
+  });
+
+  it("sets, reads, lists and unsets a value for a repository by its name, in lower case", () => {
+    expect(setSetting(db, "model", "opus", { level: "repository", repository: "Acme/Demo" })).toBe("opus");
+    expect(settingValue(db, "model", ACME)).toEqual({ value: "opus", origin: { kind: "repository", repository: "acme/demo" } });
+    expect(listSettings(db, ACME).map((s) => [s.option.key, s.setting.value])).toEqual([["model", "opus"]]);
+    expect(settingValue(db, "model", USER)).toEqual({ value: null, origin: { kind: "default" } });
+    expect(settingValue(db, "model", DEMO).value).toBe(null);
+    expect(unsetSetting(db, "model", ACME)).toBe(true);
+    expect(unsetSetting(db, "model", ACME)).toBe(false);
+  });
+
+  it("refuses a repository that is no name, and an option that has no repository level", () => {
+    expect(() => setSetting(db, "model", "opus", { level: "repository", repository: "not-a-name" })).toThrow(RepositoryNameError);
+    expect(() => settingValue(db, "model", { level: "repository", repository: "x" })).toThrow(RepositoryNameError);
+    expect(() => setSetting(db, "model.builder", "opus", ACME)).toThrow(SettingLevelError);
+    expect(db.prepare("SELECT count(*) AS n FROM settings").get()).toEqual({ n: 0 });
+  });
+
+  it("at a repository alone: its value, else the user's (never a project's), else the default", () => {
+    setSetting(db, "model", "sonnet", DEMO);
+    expect(settingValue(db, "model", ACME)).toEqual({ value: null, origin: { kind: "default" } });
+    setSetting(db, "model", "haiku", USER);
+    expect(settingValue(db, "model", ACME)).toEqual({ value: "haiku", origin: { kind: "user", key: "model" } });
+    expect(settingValue(db, "model", ACME, { ATTN_MODEL: "fable" }).origin).toEqual({ kind: "variable", name: "ATTN_MODEL" });
+    setSetting(db, "model", "opus", ACME);
+    expect(settingValue(db, "model", ACME, { ATTN_MODEL: "fable" }).value).toBe("opus");
+  });
+
+  it("for a task: its own, then its repository's, then its project's, then the user's (decision 7)", () => {
+    setSetting(db, "model.builder", "haiku", USER);
+    setSetting(db, "model", "sonnet", DEMO);
+    setSetting(db, "model", "opus", ACME);
+    expect(settingValue(db, "model", { task: task("builder", null, "demo", "acme/demo") })).toEqual({
+      value: "opus",
+      origin: { kind: "repository", repository: "acme/demo" },
+    });
+    expect(settingValue(db, "model", { task: task("builder", "mine", "demo", "acme/demo") }).origin).toEqual({ kind: "task" });
+    // Unknown (before its first start), or another repository: the project's.
+    expect(settingValue(db, "model", { task: task("builder", null, "demo", null) }).value).toBe("sonnet");
+    expect(settingValue(db, "model", { task: task("builder", null, "demo", "acme/other") }).value).toBe("sonnet");
+    expect(settingValue(db, "model", { task: task("builder", null, "default", "acme/demo") }).value).toBe("opus");
+  });
+
+  it("records a task's repository, read with the task", () => {
+    setSetting(db, "model", "opus", ACME);
+    const t = createTask(db, "x", home, "investigator", undefined, "ready", "demo");
+    expect(t.repository).toBe(null);
+    recordRepository(db, t.id, "acme/demo");
+    const stored = getTask(db, t.id);
+    expect(stored.repository).toBe("acme/demo");
+    expect(settingValue(db, "model", { task: stored }).value).toBe("opus");
+    expect(() => recordRepository(db, t.id, "Acme/Demo")).toThrow();
+  });
+
+  it("lists the repositories seen: on tasks, on pull requests through their link, with a setting", () => {
+    expect(listRepositories(db)).toEqual([]);
+    const t = createTask(db, "x", home, "investigator");
+    recordRepository(db, t.id, "zed/one");
+    // An investigator registers none: the rows are written as a builder's would be.
+    const pr = db.prepare("INSERT INTO pull_requests (task_id, url) VALUES (?, ?)");
+    pr.run(t.id, "https://github.com/Acme/Demo/pull/3");
+    pr.run(t.id, "https://github.com/zed/one/pull/4");
+    setSetting(db, "model", "opus", { level: "repository", repository: "beta/two" });
+    expect(listRepositories(db)).toEqual(["acme/demo", "beta/two", "zed/one"]);
+  });
+});
+
 describe("the schema step", () => {
+  it("adds the repository of a task to an existing store, unknown for every task", () => {
+    createTask(db, "kept", home, "investigator");
+    db.exec(BEFORE_REPOSITORY);
+    db.close();
+    db = openDatabase();
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 37 });
+    expect(db.prepare("SELECT repository FROM tasks").all().map((r) => ({ ...r }))).toEqual([{ repository: null }]);
+  });
+
   it("adds an empty table of settings to an existing store, with a backup", () => {
     createTask(db, "kept", home, "investigator");
     db.exec(BEFORE_SETTINGS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 36 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 37 });
     expect(db.prepare("SELECT count(*) AS n FROM settings").get()).toEqual({ n: 0 });
     expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 1 });
   });

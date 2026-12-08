@@ -661,7 +661,7 @@ export interface PageListenerOptions {
   /** The version line of the build installed now. Default: read from this package's files on each call (`versionString`). */
   installed?: () => string;
   startedAt: string;
-  maxAgents: number;
+  maxAgents: () => number;
   /** Whether the daemon keeps the Mac awake right now. */
   awake: () => AwakeState;
   /**
@@ -871,7 +871,7 @@ export function pageApp(
       build: options.build,
       installed: (options.installed ?? versionString)(),
       startedAt: options.startedAt,
-      maxAgents: options.maxAgents,
+      maxAgents: options.maxAgents(),
       counts: countOpenTasks(db),
       awake: options.awake(),
     } satisfies StatusResponse),

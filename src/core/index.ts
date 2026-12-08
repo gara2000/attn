@@ -44,6 +44,8 @@ export interface Task {
   triage: boolean;
   /** The name of the task's type (see task-types.ts); every task has one. */
   type: string;
+  /** Its GitHub repository, `owner/repo` in lower case, once the daemon has started it in one; else null. */
+  repository: string | null;
 }
 
 // Ordered schema steps. PRAGMA user_version records how many have been applied.
@@ -467,6 +469,11 @@ const MIGRATIONS: string[] = [
          OR (level = 'project' AND project_id IS NOT NULL AND repository IS NULL))
    );
    CREATE UNIQUE INDEX settings_one ON settings(level, coalesce(project_id, 0), coalesce(repository, ''), key)`,
+  // The GitHub repository of a task, `owner/repo` in lower case, as the settings name it:
+  // recorded by the daemon from origin's address when it starts the task; NULL until
+  // then, and when the task's directory has no GitHub remote.
+  `ALTER TABLE tasks ADD COLUMN repository TEXT
+     CHECK (repository IS NULL OR (length(repository) > 0 AND repository = lower(repository)))`,
 ];
 
 /**
@@ -652,6 +659,7 @@ interface TaskRow {
   created_by: number | null;
   triage: number;
   type: string;
+  repository: string | null;
 }
 
 // The current time as SQL, in the form every timestamp column uses.
@@ -670,7 +678,7 @@ const CLAIM = `${setState("'doing'")}, started_at = COALESCE(started_at, ${NOW})
 // RETURNING. `project_id` is unqualified: projects has no such column, so it
 // names the outer task's.
 const COLUMNS =
-  "id, title, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, created_by, triage, type, state_since, " +
+  "id, title, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, created_by, triage, type, state_since, repository, " +
   "(SELECT p.name FROM projects p WHERE p.id = project_id) AS project";
 
 function toTask(r: TaskRow): Task {
@@ -691,6 +699,7 @@ function toTask(r: TaskRow): Task {
     triage: r.triage === 1,
     type: r.type,
     stateSince: r.state_since,
+    repository: r.repository,
   };
 }
 
@@ -1321,8 +1330,9 @@ export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome, o
 
 // Change an open task (Backlog, Ready, Doing, Attention or Failed): what it runs
 // with, its model, and what it is to do, its description. `model` is trimmed (a
-// blank one is refused); null clears the choice: ATTN_MODEL, else Claude Code's
-// default. `description` is trimmed (a blank one is refused). Nothing else changes:
+// blank one is refused); null clears the choice: the settings' model (`settingValue`
+// in settings.ts), else Claude Code's default. `description` is trimmed (a blank one
+// is refused). Nothing else changes:
 // state, session and a running agent stay as they are. The daemon reads the model
 // when it starts a run, so a Doing task keeps its run's model until its next run;
 // the description is the prompt of a task's first run only, so a task that has
@@ -1822,6 +1832,12 @@ export function retryTask(db: DatabaseSync, id: number, options: { fresh?: boole
 // A worktree with no branch (a type that hands back a doc) is recorded with a null branch.
 export function recordWorktree(db: DatabaseSync, id: number, worktree: string, branch: string | null): void {
   db.prepare("UPDATE tasks SET worktree = ?, branch = ? WHERE id = ?").run(worktree, branch, id);
+}
+
+// Record the GitHub repository the daemon found the task's directory in (`owner/repo`,
+// in lower case: `repositoryName` in settings.ts).
+export function recordRepository(db: DatabaseSync, id: number, repository: string): void {
+  db.prepare("UPDATE tasks SET repository = ? WHERE id = ?").run(repository, id);
 }
 
 // Forget a removed worktree. The branch stays recorded until it is deleted too.
@@ -3319,7 +3335,7 @@ export class NoSliceAskError extends Error {
       `Refused: ${task.project}#${task.id} is ${inState(task.state)} and has no ask waiting` +
         (last === undefined
           ? "."
-          : `: its ask ${last} was answered meanwhile, by the developer or by Switch itself. Read the answer with task_read and take it into account; there is nothing left to answer.`) +
+          : `: its ask ${last} was answered meanwhile, by the developer or by attn itself. Read the answer with task_read and take it into account; there is nothing left to answer.`) +
         " Nothing was changed.",
     );
     this.name = "NoSliceAskError";

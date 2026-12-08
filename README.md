@@ -135,8 +135,8 @@ A daemon of a version older than this does not write one: it is neither listed n
 The daemon runs up to 10 agents at the same time.
 `attn start --max-agents 4` (or `attn daemon --max-agents 4`) sets another limit for that daemon; so does `ATTN_MAX_AGENTS=4`, and the option wins when both are given.
 The limit must be a whole number of 1 or more, or the daemon is not started.
-It is fixed while the daemon runs: to change it, `attn stop` and start again (running tasks are resumed).
-`attn status` shows it, and how many places are taken: `doing 2 of 4`.
+Without the option or the variable, the stored option `agents.max` says (`attn config set agents.max 3`), and it is read on every poll: raising it starts waiting tasks, lowering it stops no running agent, fewer are started until the count is under it.
+`attn status` shows the limit that acts, and how many places are taken: `doing 2 of 4`.
 
 Two tasks never run at the same time in the same directory.
 Tasks in a git repository each get a worktree of their own (below), so they run together.
@@ -317,6 +317,7 @@ cat task.md | attn task create --type builder --file -
 - the task that created it if an agent did
 - its failure reason
 - directory
+- its GitHub repository once the daemon has started it in one (`Repository: acme/demo`)
 - the model its next run takes and where it comes from (`Model: opus (project demo)`; see [Settings](#settings)), `default` when nothing chooses one
 - worktree and branch when it has them
 - its pull requests with their state (`open`, `merged`, `closed`)
@@ -748,12 +749,13 @@ Folders are set from the command line or by agents; editing a doc in the page ke
 ### Tasks in a git repository
 
 When a task's directory is inside a git repository, its agent never touches your checkout.
-The daemon gives the task a worktree of its own, `$ATTN_HOME/worktrees/task-<id>`, on a new branch `switch/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote.
-The daemon logs `Task 4: worktree <path> on switch/task-4`.
+The daemon gives the task a worktree of its own, `$ATTN_HOME/worktrees/task-<id>`, on a new branch `attn/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote.
+The daemon logs `Task 4: worktree <path> on attn/task-4`.
+A task begun before the rename to attn keeps its `switch/task-<id>` branch and worktree, and its pull requests are still watched and merged.
 An `investigator` gets its worktree at the same commit but with no branch (`git worktree list` shows it `(detached HEAD)`; the daemon logs `Task 4: worktree <path> with no branch`).
 A task created in a subdirectory of the repository starts in the same subdirectory of the worktree.
 
-To look at the work, `cd` to the worktree, or from your checkout `git log switch/task-<id>` / `git checkout switch/task-<id>` (once the worktree is gone).
+To look at the work, `cd` to the worktree, or from your checkout `git log attn/task-<id>` / `git checkout attn/task-<id>` (once the worktree is gone).
 When the task is closed, the daemon removes the worktree if it has no uncommitted changes, then deletes the local branch if nothing on it would be lost: every commit is pushed (or already in your checkout's `HEAD`).
 The pushed branch on the remote is never touched.
 A worktree with changes, or a branch with unpushed commits, is kept, and the daemon says so.
@@ -811,6 +813,7 @@ A model Claude Code rejects fails the task, and `attn task list` shows Claude Co
 ### Settings
 
 `attn config` sets options for yourself, or for one project with `--project <name>`.
+It sets them for one GitHub repository with `--repo <owner/repo>`, whichever clone or project its tasks are in.
 Values are kept in the store and read each time they are used: a change acts from the next use, with no daemon restart.
 
 ```bash
@@ -821,17 +824,25 @@ attn config set model.designer opus           # the model of designer tasks
 attn config get model --project demo          # opus (project demo)
 attn config list --project demo               # model  opus  project demo
 attn config unset model --project demo        # the user's value acts again
+attn config set model opus --repo acme/demo   # Set model to opus for repository acme/demo.
+attn config list --repo acme/demo             # model  opus  repository acme/demo
 ```
 
 The options:
 
-- `model` (for you or a project): the model of a task created without `--model`.
+- `model` (for you, a repository or a project): the model of a task created without `--model`.
 - `model.<type>` (for you; `model.builder`, `model.fixer`, `model.investigator`, `model.designer`, `model.lead`): the model of that type's tasks created without one.
+- `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.
+- `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
 
-A task's model is, in order: its own (`--model`), its project's `model`, your `model.<type>` for its type, your `model`, Claude Code's default.
+A task's model is, in order: its own (`--model`), its repository's `model`, its project's `model`, your `model.<type>` for its type, your `model`, Claude Code's default.
 It is worked out when each run starts.
-`ATTN_MODEL`, when the daemon was started with it, replaces your stored `model` in that daemon; a project's or a type's still wins.
+A task's repository is learnt by the daemon when it starts the task, from the address of the `origin` remote of its directory: `https://github.com/<owner>/<repo>`, `git@github.com:<owner>/<repo>` or `ssh://git@github.com/<owner>/<repo>`, with or without `.git`.
+Before its first start, and in a directory with no such remote, a task has no repository, and its project's and your values act.
+A repository is named `owner/repo`, in lower case whatever case you type; anything else given to `--repo` is refused, as is `--repo` with `--project`.
+`ATTN_MODEL`, when the daemon was started with it, replaces your stored `model` in that daemon; a repository's, a project's or a type's still wins.
 `attn config list` then shows `set by ATTN_MODEL for this daemon`, and `attn task show` too.
+`ATTN_MAX_AGENTS` and `ATTN_KEEP_AWAKE` do the same for `agents.max` and `keep-awake`, and `--max-agents` on `start` and `daemon` wins over `ATTN_MAX_AGENTS`: `config list` then shows `set by --max-agents for this daemon`.
 The CLI reads that from the running daemon (`daemon.json`), not from the shell it runs in: with no daemon running, no variable acts.
 An unknown option, a level the option does not have, an empty value and an unknown project are refused.
 A project's settings are kept when it is renamed and removed with it.
@@ -857,7 +868,8 @@ It ends with the daemon, however the daemon ends.
 `attn status` and the Status screen say whether it is on and for how many agents.
 Set where you run `attn start`:
 
-- `ATTN_KEEP_AWAKE=off` turns it off.
+- `attn config set keep-awake off` turns it off, `on` turns it back on, with no restart.
+- `ATTN_KEEP_AWAKE=off` turns it off in the daemon started with it, whatever is stored.
 
 Where there is no `caffeinate` (not macOS), nothing changes except that `attn status` says the Mac is not being kept awake.
 

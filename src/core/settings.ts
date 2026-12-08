@@ -1,34 +1,46 @@
 // Settings (the Decision of task system-config#109, ADR to come): values the developer
-// sets for themselves (the user level) or for a project, read whenever they are used,
-// so a change acts with no restart. The options are built into attn, one entry each,
-// as the task types are: the store records only the values set, a row each.
+// sets for themselves (the user level), for a repository or for a project, read
+// whenever they are used, so a change acts with no restart. The options are built into
+// attn, one entry each, as the task types are: the store records only the values
+// set, a row each.
 //
-// The repository level is in the table already and in the types below, but no option
-// has it yet: it comes with the daemon learning a task's repository.
+// A repository is its GitHub name, `owner/repo`, in lower case (decision 6). A task's
+// is recorded by the daemon when it starts it, from origin's address
+// (`repositoryFromRemote`); a pull request's is read from its link.
 
 import type { DatabaseSync } from "node:sqlite";
 import { TASK_TYPES } from "./task-types.js";
 import { env } from "./env.js";
 import { UnknownProjectError } from "./index.js";
 
-/** Where a value can be set: for the user, for a repository (none yet), for a project. */
+/** Where a value can be set: for the user, for a repository, for a project. */
 export type SettingLevel = "user" | "repository" | "project";
 
-/** The kinds of value. `text`: one line, not blank, kept trimmed. */
-export type SettingKind = "text";
+/**
+ * The kinds of value. `text`: one line, not blank, kept trimmed. `number`: a whole number
+ * within the option's `range`. `onoff`: typed and shown `on` or `off`, stored as a boolean.
+ */
+export type SettingKind = "text" | "number" | "onoff";
+
+/** A value as stored (as JSON): what `SettingKind` says. */
+export type SettingStored = string | number | boolean;
 
 export interface SettingOption {
   /** The key typed in `attn config`, e.g. `model` or `model.builder`. */
   key: string;
   kind: SettingKind;
+  /** For a `number`: its lowest and highest value. */
+  range?: { min: number; max: number };
   /** What acts when the value is set nowhere; null: nothing attn chooses (`defaultText` says what then). */
-  default: string | null;
+  default: SettingStored | null;
   /** How the default is shown when it is null. */
   defaultText: string;
   /** The levels it can be set at, the user's first. */
   levels: readonly SettingLevel[];
   /** The environment variable that replaces the user's stored value in the daemon that has it. */
   variable?: string;
+  /** The option of a command that replaces the variable and the stored value in the daemon given it (`--max-agents`). */
+  flag?: string;
   /** For a per-type variant (`model.<type>`): the option it refines and the type it is for. */
   variantOf?: { key: string; type: string };
   /** One line saying what it chooses. */
@@ -44,7 +56,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     kind: "text",
     default: null,
     defaultText: MODEL_DEFAULT,
-    levels: ["user", "project"],
+    levels: ["user", "repository", "project"],
     variable: "ATTN_MODEL",
     about: "The model of a task created without one",
   },
@@ -56,9 +68,29 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
       defaultText: "the user's model",
       levels: ["user"],
       variantOf: { key: "model", type: t.name },
-      about: `The model of ${t.name} tasks created without one, unless their project has one`,
+      about: `The model of ${t.name} tasks created without one, unless their repository or project has one`,
     }),
   ),
+  {
+    key: "agents.max",
+    kind: "number",
+    range: { min: 1, max: 1000 },
+    default: 10,
+    defaultText: "10",
+    levels: ["user"],
+    variable: "ATTN_MAX_AGENTS",
+    flag: "--max-agents",
+    about: "How many agents run at the same time",
+  },
+  {
+    key: "keep-awake",
+    kind: "onoff",
+    default: true,
+    defaultText: "on",
+    levels: ["user"],
+    variable: "ATTN_KEEP_AWAKE",
+    about: "Keep the Mac awake while agents run",
+  },
 ];
 
 /** The environment variables options read, by name. */
@@ -104,19 +136,102 @@ export function settingOption(key: string): SettingOption {
 }
 
 /** The value as stored, checked against its option's kind; throws SettingValueError. */
-function checkValue(option: SettingOption, text: string): string {
+export function checkValue(option: SettingOption, text: string): SettingStored {
   const value = text.trim();
   if (value === "") throw new SettingValueError(option, "needs a value: give one, or unset it.");
   if (/[\r\n]/.test(value)) throw new SettingValueError(option, "takes one line.");
-  return value;
+  switch (option.kind) {
+    case "text":
+      return value;
+    case "number": {
+      const { min, max } = option.range!;
+      const n = Number(value);
+      if (!/^\d+$/.test(value) || !Number.isSafeInteger(n) || n < min || n > max) {
+        throw new SettingValueError(option, `must be a whole number from ${min} to ${max}, not "${value}".`);
+      }
+      return n;
+    }
+    case "onoff":
+      if (value !== "on" && value !== "off") throw new SettingValueError(option, `must be on or off, not "${value}".`);
+      return value === "on";
+  }
 }
 
-/** A level and its target: the user, or a project by name. */
-export type SettingPlace = { level: "user" } | { level: "project"; project: string };
+/** Whether a value read from the store is of the option's kind (a row written by hand may not be). */
+function fits(option: SettingOption, value: unknown): value is SettingStored {
+  switch (option.kind) {
+    case "text":
+      return typeof value === "string";
+    case "number":
+      return typeof value === "number" && Number.isInteger(value) && value >= option.range!.min && value <= option.range!.max;
+    case "onoff":
+      return typeof value === "boolean";
+  }
+}
+
+export class RepositoryNameError extends Error {
+  constructor(name: string) {
+    super(`"${name}" is not a GitHub repository: give it as owner/repo, e.g. acme/demo.`);
+    this.name = "RepositoryNameError";
+  }
+}
+
+// GitHub's rules: an owner is letters, digits and single dashes inside; a repository is
+// letters, digits, `.`, `-` and `_`, other than `.` and `..`.
+const OWNER = "[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})";
+const REPO = "[A-Za-z0-9._-]{1,100}";
+const NAME = new RegExp(`^(${OWNER})/(${REPO})$`);
+
+/** `owner/repo` checked and in lower case, as the store records it; throws RepositoryNameError. */
+export function repositoryName(text: string): string {
+  const name = text.trim();
+  const m = NAME.exec(name);
+  if (m === null || m[2] === "." || m[2] === ".." || m[1]!.endsWith("-")) throw new RepositoryNameError(text);
+  return name.toLowerCase();
+}
+
+/** The name, or undefined when `owner` and `repo` do not make one. */
+function nameOf(owner: string, repo: string): string | undefined {
+  try {
+    return repositoryName(`${owner}/${repo}`);
+  } catch {
+    return undefined;
+  }
+}
+
+// A remote on GitHub: https://github.com/o/r, git@github.com:o/r or
+// ssh://git@github.com/o/r, each with or without `.git`.
+const REMOTES = [
+  /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i,
+  /^git@github\.com:([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i,
+  /^ssh:\/\/git@github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i,
+];
+
+/** The repository of a git remote's address; undefined for anything not on GitHub in an accepted form. */
+export function repositoryFromRemote(url: string): string | undefined {
+  for (const form of REMOTES) {
+    const m = form.exec(url.trim());
+    if (m !== null) return nameOf(m[1]!, m[2]!);
+  }
+  return undefined;
+}
+
+/** The repository of a pull request, read from its link; undefined when it is not a GitHub pull request's. */
+export function repositoryOfPullRequest(url: string): string | undefined {
+  const m = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/\d+$/.exec(url);
+  return m === null ? undefined : nameOf(m[1]!, m[2]!);
+}
+
+/** A level and its target: the user, a repository by its name (`owner/repo`), or a project by name. */
+export type SettingPlace =
+  | { level: "user" }
+  | { level: "repository"; repository: string }
+  | { level: "project"; project: string };
 
 /** Where a value that acts comes from. */
 export type SettingOrigin =
   | { kind: "task" }
+  | { kind: "repository"; repository: string }
   | { kind: "project"; project: string }
   | { kind: "user"; key: string }
   | { kind: "variable"; name: string }
@@ -124,29 +239,32 @@ export type SettingOrigin =
 
 export interface SettingValue {
   /** The value that acts; null: the option's default is nothing attn chooses. */
-  value: string | null;
+  value: SettingStored | null;
   origin: SettingOrigin;
 }
 
-/** How an origin is shown: `project demo`, `user`, `user's model.designer`, `set by ATTN_MODEL for this daemon`. */
+/** How an origin is shown: `repository acme/demo`, `project demo`, `user`, `user's model.designer`, `set by ATTN_MODEL for this daemon`. */
 export function originText(origin: SettingOrigin, key?: string): string {
   switch (origin.kind) {
     case "task":
       return "the task's own";
+    case "repository":
+      return `repository ${origin.repository}`;
     case "project":
       return `project ${origin.project}`;
     case "user":
       return origin.key === key || key === undefined ? "user" : `user's ${origin.key}`;
     case "variable":
-      return `set by ${origin.name} for this daemon`;
+      return `set by ${origin.name} for this daemon`; // a variable, or the option of the command that started it
     case "default":
       return "default";
   }
 }
 
 /** How a value is shown: itself, or what its default means. */
-export function valueText(option: SettingOption, value: string | null): string {
-  return value ?? option.defaultText;
+export function valueText(option: SettingOption, value: SettingStored | null): string {
+  if (value === null) return option.defaultText;
+  return option.kind === "onoff" ? (value ? "on" : "off") : String(value);
 }
 
 function projectId(db: DatabaseSync, name: string): number {
@@ -159,28 +277,52 @@ function checkLevel(option: SettingOption, level: SettingLevel): void {
   if (!option.levels.includes(level)) throw new SettingLevelError(option, level);
 }
 
-/** The stored value of `key` at a level, or undefined when none is set there. */
-function stored(db: DatabaseSync, key: string, level: SettingLevel, projectIdOrNull: number | null): string | undefined {
+/** A place's target as the table holds it: a project's id, a repository's name, or neither. */
+interface Target {
+  level: SettingLevel;
+  projectId: number | null;
+  repository: string | null;
+}
+
+/** The target of a place; refuses an unknown project and a repository that is no name. */
+function target(db: DatabaseSync, place: SettingPlace): Target {
+  switch (place.level) {
+    case "user":
+      return { level: "user", projectId: null, repository: null };
+    case "repository":
+      return { level: "repository", projectId: null, repository: repositoryName(place.repository) };
+    case "project":
+      return { level: "project", projectId: projectId(db, place.project), repository: null };
+  }
+}
+
+const USER: Target = { level: "user", projectId: null, repository: null };
+
+/** The stored value of `key` at a target, or undefined when none is set there. */
+function stored(db: DatabaseSync, key: string, at: Target): SettingStored | undefined {
   const row = db
-    .prepare("SELECT value FROM settings WHERE level = ? AND key = ? AND project_id IS ? AND repository IS NULL")
-    .get(level, key, projectIdOrNull) as { value: string } | undefined;
-  return row === undefined ? undefined : (JSON.parse(row.value) as string);
+    .prepare("SELECT value FROM settings WHERE level = ? AND key = ? AND project_id IS ? AND repository IS ?")
+    .get(at.level, key, at.projectId, at.repository) as { value: string } | undefined;
+  if (row === undefined) return undefined;
+  const value: unknown = JSON.parse(row.value);
+  return fits(settingOption(key), value) ? value : undefined;
 }
 
 /**
  * Set an option's value at a place. Refuses an unknown key (UnknownSettingError), a
  * level the option does not have (SettingLevelError), a value of the wrong kind
- * (SettingValueError) and an unknown project (UnknownProjectError). Returns the value stored.
+ * (SettingValueError), an unknown project (UnknownProjectError) and a repository that
+ * is no `owner/repo` (RepositoryNameError). Returns the value stored.
  */
-export function setSetting(db: DatabaseSync, key: string, text: string, place: SettingPlace): string {
+export function setSetting(db: DatabaseSync, key: string, text: string, place: SettingPlace): SettingStored {
   const option = settingOption(key);
   checkLevel(option, place.level);
   const value = checkValue(option, text);
-  const pid = place.level === "project" ? projectId(db, place.project) : null;
+  const at = target(db, place);
   db.prepare(
-    `INSERT INTO settings (level, project_id, key, value) VALUES (?, ?, ?, ?)
+    `INSERT INTO settings (level, project_id, repository, key, value) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
-  ).run(place.level, pid, key, JSON.stringify(value));
+  ).run(at.level, at.projectId, at.repository, key, JSON.stringify(value));
   return value;
 }
 
@@ -188,19 +330,26 @@ export function setSetting(db: DatabaseSync, key: string, text: string, place: S
 export function unsetSetting(db: DatabaseSync, key: string, place: SettingPlace): boolean {
   const option = settingOption(key);
   checkLevel(option, place.level);
-  const pid = place.level === "project" ? projectId(db, place.project) : null;
+  const at = target(db, place);
   const result = db
-    .prepare("DELETE FROM settings WHERE level = ? AND key = ? AND project_id IS ? AND repository IS NULL")
-    .run(place.level, key, pid);
+    .prepare("DELETE FROM settings WHERE level = ? AND key = ? AND project_id IS ? AND repository IS ?")
+    .run(at.level, key, at.projectId, at.repository);
   return Number(result.changes) > 0;
 }
 
 /** The value at the user level: the variable when the daemon has it, else the stored value, else the default. */
 function userValue(db: DatabaseSync, option: SettingOption, variables: Record<string, string>): SettingValue | undefined {
-  if (option.variable !== undefined && variables[option.variable] !== undefined) {
-    return { value: variables[option.variable]!, origin: { kind: "variable", name: option.variable } };
+  // The command's option, then the variable; one that is not of the kind is ignored (the CLI refuses it before a daemon starts).
+  for (const name of [option.flag, option.variable]) {
+    const text = name === undefined ? undefined : variables[name];
+    if (name === undefined || text === undefined) continue;
+    try {
+      return { value: checkValue(option, text), origin: { kind: "variable", name } };
+    } catch (err) {
+      if (!(err instanceof SettingValueError)) throw err;
+    }
   }
-  const value = stored(db, option.key, "user", null);
+  const value = stored(db, option.key, USER);
   return value === undefined ? undefined : { value, origin: { kind: "user", key: option.key } };
 }
 
@@ -211,16 +360,21 @@ export interface SettingTask {
   model: string | null;
   project: string;
   type: string;
+  /** Its repository's name, once the daemon has recorded it; null: unknown, or none. */
+  repository: string | null;
 }
 
 /**
  * The value of an option that acts, and where it comes from: at a place (the user, a
- * project), or for a task. `variables` are those the daemon was started with (see
- * `settingVariables`): the core never reads the environment itself.
+ * repository by its name alone, a project), or for a task. `variables` are those the
+ * daemon was started with (see `settingVariables`): the core never reads the
+ * environment itself.
  *
- * The order, most specific first: the task's own (only `model` has one), the project's,
- * the user's per-type variant (`model.<type>`), the user's (replaced by its variable),
- * the default. A per-type key asked for itself is read at the user level only.
+ * The order for a task, most specific first (decision 7): the task's own (only `model`
+ * has one), its repository's, its project's, the user's per-type variant
+ * (`model.<type>`), the user's (replaced by its variable), the default. At a repository
+ * or a project: its value, else the user's, else the default. A per-type key asked for
+ * itself is read at the user level only.
  */
 export function settingValue(
   db: DatabaseSync,
@@ -232,20 +386,29 @@ export function settingValue(
   if ("task" in at) {
     const { task } = at;
     if (key === "model" && task.model !== null) return { value: task.model, origin: { kind: "task" } };
+    if (option.levels.includes("repository") && task.repository !== null) {
+      const value = stored(db, key, { level: "repository", projectId: null, repository: task.repository });
+      if (value !== undefined) return { value, origin: { kind: "repository", repository: task.repository } };
+    }
     if (option.levels.includes("project")) {
-      const value = stored(db, key, "project", projectId(db, task.project));
+      const value = stored(db, key, { level: "project", projectId: projectId(db, task.project), repository: null });
       if (value !== undefined) return { value, origin: { kind: "project", project: task.project } };
     }
     const variant = SETTING_OPTIONS.find((o) => o.variantOf?.key === key && o.variantOf.type === task.type);
     if (variant !== undefined) {
-      const value = stored(db, variant.key, "user", null);
+      const value = stored(db, variant.key, USER);
       if (value !== undefined) return { value, origin: { kind: "user", key: variant.key } };
     }
     return userValue(db, option, variables) ?? { value: option.default, origin: DEFAULT_ORIGIN };
   }
   checkLevel(option, at.level);
+  const place = target(db, at);
+  if (place.repository !== null) {
+    const value = stored(db, key, place);
+    if (value !== undefined) return { value, origin: { kind: "repository", repository: place.repository } };
+  }
   if (at.level === "project") {
-    const value = stored(db, key, "project", projectId(db, at.project));
+    const value = stored(db, key, place);
     if (value !== undefined) return { value, origin: { kind: "project", project: at.project } };
   }
   return userValue(db, option, variables) ?? { value: option.default, origin: DEFAULT_ORIGIN };
@@ -257,9 +420,29 @@ export function listSettings(
   place: SettingPlace,
   variables: Record<string, string> = {},
 ): { option: SettingOption; setting: SettingValue }[] {
-  if (place.level === "project") projectId(db, place.project);
+  target(db, place);
   return SETTING_OPTIONS.filter((o) => o.levels.includes(place.level)).map((option) => ({
     option,
     setting: settingValue(db, option.key, place, variables),
   }));
+}
+
+/**
+ * The repositories Switch has seen, sorted by name: recorded on a task, in a GitHub pull
+ * request's link, or with a setting. For the Settings screen's level picker.
+ */
+export function listRepositories(db: DatabaseSync): string[] {
+  const names = new Set<string>();
+  const rows = db
+    .prepare(
+      `SELECT repository AS name FROM tasks WHERE repository IS NOT NULL
+       UNION SELECT repository FROM settings WHERE repository IS NOT NULL`,
+    )
+    .all() as { name: string }[];
+  for (const r of rows) names.add(r.name);
+  for (const r of db.prepare("SELECT DISTINCT url FROM pull_requests").all() as { url: string }[]) {
+    const name = repositoryOfPullRequest(r.url);
+    if (name !== undefined) names.add(name);
+  }
+  return [...names].sort();
 }

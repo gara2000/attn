@@ -246,7 +246,7 @@ async function serve(): Promise<string> {
     home,
     build: BUILD,
     startedAt: new Date().toISOString(),
-    maxAgents: 1,
+    maxAgents: () => 1,
     watch: openDatabase(),
     watchMs: 20,
   });
@@ -264,7 +264,7 @@ describe("page listener", () => {
       build: BUILD,
       installed: () => installed,
       startedAt: new Date().toISOString(),
-      maxAgents: 1,
+      maxAgents: () => 1,
       awake: () => ({ holding: false, agents: 0 }),
       watch: openDatabase(),
       watchMs: 20,
@@ -285,7 +285,7 @@ describe("page listener", () => {
     const empty = await fetch(`${daemon.pageUrl}/api/status`);
     expect(empty.status).toBe(200);
     const body = await empty.json();
-    expect(body).toEqual({ home, build: BUILD, installed: versionString(), startedAt: expect.any(String), maxAgents: 1, counts: [], awake: { holding: false, agents: 0, unavailable: "off" } });
+    expect(body).toEqual({ home, build: BUILD, installed: versionString(), startedAt: expect.any(String), maxAgents: 1, counts: [], awake: { holding: false, agents: 0, unavailable: "off", offBy: "ATTN_KEEP_AWAKE=off" } });
     expect(Date.parse(body.startedAt)).not.toBeNaN();
 
     withDb((db) => createTask(db, "later", work, "investigator", undefined, "backlog"));
@@ -402,7 +402,7 @@ describe("page listener", () => {
       home,
       build: BUILD,
       startedAt: new Date().toISOString(),
-      maxAgents: 1,
+      maxAgents: () => 1,
       watch: openDatabase(),
       webRoot: web,
     });

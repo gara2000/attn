@@ -402,7 +402,7 @@ describe("the developer's own answer to a slice with its lead", () => {
     expect(tellTask(db, slice, "Tabs.")).toMatchObject({ outcome: "answered", task: { state: "ready" } });
     expect(listAsksForTask(db, slice)[0]).toMatchObject({ answer: "Tabs.", answeredBy: null });
     expect(() => answerTaskForLead(db, lead, slice, "Spaces.")).toThrow(
-      `default#${slice} is ready and has no ask waiting: its ask ${slice}-1 was answered meanwhile, by the developer or by Switch itself.`,
+      `default#${slice} is ready and has no ask waiting: its ask ${slice}-1 was answered meanwhile, by the developer or by attn itself.`,
     );
     expect(() => passToDeveloper(db, lead, slice, "x")).toThrow(NoSliceAskError);
     // Nothing is left with the lead, so it may wait; the answer alone does not wake it.
@@ -463,7 +463,7 @@ describe("Switch's own answer to a slice with its lead (the CI nudge)", () => {
     doing(slice);
     askDeveloper(db, lead, "waiting", "waiting");
     wake(lead);
-    expect(listAsksForTask(db, lead)[0]!.answer).toContain("It was answered meanwhile by Switch itself, so there is nothing to answer");
+    expect(listAsksForTask(db, lead)[0]!.answer).toContain("It was answered meanwhile by attn itself, so there is nothing to answer");
     expect(() => answerTaskForLead(db, lead, slice, "x")).toThrow(NoSliceAskError);
   });
 });
@@ -550,7 +550,7 @@ describe("the schema step", () => {
     db.close();
 
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 36 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 37 });
     expect(readdirSync(join(home, "backups")).length).toBe(1);
     expect(db.prepare(`SELECT ${columns} FROM messages ORDER BY id`).all()).toEqual(before);
     expect(db.prepare("SELECT count(*) AS n FROM messages WHERE passed_at IS NOT NULL OR recommendation IS NOT NULL OR answered_by IS NOT NULL").get()).toEqual({ n: 0 });
@@ -731,7 +731,7 @@ describe("a lead follows its slices to the end", () => {
     expect(told.filter((e) => e.slice.id === second).map((e) => e.kind)).toEqual(["asked"]);
     expect(text).toContain("Tabs or spaces?");
     expect(text).not.toContain("resolved");
-    expect(text).toContain("It was answered meanwhile by Switch itself, so there is nothing to answer");
+    expect(text).toContain("It was answered meanwhile by attn itself, so there is nothing to answer");
   });
 
   it("hands back once every slice is Done, its Brief passing the check", () => {

@@ -26,7 +26,7 @@ import {
 import { RUN_HOME } from "./run-home.js";
 import * as lead from "../src/core/index.js";
 import { askRows, TWO_DECISIONS } from "./asks.js";
-import { AUTOMATIC_ANSWER_START } from "../src/daemon/messages.js";
+import { AUTOMATIC_ANSWER_START, OLD_AUTOMATIC_ANSWER_START } from "../src/daemon/messages.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let home: string;
@@ -115,7 +115,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 36; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 37; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
@@ -902,6 +902,11 @@ describe("cli", () => {
       expect(withEnv("", "2")).toContain(`Directory: ${home}\nModel: haiku (user's model.investigator)\n`);
       run("config", "set", "model", "sonnet", "--project", "default");
       expect(withEnv("", "2")).toContain(`Directory: ${home}\nModel: sonnet (project default)\n`);
+      // Its repository is unknown until the daemon starts it: the repository's value waits.
+      run("config", "set", "model", "opus", "--repo", "acme/demo");
+      expect(withEnv("", "2")).toContain(`Directory: ${home}\nModel: sonnet (project default)\n`);
+      sql("UPDATE tasks SET repository = 'acme/demo' WHERE id = 2");
+      expect(withEnv("", "2")).toContain(`Directory: ${home}\nRepository: acme/demo\nModel: opus (repository acme/demo)\n`);
     });
 
     it("shows a task with no asks: header, the lines that apply, the description as written", () => {
@@ -1493,6 +1498,25 @@ describe("cli", () => {
       expect(sw({}, "status").out).toBe(`Home: ${home}\nNot running.\nready 3\n`);
     });
 
+    it("says in config list which agents.max and keep-awake act: the option, the variable, or the store", () => {
+      sw({}, "config", "set", "agents.max", "6");
+      expect(sw({}, "config", "get", "agents.max").out).toBe("6 (user)\n");
+      expect(sw({ ATTN_MAX_AGENTS: "4" }, "start", "--max-agents", "2").code).toBe(0);
+      const list = sw({ ATTN_MAX_AGENTS: "" }, "config", "list").out;
+      expect(list).toMatch(/\nagents\.max +2 +set by --max-agents for this daemon\n/);
+      expect(list).toMatch(/\nkeep-awake +off +set by ATTN_KEEP_AWAKE for this daemon\n/);
+      expect(sw({}, "config", "set", "agents.max", "3").out).toBe(
+        "Set agents.max to 3 for you.\nThe running daemon uses 2 (set by --max-agents for this daemon) until it is restarted without it.\n",
+      );
+      expect(sw({}, "stop").out).toBe("Stopped.\n");
+      expect(sw({ ATTN_MAX_AGENTS: "4" }, "start").code).toBe(0);
+      expect(sw({}, "status").out).toMatch(/, up to 4 agents\n/);
+      expect(sw({}, "stop").out).toBe("Stopped.\n");
+      expect(sw({}, "start").code).toBe(0);
+      expect(sw({}, "status").out).toMatch(/, up to 3 agents\n/);
+      expect(sw({}, "stop").out).toBe("Stopped.\n");
+    });
+
     it("says `up to 1 agent` for a limit of 1, and shows no limit for a daemon.json without one", () => {
       expect(sw({}, "start", "--max-agents", "1").code).toBe(0);
       expect(sw({}, "status").out).toMatch(/, up to 1 agent\nPage: \S+\nNot keeping the Mac awake \(ATTN_KEEP_AWAKE=off\)\.\nNo open tasks\.\n$/);
@@ -1532,17 +1556,30 @@ describe("cli", () => {
           },
         };
       };
+      /**
+       * A store at an old schema (version 1), as the upgrade tests build one: behind this build
+       * whatever its last step is.
+       */
+      const oldStore = () => {
+        const db = new DatabaseSync(join(home, "attn.db"));
+        db.exec(`CREATE TABLE tasks (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+          state TEXT NOT NULL DEFAULT 'ready'
+            CHECK (state IN ('ready','doing','attention','done','failed')),
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        )`);
+        db.exec("INSERT INTO tasks (description) VALUES ('an old task'); PRAGMA user_version = 1");
+        db.close();
+      };
       const raw = (statement: string) => {
         const db = new DatabaseSync(join(home, "attn.db"));
         db.exec(statement);
         db.close();
       };
 
-      it("applies no schema step under a running daemon, says to restart, and restart applies it", async () => {
-        expect(run("task", "list").code).toBe(0);
-        const current = userVersion();
-        // One step behind: the last step (the settings table) undone.
-        raw(`DROP INDEX settings_one; DROP TABLE settings; PRAGMA user_version = ${current - 1}`);
+      it("applies no schema step under a running daemon, says to restart, and restart applies them", async () => {
+        oldStore();
         // A daemon of an older build, as its daemon.json says; a process of its own, so that it can be stopped.
         const old = olderDaemon();
         try {
@@ -1556,7 +1593,7 @@ describe("cli", () => {
             err: `The running daemon (pid ${old.pid}) is attn 0.0.1 (old0000); ${installed()} is installed and must upgrade the store first. Run: attn restart\n`,
             code: 1,
           });
-          expect(userVersion()).toBe(current - 1);
+          expect(userVersion()).toBe(1);
           expect(existsSync(join(home, "backups"))).toBe(false);
 
           // status still works: the daemon, and what to do; no counts, which would need the new schema.
@@ -1566,7 +1603,7 @@ describe("cli", () => {
           expect(status.out).toMatch(
             new RegExp(`^Home: ${escapeRegExp(home)}\nRunning \\(pid ${old.pid}\\) since [^\n]*, attn 0\\.0\\.1 \\(old0000\\)\nInstalled: ${escapeRegExp(installed())}\\. Run: attn restart\n$`),
           );
-          expect(userVersion()).toBe(current - 1);
+          expect(userVersion()).toBe(1);
 
           // restart stops it and starts the installed build, which applies the step after its backup.
           const restarted = sw({}, "restart");
@@ -1574,10 +1611,12 @@ describe("cli", () => {
           expect(restarted.code).toBe(0);
           expect(restarted.out).toMatch(/^Stopped\.\nStarted \(pid \d+\)\. Log: /);
           expect(Number(/Started \(pid (\d+)\)/.exec(restarted.out)![1])).not.toBe(old.pid);
-          expect(userVersion()).toBe(current);
+          const current = userVersion();
+          expect(current).toBeGreaterThan(1);
           expect(readFileSync(join(home, "daemon.log"), "utf8")).toMatch(
-            new RegExp(`Database upgraded from version ${current - 1} to ${current}; backup: .*attn-v${current - 1}-`),
+            new RegExp(`Database upgraded from version 1 to ${current}; backup: .*attn-v1-`),
           );
+          expect(sw({}, "task", "list").out).toMatch(/an old task/);
           expect(sw({}, "status").out).not.toMatch(/Installed:/);
           expect(sw({}, "stop").out).toBe("Stopped.\n");
         } finally {
@@ -1585,10 +1624,8 @@ describe("cli", () => {
         }
       });
 
-      it("stops a daemon that runs on a store one step behind", () => {
-        expect(run("task", "list").code).toBe(0);
-        const current = userVersion();
-        raw(`DROP INDEX settings_one; DROP TABLE settings; PRAGMA user_version = ${current - 1}`);
+      it("stops a daemon that runs on a store behind this build's schema", () => {
+        oldStore();
         const old = olderDaemon();
         try {
           writeFileSync(
@@ -1596,7 +1633,7 @@ describe("cli", () => {
             JSON.stringify({ pid: old.pid, version: "attn 0.0.1 (old0000)", startedAt: new Date().toISOString(), port: 1 }),
           );
           expect(sw({}, "stop")).toEqual({ out: "Stopped.\n", err: "", code: 0 });
-          expect(userVersion()).toBe(current - 1);
+          expect(userVersion()).toBe(1);
         } finally {
           old.kill();
         }
@@ -2573,6 +2610,12 @@ Waiting on you includes time paused and time Failed before a retry.
     });
   });
 
+  it("counts an answer stored before the rename, with the old start, as answered by attn", () => {
+    prepare();
+    sql(`UPDATE messages SET body = '${OLD_AUTOMATIC_ANSWER_START} CI failed' WHERE body = '${AUTOMATIC_ANSWER_START} CI failed'`);
+    expect(run("stats").out).toContain("Answered by attn, not counted: 1.");
+  });
+
   it("takes a period and a project", () => {
     prepare();
     const day = run("stats", "--days", "1");
@@ -2803,6 +2846,16 @@ describe("a lead and its slices (ADR 0010, task 137)", () => {
     const shown = run("task", "show", "2").out;
     expect(shown).toContain("Attn's automatic answer");
     expect(shown).not.toContain("Your answer");
+    expect(run("ask", "show", "2-1").out).toContain("Attn's automatic answer:\nAutomatic (attn)");
+  });
+
+  it("still says Attn's automatic answer over one stored before the rename, with the old start", () => {
+    led((db, _id, slice) => {
+      lead.tellTask(db, slice, `${OLD_AUTOMATIC_ANSWER_START} CI failed on a pull request.`);
+    });
+    const shown = run("task", "show", "2").out;
+    expect(shown).toContain("Attn's automatic answer");
+    expect(shown).not.toContain("Your answer");
     expect(run("ask", "show", "2-1").out).toContain("Attn's automatic answer:\nAutomatic (Switch)");
   });
 
@@ -2873,7 +2926,9 @@ describe("config", () => {
           "model.fixer         the user's model       default\n" +
           "model.investigator  the user's model       default\n" +
           "model.designer      the user's model       default\n" +
-          "model.lead          the user's model       default\n",
+          "model.lead          the user's model       default\n" +
+          "agents.max          10                     default\n" +
+          "keep-awake          on                     default\n",
       ),
     );
     run("project", "add", "demo");
@@ -2889,7 +2944,7 @@ describe("config", () => {
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(
@@ -2899,6 +2954,41 @@ describe("config", () => {
     expect(run("config", "get", "model.feature").code).toBe(1);
     expect(run("config", "set", "model")).toMatchObject({ code: 1, err: expect.stringContaining("attn config set <key> <value>") });
     expect(run("config", "list")).toMatchObject({ out: expect.stringMatching(/^model +Claude Code's default +default\n/) });
+  });
+
+  it("sets a number and an on/off option, refusing what is not of the kind", () => {
+    expect(run("config", "set", "agents.max", "3")).toEqual(ok("Set agents.max to 3 for you.\n"));
+    expect(run("config", "get", "agents.max")).toEqual(ok("3 (user)\n"));
+    expect(run("config", "set", "keep-awake", "off")).toEqual(ok("Set keep-awake to off for you.\n"));
+    expect(run("config", "get", "keep-awake")).toEqual(ok("off (user)\n"));
+    expect(run("config", "set", "agents.max", "0")).toEqual(refused("agents.max must be a whole number from 1 to 1000, not \"0\".\n"));
+    expect(run("config", "set", "agents.max", "two")).toEqual(refused("agents.max must be a whole number from 1 to 1000, not \"two\".\n"));
+    expect(run("config", "set", "keep-awake", "maybe")).toEqual(refused("keep-awake must be on or off, not \"maybe\".\n"));
+    expect(run("config", "set", "agents.max", "2", "--project", "default")).toEqual(
+      refused("agents.max cannot be set for a project: only for the user.\n"),
+    );
+    expect(run("config", "get", "agents.max")).toEqual(ok("3 (user)\n"));
+  });
+
+  it("sets, reads, lists and unsets a value for a repository, named in lower case", () => {
+    expect(run("config", "set", "model", "opus", "--repo", "Acme/Demo")).toEqual(ok("Set model to opus for repository acme/demo.\n"));
+    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model  opus  repository acme/demo\n"));
+    expect(run("config", "get", "model", "--repo", "acme/demo")).toEqual(ok("opus (repository acme/demo)\n"));
+    expect(run("config", "get", "model")).toEqual(ok("Claude Code's default (default)\n"));
+    expect(run("config", "unset", "model", "--repo", "acme/demo")).toEqual(ok("Unset model for repository acme/demo.\n"));
+    expect(run("config", "get", "model", "--repo", "acme/demo")).toEqual(ok("Claude Code's default (default)\n"));
+  });
+
+  it("refuses a repository that is no owner/repo, an option with no repository level, and --repo with --project", () => {
+    expect(run("config", "set", "model", "x", "--repo", "not-a-name")).toEqual(
+      refused('"not-a-name" is not a GitHub repository: give it as owner/repo, e.g. acme/demo.\n'),
+    );
+    expect(run("config", "set", "model.builder", "x", "--repo", "acme/demo")).toEqual(
+      refused("model.builder cannot be set for a repository: only for the user.\n"),
+    );
+    expect(run("config", "list", "--repo", "acme/demo", "--project", "default")).toEqual(
+      refused("Give --repo or --project, not both: a value is set at one level.\n"),
+    );
   });
 
   it("unsets a value: the next level's acts", () => {
