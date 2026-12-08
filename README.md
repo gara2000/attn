@@ -555,7 +555,7 @@ While the task is open, its message box is in the callout or above the conversat
 
 ### Talking to a task from the page
 
-A task's page shows its whole conversation, newest first (**Newest first ↓** above it reverses it to oldest first and back; each task page opens newest first), each kind of message recognisable:
+A task's page shows its whole conversation, newest first (**Newest first ↓** above it reverses it to oldest first and back, and the choice is kept as the setting `page.conversation-order`; a task page opens newest first until you choose otherwise), each kind of message recognisable:
 
 - the agent's questions, on white, with their kind as a small label; the open one is in the callout, under the heading, marked "Waiting for you"; one the task left without an answer says "Never answered";
 - the agent's notes, lighter, with nothing to answer;
@@ -834,6 +834,8 @@ The options:
 - `model.<type>` (for you; `model.builder`, `model.fixer`, `model.investigator`, `model.designer`, `model.lead`): the model of that type's tasks created without one.
 - `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.
 - `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
+- `page.conversation-order` (for you; `newest` or `oldest`, default `newest`): which end of a task page's conversation comes first.
+  It takes one of the choices only, and is refused with them named otherwise.
 
 A task's model is, in order: its own (`--model`), its repository's `model`, its project's `model`, your `model.<type>` for its type, your `model`, Claude Code's default.
 It is worked out when each run starts.
@@ -844,7 +846,8 @@ A repository is named `owner/repo`, in lower case whatever case you type; anythi
 `attn config list` then shows `set by ATTN_MODEL for this daemon`, and `attn task show` too.
 `ATTN_MAX_AGENTS` and `ATTN_KEEP_AWAKE` do the same for `agents.max` and `keep-awake`, and `--max-agents` on `start` and `daemon` wins over `ATTN_MAX_AGENTS`: `config list` then shows `set by --max-agents for this daemon`.
 The CLI reads that from the running daemon (`daemon.json`), not from the shell it runs in: with no daemon running, no variable acts.
-An unknown option, a level the option does not have, an empty value and an unknown project are refused.
+An unknown option, a level the option does not have, an empty value, a value outside an option's choices and an unknown project are refused.
+The page's order button on a task writes `page.conversation-order`, so the order you chose is kept across reloads and in every browser, and `attn config unset page.conversation-order` puts open pages back to newest first.
 A project's settings are kept when it is renamed and removed with it.
 
 ### Notifications

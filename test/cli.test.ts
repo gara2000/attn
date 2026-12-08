@@ -2921,14 +2921,15 @@ describe("config", () => {
   it("lists every option of a level with its value and where it comes from", () => {
     expect(run("config", "list")).toEqual(
       ok(
-        "model               Claude Code's default  default\n" +
-          "model.builder       the user's model       default\n" +
-          "model.fixer         the user's model       default\n" +
-          "model.investigator  the user's model       default\n" +
-          "model.designer      the user's model       default\n" +
-          "model.lead          the user's model       default\n" +
-          "agents.max          10                     default\n" +
-          "keep-awake          on                     default\n",
+        "model                    Claude Code's default  default\n" +
+          "model.builder            the user's model       default\n" +
+          "model.fixer              the user's model       default\n" +
+          "model.investigator       the user's model       default\n" +
+          "model.designer           the user's model       default\n" +
+          "model.lead               the user's model       default\n" +
+          "agents.max               10                     default\n" +
+          "keep-awake               on                     default\n" +
+          "page.conversation-order  newest                 default\n",
       ),
     );
     run("project", "add", "demo");
@@ -2939,12 +2940,12 @@ describe("config", () => {
     expect(run("config", "list", "--project", "demo")).toEqual(ok("model  opus  project demo\n"));
     expect(run("config", "get", "model", "--project", "demo")).toEqual(ok("opus (project demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("sonnet (user)\n"));
-    expect(run("config", "list").out).toContain("model.designer      opus              user\n");
+    expect(run("config", "list").out).toContain("model.designer           opus              user\n");
   });
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake, page.conversation-order.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(
@@ -2989,6 +2990,16 @@ describe("config", () => {
     expect(run("config", "list", "--repo", "acme/demo", "--project", "default")).toEqual(
       refused("Give --repo or --project, not both: a value is set at one level.\n"),
     );
+  });
+
+  it("takes a choice from its list only, and shows it as typed", () => {
+    expect(run("config", "set", "page.conversation-order", "sideways")).toEqual(
+      refused("page.conversation-order takes one of: newest, oldest.\n"),
+    );
+    expect(run("config", "set", "page.conversation-order", "oldest")).toEqual(ok("Set page.conversation-order to oldest for you.\n"));
+    expect(run("config", "get", "page.conversation-order")).toEqual(ok("oldest (user)\n"));
+    expect(run("config", "unset", "page.conversation-order")).toEqual(ok("Unset page.conversation-order for you.\n"));
+    expect(run("config", "get", "page.conversation-order")).toEqual(ok("newest (default)\n"));
   });
 
   it("unsets a value: the next level's acts", () => {
