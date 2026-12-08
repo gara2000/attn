@@ -8,7 +8,7 @@ const awakeText = (a: StatusResponse["awake"]) =>
   a.holding
     ? `Kept awake, for ${a.agents} agent${a.agents === 1 ? "" : "s"}`
     : a.unavailable === "off"
-      ? "Not kept awake (ATTN_KEEP_AWAKE=off)"
+      ? `Not kept awake (${a.offBy ?? "ATTN_KEEP_AWAKE=off"})`
       : a.unavailable === "unavailable"
         ? "Not kept awake (not available here)"
         : "Not kept awake (no agent is working)";

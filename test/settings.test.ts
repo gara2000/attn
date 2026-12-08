@@ -14,12 +14,15 @@ import {
   RepositoryNameError,
   repositoryOfPullRequest,
   openDatabase,
+  originText,
   removeProject,
   renameProject,
   SETTING_OPTIONS,
   SettingLevelError,
+  settingOption,
   settingValue,
   settingVariables,
+  valueText,
   SettingValueError,
   setSetting,
   TASK_TYPES,
@@ -55,16 +58,68 @@ const task = (type = "builder", model: string | null = null, project = "demo", r
 });
 
 describe("the list of options", () => {
-  it("has model, at the user, repository and project levels with ATTN_MODEL, and model.<type> for each type, at the user level", () => {
-    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`)]);
+  it("has model, at the user, repository and project levels with ATTN_MODEL, model.<type> for each type, agents.max and keep-awake, the rest at the user level", () => {
+    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "agents.max", "keep-awake"]);
     expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "ATTN_MODEL", default: null });
     for (const o of SETTING_OPTIONS.slice(1)) expect(o.levels).toEqual(["user"]);
+    expect(settingOption("agents.max")).toMatchObject({ kind: "number", range: { min: 1, max: 1000 }, default: 10, variable: "ATTN_MAX_AGENTS", flag: "--max-agents" });
+    expect(settingOption("keep-awake")).toMatchObject({ kind: "onoff", default: true, variable: "ATTN_KEEP_AWAKE" });
   });
 
   it("takes from an environment the option variables that are set and not blank", () => {
     expect(settingVariables({ ATTN_MODEL: " haiku ", ATTN_HOME: "/x" })).toEqual({ ATTN_MODEL: "haiku" });
     expect(settingVariables({ ATTN_MODEL: "" })).toEqual({});
     expect(settingVariables({ SWITCH_MODEL: "opus" })).toEqual({ ATTN_MODEL: "opus" }); // the old name, when the new one is not set
+  });
+});
+
+describe("the kinds of value", () => {
+  it("a number is a whole number in the option's range, stored as a number", () => {
+    expect(setSetting(db, "agents.max", " 3 ", USER)).toBe(3);
+    expect(db.prepare("SELECT value FROM settings WHERE key = 'agents.max'").get()).toEqual({ value: "3" });
+    expect(settingValue(db, "agents.max", USER)).toEqual({ value: 3, origin: { kind: "user", key: "agents.max" } });
+    for (const bad of ["0", "-1", "2.5", "two", "1001", "1e2", "0x10"]) {
+      expect(() => setSetting(db, "agents.max", bad, USER), bad).toThrow(
+        new SettingValueError(settingOption("agents.max"), `must be a whole number from 1 to 1000, not "${bad}".`),
+      );
+    }
+    expect(settingValue(db, "agents.max", USER).value).toBe(3);
+  });
+
+  it("on or off is typed on or off, stored as a boolean, shown the same way", () => {
+    expect(settingValue(db, "keep-awake", USER)).toEqual({ value: true, origin: { kind: "default" } });
+    expect(setSetting(db, "keep-awake", "off", USER)).toBe(false);
+    expect(db.prepare("SELECT value FROM settings WHERE key = 'keep-awake'").get()).toEqual({ value: "false" });
+    expect(valueText(settingOption("keep-awake"), settingValue(db, "keep-awake", USER).value)).toBe("off");
+    expect(valueText(settingOption("agents.max"), 4)).toBe("4");
+    expect(() => setSetting(db, "keep-awake", "maybe", USER)).toThrow('keep-awake must be on or off, not "maybe".');
+    expect(() => setSetting(db, "keep-awake", "true", USER)).toThrow(SettingValueError);
+  });
+
+  it("a variable replaces the stored value, the command's option replaces the variable; one of the wrong kind is ignored", () => {
+    setSetting(db, "agents.max", "3", USER);
+    expect(settingValue(db, "agents.max", USER, { ATTN_MAX_AGENTS: "5" })).toEqual({
+      value: 5,
+      origin: { kind: "variable", name: "ATTN_MAX_AGENTS" },
+    });
+    expect(settingValue(db, "agents.max", USER, { ATTN_MAX_AGENTS: "5", "--max-agents": "2" })).toEqual({
+      value: 2,
+      origin: { kind: "variable", name: "--max-agents" },
+    });
+    expect(settingValue(db, "agents.max", USER, { ATTN_MAX_AGENTS: "x" }).origin).toEqual({ kind: "user", key: "agents.max" });
+    expect(settingValue(db, "keep-awake", USER, { ATTN_KEEP_AWAKE: "off" })).toEqual({
+      value: false,
+      origin: { kind: "variable", name: "ATTN_KEEP_AWAKE" },
+    });
+    expect(originText({ kind: "variable", name: "--max-agents" })).toBe("set by --max-agents for this daemon");
+  });
+
+  it("a stored value of the wrong kind (written by hand) is as if not set", () => {
+    db.prepare("INSERT INTO settings (level, key, value) VALUES ('user', 'agents.max', '\"many\"')").run();
+    expect(settingValue(db, "agents.max", USER)).toEqual({ value: 10, origin: { kind: "default" } });
+    // At a repository too: the row is read through the same check.
+    db.prepare("INSERT INTO settings (level, repository, key, value) VALUES ('repository', 'acme/demo', 'model', '7')").run();
+    expect(settingValue(db, "model", ACME)).toEqual({ value: null, origin: { kind: "default" } });
   });
 });
 

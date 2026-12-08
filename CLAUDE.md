@@ -85,6 +85,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Settings are options listed as data in `src/core/settings.ts` (`SETTING_OPTIONS`) and values in the store's `settings` table, set with `config set <key> <value> [--project <name>]`.
   What acts for a task or at a level, and where it comes from, is `settingValue` there, and nowhere else.
   A later option is a new entry in that list; its keys are those of the settings `Decision` (task system-config#109).
+  Its kind is `text`, `number` (with its `range`) or `onoff`, each checked and shown by `checkValue` and `valueText` there, never by code of the option's own.
   A repository is its GitHub name in lower case (`repositoryName` there); a task's is recorded by the daemon at each run's start from `origin`'s address, a pull request's read from its link, and an option is read for a repository by name alone with `settingValue(db, key, { level: "repository", repository })`.
 - A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
   A Ready task never started is held, not started, until each is Done.
@@ -104,11 +105,11 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `ATTN_DAEMONS_DIR` (the directory of the user's list of running daemons, default `~/.local/state/attn/daemons`; `vitest.config.ts` and `e2e/attn.ts` set it, and a daemon started by hand for a test sets it too, so that `stop --others` run there never stops the developer's daemon)
   - `ATTN_MODEL` (in the daemon started with it, replaces the user's stored `model` setting; the CLI reads the running daemon's from `daemon.json`, never its own shell's)
   - `ATTN_PORT` (the web page's port, default 4747; `0` takes any free port, and `vitest.config.ts` sets that for every test run so tests never take 4747)
-  - `ATTN_MAX_AGENTS` (how many agents the daemon runs at the same time, default 10; `--max-agents` on `start` and `daemon` wins over it)
+  - `ATTN_MAX_AGENTS` (how many agents the daemon runs at the same time, replacing the stored `agents.max` in that daemon, default 10; `--max-agents` on `start` and `daemon` wins over it)
   - `ATTN_CLAUDE_BIN` (program to run instead of `claude`; tests point it at `test/fixtures/fake-agent.mjs`)
   - `ATTN_GH_BIN` (program to run instead of `gh`; tests point it at `test/fixtures/fake-gh.mjs`)
   - `ATTN_NOTIFY=off` (the daemon sends no notifications; `vitest.config.ts` sets it for every test run)
-  - `ATTN_KEEP_AWAKE=off` (the daemon does not keep the Mac awake; `vitest.config.ts` sets it for every test run; `ATTN_KEEP_AWAKE_CMD` replaces `caffeinate`, tests point it at `test/fixtures/fake-keep-awake.mjs`)
+  - `ATTN_KEEP_AWAKE=off` (the daemon does not keep the Mac awake, replacing the stored `keep-awake`; `vitest.config.ts` sets it for every test run; `ATTN_KEEP_AWAKE_CMD` replaces `caffeinate`, tests point it at `test/fixtures/fake-keep-awake.mjs`)
   - `ATTN_NOTIFY_CMD` (program the daemon runs instead of the system notifier, with two arguments: the title and the message; tests point it at `test/fixtures/fake-notifier.mjs`)
 - Agent tools, served by the daemon:
   - `ask` (`mcp__switch__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires; its kind `waiting` is a lead's, which attn answers itself when a slice asks)

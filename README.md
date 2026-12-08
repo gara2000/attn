@@ -118,8 +118,8 @@ A daemon of a version older than this does not write one: it is neither listed n
 The daemon runs up to 10 agents at the same time.
 `attn start --max-agents 4` (or `attn daemon --max-agents 4`) sets another limit for that daemon; so does `ATTN_MAX_AGENTS=4`, and the option wins when both are given.
 The limit must be a whole number of 1 or more, or the daemon is not started.
-It is fixed while the daemon runs: to change it, `attn stop` and start again (running tasks are resumed).
-`attn status` shows it, and how many places are taken: `doing 2 of 4`.
+Without the option or the variable, the stored option `agents.max` says (`attn config set agents.max 3`), and it is read on every poll: raising it starts waiting tasks, lowering it stops no running agent, fewer are started until the count is under it.
+`attn status` shows the limit that acts, and how many places are taken: `doing 2 of 4`.
 
 Two tasks never run at the same time in the same directory.
 Tasks in a git repository each get a worktree of their own (below), so they run together.
@@ -814,6 +814,8 @@ The options:
 
 - `model` (for you, a repository or a project): the model of a task created without `--model`.
 - `model.<type>` (for you; `model.builder`, `model.fixer`, `model.investigator`, `model.designer`, `model.lead`): the model of that type's tasks created without one.
+- `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.
+- `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
 
 A task's model is, in order: its own (`--model`), its repository's `model`, its project's `model`, your `model.<type>` for its type, your `model`, Claude Code's default.
 It is worked out when each run starts.
@@ -822,6 +824,7 @@ Before its first start, and in a directory with no such remote, a task has no re
 A repository is named `owner/repo`, in lower case whatever case you type; anything else given to `--repo` is refused, as is `--repo` with `--project`.
 `ATTN_MODEL`, when the daemon was started with it, replaces your stored `model` in that daemon; a repository's, a project's or a type's still wins.
 `attn config list` then shows `set by ATTN_MODEL for this daemon`, and `attn task show` too.
+`ATTN_MAX_AGENTS` and `ATTN_KEEP_AWAKE` do the same for `agents.max` and `keep-awake`, and `--max-agents` on `start` and `daemon` wins over `ATTN_MAX_AGENTS`: `config list` then shows `set by --max-agents for this daemon`.
 The CLI reads that from the running daemon (`daemon.json`), not from the shell it runs in: with no daemon running, no variable acts.
 An unknown option, a level the option does not have, an empty value and an unknown project are refused.
 A project's settings are kept when it is renamed and removed with it.
@@ -847,7 +850,8 @@ It ends with the daemon, however the daemon ends.
 `attn status` and the Status screen say whether it is on and for how many agents.
 Set where you run `attn start`:
 
-- `ATTN_KEEP_AWAKE=off` turns it off.
+- `attn config set keep-awake off` turns it off, `on` turns it back on, with no restart.
+- `ATTN_KEEP_AWAKE=off` turns it off in the daemon started with it, whatever is stored.
 
 Where there is no `caffeinate` (not macOS), nothing changes except that `attn status` says the Mac is not being kept awake.
 

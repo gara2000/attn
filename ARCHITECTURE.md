@@ -46,6 +46,8 @@ Core owns:
 - The Attention rule, decided in one place (`WAITS_TO_MERGE` in `src/core/index.ts`): a task in Attention on a hand-back, or paused, whose open pull requests are all approved waits to merge, and every list and count of what waits for the developer leaves it out.
 - The turning of an agent's log lines into readable blocks (`src/core/watch.ts`, no terminal, so the page can show the same view).
 - Settings (`src/core/settings.ts`): the list of options as data (key, kind of value, default, levels, environment variable), the table `settings` (a row per value set, by level and target: the user, a repository, a project by its id), and the one reading function `settingValue`, which gives the value that acts for a task or at a level and where it comes from.
+  The kinds of value are `text`, `number` (a whole number within the option's `range`) and `onoff` (typed `on` or `off`, stored as a boolean); a new option of a kind is one entry of the list, and the kind checks and shows its values.
+  An option's `flag` (`--max-agents`) replaces its variable, and is kept with the variables in a daemon's `variables`.
   It never reads the environment: the daemon passes the variables it was started with, the CLI those the running daemon wrote in `daemon.json`.
   A repository is its GitHub name `owner/repo`, in lower case (`repositoryName`); the core turns a remote's address (`repositoryFromRemote`) and a pull request's link (`repositoryOfPullRequest`) into one, and lists the repositories seen on tasks, pull requests and settings (`listRepositories`).
 - The repository of a task (`tasks.repository`), written by the daemon (`recordRepository`), null until its first start and when its directory has no GitHub remote.
@@ -66,7 +68,8 @@ Status: working.
 
 The daemon owns:
 
-- Its own description while it runs (`daemon.json`: pid, version, start time, port, the page's address or why it is not served).
+- Its own description while it runs (`daemon.json`: pid, version, start time, port, the limit on agents that acts now, the page's address or why it is not served).
+  `daemon.json` is rewritten when the limit changes, which the daemon reads from the settings (`agents.max`) on every poll; `keep-awake` is read then too.
   It also names the settings' variables it was started with (`variables`), which replace the user's stored values in it.
 - The model of each run, worked out at the run's start through `settingValue`.
 - A task's GitHub repository, learnt at each run's start from `origin`'s address (`originUrl` in `src/daemon/git.ts`) before the model is worked out, and recorded on the task when found.

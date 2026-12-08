@@ -68,7 +68,7 @@ import {
   settingVariables,
 } from "../core/index.js";
 import { env } from "../core/env.js";
-import { DEFAULT_MAX_AGENTS, isAlive, pagePortFrom, removeDaemonInfo, writeDaemonInfo } from "./control.js";
+import { type DaemonInfo, isAlive, pagePortFrom, removeDaemonInfo, writeDaemonInfo } from "./control.js";
 import type { PageListener } from "./page.js";
 import { processIdentity, removeEntry, writeEntry } from "./registry.js";
 import {
@@ -109,6 +109,7 @@ export interface DaemonOptions {
   /** The version line to print when starting, e.g. "attn 0.1.0 (0d2c00e)". Default "attn". */
   version?: string;
   /** How many agents may run at the same time. Default 10. */
+  /** The limit given with `--max-agents`: it wins over the variable and the stored `agents.max`. Absent: those say. */
   maxAgents?: number;
   /** The web page's port on 127.0.0.1; 0 takes any free port. Default: ATTN_PORT, else 4747. */
   pagePort?: number;
@@ -241,13 +242,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const pollMs = options.pollMs ?? 2000;
   const print = options.print ?? ((line: string) => process.stdout.write(`${line}\n`));
   const say = (message: string) => print(`${new Date().toISOString()}  ${message}`);
-  const maxAgents = options.maxAgents ?? DEFAULT_MAX_AGENTS;
   const pagePort = options.pagePort ?? pagePortFrom();
 
   const notify = createNotifier(say);
-  // Rewrites daemon.json (set below) when what the Mac is kept awake for changes.
+  // Rewrites daemon.json (set below) when what the Mac is kept awake for, or the limit, changes.
   let publish = () => {};
-  const keepAwake = createKeepAwake(say, () => publish());
 
   const home = attnHome();
   mkdirSync(join(home, "logs"), { recursive: true });
@@ -263,6 +262,23 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     rmSync(pidFile, { force: true });
     throw err;
   }
+  // The settings' variables of this daemon: the environment's, and `--max-agents` when given.
+  const variables = () => ({
+    ...settingVariables(process.env),
+    ...(options.maxAgents !== undefined ? { "--max-agents": String(options.maxAgents) } : {}),
+  });
+  // Both read from the store when used, so a change acts with no restart.
+  const readLimit = () => settingValue(db, "agents.max", { level: "user" }, variables()).value as number;
+  let maxAgents = readLimit();
+  const keepAwake = createKeepAwake(
+    say,
+    () => publish(),
+    () => {
+      const s = settingValue(db, "keep-awake", { level: "user" }, variables());
+      return { on: s.value !== false, offBy: s.origin.kind === "variable" ? `${s.origin.name}=off` : "keep-awake is off" };
+    },
+  );
+
   let endpoint: ToolEndpoint;
   try {
     // Said when the ask is recorded, not when the run ends: the developer may
@@ -312,7 +328,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // Loaded here, not at the top: importing @hono/node-server's serve-static makes
     // standard input non-blocking, which breaks the CLI's `--file -` in every other command.
     const { startPageListener } = await import("./page.js");
-    page = await startPageListener(db, { port: pagePort, home, build: version, startedAt, maxAgents, watch: openDatabase(), awake: () => keepAwake.state() });
+    page = await startPageListener(db, { port: pagePort, home, build: version, startedAt, maxAgents: () => maxAgents, watch: openDatabase(), awake: () => keepAwake.state() });
   } catch (err) {
     pageError = (err as Error).message;
   }
@@ -365,22 +381,27 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // there, and `attn status --all` run next must find this daemon.
   announce();
 
-  // Written once the daemon is up, so `attn start` can wait for it.
+  // Written once the daemon is up, so `switch start` can wait for it.
+  const info = (): DaemonInfo => ({
+    pid: process.pid,
+    version,
+    startedAt,
+    port: endpoint.port,
+    maxAgents,
+    pageUrl: page?.url,
+    pageError,
+    awake: keepAwake.state(),
+    variables: variables(),
+  });
   publish = () => {
     try {
-      writeDaemonInfo(
-        { pid: process.pid, version, startedAt, port: endpoint.port, maxAgents, pageUrl: page?.url, pageError, awake: keepAwake.state(), variables: settingVariables(process.env) },
-        home,
-      );
+      writeDaemonInfo(info(), home);
     } catch {
       // The next change writes it again.
     }
   };
   try {
-    writeDaemonInfo(
-      { pid: process.pid, version, startedAt, port: endpoint.port, maxAgents, pageUrl: page?.url, pageError, awake: keepAwake.state(), variables: settingVariables(process.env) },
-      home,
-    );
+    writeDaemonInfo(info(), home);
   } catch (err) {
     removeEntry(process.pid);
     await page?.close();
@@ -497,7 +518,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     }
     // Worked out at each run's start from the store (settingValue's order), ATTN_MODEL (else SWITCH_MODEL)
     // replacing the user's stored model: a value set since acts with no restart.
-    const model = settingValue(db, "model", { task }, settingVariables(process.env)).value;
+    const model = settingValue(db, "model", { task }, settingVariables(process.env)).value as string | null;
     const messages = kept.length > 0 ? `, with ${kept.length} message(s)` : "";
     say(`Task ${task.id}: doing (${how}${messages}) in ${dir}${model ? ` on model ${model}` : ""}`);
     if (!isDirectory(dir)) {
@@ -1229,6 +1250,15 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   }
 
   async function poll(): Promise<void> {
+    // The limit and keep-awake are read each time: lowering the limit stops no running agent,
+    // fewer are started until the count is under it.
+    const limit = readLimit();
+    if (limit !== maxAgents) {
+      maxAgents = limit;
+      say(`Up to ${limit} agent${limit === 1 ? "" : "s"} at the same time now`);
+      publish();
+    }
+    keepAwake.update(agents.size);
     if (!stopping) closeMergedTasks();
     if (!stopping) wakeLeads();
     if (!stopping) tellRunningAgents();
