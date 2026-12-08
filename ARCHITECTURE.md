@@ -68,6 +68,7 @@ The daemon owns:
   It also names the settings' variables it was started with (`variables`), which replace the user's stored values in it.
 - The model of each run, worked out at the run's start through `settingValue`.
 - Its entry in the user's list of running daemons (`src/daemon/registry.ts`: one file per daemon, outside every store, in `~/.local/state/attn/daemons`).
+- The one reading of the system's table of processes (`processInfo` in `src/daemon/processes.ts`: a process's owner, start time and command line, from `/proc` on Linux and the kernel's `sysctl` through the system's perl on macOS, never the setuid `ps`, which a confined agent's sandbox refuses).
 - The polling loop.
 - The agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`.
 - The open channel to each (`src/daemon/channel.ts`, the one module that speaks Claude Code's input protocol: the run's prompt and the developer's context messages written as lines, each stamped handed over when Claude Code echoes it, the interrupt behind which an urgent message is written, or with nothing behind it to pause the task, and the end of the run read from the result line).
@@ -180,7 +181,7 @@ Its screens:
   - `attn start` launches `attn daemon` in the background
   - `stop` signals it
   - `status` reads `daemon.json`
-  - `status --all` and `stop --others` read the list of running daemons, check each process with `ps`, and open no store
+  - `status --all` and `stop --others` read the list of running daemons, check each process through `processInfo`, and open no store
 - `Browser (Web) → Daemon: page listener (files, /api, events over HTTP) → Core`
 - `Daemon: page listener → SQLite file` (a connection of its own, only watching for changes)
 
