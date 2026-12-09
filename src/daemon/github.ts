@@ -189,3 +189,18 @@ export function ghLogin(timeout: number): Promise<"ok" | "missing" | "logged-out
     });
   });
 }
+
+/**
+ * The token `gh` is logged in with, by `gh auth token`, for a confined agent's `GH_TOKEN`
+ * (ADR 0013, decision 17): its keychain is out of the agent's reach. Undefined when gh is
+ * missing, logged out, slow or says nothing: the agent then gets no token.
+ */
+export function ghToken(timeout = 10_000): Promise<string | undefined> {
+  const program = env("GH_BIN") || "gh";
+  return new Promise((resolve) => {
+    execFile(program, ["auth", "token"], { env: { ...process.env, GH_PROMPT_DISABLED: "1" }, timeout }, (err, stdout) => {
+      const token = err ? "" : stdout.trim();
+      resolve(token === "" || /\s/.test(token) ? undefined : token);
+    });
+  });
+}

@@ -289,6 +289,63 @@ The CLI then asks `Type yes to set it:`; `--yes` confirms for a script.
 A task at full permissions carries the mark `full permissions` on its page, its card and in `task list`.
 A confined task carries no mark.
 
+### 17. `gh` gets its token from the daemon: `GH_TOKEN` in a confined agent's environment
+
+Decided on 8 Dec 2026, from slice A's findings (the doc `Findings` of business#172).
+The daemon runs `gh auth token` (through `src/daemon/github.ts`) and sets the variable; where `gh` is not logged in it sets nothing and `gh` fails confined as it would unconfined.
+Why: a readable keychain gave a sandboxed command Claude Code's own login (against decision 3).
+Rejected: `~/Library/Keychains` readable; `gh` not logged in when confined.
+Accepted limit: the agent can read that token; it could use it anyway.
+
+### 18. A failed check's log is fetched by the daemon and handed to the agent
+
+Slice J (business#185).
+Why: the log's host is a numbered Azure blob name; the daemon is not confined and already runs `gh`.
+Rejected: `*.blob.core.windows.net` on the built-in list (any Azure storage account could receive data); a known limit (a red check sending the agent back blind when confined).
+
+### 19. SSH: the agent's socket is allowed when `SSH_AUTH_SOCK` is set; private key files stay unreadable
+
+With no SSH agent running, push over SSH and signing fail with their message; the person starts an agent or adds the key with `permissions.read`.
+Rejected: the private key file readable when no agent runs.
+
+### 20. Untried entries
+
+crates.io's three hosts are kept on the built-in list; cargo's and pnpm's cache paths are left out.
+pnpm does not work confined yet: stated in the README.
+Rejected: keeping all, marked; leaving out everything not tried.
+
+### 21. The confined profile is the one of the doc `Findings` of business#172
+
+Accepted through the developer's picks of 8 Dec 2026: the settings template and launch of its section 3; the rules R1 to R7 for what stays readable (section 4); the built-in hosts (section 5); the writable caches, each also readable (section 6).
+Proven on Claude Code 2.1.323 and 2.1.332.
+Slice C builds exactly that; anything wider goes to the developer.
+Slice C opens less in one place, approved by the lead: a signing key named by a path not ending in `.pub` is opened as `<path>.pub` only.
+
+### 22. attn stops needing `ps`
+
+Slice I (business#183), so that attn's own tests pass confined.
+Rejected: attn's own project at full permissions as the answer; `npm test` taken out of the sandbox.
+Until I merges, the developer sets `permissions full` for the attn repository once C lands.
+
+### 23. A follow-up task that a slice proposes is created by the lead
+
+So that it is a slice of business#118 whose asks come to the lead first.
+
+### 24. A confined task created in a subdirectory of its repository starts at its worktree's root
+
+Its first prompt names the subdirectory.
+Why: Claude Code opens a linked worktree's shared `.git` only for an agent started at the root, so git failed anywhere below it.
+Rejected: the main checkout's `.git` readable and writable (it would open its hooks, which run later outside the sandbox); a known limit.
+At full permissions the agent still starts in the subdirectory.
+Decided on 9 Dec 2026.
+
+### 25. The process table is read from the kernel's own tables
+
+`/proc` on Linux, `sysctl` through `/usr/bin/perl` on macOS, with nothing added to the confined profile.
+Rejected: `pgrep` with `allowMachLookup: com.apple.sysmond` (every confined command could list the machine's processes; no start time); the registry files alone (no guard against a reused pid).
+Accepted by the developer: Linux unproved when it merged; no fallback to `ps` where perl is missing.
+Decided on 9 Dec 2026.
+
 ### The decision of 25 Nov ends with slice C
 
 ARCHITECTURE.md's closed list says, on 25 Nov: "The agent runs with `--dangerously-skip-permissions`; confinement is a later slice."
@@ -367,6 +424,9 @@ Unknowns and assumptions:
   Slice A reports what they can reach.
 - **m8. The core refuses `full` without a confirmation passed by its caller**, so the page cannot skip it.
   The CLI asks and passes it; with no terminal it refuses and names `--yes`.
+- **m9. An empty or invalid settings string is a launch failure**, never a launch: `confinement.ts` cannot produce an empty string, and the daemon fails the task on exit status 1 with `sandbox required but unavailable`.
+- **m10. `task list` marks a task not yet started whose level would be full** (the lead's judgement, from the developer's own test).
+- **m11. A signing key path not ending in `.pub` is opened as `<path>.pub` only**, which opens less than doc 158's rule.
 
 ## The slices
 

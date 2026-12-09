@@ -5,12 +5,16 @@ import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { PassThrough } from "node:stream";
+import { confirmByTyping } from "../src/confirm.js";
 import {
   addProject,
   askDeveloper,
   type AskKind,
   type Decision,
-  claimNextReadyTask,
+  claimNextReadyTask as coreClaim,
+  recordPermissions,
+  FULL_PERMISSIONS_WARNING,
   createTask,
   createTaskForAgent,
   fileTriageTask,
@@ -24,9 +28,18 @@ import {
   writeAgentDoc,
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
-import * as lead from "../src/core/index.js";
+import * as core from "../src/core/index.js";
+
+// A first start as the daemon makes it, recording the permission level it starts at:
+// confined, the default (a task started with no level recorded started before confinement).
+function claimNextReadyTask(db: Parameters<typeof coreClaim>[0]): ReturnType<typeof coreClaim> {
+  const task = coreClaim(db);
+  if (task !== undefined) recordPermissions(db, task.id, "confined");
+  return task;
+}
+const lead = { ...core, claimNextReadyTask };
 import { askRows, TWO_DECISIONS } from "./asks.js";
-import { AUTOMATIC_ANSWER_START, OLD_AUTOMATIC_ANSWER_START } from "../src/daemon/messages.js";
+import { AUTOMATIC_ANSWER_START, CONFINEMENT_LINES, OLD_AUTOMATIC_ANSWER_START, confinementLines } from "../src/daemon/messages.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let home: string;
@@ -115,7 +128,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 37; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 38; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
@@ -328,7 +341,7 @@ describe("cli", () => {
     expect(r.out).toMatch(/^attn \d+\.\d+\.\d+ \(([0-9a-f]{7,}(\+dirty)?|unknown)\)\n$/);
   });
 
-  it.each([[[]], [["--help"]]])("prints usage for %j", (args) => {
+  it.each([[["--help"]]])("prints usage for %j", (args) => {
     const r = run(...args);
     expect(r.code).toBe(0);
     expect(r.out).toMatch(/attn task create/);
@@ -919,6 +932,7 @@ describe("cli", () => {
           "Type: 🕵️ investigator\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
+          "Permissions: confined\n" +
           "\n" +
           "# Fix it\n\nStep one.\nStep two.\n",
         err: "",
@@ -948,6 +962,7 @@ describe("cli", () => {
           "Type: 🕵️ investigator\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
+          "Permissions: confined\n" +
           "\n" +
           "shopping\n" +
           "\n" +
@@ -975,6 +990,7 @@ describe("cli", () => {
           "Type: 🕵️ investigator\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
+          "Permissions: confined\n" +
           "\n" +
           "x\n" +
           "\n" +
@@ -1043,6 +1059,7 @@ describe("cli", () => {
           "Failed: daemon stopped\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
+          "Permissions: confined\n" +
           "Worktree: /w/task-1\n" +
           "Branch: switch/task-1\n" +
           "\n" +
@@ -1063,6 +1080,7 @@ describe("cli", () => {
           "Type: 🕵️ investigator\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
+          "Permissions: confined\n" +
           "Pull requests:\n" +
           "  https://github.com/acme/widgets/pull/1  merged\n" +
           "  https://github.com/acme/widgets/pull/2  open\n" +
@@ -1084,6 +1102,7 @@ describe("cli", () => {
           "Type: 🕵️ investigator\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
+          "Permissions: confined\n" +
           "\n" +
           "x\n" +
           "\n" +
@@ -1526,6 +1545,155 @@ describe("cli", () => {
       writeFileSync(file, JSON.stringify(old));
       expect(sw({}, "status").out).toMatch(/attn \d+\.\d+\.\d+ \(\S+\)\nPage: \S+\nNot keeping[^\n]*\nNo open tasks\.\n$/);
       expect(sw({}, "stop").out).toBe("Stopped.\n");
+    });
+
+    describe("attn try, and the welcome of a fresh store", () => {
+      let repo: string;
+      beforeEach(() => {
+        repo = join(home, "repo");
+        mkdirSync(repo);
+        spawnSync("git", ["init", "-q"], { cwd: repo });
+        spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: repo });
+      });
+      const tryIn = (cwd: string, env: Record<string, string>, ...args: string[]) =>
+        runWithEnv(cwd, undefined, { ATTN_CLAUDE_BIN: FAKE_AGENT, FAKE_AGENT_RECORD: record, ...env }, "try", ...args);
+      const tasks = () => sw({}, "task", "list").out;
+
+      it("prints a short welcome on a fresh store, creating nothing, and the usage once there is a store", () => {
+        const welcome = sw({}).out;
+        expect(welcome).toMatch(/^attn runs coding agents[^\n]*\n {2}attn try /);
+        expect(welcome).toContain("attn doctor");
+        expect(welcome).toContain("attn --help");
+        expect(welcome).toContain(confinementLines());
+        expect(welcome).not.toContain("attn task create");
+        expect(existsSync(join(home, "attn.db"))).toBe(false);
+        expect(sw({}, "--help").out).toMatch(/^Usage:\n/);
+        sw({}, "task", "list"); // makes the store
+        expect(sw({}).out).toMatch(/^Usage:\n/);
+      });
+
+      it("creates one ready investigator task, starts the daemon, says where the page is and what happens", async () => {
+        const r = tryIn(repo, { FAKE_AGENT_ASK: "Findings are ready" }, "--no-open");
+        expect(r.err).toBe("");
+        expect(r.code).toBe(0);
+        const page = /^Page: (http:\/\/127\.0\.0\.1:\d+)\/tasks\/1$/m.exec(r.out);
+        expect(page).not.toBeNull();
+        expect(r.out).toContain(`${confinementLines()}Created task default#1: First look at this repository\n`);
+        expect(r.out).toContain("An agent is reading the repository; it will hand back a doc `Findings` and ask you to check it.\n");
+        expect(r.out.startsWith(confinementLines())).toBe(true); // before the task is created
+        expect(r.out.trim().split("\n").length).toBe(3 + CONFINEMENT_LINES.length);
+        expect(tasks()).toMatch(/^default#1 .*investigator.* First look at this repository$/m);
+        const shown = sw({}, "task", "show", "1").out;
+        expect(shown).toContain(realpathSync(repo));
+        expect(shown).toContain("how to build it and how to test it");
+        await until(() => /attention 1/.test(sw({}, "status").out), "the first task to hand back");
+        expect(sw({}, "stop").out).toBe("Stopped.\n");
+      });
+
+      it("a second try, while the first task is open, creates nothing and names it", () => {
+        expect(tryIn(repo, { FAKE_AGENT_SLEEP_MS: "30000" }, "--no-open").code).toBe(0);
+        const again = tryIn(repo, {}, "--no-open");
+        expect(again.code).toBe(0);
+        expect(again.out).toMatch(/^This repository already has its first task open: default#1, First look at this repository\nPage: \S+\/tasks\/1\n/);
+        expect(tasks().trim().split("\n").length).toBe(1);
+        expect(sw({}, "stop").out).toBe("Stopped.\n");
+      });
+
+      it("a second try says what the open task is doing: waiting for you, or failed with its reason", async () => {
+        expect(tryIn(repo, { FAKE_AGENT_ASK: "Findings are ready" }, "--no-open").code).toBe(0);
+        await until(() => /attention 1/.test(sw({}, "status").out), "the first task to hand back");
+        const waiting = tryIn(repo, { FAKE_AGENT_ASK: "Findings are ready" }, "--no-open");
+        expect(waiting.code).toBe(0);
+        expect(waiting.out).toMatch(/\nIt waits for you: read what the agent handed back, and answer, on the page\.\n$/);
+        expect(waiting.out).not.toContain("An agent is reading");
+        expect(sw({}, "stop").out).toBe("Stopped.\n");
+        const db = new DatabaseSync(join(home, "attn.db"));
+        db.exec("UPDATE tasks SET state = 'failed', failure_reason = 'could not create worktree: boom' WHERE id = 1");
+        db.close();
+        const failed = tryIn(repo, {}, "--no-open");
+        expect(failed.code).toBe(0);
+        expect(failed.out).toMatch(/\nIt failed: could not create worktree: boom\. To run it again: attn task retry 1\n$/);
+        expect(failed.out).not.toContain("An agent is reading");
+        expect(sw({}, "stop").out).toBe("Stopped.\n");
+      });
+
+      it("refuses a repository with no commit, creating and starting nothing", () => {
+        const bare = join(home, "bare");
+        mkdirSync(bare);
+        spawnSync("git", ["init", "-q"], { cwd: bare });
+        expect(tryIn(bare, {}, "--no-open")).toEqual({
+          out: "",
+          err: "This repository has no commit yet: make a first commit and run attn try again.\n",
+          code: 1,
+        });
+        expect(existsSync(join(home, "attn.db"))).toBe(false);
+        expect(existsSync(join(home, "daemon.json"))).toBe(false);
+      });
+
+      it("opens the page on the task, unless told not to", async () => {
+        const bin = join(home, "bin");
+        mkdirSync(bin);
+        const opened = join(home, "opened");
+        for (const program of ["open", "xdg-open"]) {
+          writeFileSync(join(bin, program), `#!/bin/sh\necho "$@" >> ${opened}\n`);
+          chmodSync(join(bin, program), 0o755);
+        }
+        const env = { PATH: `${bin}:${process.env.PATH}` };
+        expect(tryIn(repo, env, "--no-open").code).toBe(0);
+        await new Promise((r) => setTimeout(r, 300));
+        expect(existsSync(opened)).toBe(false);
+        expect(tryIn(repo, env).code).toBe(0);
+        await until(() => existsSync(opened), "the browser to be asked");
+        expect(readFileSync(opened, "utf8")).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/tasks\/1\n$/);
+        expect(sw({}, "stop").out).toBe("Stopped.\n");
+      });
+
+      it("refuses outside a git repository, with one line, creating and starting nothing", () => {
+        const outside = join(home, "outside");
+        mkdirSync(outside);
+        const r = tryIn(outside, {});
+        expect(r).toEqual({ out: "", err: "attn try works in a git repository: cd into one and run it again.\n", code: 1 });
+        expect(existsSync(join(home, "attn.db"))).toBe(false);
+        expect(existsSync(join(home, "daemon.json"))).toBe(false);
+      });
+
+      it("refuses on a blocking check, creating and starting nothing, unless --skip-checks", () => {
+        const r = tryIn(repo, { ATTN_CLAUDE_BIN: "/nonexistent/claude" }, "--no-open");
+        expect(r.code).toBe(1);
+        expect(r.err).toMatch(/attn did not try, and created nothing\. To go ahead anyway: attn try --skip-checks\n$/);
+        expect(existsSync(join(home, "attn.db"))).toBe(false);
+        expect(existsSync(join(home, "daemon.json"))).toBe(false);
+        const skipped = tryIn(repo, { ATTN_CLAUDE_BIN: "/nonexistent/claude" }, "--no-open", "--skip-checks");
+        expect(skipped.code).toBe(0);
+        expect(tasks()).toMatch(/First look at this repository/);
+        sw({}, "stop");
+      });
+
+      it("lets a newer store's refusal through unchanged, creating and starting nothing", () => {
+        expect(run("task", "list").code).toBe(0);
+        const db = new DatabaseSync(join(home, "attn.db"));
+        db.exec("PRAGMA user_version = 999");
+        db.close();
+        const status = sw({}, "status");
+        const r = tryIn(repo, {}, "--no-open");
+        expect(r).toEqual({ out: "", err: status.err, code: 1 });
+        expect(r.err).toMatch(/^This store was written by a newer attn/);
+        expect(existsSync(join(home, "daemon.json"))).toBe(false);
+      });
+
+      it("uses a running daemon of another build, and says so", () => {
+        expect(sw({}, "start").code).toBe(0);
+        const file = join(home, "daemon.json");
+        writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), version: "attn 0.0.1 (old0000)" }));
+        const r = tryIn(repo, { FAKE_AGENT_SLEEP_MS: "30000" }, "--no-open");
+        expect(r.code).toBe(0);
+        expect(r.out).toContain(`Installed: ${run("--version").out.trim()}. Run: attn restart\n`);
+        expect(sw({}, "stop").out).toBe("Stopped.\n");
+      });
+
+      it("refuses an argument", () => {
+        expect(tryIn(repo, {}, "now")).toEqual({ out: "", err: "Usage: attn try [--no-open] [--model <name>] [--skip-checks]\n", code: 1 });
+      });
     });
 
     describe("upgrade: guards and restart", () => {
@@ -2006,7 +2174,7 @@ describe("cli", () => {
     it("moves a task while an agent works on it", () => {
       run("task", "create", "--type", "investigator", "a");
       run("project", "add", "switch");
-      sql("UPDATE tasks SET state = 'doing', session_id = 's-1'");
+      sql("UPDATE tasks SET state = 'doing', session_id = 's-1', permissions = 'confined'");
       expect(run("task", "move", "1", "switch")).toMatchObject(ok("Moved task 1 to switch (was default).\n"));
       expect(run("task", "list")).toMatchObject(ok("switch#1  doing  [🕵️ investigator] a\n"));
     });
@@ -2022,7 +2190,7 @@ describe("cli", () => {
 
     it("changes the model of a task an agent works on, for its next run", () => {
       run("task", "create", "--type", "investigator", "a");
-      sql("UPDATE tasks SET state = 'doing', session_id = 's-1'");
+      sql("UPDATE tasks SET state = 'doing', session_id = 's-1', permissions = 'confined'");
       expect(run("task", "edit", "1", "--model", "opus")).toMatchObject(
         ok("Task 1 runs on model opus (was the default). The agent at work keeps its model; the new one applies from the next run.\n"),
       );
@@ -2055,7 +2223,7 @@ describe("cli", () => {
         ok("Task 1 runs on model opus (was the default).\nTask 1's description changed.\n"),
       );
       expect(run("task", "show", "1").out).toContain("From a file");
-      sql("UPDATE tasks SET state = 'doing', session_id = 's-1'");
+      sql("UPDATE tasks SET state = 'doing', session_id = 's-1', permissions = 'confined'");
       expect(run("task", "edit", "1", "--description", "Later")).toMatchObject(
         ok("Task 1's description changed. Its agent has started and keeps the description it started with.\n"),
       );
@@ -2551,7 +2719,7 @@ describe("stats", () => {
   const t = (minutes: number) => `strftime('%Y-%m-%dT%H:%M:%fZ','now','${minutes} minutes')`;
   const closeAs = (id: number, state: string, created: number, started: number, closed: number) =>
     sql(
-      `UPDATE tasks SET state = '${state}', session_id = 's', created_at = ${t(created)}, started_at = ${t(started)},
+      `UPDATE tasks SET state = '${state}', session_id = 's', permissions = 'confined', created_at = ${t(created)}, started_at = ${t(started)},
        state_since = ${t(closed)} WHERE id = ${id}`,
     );
   const question = (id: number, taskId: number, kind: string | null, asked: number) =>
@@ -2758,7 +2926,7 @@ describe("the type of a task", () => {
     expect(run("task", "edit", "1", "--type", "builder")).toMatchObject(ok("Task 1 is a builder task now.\n"));
     expect(run("task", "edit", "1", "--type", "nonsense")).toMatchObject(refused('"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer, lead.\n'));
     expect(run("task", "edit", "1", "--type", " ")).toMatchObject(refused("A task needs a type. The types are: builder, fixer, investigator, designer, lead.\n"));
-    sql("UPDATE tasks SET state = 'doing', session_id = 's-1', started_at = '2026-12-02T00:00:00.000Z'");
+    sql("UPDATE tasks SET state = 'doing', session_id = 's-1', permissions = 'confined', started_at = '2026-12-02T00:00:00.000Z'");
     const fixed = refused("Task 1 has started, so its type can no longer change: its agent follows the routine the type chose.\n");
     expect(run("task", "edit", "1", "--type", "fixer")).toMatchObject(fixed);
     expect(run("task", "show", "1").out).toContain("Type: 👷 builder\n");
@@ -2929,15 +3097,19 @@ describe("config", () => {
           "model.lead               the user's model       default\n" +
           "agents.max               10                     default\n" +
           "keep-awake               on                     default\n" +
-          "page.conversation-order  newest                 default\n",
+          "page.conversation-order  newest                 default\n" +
+          "permissions              confined               default\n" +
+          "permissions.hosts        none added             default\n" +
+          "permissions.read         none added             default\n" +
+          "permissions.write        none added             default\n",
       ),
     );
     run("project", "add", "demo");
     expect(run("config", "set", "model", "sonnet")).toEqual(ok("Set model to sonnet for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model  sonnet  user\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model              sonnet      user\npermissions        confined    default\npermissions.hosts  none added  default\npermissions.read   none added  default\npermissions.write  none added  default\n"));
     expect(run("config", "set", "model", "opus", "--project", "demo")).toEqual(ok("Set model to opus for project demo.\n"));
     expect(run("config", "set", "model.designer", "opus")).toEqual(ok("Set model.designer to opus for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model  opus  project demo\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model              opus        project demo\npermissions        confined    default\npermissions.hosts  none added  default\npermissions.read   none added  default\npermissions.write  none added  default\n"));
     expect(run("config", "get", "model", "--project", "demo")).toEqual(ok("opus (project demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("sonnet (user)\n"));
     expect(run("config", "list").out).toContain("model.designer           opus              user\n");
@@ -2945,7 +3117,7 @@ describe("config", () => {
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake, page.conversation-order.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(
@@ -2955,6 +3127,128 @@ describe("config", () => {
     expect(run("config", "get", "model.feature").code).toBe(1);
     expect(run("config", "set", "model")).toMatchObject({ code: 1, err: expect.stringContaining("attn config set <key> <value>") });
     expect(run("config", "list")).toMatchObject({ out: expect.stringMatching(/^model +Claude Code's default +default\n/) });
+  });
+
+  it("sets permissions at each level only once full is confirmed with --yes, never without a terminal, and asks nothing for confined or unset", () => {
+    const warning = `${FULL_PERMISSIONS_WARNING}\n`;
+    run("project", "add", "demo");
+    // No terminal and no --yes: the warning, then refused naming --yes; nothing set.
+    expect(run("config", "set", "permissions", "full")).toEqual({
+      out: warning,
+      err: "Setting permissions to full needs a confirmation: run it in a terminal, or add --yes.\n",
+      code: 1,
+    });
+    expect(run("config", "get", "permissions")).toEqual(ok("confined (default)\n"));
+    expect(run("config", "set", "permissions", "full", "--yes")).toEqual(ok("Set permissions to full for you.\n"));
+    expect(run("config", "set", "permissions", "confined", "--project", "demo")).toEqual(ok("Set permissions to confined for project demo.\n"));
+    expect(run("config", "set", "permissions", "full", "--repo", "acme/demo", "--yes")).toEqual(ok("Set permissions to full for repository acme/demo.\n"));
+    expect(run("config", "get", "permissions")).toEqual(ok("full (user)\n"));
+    expect(run("config", "get", "permissions", "--project", "demo")).toEqual(ok("confined (project demo)\n"));
+    expect(run("config", "get", "permissions", "--repo", "acme/demo")).toEqual(ok("full (repository acme/demo)\n"));
+    expect(run("config", "unset", "permissions")).toEqual(ok("Unset permissions for you.\n"));
+    expect(run("config", "set", "permissions", "none")).toEqual(refused("permissions takes one of: confined, full.\n"));
+    expect(run("config", "set", "permissions", "none", "--yes")).toEqual(refused("permissions takes one of: confined, full.\n"));
+    expect(run("config", "get", "permissions")).toEqual(ok("confined (default)\n"));
+  });
+
+  it("asks for yes after the warning: only yes confirms, and an input that ends is a no", async () => {
+    const ask = async (typed: string | null) => {
+      const input = new PassThrough();
+      const output = new PassThrough();
+      let said = "";
+      output.on("data", (c) => (said += c.toString()));
+      const answer = confirmByTyping(input, output);
+      if (typed === null) input.end();
+      else input.write(`${typed}\n`);
+      return { answer: await answer, said };
+    };
+    expect(await ask("yes")).toEqual({ answer: true, said: "Type yes to set it: " });
+    expect(await ask(" yes ")).toMatchObject({ answer: true });
+    for (const typed of ["y", "Yes", "no", ""]) expect((await ask(typed)).answer, typed).toBe(false);
+    expect((await ask(null)).answer).toBe(false);
+  });
+
+  it("shows the level a task runs at in task show, and marks a task at full permissions in task list", () => {
+    run("project", "add", "demo");
+    for (let i = 1; i <= 4; i++) run("task", "create", "--type", "investigator", "--project", i === 1 ? "default" : "demo", `t${i}`);
+    run("config", "set", "permissions", "full", "--project", "demo", "--yes");
+    const sqlite = (statement: string) => {
+      const db = new DatabaseSync(join(home, "attn.db"));
+      db.exec(statement);
+      db.close();
+    };
+    // 1: not started, confined by default. 2: not started, full from its project.
+    // 3: started confined, recorded. 4: started before confinement, nothing recorded.
+    sqlite(`UPDATE tasks SET session_id = 's3', started_at = '2026-12-08T00:00:00.000Z', permissions = 'confined' WHERE id = 3;
+            UPDATE tasks SET session_id = 's4', started_at = '2026-12-01T00:00:00.000Z' WHERE id = 4`);
+    expect(run("task", "show", "1").out).toContain("\nPermissions: confined\n");
+    expect(run("task", "show", "2").out).toContain("\nPermissions: full (project demo)\n");
+    expect(run("task", "show", "3").out).toContain("\nPermissions: confined\n");
+    expect(run("task", "show", "4").out).toContain("\nPermissions: full (started before confinement)\n");
+    expect(run("task", "list").out).toBe(
+      "default#1  ready  [🕵️ investigator] t1\n" +
+        "demo#2     ready  [🕵️ investigator] t2  full permissions\n" +
+        "demo#3     ready  [🕵️ investigator] t3\n" +
+        "demo#4     ready  [🕵️ investigator] t4  full permissions\n",
+    );
+    // A recorded level stays whatever is set since.
+    run("config", "set", "permissions", "confined", "--project", "demo");
+    sqlite("UPDATE tasks SET session_id = 's2', started_at = '2026-12-08T00:00:00.000Z', permissions = 'full' WHERE id = 2");
+    expect(run("task", "show", "2").out).toContain("\nPermissions: full\n");
+    expect(run("task", "list").out).toContain("demo#2     ready  [🕵️ investigator] t2  full permissions\n");
+  });
+
+  it("adds one entry to a list with set and removes one with unset <key> <entry>, the entries shown with their level", () => {
+    run("project", "add", "demo");
+    expect(run("config", "set", "permissions.hosts", "example.com")).toEqual(
+      ok("Added example.com to permissions.hosts for you; it now holds: example.com.\nA confined task reads it at its next run, a task waiting on an ask once answered.\n"),
+    );
+    expect(run("config", "set", "permissions.hosts", "*.internal.dev", "--project", "demo").out).toMatch(
+      /^Added \*\.internal\.dev to permissions\.hosts for project demo; it now holds: \*\.internal\.dev\.\n/,
+    );
+    expect(run("config", "set", "permissions.hosts", "api.example.org:8443").out).toMatch(/; it now holds: example\.com, api\.example\.org:8443\.\n/);
+    expect(run("config", "set", "permissions.hosts", "example.com")).toEqual(refused("permissions.hosts already holds example.com at this level: nothing added.\n"));
+    expect(run("config", "get", "permissions.hosts", "--project", "demo")).toEqual(
+      ok("*.internal.dev (project demo)\nexample.com (user)\napi.example.org:8443 (user)\n"),
+    );
+    const rows = run("config", "list", "--project", "demo").out.split("\n").map((l) => l.split(/ {2,}/));
+    expect(rows.filter((r) => r[0]!.startsWith("permissions."))).toEqual([
+      ["permissions.hosts", "*.internal.dev", "project demo"],
+      ["permissions.hosts", "example.com", "user"],
+      ["permissions.hosts", "api.example.org:8443", "user"],
+      ["permissions.read", "none added", "default"],
+      ["permissions.write", "none added", "default"],
+    ]);
+    expect(run("config", "unset", "permissions.hosts", "example.com")).toEqual(ok("Removed example.com from permissions.hosts for you.\n"));
+    expect(run("config", "unset", "permissions.hosts", "example.com")).toEqual(refused("permissions.hosts does not hold example.com at this level: nothing removed.\n"));
+    expect(run("config", "unset", "permissions.hosts")).toEqual(ok("Unset permissions.hosts for you.\n"));
+    expect(run("config", "get", "permissions.hosts")).toEqual(ok("none added (default)\n"));
+    expect(run("config", "unset", "model", "opus")).toEqual(refused("model is one value: unset it without naming an entry.\n"));
+    // Each entry checked when set, refused with one line.
+    expect(run("config", "set", "permissions.hosts", "https://example.com")).toEqual(
+      refused('permissions.hosts takes a host name, *.name, or either with :port (e.g. example.com, *.example.com, example.com:8443), not "https://example.com".\n'),
+    );
+    expect(run("config", "set", "permissions.read", "notes")).toEqual(refused('permissions.read takes a path that is absolute or starts with ~/, not "notes".\n'));
+    expect(run("config", "set", "permissions.write", "~/.claude").err).toMatch(/^permissions\.write cannot hold ~\/\.claude: Claude Code keeps it unwritable whatever is allowed .*\n$/);
+    expect(run("config", "set", "permissions.read", "~/Library/Keychains").err).toMatch(/^permissions\.read cannot hold the keychain .*decision 17\)\.\n$/);
+  });
+
+  it("lists in task show what a confined task adds to the built-in lists, and nothing for one at full permissions", () => {
+    run("project", "add", "demo");
+    run("task", "create", "--type", "investigator", "--project", "demo", "t1");
+    expect(run("task", "show", "1").out).not.toContain("added:");
+    run("config", "set", "permissions.hosts", "example.com");
+    run("config", "set", "permissions.hosts", "x.dev", "--project", "demo");
+    run("config", "set", "permissions.read", "~/.ssh/id_ed25519");
+    run("config", "set", "permissions.write", "/srv/scratch", "--project", "demo");
+    expect(run("task", "show", "1").out).toContain(
+      "\nPermissions: confined\n" +
+        "  Hosts added: x.dev (project demo), example.com (user)\n" +
+        "  Readable added: ~/.ssh/id_ed25519 (user)\n" +
+        "  Writable added: /srv/scratch (project demo)\n",
+    );
+    run("config", "set", "permissions", "full", "--project", "demo", "--yes");
+    expect(run("task", "show", "1").out).not.toContain("added:");
   });
 
   it("sets a number and an on/off option, refusing what is not of the kind", () => {
@@ -2973,7 +3267,7 @@ describe("config", () => {
 
   it("sets, reads, lists and unsets a value for a repository, named in lower case", () => {
     expect(run("config", "set", "model", "opus", "--repo", "Acme/Demo")).toEqual(ok("Set model to opus for repository acme/demo.\n"));
-    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model  opus  repository acme/demo\n"));
+    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model              opus        repository acme/demo\npermissions        confined    default\npermissions.hosts  none added  default\npermissions.read   none added  default\npermissions.write  none added  default\n"));
     expect(run("config", "get", "model", "--repo", "acme/demo")).toEqual(ok("opus (repository acme/demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("Claude Code's default (default)\n"));
     expect(run("config", "unset", "model", "--repo", "acme/demo")).toEqual(ok("Unset model for repository acme/demo.\n"));

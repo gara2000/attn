@@ -1,0 +1,307 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  BUILT_IN_HOSTS,
+  ConfinementError,
+  confinedSettings,
+  type Machine,
+  parseSshConfig,
+  readablePaths,
+  readMachine,
+  settingsPath,
+  settingsText,
+  sshRemote,
+  writablePaths,
+} from "../src/daemon/confinement.js";
+
+const HOME = "/Users/dev";
+const MISE = `${HOME}/.local/share/mise/installs`;
+
+// This machine as doc 158 found it: mise's installs on PATH, an SSH remote, a signing key, gh, npm and Go.
+const machine = (over: Partial<Machine> = {}): Machine => ({
+  home: HOME,
+  path: [
+    { written: `${MISE}/node/lts/bin`, resolved: `${MISE}/node/26.13.1/bin` },
+    { written: `${MISE}/pnpm/latest`, resolved: `${MISE}/pnpm/12.21.0` },
+    { written: `${HOME}/.local/share/mise/shims`, resolved: `${HOME}/.local/share/mise/shims` },
+    { written: `${HOME}/.local/bin`, resolved: `${HOME}/.local/bin` },
+    { written: "/opt/homebrew/bin", resolved: "/opt/homebrew/bin" },
+    { written: "/usr/bin", resolved: "/usr/bin" },
+  ],
+  resolve: (p) => (p === `${MISE}/node/lts` ? `${MISE}/node/26.13.1` : p),
+  sshAuthSock: "/private/tmp/com.apple.launchd.x/Listeners",
+  ssh: {
+    knownHosts: [`${HOME}/.ssh/known_hosts`, `${HOME}/.ssh/known_hosts2`],
+    identityFiles: [`${HOME}/.ssh/id_ed25519`],
+  },
+  signingKey: `${HOME}/.ssh/id_ed25519.pub`,
+  ghConfigDir: `${HOME}/.config/gh`,
+  caches: [`${HOME}/.npm`, `${HOME}/.cache/gh`, `${HOME}/go/pkg`, `${HOME}/Library/Caches/go-build`],
+  agentHome: `${HOME}/.attn/runs/task-7.home`,
+  ...over,
+});
+
+describe("the confined settings (doc 158, section 3)", () => {
+  it("hold every key of the template, the hosts, the socket, and the paths worked out by the rules", () => {
+    expect(confinedSettings(machine())).toEqual({
+      sandbox: {
+        enabled: true,
+        failIfUnavailable: true,
+        autoAllowBashIfSandboxed: true,
+        allowUnsandboxedCommands: false,
+        enableWeakerNetworkIsolation: true,
+        network: {
+          strictAllowlist: true,
+          allowLocalBinding: true,
+          allowUnixSockets: ["/private/tmp/com.apple.launchd.x/Listeners"],
+          allowedDomains: [...BUILT_IN_HOSTS],
+        },
+        filesystem: {
+          allowWrite: ["~/.npm", "~/.cache/gh", "~/go/pkg", "~/Library/Caches/go-build", "~/.attn/runs/task-7.home"],
+          allowRead: [
+            "~/.local/share/mise/installs/node/lts/bin",
+            "~/.local/share/mise/installs/node/26.13.1/bin",
+            "~/.local/share/mise/installs/node/lts",
+            "~/.local/share/mise/installs/node/26.13.1",
+            "~/.local/share/mise/installs/pnpm/latest",
+            "~/.local/share/mise/installs/pnpm/12.21.0",
+            "~/.local/share/mise/shims",
+            "~/.local/bin",
+            "~/.ssh/known_hosts",
+            "~/.ssh/known_hosts2",
+            "~/.ssh/id_ed25519.pub",
+            "~/.ssh/config",
+            "~/.config/gh",
+            "~/.npm",
+            "~/.cache/gh",
+            "~/go/pkg",
+            "~/Library/Caches/go-build",
+            "~/.attn/runs/task-7.home",
+          ],
+        },
+      },
+      permissions: { blockWritesOutsideWorkingDirectories: true, blockReadsOutsideWorkingDirectories: true },
+    });
+  });
+
+  it("list the built-in hosts of section 5: GitHub's, the registries, crates.io's three, no Azure blob", () => {
+    expect(BUILT_IN_HOSTS).toHaveLength(17);
+    for (const host of ["github.com", "api.github.com", "registry.npmjs.org", "pypi.org", "proxy.golang.org", "rubygems.org", "crates.io", "index.crates.io", "static.crates.io"]) {
+      expect(BUILT_IN_HOSTS).toContain(host);
+    }
+    expect(BUILT_IN_HOSTS.some((h) => h.includes("blob.core.windows.net"))).toBe(false);
+  });
+
+  it("give no socket without an SSH agent, and nothing of SSH without an SSH remote", () => {
+    const s = confinedSettings(machine({ sshAuthSock: undefined, ssh: undefined, signingKey: undefined }));
+    expect(s.sandbox.network.allowUnixSockets).toEqual([]);
+    expect(s.sandbox.filesystem.allowRead.filter((p) => p.includes(".ssh"))).toEqual([]);
+  });
+});
+
+describe("what stays readable (doc 158, section 4)", () => {
+  it("R2 opens a bin's prefix only two levels below the home: ~/.local/bin does not open ~/.local, nor ~/.cargo/bin ~/.cargo", () => {
+    const paths = readablePaths(
+      machine({
+        path: [
+          { written: `${HOME}/.local/bin`, resolved: `${HOME}/.local/bin` },
+          { written: `${HOME}/.cargo/bin`, resolved: `${HOME}/.cargo/bin` },
+          { written: `${HOME}/tools/go/bin`, resolved: `${HOME}/tools/go/bin` },
+        ],
+        caches: [],
+      }),
+    );
+    expect(paths).toContain(`${HOME}/.local/bin`);
+    expect(paths).not.toContain(`${HOME}/.local`);
+    expect(paths).not.toContain(`${HOME}/.cargo`);
+    expect(paths).toContain(`${HOME}/tools/go`);
+  });
+
+  it("R1 leaves out PATH's directories outside the hidden roots, and never opens a root whole", () => {
+    const paths = readablePaths(
+      machine({
+        path: [
+          { written: "/opt/homebrew/bin", resolved: "/opt/homebrew/bin" },
+          { written: HOME, resolved: HOME },
+          { written: "/Users", resolved: "/Users" },
+          { written: "/Volumes/tools/node/bin", resolved: "/Volumes/tools/node/bin" },
+        ],
+      }),
+    );
+    expect(paths).not.toContain("/opt/homebrew/bin");
+    expect(paths).not.toContain(HOME);
+    expect(paths).not.toContain("/Users");
+    expect(paths).toContain("/Volumes/tools/node/bin");
+    expect(paths).toContain("/Volumes/tools/node");
+  });
+
+  it("never lists a private key nor the keychain: an identity and a signing key are opened as their .pub", () => {
+    const paths = readablePaths(
+      machine({
+        ssh: { knownHosts: [], identityFiles: [`${HOME}/.ssh/id_rsa`, `${HOME}/.ssh/work.pub`] },
+        signingKey: `${HOME}/.ssh/signing`,
+        caches: [`${HOME}/Library/Keychains`],
+      }),
+    );
+    expect(paths).toContain(`${HOME}/.ssh/id_rsa.pub`);
+    expect(paths).toContain(`${HOME}/.ssh/work.pub`);
+    expect(paths).toContain(`${HOME}/.ssh/signing.pub`);
+    expect(paths).not.toContain(`${HOME}/.ssh/id_rsa`);
+    expect(paths).not.toContain(`${HOME}/.ssh/signing`);
+    expect(paths.some((p) => p.includes("Keychains"))).toBe(false);
+    expect(writablePaths(machine({ caches: [`${HOME}/Library/Keychains/x`] })).some((p) => p.includes("Keychains"))).toBe(false);
+  });
+
+  it("makes every writable path readable, the agent's home among them", () => {
+    const m = machine();
+    for (const p of writablePaths(m)) expect(readablePaths(m)).toContain(p);
+    expect(writablePaths(m)).toContain(m.agentHome);
+  });
+
+  it("writes a path under the home as ~/…, any other as it is", () => {
+    expect(settingsPath(`${HOME}/.npm`, HOME)).toBe("~/.npm");
+    expect(settingsPath("/var/folders/x", HOME)).toBe("/var/folders/x");
+    expect(settingsPath("/Users/devil/x", HOME)).toBe("/Users/devil/x");
+  });
+});
+
+describe("what the person adds (permissions.hosts, .read, .write)", () => {
+  const added = { hosts: ["example.com", "*.internal.dev:8443"], read: ["~/.ssh/id_ed25519", "/srv/data"], write: ["~/scratch"] };
+
+  it("comes after the built-in lists, each path to write also readable, and still passes settingsText", () => {
+    const s = confinedSettings(machine(), added);
+    expect(s.sandbox.network.allowedDomains).toEqual([...BUILT_IN_HOSTS, "example.com", "*.internal.dev:8443"]);
+    expect(s.sandbox.filesystem.allowWrite).toEqual([...confinedSettings(machine()).sandbox.filesystem.allowWrite, "~/scratch"]);
+    expect(s.sandbox.filesystem.allowRead).toEqual([
+      ...confinedSettings(machine()).sandbox.filesystem.allowRead,
+      "~/scratch",
+      "~/.ssh/id_ed25519",
+      "/srv/data",
+    ]);
+    expect(JSON.parse(settingsText(s))).toEqual(s);
+  });
+
+  it("never opens the keychain, even from a row written by hand, nor repeats a built-in entry", () => {
+    const s = confinedSettings(machine(), {
+      hosts: ["github.com"],
+      read: ["~/Library/Keychains", `${HOME}/Library/Keychains/login.keychain-db`, "relative/path"],
+      write: ["~/Library/Keychains/x", "~/.npm"],
+    });
+    expect(s.sandbox.network.allowedDomains).toEqual([...BUILT_IN_HOSTS]);
+    expect(s.sandbox.filesystem).toEqual(confinedSettings(machine()).sandbox.filesystem);
+  });
+});
+
+describe("SSH", () => {
+  it("knows a remote reached over SSH, and no other", () => {
+    expect(sshRemote("git@github.com:acme/demo.git")).toEqual({ host: "github.com" });
+    expect(sshRemote("ssh://git@github.com/acme/demo.git")).toEqual({ host: "github.com" });
+    expect(sshRemote("ssh://git@git.example.com:2222/acme/demo.git")).toEqual({ host: "git.example.com", port: "2222" });
+    expect(sshRemote("https://github.com/acme/demo.git")).toBeUndefined();
+    expect(sshRemote("/srv/repos/demo.git")).toBeUndefined();
+  });
+
+  it("reads the known-hosts and identity files of ssh -G, ~ and %d expanded, other tokens and /dev/null left out", () => {
+    const out = [
+      "user git",
+      "hostname github.com",
+      "identityfile ~/.ssh/id_ed25519",
+      "identityfile %d/.ssh/id_rsa",
+      "identityfile ~/.ssh/id_%h",
+      "userknownhostsfile ~/.ssh/known_hosts /Users/dev/.ssh/known_hosts2 /dev/null",
+    ].join("\n");
+    expect(parseSshConfig(out, HOME)).toEqual({
+      knownHosts: [`${HOME}/.ssh/known_hosts`, `${HOME}/.ssh/known_hosts2`],
+      identityFiles: [`${HOME}/.ssh/id_ed25519`, `${HOME}/.ssh/id_rsa`],
+    });
+  });
+});
+
+describe("the settings string (m9)", () => {
+  it("is the settings as JSON, and never an empty or sandbox-less string", () => {
+    const s = confinedSettings(machine());
+    expect(JSON.parse(settingsText(s))).toEqual(s);
+    for (const bad of ["", "  ", "settings.json", "null", "{}", '{"sandbox":{"enabled":true}}', JSON.stringify({ ...s, permissions: {} })]) {
+      expect(() => settingsText(bad), bad).toThrow(ConfinementError);
+    }
+  });
+});
+
+describe("reading the machine at launch", () => {
+  let dir: string;
+  let bin: string;
+  const saved: Record<string, string | undefined> = {};
+  const tool = (name: string, script: string) => {
+    writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`);
+    chmodSync(join(bin, name), 0o755);
+  };
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "attn-confinement-")));
+    bin = join(dir, "home", "tools", "bin");
+    mkdirSync(bin, { recursive: true });
+    saved.GIT_CONFIG_GLOBAL = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = join(dir, "gitconfig");
+  });
+  afterEach(() => {
+    if (saved.GIT_CONFIG_GLOBAL === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = saved.GIT_CONFIG_GLOBAL;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const read = (vars: NodeJS.ProcessEnv, remote?: string) =>
+    readMachine({ agentHome: join(dir, "agent.home"), remote, home: join(dir, "home"), vars: { PATH: `${bin}:/bin`, ...vars } });
+
+  it("finds each cache only when its tool is on PATH, never cargo's nor pnpm's", async () => {
+    const home = join(dir, "home");
+    expect((await read({})).caches).toEqual([]);
+    tool("npm", `echo "${home}/.npm"`);
+    tool("uv", `echo "${home}/.cache/uv"`);
+    tool("go", `echo "${home}/go"; echo "${home}/Library/Caches/go-build"`);
+    tool("gem", "exit 0");
+    tool("gh", "exit 0");
+    tool("cargo", "exit 0");
+    tool("pnpm", `echo "${home}/Library/pnpm/store"`);
+    const m = await read({ XDG_CACHE_HOME: join(home, "xdg-cache") });
+    expect(m.caches).toEqual([
+      `${home}/.npm`,
+      `${home}/.cache/uv`,
+      `${home}/go/pkg`,
+      `${home}/Library/Caches/go-build`,
+      `${home}/.gem`,
+      `${home}/xdg-cache/gh`,
+    ]);
+  });
+
+  it("leaves out a cache whose tool fails or prints no absolute path", async () => {
+    tool("npm", "exit 1");
+    tool("uv", "echo relative/path");
+    expect((await read({})).caches).toEqual([]);
+  });
+
+  it("reads PATH with symlinks resolved, the SSH agent's socket, gh's configuration directory and the signing key", async () => {
+    const home = join(dir, "home");
+    const link = join(home, "tools", "current");
+    symlinkSync(join(home, "tools"), link);
+    writeFileSync(join(dir, "gitconfig"), "[user]\n\tsigningkey = ~/.ssh/signing.pub\n");
+    const m = await read({ PATH: `${join(link, "bin")}:/usr/bin`, SSH_AUTH_SOCK: "/tmp/agent.sock", GH_CONFIG_DIR: join(home, "ghcfg") });
+    expect(m.path[0]).toEqual({ written: join(link, "bin"), resolved: bin });
+    expect(m.sshAuthSock).toBe("/tmp/agent.sock");
+    expect(m.ghConfigDir).toBe(join(home, "ghcfg"));
+    expect(m.signingKey).toBe(join(home, ".ssh", "signing.pub"));
+    expect((await read({ XDG_CONFIG_HOME: join(home, "xdg") })).ghConfigDir).toBe(join(home, "xdg", "gh"));
+    expect((await read({})).ghConfigDir).toBe(join(home, ".config", "gh"));
+    expect((await read({})).sshAuthSock).toBeUndefined();
+  });
+
+  it("asks ssh -G for an SSH remote's host only", async () => {
+    const home = join(dir, "home");
+    tool("ssh", `echo "identityfile ~/.ssh/id_ed25519"; echo "userknownhostsfile ~/.ssh/known_hosts"; echo "$@" > "${dir}/ssh-args"`);
+    expect((await read({}, "https://github.com/acme/demo.git")).ssh).toBeUndefined();
+    expect((await read({}, "git@github.com:acme/demo.git")).ssh).toEqual({
+      knownHosts: [join(home, ".ssh", "known_hosts")],
+      identityFiles: [join(home, ".ssh", "id_ed25519")],
+    });
+  });
+});
