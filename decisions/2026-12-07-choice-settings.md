@@ -1,0 +1,1 @@
+- 2026-12-07 — a setting of one of a fixed list is the kind `choice` (its `choices` on the option's entry, checked once in `src/core/settings.ts`), and the page reads and writes user settings through `GET /api/settings`, `POST /api/settings` and `POST /api/settings/reset`, so that the Settings screen extends them with levels and later page preferences are one entry each

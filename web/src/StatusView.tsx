@@ -21,6 +21,14 @@ export function Status({ status }: { status: StatusResponse }) {
       <dd className="font-mono break-all">{status.home}</dd>
       <dt className="text-slate-500">Build</dt>
       <dd className="font-mono">{status.build}</dd>
+      {status.installed !== status.build ? (
+        <>
+          <dt className="text-slate-500">Installed</dt>
+          <dd>
+            <span className="font-mono">{status.installed}</span>. Run: <code>attn restart</code>
+          </dd>
+        </>
+      ) : null}
       <dt className="text-slate-500">Running since</dt>
       <dd>
         <time dateTime={status.startedAt}>{since(status.startedAt)}</time>, up to {status.maxAgents} agent

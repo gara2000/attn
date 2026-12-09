@@ -9,6 +9,7 @@ import { DocLink, DocViewer } from "./DocViewer.js";
 import { Markdown } from "./Markdown.js";
 import { StatePill, stateBar, stateCallout } from "./stateColour.js";
 import { actionsFor, ModelForm, MoveForm, RailActions, TypeForm, useOtherProjects } from "./TaskActions.js";
+import { usePageSetting } from "./pageSetting.js";
 import { TriageBadge } from "./TriageBadge.js";
 import { iconOf, TypeBadge } from "./TypeBadge.js";
 
@@ -525,12 +526,13 @@ function Callout({ task, now, draft }: { task: TaskDetail; now: number; draft: D
 
 /**
  * The message box of a task whose agent works or has not run (a waiting question and a pause have theirs in
- * the callout), then the conversation, newest first unless the button reverses it; the order is not
- * remembered. The question waiting is in the callout, not here. The latest question here is in full; the
+ * the callout), then the conversation, in the order of the setting `page.conversation-order` (newest first unless set), which the button
+ * writes. The question waiting is in the callout, not here. The latest question here is in full; the
  * older answered ones are one line each, their answers folded with them, until opened.
  */
 function Conversation({ task, now, draft }: { task: TaskDetail; now: number; draft: Draft }) {
-  const [newestFirst, setNewestFirst] = useState(true);
+  const order = usePageSetting("page.conversation-order", "newest");
+  const newestFirst = order.value !== "oldest";
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const { situation } = task;
   const waiting = waitingQuestion(task);
@@ -563,10 +565,15 @@ function Conversation({ task, now, draft }: { task: TaskDetail; now: number; dra
               data-order={newestFirst ? "newest" : "oldest"}
               className={PLAIN}
               title="Reverse the order"
-              onClick={() => setNewestFirst(!newestFirst)}
+              onClick={() => order.choose(newestFirst ? "oldest" : "newest")}
             >
               {newestFirst ? "Newest first ↓" : "Oldest first ↑"}
             </button>
+            {order.error !== null && (
+              <span role="alert" className="self-center text-xs text-red-700">
+                The order could not be saved: {order.error}
+              </span>
+            )}
             {foldable.length > 0 && (
               <button type="button" className={PLAIN} onClick={() => setOpened(allOpen ? new Set() : new Set(foldable))}>
                 {allOpen ? "Collapse" : "Expand all"}

@@ -59,11 +59,22 @@ const task = (type = "builder", model: string | null = null, project = "demo", r
 
 describe("the list of options", () => {
   it("has model, at the user, repository and project levels with ATTN_MODEL, model.<type> for each type, agents.max and keep-awake, the rest at the user level", () => {
-    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "agents.max", "keep-awake", "notify.enabled", "notify.events", "notify.command"]);
+    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "agents.max", "keep-awake", "notify.enabled", "notify.events", "notify.command", "page.conversation-order"]);
     expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "ATTN_MODEL", default: null });
     for (const o of SETTING_OPTIONS.slice(1)) expect(o.levels).toEqual(["user"]);
     expect(settingOption("agents.max")).toMatchObject({ kind: "number", range: { min: 1, max: 1000 }, default: 10, variable: "ATTN_MAX_AGENTS", flag: "--max-agents" });
     expect(settingOption("keep-awake")).toMatchObject({ kind: "onoff", default: true, variable: "ATTN_KEEP_AWAKE" });
+  });
+
+  it("checks an option of the kind choice against its choices, whatever the option", () => {
+    expect(SETTING_OPTIONS.find((o) => o.key === "page.conversation-order")).toMatchObject({ kind: "choice", choices: ["newest", "oldest"], default: "newest" });
+    expect(settingValue(db, "page.conversation-order", USER)).toEqual({ value: "newest", origin: { kind: "default" } });
+    expect(setSetting(db, "page.conversation-order", " oldest ", USER)).toBe("oldest");
+    expect(settingValue(db, "page.conversation-order", USER).value).toBe("oldest");
+    expect(() => setSetting(db, "page.conversation-order", "sideways", USER)).toThrow("page.conversation-order takes one of: newest, oldest.");
+    expect(() => setSetting(db, "page.conversation-order", "Oldest", USER)).toThrow(SettingValueError);
+    expect(settingValue(db, "page.conversation-order", USER).value).toBe("oldest");
+    expect(unsetSetting(db, "page.conversation-order", USER)).toBe(true);
   });
 
   it("takes from an environment the option variables that are set and not blank", () => {

@@ -51,6 +51,7 @@ Core owns:
   It never reads the environment: the daemon passes the variables it was started with, the CLI those the running daemon wrote in `daemon.json`.
   A repository is its GitHub name `owner/repo`, in lower case (`repositoryName`); the core turns a remote's address (`repositoryFromRemote`) and a pull request's link (`repositoryOfPullRequest`) into one, and lists the repositories seen on tasks, pull requests and settings (`listRepositories`).
 - The repository of a task (`tasks.repository`), written by the daemon (`recordRepository`), null until its first start and when its directory has no GitHub remote.
+- The guards on the schema (`openDatabase`): a store of a newer schema than the build knows is refused before anything is written (`NewerStoreError`), and no schema step is applied while a daemon runs on the store (`SchemaStepRefusedError`), which the core learns from the store's `daemon.json` and its pid (`runningDaemon`).
 
 ### CLI
 
@@ -74,6 +75,7 @@ The daemon owns:
 - The model of each run, worked out at the run's start through `settingValue`.
 - A task's GitHub repository, learnt at each run's start from `origin`'s address (`originUrl` in `src/daemon/git.ts`) before the model is worked out, and recorded on the task when found.
 - Its entry in the user's list of running daemons (`src/daemon/registry.ts`: one file per daemon, outside every store, in `~/.local/state/attn/daemons`).
+- The one reading of the system's table of processes (`processInfo` in `src/daemon/processes.ts`: a process's owner, start time and command line, from `/proc` on Linux and the kernel's `sysctl` through the system's perl on macOS, never the setuid `ps`, which a confined agent's sandbox refuses).
 - The polling loop.
 - The agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`.
 - The open channel to each (`src/daemon/channel.ts`, the one module that speaks Claude Code's input protocol: the run's prompt and the developer's context messages written as lines, each stamped handed over when Claude Code echoes it, the interrupt behind which an urgent message is written, or with nothing behind it to pause the task, and the end of the run read from the result line).
@@ -158,12 +160,14 @@ Its actions are `POST`s to the API:
 - adding and removing what it depends on
 - adding, editing and deleting a doc
 - adding, renaming, archiving, restoring and deleting a project
+- setting and resetting a user setting (`POST /api/settings`, `POST /api/settings/reset`), as a task page's order button does for `page.conversation-order`
 
 Its screens:
 
 - the board (`/`, tasks as cards in a column per state, for one project or all, and a column `Merging`, after Attention, for the tasks that wait to merge)
   A column `With lead`, between Doing and Attention and only when it has a card, holds the tasks whose ask is with their lead; a lead that waits for its slices is drawn in Doing with its count of slices Done; a slice's card names its lead.
 - a task (`/tasks/<number>`, a callout under its heading saying where it stands, its whole conversation and its message box, in the callout or above the conversation, whose hint says what sending will do from the situation the API gives)
+  A task page reads its conversation order from the user's settings (`GET /api/settings`, one row per option, with its value, its origin and, for a `choice`, its choices).
   On a slice's page, an answer its lead wrote is headed as the lead's, and a passed-on ask shows the lead's recommendation above it; a lead's page lists its slices with their states (`GET /api/tasks/<number>` gives them as `slices`).
 - Attention (`/attention`, every ask waiting and every paused task, each with the box to answer or resume it)
   An ask passed on by a lead shows its recommendation above the question.
@@ -185,10 +189,12 @@ Its screens:
 - `CLI → daemon process`:
   - `attn start` launches `attn daemon` in the background
   - `stop` signals it
+  - `restart` signals it, then launches `attn daemon` again
   - `status` reads `daemon.json`
-  - `status --all` and `stop --others` read the list of running daemons, check each process with `ps`, and open no store
+  - `status --all` and `stop --others` read the list of running daemons, check each process through `processInfo`, and open no store
 - `Browser (Web) → Daemon: page listener (files, /api, events over HTTP) → Core`
 - `Daemon: page listener → SQLite file` (a connection of its own, only watching for changes)
+- `Daemon: page listener → package files` (`package.json` and `build-info.json`, read on each status request, to say which build is installed)
 
 The front end imports the API's types from `src/daemon/page.ts`, type-only.
 Dependencies point one way.

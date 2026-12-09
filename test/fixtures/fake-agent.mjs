@@ -171,7 +171,7 @@ while (plan.awaitLine && inbox.length === 0 && !inputClosed) await arrival();
 
 // Call the agent tools, as `use` says, on a connection of its own.
 async function withTools(use) {
-  const { url, headers } = JSON.parse(mcpConfig).mcpServers.switch;
+  const { url, headers } = JSON.parse(mcpConfig).mcpServers.attn;
   const client = new Client({ name: "fake-agent", version: "0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }));
   await use(client);

@@ -19,9 +19,10 @@ export type SettingLevel = "user" | "repository" | "project";
 /**
  * The kinds of value. `text`: one line, not blank, kept trimmed. `number`: a whole number
  * within the option's `range`. `onoff`: typed and shown `on` or `off`, stored as a boolean.
- * `choices`: one or more of the option's `choices`, typed and shown comma-separated, stored as an array in the list's order.
+ * `choice`: one of the option's `choices`, kept as typed.
+ * `list`: one or more of the option's `choices`, typed and shown comma-separated, stored as an array in the list's order.
  */
-export type SettingKind = "text" | "number" | "onoff" | "choices";
+export type SettingKind = "text" | "number" | "onoff" | "choice" | "list";
 
 /** A value as stored (as JSON): what `SettingKind` says. */
 export type SettingStored = string | number | boolean | string[];
@@ -32,7 +33,7 @@ export interface SettingOption {
   kind: SettingKind;
   /** For a `number`: its lowest and highest value. */
   range?: { min: number; max: number };
-  /** For `choices`: the values that can be listed, in the order they are stored and shown. */
+  /** For a `choice`: the values it takes, the default among them; for a `list`: the values that can be listed, in the order they are stored and shown. */
   choices?: readonly string[];
   /** What acts when the value is set nowhere; null: nothing attn chooses (`defaultText` says what then). */
   default: SettingStored | null;
@@ -109,7 +110,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
   },
   {
     key: "notify.events",
-    kind: "choices",
+    kind: "list",
     choices: NOTIFY_EVENTS,
     default: [...NOTIFY_EVENTS],
     defaultText: NOTIFY_EVENTS.join(","),
@@ -124,6 +125,15 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     levels: ["user"],
     variable: "ATTN_NOTIFY_CMD",
     about: "A program run with the title and the message instead of the system's notifier",
+  },
+  {
+    key: "page.conversation-order",
+    kind: "choice",
+    choices: ["newest", "oldest"],
+    default: "newest",
+    defaultText: "newest",
+    levels: ["user"],
+    about: "Which end of a task page's conversation comes first",
   },
 ];
 
@@ -188,7 +198,12 @@ export function checkValue(option: SettingOption, text: string): SettingStored {
     case "onoff":
       if (value !== "on" && value !== "off") throw new SettingValueError(option, `must be on or off, not "${value}".`);
       return value === "on";
-    case "choices": {
+    case "choice": {
+      const choices = option.choices ?? [];
+      if (!choices.includes(value)) throw new SettingValueError(option, `takes one of: ${choices.join(", ")}.`);
+      return value;
+    }
+    case "list": {
       const given = value.split(",").map((c) => c.trim());
       const bad = given.find((c) => !option.choices!.includes(c));
       if (bad !== undefined) {
@@ -208,7 +223,9 @@ function fits(option: SettingOption, value: unknown): value is SettingStored {
       return typeof value === "number" && Number.isInteger(value) && value >= option.range!.min && value <= option.range!.max;
     case "onoff":
       return typeof value === "boolean";
-    case "choices":
+    case "choice":
+      return typeof value === "string" && (option.choices ?? []).includes(value);
+    case "list":
       return (
         Array.isArray(value) &&
         value.length > 0 &&
