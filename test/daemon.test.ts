@@ -1594,7 +1594,7 @@ describe("agent instructions", () => {
     expect(text).toMatch(/\*\*Make it green and mergeable\.\*\* After opening the pull request, and again after every later push, do this before you call `ask`/);
     expect(text).toContain("timeout 1800 gh pr checks <url> --watch");
     expect(text).toContain("30 minutes at most per wait");
-    expect(text).toContain("gh run view <run id> --log-failed");
+    expect(text).toContain("read the failed jobs' logs with the tool `check_log`");
     expect(text).toMatch(/`CONFLICTING`\): merge the base branch in, resolve the conflicts, run the repository's checks, push, and wait again/);
     expect(text).toMatch(/Give up after 3 rounds.*say so in the first line of the ask, with what is failing/);
     expect(text).toContain("no remote, or the pull request has no checks, skip it");

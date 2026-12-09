@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -80,6 +80,12 @@ import {
   taskText,
   PULL_REQUEST_DESCRIPTION,
   PULL_REQUEST_RECORDED,
+  CHECK_LOG_DESCRIPTION,
+  CHECK_LOG_MAX_CHARS,
+  CHECK_LOG_MAX_LINES,
+  CUT_LOG_START,
+  NO_PULL_REQUEST_FOR_LOG,
+  cutLog,
   startToolEndpoint,
   type ToolEndpoint,
 } from "../src/daemon/endpoint.js";
@@ -174,15 +180,20 @@ describe("tool endpoint", () => {
     }
   });
 
-  it("offers eighteen tools, none taking the calling task's id", async () => {
+  it("offers nineteen tools, none taking the calling task's id", async () => {
     const id = doingTask("x");
     const client = await connect(endpoint.issueToken(id));
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual([
       "ask", "pull_request", "doc_write", "doc_read", "doc_list", "create_task",
       "file_triage", "triage_list", "triage_read", "triage_seen", "task_list", "task_read", "edit_task",
-      "ready_task", "close_task", "note", "answer_task", "pass_to_developer",
+      "ready_task", "close_task", "note", "answer_task", "pass_to_developer", "check_log",
     ]);
+    // check_log reads the calling task's pull requests; its one argument picks one of them.
+    expect(tools[18]!.description).toBe(CHECK_LOG_DESCRIPTION);
+    expect(Object.keys(tools[18]!.inputSchema.properties ?? {})).toEqual(["url"]);
+    expect(tools[18]!.inputSchema.required ?? []).toEqual([]);
+    expect(tools[18]!.inputSchema.additionalProperties).toBe(false);
     // The two tools only a lead may call name the task they reach, one it created, never the caller.
     expect(tools[16]!.description).toBe(ANSWER_TASK_DESCRIPTION);
     expect(tools[16]!.inputSchema.required).toEqual(["task", "text"]);
@@ -1412,6 +1423,142 @@ describe("tool endpoint", () => {
       expect(late.isError).toBe(true);
       expect(text(late)).toContain(`its ask ${slice}-1 was answered meanwhile, by the developer or by attn itself`);
       expect(listAsksForTask(db, slice)[0]).toMatchObject({ answer: "Tabs.", answeredBy: null });
+    });
+  });
+
+  describe("check_log", () => {
+    const PR = "https://github.com/acme/widgets/pull/7";
+    const job = (name: string, id: number, conclusion: string) => ({
+      __typename: "CheckRun",
+      name,
+      status: conclusion === "" ? "IN_PROGRESS" : "COMPLETED",
+      conclusion,
+      detailsUrl: `https://github.com/acme/widgets/actions/runs/900/job/${id}?pr=7`,
+    });
+    const saved: Record<string, string | undefined> = {};
+    let calls: string;
+    beforeEach(() => {
+      for (const k of ["FAKE_GH_STATES", "FAKE_GH_LOGS", "FAKE_GH_RECORD", "FAKE_GH_LOGGED_OUT", "ATTN_GH_BIN"]) saved[k] = process.env[k];
+      process.env.FAKE_GH_STATES = join(home, "states.json");
+      process.env.FAKE_GH_LOGS = join(home, "logs.json");
+      calls = join(home, "gh-calls");
+      process.env.FAKE_GH_RECORD = calls;
+    });
+    afterEach(() => {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    });
+    const github = (rollup: object[], logs: Record<string, unknown>) => {
+      writeFileSync(process.env.FAKE_GH_STATES!, JSON.stringify({ [PR]: { state: "OPEN", headRefOid: "b".repeat(40), statusCheckRollup: rollup, mergeable: "MERGEABLE" } }));
+      writeFileSync(process.env.FAKE_GH_LOGS!, JSON.stringify(logs));
+    };
+    async function withPullRequest(): Promise<Client> {
+      const client = await connect(endpoint.issueToken(doingTask("x")));
+      await client.callTool({ name: "pull_request", arguments: { url: PR } });
+      return client;
+    }
+
+    it("gives the failed jobs' logs, fetched by the daemon with gh, and names checks still running", async () => {
+      github([job("ci", 11, "FAILURE"), job("lint", 12, "SUCCESS"), job("e2e", 13, "")], {
+        "11": "ci\tTest\t2026-12-10T10:00:00Z FAIL test/sum.test.ts > adds\nci\tTest\t2026-12-10T10:00:01Z expected 3, got 4\n",
+      });
+      const client = await withPullRequest();
+      const result = await client.callTool({ name: "check_log", arguments: {} });
+      expect(result.isError).toBeFalsy();
+      expect(text(result)).toBe(
+        `1 check failed on ${PR} at commit bbbbbbb. Still running: e2e.\n\n` +
+          "--- ci: https://github.com/acme/widgets/actions/runs/900/job/11?pr=7\n" +
+          "ci\tTest\t2026-12-10T10:00:00Z FAIL test/sum.test.ts > adds\nci\tTest\t2026-12-10T10:00:01Z expected 3, got 4",
+      );
+      // One gh call for the checks, one for the failed job's log, in its repository: nothing else.
+      const args = readFileSync(calls, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[]);
+      expect(args.slice(1)).toEqual([["run", "view", "--job", "11", "--log-failed", "-R", "acme/widgets"]]);
+      // With the pull request named, the same; one not registered for the task is refused.
+      expect(text(await client.callTool({ name: "check_log", arguments: { url: PR } }))).toBe(text(result));
+      const other = await client.callTool({ name: "check_log", arguments: { url: "https://github.com/acme/widgets/pull/8" } });
+      expect(other.isError).toBe(true);
+      expect(text(other)).toBe("https://github.com/acme/widgets/pull/8 is not a pull request registered for this task.");
+      await client.close();
+    });
+
+    it("says when no check failed, and when the task has no pull request", async () => {
+      github([job("ci", 11, "SUCCESS")], {});
+      const client = await withPullRequest();
+      expect(text(await client.callTool({ name: "check_log", arguments: {} }))).toBe(`No check has failed on ${PR} at commit bbbbbbb.`);
+      const bare = await connect(endpoint.issueToken(doingTask("y")));
+      const none = await bare.callTool({ name: "check_log", arguments: {} });
+      expect(none.isError).toBe(true);
+      expect(text(none)).toBe(NO_PULL_REQUEST_FOR_LOG);
+      await client.close();
+      await bare.close();
+    });
+
+    it("cuts a long log to its end, saying so", async () => {
+      const long = Array.from({ length: 500 }, (_, i) => `line ${i + 1}`).join("\n");
+      github([job("ci", 11, "FAILURE")], { "11": long });
+      const client = await withPullRequest();
+      const reply = text(await client.callTool({ name: "check_log", arguments: {} }));
+      const log = reply.split("--- ci: https://github.com/acme/widgets/actions/runs/900/job/11?pr=7\n")[1]!;
+      const lines = log.split("\n");
+      expect(lines[0]).toBe(`${CUT_LOG_START} 300 earlier lines left out: the limit is the last 200 lines, at most 20000 characters]`);
+      expect(lines.slice(1)).toEqual(Array.from({ length: CHECK_LOG_MAX_LINES }, (_, i) => `line ${i + 301}`));
+      await client.close();
+    });
+
+    it("cuts by characters too, keeping whole lines, and keeps a short log as it is", () => {
+      const wide = Array.from({ length: 100 }, (_, i) => `${i}`.padEnd(999, "x")).join("\n");
+      const cut = cutLog(wide).split("\n");
+      expect(cut[0]).toBe(`${CUT_LOG_START} 80 earlier lines left out: the limit is the last 200 lines, at most 20000 characters]`);
+      expect(cut.slice(1).join("\n").length).toBeLessThanOrEqual(CHECK_LOG_MAX_CHARS);
+      expect(cut[1]!.startsWith("80x")).toBe(true);
+      expect(cut.at(-1)!.startsWith("99x")).toBe(true);
+      const one = cutLog("y".repeat(CHECK_LOG_MAX_CHARS + 5));
+      expect(one).toBe(`${CUT_LOG_START} 0 earlier lines left out, and the start of the last one: the limit is the last 200 lines, at most 20000 characters]\n${"y".repeat(CHECK_LOG_MAX_CHARS)}`);
+      expect(cutLog("a\r\nb\n\n")).toBe("a\nb");
+    });
+
+    it("says in one line with its link why a log could not be fetched", async () => {
+      github(
+        [
+          job("ci", 11, "FAILURE"),
+          job("e2e", 13, "FAILURE"),
+          { __typename: "StatusContext", context: "deploy/preview", state: "ERROR", targetUrl: "https://vercel.example/deploy/1" },
+        ],
+        { "11": { fails: "failed to get run log: log not found" } },
+      );
+      const client = await withPullRequest();
+      expect(text(await client.callTool({ name: "check_log", arguments: {} }))).toBe(
+        [
+          `3 checks failed on ${PR} at commit bbbbbbb.`,
+          "--- ci: its log could not be fetched (failed to get run log: log not found); open https://github.com/acme/widgets/actions/runs/900/job/11?pr=7",
+          "--- e2e: its log could not be fetched (failed to get run log: log not found); open https://github.com/acme/widgets/actions/runs/900/job/13?pr=7",
+          "--- deploy/preview: its log could not be fetched (it is not a GitHub Actions job, so it has no log attn can fetch); open https://vercel.example/deploy/1",
+        ].join("\n\n"),
+      );
+      // gh logged out: the checks cannot be read at all, in one line.
+      process.env.FAKE_GH_LOGGED_OUT = "1";
+      writeFileSync(process.env.FAKE_GH_STATES!, "{}");
+      expect(text(await client.callTool({ name: "check_log", arguments: {} }))).toBe(
+        `Could not read the checks of ${PR}: fake gh: could not resolve to a PullRequest`,
+      );
+      // No gh at all.
+      process.env.ATTN_GH_BIN = join(home, "no-such-gh");
+      expect(text(await client.callTool({ name: "check_log", arguments: {} }))).toBe(
+        `Could not read the checks of ${PR}: ${join(home, "no-such-gh")} was not found`,
+      );
+      await client.close();
+    });
+
+    it("says why a log could not be fetched when gh can read the checks but is logged out for the logs", async () => {
+      github([job("ci", 11, "FAILURE")], { "11": "never shown" });
+      process.env.FAKE_GH_LOGGED_OUT = "1";
+      const client = await withPullRequest();
+      expect(text(await client.callTool({ name: "check_log", arguments: {} }))).toBe(
+        `1 check failed on ${PR} at commit bbbbbbb.\n\n--- ci: its log could not be fetched (To get started with GitHub CLI, please run:  gh auth login); open https://github.com/acme/widgets/actions/runs/900/job/11?pr=7`,
+      );
+      await client.close();
     });
   });
 });
