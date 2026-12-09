@@ -2,11 +2,11 @@
 // per daemon in a directory common to the user, written by the daemon and removed
 // when it stops. A file left by a daemon that died is recognised and removed by
 // whoever reads the list.
-import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { isAlive } from "./control.js";
+import { processInfo } from "./processes.js";
 import { env, newOrOld } from "../core/env.js";
 
 /** What a running daemon says about itself to every store's `attn`. */
@@ -36,24 +36,6 @@ export interface DaemonEntry {
 export function daemonsDir(dir = env("DAEMONS_DIR"), home = userInfo().homedir): string {
   if (dir) return resolve(dir);
   return join(newOrOld(join(home, ".local", "state"), "attn", "switch"), "daemons");
-}
-
-/** A process's owner and start time, from `ps`; undefined when there is no such process. Throws when `ps` cannot run. */
-export function processIdentity(pid: number): { uid: number; startedAt: string } | undefined {
-  let out: string;
-  try {
-    out = execFileSync("ps", ["-p", String(pid), "-o", "uid=,lstart="], {
-      encoding: "utf8",
-      env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-  } catch (err) {
-    if (typeof (err as { status?: unknown }).status === "number") return undefined;
-    throw new Error(`cannot look at running processes: ${(err as Error).message}`);
-  }
-  const match = /^\s*(\d+)\s+(\S.*\S)\s*$/.exec(out);
-  const started = match === null ? NaN : Date.parse(`${match[2]} UTC`);
-  return Number.isNaN(started) ? undefined : { uid: Number(match![1]), startedAt: new Date(started).toISOString() };
 }
 
 function entryPath(pid: number): string {
@@ -90,14 +72,14 @@ function parseEntry(pid: number): DaemonEntry | undefined {
   return parsed as DaemonEntry;
 }
 
-// The two readings of one start time can differ by a second on Linux, where `ps`
-// computes it from the clock.
+// The two readings of one start time can differ by a second on Linux, where it is
+// computed from the clock.
 const START_TOLERANCE_MS = 2000;
 
 /** Whether the process of an entry is still the one that wrote it, and this user's. */
 function isRunning(entry: DaemonEntry): boolean {
   if (!isAlive(entry.pid)) return false;
-  const found = processIdentity(entry.pid);
+  const found = processInfo(entry.pid);
   if (found === undefined || found.uid !== process.getuid?.()) return false;
   return Math.abs(Date.parse(found.startedAt) - Date.parse(entry.processStartedAt)) <= START_TOLERANCE_MS;
 }
@@ -118,8 +100,8 @@ export function listEntries(): DaemonEntry[] {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw err;
   }
-  // A `ps` that cannot see this very process would make every daemon look dead.
-  if (processIdentity(process.pid) === undefined) throw new Error("cannot look at running processes: ps does not show them");
+  // A table of processes that does not show this very process would make every daemon look dead.
+  if (processInfo(process.pid) === undefined) throw new Error("cannot look at running processes: this process is not shown");
   const running: DaemonEntry[] = [];
   for (const name of names) {
     const match = /^([1-9]\d*)\.json(\.tmp)?$/.exec(name);
