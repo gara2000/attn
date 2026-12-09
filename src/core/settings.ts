@@ -9,6 +9,8 @@
 // (`repositoryFromRemote`); a pull request's is read from its link.
 
 import type { DatabaseSync } from "node:sqlite";
+import { homedir } from "node:os";
+import { posix } from "node:path";
 import { TASK_TYPES } from "./task-types.js";
 import { env } from "./env.js";
 import { UnknownProjectError } from "./index.js";
@@ -19,12 +21,14 @@ export type SettingLevel = "user" | "repository" | "project";
 /**
  * The kinds of value. `text`: one line, not blank, kept trimmed. `number`: a whole number
  * within the option's `range`. `onoff`: typed and shown `on` or `off`, stored as a boolean.
- * `choice`: one of the option's `choices`, kept as typed.
+ * `choice`: one of the option's `choices`, kept as typed. `list`: entries of the option's
+ * `entries` kind, stored as an array; `config set` adds one entry and `config unset` removes
+ * one or clears the level's list, and the lists of every level that applies add up.
  */
-export type SettingKind = "text" | "number" | "onoff" | "choice";
+export type SettingKind = "text" | "number" | "onoff" | "choice" | "list";
 
 /** A value as stored (as JSON): what `SettingKind` says. */
-export type SettingStored = string | number | boolean;
+export type SettingStored = string | number | boolean | string[];
 
 export interface SettingOption {
   /** The key typed in `attn config`, e.g. `model` or `model.builder`. */
@@ -34,6 +38,8 @@ export interface SettingOption {
   range?: { min: number; max: number };
   /** For a `choice`: the values it takes, the default among them. */
   choices?: readonly string[];
+  /** For a `list`: what one entry is (`checkEntry`), and whether the paths are written to (criterion 6 of business#175). */
+  entries?: { kind: "host" | "path"; writable?: boolean };
   /** A value that is set only once its warning has been confirmed (`setSetting`'s `confirmed`). */
   confirm?: { value: SettingStored; warning: string };
   /** What acts when the value is set nowhere; null: nothing attn chooses (`defaultText` says what then). */
@@ -122,6 +128,33 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     confirm: { value: "full", warning: FULL_PERMISSIONS_WARNING },
     about: "How agents run: confined to their task's worktree, or with full permissions",
   },
+  {
+    key: "permissions.hosts",
+    kind: "list",
+    entries: { kind: "host" },
+    default: [],
+    defaultText: "none added",
+    levels: ["user", "repository", "project"],
+    about: "Hosts a confined agent's commands can reach, besides the built-in list; config set adds one",
+  },
+  {
+    key: "permissions.read",
+    kind: "list",
+    entries: { kind: "path" },
+    default: [],
+    defaultText: "none added",
+    levels: ["user", "repository", "project"],
+    about: "Paths a confined agent can read outside its worktree, besides the built-in list; config set adds one",
+  },
+  {
+    key: "permissions.write",
+    kind: "list",
+    entries: { kind: "path", writable: true },
+    default: [],
+    defaultText: "none added",
+    levels: ["user", "repository", "project"],
+    about: "Paths a confined agent can write (and read) outside its worktree, besides the built-in list; config set adds one",
+  },
 ];
 
 /** The environment variables options read, by name. */
@@ -190,7 +223,68 @@ export function checkValue(option: SettingOption, text: string): SettingStored {
       if (!choices.includes(value)) throw new SettingValueError(option, `takes one of: ${choices.join(", ")}.`);
       return value;
     }
+    case "list":
+      return [checkEntry(option, value)];
   }
+}
+
+// A host as Claude Code's allowedDomains takes it: a name of letters, digits and dashes
+// in dot-separated labels, or `*.` before one, optionally with a port.
+const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+const HOST = new RegExp(`^(\\*\\.)?${LABEL}(?:\\.${LABEL})*(?::(\\d{1,5}))?$`);
+
+/**
+ * Paths Claude Code keeps unwritable whatever `allowWrite` says (doc 158, section 9;
+ * Claude Code's sandboxing docs, "Protected paths"), each as a test on the path's
+ * segments: its own configuration, a repository's hooks and configuration.
+ */
+const PROTECTED: readonly ((segments: readonly string[], home: boolean) => boolean)[] = [
+  (s, home) => home && (s[0] === ".claude" || s[0] === ".claude.json"),
+  (s) => s.includes(".mcp.json"),
+  (s) => s.some((x, i) => x === ".claude" && /^(settings(\.local)?\.json|skills|agents|commands|hooks)$/.test(s[i + 1] ?? "")),
+  (s) => s.some((x, i) => x === ".git" && (s[i + 1] === "hooks" || s[i + 1] === "config")),
+];
+
+/** The macOS keychain: never opened to a confined agent, whatever is set (ADR 0013, decision 17). */
+export const KEYCHAIN = /(^|\/)Library\/Keychains(\/|$)/;
+
+/**
+ * One entry of a list, checked and as stored. A host: a name or `*.name`, optionally
+ * with `:port`, in lower case. A path: absolute or under the home as `~/…`, without `..`,
+ * without a trailing `/`; never the keychain, and, to write, never a path Claude Code
+ * keeps protected. Throws SettingValueError with one line.
+ */
+export function checkEntry(option: SettingOption, text: string): string {
+  const value = text.trim();
+  if (option.entries?.kind === "host") {
+    const host = value.toLowerCase();
+    const m = HOST.exec(host);
+    const port = m?.[2] === undefined ? undefined : Number(m[2]);
+    if (m === null || (port !== undefined && (port < 1 || port > 65535))) {
+      throw new SettingValueError(option, `takes a host name, *.name, or either with :port (e.g. example.com, *.example.com, example.com:8443), not "${value}".`);
+    }
+    return host;
+  }
+  const home = value.startsWith("~/");
+  if (!home && !value.startsWith("/")) {
+    throw new SettingValueError(option, `takes a path that is absolute or starts with ~/, not "${value}".`);
+  }
+  const rest = home ? value.slice(2) : value;
+  const segments = rest.split("/").filter((s) => s !== "" && s !== ".");
+  if (segments.includes("..")) throw new SettingValueError(option, `takes a path without .., not "${value}".`);
+  if (segments.length === 0) throw new SettingValueError(option, `takes a path below ${home ? "the home" : "/"}, not "${value}": it would open all of it.`);
+  const path = home ? `~/${segments.join("/")}` : posix.join("/", ...segments);
+  // The same path seen from the home, for the protections that hold there.
+  const homeSegments = homedir().split("/").filter((s) => s !== "");
+  const underHome = home || (homeSegments.length > 0 && homeSegments.every((s, i) => segments[i] === s));
+  const fromHome = home ? segments : underHome ? segments.slice(homeSegments.length) : segments;
+  if (KEYCHAIN.test(path)) {
+    throw new SettingValueError(option, `cannot hold the keychain (${path}): it is never opened to a confined agent, since it holds Claude Code's own login (ADR 0013, decision 17).`);
+  }
+  if (option.entries?.writable === true && PROTECTED.some((test) => test(fromHome, underHome))) {
+    throw new SettingValueError(option, `cannot hold ${path}: Claude Code keeps it unwritable whatever is allowed (its own settings and .claude directories, .mcp.json, a repository's .git/hooks and .git/config).`);
+  }
+  return path;
 }
 
 /** Whether a value read from the store is of the option's kind (a row written by hand may not be). */
@@ -204,6 +298,8 @@ function fits(option: SettingOption, value: unknown): value is SettingStored {
       return typeof value === "boolean";
     case "choice":
       return typeof value === "string" && (option.choices ?? []).includes(value);
+    case "list":
+      return Array.isArray(value) && value.every((e) => typeof e === "string");
   }
 }
 
@@ -302,6 +398,7 @@ export function originText(origin: SettingOrigin, key?: string): string {
 /** How a value is shown: itself, or what its default means. */
 export function valueText(option: SettingOption, value: SettingStored | null): string {
   if (value === null) return option.defaultText;
+  if (Array.isArray(value)) return value.length === 0 ? option.defaultText : value.join(", ");
   return option.kind === "onoff" ? (value ? "on" : "off") : String(value);
 }
 
@@ -387,18 +484,74 @@ export function setSetting(
   if (option.confirm !== undefined && value === option.confirm.value && options.confirmed !== true) {
     throw new ConfirmationNeededError(option, option.confirm.warning);
   }
+  if (option.kind === "list") {
+    // A list's `set` adds its one entry to the level's list, which keeps the others.
+    const entry = (value as string[])[0]!;
+    const list = (stored(db, key, at) as string[] | undefined) ?? [];
+    if (list.includes(entry)) throw new EntryPresentError(option, entry);
+    write(db, at, key, [...list, entry]);
+    return [...list, entry];
+  }
+  write(db, at, key, value);
+  return value;
+}
+
+function write(db: DatabaseSync, at: Target, key: string, value: SettingStored): void {
   db.prepare(
     `INSERT INTO settings (level, project_id, repository, key, value) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
   ).run(at.level, at.projectId, at.repository, key, JSON.stringify(value));
-  return value;
 }
 
-/** Remove an option's value at a place; false when none was set there. Refuses as `setSetting` does. */
-export function unsetSetting(db: DatabaseSync, key: string, place: SettingPlace): boolean {
+/** A list's entry set again where it already is: nothing is added. */
+export class EntryPresentError extends Error {
+  constructor(
+    readonly option: SettingOption,
+    readonly entry: string,
+  ) {
+    super(`${option.key} already holds ${entry} at this level: nothing added.`);
+    this.name = "EntryPresentError";
+  }
+}
+
+/** A list's entry to remove that the level's list does not hold. */
+export class EntryAbsentError extends Error {
+  constructor(
+    readonly option: SettingOption,
+    readonly entry: string,
+  ) {
+    super(`${option.key} does not hold ${entry} at this level: nothing removed.`);
+    this.name = "EntryAbsentError";
+  }
+}
+
+/**
+ * Remove an option's value at a place; false when none was set there. Refuses as
+ * `setSetting` does. For a list, `entry` removes that one entry (EntryAbsentError when
+ * the level's list does not hold it), the row going with the last one; without it, the
+ * level's whole list goes. Only a list takes an entry (SettingValueError).
+ */
+export function unsetSetting(db: DatabaseSync, key: string, place: SettingPlace, entry?: string): boolean {
   const option = settingOption(key);
   checkLevel(option, place.level);
   const at = target(db, place);
+  if (entry !== undefined) {
+    if (option.kind !== "list") throw new SettingValueError(option, "is one value: unset it without naming an entry.");
+    // Read back as it was stored: a host in lower case, a path as checkEntry writes it.
+    let wanted = entry.trim();
+    try {
+      wanted = checkEntry({ ...option, entries: option.entries && { kind: option.entries.kind } }, entry);
+    } catch {
+      // Not a valid entry: compared as typed, so a row written by hand can still be removed.
+    }
+    const list = (stored(db, key, at) as string[] | undefined) ?? [];
+    if (!list.includes(wanted)) throw new EntryAbsentError(option, wanted);
+    const left = list.filter((e) => e !== wanted);
+    if (left.length > 0) {
+      write(db, at, key, left);
+      return true;
+    }
+  }
   const result = db
     .prepare("DELETE FROM settings WHERE level = ? AND key = ? AND project_id IS ? AND repository IS ?")
     .run(at.level, key, at.projectId, at.repository);
@@ -451,6 +604,10 @@ export function settingValue(
   variables: Record<string, string> = {},
 ): SettingValue {
   const option = settingOption(key);
+  if (option.kind === "list") {
+    const entries = listEntries(db, key, at);
+    return { value: entries.map((e) => e.entry), origin: entries[0]?.origin ?? DEFAULT_ORIGIN };
+  }
   if ("task" in at) {
     const { task } = at;
     if (key === "model" && task.model !== null) return { value: task.model, origin: { kind: "task" } };
@@ -480,6 +637,66 @@ export function settingValue(
     if (value !== undefined) return { value, origin: { kind: "project", project: at.project } };
   }
   return userValue(db, option, variables) ?? { value: option.default, origin: DEFAULT_ORIGIN };
+}
+
+/** One entry of a list that acts, and the level it comes from. */
+export interface ListEntry {
+  entry: string;
+  origin: SettingOrigin;
+}
+
+/**
+ * The entries of a list option that act, each with the level it comes from (ADR 0013,
+ * decision 11: lists add up, a repository's never replacing the user's). For a task:
+ * its repository's, its project's, the user's, in that order, without repeats; at a
+ * repository or a project: its own, then the user's; for the user: the user's. The
+ * built-in lists are not among them: they are the daemon's (`src/daemon/confinement.ts`).
+ */
+export function listEntries(db: DatabaseSync, key: string, at: SettingPlace | { task: SettingTask }): ListEntry[] {
+  const option = settingOption(key);
+  if (option.kind !== "list") throw new SettingValueError(option, "is not a list.");
+  const levels: { target: Target; origin: SettingOrigin }[] = [];
+  if ("task" in at) {
+    const { task } = at;
+    if (task.repository !== null) {
+      levels.push({ target: { level: "repository", projectId: null, repository: task.repository }, origin: { kind: "repository", repository: task.repository } });
+    }
+    levels.push({ target: { level: "project", projectId: projectId(db, task.project), repository: null }, origin: { kind: "project", project: task.project } });
+  } else {
+    checkLevel(option, at.level);
+    const place = target(db, at);
+    if (at.level === "repository") levels.push({ target: place, origin: { kind: "repository", repository: place.repository! } });
+    if (at.level === "project") levels.push({ target: place, origin: { kind: "project", project: at.project } });
+  }
+  levels.push({ target: USER, origin: { kind: "user", key } });
+  const found: ListEntry[] = [];
+  for (const { target: t, origin } of levels) {
+    for (const entry of (stored(db, key, t) as string[] | undefined) ?? []) {
+      if (!found.some((f) => f.entry === entry)) found.push({ entry, origin });
+    }
+  }
+  return found;
+}
+
+/** What a task's confined run adds to the built-in lists: each list's entries, with where each comes from. */
+export interface AddedPermissions {
+  hosts: ListEntry[];
+  read: ListEntry[];
+  write: ListEntry[];
+}
+
+/** The entries of `permissions.hosts`, `permissions.read` and `permissions.write` that act for a task, read at each run (ADR 0013, m4). */
+export function addedPermissions(db: DatabaseSync, task: SettingTask): AddedPermissions {
+  return {
+    hosts: listEntries(db, "permissions.hosts", { task }),
+    read: listEntries(db, "permissions.read", { task }),
+    write: listEntries(db, "permissions.write", { task }),
+  };
+}
+
+/** How `task show` and `config get` show entries: `example.com (user), x.dev (project demo)`. */
+export function entriesText(entries: readonly ListEntry[]): string {
+  return entries.map((e) => `${e.entry} (${originText(e.origin)})`).join(", ");
 }
 
 /** Every option of a level, with the value that acts there and where it comes from. */

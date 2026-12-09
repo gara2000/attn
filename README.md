@@ -103,6 +103,12 @@ Its agent reads the repository, changes nothing, and hands back a doc `Findings`
 It refuses outside a git repository, and in one with no commit yet (make a first commit and run it again).
 A second `attn try` while its task is open creates nothing, names that task and its page, and says what it is doing: being worked on, waiting for you, or failed with its reason and `attn task retry <n>`.
 `attn` alone, before any store exists, prints a short welcome naming `attn try` and creates nothing.
+The welcome, and `attn try` before it creates its task, say in three lines how agents are confined:
+  - agents run confined to their task's worktree, and cannot write elsewhere or read your private SSH keys, `~/.claude` or your other projects;
+  - they can still reach GitHub with your login and the package registries (npm, PyPI, Go, RubyGems, crates.io), and other hosts are refused;
+  - to change it: `attn config set permissions full`, after a warning you confirm (see "Agents run confined" below).
+`attn doctor` has a `confinement` line: OK where Claude Code's sandbox can start (macOS; Linux with `bubblewrap` and `socat` installed), else a warning naming what to install; it never blocks, and `attn start` does not refuse, because a confined task fails by itself rather than run unconfined.
+It warns too when your user level is set to full permissions (`permissions`), and when no SSH agent runs (`SSH_AUTH_SOCK` unset) while the repository's `origin` is an SSH address: a confined agent then cannot push or sign over SSH.
 
 The commands below use the installed `attn`.
 To try a checkout without installing, use `node dist/cli.js` after `npm run build`.
@@ -828,6 +834,27 @@ A confined task never runs unconfined: if the sandbox cannot start, the task fai
 A task keeps the level it first started with; a task started before confinement existed keeps full permissions (`Permissions: full (started before confinement)`).
 To give agents full permissions, set `permissions` to `full` for yourself, a repository or a project ([settings](#settings)): you are shown what that means and asked to type `yes`.
 
+**Allowing a host or a path.** When a confined agent asks for a host or a path, add it to one of three lists, for yourself, a repository (`--repo`) or a project (`--project`), then answer its ask: the lists are read at each run, so the task resumes with it.
+
+```bash
+attn config set permissions.hosts example.com              # ADDS example.com to your list; the others stay
+attn config set permissions.hosts '*.example.com' --project demo   # every name under example.com (not example.com itself)
+attn config set permissions.hosts example.com:8443          # that port only
+attn config set permissions.read ~/data/fixtures            # readable outside the worktree
+attn config set permissions.write ~/.cache/pnpm             # writable, and so readable too
+attn config get permissions.hosts --project demo            # each entry with the level it comes from
+attn config unset permissions.hosts example.com             # removes that one entry
+attn config unset permissions.hosts                         # empties your list
+```
+
+For these three lists `config set` adds one entry, where for every other option it replaces the value; setting an entry already there says so and adds nothing.
+The lists add up: a task gets the built-in list, plus its repository's, its project's and your entries; a repository's list never replaces yours.
+A host is a name or `*.name`, optionally with `:port`; a path is absolute or starts with `~/`; anything else is refused with one line.
+Refused too: the keychain (`Library/Keychains`), which holds Claude Code's own login, to read or to write; and, to write, what Claude Code keeps unwritable whatever is allowed (`~/.claude`, `~/.claude.json`, `.mcp.json`, a `.claude` settings file or its `skills`, `agents`, `commands` and `hooks`, a repository's `.git/hooks` and `.git/config`).
+`attn task show` of a confined task lists what was added for it (`Hosts added: example.com (user)`).
+The built-in lists, which nothing here removes, are those of the paragraph above: GitHub's hosts and the package registries', and the paths worked out from your `PATH`, SSH, `gh` and the caches.
+With no SSH agent running, push over SSH and signing fail; start an agent (`ssh-add`), or let confined agents read the key itself with `attn config set permissions.read ~/.ssh/id_ed25519` (your choice: an agent can then copy the key).
+
 The known limits of confinement:
 
 - The agent can push, and call `gh`, wherever your GitHub login reaches.
@@ -879,6 +906,8 @@ The options:
 - `permissions` (for you, a repository or a project): `confined` or `full`, default `confined`; how a task's agent runs, read when the task first starts, the most specific level winning.
   Setting `full` prints what it means and asks you to type `yes`; anything else changes nothing; `--yes` confirms for a script, and without a terminal and without `--yes` it is refused.
   Setting `confined`, and `unset`, ask nothing.
+- `permissions.hosts`, `permissions.read`, `permissions.write` (for you, a repository or a project): lists of hosts a confined agent's commands can reach, and paths it can read and write, besides the built-in ones (see **Allowing a host or a path** under [Watching an agent](#watching-an-agent)).
+  `set` adds one entry, `unset <key> <entry>` removes one, `unset <key>` empties that level's list; every level's entries add up, read at each run.
 
 A task's model is, in order: its own (`--model`), its repository's `model`, its project's `model`, your `model.<type>` for its type, your `model`, Claude Code's default.
 It is worked out when each run starts.

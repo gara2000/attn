@@ -129,6 +129,7 @@ import {
   originText,
   valueText,
   UnknownSettingError,
+  EntryPresentError,
   SettingLevelError,
   SettingValueError,
   ConfirmationNeededError,
@@ -166,8 +167,8 @@ export interface SettingRow {
   kind: SettingOption["kind"];
   /** For a `choice`: the values it takes. */
   choices: readonly string[] | null;
-  /** The value that acts; null when the default is nothing attn chooses. */
-  value: string | number | boolean | null;
+  /** The value that acts; null when the default is nothing attn chooses; a list's entries, every level's added up. */
+  value: string | number | boolean | string[] | null;
   /** The value as shown: itself, or what the default means. */
   shown: string;
   /** Where it comes from, as `attn config list` says it. */
@@ -857,6 +858,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof SettingLevelError ||
     err instanceof SettingValueError ||
     err instanceof ConfirmationNeededError ||
+    err instanceof EntryPresentError ||
     err instanceof TaskNameError
   ) {
     return 400;

@@ -4311,6 +4311,29 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     expect(permissionsOf(1)).toBe("confined");
   });
 
+  it("reads the added hosts and paths at each run: a host allowed while the task waits on its ask acts when it resumes", async () => {
+    type Net = { sandbox: { network: { allowedDomains: string[] }; filesystem: { allowRead: string[]; allowWrite: string[] } } };
+    withDb((db) => setSetting(db, "permissions.read", "~/.ssh/id_ed25519", { level: "user" }));
+    runs({ ask: "may I reach example.com?" }, { ask: "second" });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to ask");
+    withDb((db) => {
+      setSetting(db, "permissions.hosts", "example.com", { level: "project", project: "default" });
+      setSetting(db, "permissions.write", "/srv/scratch", { level: "user" });
+    });
+    withDb((db) => answerQuestion(db, 1, "allowed"));
+    await until(waitingOn(1, 2), "task 1 to ask again");
+    const [first, second] = starts().map((r) => r.settings as Net);
+    expect(first!.sandbox.network.allowedDomains).toEqual([...BUILT_IN_HOSTS]);
+    expect(first!.sandbox.filesystem.allowRead).toContain("~/.ssh/id_ed25519");
+    expect(first!.sandbox.filesystem.allowWrite).not.toContain("/srv/scratch");
+    // The second run: the host added, the path to write writable and readable.
+    expect(second!.sandbox.network.allowedDomains).toEqual([...BUILT_IN_HOSTS, "example.com"]);
+    expect(second!.sandbox.filesystem.allowWrite).toContain("/srv/scratch");
+    expect(second!.sandbox.filesystem.allowRead).toEqual(expect.arrayContaining(["/srv/scratch", "~/.ssh/id_ed25519"]));
+  });
+
   it("starts an agent at full permissions exactly as before confinement", async () => {
     setFull();
     runs({ ask: "first" }, { ask: "second" });

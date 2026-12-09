@@ -39,7 +39,7 @@ function claimNextReadyTask(db: Parameters<typeof coreClaim>[0]): ReturnType<typ
 }
 const lead = { ...core, claimNextReadyTask };
 import { askRows, TWO_DECISIONS } from "./asks.js";
-import { AUTOMATIC_ANSWER_START, OLD_AUTOMATIC_ANSWER_START } from "../src/daemon/messages.js";
+import { AUTOMATIC_ANSWER_START, CONFINEMENT_LINES, OLD_AUTOMATIC_ANSWER_START, confinementLines } from "../src/daemon/messages.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let home: string;
@@ -1564,6 +1564,7 @@ describe("cli", () => {
         expect(welcome).toMatch(/^attn runs coding agents[^\n]*\n {2}attn try /);
         expect(welcome).toContain("attn doctor");
         expect(welcome).toContain("attn --help");
+        expect(welcome).toContain(confinementLines());
         expect(welcome).not.toContain("attn task create");
         expect(existsSync(join(home, "attn.db"))).toBe(false);
         expect(sw({}, "--help").out).toMatch(/^Usage:\n/);
@@ -1577,9 +1578,10 @@ describe("cli", () => {
         expect(r.code).toBe(0);
         const page = /^Page: (http:\/\/127\.0\.0\.1:\d+)\/tasks\/1$/m.exec(r.out);
         expect(page).not.toBeNull();
-        expect(r.out).toMatch(/^Created task default#1: First look at this repository\n/);
+        expect(r.out).toContain(`${confinementLines()}Created task default#1: First look at this repository\n`);
         expect(r.out).toContain("An agent is reading the repository; it will hand back a doc `Findings` and ask you to check it.\n");
-        expect(r.out.trim().split("\n").length).toBe(3);
+        expect(r.out.startsWith(confinementLines())).toBe(true); // before the task is created
+        expect(r.out.trim().split("\n").length).toBe(3 + CONFINEMENT_LINES.length);
         expect(tasks()).toMatch(/^default#1 .*investigator.* First look at this repository$/m);
         const shown = sw({}, "task", "show", "1").out;
         expect(shown).toContain(realpathSync(repo));
@@ -3096,15 +3098,18 @@ describe("config", () => {
           "agents.max               10                     default\n" +
           "keep-awake               on                     default\n" +
           "page.conversation-order  newest                 default\n" +
-          "permissions              confined               default\n",
+          "permissions              confined               default\n" +
+          "permissions.hosts        none added             default\n" +
+          "permissions.read         none added             default\n" +
+          "permissions.write        none added             default\n",
       ),
     );
     run("project", "add", "demo");
     expect(run("config", "set", "model", "sonnet")).toEqual(ok("Set model to sonnet for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model        sonnet    user\npermissions  confined  default\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model              sonnet      user\npermissions        confined    default\npermissions.hosts  none added  default\npermissions.read   none added  default\npermissions.write  none added  default\n"));
     expect(run("config", "set", "model", "opus", "--project", "demo")).toEqual(ok("Set model to opus for project demo.\n"));
     expect(run("config", "set", "model.designer", "opus")).toEqual(ok("Set model.designer to opus for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model        opus      project demo\npermissions  confined  default\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model              opus        project demo\npermissions        confined    default\npermissions.hosts  none added  default\npermissions.read   none added  default\npermissions.write  none added  default\n"));
     expect(run("config", "get", "model", "--project", "demo")).toEqual(ok("opus (project demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("sonnet (user)\n"));
     expect(run("config", "list").out).toContain("model.designer           opus              user\n");
@@ -3112,7 +3117,7 @@ describe("config", () => {
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake, page.conversation-order, permissions.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(
@@ -3193,6 +3198,59 @@ describe("config", () => {
     expect(run("task", "list").out).toContain("demo#2     ready  [🕵️ investigator] t2  full permissions\n");
   });
 
+  it("adds one entry to a list with set and removes one with unset <key> <entry>, the entries shown with their level", () => {
+    run("project", "add", "demo");
+    expect(run("config", "set", "permissions.hosts", "example.com")).toEqual(
+      ok("Added example.com to permissions.hosts for you; it now holds: example.com.\nA confined task reads it at its next run, a task waiting on an ask once answered.\n"),
+    );
+    expect(run("config", "set", "permissions.hosts", "*.internal.dev", "--project", "demo").out).toMatch(
+      /^Added \*\.internal\.dev to permissions\.hosts for project demo; it now holds: \*\.internal\.dev\.\n/,
+    );
+    expect(run("config", "set", "permissions.hosts", "api.example.org:8443").out).toMatch(/; it now holds: example\.com, api\.example\.org:8443\.\n/);
+    expect(run("config", "set", "permissions.hosts", "example.com")).toEqual(refused("permissions.hosts already holds example.com at this level: nothing added.\n"));
+    expect(run("config", "get", "permissions.hosts", "--project", "demo")).toEqual(
+      ok("*.internal.dev (project demo)\nexample.com (user)\napi.example.org:8443 (user)\n"),
+    );
+    const rows = run("config", "list", "--project", "demo").out.split("\n").map((l) => l.split(/ {2,}/));
+    expect(rows.filter((r) => r[0]!.startsWith("permissions."))).toEqual([
+      ["permissions.hosts", "*.internal.dev", "project demo"],
+      ["permissions.hosts", "example.com", "user"],
+      ["permissions.hosts", "api.example.org:8443", "user"],
+      ["permissions.read", "none added", "default"],
+      ["permissions.write", "none added", "default"],
+    ]);
+    expect(run("config", "unset", "permissions.hosts", "example.com")).toEqual(ok("Removed example.com from permissions.hosts for you.\n"));
+    expect(run("config", "unset", "permissions.hosts", "example.com")).toEqual(refused("permissions.hosts does not hold example.com at this level: nothing removed.\n"));
+    expect(run("config", "unset", "permissions.hosts")).toEqual(ok("Unset permissions.hosts for you.\n"));
+    expect(run("config", "get", "permissions.hosts")).toEqual(ok("none added (default)\n"));
+    expect(run("config", "unset", "model", "opus")).toEqual(refused("model is one value: unset it without naming an entry.\n"));
+    // Each entry checked when set, refused with one line.
+    expect(run("config", "set", "permissions.hosts", "https://example.com")).toEqual(
+      refused('permissions.hosts takes a host name, *.name, or either with :port (e.g. example.com, *.example.com, example.com:8443), not "https://example.com".\n'),
+    );
+    expect(run("config", "set", "permissions.read", "notes")).toEqual(refused('permissions.read takes a path that is absolute or starts with ~/, not "notes".\n'));
+    expect(run("config", "set", "permissions.write", "~/.claude").err).toMatch(/^permissions\.write cannot hold ~\/\.claude: Claude Code keeps it unwritable whatever is allowed .*\n$/);
+    expect(run("config", "set", "permissions.read", "~/Library/Keychains").err).toMatch(/^permissions\.read cannot hold the keychain .*decision 17\)\.\n$/);
+  });
+
+  it("lists in task show what a confined task adds to the built-in lists, and nothing for one at full permissions", () => {
+    run("project", "add", "demo");
+    run("task", "create", "--type", "investigator", "--project", "demo", "t1");
+    expect(run("task", "show", "1").out).not.toContain("added:");
+    run("config", "set", "permissions.hosts", "example.com");
+    run("config", "set", "permissions.hosts", "x.dev", "--project", "demo");
+    run("config", "set", "permissions.read", "~/.ssh/id_ed25519");
+    run("config", "set", "permissions.write", "/srv/scratch", "--project", "demo");
+    expect(run("task", "show", "1").out).toContain(
+      "\nPermissions: confined\n" +
+        "  Hosts added: x.dev (project demo), example.com (user)\n" +
+        "  Readable added: ~/.ssh/id_ed25519 (user)\n" +
+        "  Writable added: /srv/scratch (project demo)\n",
+    );
+    run("config", "set", "permissions", "full", "--project", "demo", "--yes");
+    expect(run("task", "show", "1").out).not.toContain("added:");
+  });
+
   it("sets a number and an on/off option, refusing what is not of the kind", () => {
     expect(run("config", "set", "agents.max", "3")).toEqual(ok("Set agents.max to 3 for you.\n"));
     expect(run("config", "get", "agents.max")).toEqual(ok("3 (user)\n"));
@@ -3209,7 +3267,7 @@ describe("config", () => {
 
   it("sets, reads, lists and unsets a value for a repository, named in lower case", () => {
     expect(run("config", "set", "model", "opus", "--repo", "Acme/Demo")).toEqual(ok("Set model to opus for repository acme/demo.\n"));
-    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model        opus      repository acme/demo\npermissions  confined  default\n"));
+    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model              opus        repository acme/demo\npermissions        confined    default\npermissions.hosts  none added  default\npermissions.read   none added  default\npermissions.write  none added  default\n"));
     expect(run("config", "get", "model", "--repo", "acme/demo")).toEqual(ok("opus (repository acme/demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("Claude Code's default (default)\n"));
     expect(run("config", "unset", "model", "--repo", "acme/demo")).toEqual(ok("Unset model for repository acme/demo.\n"));

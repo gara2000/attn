@@ -3,15 +3,18 @@
 // (src/daemon/channel.ts). The protocol is not a documented contract, so run this
 // after every Claude Code upgrade: `npm run check:claude`. It is not part of
 // `npm test` or CI: it needs a logged-in `claude` and spends a few cents on a cheap
-// model (haiku, or ATTN_CHECK_MODEL). Prints each fact with `holds` or
-// `does not hold` and exits 1 if one does not.
+// model (haiku, or ATTN_CHECK_MODEL). Then it checks the facts the confinement relies
+// on (src/daemon/confinement.ts), with check-claude-confinement.mjs: run it also before
+// changing that module. Prints each fact with `holds`, `does not hold` or `skipped`,
+// and exits 1 if one does not hold.
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, rmSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { CHANNEL_ARGS, interruptLine, openChannel, readOutputLine, userLine } from "../dist/daemon/channel.js";
 import { env } from "../dist/core/env.js";
+import { checkConfinement } from "./check-claude-confinement.mjs";
 
 const bin = env("CLAUDE_BIN") || "claude";
 const model = env("CHECK_MODEL") || "haiku";
@@ -242,7 +245,7 @@ try {
 } catch {
   // the runs below say what is wrong
 }
-console.log(`Checking the open channel against ${bin} (${version}), model ${model}. About three minutes.`);
+console.log(`Checking the open channel, then the confinement, against ${bin} (${version}), model ${model}. About four minutes.`);
 
 // What `attn doctor` reads (src/daemon/prerequisites.ts): `claude auth status` prints JSON with a boolean
 // `loggedIn`, and `--version` starts with the version. Neither is a documented contract; neither costs anything.
@@ -261,6 +264,7 @@ const two = await afterTheTurn();
 const three = await interrupted();
 const four = await interruptAfterTheTurn();
 const five = await pausedAndResumed();
+const confined = await checkConfinement({ bin, model, log: (chunk) => writeSync(logFd, chunk) });
 closeSync(logFd);
 
 const { t } = one;
@@ -333,13 +337,21 @@ const facts = [
   ],
 ];
 
-let failed = 0;
-facts.forEach(([fact, holds, seen], i) => {
-  if (!holds) failed++;
-  console.log(`${i + 1}. ${fact}: ${holds ? "holds" : "DOES NOT HOLD"}\n   (${seen})`);
-});
-if (failed > 0) {
-  console.log(`\n${failed} fact(s) do not hold: src/daemon/channel.ts relies on them. Claude Code's output is in ${join(dir, "claude.log")}.`);
+// Each fact: holds (true), does not (false), or "skipped" with the reason in what was seen.
+const failing = [];
+let number = 0;
+const print = ([fact, holds, seen]) => {
+  if (holds === false) failing.push(fact);
+  const said = holds === "skipped" ? "skipped" : holds ? "holds" : "DOES NOT HOLD";
+  console.log(`${++number}. ${fact}: ${said}\n   (${seen})`);
+};
+facts.forEach(print);
+console.log("\nThe confinement (src/daemon/confinement.ts), the settings as the daemon builds them:");
+confined.forEach(print);
+if (failing.length > 0) {
+  console.log(`\n${failing.length} fact(s) do not hold, which attn relies on:`);
+  for (const fact of failing) console.log(`- ${fact}`);
+  console.log(`Claude Code's output is in ${join(dir, "claude.log")}.`);
   process.exit(1);
 }
 rmSync(dir, { recursive: true, force: true });
