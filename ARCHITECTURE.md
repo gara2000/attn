@@ -73,6 +73,8 @@ The daemon owns:
   `daemon.json` is rewritten when the limit changes, which the daemon reads from the settings (`agents.max`) on every poll; `keep-awake` is read then too.
   It also names the settings' variables it was started with (`variables`), which replace the user's stored values in it.
 - The model of each run, worked out at the run's start through `settingValue`.
+- The permission level of each task (ADR 0013), worked out at its first start through `settingValue` and recorded on the task (`tasks.permissions`), which every later run uses; a task started before levels were recorded runs at full permissions.
+- The settings given to Claude Code for a confined run (`src/daemon/confinement.ts`, which builds them from what it reads of the machine at each launch: PATH, `ssh -G`, the signing key through `src/daemon/git.ts`, the caches), passed with `--settings` and `--strict-mcp-config`, and the `GH_TOKEN` it gets from `gh auth token` through `src/daemon/github.ts`.
 - A task's GitHub repository, learnt at each run's start from `origin`'s address (`originUrl` in `src/daemon/git.ts`) before the model is worked out, and recorded on the task when found.
 - Its entry in the user's list of running daemons (`src/daemon/registry.ts`: one file per daemon, outside every store, in `~/.local/state/attn/daemons`).
 - The one reading of the system's table of processes (`processInfo` in `src/daemon/processes.ts`: a process's owner, start time and command line, from `/proc` on Linux and the kernel's `sysctl` through the system's perl on macOS, never the setuid `ps`, which a confined agent's sandbox refuses).
@@ -186,6 +188,7 @@ Its screens:
 - `Daemon → gh` (pull request state, head, base branch and checks, read, and one call that writes, the merge of an approved pull request at the approved commit, all through `src/daemon/github.ts`)
 - `Daemon → notifier program` (through `src/daemon/notify.ts`)
 - `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`)
+- `Daemon → ssh, npm, uv, go` (read at a confined launch for the settings, through `src/daemon/confinement.ts`)
 - `CLI → daemon process`:
   - `attn start` launches `attn daemon` in the background
   - `stop` signals it

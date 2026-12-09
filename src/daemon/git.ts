@@ -70,6 +70,11 @@ async function resolves(root: string, ref: string): Promise<boolean> {
   }
 }
 
+/** Whether the repository at `root` has a commit: a worktree cannot be made from one with none. */
+export async function hasCommit(root: string): Promise<boolean> {
+  return resolves(root, "HEAD");
+}
+
 /**
  * The commit a task's branch starts from: the remote's default branch after a
  * fetch (`origin/HEAD`, else `origin/main`), or the checkout's `HEAD` when there
@@ -224,6 +229,16 @@ export function gitVersion(timeout: number): Promise<string | undefined> {
         return reject(new GitError(err.killed ? "git did not answer in time" : stderr.trim().split("\n")[0] || err.message));
       }
       resolve(stdout.trim());
+    });
+  });
+}
+
+/** A value of the user's global git configuration (`git config --global <key>`), or undefined when it is not set or git fails. */
+export function globalConfig(key: string, timeout = 5_000): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    execFile("git", ["config", "--global", "--get", key], { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, timeout }, (err, stdout) => {
+      const value = err ? "" : stdout.trim();
+      resolve(value === "" ? undefined : value);
     });
   });
 }

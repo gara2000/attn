@@ -16,8 +16,10 @@ export const ASKS_TABLE = `CREATE TABLE asks (
     delivered_at TEXT
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
+/** Takes a database at the current version back to before step 38, which added the permission level a task started with. */
+export const BEFORE_PERMISSIONS = `ALTER TABLE tasks DROP COLUMN permissions; PRAGMA user_version = 37;`;
 /** Takes a database at the current version back to before step 37, which added the repository of a task. */
-export const BEFORE_REPOSITORY = `ALTER TABLE tasks DROP COLUMN repository; PRAGMA user_version = 36;`;
+export const BEFORE_REPOSITORY = `${BEFORE_PERMISSIONS} ALTER TABLE tasks DROP COLUMN repository; PRAGMA user_version = 36;`;
 /** Takes a database at the current version back to before step 36, which added the table of settings. */
 export const BEFORE_SETTINGS = `${BEFORE_REPOSITORY} DROP TABLE settings; PRAGMA user_version = 35;`;
 

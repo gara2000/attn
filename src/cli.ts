@@ -82,6 +82,7 @@ import {
   listProjects,
   MAX_TASK_TITLE,
   taskName,
+  type Task,
   TaskTitleError,
   UnknownAskKindError,
   listTasks,
@@ -100,6 +101,7 @@ import {
   restoreProject,
   retryTask,
   attnHome,
+  databasePath,
   TaskAlreadyClosedError,
   TaskAlreadyInProjectError,
   TaskDoingError,
@@ -122,6 +124,10 @@ import {
   settingValue,
   SettingValueError,
   setSetting,
+  confirmationFor,
+  ConfirmationNeededError,
+  taskPermissions,
+  permissionsText,
   UnknownSettingError,
   unsetSetting,
   valueText,
@@ -140,13 +146,28 @@ import {
 import type { AwakeState } from "./daemon/awake.js";
 import { type DaemonEntry, listEntries, readEntry, sameStore } from "./daemon/registry.js";
 import { startDaemon } from "./daemon/index.js";
-import { isAutomaticAnswer } from "./daemon/messages.js";
+import { isAutomaticAnswer, TRY_TASK_DESCRIPTION, TRY_TASK_TITLE } from "./daemon/messages.js";
+import { hasCommit, repositoryOf } from "./daemon/git.js";
 import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
 import { versionString } from "./version.js";
 import { checkPrerequisites, line as checkLine, type Check } from "./daemon/prerequisites.js";
 import { env } from "./core/env.js";
+import { confirmByTyping } from "./confirm.js";
+
+const WELCOME = `attn runs coding agents on your tasks and asks you only when it needs you.
+  attn try       in a git repository: a first task, and the page it runs on
+  attn doctor    what attn needs on this machine, and what is missing
+  attn --help    every command
+`;
+const TRY_USAGE = "Usage: attn try [--no-open] [--model <name>] [--skip-checks]\n";
 
 const USAGE = `Usage:
+  attn try [--no-open] [--model <name>] [--skip-checks]
+                                  In a git repository: check what attn needs,
+                                  start the daemon if none runs, and create one
+                                  task asking an agent what the repository is, how
+                                  to build and test it, and what to do next; open
+                                  the page on it (--no-open: do not)
   attn task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] "<description>"
   attn task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] --file <path>
                                   Create a task in the project <name> (default:
@@ -275,6 +296,8 @@ const USAGE = `Usage:
                                   Set an option for yourself (--project: for that
                                   project); it acts from its next use, with no
                                   restart. Options: ${SETTING_OPTIONS.map((o) => o.key).join(", ")}
+                                  (permissions full asks you to type yes after
+                                  its warning; --yes confirms for a script)
   attn config unset <key> [--project <name>]
                                   Remove a value you set: the next level's acts
   attn doctor                   Check what attn needs (Node 24, git, claude and
@@ -388,7 +411,7 @@ const PROJECT_USAGE = `Usage:
 const CONFIG_USAGE = `Usage:
   attn config list [--repo <owner/repo> | --project <name>]
   attn config get <key> [--repo <owner/repo> | --project <name>]
-  attn config set <key> <value> [--repo <owner/repo> | --project <name>]
+  attn config set <key> <value> [--repo <owner/repo> | --project <name>] [--yes]
   attn config unset <key> [--repo <owner/repo> | --project <name>]
 `;
 const STATS_USAGE = `Usage: attn stats [--days <n>] [--project <name>]\n`;
@@ -557,10 +580,10 @@ async function refusedByChecks(): Promise<boolean> {
   return failed.some((c) => c.level === "block");
 }
 
-async function startInBackground(maxAgents: number | undefined, skipChecks: boolean): Promise<number> {
+async function startInBackground(maxAgents: number | undefined, skipChecks: boolean, quiet = false): Promise<number> {
   const running = readDaemonInfo();
   if (running !== undefined) {
-    process.stdout.write(`Already running (pid ${running.pid}).\n`);
+    if (!quiet) process.stdout.write(`Already running (pid ${running.pid}).\n`);
     return 0;
   }
   if (!skipChecks && (await refusedByChecks())) {
@@ -593,7 +616,7 @@ async function startInBackground(maxAgents: number | undefined, skipChecks: bool
   while (Date.now() < deadline && !exited) {
     const info = readDaemonInfo();
     if (info !== undefined && info.pid === child.pid) {
-      process.stdout.write(`Started (pid ${child.pid}). Log: ${log}\n${pageLine(info)}`);
+      if (!quiet) process.stdout.write(`Started (pid ${child.pid}). Log: ${log}\n${pageLine(info)}`);
       return 0;
     }
     await sleep(50);
@@ -605,6 +628,81 @@ async function startInBackground(maxAgents: number | undefined, skipChecks: bool
   );
   process.stderr.write(logTail(log, from));
   return 1;
+}
+
+/** Opens a page in the browser: `open` on macOS, `xdg-open` on Linux; says nothing when it cannot. */
+function openInBrowser(url: string): void {
+  const program = process.platform === "darwin" ? "open" : process.platform === "linux" ? "xdg-open" : undefined;
+  if (program === undefined) return;
+  const child = spawn(program, [url], { detached: true, stdio: "ignore" });
+  child.on("error", () => {});
+  child.unref();
+}
+
+/** The last line of `attn try`: what happens to the task, by its state (a first task, or one already there). */
+function tryLastLine(task: Task): string {
+  if (task.state === "attention") return `It waits for you: read what the agent handed back, and answer, on the page.`;
+  if (task.state === "failed") {
+    return `It failed: ${task.failureReason ?? "no reason was recorded"}. To run it again: attn task retry ${task.id}`;
+  }
+  return "An agent is reading the repository; it will hand back a doc `Findings` and ask you to check it.";
+}
+
+/** `attn try`: a first task in the repository this shell is in, and the page on it. */
+async function tryAttn(options: { skipChecks: boolean; open: boolean; model: string | undefined }): Promise<number> {
+  const repository = await repositoryOf(process.cwd());
+  if (repository === undefined) {
+    process.stderr.write("attn try works in a git repository: cd into one and run it again.\n");
+    return 1;
+  }
+  if (!(await hasCommit(repository.root))) {
+    process.stderr.write("This repository has no commit yet: make a first commit and run attn try again.\n");
+    return 1;
+  }
+  if (!options.skipChecks && (await refusedByChecks())) {
+    process.stderr.write("attn did not try, and created nothing. To go ahead anyway: attn try --skip-checks\n");
+    return 1;
+  }
+  // Opening the store is where a newer build's store, or one with steps to apply
+  // under a daemon of another build, is refused: nothing is started or created then.
+  const find = (): Task | undefined => {
+    const db = openDatabase();
+    try {
+      return listTasks(db).find((t) => t.dir === repository.root && t.title === TRY_TASK_TITLE && t.type === "investigator");
+    } finally {
+      db.close();
+    }
+  };
+  let task = find();
+  const started = await startInBackground(undefined, true, true);
+  if (started !== 0) return started;
+  // The place for what ADR 0013 decides on agent permissions: a line of consent
+  // before the first agent runs belongs here, once it is built, before the task is created.
+  if (task === undefined) {
+    const db = openDatabase();
+    try {
+      task = createTask(db, TRY_TASK_DESCRIPTION, repository.root, "investigator", options.model, "ready", undefined, [], TRY_TASK_TITLE);
+    } catch (err) {
+      if (!(err instanceof EmptyModelError)) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    } finally {
+      db.close();
+    }
+    process.stdout.write(`Created task ${label(task)}: ${taskName(task)}\n`);
+  } else {
+    process.stdout.write(`This repository already has its first task open: ${label(task)}, ${taskName(task)}\n`);
+  }
+  const running = readDaemonInfo();
+  if (running === undefined) return 0;
+  const page = running.pageUrl === undefined ? undefined : `${running.pageUrl}/tasks/${task.id}`;
+  process.stdout.write(
+    (page === undefined ? pageLine(running) : `Page: ${page}\n`) +
+      installedLine(running.version, versionString()) +
+      tryLastLine(task) + "\n",
+  );
+  if (page !== undefined && options.open) openInBrowser(page);
+  return 0;
 }
 
 async function stopDaemon(): Promise<number> {
@@ -903,8 +1001,10 @@ async function main(argv: string[]): Promise<number> {
   let noTitle: boolean;
   let now: boolean;
   let skipChecks: boolean;
+  let noOpen: boolean;
   let prOption: string | undefined;
   let repoOption: string | undefined;
+  let yes: boolean;
   try {
     const parsed = parseArgs({
       args: argv,
@@ -941,7 +1041,9 @@ async function main(argv: string[]): Promise<number> {
         "no-title": { type: "boolean" },
         pr: { type: "string" },
         "skip-checks": { type: "boolean" },
+        "no-open": { type: "boolean" },
         repo: { type: "string" },
+        yes: { type: "boolean" },
       },
     });
     positionals = parsed.positionals;
@@ -968,6 +1070,7 @@ async function main(argv: string[]): Promise<number> {
     taskOption = parsed.values.task;
     maxAgentsOption = parsed.values["max-agents"];
     skipChecks = parsed.values["skip-checks"] === true;
+    noOpen = parsed.values["no-open"] === true;
     daysOption = parsed.values.days;
     kindOption = parsed.values.kind;
     dependsOnOption = parsed.values["depends-on"];
@@ -977,6 +1080,7 @@ async function main(argv: string[]): Promise<number> {
     now = parsed.values.now === true;
     prOption = parsed.values.pr;
     repoOption = parsed.values.repo;
+    yes = parsed.values.yes === true;
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n${USAGE}`);
     return 1;
@@ -989,7 +1093,8 @@ async function main(argv: string[]): Promise<number> {
 
   let [command, ...rest] = positionals;
   if (command === undefined || help) {
-    process.stdout.write(USAGE);
+    // A fresh store (no database yet): a welcome, which opens nothing and creates nothing.
+    process.stdout.write(command === undefined && !help && !existsSync(databasePath(attnHome())) ? WELCOME : USAGE);
     return 0;
   }
 
@@ -1084,12 +1189,16 @@ async function main(argv: string[]): Promise<number> {
     let seen = new Map<number, number>();
     let withLead = new Map<number, { id: number; project: string }>();
     let leading = new Set<number>();
+    // The tasks at full permissions, started or to start so (decision 15): they carry the mark.
+    const full = new Set<number>();
     try {
       withLead = tasksWithLead(db);
       leading = leadsWaiting(db);
       tasks = listTasks(db, { all, project });
       seen = triageSeenCounts(db);
       held = listHeld(db);
+      const variables = daemonVariables();
+      for (const t of tasks) if (taskPermissions(db, t, variables).level === "full") full.add(t.id);
       anyClosed = !all && tasks.length === 0 && listTasks(db, { all: true, project }).length > 0;
       for (const t of tasks) {
         if (t.createdBy !== null && !creators.has(t.createdBy)) creators.set(t.createdBy, label(getTask(db, t.createdBy)));
@@ -1121,8 +1230,9 @@ async function main(argv: string[]): Promise<number> {
       // In Attention, but not waiting for the developer: its ask is with its lead, or it is a lead waiting for its slices.
       const its = withLead.get(t.id);
       const lead = its !== undefined ? `  (with its lead ${label(its)})` : leading.has(t.id) ? "  (waiting for its slices)" : "";
+      const mark = full.has(t.id) ? "  full permissions" : "";
       process.stdout.write(
-        `${label(t).padEnd(labelWidth)}  ${t.state.padEnd(stateWidth)}  ${type}${oneLine(taskName(t))}${from}${depends}${reason}${lead}\n`,
+        `${label(t).padEnd(labelWidth)}  ${t.state.padEnd(stateWidth)}  ${type}${oneLine(taskName(t))}${from}${depends}${reason}${lead}${mark}\n`,
       );
     }
     return 0;
@@ -1232,8 +1342,10 @@ async function main(argv: string[]): Promise<number> {
     let neededBy;
     let holders;
     let model;
+    let permissions;
     try {
       task = getTask(db, Number(id));
+      permissions = taskPermissions(db, task, daemonVariables());
       // As the daemon works it out at the run's start, with the running daemon's variables.
       model = settingValue(db, "model", { task }, daemonVariables());
       dependsOn = listDependencies(db, task.id);
@@ -1285,6 +1397,7 @@ async function main(argv: string[]): Promise<number> {
     if (task.repository !== null) lines.push(`Repository: ${task.repository}`);
     const from = model.origin.kind === "task" || model.origin.kind === "default" ? "" : ` (${originText(model.origin, "model")})`;
     lines.push(`Model: ${model.value ?? "default"}${from}`);
+    lines.push(`Permissions: ${permissionsText(permissions)}`);
     if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
     if (task.branch) lines.push(`Branch: ${task.branch}`);
     if (pullRequests.length > 0) {
@@ -1701,7 +1814,7 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (command === "config") {
-    return configCommand(rest, project, repoOption);
+    return configCommand(rest, project, repoOption, yes);
   }
 
   if (command === "doc") {
@@ -1731,6 +1844,14 @@ async function main(argv: string[]): Promise<number> {
     } finally {
       db.close();
     }
+  }
+
+  if (command === "try") {
+    if (rest.length > 0) {
+      process.stderr.write(TRY_USAGE);
+      return 1;
+    }
+    return tryAttn({ skipChecks, open: !noOpen, model });
   }
 
   if (command === "doctor") {
@@ -1879,7 +2000,7 @@ function projectCommand(args: string[], all: boolean): number {
 
 // `attn config <subcommand> ...`: the values read with the variables of the daemon
 // running on this store, which act there, and none when no daemon runs.
-function configCommand(args: string[], project: string | undefined, repo: string | undefined): number {
+async function configCommand(args: string[], project: string | undefined, repo: string | undefined, yes: boolean): Promise<number> {
   const [sub, ...words] = args;
   const arity: Record<string, number> = { list: 0, get: 1, set: 2, unset: 1 };
   if (sub === undefined || !(sub in arity) || words.length !== arity[sub]) {
@@ -1926,7 +2047,24 @@ function configCommand(args: string[], project: string | undefined, repo: string
       process.stdout.write(`${valueText(option, setting.value)} (${originText(setting.origin, key)})\n`);
     } else if (sub === "set") {
       const option = settingOption(key);
-      const stored = setSetting(db, key, value, place);
+      // A value with a warning (full permissions) is set only once it is confirmed:
+      // typed `yes` at a terminal, or --yes for a script.
+      const warning = confirmationFor(key, value);
+      let confirmed = yes;
+      if (warning !== undefined && !yes) {
+        process.stdout.write(`${warning}\n`);
+        if (!process.stdin.isTTY) {
+          process.stderr.write(`Setting ${key} to ${value.trim()} needs a confirmation: run it in a terminal, or add --yes.\n`);
+          return 1;
+        }
+        confirmed = await confirmByTyping(process.stdin, process.stdout);
+        if (!confirmed) {
+          const acting = settingValue(db, key, place, variables);
+          process.stdout.write(`Nothing changed: ${key} stays ${valueText(option, acting.value)} ${where}.\n`);
+          return 1;
+        }
+      }
+      const stored = setSetting(db, key, value, place, { confirmed });
       process.stdout.write(`Set ${key} to ${valueText(option, stored)} ${where}.\n`);
       const acting = settingValue(db, key, place, variables);
       if (acting.origin.kind === "variable") {
@@ -1942,6 +2080,7 @@ function configCommand(args: string[], project: string | undefined, repo: string
       err instanceof UnknownSettingError ||
       err instanceof SettingLevelError ||
       err instanceof SettingValueError ||
+      err instanceof ConfirmationNeededError ||
       err instanceof UnknownProjectError;
     if (!refused) throw err;
     process.stderr.write(`${err.message}\n`);

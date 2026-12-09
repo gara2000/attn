@@ -8,6 +8,21 @@ export function firstPrompt(task: { title: string | null; description: string })
   return task.title === null ? task.description : `${task.title}\n\n${task.description}`;
 }
 
+/**
+ * The line a confined agent's first prompt ends with (ADR 0013, m5): what to do when a
+ * host or a path is refused, Claude Code's own advice included.
+ */
+export const CONFINED_LINE =
+  'You run confined. When a host or a path you need is refused, ask for it by name with `ask`; Claude Code\'s advice "ask the user to add the directory with /add-dir" means the same thing here.';
+
+/**
+ * The line that follows it when the task was created in a subdirectory of its repository:
+ * a confined agent starts at its worktree's root, where git works, and is told where its task is.
+ */
+export function subdirectoryLine(subdirectory: string): string {
+  return `This task was created in the subdirectory \`${subdirectory}/\` of the repository; you start at the repository's root, where git works, so that subdirectory is where the task's work is.`;
+}
+
 // The prompt of a resumed run: the question the agent asked, then the developer's answer.
 export function resumePrompt(question: string, answer: string): string {
   return `You asked the developer:
@@ -207,3 +222,15 @@ export function outsideConflictReason(
     `${shown}${cut}`
   );
 }
+
+/** The title of the task `attn try` creates; an open task of this title in the repository is the one a second `attn try` names. */
+export const TRY_TASK_TITLE = "First look at this repository";
+
+/** The description of the task `attn try` creates: a first investigation, which changes nothing and ends with a doc and a hand-back. */
+export const TRY_TASK_DESCRIPTION = `Take a first look at this repository, for someone who has never seen it.
+Find out and say:
+- what the repository is, and what it is for;
+- how to build it and how to test it, and whether you ran them and what they printed;
+- three things worth doing next, each in a line with the reason.
+Change nothing in the repository.
+Hand back a doc \`Findings\` with the answers, and ask the developer to check it.`;

@@ -48,6 +48,9 @@
 //                         "sleepAfterMs": n      how long its action lasts in a turn that follows an interrupt
 //                         "lingers": true        it does not exit when its input is closed, only on SIGTERM,
 //                                                with code 143 as Claude Code does
+//                         "sandboxUnavailable": true  it refuses to start as Claude Code does when the sandbox its
+//                                                --settings require cannot start (doc 158, section 10): its line
+//                                                on stderr, a result line of no turn, exit 1, its prompt never taken
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -93,7 +96,31 @@ const note = (event, extra = {}) => {
 const configAt = args.indexOf("--mcp-config");
 const mcpConfig = configAt >= 0 ? readFileSync(args[configAt + 1], "utf8") : undefined;
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("ATTN_") || k.startsWith("SWITCH_")));
-note("start", { mcpConfig, env, home: existsSync(env.ATTN_HOME ?? "") ? readdirSync(env.ATTN_HOME) : null });
+// The confined settings it was given (`--settings`, parsed when it is JSON, else as given) and gh's token.
+const settingsAt = args.indexOf("--settings");
+const settingsText = settingsAt >= 0 ? args[settingsAt + 1] : undefined;
+let settings = settingsText;
+try {
+  if (settingsText !== undefined) settings = JSON.parse(settingsText);
+} catch {
+  // Kept as given.
+}
+note("start", {
+  mcpConfig,
+  env,
+  home: existsSync(env.ATTN_HOME ?? "") ? readdirSync(env.ATTN_HOME) : null,
+  settings,
+  ghToken: process.env.GH_TOKEN ?? null,
+});
+if (plan.sandboxUnavailable) {
+  const why = "the settings passed with --settings or the SDK's settings option configure the sandbox but failed validation, so none of them apply (fake). Fix them and start again";
+  process.stderr.write(`Error: sandbox required but unavailable: ${why}\n  Refusing to start without a working sandbox (see sandbox.failIfUnavailable).\n`);
+  process.stdout.write(
+    JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0, errors: [`Sandbox required but unavailable: ${why}`] }) + "\n",
+  );
+  note("end");
+  process.exit(1);
+}
 
 // The input: lines wait in `inbox` until the agent takes them.
 const inbox = [];

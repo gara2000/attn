@@ -7,8 +7,9 @@ import {
   readFileSync,
   rmSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
-import { join, resolve as resolvePath } from "node:path";
+import { join, relative, resolve as resolvePath, sep } from "node:path";
 import {
   AGENT_HOME_MARKER,
   claimNextReadyTask,
@@ -66,6 +67,8 @@ import {
   taskType,
   settingValue,
   settingVariables,
+  recordPermissions,
+  type PermissionLevel,
 } from "../core/index.js";
 import { env } from "../core/env.js";
 import { type DaemonInfo, isAlive, pagePortFrom, removeDaemonInfo, writeDaemonInfo } from "./control.js";
@@ -86,10 +89,11 @@ import {
   type ResolutionDifference,
 } from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
-import { GhError, MergeRefusedError, mergePullRequest, pullRequestStatus } from "./github.js";
+import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatus } from "./github.js";
+import { confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions } from "./instructions.js";
-import { NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
+import { CONFINED_LINE, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { askTitle, createNotifier, dismissalTitle, failureTitle } from "./notify.js";
 
@@ -120,7 +124,16 @@ export interface DaemonOptions {
   interruptMs?: number;
   /** How many times in a row an agent that ended its turn without asking is resumed before its task fails. Default 2. */
   noAskRetries?: number;
+  /** For tests only, never set by a command: replaces the settings string of a confined run, to show that a bad one is not launched. */
+  confinedSettingsText?: (built: string) => string;
 }
+
+/** What Claude Code says on standard error when its sandbox cannot start (doc 158, section 10). */
+const SANDBOX_UNAVAILABLE = "sandbox required but unavailable";
+
+/** Why a confined task failed when Claude Code's sandbox could not start (ADR 0013, m9). */
+export const SANDBOX_UNAVAILABLE_REASON =
+  "confinement could not start: Claude Code says its sandbox is unavailable (its message is in the task's log); on Linux, install bubblewrap and socat, or choose full permissions with attn config set permissions full";
 
 export interface Daemon {
   /** The port of the agent tool endpoint on 127.0.0.1. */
@@ -507,9 +520,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // The task's GitHub repository, learnt from origin's address at each run's start,
     // before its settings are read, so a repository's values act from its first start.
     // Recorded when found; a directory with no GitHub remote keeps what was recorded.
+    let remote: string | undefined;
     if (task.dir !== null && isDirectory(dir)) {
       const repo = await repositoryOf(dir);
       const url = repo === undefined ? undefined : await originUrl(repo.root);
+      remote = url;
       const name = url === undefined ? undefined : repositoryFromRemote(url);
       if (name !== undefined && name !== task.repository) {
         recordRepository(db, task.id, name);
@@ -520,15 +535,52 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // Worked out at each run's start from the store (settingValue's order), ATTN_MODEL (else SWITCH_MODEL)
     // replacing the user's stored model: a value set since acts with no restart.
     const model = settingValue(db, "model", { task }, settingVariables(process.env)).value as string | null;
+    // The permission level (ADR 0013, m4, m6): the one recorded at the task's first start;
+    // full for a run that continues a session started before levels were recorded; else,
+    // this being its first start, the setting's, recorded now for every later run.
+    let level: PermissionLevel;
+    if (task.permissions !== null) level = task.permissions;
+    else if (continues) level = "full";
+    else {
+      level = settingValue(db, "permissions", { task }, settingVariables(process.env)).value as PermissionLevel;
+      recordPermissions(db, task.id, level);
+      task.permissions = level;
+    }
     const messages = kept.length > 0 ? `, with ${kept.length} message(s)` : "";
     say(`Task ${task.id}: doing (${how}${messages}) in ${dir}${model ? ` on model ${model}` : ""}`);
     if (!isDirectory(dir)) {
       fail(task.id, `working directory not found: ${dir}`);
       return;
     }
-    const place: Place | undefined =
+    let place: Place | undefined =
       task.dir === null ? { cwd: dir, worktree: false, branch: null } : await workingDirectory(task, dir);
     if (place === undefined) return;
+    // A confined run's settings, read from the machine at each launch, and gh's token.
+    // A task that is confined never runs unconfined: a settings string that cannot be
+    // built or checked fails it, and no agent starts (m9).
+    let confinement: Confinement | undefined;
+    if (level === "confined") {
+      try {
+        const machine = await readMachine({ agentHome: agentHomeOf(task.id), remote });
+        const built = settingsText(confinedSettings(machine));
+        const settings = settingsText(options.confinedSettingsText ? options.confinedSettingsText(built) : built);
+        confinement = { settings, ghToken: await ghToken() };
+      } catch (err) {
+        fail(task.id, `confinement: ${(err as Error).message}; the agent was not started`);
+        return;
+      }
+      // A task created in a subdirectory of its repository starts, confined, at its
+      // worktree's root: Claude Code opens a linked worktree's shared `.git` only for an
+      // agent started there, so git fails anywhere below it. Its first prompt names the subdirectory.
+      if (place.worktree) {
+        const root = task.worktree ?? join(home, "worktrees", `task-${task.id}`);
+        const below = relative(root, place.cwd);
+        if (below !== "") {
+          confinement.subdirectory = below.split(sep).join("/");
+          place = { ...place, cwd: root };
+        }
+      }
+    }
     if (stopping) {
       // No agent ran: a first start begins again from the description.
       interrupt(task.id, { forgetSession: !continues });
@@ -551,7 +603,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             ? leadAnswerPrompt(resume.question, resume.answer, resume.answeredBy)
             : resumePrompt(resume.question, resume.answer)
           : !retry
-            ? firstPrompt(task)
+            ? confinement !== undefined
+              ? [firstPrompt(task), CONFINED_LINE, ...(confinement.subdirectory !== undefined ? [subdirectoryLine(confinement.subdirectory)] : [])].join("\n\n")
+              : firstPrompt(task)
             : afterPause
               ? ""
               : RETRY_PROMPT,
@@ -559,7 +613,19 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       // knows of no pause: both are plain.
       inPrompt: afterPause ? kept.map((m) => ({ ...m, urgent: false, resumes: m.resumes && continues })) : [],
       kept: afterPause ? [] : kept,
+      confinement,
     });
+  }
+
+  // The agent's own home, a throwaway directory (see run).
+  const agentHomeOf = (id: number) => join(home, "runs", `task-${id}.home`);
+
+  /** A confined run's `--settings` string, checked, and the token gh gets in it, when gh is logged in. */
+  interface Confinement {
+    settings: string;
+    ghToken?: string;
+    /** The subdirectory of the worktree the task was created in, `pkg/app`, when it was not its root: the agent starts at the root. */
+    subdirectory?: string;
   }
 
   // One agent process: where and as what it runs, and what it is given.
@@ -577,6 +643,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     inPrompt: readonly KeptMessage[];
     /** The developer's messages written after the prompt. */
     kept: readonly KeptMessage[];
+    /** Present when the run is confined; absent, it runs with full permissions, as before confinement. */
+    confinement?: Confinement;
   }
 
   // A message as the agent gets it when its action is stopped for one that is urgent,
@@ -584,7 +652,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const cutInText = (m: KeptMessage) =>
     m.resumes ? pauseMessage(m.body) : m.urgent ? urgentMessage(m.body) : contextMessage(m.body);
 
-  function run({ task, dir, place, model, sessionId, continues, opening, inPrompt, kept }: Run): void {
+  function run({ task, dir, place, model, sessionId, continues, opening, inPrompt, kept, confinement }: Run): void {
     const { cwd } = place;
     const { resume } = task;
     const prompt = [opening, ...inPrompt.map(cutInText)].filter((t) => t !== "").join("\n\n");
@@ -603,6 +671,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       { mode: 0o600 },
     );
     const args = ["-p", ...CHANNEL_ARGS, "--dangerously-skip-permissions"];
+    // Confined (ADR 0013): the sandbox's settings, on every run, resumed ones included, and only attn's tools.
+    if (confinement !== undefined) args.push("--settings", confinement.settings, "--strict-mcp-config");
     if (model) args.push("--model", model);
     // The same text on every run of the task: its type's routine.
     args.push("--append-system-prompt", agentInstructions(task.type, place.branch, place.worktree), "--mcp-config", mcpConfig);
@@ -610,7 +680,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
 
     // The agent never gets the live data: its home is a directory of its own, which the
     // CLI refuses, and nothing it inherits reaches this daemon (its list of daemons, its port).
-    const agentHome = join(home, "runs", `task-${task.id}.home`);
+    const agentHome = agentHomeOf(task.id);
     rmSync(agentHome, { recursive: true, force: true });
     mkdirSync(join(agentHome, "daemons"), { recursive: true });
     writeFileSync(join(agentHome, AGENT_HOME_MARKER), "An agent's home: use the MCP tools, not the attn command.\n");
@@ -635,9 +705,25 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             [`SWITCH_${name}`, value],
           ]),
         ),
+        // gh's token, its keychain being out of a confined agent's reach (decision 17).
+        ...(confinement?.ghToken !== undefined ? { GH_TOKEN: confinement.ghToken } : {}),
       },
-      stdio: ["pipe", "pipe", logFd],
+      // A confined run's standard error is read as well as logged, for a sandbox that cannot start.
+      stdio: ["pipe", "pipe", confinement !== undefined ? "pipe" : logFd],
     });
+    let stderrTail = "";
+    child.stderr?.on("data", (chunk: Buffer) => {
+      try {
+        writeSync(logFd, chunk);
+      } catch {
+        // The run is over and its log closed: a process of its own still writes.
+      }
+      stderrTail = (stderrTail + chunk.toString("utf8")).slice(-8192);
+    });
+    child.stderr?.on("error", () => undefined);
+    // Claude Code refused to start without its sandbox: exit status 1 and its line on standard error.
+    const sandboxFailure = (code: number | null): string | undefined =>
+      confinement !== undefined && code === 1 && stderrTail.toLowerCase().includes(SANDBOX_UNAVAILABLE) ? SANDBOX_UNAVAILABLE_REASON : undefined;
     // Recorded so the next daemon can stop this agent if this one dies without doing so.
     const runPidFile = join(home, "runs", `task-${task.id}.pid`);
     if (child.pid !== undefined) writeFileSync(runPidFile, `${child.pid}\n${sessionId}\n`);
@@ -801,9 +887,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       // `close`, not `exit`: the output is read to its end first, so the result line
       // of a process that exits right after writing it is not missed. A process of
       // the agent's own that kept the output open must not hold the run, though.
-      child.on("close", (code, signal) => end(() => describeEnd(result, stopped, code, signal)));
+      child.on("close", (code, signal) => end(() => sandboxFailure(code) ?? describeEnd(result, stopped, code, signal)));
       child.on("exit", (code, signal) => {
-        timers.push(setTimeout(() => end(() => describeEnd(result, stopped, code, signal)), 1000));
+        timers.push(setTimeout(() => end(() => sandboxFailure(code) ?? describeEnd(result, stopped, code, signal)), 1000));
       });
     });
     // The run that takes over from an agent whose action could not be stopped. Its
@@ -826,6 +912,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         opening: !promptTaken ? opening : (unasked ?? (messages.length > 0 ? "" : RETRY_PROMPT)),
         inPrompt: messages,
         kept: [],
+        confinement,
       });
     };
     agents.set(task.id, agent);

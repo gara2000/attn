@@ -131,6 +131,7 @@ import {
   UnknownSettingError,
   SettingLevelError,
   SettingValueError,
+  ConfirmationNeededError,
   type SettingOption,
   type SettingValue,
 } from "../core/index.js";
@@ -855,6 +856,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof UnknownSettingError ||
     err instanceof SettingLevelError ||
     err instanceof SettingValueError ||
+    err instanceof ConfirmationNeededError ||
     err instanceof TaskNameError
   ) {
     return 400;
