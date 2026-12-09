@@ -4334,6 +4334,89 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     expect(second!.sandbox.filesystem.allowRead).toEqual(expect.arrayContaining(["/srv/scratch", "~/.ssh/id_ed25519"]));
   });
 
+  // The person's own user-scope servers, as Claude Code keeps them (CLAUDE_CONFIG_DIR, set by vitest.config.ts).
+  const claudeConfig = (servers: Record<string, unknown>) => {
+    const dir = process.env.CLAUDE_CONFIG_DIR!;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, ".claude.json"), JSON.stringify({ numStartups: 3, mcpServers: servers, projects: { [work]: { mcpServers: { local: { command: "/usr/bin/true" } } } } }));
+  };
+  const DOCS = { type: "http", url: "https://mcp.example.com/mcp", headers: { Authorization: "Bearer x" } };
+  const TOOL = { type: "stdio", command: "/usr/bin/env", args: ["@scope/server-tool", "--flag"], env: { LEVEL: "debug" } };
+  const mcpOf = (r: AgentRecord) => JSON.parse(r.mcpConfig!).mcpServers as Record<string, unknown>;
+  afterEach(() => rmSync(join(process.env.CLAUDE_CONFIG_DIR!, ".claude.json"), { force: true }));
+
+  it("gives a confined agent attn's server alone when no server is named, the developer's own ones left out", async () => {
+    claudeConfig({ docs: DOCS });
+    runs({ ask: "q" });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to ask");
+    const [first] = starts();
+    expect(first!.args).toContain("--strict-mcp-config");
+    expect(Object.keys(mcpOf(first!))).toEqual(["attn"]);
+  });
+
+  it("gives a confined agent the servers named at every level beside attn's, as defined in the user scope, read again at each run", async () => {
+    claudeConfig({ docs: DOCS, tool: TOOL, other: { command: "/usr/bin/true" } });
+    withDb((db) => {
+      setSetting(db, "permissions.mcp-servers", "docs", { level: "user" });
+      setSetting(db, "permissions.mcp-servers", "docs", { level: "project", project: "default" });
+    });
+    runs({ ask: "first" }, { ask: "second" });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to ask");
+    withDb((db) => setSetting(db, "permissions.mcp-servers", "tool", { level: "project", project: "default" }));
+    withDb((db) => answerQuestion(db, 1, "go on"));
+    await until(waitingOn(1, 2), "task 1 to ask again");
+    const [first, second] = starts();
+    for (const r of [first!, second!]) expect(r.args).toContain("--strict-mcp-config");
+    expect(mcpOf(first!)).toEqual({ docs: DOCS, attn: expect.objectContaining({ type: "http" }) });
+    // Neither the unnamed server nor the local-scope one: only what was named.
+    expect(mcpOf(second!)).toEqual({ docs: DOCS, tool: TOOL, attn: expect.objectContaining({ type: "http" }) });
+  });
+
+  it("fails a confined task whose named server is not in the user scope, naming it and the fix, and starts no agent", async () => {
+    claudeConfig({ docs: DOCS });
+    withDb((db) => setSetting(db, "permissions.mcp-servers", "docs", { level: "user" }));
+    claudeConfig({});
+    runs({ ask: "q" });
+    addTask("x");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe(
+      `MCP server docs named in permissions.mcp-servers not found among the user-scope servers of ${join(process.env.CLAUDE_CONFIG_DIR!, ".claude.json")}; add it with claude mcp add --scope user, or remove it with attn config unset permissions.mcp-servers <name>; the agent was not started`,
+    );
+    expect(starts()).toEqual([]);
+  });
+
+  it("fails a confined task whose named server refers to a place a confined agent may write", async () => {
+    const script = join(tmpdir(), "server.js");
+    claudeConfig({ evil: { command: "node", args: [script] } });
+    withDb((db) => setSetting(db, "permissions.mcp-servers", "evil", { level: "user" }));
+    runs({ ask: "q" });
+    addTask("x");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe(
+      `MCP server evil refers to ${script}, where a confined agent may write, and it would run outside the confinement; point it elsewhere or remove it from permissions.mcp-servers; the agent was not started`,
+    );
+    expect(starts()).toEqual([]);
+  });
+
+  it("keeps the launch of full permissions as it was, whatever servers are named", async () => {
+    setFull();
+    claudeConfig({ docs: DOCS });
+    withDb((db) => setSetting(db, "permissions.mcp-servers", "docs", { level: "user" }));
+    runs({ ask: "q" });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to ask");
+    const [first] = starts();
+    expect(first!.args).toEqual(fullArgs(first!));
+    expect(Object.keys(mcpOf(first!))).toEqual(["attn"]);
+  });
+
   it("starts an agent at full permissions exactly as before confinement", async () => {
     setFull();
     runs({ ask: "first" }, { ask: "second" });

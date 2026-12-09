@@ -37,6 +37,8 @@ export const nodeTests = {
     // Its daemons never enter the developer's list of them (attn status --all).
     ATTN_DAEMONS_DIR: join(runDir, "entries"),
     TMPDIR: tmp,
+    // Claude Code's own configuration (its user-scope MCP servers, src/core/claude-servers.ts) is read from here, never the developer's ~/.claude.json.
+    CLAUDE_CONFIG_DIR: join(runDir, "claude"),
     NODE_OPTIONS: recordDaemon,
   },
   globalSetup: [join(import.meta.dirname, "test", "global-setup.ts")],

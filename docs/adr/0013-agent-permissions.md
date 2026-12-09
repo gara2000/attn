@@ -215,13 +215,22 @@ Why: it matches "a machine with real projects and credentials"; a list of known 
 
 Extends to: `~/.switch` (the live store) and `~/.claude` credentials, unreadable to shell commands.
 
-### 4. A confined agent gets only Switch's tools; a setting keeps the person's own MCP servers
+### 4. A confined agent gets only Switch's tools, and the MCP servers the person names
 
 Why hidden: those servers run outside the sandbox with full access, a way out and a way in.
 
-The developer chose the setting over "hidden, no setting" (the lead's recommendation), so that people who rely on their servers can keep them, knowingly.
+Revised on 10 Dec 2026 (task business#176, the Brief's decision 27).
+The setting first chosen (`permissions.own-tools`, dropping `--strict-mcp-config` at `kept`) was not built: slice E found that without the flag Claude Code loads a `.mcp.json` from the working directory, which a confined agent can write, so the agent could start any command outside the sandbox on its next run.
 
-At full permissions the person's servers are kept, as today.
+What holds instead:
+
+- Every confined run keeps `--strict-mcp-config`.
+- The daemon passes, beside Switch's own server, the servers named in the list `permissions.mcp-servers` (user, project and repository levels, adding up as decision 11 says), and nothing else.
+- An entry is the name of a user-scope server of the person's Claude Code configuration, the top-level `mcpServers` of `~/.claude.json`, which the daemon reads at each run; no confined agent can write that file.
+- A named server not found, or one whose definition points where a confined agent may write, fails the task.
+- Setting an entry says, in one line, that the server runs outside the confinement with full access; no confirmation.
+
+At full permissions the person's servers are kept, as today, and the list is not used.
 
 ### 5. A built-in list of hosts: GitHub and the common package registries, plus localhost; the rest refused until allowed
 
@@ -257,7 +266,7 @@ ADR 0011's Linux run (one-command-install#150) gains one line, added by the deve
 
 - The setting `permissions`, values `confined` (default) and `full`.
 - The lists `permissions.hosts`, `permissions.read`, `permissions.write`.
-- `permissions.own-tools`, values `hidden` (default) and `kept`.
+- `permissions.mcp-servers`, a list of the person's own user-scope MCP servers by name (decision 4, as revised).
 
 ### 11. Lists add up across levels
 
@@ -265,7 +274,7 @@ A host or path allowed for the user, the project or the repository is allowed, w
 
 Why: replacing would silently drop what was allowed everywhere.
 
-It differs, for lists only, from ADR 0012's decision 7 (the most specific level wins), which still holds for `permissions` and `permissions.own-tools`.
+It differs, for lists only, from ADR 0012's decision 7 (the most specific level wins), which still holds for `permissions`.
 
 ### 12. Slice C adds a schema step and a file
 
@@ -385,7 +394,7 @@ Known limits, stated in the README by slice C and here:
 
 - A confined agent can push and call `gh` wherever the person's login reaches.
 - Inside its worktree it does anything.
-- The person's own hooks, and their MCP servers when kept, run outside the confinement.
+- The person's own hooks, and the MCP servers they name, run outside the confinement.
 - Claude Code's WebFetch reads any page.
 - A refusal the agent worked around is only in the task's log.
 
@@ -394,7 +403,7 @@ Other consequences:
 - Unknown hosts and unusual toolchain paths fail until allowed.
 - A host allowed while a task works acts at its next run: a message sent to a working agent does not restart it.
 - Confinement is checked on macOS and not yet on Linux, until one-command-install#150 does.
-- ADR 0012 gains entries: `permissions`, `permissions.hosts`, `permissions.read`, `permissions.write`, `permissions.own-tools`.
+- ADR 0012 gains entries: `permissions`, `permissions.hosts`, `permissions.read`, `permissions.write`, `permissions.mcp-servers`.
 - The store gains one nullable column on `tasks`, and the daemon one file, `src/daemon/confinement.ts`.
 
 Unknowns and assumptions:
@@ -415,7 +424,7 @@ Unknowns and assumptions:
 - **m2. WebFetch and WebSearch stay available** to a confined agent: they read pages, outside the shell sandbox; what a page can make the agent do is limited by the walls.
 - **m3. The agent's escape is off** (`allowUnsandboxedCommands: false`), which also stops a repository's own `.claude` settings from widening the walls.
 - **m4. A task keeps the level it started with**, recorded at its first start; a change of the setting acts on tasks that start after it.
-  The lists of hosts and paths, and `permissions.own-tools`, are read at every run (decision 6 needs it).
+  The lists of hosts, paths and MCP servers are read at every run (decision 6 needs it).
 - **m5. What a confined agent is told** is one line in its first prompt, in `src/daemon/messages.ts` (as ADR 0012's decision 9 does for the plan rule), not in the instruction text.
   It says that the agent runs confined, and that a refused host or path is asked for by name with `ask`.
 - **m6. A task that started before the upgrade** has no level recorded and keeps full permissions for its later runs.
