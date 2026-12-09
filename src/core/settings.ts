@@ -36,8 +36,6 @@ export interface SettingOption {
   choices?: readonly string[];
   /** A value that is set only once its warning has been confirmed (`setSetting`'s `confirmed`). */
   confirm?: { value: SettingStored; warning: string };
-  /** One line said after a value is set, with no confirmation (`config set` prints it). */
-  notice?: { value: SettingStored; text: string };
   /** What acts when the value is set nowhere; null: nothing attn chooses (`defaultText` says what then). */
   default: SettingStored | null;
   /** How the default is shown when it is null. */
@@ -55,10 +53,6 @@ export interface SettingOption {
 }
 
 const MODEL_DEFAULT = "Claude Code's default";
-
-/** Said when `permissions.own-tools` is set to `kept` (ADR 0013, decision 4). */
-export const OWN_TOOLS_NOTICE =
-  "Your own MCP servers will run outside the confinement, with your full access: only attn's tools were hidden from a confined agent.";
 
 /** What is said before full permissions are set, and confirmed (ADR 0013, decision 14); the page shows the same words. */
 export const FULL_PERMISSIONS_WARNING =
@@ -127,16 +121,6 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     levels: ["user", "repository", "project"],
     confirm: { value: "full", warning: FULL_PERMISSIONS_WARNING },
     about: "How agents run: confined to their task's worktree, or with full permissions",
-  },
-  {
-    key: "permissions.own-tools",
-    kind: "choice",
-    choices: ["hidden", "kept"],
-    default: "hidden",
-    defaultText: "hidden",
-    levels: ["user", "repository", "project"],
-    notice: { value: "kept", text: OWN_TOOLS_NOTICE },
-    about: "Whether a confined agent keeps your own MCP servers (they run outside the confinement)",
   },
 ];
 
@@ -554,20 +538,9 @@ export function taskPermissions(
   return { level: setting.value as PermissionLevel, source: { kind: "setting", origin: setting.origin } };
 }
 
-/** Whether a confined agent keeps the person's own MCP servers: the setting, read at each run (m4). */
-export function ownToolsKept(db: DatabaseSync, task: SettingTask, variables: Record<string, string> = {}): boolean {
-  return settingValue(db, "permissions.own-tools", { task }, variables).value === "kept";
-}
-
 /** How `task show` says it: `confined`, `full (started before confinement)`, `full (project demo)`. */
 export function permissionsText(p: TaskPermissions): string {
   if (p.source.kind === "before") return `${p.level} (started before confinement)`;
   if (p.source.kind === "setting" && p.source.origin.kind !== "default") return `${p.level} (${originText(p.source.origin, "permissions")})`;
   return p.level;
-}
-
-/** The line said after `key` is set to `text`, when its option has one for that value; else undefined. */
-export function noticeFor(key: string, text: string): string | undefined {
-  const option = settingOption(key);
-  return option.notice !== undefined && checkValue(option, text) === option.notice.value ? option.notice.text : undefined;
 }

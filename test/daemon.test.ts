@@ -4311,39 +4311,6 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     expect(permissionsOf(1)).toBe("confined");
   });
 
-  it("keeps the person's own MCP servers when permissions.own-tools is kept: no --strict-mcp-config, read again at each run, the most specific level winning", async () => {
-    withDb((db) => {
-      setSetting(db, "permissions.own-tools", "kept", { level: "user" });
-      setSetting(db, "permissions.own-tools", "hidden", { level: "project", project: "default" });
-    });
-    runs({ ask: "first" }, { ask: "second" }, { ask: "third" });
-    addTask("x");
-    await start();
-    await until(waitingOn(1, 1), "task 1 to ask");
-    // The project's hidden wins over the user's kept.
-    expect(starts()[0]!.args).toContain("--strict-mcp-config");
-    withDb((db) => setSetting(db, "permissions.own-tools", "kept", { level: "project", project: "default" }));
-    withDb((db) => answerQuestion(db, 1, "go on"));
-    await until(waitingOn(1, 2), "task 1 to ask again");
-    const second = starts()[1]!;
-    expect(second.args).toContain("--settings");
-    expect(second.args).not.toContain("--strict-mcp-config");
-    withDb((db) => setSetting(db, "permissions.own-tools", "hidden", { level: "project", project: "default" }));
-    withDb((db) => answerQuestion(db, 1, "again"));
-    await until(waitingOn(1, 3), "task 1 to ask a third time");
-    expect(starts()[2]!.args).toContain("--strict-mcp-config");
-  });
-
-  it("changes nothing at full permissions whatever permissions.own-tools says", async () => {
-    setFull();
-    withDb((db) => setSetting(db, "permissions.own-tools", "hidden", { level: "user" }));
-    runs({ ask: "q" });
-    addTask("x");
-    await start();
-    await until(waitingOn(1, 1), "task 1 to ask");
-    expect(starts()[0]!.args).toEqual(fullArgs(starts()[0]!));
-  });
-
   it("starts an agent at full permissions exactly as before confinement", async () => {
     setFull();
     runs({ ask: "first" }, { ask: "second" });

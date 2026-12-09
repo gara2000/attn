@@ -1,0 +1,1 @@
+- 2026-12-09 — A confined agent gets only attn's tools and no option keeps your own MCP servers (`permissions.own-tools` is not built; full permissions keeps them), reversing the second half of ADR 0013's decision 4, because hidden alone is enough until someone asks for the option.

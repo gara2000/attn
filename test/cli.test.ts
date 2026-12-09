@@ -3096,16 +3096,15 @@ describe("config", () => {
           "agents.max               10                     default\n" +
           "keep-awake               on                     default\n" +
           "page.conversation-order  newest                 default\n" +
-          "permissions              confined               default\n" +
-          "permissions.own-tools    hidden                 default\n",
+          "permissions              confined               default\n",
       ),
     );
     run("project", "add", "demo");
     expect(run("config", "set", "model", "sonnet")).toEqual(ok("Set model to sonnet for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                  sonnet    user\npermissions            confined  default\npermissions.own-tools  hidden    default\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model        sonnet    user\npermissions  confined  default\n"));
     expect(run("config", "set", "model", "opus", "--project", "demo")).toEqual(ok("Set model to opus for project demo.\n"));
     expect(run("config", "set", "model.designer", "opus")).toEqual(ok("Set model.designer to opus for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                  opus      project demo\npermissions            confined  default\npermissions.own-tools  hidden    default\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model        opus      project demo\npermissions  confined  default\n"));
     expect(run("config", "get", "model", "--project", "demo")).toEqual(ok("opus (project demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("sonnet (user)\n"));
     expect(run("config", "list").out).toContain("model.designer           opus              user\n");
@@ -3113,7 +3112,7 @@ describe("config", () => {
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake, page.conversation-order, permissions, permissions.own-tools.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake, page.conversation-order, permissions.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(
@@ -3164,22 +3163,6 @@ describe("config", () => {
     expect((await ask(null)).answer).toBe(false);
   });
 
-  it("sets permissions.own-tools with one line and no confirmation; task show says when a confined task keeps your servers", () => {
-    run("project", "add", "demo");
-    run("task", "create", "--type", "investigator", "--project", "demo", "t1");
-    run("task", "create", "--type", "investigator", "--project", "default", "t2");
-    expect(run("config", "get", "permissions.own-tools").out).toBe("hidden (default)\n");
-    expect(run("task", "show", "1").out).not.toContain("Own tools");
-    const set = run("config", "set", "permissions.own-tools", "kept", "--project", "demo");
-    expect(set.out).toBe(
-      "Set permissions.own-tools to kept for project demo.\n" +
-        "Your own MCP servers will run outside the confinement, with your full access: only attn's tools were hidden from a confined agent.\n",
-    );
-    expect(run("task", "show", "1").out).toContain("\nOwn tools: kept (your MCP servers run outside the confinement)\n");
-    expect(run("task", "show", "2").out).not.toContain("Own tools");
-    expect(run("config", "set", "permissions.own-tools", "hidden", "--project", "demo").out).not.toContain("outside the confinement");
-  });
-
   it("shows the level a task runs at in task show, and marks a task at full permissions in task list", () => {
     run("project", "add", "demo");
     for (let i = 1; i <= 4; i++) run("task", "create", "--type", "investigator", "--project", i === 1 ? "default" : "demo", `t${i}`);
@@ -3226,7 +3209,7 @@ describe("config", () => {
 
   it("sets, reads, lists and unsets a value for a repository, named in lower case", () => {
     expect(run("config", "set", "model", "opus", "--repo", "Acme/Demo")).toEqual(ok("Set model to opus for repository acme/demo.\n"));
-    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model                  opus      repository acme/demo\npermissions            confined  default\npermissions.own-tools  hidden    default\n"));
+    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model        opus      repository acme/demo\npermissions  confined  default\n"));
     expect(run("config", "get", "model", "--repo", "acme/demo")).toEqual(ok("opus (repository acme/demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("Claude Code's default (default)\n"));
     expect(run("config", "unset", "model", "--repo", "acme/demo")).toEqual(ok("Unset model for repository acme/demo.\n"));

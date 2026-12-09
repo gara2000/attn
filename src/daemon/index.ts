@@ -66,7 +66,6 @@ import {
   type Task,
   taskType,
   settingValue,
-  ownToolsKept,
   settingVariables,
   recordPermissions,
   type PermissionLevel,
@@ -565,11 +564,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         const machine = await readMachine({ agentHome: agentHomeOf(task.id), remote });
         const built = settingsText(confinedSettings(machine));
         const settings = settingsText(options.confinedSettingsText ? options.confinedSettingsText(built) : built);
-        confinement = {
-          settings,
-          ghToken: await ghToken(),
-          ownTools: ownToolsKept(db, task, settingVariables(process.env)),
-        };
+        confinement = { settings, ghToken: await ghToken() };
       } catch (err) {
         fail(task.id, `confinement: ${(err as Error).message}; the agent was not started`);
         return;
@@ -629,8 +624,6 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   interface Confinement {
     settings: string;
     ghToken?: string;
-    /** Whether the person's own MCP servers are kept (`permissions.own-tools`, read at this launch); else only attn's tools. */
-    ownTools?: boolean;
     /** The subdirectory of the worktree the task was created in, `pkg/app`, when it was not its root: the agent starts at the root. */
     subdirectory?: string;
   }
@@ -679,9 +672,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     );
     const args = ["-p", ...CHANNEL_ARGS, "--dangerously-skip-permissions"];
     // Confined (ADR 0013): the sandbox's settings, on every run, resumed ones included, and only attn's tools.
-    if (confinement !== undefined) args.push("--settings", confinement.settings);
-    // Only attn's tools, unless the person keeps their own (permissions.own-tools); at full permissions they are kept.
-    if (confinement !== undefined && confinement.ownTools !== true) args.push("--strict-mcp-config");
+    if (confinement !== undefined) args.push("--settings", confinement.settings, "--strict-mcp-config");
     if (model) args.push("--model", model);
     // The same text on every run of the task: its type's routine.
     args.push("--append-system-prompt", agentInstructions(task.type, place.branch, place.worktree), "--mcp-config", mcpConfig);
