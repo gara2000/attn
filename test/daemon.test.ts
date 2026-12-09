@@ -2191,6 +2191,7 @@ describe("daemon and pull requests", () => {
         const reason = "checks on acme/widgets#1 have not finished 5 minutes after it reached the head of its queue, at abc1234 (ci)";
         await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
         expect(linesOf(1).at(-1)).toBe(`Approval dismissed: ${reason}`);
+        await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
       });
 
       it("dismisses nothing when gh itself fails to merge: said once, and merged once gh works", async () => {
