@@ -131,6 +131,11 @@ import {
   UnknownSettingError,
   unsetSetting,
   valueText,
+  listEntries as listSettingEntries,
+  addedPermissions,
+  entriesText,
+  EntryPresentError,
+  EntryAbsentError,
 } from "./core/index.js";
 import {
   daemonLogPath,
@@ -297,9 +302,14 @@ const USAGE = `Usage:
                                   project); it acts from its next use, with no
                                   restart. Options: ${SETTING_OPTIONS.map((o) => o.key).join(", ")}
                                   (permissions full asks you to type yes after
-                                  its warning; --yes confirms for a script)
-  attn config unset <key> [--project <name>]
-                                  Remove a value you set: the next level's acts
+                                  its warning; --yes confirms for a script).
+                                  For a list (permissions.hosts, permissions.read,
+                                  permissions.write), set ADDS one entry to the
+                                  level's list, keeping the others
+  attn config unset <key> [<entry>] [--project <name>]
+                                  Remove a value you set: the next level's acts.
+                                  For a list, <entry> removes that one entry;
+                                  without it, the level's whole list goes
   attn doctor                   Check what attn needs (Node 24, git, claude and
                                   its login, gh and its login): one line each,
                                   exit 1 when a blocking one fails
@@ -412,7 +422,9 @@ const CONFIG_USAGE = `Usage:
   attn config list [--repo <owner/repo> | --project <name>]
   attn config get <key> [--repo <owner/repo> | --project <name>]
   attn config set <key> <value> [--repo <owner/repo> | --project <name>] [--yes]
-  attn config unset <key> [--repo <owner/repo> | --project <name>]
+  attn config unset <key> [<entry>] [--repo <owner/repo> | --project <name>]
+For a list (permissions.hosts, permissions.read, permissions.write), set adds one
+entry to the level's list and unset <key> <entry> removes one.
 `;
 const STATS_USAGE = `Usage: attn stats [--days <n>] [--project <name>]\n`;
 
@@ -1343,9 +1355,11 @@ async function main(argv: string[]): Promise<number> {
     let holders;
     let model;
     let permissions;
+    let added;
     try {
       task = getTask(db, Number(id));
       permissions = taskPermissions(db, task, daemonVariables());
+      added = addedPermissions(db, task);
       // As the daemon works it out at the run's start, with the running daemon's variables.
       model = settingValue(db, "model", { task }, daemonVariables());
       dependsOn = listDependencies(db, task.id);
@@ -1398,6 +1412,12 @@ async function main(argv: string[]): Promise<number> {
     const from = model.origin.kind === "task" || model.origin.kind === "default" ? "" : ` (${originText(model.origin, "model")})`;
     lines.push(`Model: ${model.value ?? "default"}${from}`);
     lines.push(`Permissions: ${permissionsText(permissions)}`);
+    // What a confined run adds to the built-in lists, as its next run reads them.
+    if (permissions.level === "confined") {
+      if (added.hosts.length > 0) lines.push(`  Hosts added: ${entriesText(added.hosts)}`);
+      if (added.read.length > 0) lines.push(`  Readable added: ${entriesText(added.read)}`);
+      if (added.write.length > 0) lines.push(`  Writable added: ${entriesText(added.write)}`);
+    }
     if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
     if (task.branch) lines.push(`Branch: ${task.branch}`);
     if (pullRequests.length > 0) {
@@ -2002,8 +2022,8 @@ function projectCommand(args: string[], all: boolean): number {
 // running on this store, which act there, and none when no daemon runs.
 async function configCommand(args: string[], project: string | undefined, repo: string | undefined, yes: boolean): Promise<number> {
   const [sub, ...words] = args;
-  const arity: Record<string, number> = { list: 0, get: 1, set: 2, unset: 1 };
-  if (sub === undefined || !(sub in arity) || words.length !== arity[sub]) {
+  const arity: Record<string, number[]> = { list: [0], get: [1], set: [2], unset: [1, 2] };
+  if (sub === undefined || !(sub in arity) || !arity[sub]!.includes(words.length)) {
     process.stderr.write(CONFIG_USAGE);
     return 1;
   }
@@ -2012,6 +2032,7 @@ async function configCommand(args: string[], project: string | undefined, repo: 
     return 1;
   }
   const [key, value] = words as [string, string];
+  const entry = words[1];
   let place: SettingPlace;
   let where: string;
   try {
@@ -2035,16 +2056,22 @@ async function configCommand(args: string[], project: string | undefined, repo: 
   try {
     const variables = daemonVariables();
     if (sub === "list") {
-      const rows = listSettings(db, place, variables).map(({ option, setting }) => [
-        option.key,
-        valueText(option, setting.value),
-        originText(setting.origin, option.key),
-      ]);
+      // A list: one row per entry, with the level it comes from (lists add up across levels).
+      const rows = listSettings(db, place, variables).flatMap(({ option, setting }) => {
+        const entries = option.kind === "list" ? listSettingEntries(db, option.key, place) : [];
+        if (entries.length > 0) return entries.map((e) => [option.key, e.entry, originText(e.origin, option.key)]);
+        return [[option.key, valueText(option, setting.value), originText(setting.origin, option.key)]];
+      });
       process.stdout.write(table(rows));
     } else if (sub === "get") {
       const option = settingOption(key);
       const setting = settingValue(db, key, place, variables);
-      process.stdout.write(`${valueText(option, setting.value)} (${originText(setting.origin, key)})\n`);
+      const entries = option.kind === "list" ? listSettingEntries(db, key, place) : [];
+      if (entries.length > 0) {
+        process.stdout.write(entries.map((e) => `${e.entry} (${originText(e.origin, key)})\n`).join(""));
+      } else {
+        process.stdout.write(`${valueText(option, setting.value)} (${originText(setting.origin, key)})\n`);
+      }
     } else if (sub === "set") {
       const option = settingOption(key);
       // A value with a warning (full permissions) is set only once it is confirmed:
@@ -2065,14 +2092,22 @@ async function configCommand(args: string[], project: string | undefined, repo: 
         }
       }
       const stored = setSetting(db, key, value, place, { confirmed });
+      if (option.kind === "list") {
+        // set adds to a list: said in so many words, with what the level's list now holds.
+        const added = (stored as string[]).at(-1)!;
+        process.stdout.write(`Added ${added} to ${key} ${where}; it now holds: ${(stored as string[]).join(", ")}.\n`);
+        process.stdout.write(`A confined task reads it at its next run, a task waiting on an ask once answered.\n`);
+        return 0;
+      }
       process.stdout.write(`Set ${key} to ${valueText(option, stored)} ${where}.\n`);
       const acting = settingValue(db, key, place, variables);
       if (acting.origin.kind === "variable") {
         process.stdout.write(`The running daemon uses ${valueText(option, acting.value)} (${originText(acting.origin)}) until it is restarted without it.\n`);
       }
     } else {
-      const removed = unsetSetting(db, key, place);
-      process.stdout.write(removed ? `Unset ${key} ${where}.\n` : `${key} was not set ${where}.\n`);
+      const removed = unsetSetting(db, key, place, entry);
+      if (entry !== undefined) process.stdout.write(`Removed ${entry.trim()} from ${key} ${where}.\n`);
+      else process.stdout.write(removed ? `Unset ${key} ${where}.\n` : `${key} was not set ${where}.\n`);
     }
     return 0;
   } catch (err) {
@@ -2081,6 +2116,8 @@ async function configCommand(args: string[], project: string | undefined, repo: 
       err instanceof SettingLevelError ||
       err instanceof SettingValueError ||
       err instanceof ConfirmationNeededError ||
+      err instanceof EntryPresentError ||
+      err instanceof EntryAbsentError ||
       err instanceof UnknownProjectError;
     if (!refused) throw err;
     process.stderr.write(`${err.message}\n`);

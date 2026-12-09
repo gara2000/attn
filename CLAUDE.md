@@ -88,6 +88,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   What acts for a task or at a level, and where it comes from, is `settingValue` there, and nowhere else.
   A later option is a new entry in that list; its keys are those of the settings `Decision` (task system-config#109).
   Its kind is `text`, `number` (with its `range`), `onoff` or `choice` (with its `choices`), each checked and shown by `checkValue` and `valueText` there, never by code of the option's own.
+  A fifth kind, `list` (with its `entries`, a host or a path, checked by `checkEntry`), is stored as a JSON array: `setSetting` adds one entry, `unsetSetting` with an entry removes one, and the entries of every level that applies add up, each with its level, in `listEntries` there.
   A repository is its GitHub name in lower case (`repositoryName` there); a task's is recorded by the daemon at each run's start from `origin`'s address, a pull request's read from its link, and an option is read for a repository by name alone with `settingValue(db, key, { level: "repository", repository })`.
 - A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
   A Ready task never started is held, not started, until each is Done.

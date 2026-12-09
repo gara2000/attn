@@ -13,6 +13,7 @@ import { accessSync, constants, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { globalConfig } from "./git.js";
+import { KEYCHAIN } from "../core/settings.js";
 
 /**
  * The hosts a confined agent's commands reach (doc 158, section 5): GitHub's, and the
@@ -110,10 +111,10 @@ function publicKey(path: string): string {
   return path.endsWith(".pub") ? path : `${path}.pub`;
 }
 
-/** Whether a path can be listed: absolute, and not a private key file, nor the keychain. */
+/** Whether a path can be listed: absolute, and not the keychain, whoever listed it (decision 17). */
 function allowed(path: string): boolean {
   if (!isAbsolute(path)) return false;
-  return !/(^|\/)Library\/Keychains(\/|$)/.test(path);
+  return !KEYCHAIN.test(path);
 }
 
 /**
@@ -159,9 +160,26 @@ function unique(paths: string[]): string[] {
   return [...new Set(paths)];
 }
 
-/** The settings of a confined run, built from what was read of the machine (doc 158, section 3, every key). */
-export function confinedSettings(m: Machine): ConfinedSettings {
+/** What the person added to the built-in lists for a run (`permissions.hosts`, `.read`, `.write`): paths absolute or `~/…`. */
+export interface Added {
+  hosts: readonly string[];
+  read: readonly string[];
+  write: readonly string[];
+}
+
+const NOTHING_ADDED: Added = { hosts: [], read: [], write: [] };
+
+/**
+ * The settings of a confined run, built from what was read of the machine (doc 158,
+ * section 3, every key), and what the person added: hosts after the built-in ones,
+ * paths to write also readable (the read block hides them otherwise, section 4), the
+ * keychain left out of every list whoever listed it (decision 17).
+ */
+export function confinedSettings(m: Machine, added: Added = NOTHING_ADDED): ConfinedSettings {
   const shown = (paths: string[]) => unique(paths.map((p) => settingsPath(p, m.home)));
+  const expand = (paths: readonly string[]) =>
+    paths.map((p) => (p === "~" ? m.home : p.startsWith("~/") ? join(m.home, p.slice(2)) : p)).filter(allowed);
+  const write = expand(added.write);
   return {
     sandbox: {
       enabled: true,
@@ -173,11 +191,11 @@ export function confinedSettings(m: Machine): ConfinedSettings {
         strictAllowlist: true,
         allowLocalBinding: true,
         allowUnixSockets: m.sshAuthSock ? [m.sshAuthSock] : [],
-        allowedDomains: [...BUILT_IN_HOSTS],
+        allowedDomains: unique([...BUILT_IN_HOSTS, ...added.hosts]),
       },
       filesystem: {
-        allowWrite: shown(writablePaths(m)),
-        allowRead: shown(readablePaths(m)),
+        allowWrite: shown([...writablePaths(m), ...write]),
+        allowRead: shown([...readablePaths(m), ...write, ...expand(added.read)]),
       },
     },
     permissions: {

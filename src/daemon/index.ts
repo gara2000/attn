@@ -66,6 +66,8 @@ import {
   type Task,
   taskType,
   settingValue,
+  addedPermissions,
+  type ListEntry,
   settingVariables,
   recordPermissions,
   type PermissionLevel,
@@ -562,7 +564,13 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     if (level === "confined") {
       try {
         const machine = await readMachine({ agentHome: agentHomeOf(task.id), remote });
-        const built = settingsText(confinedSettings(machine));
+        // What the person added to the built-in lists, read at each run (m4): a host allowed
+        // while the task waited on its ask acts when it resumes.
+        const added = addedPermissions(db, task);
+        const entries = (list: ListEntry[]) => list.map((e) => e.entry);
+        const built = settingsText(
+          confinedSettings(machine, { hosts: entries(added.hosts), read: entries(added.read), write: entries(added.write) }),
+        );
         const settings = settingsText(options.confinedSettingsText ? options.confinedSettingsText(built) : built);
         confinement = { settings, ghToken: await ghToken() };
       } catch (err) {
