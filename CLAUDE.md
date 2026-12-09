@@ -63,6 +63,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `stats`
   - `doctor`
   - `start`
+  - `restart`
   - `stop`
   - `status`
   - `daemon`
@@ -85,14 +86,15 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Settings are options listed as data in `src/core/settings.ts` (`SETTING_OPTIONS`) and values in the store's `settings` table, set with `config set <key> <value> [--project <name>]`.
   What acts for a task or at a level, and where it comes from, is `settingValue` there, and nowhere else.
   A later option is a new entry in that list; its keys are those of the settings `Decision` (task system-config#109).
-  Its kind is `text`, `number` (with its `range`) or `onoff`, each checked and shown by `checkValue` and `valueText` there, never by code of the option's own.
+  Its kind is `text`, `number` (with its `range`), `onoff` or `choice` (with its `choices`), each checked and shown by `checkValue` and `valueText` there, never by code of the option's own.
   A repository is its GitHub name in lower case (`repositoryName` there); a task's is recorded by the daemon at each run's start from `origin`'s address, a pull request's read from its link, and an option is read for a repository by name alone with `settingValue(db, key, { level: "repository", repository })`.
 - A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
   A Ready task never started is held, not started, until each is Done.
 - `attn doctor` and the checks `start` and `daemon` run first are in `src/daemon/prerequisites.ts`; `start --skip-checks` and `daemon --skip-checks` skip them.
+  `restart` runs them before it stops anything, and refuses without stopping on a blocking one; `restart --skip-checks` skips them.
   The program `attn` runs is `dist/bin.js` (`src/bin.ts`), which checks the Node version (`src/node-check.ts`) before loading `dist/cli.js`; tests run either.
   The checks run `CLAUDE_BIN` and `GH_BIN` (through `env`), and `vitest.config.ts` points both at the fakes, which answer `--version` and `auth status`.
-- Run the daemon: `node dist/cli.js start [--max-agents <n>]` (background, output in `$ATTN_HOME/daemon.log`), `node dist/cli.js status`, `node dist/cli.js stop`; or `node dist/cli.js daemon` in the foreground, where Ctrl-C stops it.
+- Run the daemon: `node dist/cli.js start [--max-agents <n>]` (background, output in `$ATTN_HOME/daemon.log`), `node dist/cli.js status`, `node dist/cli.js stop`, `node dist/cli.js restart [--max-agents <n>] [--skip-checks]` (the checks, then stop and start); or `node dist/cli.js daemon` in the foreground, where Ctrl-C stops it.
   Each agent runs confined to its task's worktree or directory (`task create --dir <path>`, default the directory `task create` is run in), or with full permissions where `permissions` is set to `full`, so create test tasks in an empty scratch directory.
   The confined settings are built by `src/daemon/confinement.ts` (ADR 0013, the profile of the doc `Findings` of business#172); a path, a host or a sandbox key wider than that profile is the developer's decision.
 - Environment variables:

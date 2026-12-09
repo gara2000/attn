@@ -1,6 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { spawnSync } from "node:child_process";
-import { CLI, startAttn, type Attn } from "./attn.js";
+import { startAttn, type Attn } from "./attn.js";
 
 let daemon: Attn;
 let url: string;
@@ -57,7 +56,7 @@ test("the page shows the board and the status, and follows changes made from the
   // The Status screen is reached from the header, and follows changes too.
   await page.getByRole("link", { name: "Status" }).click();
   await expect(page).toHaveURL(`${url}/status`);
-  const version = spawnSync(process.execPath, [CLI, "--version"], { encoding: "utf8" }).stdout.trim();
+  const version = sw("--version").trim();
   await expect(page.getByText(version)).toBeVisible();
   await expect(page.getByText("No open tasks.")).toBeVisible();
   sw("task", "create", "--type", "investigator", "--backlog", "Another one");

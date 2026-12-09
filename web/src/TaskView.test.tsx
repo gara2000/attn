@@ -513,6 +513,71 @@ describe("the conversation", () => {
     expect(entries()[0]!.getAttribute("data-ask")).toBe("12-2");
   });
 
+  describe("the order of the conversation, a page setting", () => {
+    const row = (value: string, stored: boolean) => ({
+      key: "page.conversation-order",
+      kind: "choice",
+      choices: ["newest", "oldest"],
+      value,
+      shown: value,
+      origin: stored ? "user" : "default",
+      stored,
+    });
+    /** A daemon holding the setting: the posts it took, and a way to change what it holds. */
+    const daemon = (initial: string | null, refuse?: string) => {
+      const state = { value: initial, posts: [] as unknown[] };
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+        if (url === "/api/settings" && init?.method === "POST") {
+          state.posts.push(JSON.parse(init.body as string));
+          if (refuse !== undefined) return Response.json({ error: refuse }, { status: 400 });
+          state.value = (state.posts.at(-1) as { value: string }).value;
+          return Response.json(row(state.value, true));
+        }
+        if (url === "/api/settings") return Response.json([row(state.value ?? "newest", state.value !== null)]);
+        return Response.json(PROJECTS);
+      });
+      const client = new QueryClient();
+      const view = render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <Task task={detail({ state: "done", situation: "closed" })} now={NOW} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      return { state, client, view };
+    };
+    const first = () => entries()[0]!.getAttribute("data-ask");
+
+    it("opens in the stored order", async () => {
+      daemon("oldest");
+      await screen.findByRole("button", { name: "Oldest first ↑" });
+      expect(first()).toBe("12-1");
+    });
+
+    it("writes the choice when the button is pressed, changing the order at once", async () => {
+      const { state } = daemon(null);
+      fireEvent.click(await screen.findByRole("button", { name: "Newest first ↓" }));
+      expect(first()).toBe("12-1");
+      await waitFor(() => expect(state.posts).toEqual([{ key: "page.conversation-order", value: "oldest" }]));
+    });
+
+    it("says a failed write and keeps the order chosen", async () => {
+      daemon(null, "The daemon says no.");
+      fireEvent.click(await screen.findByRole("button", { name: "Newest first ↓" }));
+      expect((await screen.findByRole("alert")).textContent).toBe("The order could not be saved: The daemon says no.");
+      expect(first()).toBe("12-1");
+    });
+
+    it("follows the stored value when it changes, as after attn config unset", async () => {
+      const { state, client } = daemon("oldest");
+      await screen.findByRole("button", { name: "Oldest first ↑" });
+      state.value = null;
+      await client.invalidateQueries();
+      await screen.findByRole("button", { name: "Newest first ↓" });
+      expect(first()).toBe("12-2");
+    });
+  });
+
   it("puts the box of a working task above the messages", () => {
     renderTask(detail({ state: "doing", situation: "working", conversation: [question(1, { status: "answered" })] }));
     const box = within(section("Conversation")).getByRole("form", { name: "Message to demo#12" });
@@ -1090,7 +1155,7 @@ describe("TaskView", () => {
   it("shows the task its address names", async () => {
     const view = renderAt("/tasks/12", () => detail());
     expect(await screen.findByRole("heading", { level: 1, name: "demo#12" })).toBeTruthy();
-    expect(view.requests().filter((p) => p !== "/api/projects" && p !== "/api/types")).toEqual(["/api/tasks/12"]);
+    expect(view.requests().filter((p) => p !== "/api/projects" && p !== "/api/types" && p !== "/api/settings")).toEqual(["/api/tasks/12"]);
   });
 
   it("puts the type's emoji before its name in the header", async () => {

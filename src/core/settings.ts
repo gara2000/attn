@@ -19,7 +19,7 @@ export type SettingLevel = "user" | "repository" | "project";
 /**
  * The kinds of value. `text`: one line, not blank, kept trimmed. `number`: a whole number
  * within the option's `range`. `onoff`: typed and shown `on` or `off`, stored as a boolean.
- * `choice`: one of the option's `choices`, stored as typed.
+ * `choice`: one of the option's `choices`, kept as typed.
  */
 export type SettingKind = "text" | "number" | "onoff" | "choice";
 
@@ -32,7 +32,7 @@ export interface SettingOption {
   kind: SettingKind;
   /** For a `number`: its lowest and highest value. */
   range?: { min: number; max: number };
-  /** For a `choice`: the values it takes. */
+  /** For a `choice`: the values it takes, the default among them. */
   choices?: readonly string[];
   /** A value that is set only once its warning has been confirmed (`setSetting`'s `confirmed`). */
   confirm?: { value: SettingStored; warning: string };
@@ -102,6 +102,15 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     levels: ["user"],
     variable: "ATTN_KEEP_AWAKE",
     about: "Keep the Mac awake while agents run",
+  },
+  {
+    key: "page.conversation-order",
+    kind: "choice",
+    choices: ["newest", "oldest"],
+    default: "newest",
+    defaultText: "newest",
+    levels: ["user"],
+    about: "Which end of a task page's conversation comes first",
   },
   {
     key: "permissions",
@@ -177,11 +186,8 @@ export function checkValue(option: SettingOption, text: string): SettingStored {
       if (value !== "on" && value !== "off") throw new SettingValueError(option, `must be on or off, not "${value}".`);
       return value === "on";
     case "choice": {
-      const choices = option.choices!;
-      if (!choices.includes(value)) {
-        const names = choices.length === 2 ? choices.join(" or ") : `one of ${choices.join(", ")}`;
-        throw new SettingValueError(option, `must be ${names}, not "${value}".`);
-      }
+      const choices = option.choices ?? [];
+      if (!choices.includes(value)) throw new SettingValueError(option, `takes one of: ${choices.join(", ")}.`);
       return value;
     }
   }
@@ -197,7 +203,7 @@ function fits(option: SettingOption, value: unknown): value is SettingStored {
     case "onoff":
       return typeof value === "boolean";
     case "choice":
-      return typeof value === "string" && option.choices!.includes(value);
+      return typeof value === "string" && (option.choices ?? []).includes(value);
   }
 }
 

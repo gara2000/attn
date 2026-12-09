@@ -64,14 +64,25 @@ const task = (type = "builder", model: string | null = null, project = "demo", r
 });
 
 describe("the list of options", () => {
-  it("has model and permissions at the user, repository and project levels, model with ATTN_MODEL, model.<type> for each type, agents.max and keep-awake, the rest at the user level", () => {
-    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "agents.max", "keep-awake", "permissions"]);
+  it("has model and permissions at the user, repository and project levels, model with ATTN_MODEL, model.<type> for each type, agents.max, keep-awake and page.conversation-order at the user level", () => {
+    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "agents.max", "keep-awake", "page.conversation-order", "permissions"]);
     expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "ATTN_MODEL", default: null });
     for (const o of SETTING_OPTIONS.slice(1, -1)) expect(o.levels).toEqual(["user"]);
     expect(settingOption("permissions")).toMatchObject({ kind: "choice", choices: ["confined", "full"], default: "confined", levels: ["user", "repository", "project"] });
     expect(settingOption("permissions").variable).toBeUndefined();
     expect(settingOption("agents.max")).toMatchObject({ kind: "number", range: { min: 1, max: 1000 }, default: 10, variable: "ATTN_MAX_AGENTS", flag: "--max-agents" });
     expect(settingOption("keep-awake")).toMatchObject({ kind: "onoff", default: true, variable: "ATTN_KEEP_AWAKE" });
+  });
+
+  it("checks an option of the kind choice against its choices, whatever the option", () => {
+    expect(SETTING_OPTIONS.find((o) => o.key === "page.conversation-order")).toMatchObject({ kind: "choice", choices: ["newest", "oldest"], default: "newest" });
+    expect(settingValue(db, "page.conversation-order", USER)).toEqual({ value: "newest", origin: { kind: "default" } });
+    expect(setSetting(db, "page.conversation-order", " oldest ", USER)).toBe("oldest");
+    expect(settingValue(db, "page.conversation-order", USER).value).toBe("oldest");
+    expect(() => setSetting(db, "page.conversation-order", "sideways", USER)).toThrow("page.conversation-order takes one of: newest, oldest.");
+    expect(() => setSetting(db, "page.conversation-order", "Oldest", USER)).toThrow(SettingValueError);
+    expect(settingValue(db, "page.conversation-order", USER).value).toBe("oldest");
+    expect(unsetSetting(db, "page.conversation-order", USER)).toBe(true);
   });
 
   it("takes from an environment the option variables that are set and not blank", () => {
@@ -365,7 +376,7 @@ describe("permissions (ADR 0013, slice C)", () => {
     expect(setSetting(db, "permissions", " confined ", USER)).toBe("confined");
     for (const bad of ["Full", "none", "on", "sandbox"]) {
       expect(() => setSetting(db, "permissions", bad, USER), bad).toThrow(
-        new SettingValueError(settingOption("permissions"), `must be confined or full, not "${bad}".`),
+        new SettingValueError(settingOption("permissions"), "takes one of: confined, full."),
       );
     }
     expect(valueText(settingOption("permissions"), "full")).toBe("full");
