@@ -341,7 +341,7 @@ describe("cli", () => {
     expect(r.out).toMatch(/^attn \d+\.\d+\.\d+ \(([0-9a-f]{7,}(\+dirty)?|unknown)\)\n$/);
   });
 
-  it.each([[[]], [["--help"]]])("prints usage for %j", (args) => {
+  it.each([[["--help"]]])("prints usage for %j", (args) => {
     const r = run(...args);
     expect(r.code).toBe(0);
     expect(r.out).toMatch(/attn task create/);
@@ -1545,6 +1545,153 @@ describe("cli", () => {
       writeFileSync(file, JSON.stringify(old));
       expect(sw({}, "status").out).toMatch(/attn \d+\.\d+\.\d+ \(\S+\)\nPage: \S+\nNot keeping[^\n]*\nNo open tasks\.\n$/);
       expect(sw({}, "stop").out).toBe("Stopped.\n");
+    });
+
+    describe("attn try, and the welcome of a fresh store", () => {
+      let repo: string;
+      beforeEach(() => {
+        repo = join(home, "repo");
+        mkdirSync(repo);
+        spawnSync("git", ["init", "-q"], { cwd: repo });
+        spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: repo });
+      });
+      const tryIn = (cwd: string, env: Record<string, string>, ...args: string[]) =>
+        runWithEnv(cwd, undefined, { ATTN_CLAUDE_BIN: FAKE_AGENT, FAKE_AGENT_RECORD: record, ...env }, "try", ...args);
+      const tasks = () => sw({}, "task", "list").out;
+
+      it("prints a short welcome on a fresh store, creating nothing, and the usage once there is a store", () => {
+        const welcome = sw({}).out;
+        expect(welcome).toMatch(/^attn runs coding agents[^\n]*\n {2}attn try /);
+        expect(welcome).toContain("attn doctor");
+        expect(welcome).toContain("attn --help");
+        expect(welcome).not.toContain("attn task create");
+        expect(existsSync(join(home, "attn.db"))).toBe(false);
+        expect(sw({}, "--help").out).toMatch(/^Usage:\n/);
+        sw({}, "task", "list"); // makes the store
+        expect(sw({}).out).toMatch(/^Usage:\n/);
+      });
+
+      it("creates one ready investigator task, starts the daemon, says where the page is and what happens", async () => {
+        const r = tryIn(repo, { FAKE_AGENT_ASK: "Findings are ready" }, "--no-open");
+        expect(r.err).toBe("");
+        expect(r.code).toBe(0);
+        const page = /^Page: (http:\/\/127\.0\.0\.1:\d+)\/tasks\/1$/m.exec(r.out);
+        expect(page).not.toBeNull();
+        expect(r.out).toMatch(/^Created task default#1: First look at this repository\n/);
+        expect(r.out).toContain("An agent is reading the repository; it will hand back a doc `Findings` and ask you to check it.\n");
+        expect(r.out.trim().split("\n").length).toBe(3);
+        expect(tasks()).toMatch(/^default#1 .*investigator.* First look at this repository$/m);
+        const shown = sw({}, "task", "show", "1").out;
+        expect(shown).toContain(realpathSync(repo));
+        expect(shown).toContain("how to build it and how to test it");
+        await until(() => /attention 1/.test(sw({}, "status").out), "the first task to hand back");
+        expect(sw({}, "stop").out).toBe("Stopped.\n");
+      });
+
+      it("a second try, while the first task is open, creates nothing and names it", () => {
+        expect(tryIn(repo, { FAKE_AGENT_SLEEP_MS: "30000" }, "--no-open").code).toBe(0);
+        const again = tryIn(repo, {}, "--no-open");
+        expect(again.code).toBe(0);
+        expect(again.out).toMatch(/^This repository already has its first task open: default#1, First look at this repository\nPage: \S+\/tasks\/1\n/);
+        expect(tasks().trim().split("\n").length).toBe(1);
+        expect(sw({}, "stop").out).toBe("Stopped.\n");
+      });
+
+      it("a second try says what the open task is doing: waiting for you, or failed with its reason", async () => {
+        expect(tryIn(repo, { FAKE_AGENT_ASK: "Findings are ready" }, "--no-open").code).toBe(0);
+        await until(() => /attention 1/.test(sw({}, "status").out), "the first task to hand back");
+        const waiting = tryIn(repo, { FAKE_AGENT_ASK: "Findings are ready" }, "--no-open");
+        expect(waiting.code).toBe(0);
+        expect(waiting.out).toMatch(/\nIt waits for you: read what the agent handed back, and answer, on the page\.\n$/);
+        expect(waiting.out).not.toContain("An agent is reading");
+        expect(sw({}, "stop").out).toBe("Stopped.\n");
+        const db = new DatabaseSync(join(home, "attn.db"));
+        db.exec("UPDATE tasks SET state = 'failed', failure_reason = 'could not create worktree: boom' WHERE id = 1");
+        db.close();
+        const failed = tryIn(repo, {}, "--no-open");
+        expect(failed.code).toBe(0);
+        expect(failed.out).toMatch(/\nIt failed: could not create worktree: boom\. To run it again: attn task retry 1\n$/);
+        expect(failed.out).not.toContain("An agent is reading");
+        expect(sw({}, "stop").out).toBe("Stopped.\n");
+      });
+
+      it("refuses a repository with no commit, creating and starting nothing", () => {
+        const bare = join(home, "bare");
+        mkdirSync(bare);
+        spawnSync("git", ["init", "-q"], { cwd: bare });
+        expect(tryIn(bare, {}, "--no-open")).toEqual({
+          out: "",
+          err: "This repository has no commit yet: make a first commit and run attn try again.\n",
+          code: 1,
+        });
+        expect(existsSync(join(home, "attn.db"))).toBe(false);
+        expect(existsSync(join(home, "daemon.json"))).toBe(false);
+      });
+
+      it("opens the page on the task, unless told not to", async () => {
+        const bin = join(home, "bin");
+        mkdirSync(bin);
+        const opened = join(home, "opened");
+        for (const program of ["open", "xdg-open"]) {
+          writeFileSync(join(bin, program), `#!/bin/sh\necho "$@" >> ${opened}\n`);
+          chmodSync(join(bin, program), 0o755);
+        }
+        const env = { PATH: `${bin}:${process.env.PATH}` };
+        expect(tryIn(repo, env, "--no-open").code).toBe(0);
+        await new Promise((r) => setTimeout(r, 300));
+        expect(existsSync(opened)).toBe(false);
+        expect(tryIn(repo, env).code).toBe(0);
+        await until(() => existsSync(opened), "the browser to be asked");
+        expect(readFileSync(opened, "utf8")).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/tasks\/1\n$/);
+        expect(sw({}, "stop").out).toBe("Stopped.\n");
+      });
+
+      it("refuses outside a git repository, with one line, creating and starting nothing", () => {
+        const outside = join(home, "outside");
+        mkdirSync(outside);
+        const r = tryIn(outside, {});
+        expect(r).toEqual({ out: "", err: "attn try works in a git repository: cd into one and run it again.\n", code: 1 });
+        expect(existsSync(join(home, "attn.db"))).toBe(false);
+        expect(existsSync(join(home, "daemon.json"))).toBe(false);
+      });
+
+      it("refuses on a blocking check, creating and starting nothing, unless --skip-checks", () => {
+        const r = tryIn(repo, { ATTN_CLAUDE_BIN: "/nonexistent/claude" }, "--no-open");
+        expect(r.code).toBe(1);
+        expect(r.err).toMatch(/attn did not try, and created nothing\. To go ahead anyway: attn try --skip-checks\n$/);
+        expect(existsSync(join(home, "attn.db"))).toBe(false);
+        expect(existsSync(join(home, "daemon.json"))).toBe(false);
+        const skipped = tryIn(repo, { ATTN_CLAUDE_BIN: "/nonexistent/claude" }, "--no-open", "--skip-checks");
+        expect(skipped.code).toBe(0);
+        expect(tasks()).toMatch(/First look at this repository/);
+        sw({}, "stop");
+      });
+
+      it("lets a newer store's refusal through unchanged, creating and starting nothing", () => {
+        expect(run("task", "list").code).toBe(0);
+        const db = new DatabaseSync(join(home, "attn.db"));
+        db.exec("PRAGMA user_version = 999");
+        db.close();
+        const status = sw({}, "status");
+        const r = tryIn(repo, {}, "--no-open");
+        expect(r).toEqual({ out: "", err: status.err, code: 1 });
+        expect(r.err).toMatch(/^This store was written by a newer attn/);
+        expect(existsSync(join(home, "daemon.json"))).toBe(false);
+      });
+
+      it("uses a running daemon of another build, and says so", () => {
+        expect(sw({}, "start").code).toBe(0);
+        const file = join(home, "daemon.json");
+        writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), version: "attn 0.0.1 (old0000)" }));
+        const r = tryIn(repo, { FAKE_AGENT_SLEEP_MS: "30000" }, "--no-open");
+        expect(r.code).toBe(0);
+        expect(r.out).toContain(`Installed: ${run("--version").out.trim()}. Run: attn restart\n`);
+        expect(sw({}, "stop").out).toBe("Stopped.\n");
+      });
+
+      it("refuses an argument", () => {
+        expect(tryIn(repo, {}, "now")).toEqual({ out: "", err: "Usage: attn try [--no-open] [--model <name>] [--skip-checks]\n", code: 1 });
+      });
     });
 
     describe("upgrade: guards and restart", () => {
