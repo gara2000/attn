@@ -65,11 +65,13 @@ const task = (type = "builder", model: string | null = null, project = "demo", r
 
 describe("the list of options", () => {
   it("has model and permissions at the user, repository and project levels, model with ATTN_MODEL, model.<type> for each type, agents.max, keep-awake and page.conversation-order at the user level", () => {
-    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "agents.max", "keep-awake", "page.conversation-order", "permissions"]);
+    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "agents.max", "keep-awake", "page.conversation-order", "permissions", "permissions.own-tools"]);
     expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "ATTN_MODEL", default: null });
-    for (const o of SETTING_OPTIONS.slice(1, -1)) expect(o.levels).toEqual(["user"]);
+    for (const o of SETTING_OPTIONS.slice(1, -2)) expect(o.levels).toEqual(["user"]);
     expect(settingOption("permissions")).toMatchObject({ kind: "choice", choices: ["confined", "full"], default: "confined", levels: ["user", "repository", "project"] });
     expect(settingOption("permissions").variable).toBeUndefined();
+    expect(settingOption("permissions.own-tools")).toMatchObject({ kind: "choice", choices: ["hidden", "kept"], default: "hidden", levels: ["user", "repository", "project"] });
+    expect(settingOption("permissions.own-tools").confirm).toBeUndefined();
     expect(settingOption("agents.max")).toMatchObject({ kind: "number", range: { min: 1, max: 1000 }, default: 10, variable: "ATTN_MAX_AGENTS", flag: "--max-agents" });
     expect(settingOption("keep-awake")).toMatchObject({ kind: "onoff", default: true, variable: "ATTN_KEEP_AWAKE" });
   });
@@ -224,7 +226,7 @@ describe("the value that acts", () => {
 
   it("lists every option of a level", () => {
     expect(listSettings(db, USER).map((s) => s.option.key)).toEqual(SETTING_OPTIONS.map((o) => o.key));
-    expect(listSettings(db, DEMO).map((s) => s.option.key)).toEqual(["model", "permissions"]);
+    expect(listSettings(db, DEMO).map((s) => s.option.key)).toEqual(["model", "permissions", "permissions.own-tools"]);
     expect(() => listSettings(db, { level: "project", project: "nope" })).toThrow(UnknownProjectError);
   });
 });
@@ -272,7 +274,7 @@ describe("repositories", () => {
   it("sets, reads, lists and unsets a value for a repository by its name, in lower case", () => {
     expect(setSetting(db, "model", "opus", { level: "repository", repository: "Acme/Demo" })).toBe("opus");
     expect(settingValue(db, "model", ACME)).toEqual({ value: "opus", origin: { kind: "repository", repository: "acme/demo" } });
-    expect(listSettings(db, ACME).map((s) => [s.option.key, s.setting.value])).toEqual([["model", "opus"], ["permissions", "confined"]]);
+    expect(listSettings(db, ACME).map((s) => [s.option.key, s.setting.value])).toEqual([["model", "opus"], ["permissions", "confined"], ["permissions.own-tools", "hidden"]]);
     expect(settingValue(db, "model", USER)).toEqual({ value: null, origin: { kind: "default" } });
     expect(settingValue(db, "model", DEMO).value).toBe(null);
     expect(unsetSetting(db, "model", ACME)).toBe(true);
