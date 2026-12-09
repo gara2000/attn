@@ -99,6 +99,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Each agent runs with full permissions in its task's directory (`task create --dir <path>`, default the directory `task create` is run in), so create test tasks in an empty scratch directory.
 - Environment variables:
   - Each is read through `env` in `src/core/env.ts`, and nowhere else: `ATTN_X` only; each old `SWITCH_X` set is named on stderr as ignored (`ignoredOldVariables`).
+    `SWITCH_HOME` without `ATTN_HOME` is refused by every command that opens the store (`main` in `src/cli.ts`).
     The home, the database file and the list of daemons fall back to an existing `~/.switch`, `switch.db` and `~/.local/state/switch` used in place, until `attn move-store` moves them (`src/core/old-store.ts`); `attn status` warns while one is used.
   - `ATTN_HOME` (data directory, default `~/.attn`; `vitest.config.ts` points it at a throwaway directory for every test run, removed when the run ends, so a test that sets no home never reaches `~/.attn`, and a test that sets its own puts back `RUN_HOME` from `test/run-home.ts`, never deletes the variable)
   - An agent's `ATTN_HOME` is a directory of its own, `runs/task-<id>.home`, holding `.attn-agent-home` and removed when the run ends (the daemon's `launch`).

@@ -65,11 +65,15 @@ const inside = (dir: string, path: string): boolean => {
 };
 
 /** The tasks whose worktree, recorded in the store, is inside `dir`. Read only: nothing is written or upgraded. */
-function worktreesInside(database: string, dir: string): { id: number; worktree: string }[] {
+function worktreesInside(database: string, dir: string): { id: number; state: string; worktree: string }[] {
   if (!existsSync(database)) return [];
   const db = new DatabaseSync(database, { readOnly: true, timeout: 5000 });
   try {
-    const rows = db.prepare("SELECT id, worktree FROM tasks WHERE worktree IS NOT NULL ORDER BY id").all() as { id: number; worktree: string }[];
+    const rows = db.prepare("SELECT id, state, worktree FROM tasks WHERE worktree IS NOT NULL ORDER BY id").all() as {
+      id: number;
+      state: string;
+      worktree: string;
+    }[];
     return rows.filter((r) => inside(dir, r.worktree));
   } catch (err) {
     if (/no such table/.test((err as Error).message)) return [];
@@ -97,10 +101,16 @@ export function moveStore(places: Places = {}): OldPath[] {
   if (paths.home !== undefined) {
     const open = worktreesInside(databasePath(home), home);
     if (open.length > 0) {
+      const closed = (t: { state: string }) => t.state === "done" || t.state === "dropped";
       throw new MoveStoreRefusedError(
         `Nothing was moved: ${open.length === 1 ? "a task has a worktree" : `${open.length} tasks have worktrees`} in ${home}, which git and their agents' sessions know by that path.\n` +
-          open.map((t) => `  task ${t.id}: ${t.worktree}\n`).join("") +
-          "Finish or close them (attn task close <task-id>), then run attn move-store again.",
+          open.map((t) => `  task ${t.id} (${t.state}): ${t.worktree}\n`).join("") +
+          (open.some((t) => !closed(t)) ? "An open task: finish or close it (attn task close <task-id>).\n" : "") +
+          (open.some(closed)
+            ? "A closed task: start the daemon once (attn start, then attn stop), which removes the worktrees of closed tasks.\n" +
+              "  One it keeps has uncommitted changes: remove it in its repository with git worktree remove --force <path>, then start the daemon once more.\n"
+            : "") +
+          "Then run attn move-store again.",
       );
     }
   }

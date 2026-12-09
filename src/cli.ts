@@ -872,7 +872,10 @@ function decisionLines(decisions: readonly Decision[]): string[] {
 }
 
 async function main(argv: string[]): Promise<number> {
-  for (const line of ignoredOldVariables()) process.stderr.write(`${line}\n`);
+  // SWITCH_HOME alone is not merely ignored: the command would work on another store,
+  // so a command that opens one refuses (below), and the others name it with the rest.
+  const oldHomeOnly = process.env.SWITCH_HOME !== undefined && process.env.ATTN_HOME === undefined;
+  for (const line of ignoredOldVariables()) if (!(oldHomeOnly && line.startsWith("SWITCH_HOME "))) process.stderr.write(`${line}\n`);
   // `doctor` opens no store and reads nothing of the home, so it works in an agent's home too.
   if (argv[0] !== "doctor" && isAgentHome(attnHome())) {
     process.stderr.write(
@@ -992,14 +995,27 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (version) {
+    if (oldHomeOnly) process.stderr.write("SWITCH_HOME is ignored; use ATTN_HOME.\n");
     process.stdout.write(`${versionString()}\n`);
     return 0;
   }
 
   let [command, ...rest] = positionals;
   if (command === undefined || help) {
+    if (oldHomeOnly) process.stderr.write("SWITCH_HOME is ignored; use ATTN_HOME.\n");
     process.stdout.write(USAGE);
     return 0;
+  }
+
+  if (oldHomeOnly) {
+    if (command === "doctor" || (command === "status" && all)) {
+      process.stderr.write("SWITCH_HOME is ignored; use ATTN_HOME.\n");
+    } else {
+      process.stderr.write(
+        `SWITCH_HOME is no longer read: this command would use ${attnHome()} instead of ${process.env.SWITCH_HOME}; set ATTN_HOME to the same value (export ATTN_HOME=${shellWord(process.env.SWITCH_HOME!)}).\n`,
+      );
+      return 1;
+    }
   }
 
   if (Object.hasOwn(MOVED, command)) {

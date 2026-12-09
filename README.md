@@ -82,12 +82,15 @@ To restore a backup: stop the daemon, copy the backup over `attn.db` in the data
 
 Attn was called Switch.
 The old variables (`SWITCH_HOME`, `SWITCH_MODEL`, …) are no longer read: each one set prints `SWITCH_X is ignored; use ATTN_X.` on stderr, so rename them in your shell profile.
+`SWITCH_HOME` set without `ATTN_HOME` is refused by every command that opens the store, which says the store it would use instead and to set `ATTN_HOME` to the same value; `attn doctor`, `--version`, `--help` and `attn status --all` still run.
 With no `ATTN_HOME`, the data directory is `~/.attn`, else an existing `~/.switch` used in place.
 In it, the database is `attn.db`, else an existing `switch.db`, and backups named `switch-v…` before the rename count among the five kept.
 The list of running daemons is in `~/.local/state/attn/daemons`, else an existing `~/.local/state/switch/daemons`.
 While any of these old paths is used, `attn status` warns: `Warning: attn still uses paths from when it was called Switch: …`.
 `attn move-store` moves them to the new names: the home, the database (with its `-wal` and `-shm`) and the list of daemons, leaving no `daemon.json` of the stopped daemon behind.
-It moves nothing while a daemon runs on the store (`attn stop` first), or while a task has a worktree in `~/.switch`, which git and the agent's Claude Code session know by its path: it lists those tasks, to finish or close first.
+It moves nothing while a daemon runs on the store (`attn stop` first), or while a task has a worktree in `~/.switch`, which git and the agent's Claude Code session know by its path: it lists those tasks with their state.
+An open one is finished or closed first.
+A closed one's worktree is removed by starting the daemon once; one kept for its uncommitted changes is removed with `git worktree remove --force <path>` in its repository.
 Tasks begun before the rename keep their `switch/task-<id>` branch; new tasks get `attn/task-<id>`, in either home.
 
 ## Run it
