@@ -132,6 +132,7 @@ import {
   SettingLevelError,
   SettingValueError,
   type SettingOption,
+  type SettingStored,
   type SettingValue,
 } from "../core/index.js";
 
@@ -166,7 +167,7 @@ export interface SettingRow {
   /** For a `choice`: the values it takes. */
   choices: readonly string[] | null;
   /** The value that acts; null when the default is nothing attn chooses. */
-  value: string | number | boolean | null;
+  value: SettingStored | null;
   /** The value as shown: itself, or what the default means. */
   shown: string;
   /** Where it comes from, as `attn config list` says it. */
