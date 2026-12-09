@@ -125,6 +125,8 @@ import {
   SettingValueError,
   setSetting,
   confirmationFor,
+  noticeFor,
+  ownToolsKept,
   ConfirmationNeededError,
   taskPermissions,
   permissionsText,
@@ -1343,9 +1345,11 @@ async function main(argv: string[]): Promise<number> {
     let holders;
     let model;
     let permissions;
+    let ownTools = false;
     try {
       task = getTask(db, Number(id));
       permissions = taskPermissions(db, task, daemonVariables());
+      ownTools = ownToolsKept(db, task, daemonVariables());
       // As the daemon works it out at the run's start, with the running daemon's variables.
       model = settingValue(db, "model", { task }, daemonVariables());
       dependsOn = listDependencies(db, task.id);
@@ -1398,6 +1402,7 @@ async function main(argv: string[]): Promise<number> {
     const from = model.origin.kind === "task" || model.origin.kind === "default" ? "" : ` (${originText(model.origin, "model")})`;
     lines.push(`Model: ${model.value ?? "default"}${from}`);
     lines.push(`Permissions: ${permissionsText(permissions)}`);
+    if (permissions.level === "confined" && ownTools) lines.push("Own tools: kept (your MCP servers run outside the confinement)");
     if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
     if (task.branch) lines.push(`Branch: ${task.branch}`);
     if (pullRequests.length > 0) {
@@ -2066,6 +2071,8 @@ async function configCommand(args: string[], project: string | undefined, repo: 
       }
       const stored = setSetting(db, key, value, place, { confirmed });
       process.stdout.write(`Set ${key} to ${valueText(option, stored)} ${where}.\n`);
+      const notice = noticeFor(key, value);
+      if (notice !== undefined) process.stdout.write(`${notice}\n`);
       const acting = settingValue(db, key, place, variables);
       if (acting.origin.kind === "variable") {
         process.stdout.write(`The running daemon uses ${valueText(option, acting.value)} (${originText(acting.origin)}) until it is restarted without it.\n`);

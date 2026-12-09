@@ -3163,6 +3163,22 @@ describe("config", () => {
     expect((await ask(null)).answer).toBe(false);
   });
 
+  it("sets permissions.own-tools with one line and no confirmation; task show says when a confined task keeps your servers", () => {
+    run("project", "add", "demo");
+    run("task", "create", "--type", "investigator", "--project", "demo", "t1");
+    run("task", "create", "--type", "investigator", "--project", "default", "t2");
+    expect(run("config", "get", "permissions.own-tools").out).toBe("hidden (default)\n");
+    expect(run("task", "show", "1").out).not.toContain("Own tools");
+    const set = run("config", "set", "permissions.own-tools", "kept", "--project", "demo");
+    expect(set.out).toBe(
+      "Set permissions.own-tools to kept for project demo.\n" +
+        "Your own MCP servers will run outside the confinement, with your full access: only attn's tools were hidden from a confined agent.\n",
+    );
+    expect(run("task", "show", "1").out).toContain("\nOwn tools: kept (your MCP servers run outside the confinement)\n");
+    expect(run("task", "show", "2").out).not.toContain("Own tools");
+    expect(run("config", "set", "permissions.own-tools", "hidden", "--project", "demo").out).not.toContain("outside the confinement");
+  });
+
   it("shows the level a task runs at in task show, and marks a task at full permissions in task list", () => {
     run("project", "add", "demo");
     for (let i = 1; i <= 4; i++) run("task", "create", "--type", "investigator", "--project", i === 1 ? "default" : "demo", `t${i}`);

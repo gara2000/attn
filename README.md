@@ -819,7 +819,7 @@ Attn never retries by itself.
 What stays readable outside the worktree is worked out by the daemon at each launch: the toolchains on your `PATH`, what SSH needs for the remote (`known_hosts`, your keys' `.pub` files, `~/.ssh/config`), your signing key's `.pub`, `gh`'s configuration, and the package caches it may write (npm's, uv's, Go's, `~/.gem`, `gh`'s), each only when its tool is on `PATH`.
 Never readable: your private keys, the keychain, `~/.attn`, `~/.claude`, your other projects.
 The hosts reached are `github.com` and GitHub's other hosts, `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`, `proxy.golang.org` and `sum.golang.org`, `rubygems.org` and `index.rubygems.org`, and crates.io's three; anything else is refused.
-Only attn's own tools are given to the agent, not your MCP servers.
+Only attn's own tools are given to the agent, not your MCP servers, unless `permissions.own-tools` is `kept` (below).
 `gh` gets your login's token in `GH_TOKEN` (from `gh auth token`), and the SSH agent's socket (`SSH_AUTH_SOCK`) is allowed, so commits, signing, push and pull requests work without the agent reading a key.
 A refused write, read or host is shown in the task's log; the agent is told to ask you for a host or a path it needs, by name.
 A confined task created in a subdirectory of its repository starts at its worktree's root, where git works, and its first prompt names the subdirectory.
@@ -878,6 +878,9 @@ The options:
 - `page.conversation-order` (for you; `newest` or `oldest`, default `newest`): which end of a task page's conversation comes first.
   It takes one of the choices only, and is refused with them named otherwise.
 - `permissions` (for you, a repository or a project): `confined` or `full`, default `confined`; how a task's agent runs, read when the task first starts, the most specific level winning.
+- `permissions.own-tools` (for you, a repository or a project): `hidden` or `kept`, default `hidden`; whether a confined agent keeps your own MCP servers, including a repository's `.mcp.json`, read at each run, the most specific level winning.
+  At `kept` they run outside the confinement with your full access, which `config set` says in one line; no confirmation is asked.
+  At full permissions your servers are always kept, and `attn task show` says `Own tools: kept` for a confined task that keeps them.
   Setting `full` prints what it means and asks you to type `yes`; anything else changes nothing; `--yes` confirms for a script, and without a terminal and without `--yes` it is refused.
   Setting `confined`, and `unset`, ask nothing.
 
