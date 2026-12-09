@@ -820,7 +820,7 @@ The known limits of confinement:
 - Inside its worktree it does anything, a force push included: the pull request and its review are the guard.
 - Your own Claude Code hooks, and entries in your own `~/.claude/settings.json`, run or apply outside the confinement.
 - With no SSH agent running it cannot push over SSH or sign commits.
-- No setuid program runs, `ps` among them: attn's own `npm test` fails confined until that is replaced.
+- No setuid program runs, `ps` among them (attn itself no longer needs it).
 - pnpm does not work confined yet; cargo, yarn and git over HTTPS with a keychain helper are not tried.
 - A machine with only version-manager shims on `PATH` (no install directory) loses its toolchain.
 - A failed check's log (`gh run view --log`) cannot be read until the slice that fetches it merges.
