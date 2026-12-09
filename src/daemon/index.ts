@@ -9,7 +9,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { join, resolve as resolvePath } from "node:path";
+import { join, relative, resolve as resolvePath, sep } from "node:path";
 import {
   AGENT_HOME_MARKER,
   claimNextReadyTask,
@@ -92,7 +92,7 @@ import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatu
 import { confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions } from "./instructions.js";
-import { CONFINED_LINE, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
+import { CONFINED_LINE, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { askTitle, createNotifier, dismissalTitle, failureTitle } from "./notify.js";
 
@@ -551,7 +551,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       fail(task.id, `working directory not found: ${dir}`);
       return;
     }
-    const place: Place | undefined =
+    let place: Place | undefined =
       task.dir === null ? { cwd: dir, worktree: false, branch: null } : await workingDirectory(task, dir);
     if (place === undefined) return;
     // A confined run's settings, read from the machine at each launch, and gh's token.
@@ -567,6 +567,17 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       } catch (err) {
         fail(task.id, `confinement: ${(err as Error).message}; the agent was not started`);
         return;
+      }
+      // A task created in a subdirectory of its repository starts, confined, at its
+      // worktree's root: Claude Code opens a linked worktree's shared `.git` only for an
+      // agent started there, so git fails anywhere below it. Its first prompt names the subdirectory.
+      if (place.worktree) {
+        const root = task.worktree ?? join(home, "worktrees", `task-${task.id}`);
+        const below = relative(root, place.cwd);
+        if (below !== "") {
+          confinement.subdirectory = below.split(sep).join("/");
+          place = { ...place, cwd: root };
+        }
       }
     }
     if (stopping) {
@@ -592,7 +603,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             : resumePrompt(resume.question, resume.answer)
           : !retry
             ? confinement !== undefined
-              ? `${firstPrompt(task)}\n\n${CONFINED_LINE}`
+              ? [firstPrompt(task), CONFINED_LINE, ...(confinement.subdirectory !== undefined ? [subdirectoryLine(confinement.subdirectory)] : [])].join("\n\n")
               : firstPrompt(task)
             : afterPause
               ? ""
@@ -612,6 +623,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   interface Confinement {
     settings: string;
     ghToken?: string;
+    /** The subdirectory of the worktree the task was created in, `pkg/app`, when it was not its root: the agent starts at the root. */
+    subdirectory?: string;
   }
 
   // One agent process: where and as what it runs, and what it is given.

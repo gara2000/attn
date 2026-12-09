@@ -808,6 +808,7 @@ The hosts reached are `github.com` and GitHub's other hosts, `registry.npmjs.org
 Only attn's own tools are given to the agent, not your MCP servers.
 `gh` gets your login's token in `GH_TOKEN` (from `gh auth token`), and the SSH agent's socket (`SSH_AUTH_SOCK`) is allowed, so commits, signing, push and pull requests work without the agent reading a key.
 A refused write, read or host is shown in the task's log; the agent is told to ask you for a host or a path it needs, by name.
+A confined task created in a subdirectory of its repository starts at its worktree's root, where git works, and its first prompt names the subdirectory.
 A confined task never runs unconfined: if the sandbox cannot start, the task fails saying what to install (on Linux, `bubblewrap` and `socat`) or which setting to choose.
 `attn task show` says `Permissions: confined` or `Permissions: full`, and `attn task list` marks a task at full permissions with `full permissions`.
 A task keeps the level it first started with; a task started before confinement existed keeps full permissions (`Permissions: full (started before confinement)`).

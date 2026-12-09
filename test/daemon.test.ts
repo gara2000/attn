@@ -60,6 +60,7 @@ import {
   outsideConflictReason,
   OUTSIDE_DIFF_MAX,
   CONFINED_LINE,
+  subdirectoryLine,
 } from "../src/daemon/messages.js";
 
 const codeRoutine = (branch: string) => assembleRoutine(CODE_ROUTINE, branch);
@@ -1130,14 +1131,36 @@ describe("daemon and git worktrees", () => {
     expect(git(repo, "branch", "--show-current")).toBe("feature");
   });
 
-  it("starts in the same subdirectory of the worktree as the task's directory", async () => {
+  it("starts in the same subdirectory of the worktree as the task's directory, at full permissions", async () => {
     repoWithoutRemote();
     mkdirSync(join(repo, "pkg", "app"), { recursive: true });
     commit(repo, "pkg/app/index.js", "");
+    withDb((db) => setSetting(db, "permissions", "full", { level: "user" }, { confirmed: true }));
     addTask("x", join(repo, "pkg", "app"));
     await start();
     await until(settled(1), "task 1 to fail");
     expect(starts()[0]!.cwd).toBe(join(worktreeOf(1), "pkg", "app"));
+    expect(records().find((r) => r.event === "prompt")!.text).toBe("x");
+  });
+
+  it("starts a confined task created in a subdirectory at its worktree's root, where git works, naming the subdirectory in its first prompt", async () => {
+    repoWithoutRemote();
+    mkdirSync(join(repo, "pkg", "app"), { recursive: true });
+    commit(repo, "pkg/app/index.js", "");
+    runs({ ask: "first" }, { ask: "second" });
+    addTask("x", join(repo, "pkg", "app"));
+    await start();
+    await until(waitingOn(1, 1), "task 1 to ask");
+    withDb((db) => answerQuestion(db, 1, "go on"));
+    await until(waitingOn(1, 2), "task 1 to ask again");
+    // Every run, resumed ones included, starts at the root; only the first prompt says where the task is.
+    expect(starts().map((r) => r.cwd)).toEqual([worktreeOf(1), worktreeOf(1)]);
+    const prompts = records().filter((r) => r.event === "prompt");
+    expect(prompts[0]).toMatchObject({ text: `x\n\n${subdirectoryLine("pkg/app")}`, confinedLine: true });
+    expect(prompts[1]!.text).not.toContain(subdirectoryLine("pkg/app"));
+    expect(subdirectoryLine("pkg/app")).toBe(
+      "This task was created in the subdirectory `pkg/app/` of the repository; you start at the repository's root, where git works, so that subdirectory is where the task's work is.",
+    );
   });
 
   it("gives a worktree task both instruction blocks, with its real branch name", async () => {
