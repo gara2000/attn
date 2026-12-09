@@ -42,6 +42,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Test: `npm test` (the CLI tests run `dist/cli.js`, so build first)
 - Check Claude Code's input protocol: `npm run check:claude` (by hand, never in `npm test` or CI: it starts the real `claude` on a cheap model, `ATTN_CHECK_MODEL` or haiku, and says which facts `src/daemon/channel.ts` relies on hold, interrupts included).
   Run it after every Claude Code upgrade, and before changing that module.
+  It then checks the confinement's facts (`scripts/check-claude-confinement.mjs`): it starts `claude` with the settings `src/daemon/confinement.ts` builds, at the root of a linked worktree in a scratch area under the home, removed when it ends, and judges each fact by its effect.
+  Run it also before changing `src/daemon/confinement.ts`.
 - Before review: `npm run verify` (build, typecheck, `npm test`, `npm run test:e2e`, stopping at the first failure; run `npx playwright install chromium` once).
 - Typecheck: `npm run typecheck` (both tsconfigs: `tsconfig.json` for `src/`, `web/tsconfig.json` for `web/` and `e2e/`)
 - Web page: `npm run build` puts it in `dist/web`, served by the daemon.
@@ -88,6 +90,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   What acts for a task or at a level, and where it comes from, is `settingValue` there, and nowhere else.
   A later option is a new entry in that list; its keys are those of the settings `Decision` (task system-config#109).
   Its kind is `text`, `number` (with its `range`), `onoff` or `choice` (with its `choices`), each checked and shown by `checkValue` and `valueText` there, never by code of the option's own.
+  A fifth kind, `list` (with its `entries`, a host or a path, checked by `checkEntry`), is stored as a JSON array: `setSetting` adds one entry, `unsetSetting` with an entry removes one, and the entries of every level that applies add up, each with its level, in `listEntries` there.
   A repository is its GitHub name in lower case (`repositoryName` there); a task's is recorded by the daemon at each run's start from `origin`'s address, a pull request's read from its link, and an option is read for a repository by name alone with `settingValue(db, key, { level: "repository", repository })`.
 - A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
   A Ready task never started is held, not started, until each is Done.
