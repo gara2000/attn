@@ -143,7 +143,7 @@ import type { AwakeState } from "./daemon/awake.js";
 import { type DaemonEntry, listEntries, readEntry, sameStore } from "./daemon/registry.js";
 import { startDaemon } from "./daemon/index.js";
 import { isAutomaticAnswer, TRY_TASK_DESCRIPTION, TRY_TASK_TITLE } from "./daemon/messages.js";
-import { repositoryOf } from "./daemon/git.js";
+import { hasCommit, repositoryOf } from "./daemon/git.js";
 import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
 import { versionString } from "./version.js";
 import { checkPrerequisites, line as checkLine, type Check } from "./daemon/prerequisites.js";
@@ -632,11 +632,24 @@ function openInBrowser(url: string): void {
   child.unref();
 }
 
+/** The last line of `attn try`: what happens to the task, by its state (a first task, or one already there). */
+function tryLastLine(task: Task): string {
+  if (task.state === "attention") return `It waits for you: read what the agent handed back, and answer, on the page.`;
+  if (task.state === "failed") {
+    return `It failed: ${task.failureReason ?? "no reason was recorded"}. To run it again: attn task retry ${task.id}`;
+  }
+  return "An agent is reading the repository; it will hand back a doc `Findings` and ask you to check it.";
+}
+
 /** `attn try`: a first task in the repository this shell is in, and the page on it. */
 async function tryAttn(options: { skipChecks: boolean; open: boolean; model: string | undefined }): Promise<number> {
   const repository = await repositoryOf(process.cwd());
   if (repository === undefined) {
     process.stderr.write("attn try works in a git repository: cd into one and run it again.\n");
+    return 1;
+  }
+  if (!(await hasCommit(repository.root))) {
+    process.stderr.write("This repository has no commit yet: make a first commit and run attn try again.\n");
     return 1;
   }
   if (!options.skipChecks && (await refusedByChecks())) {
@@ -679,7 +692,7 @@ async function tryAttn(options: { skipChecks: boolean; open: boolean; model: str
   process.stdout.write(
     (page === undefined ? pageLine(running) : `Page: ${page}\n`) +
       installedLine(running.version, versionString()) +
-      "An agent is reading the repository; it will hand back a doc `Findings` and ask you to check it.\n",
+      tryLastLine(task) + "\n",
   );
   if (page !== undefined && options.open) openInBrowser(page);
   return 0;

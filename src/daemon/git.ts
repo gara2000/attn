@@ -70,6 +70,11 @@ async function resolves(root: string, ref: string): Promise<boolean> {
   }
 }
 
+/** Whether the repository at `root` has a commit: a worktree cannot be made from one with none. */
+export async function hasCommit(root: string): Promise<boolean> {
+  return resolves(root, "HEAD");
+}
+
 /**
  * The commit a task's branch starts from: the remote's default branch after a
  * fetch (`origin/HEAD`, else `origin/main`), or the checkout's `HEAD` when there

@@ -1578,6 +1578,37 @@ describe("cli", () => {
         expect(sw({}, "stop").out).toBe("Stopped.\n");
       });
 
+      it("a second try says what the open task is doing: waiting for you, or failed with its reason", async () => {
+        expect(tryIn(repo, { FAKE_AGENT_ASK: "Findings are ready" }, "--no-open").code).toBe(0);
+        await until(() => /attention 1/.test(sw({}, "status").out), "the first task to hand back");
+        const waiting = tryIn(repo, { FAKE_AGENT_ASK: "Findings are ready" }, "--no-open");
+        expect(waiting.code).toBe(0);
+        expect(waiting.out).toMatch(/\nIt waits for you: read what the agent handed back, and answer, on the page\.\n$/);
+        expect(waiting.out).not.toContain("An agent is reading");
+        expect(sw({}, "stop").out).toBe("Stopped.\n");
+        const db = new DatabaseSync(join(home, "attn.db"));
+        db.exec("UPDATE tasks SET state = 'failed', failure_reason = 'could not create worktree: boom' WHERE id = 1");
+        db.close();
+        const failed = tryIn(repo, {}, "--no-open");
+        expect(failed.code).toBe(0);
+        expect(failed.out).toMatch(/\nIt failed: could not create worktree: boom\. To run it again: attn task retry 1\n$/);
+        expect(failed.out).not.toContain("An agent is reading");
+        expect(sw({}, "stop").out).toBe("Stopped.\n");
+      });
+
+      it("refuses a repository with no commit, creating and starting nothing", () => {
+        const bare = join(home, "bare");
+        mkdirSync(bare);
+        spawnSync("git", ["init", "-q"], { cwd: bare });
+        expect(tryIn(bare, {}, "--no-open")).toEqual({
+          out: "",
+          err: "This repository has no commit yet: make a first commit and run attn try again.\n",
+          code: 1,
+        });
+        expect(existsSync(join(home, "attn.db"))).toBe(false);
+        expect(existsSync(join(home, "daemon.json"))).toBe(false);
+      });
+
       it("opens the page on the task, unless told not to", async () => {
         const bin = join(home, "bin");
         mkdirSync(bin);
