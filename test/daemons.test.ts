@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -65,7 +65,7 @@ function expectNothingLeft(): void {
 async function interrupt(command: string[], signal: NodeJS.Signals): Promise<void> {
   const { child, ended } = run(command, "interrupt");
   await until(() => existsSync(report) && /"pid":\d+\}$/.test(readFileSync(report, "utf8")), "the daemon to start");
-  expect(runDaemons(reported().runDir)).toEqual([reported().pid]); // the process table shows it
+  expect(runDaemons(reported().runDir)).toEqual([reported().pid]); // its traces show it
   child.kill(signal);
   await ended;
   await until(() => !existsSync(reported().runDir), "the guard to clean up");
@@ -131,4 +131,27 @@ describe("the daemons end-to-end tests start", { timeout: 60_000 }, () => {
   });
 
   it.each(["SIGINT", "SIGKILL"] as const)("are stopped when the run is ended by %s", (signal) => interrupt(PLAYWRIGHT, signal));
+});
+
+describe("the traces of a run's daemons", () => {
+  it("count only for a live daemon that started before its trace was written", () => {
+    const runDir = mkdtempSync(join(tmpdir(), "attn-traces-"));
+    try {
+      // This process is no daemon; 2147483646 is no process.
+      for (const [name, pid] of [["a", process.pid], ["b", 2147483646]] as const) {
+        mkdirSync(join(runDir, "tmp", name), { recursive: true });
+        writeFileSync(join(runDir, "tmp", name, "daemon.pid"), `${pid}\n`);
+      }
+      mkdirSync(join(runDir, "daemons", "2147483646"), { recursive: true });
+      expect(runProcesses(runDir)).toEqual([]);
+      // A worker's directory written before this process started: its pid has since gone to another.
+      mkdirSync(join(runDir, "daemons", String(process.pid)));
+      utimesSync(join(runDir, "daemons", String(process.pid)), new Date(0), new Date(0));
+      expect(runProcesses(runDir)).toEqual([]);
+      utimesSync(join(runDir, "daemons", String(process.pid)), new Date(), new Date());
+      expect(runProcesses(runDir)).toEqual([{ pid: process.pid, daemon: false }]);
+    } finally {
+      rmSync(runDir, { recursive: true, force: true });
+    }
+  });
 });
