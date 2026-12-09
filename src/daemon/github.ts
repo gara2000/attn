@@ -204,3 +204,50 @@ export function ghToken(timeout = 10_000): Promise<string | undefined> {
     });
   });
 }
+
+/** Where a GitHub Actions check's log is: its repository, its run, and its job when the link names one. */
+export interface ActionsJob {
+  repository: string;
+  run: string;
+  job?: string;
+}
+
+// A check run's link when GitHub Actions ran it: https://github.com/<owner>/<repo>/actions/runs/<run>/job/<job>,
+// often with ?pr=<n> after it. Any other link (a commit status, another app) has no log gh can fetch.
+const ACTIONS_LINK = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/actions\/runs\/(\d+)(?:\/job\/(\d+))?(?:[/?#]|$)/;
+
+/** The GitHub Actions job a check's link points at, or undefined when it is not one. */
+export function actionsJobOf(link: string | undefined): ActionsJob | undefined {
+  const match = link === undefined ? null : ACTIONS_LINK.exec(link);
+  if (match === null) return undefined;
+  return { repository: match[1]!, run: match[2]!, job: match[3] };
+}
+
+/** How much of a failed log `failedCheckLog` reads from gh at most; more fails the fetch. */
+const LOG_MAX_BUFFER = 64 * 1024 * 1024;
+
+/**
+ * The failed steps' log of a GitHub Actions job, by `gh run view --job <job> --log-failed -R <owner>/<repo>`
+ * (or `gh run view <run> --log-failed` when the link names no job). Run by the daemon, which is not confined:
+ * gh follows the log's redirect to a storage host that a confined agent cannot reach (ADR 0013, decision 18).
+ * Resolves with the log, or rejects with GhError saying why it could not be had: not an Actions job, gh missing,
+ * or gh's first line (logged out, the run's logs expired, …).
+ */
+export function failedCheckLog(link: string | undefined, signal?: AbortSignal): Promise<string> {
+  const program = env("GH_BIN") || "gh";
+  const job = actionsJobOf(link);
+  if (job === undefined) return Promise.reject(new GhError("it is not a GitHub Actions job, so it has no log attn can fetch"));
+  const target = job.job !== undefined ? ["--job", job.job] : [job.run];
+  return new Promise((resolve, reject) => {
+    execFile(
+      program,
+      ["run", "view", ...target, "--log-failed", "-R", job.repository],
+      { env: { ...process.env, GH_PROMPT_DISABLED: "1" }, timeout: GH_TIMEOUT_MS, maxBuffer: LOG_MAX_BUFFER, signal },
+      (err, stdout, stderr) => {
+        if (!err) return resolve(stdout);
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") return reject(new GhError(`${program} was not found`));
+        reject(new GhError((stderr.trim() || err.message).split("\n")[0]!));
+      },
+    );
+  });
+}

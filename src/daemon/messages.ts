@@ -84,7 +84,7 @@ export function ciFailureAnswer(
 Failed checks:
 ${list}
 
-Read the failing logs (\`gh pr checks ${url}\`, then \`gh run view <run id> --log-failed\`), fix the cause on the same branch and push. Other checks may still have been running when this was sent, and you will not be told again about this commit, so wait for all of them to finish and fix every failure. Then report again with \`ask\`. This is automatic nudge ${nudge} of ${max} for this pull request${nudge >= max ? ": there will be no other, so if CI still fails, say so in your ask" : ""}.`;
+Read the failed checks' logs with the tool \`check_log\`, which fetches them for you (\`gh run view --log-failed\` cannot reach the logs' host when you run confined), fix the cause on the same branch and push. Other checks may still have been running when this was sent, and you will not be told again about this commit, so wait for all of them to finish and fix every failure. Then report again with \`ask\`. This is automatic nudge ${nudge} of ${max} for this pull request${nudge >= max ? ": there will be no other, so if CI still fails, say so in your ask" : ""}.`;
 }
 
 // The answer attn itself gives to the task's open ask when its approved pull request

@@ -864,7 +864,6 @@ The known limits of confinement:
 - No setuid program runs, `ps` among them (attn itself no longer needs it).
 - pnpm does not work confined yet; cargo, yarn and git over HTTPS with a keychain helper are not tried.
 - A machine with only version-manager shims on `PATH` (no install directory) loses its toolchain.
-- A failed check's log (`gh run view --log`) cannot be read until the slice that fetches it merges.
 - The package caches are shared with your own use of the same tools.
 - Checked on macOS with Claude Code 2.1.323 and 2.1.332, not yet on Linux.
 
@@ -1125,6 +1124,13 @@ Automatic (attn), not written by the developer: CI failed on <url> at commit 1a2
 Failed checks:
 - ci: <link to the job>
 ```
+
+The answer tells the agent to read the failed jobs' logs with its tool `check_log`.
+The daemon, not the agent, then fetches them with `gh run view --job <id> --log-failed`: a confined agent cannot reach the host GitHub serves logs from, and this works the same at full permissions.
+Each log is cut to its last 200 lines, at most 20 000 characters, with a first line saying how much was left out.
+A log that cannot be fetched (no `gh`, logged out, the run's logs expired, a commit status rather than a GitHub Actions job) is one line saying why, with the check's link.
+The agent calls the same tool when it watches its own checks before handing back.
+Nothing is written to the repository or the worktree: the log is only in the tool's answer.
 
 - One failed check is enough, even while others still run; cancelled and skipped checks do not count.
 - Only a task waiting in Attention is nudged.
