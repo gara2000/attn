@@ -29,9 +29,15 @@ import {
   UnknownProjectError,
   UnknownSettingError,
   unsetSetting,
+  ConfirmationNeededError,
+  confirmationFor,
+  FULL_PERMISSIONS_WARNING,
+  permissionsText,
+  recordPermissions,
+  taskPermissions,
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
-import { BEFORE_REPOSITORY, BEFORE_SETTINGS } from "./asks.js";
+import { BEFORE_PERMISSIONS, BEFORE_REPOSITORY, BEFORE_SETTINGS } from "./asks.js";
 
 let home: string;
 let db: ReturnType<typeof openDatabase>;
@@ -58,10 +64,12 @@ const task = (type = "builder", model: string | null = null, project = "demo", r
 });
 
 describe("the list of options", () => {
-  it("has model, at the user, repository and project levels with ATTN_MODEL, model.<type> for each type, agents.max and keep-awake, the rest at the user level", () => {
-    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "agents.max", "keep-awake"]);
+  it("has model and permissions at the user, repository and project levels, model with ATTN_MODEL, model.<type> for each type, agents.max and keep-awake, the rest at the user level", () => {
+    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "agents.max", "keep-awake", "permissions"]);
     expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "ATTN_MODEL", default: null });
-    for (const o of SETTING_OPTIONS.slice(1)) expect(o.levels).toEqual(["user"]);
+    for (const o of SETTING_OPTIONS.slice(1, -1)) expect(o.levels).toEqual(["user"]);
+    expect(settingOption("permissions")).toMatchObject({ kind: "choice", choices: ["confined", "full"], default: "confined", levels: ["user", "repository", "project"] });
+    expect(settingOption("permissions").variable).toBeUndefined();
     expect(settingOption("agents.max")).toMatchObject({ kind: "number", range: { min: 1, max: 1000 }, default: 10, variable: "ATTN_MAX_AGENTS", flag: "--max-agents" });
     expect(settingOption("keep-awake")).toMatchObject({ kind: "onoff", default: true, variable: "ATTN_KEEP_AWAKE" });
   });
@@ -205,7 +213,7 @@ describe("the value that acts", () => {
 
   it("lists every option of a level", () => {
     expect(listSettings(db, USER).map((s) => s.option.key)).toEqual(SETTING_OPTIONS.map((o) => o.key));
-    expect(listSettings(db, DEMO).map((s) => s.option.key)).toEqual(["model"]);
+    expect(listSettings(db, DEMO).map((s) => s.option.key)).toEqual(["model", "permissions"]);
     expect(() => listSettings(db, { level: "project", project: "nope" })).toThrow(UnknownProjectError);
   });
 });
@@ -253,7 +261,7 @@ describe("repositories", () => {
   it("sets, reads, lists and unsets a value for a repository by its name, in lower case", () => {
     expect(setSetting(db, "model", "opus", { level: "repository", repository: "Acme/Demo" })).toBe("opus");
     expect(settingValue(db, "model", ACME)).toEqual({ value: "opus", origin: { kind: "repository", repository: "acme/demo" } });
-    expect(listSettings(db, ACME).map((s) => [s.option.key, s.setting.value])).toEqual([["model", "opus"]]);
+    expect(listSettings(db, ACME).map((s) => [s.option.key, s.setting.value])).toEqual([["model", "opus"], ["permissions", "confined"]]);
     expect(settingValue(db, "model", USER)).toEqual({ value: null, origin: { kind: "default" } });
     expect(settingValue(db, "model", DEMO).value).toBe(null);
     expect(unsetSetting(db, "model", ACME)).toBe(true);
@@ -322,7 +330,7 @@ describe("the schema step", () => {
     db.exec(BEFORE_REPOSITORY);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 37 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 38 });
     expect(db.prepare("SELECT repository FROM tasks").all().map((r) => ({ ...r }))).toEqual([{ repository: null }]);
   });
 
@@ -331,7 +339,7 @@ describe("the schema step", () => {
     db.exec(BEFORE_SETTINGS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 37 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 38 });
     expect(db.prepare("SELECT count(*) AS n FROM settings").get()).toEqual({ n: 0 });
     expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 1 });
   });
@@ -342,5 +350,91 @@ describe("the schema step", () => {
     expect(() => db.prepare("INSERT INTO settings (level, repository, key, value) VALUES ('repository', 'A/b', 'model', '\"x\"')").run()).toThrow();
     expect(() => db.prepare("INSERT INTO settings (level, key, value) VALUES ('user', 'model', 'x')").run()).toThrow();
     db.prepare("INSERT INTO settings (level, repository, key, value) VALUES ('repository', 'a/b', 'model', '\"x\"')").run();
+  });
+});
+
+describe("permissions (ADR 0013, slice C)", () => {
+  const ALL = [USER, DEMO, ACME] as const;
+
+  it("is confined by default, at every level and for a task", () => {
+    for (const place of ALL) expect(settingValue(db, "permissions", place)).toEqual({ value: "confined", origin: { kind: "default" } });
+    expect(settingValue(db, "permissions", { task: task() }).value).toBe("confined");
+  });
+
+  it("takes confined or full, and refuses anything else naming the two", () => {
+    expect(setSetting(db, "permissions", " confined ", USER)).toBe("confined");
+    for (const bad of ["Full", "none", "on", "sandbox"]) {
+      expect(() => setSetting(db, "permissions", bad, USER), bad).toThrow(
+        new SettingValueError(settingOption("permissions"), `must be confined or full, not "${bad}".`),
+      );
+    }
+    expect(valueText(settingOption("permissions"), "full")).toBe("full");
+  });
+
+  it("refuses full without a confirmation from its caller, at every level, and sets it with one", () => {
+    for (const place of ALL) {
+      expect(() => setSetting(db, "permissions", "full", place)).toThrow(ConfirmationNeededError);
+      expect(() => setSetting(db, "permissions", "full", place, { confirmed: false })).toThrow(ConfirmationNeededError);
+      expect(settingValue(db, "permissions", place).value).toBe("confined");
+      expect(setSetting(db, "permissions", "full", place, { confirmed: true })).toBe("full");
+      expect(settingValue(db, "permissions", place).value).toBe("full");
+      unsetSetting(db, "permissions", place);
+    }
+    expect(confirmationFor("permissions", "full")).toBe(FULL_PERMISSIONS_WARNING);
+    expect(confirmationFor("permissions", "confined")).toBeUndefined();
+    expect(confirmationFor("model", "opus")).toBeUndefined();
+  });
+
+  it("has decision 14's warning, word for word", () => {
+    expect(FULL_PERMISSIONS_WARNING).toBe(
+      "Full permissions: agents run Claude Code with every permission check off and no sandbox. An agent can read, change and delete any file your account can, run any command, reach any host, and use every credential on this machine (SSH keys, cloud logins, your GitHub login). A page or an issue it reads can make it do so. Set it only where that is acceptable.",
+    );
+  });
+
+  it("acts for a task at the most specific level: repository, then project, then user", () => {
+    const t = task("builder", null, "demo", "acme/demo");
+    setSetting(db, "permissions", "full", USER, { confirmed: true });
+    expect(settingValue(db, "permissions", { task: t })).toEqual({ value: "full", origin: { kind: "user", key: "permissions" } });
+    setSetting(db, "permissions", "confined", DEMO);
+    expect(settingValue(db, "permissions", { task: t })).toEqual({ value: "confined", origin: { kind: "project", project: "demo" } });
+    setSetting(db, "permissions", "full", ACME, { confirmed: true });
+    expect(settingValue(db, "permissions", { task: t })).toEqual({ value: "full", origin: { kind: "repository", repository: "acme/demo" } });
+    unsetSetting(db, "permissions", ACME);
+    expect(settingValue(db, "permissions", { task: t }).value).toBe("confined");
+  });
+
+  it("gives a task the level recorded at its first start, full for one started before, else the setting it would start with", () => {
+    const created = createTask(db, "x", home, "investigator", undefined, "ready", "demo");
+    let t = getTask(db, created.id);
+    expect(t).toMatchObject({ permissions: null, started: false });
+    expect(taskPermissions(db, t)).toEqual({ level: "confined", source: { kind: "setting", origin: { kind: "default" } } });
+    expect(permissionsText(taskPermissions(db, t))).toBe("confined");
+    setSetting(db, "permissions", "full", DEMO, { confirmed: true });
+    expect(permissionsText(taskPermissions(db, t))).toBe("full (project demo)");
+    // Started before levels were recorded: a session, nothing recorded.
+    db.prepare("UPDATE tasks SET session_id = 'old', started_at = '2026-12-01T00:00:00.000Z' WHERE id = ?").run(t.id);
+    t = getTask(db, t.id);
+    expect(taskPermissions(db, t)).toEqual({ level: "full", source: { kind: "before" } });
+    expect(permissionsText(taskPermissions(db, t))).toBe("full (started before confinement)");
+    // Recorded: kept whatever the setting says since, and never changed.
+    recordPermissions(db, t.id, "confined");
+    recordPermissions(db, t.id, "full");
+    t = getTask(db, t.id);
+    expect(t.permissions).toBe("confined");
+    expect(permissionsText(taskPermissions(db, t))).toBe("confined");
+  });
+
+  it("refuses a stored level that is not one by the table's check", () => {
+    const { id } = createTask(db, "x", home, "investigator");
+    expect(() => db.prepare("UPDATE tasks SET permissions = 'none' WHERE id = ?").run(id)).toThrow();
+  });
+
+  it("adds the level a task started with to an existing store, none recorded", () => {
+    createTask(db, "kept", home, "investigator");
+    db.exec(BEFORE_PERMISSIONS);
+    db.close();
+    db = openDatabase();
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 38 });
+    expect(db.prepare("SELECT permissions FROM tasks").all().map((r) => ({ ...r }))).toEqual([{ permissions: null }]);
   });
 });

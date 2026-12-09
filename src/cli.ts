@@ -120,6 +120,10 @@ import {
   settingValue,
   SettingValueError,
   setSetting,
+  confirmationFor,
+  ConfirmationNeededError,
+  taskPermissions,
+  permissionsText,
   UnknownSettingError,
   unsetSetting,
   valueText,
@@ -143,6 +147,7 @@ import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
 import { versionString } from "./version.js";
 import { checkPrerequisites, line as checkLine, type Check } from "./daemon/prerequisites.js";
 import { env } from "./core/env.js";
+import { confirmByTyping } from "./confirm.js";
 
 const USAGE = `Usage:
   attn task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] "<description>"
@@ -273,6 +278,8 @@ const USAGE = `Usage:
                                   Set an option for yourself (--project: for that
                                   project); it acts from its next use, with no
                                   restart. Options: ${SETTING_OPTIONS.map((o) => o.key).join(", ")}
+                                  (permissions full asks you to type yes after
+                                  its warning; --yes confirms for a script)
   attn config unset <key> [--project <name>]
                                   Remove a value you set: the next level's acts
   attn doctor                   Check what attn needs (Node 24, git, claude and
@@ -379,7 +386,7 @@ const PROJECT_USAGE = `Usage:
 const CONFIG_USAGE = `Usage:
   attn config list [--repo <owner/repo> | --project <name>]
   attn config get <key> [--repo <owner/repo> | --project <name>]
-  attn config set <key> <value> [--repo <owner/repo> | --project <name>]
+  attn config set <key> <value> [--repo <owner/repo> | --project <name>] [--yes]
   attn config unset <key> [--repo <owner/repo> | --project <name>]
 `;
 const STATS_USAGE = `Usage: attn stats [--days <n>] [--project <name>]\n`;
@@ -882,6 +889,7 @@ async function main(argv: string[]): Promise<number> {
   let skipChecks: boolean;
   let prOption: string | undefined;
   let repoOption: string | undefined;
+  let yes: boolean;
   try {
     const parsed = parseArgs({
       args: argv,
@@ -919,6 +927,7 @@ async function main(argv: string[]): Promise<number> {
         pr: { type: "string" },
         "skip-checks": { type: "boolean" },
         repo: { type: "string" },
+        yes: { type: "boolean" },
       },
     });
     positionals = parsed.positionals;
@@ -954,6 +963,7 @@ async function main(argv: string[]): Promise<number> {
     now = parsed.values.now === true;
     prOption = parsed.values.pr;
     repoOption = parsed.values.repo;
+    yes = parsed.values.yes === true;
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n${USAGE}`);
     return 1;
@@ -1061,12 +1071,16 @@ async function main(argv: string[]): Promise<number> {
     let seen = new Map<number, number>();
     let withLead = new Map<number, { id: number; project: string }>();
     let leading = new Set<number>();
+    // The tasks at full permissions, started or to start so (decision 15): they carry the mark.
+    const full = new Set<number>();
     try {
       withLead = tasksWithLead(db);
       leading = leadsWaiting(db);
       tasks = listTasks(db, { all, project });
       seen = triageSeenCounts(db);
       held = listHeld(db);
+      const variables = daemonVariables();
+      for (const t of tasks) if (taskPermissions(db, t, variables).level === "full") full.add(t.id);
       anyClosed = !all && tasks.length === 0 && listTasks(db, { all: true, project }).length > 0;
       for (const t of tasks) {
         if (t.createdBy !== null && !creators.has(t.createdBy)) creators.set(t.createdBy, label(getTask(db, t.createdBy)));
@@ -1098,8 +1112,9 @@ async function main(argv: string[]): Promise<number> {
       // In Attention, but not waiting for the developer: its ask is with its lead, or it is a lead waiting for its slices.
       const its = withLead.get(t.id);
       const lead = its !== undefined ? `  (with its lead ${label(its)})` : leading.has(t.id) ? "  (waiting for its slices)" : "";
+      const mark = full.has(t.id) ? "  full permissions" : "";
       process.stdout.write(
-        `${label(t).padEnd(labelWidth)}  ${t.state.padEnd(stateWidth)}  ${type}${oneLine(taskName(t))}${from}${depends}${reason}${lead}\n`,
+        `${label(t).padEnd(labelWidth)}  ${t.state.padEnd(stateWidth)}  ${type}${oneLine(taskName(t))}${from}${depends}${reason}${lead}${mark}\n`,
       );
     }
     return 0;
@@ -1209,8 +1224,10 @@ async function main(argv: string[]): Promise<number> {
     let neededBy;
     let holders;
     let model;
+    let permissions;
     try {
       task = getTask(db, Number(id));
+      permissions = taskPermissions(db, task, daemonVariables());
       // As the daemon works it out at the run's start, with the running daemon's variables.
       model = settingValue(db, "model", { task }, daemonVariables());
       dependsOn = listDependencies(db, task.id);
@@ -1262,6 +1279,7 @@ async function main(argv: string[]): Promise<number> {
     if (task.repository !== null) lines.push(`Repository: ${task.repository}`);
     const from = model.origin.kind === "task" || model.origin.kind === "default" ? "" : ` (${originText(model.origin, "model")})`;
     lines.push(`Model: ${model.value ?? "default"}${from}`);
+    lines.push(`Permissions: ${permissionsText(permissions)}`);
     if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
     if (task.branch) lines.push(`Branch: ${task.branch}`);
     if (pullRequests.length > 0) {
@@ -1678,7 +1696,7 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (command === "config") {
-    return configCommand(rest, project, repoOption);
+    return configCommand(rest, project, repoOption, yes);
   }
 
   if (command === "doc") {
@@ -1846,7 +1864,7 @@ function projectCommand(args: string[], all: boolean): number {
 
 // `attn config <subcommand> ...`: the values read with the variables of the daemon
 // running on this store, which act there, and none when no daemon runs.
-function configCommand(args: string[], project: string | undefined, repo: string | undefined): number {
+async function configCommand(args: string[], project: string | undefined, repo: string | undefined, yes: boolean): Promise<number> {
   const [sub, ...words] = args;
   const arity: Record<string, number> = { list: 0, get: 1, set: 2, unset: 1 };
   if (sub === undefined || !(sub in arity) || words.length !== arity[sub]) {
@@ -1893,7 +1911,24 @@ function configCommand(args: string[], project: string | undefined, repo: string
       process.stdout.write(`${valueText(option, setting.value)} (${originText(setting.origin, key)})\n`);
     } else if (sub === "set") {
       const option = settingOption(key);
-      const stored = setSetting(db, key, value, place);
+      // A value with a warning (full permissions) is set only once it is confirmed:
+      // typed `yes` at a terminal, or --yes for a script.
+      const warning = confirmationFor(key, value);
+      let confirmed = yes;
+      if (warning !== undefined && !yes) {
+        process.stdout.write(`${warning}\n`);
+        if (!process.stdin.isTTY) {
+          process.stderr.write(`Setting ${key} to ${value.trim()} needs a confirmation: run it in a terminal, or add --yes.\n`);
+          return 1;
+        }
+        confirmed = await confirmByTyping(process.stdin, process.stdout);
+        if (!confirmed) {
+          const acting = settingValue(db, key, place, variables);
+          process.stdout.write(`Nothing changed: ${key} stays ${valueText(option, acting.value)} ${where}.\n`);
+          return 1;
+        }
+      }
+      const stored = setSetting(db, key, value, place, { confirmed });
       process.stdout.write(`Set ${key} to ${valueText(option, stored)} ${where}.\n`);
       const acting = settingValue(db, key, place, variables);
       if (acting.origin.kind === "variable") {
@@ -1909,6 +1944,7 @@ function configCommand(args: string[], project: string | undefined, repo: string
       err instanceof UnknownSettingError ||
       err instanceof SettingLevelError ||
       err instanceof SettingValueError ||
+      err instanceof ConfirmationNeededError ||
       err instanceof UnknownProjectError;
     if (!refused) throw err;
     process.stderr.write(`${err.message}\n`);

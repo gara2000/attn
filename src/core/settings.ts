@@ -19,8 +19,9 @@ export type SettingLevel = "user" | "repository" | "project";
 /**
  * The kinds of value. `text`: one line, not blank, kept trimmed. `number`: a whole number
  * within the option's `range`. `onoff`: typed and shown `on` or `off`, stored as a boolean.
+ * `choice`: one of the option's `choices`, stored as typed.
  */
-export type SettingKind = "text" | "number" | "onoff";
+export type SettingKind = "text" | "number" | "onoff" | "choice";
 
 /** A value as stored (as JSON): what `SettingKind` says. */
 export type SettingStored = string | number | boolean;
@@ -31,6 +32,10 @@ export interface SettingOption {
   kind: SettingKind;
   /** For a `number`: its lowest and highest value. */
   range?: { min: number; max: number };
+  /** For a `choice`: the values it takes. */
+  choices?: readonly string[];
+  /** A value that is set only once its warning has been confirmed (`setSetting`'s `confirmed`). */
+  confirm?: { value: SettingStored; warning: string };
   /** What acts when the value is set nowhere; null: nothing attn chooses (`defaultText` says what then). */
   default: SettingStored | null;
   /** How the default is shown when it is null. */
@@ -48,6 +53,13 @@ export interface SettingOption {
 }
 
 const MODEL_DEFAULT = "Claude Code's default";
+
+/** What is said before full permissions are set, and confirmed (ADR 0013, decision 14); the page shows the same words. */
+export const FULL_PERMISSIONS_WARNING =
+  "Full permissions: agents run Claude Code with every permission check off and no sandbox. An agent can read, change and delete any file your account can, run any command, reach any host, and use every credential on this machine (SSH keys, cloud logins, your GitHub login). A page or an issue it reads can make it do so. Set it only where that is acceptable.";
+
+/** The permission levels an agent runs at (ADR 0013, decision 10). */
+export type PermissionLevel = "confined" | "full";
 
 /** Every option, in the order lists show them. */
 export const SETTING_OPTIONS: readonly SettingOption[] = [
@@ -90,6 +102,16 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     levels: ["user"],
     variable: "ATTN_KEEP_AWAKE",
     about: "Keep the Mac awake while agents run",
+  },
+  {
+    key: "permissions",
+    kind: "choice",
+    choices: ["confined", "full"],
+    default: "confined",
+    defaultText: "confined",
+    levels: ["user", "repository", "project"],
+    confirm: { value: "full", warning: FULL_PERMISSIONS_WARNING },
+    about: "How agents run: confined to their task's worktree, or with full permissions",
   },
 ];
 
@@ -154,6 +176,14 @@ export function checkValue(option: SettingOption, text: string): SettingStored {
     case "onoff":
       if (value !== "on" && value !== "off") throw new SettingValueError(option, `must be on or off, not "${value}".`);
       return value === "on";
+    case "choice": {
+      const choices = option.choices!;
+      if (!choices.includes(value)) {
+        const names = choices.length === 2 ? choices.join(" or ") : `one of ${choices.join(", ")}`;
+        throw new SettingValueError(option, `must be ${names}, not "${value}".`);
+      }
+      return value;
+    }
   }
 }
 
@@ -166,6 +196,8 @@ function fits(option: SettingOption, value: unknown): value is SettingStored {
       return typeof value === "number" && Number.isInteger(value) && value >= option.range!.min && value <= option.range!.max;
     case "onoff":
       return typeof value === "boolean";
+    case "choice":
+      return typeof value === "string" && option.choices!.includes(value);
   }
 }
 
@@ -308,17 +340,47 @@ function stored(db: DatabaseSync, key: string, at: Target): SettingStored | unde
   return fits(settingOption(key), value) ? value : undefined;
 }
 
+/** A value that needs its warning confirmed was set without the confirmation (ADR 0013, m8). */
+export class ConfirmationNeededError extends Error {
+  constructor(
+    readonly option: SettingOption,
+    readonly warning: string,
+  ) {
+    super(`${option.key} ${valueText(option, option.confirm!.value)} needs a confirmation: ${warning}`);
+    this.name = "ConfirmationNeededError";
+  }
+}
+
+/** Whether setting `text` for `key` needs its warning confirmed: the warning, or undefined. Throws as `setSetting` does for an unknown key or a bad value. */
+export function confirmationFor(key: string, text: string): string | undefined {
+  const option = settingOption(key);
+  if (option.confirm === undefined) return undefined;
+  return checkValue(option, text) === option.confirm.value ? option.confirm.warning : undefined;
+}
+
 /**
  * Set an option's value at a place. Refuses an unknown key (UnknownSettingError), a
  * level the option does not have (SettingLevelError), a value of the wrong kind
  * (SettingValueError), an unknown project (UnknownProjectError) and a repository that
- * is no `owner/repo` (RepositoryNameError). Returns the value stored.
+ * is no `owner/repo` (RepositoryNameError). A value whose warning must be confirmed
+ * (full permissions) is refused unless the caller says it was (`confirmed`), with
+ * ConfirmationNeededError: each caller asks in its own way, and none can skip it.
+ * Returns the value stored.
  */
-export function setSetting(db: DatabaseSync, key: string, text: string, place: SettingPlace): SettingStored {
+export function setSetting(
+  db: DatabaseSync,
+  key: string,
+  text: string,
+  place: SettingPlace,
+  options: { confirmed?: boolean } = {},
+): SettingStored {
   const option = settingOption(key);
   checkLevel(option, place.level);
   const value = checkValue(option, text);
   const at = target(db, place);
+  if (option.confirm !== undefined && value === option.confirm.value && options.confirmed !== true) {
+    throw new ConfirmationNeededError(option, option.confirm.warning);
+  }
   db.prepare(
     `INSERT INTO settings (level, project_id, repository, key, value) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
@@ -445,4 +507,34 @@ export function listRepositories(db: DatabaseSync): string[] {
     if (name !== undefined) names.add(name);
   }
   return [...names].sort();
+}
+
+/** The level a task runs at, and why: recorded at its first start, kept from before levels were recorded, or the setting it would start with. */
+export interface TaskPermissions {
+  level: PermissionLevel;
+  /** `recorded`: its first start's; `before`: it started before confinement, so full; else where the setting comes from. */
+  source: { kind: "recorded" } | { kind: "before" } | { kind: "setting"; origin: SettingOrigin };
+}
+
+/**
+ * The permission level of a task (ADR 0013, decision 7 and m4, m6), the one rule: the
+ * level recorded at its first start; full for a task that started before levels were
+ * recorded; else, not started yet, the setting it would start with (settingValue's order).
+ */
+export function taskPermissions(
+  db: DatabaseSync,
+  task: SettingTask & { permissions: PermissionLevel | null; started: boolean },
+  variables: Record<string, string> = {},
+): TaskPermissions {
+  if (task.permissions !== null) return { level: task.permissions, source: { kind: "recorded" } };
+  if (task.started) return { level: "full", source: { kind: "before" } };
+  const setting = settingValue(db, "permissions", { task }, variables);
+  return { level: setting.value as PermissionLevel, source: { kind: "setting", origin: setting.origin } };
+}
+
+/** How `task show` says it: `confined`, `full (started before confinement)`, `full (project demo)`. */
+export function permissionsText(p: TaskPermissions): string {
+  if (p.source.kind === "before") return `${p.level} (started before confinement)`;
+  if (p.source.kind === "setting" && p.source.origin.kind !== "default") return `${p.level} (${originText(p.source.origin, "permissions")})`;
+  return p.level;
 }

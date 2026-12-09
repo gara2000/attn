@@ -8,6 +8,13 @@ export function firstPrompt(task: { title: string | null; description: string })
   return task.title === null ? task.description : `${task.title}\n\n${task.description}`;
 }
 
+/**
+ * The line a confined agent's first prompt ends with (ADR 0013, m5): what to do when a
+ * host or a path is refused, Claude Code's own advice included.
+ */
+export const CONFINED_LINE =
+  'You run confined. When a host or a path you need is refused, ask for it by name with `ask`; Claude Code\'s advice "ask the user to add the directory with /add-dir" means the same thing here.';
+
 // The prompt of a resumed run: the question the agent asked, then the developer's answer.
 export function resumePrompt(question: string, answer: string): string {
   return `You asked the developer:

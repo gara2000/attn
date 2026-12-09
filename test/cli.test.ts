@@ -5,12 +5,16 @@ import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { PassThrough } from "node:stream";
+import { confirmByTyping } from "../src/confirm.js";
 import {
   addProject,
   askDeveloper,
   type AskKind,
   type Decision,
-  claimNextReadyTask,
+  claimNextReadyTask as coreClaim,
+  recordPermissions,
+  FULL_PERMISSIONS_WARNING,
   createTask,
   createTaskForAgent,
   fileTriageTask,
@@ -24,7 +28,16 @@ import {
   writeAgentDoc,
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
-import * as lead from "../src/core/index.js";
+import * as core from "../src/core/index.js";
+
+// A first start as the daemon makes it, recording the permission level it starts at:
+// confined, the default (a task started with no level recorded started before confinement).
+function claimNextReadyTask(db: Parameters<typeof coreClaim>[0]): ReturnType<typeof coreClaim> {
+  const task = coreClaim(db);
+  if (task !== undefined) recordPermissions(db, task.id, "confined");
+  return task;
+}
+const lead = { ...core, claimNextReadyTask };
 import { askRows, TWO_DECISIONS } from "./asks.js";
 import { AUTOMATIC_ANSWER_START, OLD_AUTOMATIC_ANSWER_START } from "../src/daemon/messages.js";
 
@@ -115,7 +128,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 37; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 38; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
@@ -919,6 +932,7 @@ describe("cli", () => {
           "Type: 🕵️ investigator\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
+          "Permissions: confined\n" +
           "\n" +
           "# Fix it\n\nStep one.\nStep two.\n",
         err: "",
@@ -948,6 +962,7 @@ describe("cli", () => {
           "Type: 🕵️ investigator\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
+          "Permissions: confined\n" +
           "\n" +
           "shopping\n" +
           "\n" +
@@ -975,6 +990,7 @@ describe("cli", () => {
           "Type: 🕵️ investigator\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
+          "Permissions: confined\n" +
           "\n" +
           "x\n" +
           "\n" +
@@ -1043,6 +1059,7 @@ describe("cli", () => {
           "Failed: daemon stopped\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
+          "Permissions: confined\n" +
           "Worktree: /w/task-1\n" +
           "Branch: switch/task-1\n" +
           "\n" +
@@ -1063,6 +1080,7 @@ describe("cli", () => {
           "Type: 🕵️ investigator\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
+          "Permissions: confined\n" +
           "Pull requests:\n" +
           "  https://github.com/acme/widgets/pull/1  merged\n" +
           "  https://github.com/acme/widgets/pull/2  open\n" +
@@ -1084,6 +1102,7 @@ describe("cli", () => {
           "Type: 🕵️ investigator\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
+          "Permissions: confined\n" +
           "\n" +
           "x\n" +
           "\n" +
@@ -1837,7 +1856,7 @@ describe("cli", () => {
     it("moves a task while an agent works on it", () => {
       run("task", "create", "--type", "investigator", "a");
       run("project", "add", "switch");
-      sql("UPDATE tasks SET state = 'doing', session_id = 's-1'");
+      sql("UPDATE tasks SET state = 'doing', session_id = 's-1', permissions = 'confined'");
       expect(run("task", "move", "1", "switch")).toMatchObject(ok("Moved task 1 to switch (was default).\n"));
       expect(run("task", "list")).toMatchObject(ok("switch#1  doing  [🕵️ investigator] a\n"));
     });
@@ -1853,7 +1872,7 @@ describe("cli", () => {
 
     it("changes the model of a task an agent works on, for its next run", () => {
       run("task", "create", "--type", "investigator", "a");
-      sql("UPDATE tasks SET state = 'doing', session_id = 's-1'");
+      sql("UPDATE tasks SET state = 'doing', session_id = 's-1', permissions = 'confined'");
       expect(run("task", "edit", "1", "--model", "opus")).toMatchObject(
         ok("Task 1 runs on model opus (was the default). The agent at work keeps its model; the new one applies from the next run.\n"),
       );
@@ -1886,7 +1905,7 @@ describe("cli", () => {
         ok("Task 1 runs on model opus (was the default).\nTask 1's description changed.\n"),
       );
       expect(run("task", "show", "1").out).toContain("From a file");
-      sql("UPDATE tasks SET state = 'doing', session_id = 's-1'");
+      sql("UPDATE tasks SET state = 'doing', session_id = 's-1', permissions = 'confined'");
       expect(run("task", "edit", "1", "--description", "Later")).toMatchObject(
         ok("Task 1's description changed. Its agent has started and keeps the description it started with.\n"),
       );
@@ -2382,7 +2401,7 @@ describe("stats", () => {
   const t = (minutes: number) => `strftime('%Y-%m-%dT%H:%M:%fZ','now','${minutes} minutes')`;
   const closeAs = (id: number, state: string, created: number, started: number, closed: number) =>
     sql(
-      `UPDATE tasks SET state = '${state}', session_id = 's', created_at = ${t(created)}, started_at = ${t(started)},
+      `UPDATE tasks SET state = '${state}', session_id = 's', permissions = 'confined', created_at = ${t(created)}, started_at = ${t(started)},
        state_since = ${t(closed)} WHERE id = ${id}`,
     );
   const question = (id: number, taskId: number, kind: string | null, asked: number) =>
@@ -2589,7 +2608,7 @@ describe("the type of a task", () => {
     expect(run("task", "edit", "1", "--type", "builder")).toMatchObject(ok("Task 1 is a builder task now.\n"));
     expect(run("task", "edit", "1", "--type", "nonsense")).toMatchObject(refused('"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer, lead.\n'));
     expect(run("task", "edit", "1", "--type", " ")).toMatchObject(refused("A task needs a type. The types are: builder, fixer, investigator, designer, lead.\n"));
-    sql("UPDATE tasks SET state = 'doing', session_id = 's-1', started_at = '2026-12-02T00:00:00.000Z'");
+    sql("UPDATE tasks SET state = 'doing', session_id = 's-1', permissions = 'confined', started_at = '2026-12-02T00:00:00.000Z'");
     const fixed = refused("Task 1 has started, so its type can no longer change: its agent follows the routine the type chose.\n");
     expect(run("task", "edit", "1", "--type", "fixer")).toMatchObject(fixed);
     expect(run("task", "show", "1").out).toContain("Type: 👷 builder\n");
@@ -2759,15 +2778,16 @@ describe("config", () => {
           "model.designer      the user's model       default\n" +
           "model.lead          the user's model       default\n" +
           "agents.max          10                     default\n" +
-          "keep-awake          on                     default\n",
+          "keep-awake          on                     default\n" +
+          "permissions         confined               default\n",
       ),
     );
     run("project", "add", "demo");
     expect(run("config", "set", "model", "sonnet")).toEqual(ok("Set model to sonnet for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model  sonnet  user\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model        sonnet    user\npermissions  confined  default\n"));
     expect(run("config", "set", "model", "opus", "--project", "demo")).toEqual(ok("Set model to opus for project demo.\n"));
     expect(run("config", "set", "model.designer", "opus")).toEqual(ok("Set model.designer to opus for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model  opus  project demo\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model        opus      project demo\npermissions  confined  default\n"));
     expect(run("config", "get", "model", "--project", "demo")).toEqual(ok("opus (project demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("sonnet (user)\n"));
     expect(run("config", "list").out).toContain("model.designer      opus              user\n");
@@ -2775,7 +2795,7 @@ describe("config", () => {
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake, permissions.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(
@@ -2785,6 +2805,75 @@ describe("config", () => {
     expect(run("config", "get", "model.feature").code).toBe(1);
     expect(run("config", "set", "model")).toMatchObject({ code: 1, err: expect.stringContaining("attn config set <key> <value>") });
     expect(run("config", "list")).toMatchObject({ out: expect.stringMatching(/^model +Claude Code's default +default\n/) });
+  });
+
+  it("sets permissions at each level only once full is confirmed with --yes, never without a terminal, and asks nothing for confined or unset", () => {
+    const warning = `${FULL_PERMISSIONS_WARNING}\n`;
+    run("project", "add", "demo");
+    // No terminal and no --yes: the warning, then refused naming --yes; nothing set.
+    expect(run("config", "set", "permissions", "full")).toEqual({
+      out: warning,
+      err: "Setting permissions to full needs a confirmation: run it in a terminal, or add --yes.\n",
+      code: 1,
+    });
+    expect(run("config", "get", "permissions")).toEqual(ok("confined (default)\n"));
+    expect(run("config", "set", "permissions", "full", "--yes")).toEqual(ok("Set permissions to full for you.\n"));
+    expect(run("config", "set", "permissions", "confined", "--project", "demo")).toEqual(ok("Set permissions to confined for project demo.\n"));
+    expect(run("config", "set", "permissions", "full", "--repo", "acme/demo", "--yes")).toEqual(ok("Set permissions to full for repository acme/demo.\n"));
+    expect(run("config", "get", "permissions")).toEqual(ok("full (user)\n"));
+    expect(run("config", "get", "permissions", "--project", "demo")).toEqual(ok("confined (project demo)\n"));
+    expect(run("config", "get", "permissions", "--repo", "acme/demo")).toEqual(ok("full (repository acme/demo)\n"));
+    expect(run("config", "unset", "permissions")).toEqual(ok("Unset permissions for you.\n"));
+    expect(run("config", "set", "permissions", "none")).toEqual(refused('permissions must be confined or full, not "none".\n'));
+    expect(run("config", "set", "permissions", "none", "--yes")).toEqual(refused('permissions must be confined or full, not "none".\n'));
+    expect(run("config", "get", "permissions")).toEqual(ok("confined (default)\n"));
+  });
+
+  it("asks for yes after the warning: only yes confirms, and an input that ends is a no", async () => {
+    const ask = async (typed: string | null) => {
+      const input = new PassThrough();
+      const output = new PassThrough();
+      let said = "";
+      output.on("data", (c) => (said += c.toString()));
+      const answer = confirmByTyping(input, output);
+      if (typed === null) input.end();
+      else input.write(`${typed}\n`);
+      return { answer: await answer, said };
+    };
+    expect(await ask("yes")).toEqual({ answer: true, said: "Type yes to set it: " });
+    expect(await ask(" yes ")).toMatchObject({ answer: true });
+    for (const typed of ["y", "Yes", "no", ""]) expect((await ask(typed)).answer, typed).toBe(false);
+    expect((await ask(null)).answer).toBe(false);
+  });
+
+  it("shows the level a task runs at in task show, and marks a task at full permissions in task list", () => {
+    run("project", "add", "demo");
+    for (let i = 1; i <= 4; i++) run("task", "create", "--type", "investigator", "--project", i === 1 ? "default" : "demo", `t${i}`);
+    run("config", "set", "permissions", "full", "--project", "demo", "--yes");
+    const sqlite = (statement: string) => {
+      const db = new DatabaseSync(join(home, "attn.db"));
+      db.exec(statement);
+      db.close();
+    };
+    // 1: not started, confined by default. 2: not started, full from its project.
+    // 3: started confined, recorded. 4: started before confinement, nothing recorded.
+    sqlite(`UPDATE tasks SET session_id = 's3', started_at = '2026-12-08T00:00:00.000Z', permissions = 'confined' WHERE id = 3;
+            UPDATE tasks SET session_id = 's4', started_at = '2026-12-01T00:00:00.000Z' WHERE id = 4`);
+    expect(run("task", "show", "1").out).toContain("\nPermissions: confined\n");
+    expect(run("task", "show", "2").out).toContain("\nPermissions: full (project demo)\n");
+    expect(run("task", "show", "3").out).toContain("\nPermissions: confined\n");
+    expect(run("task", "show", "4").out).toContain("\nPermissions: full (started before confinement)\n");
+    expect(run("task", "list").out).toBe(
+      "default#1  ready  [🕵️ investigator] t1\n" +
+        "demo#2     ready  [🕵️ investigator] t2  full permissions\n" +
+        "demo#3     ready  [🕵️ investigator] t3\n" +
+        "demo#4     ready  [🕵️ investigator] t4  full permissions\n",
+    );
+    // A recorded level stays whatever is set since.
+    run("config", "set", "permissions", "confined", "--project", "demo");
+    sqlite("UPDATE tasks SET session_id = 's2', started_at = '2026-12-08T00:00:00.000Z', permissions = 'full' WHERE id = 2");
+    expect(run("task", "show", "2").out).toContain("\nPermissions: full\n");
+    expect(run("task", "list").out).toContain("demo#2     ready  [🕵️ investigator] t2  full permissions\n");
   });
 
   it("sets a number and an on/off option, refusing what is not of the kind", () => {
@@ -2803,7 +2892,7 @@ describe("config", () => {
 
   it("sets, reads, lists and unsets a value for a repository, named in lower case", () => {
     expect(run("config", "set", "model", "opus", "--repo", "Acme/Demo")).toEqual(ok("Set model to opus for repository acme/demo.\n"));
-    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model  opus  repository acme/demo\n"));
+    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model        opus      repository acme/demo\npermissions  confined  default\n"));
     expect(run("config", "get", "model", "--repo", "acme/demo")).toEqual(ok("opus (repository acme/demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("Claude Code's default (default)\n"));
     expect(run("config", "unset", "model", "--repo", "acme/demo")).toEqual(ok("Unset model for repository acme/demo.\n"));

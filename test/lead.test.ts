@@ -550,7 +550,7 @@ describe("the schema step", () => {
     db.close();
 
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 37 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 38 });
     expect(readdirSync(join(home, "backups")).length).toBe(1);
     expect(db.prepare(`SELECT ${columns} FROM messages ORDER BY id`).all()).toEqual(before);
     expect(db.prepare("SELECT count(*) AS n FROM messages WHERE passed_at IS NOT NULL OR recommendation IS NOT NULL OR answered_by IS NOT NULL").get()).toEqual({ n: 0 });
