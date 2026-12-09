@@ -82,6 +82,7 @@ import {
   listProjects,
   MAX_TASK_TITLE,
   taskName,
+  type Task,
   TaskTitleError,
   UnknownAskKindError,
   listTasks,
@@ -100,6 +101,7 @@ import {
   restoreProject,
   retryTask,
   attnHome,
+  databasePath,
   TaskAlreadyClosedError,
   TaskAlreadyInProjectError,
   TaskDoingError,
@@ -140,13 +142,27 @@ import {
 import type { AwakeState } from "./daemon/awake.js";
 import { type DaemonEntry, listEntries, readEntry, sameStore } from "./daemon/registry.js";
 import { startDaemon } from "./daemon/index.js";
-import { isAutomaticAnswer } from "./daemon/messages.js";
+import { isAutomaticAnswer, TRY_TASK_DESCRIPTION, TRY_TASK_TITLE } from "./daemon/messages.js";
+import { repositoryOf } from "./daemon/git.js";
 import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
 import { versionString } from "./version.js";
 import { checkPrerequisites, line as checkLine, type Check } from "./daemon/prerequisites.js";
 import { env } from "./core/env.js";
 
+const WELCOME = `attn runs coding agents on your tasks and asks you only when it needs you.
+  attn try       in a git repository: a first task, and the page it runs on
+  attn doctor    what attn needs on this machine, and what is missing
+  attn --help    every command
+`;
+const TRY_USAGE = "Usage: attn try [--no-open] [--model <name>] [--skip-checks]\n";
+
 const USAGE = `Usage:
+  attn try [--no-open] [--model <name>] [--skip-checks]
+                                  In a git repository: check what attn needs,
+                                  start the daemon if none runs, and create one
+                                  task asking an agent what the repository is, how
+                                  to build and test it, and what to do next; open
+                                  the page on it (--no-open: do not)
   attn task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] "<description>"
   attn task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] --file <path>
                                   Create a task in the project <name> (default:
@@ -557,10 +573,10 @@ async function refusedByChecks(): Promise<boolean> {
   return failed.some((c) => c.level === "block");
 }
 
-async function startInBackground(maxAgents: number | undefined, skipChecks: boolean): Promise<number> {
+async function startInBackground(maxAgents: number | undefined, skipChecks: boolean, quiet = false): Promise<number> {
   const running = readDaemonInfo();
   if (running !== undefined) {
-    process.stdout.write(`Already running (pid ${running.pid}).\n`);
+    if (!quiet) process.stdout.write(`Already running (pid ${running.pid}).\n`);
     return 0;
   }
   if (!skipChecks && (await refusedByChecks())) {
@@ -593,7 +609,7 @@ async function startInBackground(maxAgents: number | undefined, skipChecks: bool
   while (Date.now() < deadline && !exited) {
     const info = readDaemonInfo();
     if (info !== undefined && info.pid === child.pid) {
-      process.stdout.write(`Started (pid ${child.pid}). Log: ${log}\n${pageLine(info)}`);
+      if (!quiet) process.stdout.write(`Started (pid ${child.pid}). Log: ${log}\n${pageLine(info)}`);
       return 0;
     }
     await sleep(50);
@@ -605,6 +621,68 @@ async function startInBackground(maxAgents: number | undefined, skipChecks: bool
   );
   process.stderr.write(logTail(log, from));
   return 1;
+}
+
+/** Opens a page in the browser: `open` on macOS, `xdg-open` on Linux; says nothing when it cannot. */
+function openInBrowser(url: string): void {
+  const program = process.platform === "darwin" ? "open" : process.platform === "linux" ? "xdg-open" : undefined;
+  if (program === undefined) return;
+  const child = spawn(program, [url], { detached: true, stdio: "ignore" });
+  child.on("error", () => {});
+  child.unref();
+}
+
+/** `attn try`: a first task in the repository this shell is in, and the page on it. */
+async function tryAttn(options: { skipChecks: boolean; open: boolean; model: string | undefined }): Promise<number> {
+  const repository = await repositoryOf(process.cwd());
+  if (repository === undefined) {
+    process.stderr.write("attn try works in a git repository: cd into one and run it again.\n");
+    return 1;
+  }
+  if (!options.skipChecks && (await refusedByChecks())) {
+    process.stderr.write("attn did not try, and created nothing. To go ahead anyway: attn try --skip-checks\n");
+    return 1;
+  }
+  // Opening the store is where a newer build's store, or one with steps to apply
+  // under a daemon of another build, is refused: nothing is started or created then.
+  const find = (): Task | undefined => {
+    const db = openDatabase();
+    try {
+      return listTasks(db).find((t) => t.dir === repository.root && t.title === TRY_TASK_TITLE && t.type === "investigator");
+    } finally {
+      db.close();
+    }
+  };
+  let task = find();
+  const started = await startInBackground(undefined, true, true);
+  if (started !== 0) return started;
+  // The place for what ADR 0013 decides on agent permissions: a line of consent
+  // before the first agent runs belongs here, once it is built, before the task is created.
+  if (task === undefined) {
+    const db = openDatabase();
+    try {
+      task = createTask(db, TRY_TASK_DESCRIPTION, repository.root, "investigator", options.model, "ready", undefined, [], TRY_TASK_TITLE);
+    } catch (err) {
+      if (!(err instanceof EmptyModelError)) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    } finally {
+      db.close();
+    }
+    process.stdout.write(`Created task ${label(task)}: ${taskName(task)}\n`);
+  } else {
+    process.stdout.write(`This repository already has its first task open: ${label(task)}, ${taskName(task)}\n`);
+  }
+  const running = readDaemonInfo();
+  if (running === undefined) return 0;
+  const page = running.pageUrl === undefined ? undefined : `${running.pageUrl}/tasks/${task.id}`;
+  process.stdout.write(
+    (page === undefined ? pageLine(running) : `Page: ${page}\n`) +
+      installedLine(running.version, versionString()) +
+      "An agent is reading the repository; it will hand back a doc `Findings` and ask you to check it.\n",
+  );
+  if (page !== undefined && options.open) openInBrowser(page);
+  return 0;
 }
 
 async function stopDaemon(): Promise<number> {
@@ -903,6 +981,7 @@ async function main(argv: string[]): Promise<number> {
   let noTitle: boolean;
   let now: boolean;
   let skipChecks: boolean;
+  let noOpen: boolean;
   let prOption: string | undefined;
   let repoOption: string | undefined;
   try {
@@ -941,6 +1020,7 @@ async function main(argv: string[]): Promise<number> {
         "no-title": { type: "boolean" },
         pr: { type: "string" },
         "skip-checks": { type: "boolean" },
+        "no-open": { type: "boolean" },
         repo: { type: "string" },
       },
     });
@@ -968,6 +1048,7 @@ async function main(argv: string[]): Promise<number> {
     taskOption = parsed.values.task;
     maxAgentsOption = parsed.values["max-agents"];
     skipChecks = parsed.values["skip-checks"] === true;
+    noOpen = parsed.values["no-open"] === true;
     daysOption = parsed.values.days;
     kindOption = parsed.values.kind;
     dependsOnOption = parsed.values["depends-on"];
@@ -989,7 +1070,8 @@ async function main(argv: string[]): Promise<number> {
 
   let [command, ...rest] = positionals;
   if (command === undefined || help) {
-    process.stdout.write(USAGE);
+    // A fresh store (no database yet): a welcome, which opens nothing and creates nothing.
+    process.stdout.write(command === undefined && !help && !existsSync(databasePath(attnHome())) ? WELCOME : USAGE);
     return 0;
   }
 
@@ -1731,6 +1813,14 @@ async function main(argv: string[]): Promise<number> {
     } finally {
       db.close();
     }
+  }
+
+  if (command === "try") {
+    if (rest.length > 0) {
+      process.stderr.write(TRY_USAGE);
+      return 1;
+    }
+    return tryAttn({ skipChecks, open: !noOpen, model });
   }
 
   if (command === "doctor") {

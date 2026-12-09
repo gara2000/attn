@@ -62,6 +62,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `config list|get|set|unset`, each with `--repo <owner/repo>` or `--project <name>` for that level
   - `stats`
   - `doctor`
+  - `try`
   - `start`
   - `restart`
   - `stop`
@@ -90,6 +91,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   A repository is its GitHub name in lower case (`repositoryName` there); a task's is recorded by the daemon at each run's start from `origin`'s address, a pull request's read from its link, and an option is read for a repository by name alone with `settingValue(db, key, { level: "repository", repository })`.
 - A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
   A Ready task never started is held, not started, until each is Done.
+- `attn try [--no-open] [--model <name>] [--skip-checks]` is `tryAttn` in `src/cli.ts`: in a git repository, the checks, the daemon if none runs, and one Ready `investigator` task whose title and text are `TRY_TASK_TITLE` and `TRY_TASK_DESCRIPTION` in `src/daemon/messages.ts`.
+  `attn` alone with no database prints `WELCOME`, and opens no store.
 - `attn doctor` and the checks `start` and `daemon` run first are in `src/daemon/prerequisites.ts`; `start --skip-checks` and `daemon --skip-checks` skip them.
   `restart` runs them before it stops anything, and refuses without stopping on a blocking one; `restart --skip-checks` skips them.
   The program `attn` runs is `dist/bin.js` (`src/bin.ts`), which checks the Node version (`src/node-check.ts`) before loading `dist/cli.js`; tests run either.

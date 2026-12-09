@@ -207,3 +207,15 @@ export function outsideConflictReason(
     `${shown}${cut}`
   );
 }
+
+/** The title of the task `attn try` creates; an open task of this title in the repository is the one a second `attn try` names. */
+export const TRY_TASK_TITLE = "First look at this repository";
+
+/** The description of the task `attn try` creates: a first investigation, which changes nothing and ends with a doc and a hand-back. */
+export const TRY_TASK_DESCRIPTION = `Take a first look at this repository, for someone who has never seen it.
+Find out and say:
+- what the repository is, and what it is for;
+- how to build it and how to test it, and whether you ran them and what they printed;
+- three things worth doing next, each in a line with the reason.
+Change nothing in the repository.
+Hand back a doc \`Findings\` with the answers, and ask the developer to check it.`;

@@ -90,6 +90,19 @@ The list of running daemons is in `~/.local/state/attn/daemons`, else an existin
 
 ## Run it
 
+The quickest first run, in a git repository:
+
+```bash
+cd your-repo
+attn try                        # starts the daemon if needed, creates one task and opens the page on it
+```
+
+`attn try` runs the checks of `attn doctor` (a blocking failure stops it, and `--skip-checks` goes ahead anyway), starts the daemon if none runs, and creates one Ready `investigator` task, "First look at this repository", in the default project.
+Its agent reads the repository, changes nothing, and hands back a doc `Findings` (what the repository is, how to build and test it, three things worth doing next) and asks you to check it.
+`attn try` prints the task's name, the page's address on it and what will happen, then opens the page (`open` on macOS, `xdg-open` on Linux; `--no-open` does not).
+It refuses outside a git repository, and a second `attn try` while its task is open creates nothing and names that task.
+`attn` alone, before any store exists, prints a short welcome naming `attn try` and creates nothing.
+
 The commands below use the installed `attn`.
 To try a checkout without installing, use `node dist/cli.js` after `npm run build`.
 
