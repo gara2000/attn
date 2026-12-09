@@ -69,6 +69,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `restart`
   - `stop`
   - `status`
+  - `move-store`
   - `daemon`
 - A task can have a title (`task create --title "<title>"`; `task edit <task-id> --title "<title>"` or `--no-title`, at any time while it is open).
   The limit is `MAX_TASK_TITLE` in `src/core/index.ts`, and the same number in the store's CHECK.
@@ -104,13 +105,13 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Each agent runs confined to its task's worktree or directory (`task create --dir <path>`, default the directory `task create` is run in), or with full permissions where `permissions` is set to `full`, so create test tasks in an empty scratch directory.
   The confined settings are built by `src/daemon/confinement.ts` (ADR 0013, the profile of the doc `Findings` of business#172); a path, a host or a sandbox key wider than that profile is the developer's decision.
 - Environment variables:
-  - Each is read through `env` in `src/core/env.ts`, and nowhere else: `ATTN_X`, else, when it is not set, the old `SWITCH_X`.
-    The home, the database file and the list of daemons fall back the same way, to an existing `~/.switch`, `switch.db` and `~/.local/state/switch` used in place.
+  - Each is read through `env` in `src/core/env.ts`, and nowhere else: `ATTN_X` only; each old `SWITCH_X` set is named on stderr as ignored (`ignoredOldVariables`).
+    `SWITCH_HOME` without `ATTN_HOME` is refused by every command that opens the store (`main` in `src/cli.ts`).
+    The home, the database file and the list of daemons fall back to an existing `~/.switch`, `switch.db` and `~/.local/state/switch` used in place, until `attn move-store` moves them (`src/core/old-store.ts`); `attn status` warns while one is used.
   - `ATTN_HOME` (data directory, default `~/.attn`; `vitest.config.ts` points it at a throwaway directory for every test run, removed when the run ends, so a test that sets no home never reaches `~/.attn`, and a test that sets its own puts back `RUN_HOME` from `test/run-home.ts`, never deletes the variable)
   - An agent's `ATTN_HOME` is a directory of its own, `runs/task-<id>.home`, holding `.attn-agent-home` and removed when the run ends (the daemon's `launch`).
     The CLI refuses to work in it: agents change attn only through the MCP tools, and set an `ATTN_HOME` of their own to try the CLI.
     The agent also gets `ATTN_DAEMONS_DIR` in that directory, `ATTN_PORT=0`, and `ATTN_NOTIFY` and `ATTN_KEEP_AWAKE` off.
-    Each of these five is also set under its old name (`SWITCH_HOME`, …), the same value, so the old `switch` command, if still installed, lands in the agent's home too.
   - `ATTN_DAEMONS_DIR` (the directory of the user's list of running daemons, default `~/.local/state/attn/daemons`; `vitest.config.ts` and `e2e/attn.ts` set it, and a daemon started by hand for a test sets it too, so that `stop --others` run there never stops the developer's daemon)
   - `ATTN_MODEL` (in the daemon started with it, replaces the user's stored `model` setting; the CLI reads the running daemon's from `daemon.json`, never its own shell's)
   - `ATTN_PORT` (the web page's port, default 4747; `0` takes any free port, and `vitest.config.ts` sets that for every test run so tests never take 4747)
