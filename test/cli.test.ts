@@ -39,7 +39,7 @@ function claimNextReadyTask(db: Parameters<typeof coreClaim>[0]): ReturnType<typ
 }
 const lead = { ...core, claimNextReadyTask };
 import { askRows, TWO_DECISIONS } from "./asks.js";
-import { AUTOMATIC_ANSWER_START, OLD_AUTOMATIC_ANSWER_START } from "../src/daemon/messages.js";
+import { AUTOMATIC_ANSWER_START, CONFINEMENT_LINES, OLD_AUTOMATIC_ANSWER_START, confinementLines } from "../src/daemon/messages.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let home: string;
@@ -1564,6 +1564,7 @@ describe("cli", () => {
         expect(welcome).toMatch(/^attn runs coding agents[^\n]*\n {2}attn try /);
         expect(welcome).toContain("attn doctor");
         expect(welcome).toContain("attn --help");
+        expect(welcome).toContain(confinementLines());
         expect(welcome).not.toContain("attn task create");
         expect(existsSync(join(home, "attn.db"))).toBe(false);
         expect(sw({}, "--help").out).toMatch(/^Usage:\n/);
@@ -1577,9 +1578,10 @@ describe("cli", () => {
         expect(r.code).toBe(0);
         const page = /^Page: (http:\/\/127\.0\.0\.1:\d+)\/tasks\/1$/m.exec(r.out);
         expect(page).not.toBeNull();
-        expect(r.out).toMatch(/^Created task default#1: First look at this repository\n/);
+        expect(r.out).toContain(`${confinementLines()}Created task default#1: First look at this repository\n`);
         expect(r.out).toContain("An agent is reading the repository; it will hand back a doc `Findings` and ask you to check it.\n");
-        expect(r.out.trim().split("\n").length).toBe(3);
+        expect(r.out.startsWith(confinementLines())).toBe(true); // before the task is created
+        expect(r.out.trim().split("\n").length).toBe(3 + CONFINEMENT_LINES.length);
         expect(tasks()).toMatch(/^default#1 .*investigator.* First look at this repository$/m);
         const shown = sw({}, "task", "show", "1").out;
         expect(shown).toContain(realpathSync(repo));

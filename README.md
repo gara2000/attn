@@ -103,6 +103,12 @@ Its agent reads the repository, changes nothing, and hands back a doc `Findings`
 It refuses outside a git repository, and in one with no commit yet (make a first commit and run it again).
 A second `attn try` while its task is open creates nothing, names that task and its page, and says what it is doing: being worked on, waiting for you, or failed with its reason and `attn task retry <n>`.
 `attn` alone, before any store exists, prints a short welcome naming `attn try` and creates nothing.
+The welcome, and `attn try` before it creates its task, say in three lines how agents are confined:
+  - agents run confined to their task's worktree, and cannot write elsewhere or read your private SSH keys, `~/.claude` or your other projects;
+  - they can still reach GitHub with your login and the package registries (npm, PyPI, Go, RubyGems, crates.io), and other hosts are refused;
+  - to change it: `attn config set permissions full`, after a warning you confirm (see "Agents run confined" below).
+`attn doctor` has a `confinement` line: OK where Claude Code's sandbox can start (macOS; Linux with `bubblewrap` and `socat` installed), else a warning naming what to install; it never blocks, and `attn start` does not refuse, because a confined task fails by itself rather than run unconfined.
+It warns too when your user level is set to full permissions (`permissions`), and when no SSH agent runs (`SSH_AUTH_SOCK` unset) while the repository's `origin` is an SSH address: a confined agent then cannot push or sign over SSH.
 
 The commands below use the installed `attn`.
 To try a checkout without installing, use `node dist/cli.js` after `npm run build`.

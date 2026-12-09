@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nodeProblem } from "../src/node-check.js";
 import { olderThan } from "../src/daemon/prerequisites.js";
+import { checkConfinement, checkSsh } from "../src/daemon/prerequisites.js";
 import { CHECKED_CLAUDE_VERSION } from "../src/daemon/channel.js";
 
 const BIN = join(import.meta.dirname, "..", "dist", "bin.js");
@@ -53,8 +54,8 @@ describe("attn doctor", () => {
     const r = attn({}, "doctor");
     expect(r.code).toBe(0);
     const lines = r.out.trimEnd().split("\n");
-    expect(lines.map((l) => l.split(":")[0])).toEqual(["node", "git", "claude", "gh"]);
-    expect(lines.every((l) => l.includes(": OK"))).toBe(true);
+    expect(lines.map((l) => l.split(":")[0]).slice(0, 5)).toEqual(["node", "git", "claude", "gh", "confinement"]);
+    expect(lines.filter((l) => !l.startsWith("ssh:") && !l.startsWith("confinement:")).every((l) => l.includes(": OK"))).toBe(true);
     expect(r.err).toBe("");
   });
 
@@ -118,6 +119,56 @@ describe("attn doctor", () => {
       const r = spawnSync(process.execPath, [BIN, "doctor"], { env: { ...process.env, ATTN_HOME: home }, encoding: "utf8" });
       expect(r.status).toBe(0);
       expect(r.stdout).toMatch(/^node: OK/);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the confinement checks", () => {
+  it("say the sandbox can start on macOS, and on Linux with bubblewrap and socat found", () => {
+    expect(checkConfinement("darwin", "")).toMatchObject({ level: "ok" });
+    const bin = realpathSync(mkdtempSync(join(tmpdir(), "attn-bin-")));
+    try {
+      expect(checkConfinement("linux", bin)).toMatchObject({ level: "warn", text: expect.stringContaining("bubblewrap (bwrap) and socat not found") });
+      writeFileSync(join(bin, "bwrap"), "");
+      expect(checkConfinement("linux", bin).text).toMatch(/cannot start here: socat not found.*apt install/);
+      writeFileSync(join(bin, "socat"), "");
+      expect(checkConfinement("linux", bin)).toMatchObject({ level: "ok" });
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  it("only warn, for a platform without the sandbox", () => {
+    expect(checkConfinement("win32", "")).toMatchObject({ level: "warn", text: expect.stringContaining("cannot start on win32") });
+  });
+
+  it("warn about no SSH agent only when the remote is SSH", async () => {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), "attn-ssh-")));
+    try {
+      spawnSync("git", ["init", "-q"], { cwd: repo });
+      expect(await checkSsh(repo, undefined)).toBeUndefined(); // no remote
+      spawnSync("git", ["remote", "add", "origin", "https://github.com/o/r.git"], { cwd: repo });
+      expect(await checkSsh(repo, undefined)).toBeUndefined();
+      spawnSync("git", ["remote", "set-url", "origin", "git@github.com:o/r.git"], { cwd: repo });
+      expect(await checkSsh(repo, "/tmp/agent.sock")).toBeUndefined();
+      const warned = await checkSsh(repo, undefined);
+      expect(warned).toMatchObject({ name: "ssh", level: "warn", text: expect.stringContaining("no SSH agent is running") });
+      const r = attn({ SSH_AUTH_SOCK: "" }, "doctor");
+      expect(r.out).toMatch(/^confinement: /m);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("doctor says when the user level is full permissions", () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "attn-full-")));
+    try {
+      const env = { ...process.env, ATTN_HOME: home };
+      expect(spawnSync(process.execPath, [BIN, "doctor"], { env, encoding: "utf8" }).stdout).not.toContain("permissions:");
+      spawnSync(process.execPath, [BIN, "config", "set", "permissions", "full", "--yes"], { env });
+      expect(spawnSync(process.execPath, [BIN, "doctor"], { env, encoding: "utf8" }).stdout).toMatch(/^permissions: your user level is full/m);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
