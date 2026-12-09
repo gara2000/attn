@@ -42,6 +42,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Test: `npm test` (the CLI tests run `dist/cli.js`, so build first)
 - Check Claude Code's input protocol: `npm run check:claude` (by hand, never in `npm test` or CI: it starts the real `claude` on a cheap model, `ATTN_CHECK_MODEL` or haiku, and says which facts `src/daemon/channel.ts` relies on hold, interrupts included).
   Run it after every Claude Code upgrade, and before changing that module.
+  It then checks the confinement's facts (`scripts/check-claude-confinement.mjs`): it starts `claude` with the settings `src/daemon/confinement.ts` builds, at the root of a linked worktree in a scratch area under the home, removed when it ends, and judges each fact by its effect.
+  Run it also before changing `src/daemon/confinement.ts`.
 - Before review: `npm run verify` (build, typecheck, `npm test`, `npm run test:e2e`, stopping at the first failure; run `npx playwright install chromium` once).
 - Typecheck: `npm run typecheck` (both tsconfigs: `tsconfig.json` for `src/`, `web/tsconfig.json` for `web/` and `e2e/`)
 - Web page: `npm run build` puts it in `dist/web`, served by the daemon.
