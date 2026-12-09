@@ -153,7 +153,7 @@ import {
 import type { AwakeState } from "./daemon/awake.js";
 import { type DaemonEntry, listEntries, readEntry, sameStore } from "./daemon/registry.js";
 import { startDaemon } from "./daemon/index.js";
-import { isAutomaticAnswer, TRY_TASK_DESCRIPTION, TRY_TASK_TITLE } from "./daemon/messages.js";
+import { confinementLines, isAutomaticAnswer, TRY_TASK_DESCRIPTION, TRY_TASK_TITLE } from "./daemon/messages.js";
 import { hasCommit, repositoryOf } from "./daemon/git.js";
 import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
 import { versionString } from "./version.js";
@@ -165,7 +165,7 @@ const WELCOME = `attn runs coding agents on your tasks and asks you only when it
   attn try       in a git repository: a first task, and the page it runs on
   attn doctor    what attn needs on this machine, and what is missing
   attn --help    every command
-`;
+${confinementLines("")}`;
 const TRY_USAGE = "Usage: attn try [--no-open] [--model <name>] [--skip-checks]\n";
 
 const USAGE = `Usage:
@@ -313,7 +313,8 @@ const USAGE = `Usage:
                                   For a list, <entry> removes that one entry;
                                   without it, the level's whole list goes
   attn doctor                   Check what attn needs (Node 24, git, claude and
-                                  its login, gh and its login): one line each,
+                                  its login, gh and its login, whether agents can
+                                  run confined): one line each,
                                   exit 1 when a blocking one fails
   attn start [--max-agents <n>] [--skip-checks]
                                 Start the daemon in the background; it runs
@@ -690,8 +691,8 @@ async function tryAttn(options: { skipChecks: boolean; open: boolean; model: str
   let task = find();
   const started = await startInBackground(undefined, true, true);
   if (started !== 0) return started;
-  // The place for what ADR 0013 decides on agent permissions: a line of consent
-  // before the first agent runs belongs here, once it is built, before the task is created.
+  // Before the first agent runs: how agents are confined (ADR 0013).
+  if (task === undefined) process.stdout.write(confinementLines());
   if (task === undefined) {
     const db = openDatabase();
     try {

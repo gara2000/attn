@@ -3,10 +3,16 @@
 // The checks run the programs of ATTN_CLAUDE_BIN and ATTN_GH_BIN, so tests use the fakes.
 // `gh` is reached only through github.ts and `git` only through git.ts.
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { delimiter, join } from "node:path";
+import { attnHome, databasePath, openDatabase } from "../core/index.js";
+import { settingValue } from "../core/settings.js";
+import { sshRemote } from "./confinement.js";
+import { CONFINEMENT_OK, PERMISSIONS_FULL_WARNING, SSH_NO_AGENT_WARNING, confinementMissing, confinementUnsupported } from "./messages.js";
 import { env } from "../core/env.js";
 import { nodeProblem } from "../node-check.js";
 import { CHECKED_CLAUDE_VERSION } from "./channel.js";
-import { gitVersion } from "./git.js";
+import { gitVersion, originUrl, repositoryOf } from "./git.js";
 import { ghLogin } from "./github.js";
 
 /** How long each check may take; a check that takes longer is a warning, never a block. */
@@ -108,10 +114,44 @@ export async function checkGh(): Promise<Check> {
   }
 }
 
+/** Whether Claude Code's sandbox can start: macOS has it built in; Linux needs `bwrap` and `socat` on the PATH. A warning, never a block: a confined task fails closed by itself. */
+export function checkConfinement(platform: string = process.platform, path: string = process.env.PATH ?? ""): Check {
+  if (platform === "darwin") return ok("confinement", CONFINEMENT_OK);
+  if (platform !== "linux") return warn("confinement", confinementUnsupported(platform));
+  const found = (program: string): boolean => path.split(delimiter).some((dir) => dir !== "" && existsSync(join(dir, program)));
+  const missing = ["bwrap", "socat"].filter((p) => !found(p));
+  if (missing.length === 0) return ok("confinement", CONFINEMENT_OK);
+  return warn("confinement", confinementMissing(missing.map((m) => (m === "bwrap" ? "bubblewrap (bwrap)" : m))));
+}
+
+/** A warning when the user level is full permissions; reads a store only when one exists, and opens nothing otherwise. */
+export function checkPermissions(): Check | undefined {
+  if (!existsSync(databasePath(attnHome()))) return undefined;
+  try {
+    const db = openDatabase();
+    try {
+      return settingValue(db, "permissions", { level: "user" }).value === "full" ? warn("permissions", PERMISSIONS_FULL_WARNING) : undefined;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return undefined; // a store this build cannot open is said by the commands that use it
+  }
+}
+
+/** A warning when the repository at `dir` has an SSH remote and no SSH agent runs (ADR 0013, decision 19). */
+export async function checkSsh(dir: string, sshAuthSock: string | undefined): Promise<Check | undefined> {
+  if (sshAuthSock) return undefined;
+  const repository = await repositoryOf(dir);
+  if (repository === undefined) return undefined;
+  const url = await originUrl(repository.root);
+  return url !== undefined && sshRemote(url) !== undefined ? warn("ssh", SSH_NO_AGENT_WARNING) : undefined;
+}
+
 /** Every check, in the order doctor prints them. */
-export async function checkPrerequisites(): Promise<Check[]> {
-  const [git, claude, gh] = await Promise.all([checkGit(), checkClaude(), checkGh()]);
-  return [checkNode(), git, ...claude, gh];
+export async function checkPrerequisites(dir: string = process.cwd()): Promise<Check[]> {
+  const [git, claude, gh, ssh] = await Promise.all([checkGit(), checkClaude(), checkGh(), checkSsh(dir, process.env.SSH_AUTH_SOCK)]);
+  return [checkNode(), git, ...claude, gh, checkConfinement(), ...[checkPermissions(), ssh].filter((c): c is Check => c !== undefined)];
 }
 
 export const line = (c: Check): string => `${c.name}: ${c.text}`;
