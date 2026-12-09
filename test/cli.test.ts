@@ -1528,6 +1528,175 @@ describe("cli", () => {
       expect(sw({}, "stop").out).toBe("Stopped.\n");
     });
 
+    describe("upgrade: guards and restart", () => {
+      const installed = () => run("--version").out.trim();
+      /** The store's schema version, read without the CLI's guards. */
+      const userVersion = () => {
+        const db = new DatabaseSync(join(home, "attn.db"));
+        try {
+          return (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+        } finally {
+          db.close();
+        }
+      };
+      /**
+       * A process standing for an older build's daemon: a sleep whose parent has exited, so that once
+       * stopped it is gone (a child of this process would stay a zombie while the CLI runs).
+       */
+      const olderDaemon = () => {
+        const pid = Number(spawnSync("sh", ["-c", "sleep 60 >/dev/null 2>&1 & echo $!"], { encoding: "utf8" }).stdout.trim());
+        return {
+          pid,
+          kill: () => {
+            try {
+              process.kill(pid);
+            } catch {
+              // already stopped
+            }
+          },
+        };
+      };
+      /**
+       * A store at an old schema (version 1), as the upgrade tests build one: behind this build
+       * whatever its last step is.
+       */
+      const oldStore = () => {
+        const db = new DatabaseSync(join(home, "attn.db"));
+        db.exec(`CREATE TABLE tasks (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+          state TEXT NOT NULL DEFAULT 'ready'
+            CHECK (state IN ('ready','doing','attention','done','failed')),
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        )`);
+        db.exec("INSERT INTO tasks (description) VALUES ('an old task'); PRAGMA user_version = 1");
+        db.close();
+      };
+      const raw = (statement: string) => {
+        const db = new DatabaseSync(join(home, "attn.db"));
+        db.exec(statement);
+        db.close();
+      };
+
+      it("applies no schema step under a running daemon, says to restart, and restart applies them", async () => {
+        oldStore();
+        // A daemon of an older build, as its daemon.json says; a process of its own, so that it can be stopped.
+        const old = olderDaemon();
+        try {
+          writeFileSync(
+            join(home, "daemon.json"),
+            JSON.stringify({ pid: old.pid, version: "attn 0.0.1 (old0000)", startedAt: new Date().toISOString(), port: 1 }),
+          );
+          const refused = sw({}, "task", "list");
+          expect(refused).toEqual({
+            out: "",
+            err: `The running daemon (pid ${old.pid}) is attn 0.0.1 (old0000); ${installed()} is installed and must upgrade the store first. Run: attn restart\n`,
+            code: 1,
+          });
+          expect(userVersion()).toBe(1);
+          expect(existsSync(join(home, "backups"))).toBe(false);
+
+          // status still works: the daemon, and what to do; no counts, which would need the new schema.
+          const status = sw({}, "status");
+          expect(status.code).toBe(0);
+          expect(status.err).toBe("");
+          expect(status.out).toMatch(
+            new RegExp(`^Home: ${escapeRegExp(home)}\nRunning \\(pid ${old.pid}\\) since [^\n]*, attn 0\\.0\\.1 \\(old0000\\)\nInstalled: ${escapeRegExp(installed())}\\. Run: attn restart\n$`),
+          );
+          expect(userVersion()).toBe(1);
+
+          // restart stops it and starts the installed build, which applies the step after its backup.
+          const restarted = sw({}, "restart");
+          expect(restarted.err).toBe("");
+          expect(restarted.code).toBe(0);
+          expect(restarted.out).toMatch(/^Stopped\.\nStarted \(pid \d+\)\. Log: /);
+          expect(Number(/Started \(pid (\d+)\)/.exec(restarted.out)![1])).not.toBe(old.pid);
+          const current = userVersion();
+          expect(current).toBeGreaterThan(1);
+          expect(readFileSync(join(home, "daemon.log"), "utf8")).toMatch(
+            new RegExp(`Database upgraded from version 1 to ${current}; backup: .*attn-v1-`),
+          );
+          expect(sw({}, "task", "list").out).toMatch(/an old task/);
+          expect(sw({}, "status").out).not.toMatch(/Installed:/);
+          expect(sw({}, "stop").out).toBe("Stopped.\n");
+        } finally {
+          old.kill();
+        }
+      });
+
+      it("stops a daemon that runs on a store behind this build's schema", () => {
+        oldStore();
+        const old = olderDaemon();
+        try {
+          writeFileSync(
+            join(home, "daemon.json"),
+            JSON.stringify({ pid: old.pid, version: "attn 0.0.1 (old0000)", startedAt: new Date().toISOString(), port: 1 }),
+          );
+          expect(sw({}, "stop")).toEqual({ out: "Stopped.\n", err: "", code: 0 });
+          expect(userVersion()).toBe(1);
+        } finally {
+          old.kill();
+        }
+      });
+
+      it("refuses a store written by a newer build, reading and writing nothing", () => {
+        expect(run("task", "list").code).toBe(0);
+        const known = userVersion();
+        raw("PRAGMA user_version = 999");
+        const message = `This store was written by a newer attn (schema 999; this build knows ${known}). Upgrade: npm i -g attn@latest\n`;
+        expect(sw({}, "status")).toEqual({ out: "", err: message, code: 1 });
+        expect(sw({}, "task", "list")).toEqual({ out: "", err: message, code: 1 });
+        expect(userVersion()).toBe(999);
+        expect(existsSync(join(home, "backups"))).toBe(false);
+        // The daemon refuses it too.
+        const started = sw({}, "start");
+        expect(started.code).toBe(1);
+        expect(started.err).toContain(message.trim());
+        expect(userVersion()).toBe(999);
+      });
+
+      it("says in status when the running daemon is not the installed build", () => {
+        expect(sw({}, "start").code).toBe(0);
+        expect(sw({}, "status").out).not.toMatch(/Installed:/);
+        const file = join(home, "daemon.json");
+        writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), version: "attn 0.0.1 (old0000)" }));
+        expect(sw({}, "status").out).toMatch(
+          new RegExp(`, attn 0\\.0\\.1 \\(old0000\\), up to 10 agents\nInstalled: ${escapeRegExp(installed())}\\. Run: attn restart\nPage: `),
+        );
+        expect(sw({}, "stop").out).toBe("Stopped.\n");
+      });
+
+      it("restart with no daemon starts one; with one, starts a new one and the interrupted task resumes", async () => {
+        const env = { FAKE_AGENT_SLEEP_MS: "30000" };
+        const first = sw(env, "restart");
+        expect(first.out).toMatch(/^Not running\.\nStarted \(pid (\d+)\)\. Log: /);
+        const pid = Number(/Started \(pid (\d+)\)/.exec(first.out)![1]);
+        sw({}, "task", "create", "--type", "investigator", "take your time");
+        await until(() => sw({}, "status").out.endsWith("doing 1 of 10\n"), "task 1 to start");
+
+        const second = sw(env, "restart", "--max-agents", "2");
+        expect(second.code).toBe(0);
+        const again = Number(/^Stopped\.\nStarted \(pid (\d+)\)/.exec(second.out)![1]);
+        expect(again).not.toBe(pid);
+        expect(sw({}, "status").out).toMatch(new RegExp(`^Home: [^\n]*\nRunning \\(pid ${again}\\) [^\n]*, up to 2 agents\n`));
+        const starts = () =>
+          readFileSync(record, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { event: string; args: string[] }).filter((l) => l.event === "start");
+        await until(() => starts().length === 2, "task 1 to resume");
+        const log = readFileSync(join(home, "daemon.log"), "utf8");
+        expect(log).toMatch(/Task 1: interrupted, will resume/);
+        expect(log).toMatch(/1 task\(s\) will resume\)/);
+        const [launched, resumed] = starts();
+        const session = launched!.args[launched!.args.indexOf("--session-id") + 1];
+        expect(resumed!.args).toContain("--resume");
+        expect(resumed!.args[resumed!.args.indexOf("--resume") + 1]).toBe(session);
+        expect(sw({}, "stop").out).toBe("Stopped.\n");
+      });
+
+      it("refuses an argument", () => {
+        expect(sw({}, "restart", "now")).toEqual({ out: "", err: "Usage: attn restart [--max-agents <n>] [--skip-checks]\n", code: 1 });
+      });
+    });
+
     describe("every daemon: status --all, stop --others", () => {
       const VERSION = "attn \\d+\\.\\d+\\.\\d+ \\(\\S+\\)";
       const line = (pid: number, store: string, agents: string, current: boolean) =>
@@ -2752,15 +2921,16 @@ describe("config", () => {
   it("lists every option of a level with its value and where it comes from", () => {
     expect(run("config", "list")).toEqual(
       ok(
-        "model               Claude Code's default  default\n" +
-          "model.builder       the user's model       default\n" +
-          "model.fixer         the user's model       default\n" +
-          "model.investigator  the user's model       default\n" +
-          "model.designer      the user's model       default\n" +
-          "model.lead          the user's model       default\n" +
-          "agents.max          10                     default\n" +
-          "keep-awake          on                     default\n" +
-          "ci.nudges           3                      default\n",
+        "model                    Claude Code's default  default\n" +
+          "model.builder            the user's model       default\n" +
+          "model.fixer              the user's model       default\n" +
+          "model.investigator       the user's model       default\n" +
+          "model.designer           the user's model       default\n" +
+          "model.lead               the user's model       default\n" +
+          "agents.max               10                     default\n" +
+          "keep-awake               on                     default\n" +
+          "ci.nudges                3                      default\n" +
+          "page.conversation-order  newest                 default\n",
       ),
     );
     run("project", "add", "demo");
@@ -2771,12 +2941,12 @@ describe("config", () => {
     expect(run("config", "list", "--project", "demo")).toEqual(ok("model  opus  project demo\n"));
     expect(run("config", "get", "model", "--project", "demo")).toEqual(ok("opus (project demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("sonnet (user)\n"));
-    expect(run("config", "list").out).toContain("model.designer      opus              user\n");
+    expect(run("config", "list").out).toContain("model.designer           opus              user\n");
   });
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake, ci.nudges, merge.checks-time-limit.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake, ci.nudges, merge.checks-time-limit, page.conversation-order.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(
@@ -2821,6 +2991,16 @@ describe("config", () => {
     expect(run("config", "list", "--repo", "acme/demo", "--project", "default")).toEqual(
       refused("Give --repo or --project, not both: a value is set at one level.\n"),
     );
+  });
+
+  it("takes a choice from its list only, and shows it as typed", () => {
+    expect(run("config", "set", "page.conversation-order", "sideways")).toEqual(
+      refused("page.conversation-order takes one of: newest, oldest.\n"),
+    );
+    expect(run("config", "set", "page.conversation-order", "oldest")).toEqual(ok("Set page.conversation-order to oldest for you.\n"));
+    expect(run("config", "get", "page.conversation-order")).toEqual(ok("oldest (user)\n"));
+    expect(run("config", "unset", "page.conversation-order")).toEqual(ok("Unset page.conversation-order for you.\n"));
+    expect(run("config", "get", "page.conversation-order")).toEqual(ok("newest (default)\n"));
   });
 
   it("unsets a value: the next level's acts", () => {

@@ -45,6 +45,7 @@ import * as core from "../src/core/index.js";
 import { answerQuestion, TWO_DECISIONS } from "./asks.js";
 import { DEFAULT_PAGE_PORT, PagePortError, pagePortFrom } from "../src/daemon/control.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
+import { versionString } from "../src/version.js";
 import { CONTENT_SECURITY_POLICY, startPageListener, watchDatabase, type PageListener, type TaskCard, type TaskDetail } from "../src/daemon/page.js";
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
@@ -254,6 +255,28 @@ async function serve(): Promise<string> {
 }
 
 describe("page listener", () => {
+  it("says on GET /api/status which build is installed, read on each request", async () => {
+    const db = openDatabase();
+    let installed = BUILD;
+    const page = await startPageListener(db, {
+      port: 0,
+      home,
+      build: BUILD,
+      installed: () => installed,
+      startedAt: new Date().toISOString(),
+      maxAgents: () => 1,
+      awake: () => ({ holding: false, agents: 0 }),
+      watch: openDatabase(),
+      watchMs: 20,
+    });
+    closers.push(() => db.close(), () => page.close());
+    expect((await (await fetch(`${page.url}/api/status`)).json()).installed).toBe(BUILD);
+    installed = "attn 9.9.9 (newer00)";
+    const body = await (await fetch(`${page.url}/api/status`)).json();
+    expect(body.build).toBe(BUILD);
+    expect(body.installed).toBe("attn 9.9.9 (newer00)");
+  });
+
   it("answers GET /api/status with what attn status shows", async () => {
     const daemon = await start();
     expect(daemon.pageUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
@@ -262,13 +285,41 @@ describe("page listener", () => {
     const empty = await fetch(`${daemon.pageUrl}/api/status`);
     expect(empty.status).toBe(200);
     const body = await empty.json();
-    expect(body).toEqual({ home, build: BUILD, startedAt: expect.any(String), maxAgents: 1, counts: [], awake: { holding: false, agents: 0, unavailable: "off", offBy: "ATTN_KEEP_AWAKE=off" } });
+    expect(body).toEqual({ home, build: BUILD, installed: versionString(), startedAt: expect.any(String), maxAgents: 1, counts: [], awake: { holding: false, agents: 0, unavailable: "off", offBy: "ATTN_KEEP_AWAKE=off" } });
     expect(Date.parse(body.startedAt)).not.toBeNaN();
 
     withDb((db) => createTask(db, "later", work, "investigator", undefined, "backlog"));
     expect((await (await fetch(`${daemon.pageUrl}/api/status`)).json()).counts).toEqual([
       { state: "backlog", count: 1 },
     ]);
+  });
+
+  it("reads, sets and resets the user's settings, refusing a value outside the choices", async () => {
+    const daemon = await start();
+    const url = `${daemon.pageUrl}/api/settings`;
+    const send = async (path: string, body: unknown) => {
+      const r = await fetch(`${url}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
+        body: JSON.stringify(body),
+      });
+      return { status: r.status, body: await r.json() };
+    };
+    const order = async () => ((await (await fetch(url)).json()) as { key: string; value: string; origin: string }[]).find((r) => r.key === "page.conversation-order")!;
+    expect(await order()).toMatchObject({ value: "newest", origin: "default" });
+    expect((await send("", { key: "page.conversation-order", value: "oldest" })).body).toMatchObject({
+      value: "oldest",
+      choices: ["newest", "oldest"],
+      origin: "user",
+      stored: true,
+    });
+    expect(await order()).toMatchObject({ value: "oldest" });
+    const bad = await send("", { key: "page.conversation-order", value: "sideways" });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toContain("newest, oldest");
+    expect((await send("", { key: "nope", value: "x" })).status).toBe(400);
+    expect((await send("/reset", { key: "page.conversation-order" })).body).toMatchObject({ value: "newest", stored: false });
+    expect(await order()).toMatchObject({ value: "newest", origin: "default" });
   });
 
   it("writes the page's address to daemon.json", async () => {

@@ -48,8 +48,24 @@ A build from a tree with uncommitted changes prints `+dirty` after the commit.
 
 ## Upgrade
 
-In the main clone: `git pull`, `npm install`, `npm run install-global`, then `attn stop` and `attn start`.
+Install the new build, then restart the daemon on it:
+
+```bash
+npm i -g attn@latest   # from a checkout: git pull, npm install, npm run install-global
+attn restart           # Stopped. Started (pid 4243). Log: ~/.attn/daemon.log
+```
+
+`attn restart` stops the daemon and starts the installed build, with the same options as `attn start` (`--max-agents`, `--skip-checks`); with no daemon running it just starts one.
+It runs the checks of `attn doctor` first: when a blocking one fails it stops nothing, says so, and leaves the running daemon as it is; `attn restart --skip-checks` skips them.
 `attn status` says which build the daemon runs.
+
+Until you restart, the daemon still runs the build it started with, and attn says so:
+
+- `Installed: attn 0.2.0 (def5678). Run: attn restart`, in `attn status` and on the page's Status screen: the installed build is not the one the daemon runs.
+- `The running daemon (pid 4242) is attn 0.1.0 (abc1234); attn 0.2.0 (def5678) is installed and must upgrade the store first. Run: attn restart`: the new build changes the store's schema, and does not while a daemon runs on it; every command but `attn status`, `attn stop` and `attn restart` refuses until you restart.
+- `This store was written by a newer attn (schema 40; this build knows 37). Upgrade: npm i -g attn@latest`: an older build met a store a newer one has upgraded; it reads and writes nothing.
+
+These guards protect from this build on: uninstall the old `switch` command once you have `attn` (`npm uninstall -g switch`), since it would still open a newer store.
 
 Restarting the daemon needs no retry.
 Stopping it puts the task an agent was working on back to Ready (`Task 4: interrupted, will resume`), and the next start resumes its session, with the same answer if the agent was receiving one.
@@ -89,6 +105,7 @@ attn status                     # Home: /Users/you/.attn   (where this shell's t
                                   # Running (pid 4242) since 2026-11-26 14:02, attn 0.1.0 (0d2c00e), up to 10 agents
                                   # doing 1 of 10, attention 2   (open tasks in each state)
 attn stop                       # Stopped.
+attn restart                    # Stopped. Started (pid 4243). ...   (after an upgrade)
 attn status --all               # every daemon of yours on this machine, one line each
 attn stop --others              # stop those of other stores
 ```
@@ -538,7 +555,7 @@ While the task is open, its message box is in the callout or above the conversat
 
 ### Talking to a task from the page
 
-A task's page shows its whole conversation, newest first (**Newest first ↓** above it reverses it to oldest first and back; each task page opens newest first), each kind of message recognisable:
+A task's page shows its whole conversation, newest first (**Newest first ↓** above it reverses it to oldest first and back, and the choice is kept as the setting `page.conversation-order`; a task page opens newest first until you choose otherwise), each kind of message recognisable:
 
 - the agent's questions, on white, with their kind as a small label; the open one is in the callout, under the heading, marked "Waiting for you"; one the task left without an answer says "Never answered";
 - the agent's notes, lighter, with nothing to answer;
@@ -819,6 +836,8 @@ The options:
 - `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
 - `ci.nudges` (for you or a repository, the repository's wins): how many times attn sends an agent back for failed CI on one pull request, a whole number from 0 to 10, default 3; 0 never sends it back.
 - `merge.checks-time-limit` (for a repository): the minutes checks may run on a pull request at the head of its queue before its approval is dismissed, a whole number from 5 to 240, default 30.
+- `page.conversation-order` (for you; `newest` or `oldest`, default `newest`): which end of a task page's conversation comes first.
+  It takes one of the choices only, and is refused with them named otherwise.
 
 A task's model is, in order: its own (`--model`), its repository's `model`, its project's `model`, your `model.<type>` for its type, your `model`, Claude Code's default.
 It is worked out when each run starts.
@@ -830,7 +849,8 @@ A repository is named `owner/repo`, in lower case whatever case you type; anythi
 `ATTN_MAX_AGENTS` and `ATTN_KEEP_AWAKE` do the same for `agents.max` and `keep-awake`, and `--max-agents` on `start` and `daemon` wins over `ATTN_MAX_AGENTS`: `config list` then shows `set by --max-agents for this daemon`.
 Both CI options are read on every round of the check, for the repository of the pull request (from its link), so a change acts with no restart; a pull request that already had more nudges than a lowered `ci.nudges` gets no more.
 The CLI reads that from the running daemon (`daemon.json`), not from the shell it runs in: with no daemon running, no variable acts.
-An unknown option, a level the option does not have, an empty value and an unknown project are refused.
+An unknown option, a level the option does not have, an empty value, a value outside an option's choices and an unknown project are refused.
+The page's order button on a task writes `page.conversation-order`, so the order you chose is kept across reloads and in every browser, and `attn config unset page.conversation-order` puts open pages back to newest first.
 A project's settings are kept when it is renamed and removed with it.
 
 ### Notifications

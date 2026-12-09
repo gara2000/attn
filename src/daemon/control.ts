@@ -1,7 +1,9 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AwakeState } from "./awake.js";
-import { attnHome } from "../core/index.js";
+import { attnHome, isAlive } from "../core/index.js";
+
+export { isAlive };
 import { env } from "../core/env.js";
 
 /** What a running daemon says about itself in `daemon.json`, beside `daemon.pid`. */
@@ -73,16 +75,6 @@ export function daemonInfoPath(home = attnHome()): string {
 
 export function daemonLogPath(home = attnHome()): string {
   return join(home, "daemon.log");
-}
-
-/** Whether a process with this pid exists (one owned by another user counts). */
-export function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
-  }
 }
 
 export function writeDaemonInfo(info: DaemonInfo, home = attnHome()): void {

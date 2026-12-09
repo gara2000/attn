@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import {
   closeSync,
   mkdirSync,
@@ -70,7 +70,8 @@ import {
 import { env } from "../core/env.js";
 import { type DaemonInfo, isAlive, pagePortFrom, removeDaemonInfo, writeDaemonInfo } from "./control.js";
 import type { PageListener } from "./page.js";
-import { processIdentity, removeEntry, writeEntry } from "./registry.js";
+import { processInfo } from "./processes.js";
+import { removeEntry, writeEntry } from "./registry.js";
 import {
   addDetachedWorktree,
   addWorktree,
@@ -152,13 +153,13 @@ function claimPidFile(path: string): number | undefined {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// The command line of a live process, or undefined if there is none.
-function commandLine(pid: number): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    execFile("ps", ["-p", String(pid), "-o", "args="], (err, stdout) =>
-      resolve(err ? undefined : stdout.trim()),
-    );
-  });
+// The command line of a live process, or undefined if there is none or it cannot be seen.
+function commandLine(pid: number): string | undefined {
+  try {
+    return processInfo(pid)?.command;
+  } catch {
+    return undefined;
+  }
 }
 
 // Wait up to `ms` for a process to be gone.
@@ -189,7 +190,7 @@ async function stopLeftoverAgents(runs: string): Promise<string[]> {
     const [pidText, session] = readFileSync(file, "utf8").split("\n");
     const pid = Number.parseInt(pidText ?? "", 10);
     if (Number.isInteger(pid) && pid > 0 && session && isAlive(pid)) {
-      const command = await commandLine(pid);
+      const command = commandLine(pid);
       if (command?.includes(session)) {
         try {
           process.kill(pid, "SIGTERM");
@@ -358,8 +359,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   let unlisted = false; // told once
   const announce = () => {
     try {
-      processStartedAt ??= processIdentity(process.pid)?.startedAt;
-      if (processStartedAt === undefined) throw new Error("ps does not show this process");
+      processStartedAt ??= processInfo(process.pid)?.startedAt;
+      if (processStartedAt === undefined) throw new Error("the table of processes does not show this process");
       writeEntry({
         pid: process.pid,
         processStartedAt,

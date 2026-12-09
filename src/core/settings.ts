@@ -19,8 +19,9 @@ export type SettingLevel = "user" | "repository" | "project";
 /**
  * The kinds of value. `text`: one line, not blank, kept trimmed. `number`: a whole number
  * within the option's `range`. `onoff`: typed and shown `on` or `off`, stored as a boolean.
+ * `choice`: one of the option's `choices`, kept as typed.
  */
-export type SettingKind = "text" | "number" | "onoff";
+export type SettingKind = "text" | "number" | "onoff" | "choice";
 
 /** A value as stored (as JSON): what `SettingKind` says. */
 export type SettingStored = string | number | boolean;
@@ -31,6 +32,8 @@ export interface SettingOption {
   kind: SettingKind;
   /** For a `number`: its lowest and highest value. */
   range?: { min: number; max: number };
+  /** For a `choice`: the values it takes, the default among them. */
+  choices?: readonly string[];
   /** What acts when the value is set nowhere; null: nothing attn chooses (`defaultText` says what then). */
   default: SettingStored | null;
   /** How the default is shown when it is null. */
@@ -109,6 +112,15 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     levels: ["repository"],
     about: "Minutes checks may run on a pull request at the head of its queue before its approval is dismissed",
   },
+  {
+    key: "page.conversation-order",
+    kind: "choice",
+    choices: ["newest", "oldest"],
+    default: "newest",
+    defaultText: "newest",
+    levels: ["user"],
+    about: "Which end of a task page's conversation comes first",
+  },
 ];
 
 /** The environment variables options read, by name. */
@@ -172,6 +184,11 @@ export function checkValue(option: SettingOption, text: string): SettingStored {
     case "onoff":
       if (value !== "on" && value !== "off") throw new SettingValueError(option, `must be on or off, not "${value}".`);
       return value === "on";
+    case "choice": {
+      const choices = option.choices ?? [];
+      if (!choices.includes(value)) throw new SettingValueError(option, `takes one of: ${choices.join(", ")}.`);
+      return value;
+    }
   }
 }
 
@@ -184,6 +201,8 @@ function fits(option: SettingOption, value: unknown): value is SettingStored {
       return typeof value === "number" && Number.isInteger(value) && value >= option.range!.min && value <= option.range!.max;
     case "onoff":
       return typeof value === "boolean";
+    case "choice":
+      return typeof value === "string" && (option.choices ?? []).includes(value);
   }
 }
 
@@ -475,6 +494,6 @@ export function ciNudgeLimit(db: DatabaseSync, pullRequestUrl: string): number {
 /** The minutes checks may run at the head of a pull request's queue: its repository's `merge.checks-time-limit`, else the default. */
 export function checksTimeLimitMinutes(db: DatabaseSync, pullRequestUrl: string): number {
   const repository = repositoryOfPullRequest(pullRequestUrl);
-  if (repository === undefined) return 30;
+  if (repository === undefined) return settingOption("merge.checks-time-limit").default as number;
   return settingValue(db, "merge.checks-time-limit", { level: "repository", repository }).value as number;
 }

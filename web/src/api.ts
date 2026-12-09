@@ -35,9 +35,13 @@ import type {
   WaitingSummary,
   ApprovalRequest,
   ApprovalResponse,
+  SettingRow,
+  SetSettingRequest,
+  ResetSettingRequest,
 } from "../../src/daemon/page.js";
 
 export type {
+  SettingRow,
   AskKind,
   ConversationMessage,
   Situation,
@@ -266,3 +270,16 @@ export const editDoc = (id: number, title: string, body: string, since: string) 
 
 /** Delete a doc for good. */
 export const deleteDoc = (id: number) => postJson<DocDetail>(`/api/docs/${id}/delete`, {} satisfies DeleteDocRequest);
+
+/** The user's settings, as `attn config list` shows them. */
+export const settingsQuery = {
+  queryKey: ["settings"],
+  queryFn: () => getJson<SettingRow[]>("/api/settings"),
+};
+
+/** Set a user setting, as `attn config set` does. */
+export const setSetting = (key: string, value: string) =>
+  postJson<SettingRow>("/api/settings", { key, value } satisfies SetSettingRequest);
+
+/** Remove a user setting's stored value, as `attn config unset` does. */
+export const resetSetting = (key: string) => postJson<SettingRow>("/api/settings/reset", { key } satisfies ResetSettingRequest);
