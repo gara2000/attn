@@ -29,6 +29,17 @@ if (args[0] === "auth" && args[1] === "status") {
   process.exit(0);
 }
 
+// The token a confined agent is given (src/daemon/github.ts, ghToken): logged out, it fails as gh does.
+//   FAKE_GH_TOKEN   the token printed (default gho_faketoken)
+if (args[0] === "auth" && args[1] === "token") {
+  if (process.env.FAKE_GH_LOGGED_OUT !== undefined) {
+    process.stderr.write("no oauth token found for github.com\n");
+    process.exit(1);
+  }
+  process.stdout.write(`${process.env.FAKE_GH_TOKEN ?? "gho_faketoken"}\n`);
+  process.exit(0);
+}
+
 const [pr, view, url, json, fields] = args;
 let state;
 let states = {};

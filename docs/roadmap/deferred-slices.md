@@ -17,7 +17,7 @@ Last checked against `main`: 28 Nov 2026.
 - [x] **Several agents at once**: a limit above one, with the per-session rule kept. (B5)
 - [x] **Working directory per task**: `attn task create --dir <path>`. (A2)
 - [x] **A git worktree per task**: the daemon creates and removes it, so parallel tasks in one repository do not collide. (A3)
-- [ ] **Confinement**: run the agent limited to its working directory instead of with full permissions.
+- [x] **Confinement**: run the agent limited to its working directory instead of with full permissions. (ADR 0013, slice C)
 - [x] **Model per task**: `attn task create --model <name>`. (B6)
 - [x] **Change the model of an open task**: `attn task edit <task-id> --model <name>`.
 - [ ] **Only attn's tools**: an option to hide your own MCP servers from the agent.

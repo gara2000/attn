@@ -628,7 +628,7 @@ A new ask appears within a few seconds; an ask answered from the command line di
 
 When the daemon refuses, the page says why under the box, in the words of the command line (`Ask 3-1 is already answered.`, `An agent is working on task 3; it can be closed once the agent hands it back.`), and what you typed stays.
 
-Answering resumes an agent that runs with full permissions, so the daemon takes these requests only from its own page: a request made by another site, or one that does not say where it comes from, is refused and changes nothing.
+Answering resumes an agent, which may run with full permissions, so the daemon takes these requests only from its own page: a request made by another site, or one that does not say where it comes from, is refused and changes nothing.
 
 ### Projects
 
@@ -801,8 +801,33 @@ Only a Failed task can be retried.
 A retried task runs after tasks with a fresh answer and before tasks never started.
 Attn never retries by itself.
 
-**Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the task's directory.
-Create tasks in an empty scratch directory, never in a real project.
+**Agents run confined.** With nothing set, each agent runs inside Claude Code's own sandbox (ADR 0013): its commands and its file tools write only in its task's worktree (or directory), read only that and what attn allows, and reach only GitHub and the package registries.
+What stays readable outside the worktree is worked out by the daemon at each launch: the toolchains on your `PATH`, what SSH needs for the remote (`known_hosts`, your keys' `.pub` files, `~/.ssh/config`), your signing key's `.pub`, `gh`'s configuration, and the package caches it may write (npm's, uv's, Go's, `~/.gem`, `gh`'s), each only when its tool is on `PATH`.
+Never readable: your private keys, the keychain, `~/.attn`, `~/.claude`, your other projects.
+The hosts reached are `github.com` and GitHub's other hosts, `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`, `proxy.golang.org` and `sum.golang.org`, `rubygems.org` and `index.rubygems.org`, and crates.io's three; anything else is refused.
+Only attn's own tools are given to the agent, not your MCP servers.
+`gh` gets your login's token in `GH_TOKEN` (from `gh auth token`), and the SSH agent's socket (`SSH_AUTH_SOCK`) is allowed, so commits, signing, push and pull requests work without the agent reading a key.
+A refused write, read or host is shown in the task's log; the agent is told to ask you for a host or a path it needs, by name.
+A confined task created in a subdirectory of its repository starts at its worktree's root, where git works, and its first prompt names the subdirectory.
+A confined task never runs unconfined: if the sandbox cannot start, the task fails saying what to install (on Linux, `bubblewrap` and `socat`) or which setting to choose.
+`attn task show` says `Permissions: confined` or `Permissions: full`, and `attn task list` marks a task at full permissions with `full permissions`.
+A task keeps the level it first started with; a task started before confinement existed keeps full permissions (`Permissions: full (started before confinement)`).
+To give agents full permissions, set `permissions` to `full` for yourself, a repository or a project ([settings](#settings)): you are shown what that means and asked to type `yes`.
+
+The known limits of confinement:
+
+- The agent can push, and call `gh`, wherever your GitHub login reaches.
+- Inside its worktree it does anything, a force push included: the pull request and its review are the guard.
+- Your own Claude Code hooks, and entries in your own `~/.claude/settings.json`, run or apply outside the confinement.
+- With no SSH agent running it cannot push over SSH or sign commits.
+- No setuid program runs, `ps` among them (attn itself no longer needs it).
+- pnpm does not work confined yet; cargo, yarn and git over HTTPS with a keychain helper are not tried.
+- A machine with only version-manager shims on `PATH` (no install directory) loses its toolchain.
+- A failed check's log (`gh run view --log`) cannot be read until the slice that fetches it merges.
+- The package caches are shared with your own use of the same tools.
+- Checked on macOS with Claude Code 2.1.323 and 2.1.332, not yet on Linux.
+
+Create test tasks in an empty scratch directory all the same.
 Each task's agent output is in `$ATTN_HOME/logs/task-<id>.log` (default `~/.attn/logs`).
 `attn task create --model <name>` picks the model for that task (`opus`, `sonnet`, a full id: passed to Claude Code as written, not checked); without it the model comes from your [settings](#settings), and without one Claude Code's default.
 Every run of a task, including resumes and retries, uses the task's model; `attn task show` prints it (`Model: default` when none is set).
@@ -826,6 +851,8 @@ attn config list --project demo               # model  opus  project demo
 attn config unset model --project demo        # the user's value acts again
 attn config set model opus --repo acme/demo   # Set model to opus for repository acme/demo.
 attn config list --repo acme/demo             # model  opus  repository acme/demo
+attn config set permissions full --project demo  # the warning, then: Type yes to set it:
+attn config set permissions full --yes        # the same for a script, confirmed
 ```
 
 The options:
@@ -836,6 +863,9 @@ The options:
 - `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
 - `page.conversation-order` (for you; `newest` or `oldest`, default `newest`): which end of a task page's conversation comes first.
   It takes one of the choices only, and is refused with them named otherwise.
+- `permissions` (for you, a repository or a project): `confined` or `full`, default `confined`; how a task's agent runs, read when the task first starts, the most specific level winning.
+  Setting `full` prints what it means and asks you to type `yes`; anything else changes nothing; `--yes` confirms for a script, and without a terminal and without `--yes` it is refused.
+  Setting `confined`, and `unset`, ask nothing.
 
 A task's model is, in order: its own (`--model`), its repository's `model`, its project's `model`, your `model.<type>` for its type, your `model`, Claude Code's default.
 It is worked out when each run starts.
