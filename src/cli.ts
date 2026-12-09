@@ -144,7 +144,8 @@ import { isAutomaticAnswer } from "./daemon/messages.js";
 import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
 import { versionString } from "./version.js";
 import { checkPrerequisites, line as checkLine, type Check } from "./daemon/prerequisites.js";
-import { env } from "./core/env.js";
+import { env, ignoredOldVariables } from "./core/env.js";
+import { moveStore, MoveStoreRefusedError, oldPaths, oldPathsWarning } from "./core/old-store.js";
 
 const USAGE = `Usage:
   attn task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] "<description>"
@@ -304,6 +305,12 @@ const USAGE = `Usage:
                                   task create puts a task), whether its daemon
                                   runs, its version, the web page's address,
                                   and how many open tasks are in each state
+  attn move-store               Move the data from the paths of when attn was
+                                  called Switch (~/.switch, switch.db,
+                                  ~/.local/state/switch) to the new ones, which
+                                  attn status warns about. Refused while the
+                                  daemon runs (attn stop first) or while a task
+                                  has a worktree in ~/.switch: nothing is moved
   attn status --all             Every attn daemon of yours running on this
                                   machine, one line each: its pid, when it
                                   started, its version, its store, its page and
@@ -670,7 +677,8 @@ function showStatus(): number {
       ? "Not running.\n"
       : `Running (pid ${running.pid}) since ${localMinute(running.startedAt)}, ${running.version}${
           limit === undefined ? "" : `, up to ${limit} agent${limit === 1 ? "" : "s"}`
-        }\n${installedLine(running.version, versionString())}${pageLine(running)}${awakeLine(running.awake)}`),
+        }\n${installedLine(running.version, versionString())}${pageLine(running)}${awakeLine(running.awake)}`) +
+      oldPathsWarning(oldPaths()),
   );
   if (db === undefined) return 0;
   const counts = countOpenTasks(db);
@@ -864,6 +872,7 @@ function decisionLines(decisions: readonly Decision[]): string[] {
 }
 
 async function main(argv: string[]): Promise<number> {
+  for (const line of ignoredOldVariables()) process.stderr.write(`${line}\n`);
   // `doctor` opens no store and reads nothing of the home, so it works in an agent's home too.
   if (argv[0] !== "doctor" && isAgentHome(attnHome())) {
     process.stderr.write(
@@ -1731,6 +1740,27 @@ async function main(argv: string[]): Promise<number> {
     } finally {
       db.close();
     }
+  }
+
+  if (command === "move-store") {
+    if (rest.length > 0) {
+      process.stderr.write("Usage: attn move-store\n");
+      return 1;
+    }
+    let moved;
+    try {
+      moved = moveStore();
+    } catch (err) {
+      if (!(err instanceof MoveStoreRefusedError)) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    }
+    process.stdout.write(
+      moved.length === 0
+        ? `Nothing to move: attn uses ${attnHome()}.\n`
+        : moved.map((p) => `Moved ${p.from} to ${p.to}.\n`).join(""),
+    );
+    return 0;
   }
 
   if (command === "doctor") {

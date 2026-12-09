@@ -27,7 +27,8 @@ Status: working.
 Core owns:
 
 - The database file and every operation on it.
-- Where the data is and how the environment is read (`src/core/env.ts`): `ATTN_X` else the old `SWITCH_X`, and `~/.attn`, `attn.db` else an existing `~/.switch`, `switch.db` used in place.
+- Where the data is and how the environment is read (`src/core/env.ts`): `ATTN_X` only, and `~/.attn`, `attn.db` else an existing `~/.switch`, `switch.db` used in place.
+- The old paths and their move (`src/core/old-store.ts`): which are in use, the warning of `attn status`, and `attn move-store`, refused while a daemon runs or a task has a worktree in the old home.
 - The types a task can have (`src/core/task-types.ts`: each one's name, routine, deliverable and kind of worktree).
 - The check of a typed task's hand-back (a registered pull request, a task doc `Findings`, or a task doc `Decision` or titled `ADR…`) and of a pull request registered on a type that hands back none.
   A `lead`'s hand-back needs a task doc `Brief`.

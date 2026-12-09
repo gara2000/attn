@@ -445,8 +445,7 @@ describe("daemon", () => {
     expect(existsSync(agentHome)).toBe(false);
   });
 
-  it("gives the agent each of those variables under its old name too, with the same value, whatever the daemon's own", async () => {
-    // The old `switch` command, still installed beside attn, reads only the old names.
+  it("gives the agent none of those variables under its old name", async () => {
     const names = ["HOME", "DAEMONS_DIR", "PORT", "NOTIFY", "KEEP_AWAKE"];
     for (const name of names) process.env[`SWITCH_${name}`] = `the developer's ${name}`;
     try {
@@ -457,10 +456,11 @@ describe("daemon", () => {
       for (const name of names) delete process.env[`SWITCH_${name}`];
     }
     const { env } = records()[0]!;
-    expect(env!.SWITCH_HOME).toBe(join(home, "runs", "task-1.home"));
+    expect(env!.ATTN_HOME).toBe(join(home, "runs", "task-1.home"));
+    // The daemon's own are passed through as they are, never set to the agent's values.
     for (const name of names) {
       expect(env![`ATTN_${name}`], name).toBeDefined();
-      expect(env![`SWITCH_${name}`], name).toBe(env![`ATTN_${name}`]);
+      expect(env![`SWITCH_${name}`], name).toBe(`the developer's ${name}`);
     }
   });
 

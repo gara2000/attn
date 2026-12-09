@@ -1,19 +1,26 @@
-// attn's environment variables, and the old names they had while the product was
-// called Switch. Every variable attn reads goes through `env`, so the slice that drops
-// the old names changes this file only (with the old store's names in `index.ts` and
-// `registry.ts`).
+// attn's environment variables. Every variable attn reads goes through `env`.
+// The product was called Switch; its variables (SWITCH_X) are no longer read, and
+// `ignoredOldVariables` names those still set so the developer can rename them.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-/** `ATTN_<name>`, else, when it is not set, the old `SWITCH_<name>`. */
+/** `ATTN_<name>`. */
 export function env(name: string, vars: NodeJS.ProcessEnv = process.env): string | undefined {
-  return vars[`ATTN_${name}`] ?? vars[`SWITCH_${name}`];
+  return vars[`ATTN_${name}`];
+}
+
+/** One line for each old `SWITCH_<name>` set: it is ignored, whether or not its `ATTN_<name>` is set. */
+export function ignoredOldVariables(vars: NodeJS.ProcessEnv = process.env): string[] {
+  return Object.keys(vars)
+    .filter((name) => name.startsWith("SWITCH_"))
+    .sort()
+    .map((name) => `${name} is ignored; use ATTN_${name.slice("SWITCH_".length)}.`);
 }
 
 /**
  * The path of something attn keeps in `dir` under a new name and once had under an
- * old one: the new name if it exists, else the old one if it exists (used in place,
- * nothing is moved), else the new name.
+ * old one: the new name if it exists, else the old one if it exists (used in place
+ * until `attn move-store` moves it), else the new name.
  */
 export function newOrOld(dir: string, name: string, oldName: string): string {
   const path = join(dir, name);

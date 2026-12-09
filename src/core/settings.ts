@@ -112,7 +112,6 @@ export const SETTING_VARIABLES: readonly string[] = SETTING_OPTIONS.flatMap((o) 
 export function settingVariables(vars: NodeJS.ProcessEnv): Record<string, string> {
   const found: Record<string, string> = {};
   for (const name of SETTING_VARIABLES) {
-    // ATTN_<x>, else the old SWITCH_<x> (src/core/env.ts).
     const value = env(name.replace(/^ATTN_/, ""), vars);
     if (value !== undefined && value.trim() !== "") found[name] = value.trim();
   }
@@ -447,7 +446,7 @@ export function listSettings(
 }
 
 /**
- * The repositories Switch has seen, sorted by name: recorded on a task, in a GitHub pull
+ * The repositories attn has seen, sorted by name: recorded on a task, in a GitHub pull
  * request's link, or with a setting. For the Settings screen's level picker.
  */
 export function listRepositories(db: DatabaseSync): string[] {

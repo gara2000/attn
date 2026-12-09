@@ -65,8 +65,6 @@ Until you restart, the daemon still runs the build it started with, and attn say
 - `The running daemon (pid 4242) is attn 0.1.0 (abc1234); attn 0.2.0 (def5678) is installed and must upgrade the store first. Run: attn restart`: the new build changes the store's schema, and does not while a daemon runs on it; every command but `attn status`, `attn stop` and `attn restart` refuses until you restart.
 - `This store was written by a newer attn (schema 40; this build knows 37). Upgrade: npm i -g attn@latest`: an older build met a store a newer one has upgraded; it reads and writes nothing.
 
-These guards protect from this build on: uninstall the old `switch` command once you have `attn` (`npm uninstall -g switch`), since it would still open a newer store.
-
 Restarting the daemon needs no retry.
 Stopping it puts the task an agent was working on back to Ready (`Task 4: interrupted, will resume`), and the next start resumes its session, with the same answer if the agent was receiving one.
 The same happens after a crash or `kill -9`: the start line says `N task(s) will resume`, and an agent the dead daemon left running is stopped first.
@@ -82,11 +80,15 @@ To restore a backup: stop the daemon, copy the backup over `attn.db` in the data
 
 ### The old names
 
-Attn was called Switch, and the old names still work for now.
-Each variable `ATTN_X` is read as `SWITCH_X` when `ATTN_X` is not set (`SWITCH_HOME`, `SWITCH_MODEL`, …).
-With no `ATTN_HOME` or `SWITCH_HOME`, the data directory is `~/.attn`, else an existing `~/.switch` used in place; nothing is moved.
+Attn was called Switch.
+The old variables (`SWITCH_HOME`, `SWITCH_MODEL`, …) are no longer read: each one set prints `SWITCH_X is ignored; use ATTN_X.` on stderr, so rename them in your shell profile.
+With no `ATTN_HOME`, the data directory is `~/.attn`, else an existing `~/.switch` used in place.
 In it, the database is `attn.db`, else an existing `switch.db`, and backups named `switch-v…` before the rename count among the five kept.
 The list of running daemons is in `~/.local/state/attn/daemons`, else an existing `~/.local/state/switch/daemons`.
+While any of these old paths is used, `attn status` warns: `Warning: attn still uses paths from when it was called Switch: …`.
+`attn move-store` moves them to the new names: the home, the database (with its `-wal` and `-shm`) and the list of daemons, leaving no `daemon.json` of the stopped daemon behind.
+It moves nothing while a daemon runs on the store (`attn stop` first), or while a task has a worktree in `~/.switch`, which git and the agent's Claude Code session know by its path: it lists those tasks, to finish or close first.
+Tasks begun before the rename keep their `switch/task-<id>` branch; new tasks get `attn/task-<id>`, in either home.
 
 ## Run it
 

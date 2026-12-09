@@ -453,8 +453,8 @@ describe("page listener", () => {
     expect(pagePortFrom()).toBe(DEFAULT_PAGE_PORT);
     expect(DEFAULT_PAGE_PORT).toBe(4747);
     expect(pagePortFrom("")).toBe(4747);
-    process.env.SWITCH_PORT = "4899"; // the old name, read when ATTN_PORT is not set
-    expect(pagePortFrom()).toBe(4899);
+    process.env.SWITCH_PORT = "4899"; // the old name is not read
+    expect(pagePortFrom()).toBe(4747);
     delete process.env.SWITCH_PORT;
     expect(pagePortFrom("4899")).toBe(4899);
     expect(pagePortFrom("0")).toBe(0);

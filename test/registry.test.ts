@@ -41,8 +41,8 @@ describe("the list of running daemons", () => {
     rmSync(user, { recursive: true, force: true });
   });
 
-  it("is in SWITCH_DAEMONS_DIR when ATTN_DAEMONS_DIR is not set", () => {
-    expect(env("DAEMONS_DIR", { SWITCH_DAEMONS_DIR: "/old" })).toBe("/old");
+  it("is never in SWITCH_DAEMONS_DIR, the old name", () => {
+    expect(env("DAEMONS_DIR", { SWITCH_DAEMONS_DIR: "/old" })).toBeUndefined();
     expect(env("DAEMONS_DIR", { ATTN_DAEMONS_DIR: "/new", SWITCH_DAEMONS_DIR: "/old" })).toBe("/new");
   });
 
