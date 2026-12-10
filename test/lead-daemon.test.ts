@@ -50,6 +50,12 @@ beforeEach(() => {
 afterEach(async () => {
   await daemon?.stop();
   daemon = undefined;
+  // The daemon never waits for its notifier: a notification still on its way when the
+  // test ends would write into the home while it is removed (ENOTEMPTY, task 170). Each
+  // test waits for the notifications it causes, which this checks.
+  const before = notifications();
+  await new Promise((r) => setTimeout(r, 500));
+  expect(notifications(), "a notification arrived after the test ended").toEqual(before);
   for (const k of ENV_KEYS) delete process.env[k];
   process.env.ATTN_NOTIFY = "off";
   process.env.ATTN_HOME = RUN_HOME;
