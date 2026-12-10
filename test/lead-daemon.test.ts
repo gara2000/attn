@@ -149,6 +149,9 @@ describe("a lead and its slice, with the daemon", () => {
     await until(said("Task 2: waiting for its lead, task 1 (ask 2-2)"), "the slice to ask again");
     expect(inDb((db) => listOpenAsks(db))).toEqual([]);
     expect(lines.some((l) => l.includes("waiting for the developer"))).toBe(false);
+    // The slice's second ask wakes the lead again (run 5): wait for that run to end, so that
+    // a notification it causes is seen whatever the machine's speed.
+    await until(ended(5), "the lead to be woken again");
     await new Promise((r) => setTimeout(r, 200));
     expect(notifications()).toEqual([]);
   });
