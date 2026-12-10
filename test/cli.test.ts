@@ -3097,6 +3097,7 @@ describe("config", () => {
           "model.lead               the user's model       default\n" +
           "agents.max               10                     default\n" +
           "keep-awake               on                     default\n" +
+          "ci.nudges                3                      default\n" +
           "page.conversation-order  newest                 default\n" +
           "permissions              confined               default\n" +
           "permissions.hosts        none added             default\n" +
@@ -3118,7 +3119,7 @@ describe("config", () => {
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake, ci.nudges, merge.checks-time-limit, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(
@@ -3293,7 +3294,7 @@ describe("config", () => {
 
   it("sets, reads, lists and unsets a value for a repository, named in lower case", () => {
     expect(run("config", "set", "model", "opus", "--repo", "Acme/Demo")).toEqual(ok("Set model to opus for repository acme/demo.\n"));
-    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model                    opus        repository acme/demo\npermissions              confined    default\npermissions.hosts        none added  default\npermissions.read         none added  default\npermissions.write        none added  default\npermissions.mcp-servers  none        default\n"));
+    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model                    opus        repository acme/demo\nci.nudges                3           default\nmerge.checks-time-limit  30          default\npermissions              confined    default\npermissions.hosts        none added  default\npermissions.read         none added  default\npermissions.write        none added  default\npermissions.mcp-servers  none        default\n"));
     expect(run("config", "get", "model", "--repo", "acme/demo")).toEqual(ok("opus (repository acme/demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("Claude Code's default (default)\n"));
     expect(run("config", "unset", "model", "--repo", "acme/demo")).toEqual(ok("Unset model for repository acme/demo.\n"));

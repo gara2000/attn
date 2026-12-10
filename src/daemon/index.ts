@@ -33,7 +33,8 @@ import {
   type MergeWait,
   askResolution,
   carryApproval,
-  CHECKS_TIME_LIMIT_MS,
+  checksTimeLimitMinutes,
+  ciNudgeLimit,
   startChecksWait,
   openAskFor,
   pullRequestName,
@@ -54,7 +55,6 @@ import {
   markDelivered,
   markHandedOver,
   undeliveredContext,
-  MAX_CI_NUDGES,
   nudgeForFailedChecks,
   openDatabase,
   renewSession,
@@ -1067,7 +1067,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // A gh that is missing or fails never fails a task: it is said once, the round
   // goes on with the other pull requests, and the next round tries again.
   // An open pull request with a failed check nudges its task's agent: attn answers
-  // the task's open ask itself, once per head commit and MAX_CI_NUDGES times at most.
+  // the task's open ask itself, once per head commit and `ci.nudges` times at most.
   // A task whose agent is at work, or still running after asking, is passed over and
   // seen again on a later round.
   // An approved pull request at the head of its queue (ADR 0009: one queue per
@@ -1085,7 +1085,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // that is not approved is never sent back for conflicts.
   // The guardrails of a resolution (task 104): one that differs from git's automatic
   // merge outside the conflicted files, or an agent that does not hand one back, dismisses
-  // the approval; so do checks still running CHECKS_TIME_LIMIT_MS after the head of a
+  // the approval; so do checks still running `merge.checks-time-limit` minutes after the head of a
   // queue first waited for them alone. The next of the queue is then its head.
   let ghFailing = false;
   // What each head of queue was last said to wait for: said when it changes, not every round.
@@ -1240,15 +1240,16 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   }
 
   // Dismiss the approval of a pull request at the head of its queue whose checks are still
-  // running CHECKS_TIME_LIMIT_MS after it first waited for them alone (ADR 0009, task
+  // running `merge.checks-time-limit` minutes after it first waited for them alone (ADR 0009, task
   // 104), the time recorded on its row so a restart keeps it. Returns true when dismissed.
   function checksTimedOut(pr: PullRequest, head: string, pending: string[]): boolean {
     const since = startChecksWait(db, pr.id, head);
-    if (since === undefined || Date.now() - Date.parse(since) < CHECKS_TIME_LIMIT_MS) return false;
+    const minutes = checksTimeLimitMinutes(db, pr.url);
+    if (since === undefined || Date.now() - Date.parse(since) < minutes * 60_000) return false;
     dismiss(
       pr,
       head,
-      `checks on ${pullRequestName(pr.url)} have not finished ${CHECKS_TIME_LIMIT_MS / 60_000} minutes after it reached the head of its queue, at ${shortHash(head)} (${pending.join(", ")})`,
+      `checks on ${pullRequestName(pr.url)} have not finished ${minutes} minutes after it reached the head of its queue, at ${shortHash(head)} (${pending.join(", ")})`,
     );
     return true;
   }
@@ -1321,7 +1322,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
                     ? ["agent", "its task's agent is running"]
                     : [undefined, undefined];
           if (kind === "checks" && !agents.has(pr.taskId)) {
-            // Waiting for its checks alone: for CHECKS_TIME_LIMIT_MS at most.
+            // Waiting for its checks alone: for `merge.checks-time-limit` minutes at most.
             if (!checksTimedOut(pr, head, pendingChecks)) waitAtHead(pr, kind, wait);
           } else if (kind !== undefined) {
             waitAtHead(pr, kind, wait);
@@ -1339,13 +1340,14 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       // An agent that has just asked may still be running: answering now would start
       // a second run on its session before the first is gone. The next round nudges.
       if (agents.has(pr.taskId)) continue;
-      const result = nudgeForFailedChecks(db, pr.id, head, (n) => ciFailureAnswer(pr.url, head, failedChecks, n, MAX_CI_NUDGES));
+      const limit = ciNudgeLimit(db, pr.url);
+      const result = nudgeForFailedChecks(db, pr.id, head, (n) => ciFailureAnswer(pr.url, head, failedChecks, n, limit));
       const names = failedChecks.map((c) => c.name).join(", ");
       if (result.nudged) {
-        say(`Task ${pr.taskId}: CI failed on ${pr.url} (${names}), agent nudged (${result.nudge} of ${MAX_CI_NUDGES}, ask ${result.label})`);
+        say(`Task ${pr.taskId}: CI failed on ${pr.url} (${names}), agent nudged (${result.nudge} of ${limit}, ask ${result.label})`);
       } else if (result.reason === "limit-reached" && !leftFailing.has(pr.id)) {
         leftFailing.add(pr.id);
-        say(`Task ${pr.taskId}: CI still failing on ${pr.url} (${names}), not nudged again (${MAX_CI_NUDGES} of ${MAX_CI_NUDGES})`);
+        say(`Task ${pr.taskId}: CI still failing on ${pr.url} (${names}), not nudged again (${limit === 0 ? "ci.nudges is 0" : `${limit} of ${limit}`})`);
       }
     }
     if (failure !== undefined && !ghFailing) {

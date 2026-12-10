@@ -24,7 +24,6 @@ import {
   openAskFor,
   openDatabase,
   retryTask,
-  CHECKS_TIME_LIMIT_MS,
   resumedWithoutAskLine,
   FAILED_LINE_START,
   type Task,
@@ -63,6 +62,7 @@ import {
   subdirectoryLine,
 } from "../src/daemon/messages.js";
 
+const LIMIT_MS = 30 * 60_000;
 const codeRoutine = (branch: string) => assembleRoutine(CODE_ROUTINE, branch);
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
@@ -2204,7 +2204,7 @@ describe("daemon and pull requests", () => {
         github({ [ONE]: open(HEAD), [TWO]: green(HEAD) });
         await until(says("Task 1: acme/widgets#1 waits to merge: checks are running (ci)"), "the head to wait for its checks");
         const since = prOf(1).checksWaitFrom!;
-        expect(Date.now() - Date.parse(since)).toBeLessThan(CHECKS_TIME_LIMIT_MS);
+        expect(Date.now() - Date.parse(since)).toBeLessThan(LIMIT_MS);
         await rounds(10);
         // Recorded once: later rounds keep the time it reached the head.
         expect(prOf(1)).toMatchObject({ approvedHead: HEAD, checksWaitFrom: since });
@@ -2213,10 +2213,10 @@ describe("daemon and pull requests", () => {
         const ago = (ms: number) => inDb((db) =>
           db.prepare("UPDATE pull_requests SET checks_wait_from = ? WHERE id = ?").run(new Date(Date.now() - ms).toISOString(), prOf(1).id),
         );
-        ago(CHECKS_TIME_LIMIT_MS - 60_000);
+        ago(LIMIT_MS - 60_000);
         await rounds(10);
         expect(prOf(1).approvedHead).toBe(HEAD);
-        ago(CHECKS_TIME_LIMIT_MS + 60_000);
+        ago(LIMIT_MS + 60_000);
         const reason = "checks on acme/widgets#1 have not finished 30 minutes after it reached the head of its queue, at abc1234 (ci)";
         await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
         expect(linesOf(1).at(-1)).toBe(`Approval dismissed: ${reason}`);
@@ -2225,6 +2225,21 @@ describe("daemon and pull requests", () => {
         expect(waitingForYou()).toEqual([[1, reason]]);
         await until(() => stateOf(2).state === "done", "task 2, next in the queue, to be merged");
         expect(merges()).toEqual([["pr", "merge", TWO, "--merge", "--match-head-commit", HEAD]]);
+      });
+
+      it("follows merge.checks-time-limit of the repository, with no restart", async () => {
+        await handedBackEach(ONE);
+        await approve(1);
+        github({ [ONE]: open(HEAD) });
+        await until(says("Task 1: acme/widgets#1 waits to merge: checks are running (ci)"), "the head to wait for its checks");
+        inDb((db) => setSetting(db, "merge.checks-time-limit", "5", { level: "repository", repository: "acme/widgets" }));
+        inDb((db) =>
+          db.prepare("UPDATE pull_requests SET checks_wait_from = ? WHERE id = ?").run(new Date(Date.now() - 6 * 60_000).toISOString(), prOf(1).id),
+        );
+        const reason = "checks on acme/widgets#1 have not finished 5 minutes after it reached the head of its queue, at abc1234 (ci)";
+        await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
+        expect(linesOf(1).at(-1)).toBe(`Approval dismissed: ${reason}`);
+        await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
       });
 
       it("dismisses nothing when gh itself fails to merge: said once, and merged once gh works", async () => {
