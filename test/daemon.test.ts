@@ -3048,7 +3048,8 @@ describe("several agents at once", () => {
   });
 
   it("runs two tasks in the same git repository together, each in its own worktree", async () => {
-    process.env.FAKE_AGENT_SLEEP_MS = "400";
+    // Long enough that neither run ends during the test: afterEach stops the daemon, which interrupts them.
+    process.env.FAKE_AGENT_SLEEP_MS = "30000";
     const repo = join(home, "repo");
     git(home, "init", "-q", "-b", "main", repo);
     writeFileSync(join(repo, "README.md"), "hello\n");
@@ -3066,8 +3067,10 @@ describe("several agents at once", () => {
     const started = await startDaemon({ pollMs: 20, pullRequestCheckMs: 20, print: (l) => lines.push(l), maxAgents: 2, noAskRetries: 0, confinedSettingsText: slowSecond });
     if ("alreadyRunning" in started) throw new Error("daemon already running");
     daemons.push(started.daemon);
-    await until(allSettled(2), "both to end");
-    expect(steps()).toEqual(["start", "start", "end", "end"]);
+    await until(() => starts().length === 2, "both agents to start");
+    // Both running at the same moment: neither has ended.
+    expect(steps()).toEqual(["start", "start"]);
+    expect(tasks().map((t) => t.state)).toEqual(["doing", "doing"]);
     expect(starts().map((r) => r.cwd).sort()).toEqual([
       join(home, "worktrees", "task-1"),
       join(home, "worktrees", "task-2"),
