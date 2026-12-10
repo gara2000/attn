@@ -126,6 +126,13 @@ describe("a lead and its slice, with the daemon", () => {
         askKind: "waiting",
       },
       { ask: "And the width?" },
+      // The lead, woken by the slice's second ask, answers it too: a lead cannot wait with it open.
+      {
+        calls: [{ name: "answer_task", arguments: { task: 2, text: "80 columns." } }],
+        ask: "waiting for #2",
+        askKind: "waiting",
+      },
+      { sleepMs: 60_000 }, // the slice, resumed, at work
     ]);
     await until(said("Task 2: waiting for its lead, task 1 (ask 2-1)"), "the slice to ask");
     await until(ended(3), "the lead to answer");
@@ -149,6 +156,11 @@ describe("a lead and its slice, with the daemon", () => {
     await until(said("Task 2: waiting for its lead, task 1 (ask 2-2)"), "the slice to ask again");
     expect(inDb((db) => listOpenAsks(db))).toEqual([]);
     expect(lines.some((l) => l.includes("waiting for the developer"))).toBe(false);
+    // The slice's second ask wakes the lead again (run 5): wait for that run to end, so that
+    // a notification it causes is seen whatever the machine's speed.
+    await until(ended(5), "the lead to be woken again");
+    expect(records().filter((r) => r.event === "call" && r.run === 5).map((r) => [r.name, r.result?.isError ?? false])).toEqual([["answer_task", false]]);
+    expect(records().find((r) => r.event === "ask" && r.run === 5)?.result?.isError ?? false).toBe(false);
     await new Promise((r) => setTimeout(r, 200));
     expect(notifications()).toEqual([]);
   });
