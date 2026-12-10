@@ -162,6 +162,26 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     about: "A program run with the title and the message instead of the system's notifier",
   },
   {
+    key: "ci.nudges",
+    kind: "number",
+    range: { min: 0, max: 10 },
+    default: 3,
+    defaultText: "3",
+    levels: ["user", "repository"],
+    about: "How many times an agent is sent back for failed CI on one pull request, 0 never",
+    group: "Pull requests",
+  },
+  {
+    key: "merge.checks-time-limit",
+    kind: "number",
+    range: { min: 5, max: 240 },
+    default: 30,
+    defaultText: "30",
+    levels: ["repository"],
+    about: "Minutes checks may run on a pull request at the head of its queue before its approval is dismissed",
+    group: "Pull requests",
+  },
+  {
     key: "page.conversation-order",
     kind: "choice",
     choices: ["newest", "oldest"],
@@ -838,6 +858,20 @@ export function listRepositories(db: DatabaseSync): string[] {
     if (name !== undefined) names.add(name);
   }
   return [...names].sort();
+}
+
+/** How many times the agent of a pull request may be sent back for failed CI: its repository's `ci.nudges`, else the user's. */
+export function ciNudgeLimit(db: DatabaseSync, pullRequestUrl: string): number {
+  const repository = repositoryOfPullRequest(pullRequestUrl);
+  const at: SettingPlace = repository === undefined ? { level: "user" } : { level: "repository", repository };
+  return settingValue(db, "ci.nudges", at).value as number;
+}
+
+/** The minutes checks may run at the head of a pull request's queue: its repository's `merge.checks-time-limit`, else the default. */
+export function checksTimeLimitMinutes(db: DatabaseSync, pullRequestUrl: string): number {
+  const repository = repositoryOfPullRequest(pullRequestUrl);
+  if (repository === undefined) return settingOption("merge.checks-time-limit").default as number;
+  return settingValue(db, "merge.checks-time-limit", { level: "repository", repository }).value as number;
 }
 
 /** The level a task runs at, and why: recorded at its first start, kept from before levels were recorded, or the setting it would start with. */
