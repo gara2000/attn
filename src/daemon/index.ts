@@ -66,6 +66,8 @@ import {
   type Task,
   taskType,
   settingValue,
+  addedPermissions,
+  type ListEntry,
   settingVariables,
   recordPermissions,
   type PermissionLevel,
@@ -342,7 +344,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // Loaded here, not at the top: importing @hono/node-server's serve-static makes
     // standard input non-blocking, which breaks the CLI's `--file -` in every other command.
     const { startPageListener } = await import("./page.js");
-    page = await startPageListener(db, { port: pagePort, home, build: version, startedAt, maxAgents: () => maxAgents, watch: openDatabase(), awake: () => keepAwake.state() });
+    page = await startPageListener(db, { port: pagePort, home, build: version, startedAt, maxAgents: () => maxAgents, variables, watch: openDatabase(), awake: () => keepAwake.state() });
   } catch (err) {
     pageError = (err as Error).message;
   }
@@ -395,7 +397,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // there, and `attn status --all` run next must find this daemon.
   announce();
 
-  // Written once the daemon is up, so `switch start` can wait for it.
+  // Written once the daemon is up, so `attn start` can wait for it.
   const info = (): DaemonInfo => ({
     pid: process.pid,
     version,
@@ -532,7 +534,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         say(`Task ${task.id}: repository ${name}`);
       }
     }
-    // Worked out at each run's start from the store (settingValue's order), ATTN_MODEL (else SWITCH_MODEL)
+    // Worked out at each run's start from the store (settingValue's order), ATTN_MODEL
     // replacing the user's stored model: a value set since acts with no restart.
     const model = settingValue(db, "model", { task }, settingVariables(process.env)).value as string | null;
     // The permission level (ADR 0013, m4, m6): the one recorded at the task's first start;
@@ -562,7 +564,13 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     if (level === "confined") {
       try {
         const machine = await readMachine({ agentHome: agentHomeOf(task.id), remote });
-        const built = settingsText(confinedSettings(machine));
+        // What the person added to the built-in lists, read at each run (m4): a host allowed
+        // while the task waited on its ask acts when it resumes.
+        const added = addedPermissions(db, task);
+        const entries = (list: ListEntry[]) => list.map((e) => e.entry);
+        const built = settingsText(
+          confinedSettings(machine, { hosts: entries(added.hosts), read: entries(added.read), write: entries(added.write) }),
+        );
         const settings = settingsText(options.confinedSettingsText ? options.confinedSettingsText(built) : built);
         confinement = { settings, ghToken: await ghToken() };
       } catch (err) {
@@ -684,10 +692,6 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     rmSync(agentHome, { recursive: true, force: true });
     mkdirSync(join(agentHome, "daemons"), { recursive: true });
     writeFileSync(join(agentHome, AGENT_HOME_MARKER), "An agent's home: use the MCP tools, not the attn command.\n");
-    // Each variable under both names, the same value: the old `switch` command, which may
-    // still be installed beside attn, reads only SWITCH_HOME (else ~/.switch), so it too lands
-    // in the agent's home and is refused there. The old names go in the slice that removes
-    // the fallbacks (src/core/env.ts).
     const agentEnv: Record<string, string> = {
       HOME: agentHome,
       DAEMONS_DIR: join(agentHome, "daemons"),
@@ -699,12 +703,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       cwd,
       env: {
         ...process.env,
-        ...Object.fromEntries(
-          Object.entries(agentEnv).flatMap(([name, value]) => [
-            [`ATTN_${name}`, value],
-            [`SWITCH_${name}`, value],
-          ]),
-        ),
+        ...Object.fromEntries(Object.entries(agentEnv).map(([name, value]) => [`ATTN_${name}`, value])),
         // gh's token, its keychain being out of a confined agent's reach (decision 17).
         ...(confinement?.ghToken !== undefined ? { GH_TOKEN: confinement.ghToken } : {}),
       },

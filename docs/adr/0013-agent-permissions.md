@@ -331,6 +331,21 @@ Until I merges, the developer sets `permissions full` for the attn repository on
 
 So that it is a slice of business#118 whose asks come to the lead first.
 
+### 24. A confined task created in a subdirectory of its repository starts at its worktree's root
+
+Its first prompt names the subdirectory.
+Why: Claude Code opens a linked worktree's shared `.git` only for an agent started at the root, so git failed anywhere below it.
+Rejected: the main checkout's `.git` readable and writable (it would open its hooks, which run later outside the sandbox); a known limit.
+At full permissions the agent still starts in the subdirectory.
+Decided on 9 Dec 2026.
+
+### 25. The process table is read from the kernel's own tables
+
+`/proc` on Linux, `sysctl` through `/usr/bin/perl` on macOS, with nothing added to the confined profile.
+Rejected: `pgrep` with `allowMachLookup: com.apple.sysmond` (every confined command could list the machine's processes; no start time); the registry files alone (no guard against a reused pid).
+Accepted by the developer: Linux unproved when it merged; no fallback to `ps` where perl is missing.
+Decided on 9 Dec 2026.
+
 ### The decision of 25 Nov ends with slice C
 
 ARCHITECTURE.md's closed list says, on 25 Nov: "The agent runs with `--dangerously-skip-permissions`; confinement is a later slice."
@@ -410,6 +425,8 @@ Unknowns and assumptions:
 - **m8. The core refuses `full` without a confirmation passed by its caller**, so the page cannot skip it.
   The CLI asks and passes it; with no terminal it refuses and names `--yes`.
 - **m9. An empty or invalid settings string is a launch failure**, never a launch: `confinement.ts` cannot produce an empty string, and the daemon fails the task on exit status 1 with `sandbox required but unavailable`.
+- **m10. `task list` marks a task not yet started whose level would be full** (the lead's judgement, from the developer's own test).
+- **m11. A signing key path not ending in `.pub` is opened as `<path>.pub` only**, which opens less than doc 158's rule.
 
 ## The slices
 

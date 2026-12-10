@@ -84,7 +84,7 @@ export function ciFailureAnswer(
 Failed checks:
 ${list}
 
-Read the failing logs (\`gh pr checks ${url}\`, then \`gh run view <run id> --log-failed\`), fix the cause on the same branch and push. Other checks may still have been running when this was sent, and you will not be told again about this commit, so wait for all of them to finish and fix every failure. Then report again with \`ask\`. This is automatic nudge ${nudge} of ${max} for this pull request${nudge >= max ? ": there will be no other, so if CI still fails, say so in your ask" : ""}.`;
+Read the failed checks' logs with the tool \`check_log\`, which fetches them for you (\`gh run view --log-failed\` cannot reach the logs' host when you run confined), fix the cause on the same branch and push. Other checks may still have been running when this was sent, and you will not be told again about this commit, so wait for all of them to finish and fix every failure. Then report again with \`ask\`. This is automatic nudge ${nudge} of ${max} for this pull request${nudge >= max ? ": there will be no other, so if CI still fails, say so in your ask" : ""}.`;
 }
 
 // The answer attn itself gives to the task's open ask when its approved pull request
@@ -234,3 +234,23 @@ Find out and say:
 - three things worth doing next, each in a line with the reason.
 Change nothing in the repository.
 Hand back a doc \`Findings\` with the answers, and ask the developer to check it.`;
+
+/** What the welcome and `attn try` say before a first agent runs (ADR 0013; slice H of business#118): three lines. */
+export const CONFINEMENT_LINES = [
+  "Agents run confined to their task's worktree: they cannot write elsewhere or read your private SSH keys, ~/.claude or your other projects.",
+  "They can still reach GitHub with your login and the package registries (npm, PyPI, Go, RubyGems, crates.io); other hosts are refused.",
+  'To change it: attn config set permissions full (you are asked to confirm what that means); see the README, "Agents run confined".',
+];
+
+export const confinementLines = (indent = ""): string => CONFINEMENT_LINES.map((l) => `${indent}${l}\n`).join("");
+
+/** `attn doctor`'s texts on confinement. */
+export const CONFINEMENT_OK = "OK, agents can run confined";
+export const confinementMissing = (missing: string[]): string =>
+  `cannot start here: ${missing.join(" and ")} not found. Confined tasks will fail rather than run unconfined; install them (on Debian or Ubuntu: sudo apt install bubblewrap socat) or choose attn config set permissions full`;
+export const confinementUnsupported = (platform: string): string =>
+  `cannot start on ${platform}: Claude Code's sandbox runs on macOS and Linux. Confined tasks will fail rather than run unconfined`;
+export const PERMISSIONS_FULL_WARNING =
+  "your user level is full: agents run with every permission check off and no sandbox. To confine them again: attn config unset permissions";
+export const SSH_NO_AGENT_WARNING =
+  "this repository's remote is SSH but no SSH agent is running (SSH_AUTH_SOCK is not set): a confined agent cannot push or sign. Start an agent and add your key (ssh-add), or allow the key with permissions.read";

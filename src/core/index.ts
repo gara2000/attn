@@ -486,8 +486,8 @@ const MIGRATIONS: string[] = [
 ];
 
 /**
- * The data directory: ATTN_HOME (else SWITCH_HOME), else ~/.attn, or an existing
- * ~/.switch used in place when there is no ~/.attn.
+ * The data directory: ATTN_HOME, else ~/.attn, or an existing ~/.switch used in place
+ * when there is no ~/.attn, until `attn move-store` moves it (src/core/old-store.ts).
  */
 export function attnHome(vars: NodeJS.ProcessEnv = process.env, home = homedir()): string {
   return env("HOME", vars) || newOrOld(home, ".attn", ".switch");
@@ -496,17 +496,15 @@ export function attnHome(vars: NodeJS.ProcessEnv = process.env, home = homedir()
 /**
  * The file that makes a directory an agent's home: the daemon gives each agent a
  * directory holding it as its ATTN_HOME, and the CLI refuses to work in one, so an
- * agent cannot change the live data (agents use the MCP tools). The old name, written
- * by a daemon of a build from before the rename, is recognised too.
+ * agent cannot change the live data (agents use the MCP tools).
  */
 export const AGENT_HOME_MARKER = ".attn-agent-home";
-const OLD_AGENT_HOME_MARKER = ".switch-agent-home";
 
 export function isAgentHome(home: string): boolean {
-  return existsSync(join(home, AGENT_HOME_MARKER)) || existsSync(join(home, OLD_AGENT_HOME_MARKER));
+  return existsSync(join(home, AGENT_HOME_MARKER));
 }
 
-/** The database file in `home`: attn.db, or an existing switch.db used in place when there is no attn.db. */
+/** The database file in `home`: attn.db, or an existing switch.db used in place when there is no attn.db, until `attn move-store`. */
 export function databasePath(home: string): string {
   return newOrOld(home, "attn.db", "switch.db");
 }

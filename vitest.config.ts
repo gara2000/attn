@@ -10,8 +10,8 @@ import { makeRunDir } from "./test/daemons.js";
 // The config is evaluated more than once in a run (in the main process and in its children), so the first
 // evaluation names the directory in the environment and the others reuse it.
 const runDir = (process.env.ATTN_RUN_HOME ??= makeRunDir());
-// The old names of the variables (SWITCH_*) are still read when the new one is not set, so none from the
-// developer's shell may reach a test: a test that unsets ATTN_NOTIFY would otherwise read SWITCH_NOTIFY.
+// The old names of the variables (SWITCH_*) are not read, but each one set adds a line to the stderr of every
+// CLI process (`SWITCH_X is ignored`), which tests compare: none from the developer's shell may reach a test.
 for (const name of Object.keys(process.env)) if (name.startsWith("SWITCH_")) delete process.env[name];
 const home = join(runDir, "home");
 const tmp = join(runDir, "tmp");

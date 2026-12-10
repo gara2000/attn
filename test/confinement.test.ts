@@ -167,6 +167,33 @@ describe("what stays readable (doc 158, section 4)", () => {
   });
 });
 
+describe("what the person adds (permissions.hosts, .read, .write)", () => {
+  const added = { hosts: ["example.com", "*.internal.dev:8443"], read: ["~/.ssh/id_ed25519", "/srv/data"], write: ["~/scratch"] };
+
+  it("comes after the built-in lists, each path to write also readable, and still passes settingsText", () => {
+    const s = confinedSettings(machine(), added);
+    expect(s.sandbox.network.allowedDomains).toEqual([...BUILT_IN_HOSTS, "example.com", "*.internal.dev:8443"]);
+    expect(s.sandbox.filesystem.allowWrite).toEqual([...confinedSettings(machine()).sandbox.filesystem.allowWrite, "~/scratch"]);
+    expect(s.sandbox.filesystem.allowRead).toEqual([
+      ...confinedSettings(machine()).sandbox.filesystem.allowRead,
+      "~/scratch",
+      "~/.ssh/id_ed25519",
+      "/srv/data",
+    ]);
+    expect(JSON.parse(settingsText(s))).toEqual(s);
+  });
+
+  it("never opens the keychain, even from a row written by hand, nor repeats a built-in entry", () => {
+    const s = confinedSettings(machine(), {
+      hosts: ["github.com"],
+      read: ["~/Library/Keychains", `${HOME}/Library/Keychains/login.keychain-db`, "relative/path"],
+      write: ["~/Library/Keychains/x", "~/.npm"],
+    });
+    expect(s.sandbox.network.allowedDomains).toEqual([...BUILT_IN_HOSTS]);
+    expect(s.sandbox.filesystem).toEqual(confinedSettings(machine()).sandbox.filesystem);
+  });
+});
+
 describe("SSH", () => {
   it("knows a remote reached over SSH, and no other", () => {
     expect(sshRemote("git@github.com:acme/demo.git")).toEqual({ host: "github.com" });

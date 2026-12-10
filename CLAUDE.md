@@ -42,6 +42,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Test: `npm test` (the CLI tests run `dist/cli.js`, so build first)
 - Check Claude Code's input protocol: `npm run check:claude` (by hand, never in `npm test` or CI: it starts the real `claude` on a cheap model, `ATTN_CHECK_MODEL` or haiku, and says which facts `src/daemon/channel.ts` relies on hold, interrupts included).
   Run it after every Claude Code upgrade, and before changing that module.
+  It then checks the confinement's facts (`scripts/check-claude-confinement.mjs`): it starts `claude` with the settings `src/daemon/confinement.ts` builds, at the root of a linked worktree in a scratch area under the home, removed when it ends, and judges each fact by its effect.
+  Run it also before changing `src/daemon/confinement.ts`.
 - Before review: `npm run verify` (build, typecheck, `npm test`, `npm run test:e2e`, stopping at the first failure; run `npx playwright install chromium` once).
 - Typecheck: `npm run typecheck` (both tsconfigs: `tsconfig.json` for `src/`, `web/tsconfig.json` for `web/` and `e2e/`)
 - Web page: `npm run build` puts it in `dist/web`, served by the daemon.
@@ -67,6 +69,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `restart`
   - `stop`
   - `status`
+  - `move-store`
   - `daemon`
 - A task can have a title (`task create --title "<title>"`; `task edit <task-id> --title "<title>"` or `--no-title`, at any time while it is open).
   The limit is `MAX_TASK_TITLE` in `src/core/index.ts`, and the same number in the store's CHECK.
@@ -87,7 +90,9 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Settings are options listed as data in `src/core/settings.ts` (`SETTING_OPTIONS`) and values in the store's `settings` table, set with `config set <key> <value> [--project <name>]`.
   What acts for a task or at a level, and where it comes from, is `settingValue` there, and nowhere else.
   A later option is a new entry in that list; its keys are those of the settings `Decision` (task system-config#109).
+  Each entry names its `group`, the heading the Settings screen (`/settings`, `web/src/SettingsView.tsx`) shows it under, which reads the options from `GET /api/settings` and needs no change for a new one.
   Its kind is `text`, `number` (with its `range`), `onoff` or `choice` (with its `choices`), each checked and shown by `checkValue` and `valueText` there, never by code of the option's own.
+  A fifth kind, `list` (with its `entries`, a host or a path, checked by `checkEntry`), is stored as a JSON array: `setSetting` adds one entry, `unsetSetting` with an entry removes one, and the entries of every level that applies add up, each with its level, in `listEntries` there.
   A repository is its GitHub name in lower case (`repositoryName` there); a task's is recorded by the daemon at each run's start from `origin`'s address, a pull request's read from its link, and an option is read for a repository by name alone with `settingValue(db, key, { level: "repository", repository })`.
 - A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
   A Ready task never started is held, not started, until each is Done.
@@ -101,13 +106,13 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Each agent runs confined to its task's worktree or directory (`task create --dir <path>`, default the directory `task create` is run in), or with full permissions where `permissions` is set to `full`, so create test tasks in an empty scratch directory.
   The confined settings are built by `src/daemon/confinement.ts` (ADR 0013, the profile of the doc `Findings` of business#172); a path, a host or a sandbox key wider than that profile is the developer's decision.
 - Environment variables:
-  - Each is read through `env` in `src/core/env.ts`, and nowhere else: `ATTN_X`, else, when it is not set, the old `SWITCH_X`.
-    The home, the database file and the list of daemons fall back the same way, to an existing `~/.switch`, `switch.db` and `~/.local/state/switch` used in place.
+  - Each is read through `env` in `src/core/env.ts`, and nowhere else: `ATTN_X` only; each old `SWITCH_X` set is named on stderr as ignored (`ignoredOldVariables`).
+    `SWITCH_HOME` without `ATTN_HOME` is refused by every command that opens the store (`main` in `src/cli.ts`).
+    The home, the database file and the list of daemons fall back to an existing `~/.switch`, `switch.db` and `~/.local/state/switch` used in place, until `attn move-store` moves them (`src/core/old-store.ts`); `attn status` warns while one is used.
   - `ATTN_HOME` (data directory, default `~/.attn`; `vitest.config.ts` points it at a throwaway directory for every test run, removed when the run ends, so a test that sets no home never reaches `~/.attn`, and a test that sets its own puts back `RUN_HOME` from `test/run-home.ts`, never deletes the variable)
   - An agent's `ATTN_HOME` is a directory of its own, `runs/task-<id>.home`, holding `.attn-agent-home` and removed when the run ends (the daemon's `launch`).
     The CLI refuses to work in it: agents change attn only through the MCP tools, and set an `ATTN_HOME` of their own to try the CLI.
     The agent also gets `ATTN_DAEMONS_DIR` in that directory, `ATTN_PORT=0`, and `ATTN_NOTIFY` and `ATTN_KEEP_AWAKE` off.
-    Each of these five is also set under its old name (`SWITCH_HOME`, …), the same value, so the old `switch` command, if still installed, lands in the agent's home too.
   - `ATTN_DAEMONS_DIR` (the directory of the user's list of running daemons, default `~/.local/state/attn/daemons`; `vitest.config.ts` and `e2e/attn.ts` set it, and a daemon started by hand for a test sets it too, so that `stop --others` run there never stops the developer's daemon)
   - `ATTN_MODEL` (in the daemon started with it, replaces the user's stored `model` setting; the CLI reads the running daemon's from `daemon.json`, never its own shell's)
   - `ATTN_PORT` (the web page's port, default 4747; `0` takes any free port, and `vitest.config.ts` sets that for every test run so tests never take 4747)
@@ -128,6 +133,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `edit_task` (`mcp__attn__edit_task`, changes an open task of the calling task's project: its description, title, model, type and dependencies, under the rules of `task edit`; `null` clears a field, `depends_on: []` the list)
   - `ready_task` and `close_task` (`mcp__attn__ready_task`, `mcp__attn__close_task`: a Backlog task of the calling task's project made Ready, and a task of it closed as Done or, with `drop`, Dropped, under the rules of `task ready` and `task close`, never the calling task itself; each description says to use it only when the developer asked)
   - `note` (`mcp__attn__note`, adds a line to the calling task's conversation without stopping the agent)
+  - `check_log` (`mcp__attn__check_log`: the failed checks of the calling task's open pull requests, or of the one `url` names, each with its log fetched by the daemon, `failedCheckLog` in `src/daemon/github.ts`, and cut by `cutLog` in `src/daemon/endpoint.ts`; told of by the CI nudge and the green step)
   - `answer_task` and `pass_to_developer` (`mcp__attn__answer_task`, `mcp__attn__pass_to_developer`: a lead answers the open ask of a task it created, so that its agent resumes, or passes it on to the developer with a recommendation; both refused unless the calling task is a `lead` and the task named was created by it)
 
 ## Conventions

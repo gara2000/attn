@@ -10,6 +10,7 @@ import { DocsView } from "./DocsView.js";
 import { DocView } from "./DocView.js";
 import { useEvents } from "./events.js";
 import { ProjectsView } from "./ProjectsView.js";
+import { SettingsView } from "./SettingsView.js";
 import { StatusView } from "./StatusView.js";
 import { TaskView } from "./TaskView.js";
 
@@ -28,6 +29,7 @@ const SCREENS = [
   { to: "/docs", name: "Docs" },
   { to: "/projects", name: "Projects" },
   { to: "/status", name: "Status" },
+  { to: "/settings", name: "Settings" },
 ];
 
 export function App() {
@@ -61,6 +63,7 @@ export function App() {
           <Route path="/attention" element={<AttentionView />} />
           <Route path="/projects" element={<ProjectsView />} />
           <Route path="/status" element={<StatusView />} />
+          <Route path="/settings" element={<SettingsView />} />
           <Route path="/tasks/:id" element={<TaskView />} />
           <Route path="/docs" element={<DocsView />} />
           <Route path="/docs/new" element={<NewDocView />} />
