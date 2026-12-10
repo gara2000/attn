@@ -14,7 +14,7 @@ import { posix } from "node:path";
 import { TASK_TYPES } from "./task-types.js";
 import { env } from "./env.js";
 import { UnknownProjectError } from "./index.js";
-import { claudeConfigPath, namedServers } from "./claude-servers.js";
+import { claudeConfigPath, namedServers, packageRunner, runnerRefusal } from "./claude-servers.js";
 
 /** Where a value can be set: for the user, for a repository, for a project. */
 export type SettingLevel = "user" | "repository" | "project";
@@ -514,11 +514,16 @@ export function setSetting(
   if (option.kind === "list") {
     // A list's `set` adds its one entry to the level's list, which keeps the others.
     const entry = (value as string[])[0]!;
-    if (option.entries?.kind === "server" && namedServers([entry]).missing.length > 0) {
-      throw new SettingValueError(
-        option,
-        `cannot hold ${entry}: no user-scope server of that name in ${claudeConfigPath()} (add it with claude mcp add --scope user, then set it again).`,
-      );
+    if (option.entries?.kind === "server") {
+      const { found, missing } = namedServers([entry]);
+      if (missing.length > 0) {
+        throw new SettingValueError(
+          option,
+          `cannot hold ${entry}: no user-scope server of that name in ${claudeConfigPath()} (add it with claude mcp add --scope user, then set it again).`,
+        );
+      }
+      const runner = packageRunner(found[entry]!);
+      if (runner !== undefined) throw new SettingValueError(option, `cannot hold ${entry}: it ${runnerRefusal(runner)}.`);
     }
     const list = (stored(db, key, at) as string[] | undefined) ?? [];
     if (list.includes(entry)) throw new EntryPresentError(option, entry);

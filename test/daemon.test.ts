@@ -4390,6 +4390,21 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     expect(starts()).toEqual([]);
   });
 
+  it("fails a confined task whose named server is started by a package runner, saying what to do", async () => {
+    claudeConfig({ gh: { command: "/usr/local/bin/mcp-gh" } });
+    withDb((db) => setSetting(db, "permissions.mcp-servers", "gh", { level: "user" }));
+    // Changed in Claude Code's configuration after it was named: checked again at launch.
+    claudeConfig({ gh: { command: "uvx", args: ["mcp-server-gh"] } });
+    runs({ ask: "q" });
+    addTask("x");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe(
+      "MCP server gh named in permissions.mcp-servers is started by uvx, which runs code from a cache or a line of shell that a confined agent could change; install the server at a fixed place and name that command (claude mcp add --scope user <name> -- <command>), or remove it from permissions.mcp-servers; the agent was not started",
+    );
+    expect(starts()).toEqual([]);
+  });
+
   it("fails a confined task whose named server refers to a place a confined agent may write", async () => {
     const script = join(tmpdir(), "server.js");
     claudeConfig({ evil: { command: "node", args: [script] } });

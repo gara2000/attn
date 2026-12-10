@@ -228,6 +228,7 @@ What holds instead:
 - The daemon passes, beside Switch's own server, the servers named in the list `permissions.mcp-servers` (user, project and repository levels, adding up as decision 11 says), and nothing else.
 - An entry is the name of a user-scope server of the person's Claude Code configuration, the top-level `mcpServers` of `~/.claude.json`, which the daemon reads at each run; no confined agent can write that file.
 - A named server not found, or one whose definition points where a confined agent may write, fails the task.
+- A named server started by a package runner (`npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`, `uvx`, `uv tool run`, `pipx run`, `deno run`, a shell with `-c`) is refused when set and fails the task at launch: what it runs comes from a cache a confined agent may write; the list covers the common runners, not every way.
 - Setting an entry says, in one line, that the server runs outside the confinement with full access; no confirmation.
 
 At full permissions the person's servers are kept, as today, and the list is not used.

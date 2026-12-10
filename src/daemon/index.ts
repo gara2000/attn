@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { delimiter, join, relative, resolve as resolvePath, sep } from "node:path";
 import { homedir, tmpdir } from "node:os";
-import { claudeConfigPath, namedServers, writableReference, type ServerDefinition } from "../core/claude-servers.js";
+import { claudeConfigPath, namedServers, packageRunner, runnerRefusal, writableReference, type ServerDefinition } from "../core/claude-servers.js";
 import {
   AGENT_HOME_MARKER,
   claimNextReadyTask,
@@ -98,7 +98,7 @@ import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatu
 import { confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions } from "./instructions.js";
-import { CONFINED_LINE, mcpServerMissing, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
+import { CONFINED_LINE, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { askTitle, createNotifier, dismissalTitle, failureTitle } from "./notify.js";
 
@@ -608,6 +608,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       const places = [...writable, place.cwd, tmpdir(), "/tmp", "/private/tmp"];
       const pathDirs = (process.env.PATH ?? "").split(delimiter).filter((d) => d !== "");
       for (const [name, def] of Object.entries(found)) {
+        const runner = packageRunner(def);
+        if (runner !== undefined) {
+          fail(task.id, mcpServerRunner(name, runnerRefusal(runner)));
+          return;
+        }
         const at = writableReference(def, places, { cwd: place.cwd, home: machineHome, path: pathDirs });
         if (at !== undefined) {
           fail(task.id, mcpServerWritable(name, at));

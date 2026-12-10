@@ -241,6 +241,11 @@ export function mcpServerMissing(names: readonly string[], file: string): string
   return `MCP server${names.length > 1 ? "s" : ""} ${list} named in permissions.mcp-servers not found among the user-scope servers of ${file}; add ${names.length > 1 ? "them" : "it"} with claude mcp add --scope user, or remove ${names.length > 1 ? "them" : "it"} with attn config unset permissions.mcp-servers <name>; the agent was not started`;
 }
 
+/** Why a confined task failed: a named server is started by a package runner (`why`: runnerRefusal's words). */
+export function mcpServerRunner(name: string, why: string): string {
+  return `MCP server ${name} named in permissions.mcp-servers ${why}, or remove it from permissions.mcp-servers; the agent was not started`;
+}
+
 /** Why a confined task failed: a named server's definition points where a confined agent may write. */
 export function mcpServerWritable(name: string, at: string): string {
   return `MCP server ${name} refers to ${at}, where a confined agent may write, and it would run outside the confinement; point it elsewhere or remove it from permissions.mcp-servers; the agent was not started`;

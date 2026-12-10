@@ -629,6 +629,11 @@ describe("the MCP servers named for confined agents (ADR 0013, decision 4; busin
     expect(refusal("other")).toBe(
       `permissions.mcp-servers cannot hold other: no user-scope server of that name in ${join(process.env.CLAUDE_CONFIG_DIR!, ".claude.json")} (add it with claude mcp add --scope user, then set it again).`,
     );
+    // A server started by a package runner is refused, saying what to do instead.
+    config({ docs: { type: "http", url: "https://x.dev/mcp" }, gh: { command: "npx", args: ["-y", "@scope/server-github"] } });
+    expect(refusal("gh")).toBe(
+      "permissions.mcp-servers cannot hold gh: it is started by npx, which runs code from a cache or a line of shell that a confined agent could change; install the server at a fixed place and name that command (claude mcp add --scope user <name> -- <command>).",
+    );
     // Removed even once it is gone from Claude Code's configuration.
     config({});
     expect(unsetSetting(db, SERVERS, USER, "docs")).toBe(true);

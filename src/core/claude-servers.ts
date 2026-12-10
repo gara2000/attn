@@ -11,7 +11,7 @@
  */
 import { existsSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve as resolvePath, sep } from "node:path";
+import { basename, dirname, join, resolve as resolvePath, sep } from "node:path";
 
 /** One server's definition as Claude Code keeps it, passed on unchanged. */
 export type ServerDefinition = Record<string, unknown>;
@@ -117,4 +117,44 @@ export function writableReference(
     }
   }
   return undefined;
+}
+
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh"]);
+
+/**
+ * The package runner a server is started by, as it is said (`npx`, `uv tool run`, `bash -c`),
+ * or undefined. Such a runner takes the code it runs from a cache a confined agent may write
+ * (npm's, uv's, …), or from a line of shell, so a named server started by one is refused
+ * (ADR 0013, decision 4). `env` before the command is looked through. The list covers the
+ * common runners, not every way to run a package from a cache.
+ */
+export function packageRunner(def: ServerDefinition): string | undefined {
+  let command = typeof def.command === "string" ? def.command : undefined;
+  let args = Array.isArray(def.args) ? def.args.filter((a): a is string => typeof a === "string") : [];
+  if (command === undefined) return undefined;
+  const name = (c: string) => basename(c).replace(/\.(cmd|exe)$/i, "");
+  // `env [-i] [VAR=value…] command args…`
+  while (name(command) === "env") {
+    const at = args.findIndex((a) => !a.startsWith("-") && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(a));
+    if (at < 0) return undefined;
+    command = args[at]!;
+    args = args.slice(at + 1);
+  }
+  const program = name(command);
+  const sub = args.find((a) => !a.startsWith("-"));
+  if (["npx", "pnpx", "bunx", "uvx"].includes(program)) return program;
+  if (program === "npm" && (sub === "exec" || sub === "x")) return "npm exec";
+  if (program === "pnpm" && sub === "dlx") return "pnpm dlx";
+  if (program === "yarn" && sub === "dlx") return "yarn dlx";
+  if (program === "bun" && sub === "x") return "bunx";
+  if (program === "pipx" && sub === "run") return "pipx run";
+  if (program === "deno" && sub === "run") return "deno run";
+  if (program === "uv" && sub === "tool" && args[args.indexOf("tool") + 1] === "run") return "uv tool run";
+  if (SHELLS.has(program) && args.some((a) => /^-[A-Za-z]*c[A-Za-z]*$/.test(a))) return `${program} -c`;
+  return undefined;
+}
+
+/** What is said of a server started by a package runner, after its name. */
+export function runnerRefusal(runner: string): string {
+  return `is started by ${runner}, which runs code from a cache or a line of shell that a confined agent could change; install the server at a fixed place and name that command (claude mcp add --scope user <name> -- <command>)`;
 }

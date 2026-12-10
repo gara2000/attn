@@ -830,6 +830,9 @@ Neither a repository's `.mcp.json` nor your other servers are loaded for a confi
 To give confined agents one of your own servers, name it in `permissions.mcp-servers` ([settings](#settings)): only those you name are passed, beside attn's.
 An entry is the name of a user-scope server of your Claude Code configuration (`claude mcp add --scope user`), the top-level `mcpServers` of `~/.claude.json` (`$CLAUDE_CONFIG_DIR/.claude.json` when that is set), read at each run; no confined agent can write that file.
 A named server runs outside the confinement, with your full access.
+A server started by a package runner is refused when named, and fails the task at launch: `npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`, `uvx`, `uv tool run`, `pipx run`, `deno run`, and a shell with `-c`, since what they run comes from a cache (or a line of shell) a confined agent could change.
+Install such a server at a fixed place instead (`npm install -g`, `uv tool install`, …) and register that command with `claude mcp add --scope user <name> -- <command>`.
+That list covers the common runners, not every way to run a package from a cache.
 A confined task fails, starting no agent, when a server it names is not found there, or when the server's command, an argument, its working directory or an environment value points where a confined agent may write (its worktree, the package caches, a temporary directory, `permissions.write`).
 At full permissions your servers are loaded as before, and the list is not used.
 `gh` gets your login's token in `GH_TOKEN` (from `gh auth token`), and the SSH agent's socket (`SSH_AUTH_SOCK`) is allowed, so commits, signing, push and pull requests work without the agent reading a key.
