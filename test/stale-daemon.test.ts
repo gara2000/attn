@@ -68,6 +68,13 @@ describe("a stale daemon.json whose pid was reused", () => {
     expect(other.signalCode).toBeNull();
   });
 
+  it("does not keep restart from starting a daemon", () => {
+    leftBehind(1);
+    const restarted = attn("restart", "--skip-checks");
+    expect(restarted.err).toBe("");
+    expect(restarted.out).toMatch(/^Not running\.\nStarted \(pid \d+\)/);
+  });
+
   it("does not keep a command from upgrading the store", () => {
     oldStore();
     leftBehind(1);
