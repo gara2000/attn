@@ -15,6 +15,7 @@ import { posix } from "node:path";
 import { TASK_TYPES } from "./task-types.js";
 import { env } from "./env.js";
 import { UnknownProjectError } from "./index.js";
+import { claudeConfigPath, namedServers, packageRunner, runnerRefusal } from "./claude-servers.js";
 
 /** Where a value can be set: for the user, for a repository, for a project. */
 export type SettingLevel = "user" | "repository" | "project";
@@ -40,7 +41,9 @@ export interface SettingOption {
   /** For a `choice`: the values it takes, the default among them. */
   choices?: readonly string[];
   /** For a `list`: what one entry is (`checkEntry`), and whether the paths are written to (criterion 6 of business#175). */
-  entries?: { kind: "host" | "path"; writable?: boolean };
+  entries?: { kind: "host" | "path" | "server"; writable?: boolean };
+  /** One line said each time a value or an entry is set, after it is stored (`config set` prints it). */
+  notice?: string;
   /** For a `text`: the value is a directory, absolute or `~/…`, that must exist when it is set (`checkValue`); stored as its absolute path. */
   directory?: true;
   /** A value that is set only once its warning has been confirmed (`setSetting`'s `confirmed`). */
@@ -68,6 +71,13 @@ const MODEL_DEFAULT = "Claude Code's default";
 /** What is said before full permissions are set, and confirmed (ADR 0013, decision 14); the page shows the same words. */
 export const FULL_PERMISSIONS_WARNING =
   "Full permissions: agents run Claude Code with every permission check off and no sandbox. An agent can read, change and delete any file your account can, run any command, reach any host, and use every credential on this machine (SSH keys, cloud logins, your GitHub login). A page or an issue it reads can make it do so. Set it only where that is acceptable.";
+
+/** Said when an entry of `permissions.mcp-servers` is set (ADR 0013, decision 4). */
+export const MCP_SERVER_NOTICE =
+  "A named server runs outside the confinement, with your full access, for every confined agent it is given to.";
+
+/** The name of attn's own server in an agent's MCP configuration, which no entry may take. */
+export const ATTN_SERVER = "attn";
 
 /** The permission levels an agent runs at (ADR 0013, decision 10). */
 export type PermissionLevel = "confined" | "full";
@@ -119,6 +129,26 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     group: "Machine",
   },
   {
+    key: "ci.nudges",
+    kind: "number",
+    range: { min: 0, max: 10 },
+    default: 3,
+    defaultText: "3",
+    levels: ["user", "repository"],
+    about: "How many times an agent is sent back for failed CI on one pull request, 0 never",
+    group: "Pull requests",
+  },
+  {
+    key: "merge.checks-time-limit",
+    kind: "number",
+    range: { min: 5, max: 240 },
+    default: 30,
+    defaultText: "30",
+    levels: ["repository"],
+    about: "Minutes checks may run on a pull request at the head of its queue before its approval is dismissed",
+    group: "Pull requests",
+  },
+  {
     key: "page.conversation-order",
     kind: "choice",
     choices: ["newest", "oldest"],
@@ -167,6 +197,17 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     defaultText: "none added",
     levels: ["user", "repository", "project"],
     about: "Paths a confined agent can write (and read) outside its worktree, besides the built-in list; config set adds one",
+    group: "Permissions",
+  },
+  {
+    key: "permissions.mcp-servers",
+    kind: "list",
+    entries: { kind: "server" },
+    default: [],
+    defaultText: "none",
+    levels: ["user", "repository", "project"],
+    notice: MCP_SERVER_NOTICE,
+    about: "Your own MCP servers (user scope of ~/.claude.json, by name) a confined agent gets beside attn's; config set adds one",
     group: "Permissions",
   },
   {
@@ -304,6 +345,13 @@ export const KEYCHAIN = /(^|\/)Library\/Keychains(\/|$)/;
  */
 export function checkEntry(option: SettingOption, text: string): string {
   const value = text.trim();
+  if (option.entries?.kind === "server") {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) {
+      throw new SettingValueError(option, `takes the name of an MCP server (letters, digits, - and _), not "${value}".`);
+    }
+    if (value.toLowerCase() === ATTN_SERVER) throw new SettingValueError(option, `cannot hold ${value}: it is attn's own server, which every agent gets.`);
+    return value;
+  }
   if (option.entries?.kind === "host") {
     const host = value.toLowerCase();
     const m = HOST.exec(host);
@@ -535,6 +583,17 @@ export function setSetting(
   if (option.kind === "list") {
     // A list's `set` adds its one entry to the level's list, which keeps the others.
     const entry = (value as string[])[0]!;
+    if (option.entries?.kind === "server") {
+      const { found, missing } = namedServers([entry]);
+      if (missing.length > 0) {
+        throw new SettingValueError(
+          option,
+          `cannot hold ${entry}: no user-scope server of that name in ${claudeConfigPath()} (add it with claude mcp add --scope user, then set it again).`,
+        );
+      }
+      const runner = packageRunner(found[entry]!);
+      if (runner !== undefined) throw new SettingValueError(option, `cannot hold ${entry}: it ${runnerRefusal(runner)}.`);
+    }
     const list = (stored(db, key, at) as string[] | undefined) ?? [];
     if (list.includes(entry)) throw new EntryPresentError(option, entry);
     write(db, at, key, [...list, entry]);
@@ -747,6 +806,11 @@ export function addedPermissions(db: DatabaseSync, task: SettingTask): AddedPerm
   };
 }
 
+/** The MCP servers a task's confined run gets besides attn's, read at each run (ADR 0013, m4). */
+export function taskMcpServers(db: DatabaseSync, task: SettingTask): ListEntry[] {
+  return listEntries(db, "permissions.mcp-servers", { task });
+}
+
 /** How `task show` and `config get` show entries: `example.com (user), x.dev (project demo)`. */
 export function entriesText(entries: readonly ListEntry[]): string {
   return entries.map((e) => `${e.entry} (${originText(e.origin)})`).join(", ");
@@ -783,6 +847,20 @@ export function listRepositories(db: DatabaseSync): string[] {
     if (name !== undefined) names.add(name);
   }
   return [...names].sort();
+}
+
+/** How many times the agent of a pull request may be sent back for failed CI: its repository's `ci.nudges`, else the user's. */
+export function ciNudgeLimit(db: DatabaseSync, pullRequestUrl: string): number {
+  const repository = repositoryOfPullRequest(pullRequestUrl);
+  const at: SettingPlace = repository === undefined ? { level: "user" } : { level: "repository", repository };
+  return settingValue(db, "ci.nudges", at).value as number;
+}
+
+/** The minutes checks may run at the head of a pull request's queue: its repository's `merge.checks-time-limit`, else the default. */
+export function checksTimeLimitMinutes(db: DatabaseSync, pullRequestUrl: string): number {
+  const repository = repositoryOfPullRequest(pullRequestUrl);
+  if (repository === undefined) return settingOption("merge.checks-time-limit").default as number;
+  return settingValue(db, "merge.checks-time-limit", { level: "repository", repository }).value as number;
 }
 
 /** The level a task runs at, and why: recorded at its first start, kept from before levels were recorded, or the setting it would start with. */

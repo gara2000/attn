@@ -92,7 +92,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   A later option is a new entry in that list; its keys are those of the settings `Decision` (task system-config#109).
   Each entry names its `group`, the heading the Settings screen (`/settings`, `web/src/SettingsView.tsx`) shows it under, which reads the options from `GET /api/settings` and needs no change for a new one.
   Its kind is `text`, `number` (with its `range`), `onoff` or `choice` (with its `choices`), each checked and shown by `checkValue` and `valueText` there, never by code of the option's own.
-  A fifth kind, `list` (with its `entries`, a host or a path, checked by `checkEntry`), is stored as a JSON array: `setSetting` adds one entry, `unsetSetting` with an entry removes one, and the entries of every level that applies add up, each with its level, in `listEntries` there.
+  A fifth kind, `list` (with its `entries`, a host, a path or an MCP server's name, checked by `checkEntry`), is stored as a JSON array: `setSetting` adds one entry, `unsetSetting` with an entry removes one, and the entries of every level that applies add up, each with its level, in `listEntries` there.
   A `text` entry with `directory: true` (`project.dir`) takes an existing directory, checked in `checkValue` and kept as its absolute path.
   `task.start` (`newTaskState` there) is the state `task create` and the New task form start a task in; agents' tasks start in the Backlog whatever it says.
   A repository is its GitHub name in lower case (`repositoryName` there); a task's is recorded by the daemon at each run's start from `origin`'s address, a pull request's read from its link, and an option is read for a repository by name alone with `settingValue(db, key, { level: "repository", repository })`.
@@ -107,6 +107,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Run the daemon: `node dist/cli.js start [--max-agents <n>]` (background, output in `$ATTN_HOME/daemon.log`), `node dist/cli.js status`, `node dist/cli.js stop`, `node dist/cli.js restart [--max-agents <n>] [--skip-checks]` (the checks, then stop and start); or `node dist/cli.js daemon` in the foreground, where Ctrl-C stops it.
   Each agent runs confined to its task's worktree or directory (`task create --dir <path>`, default the directory `task create` is run in), or with full permissions where `permissions` is set to `full`, so create test tasks in an empty scratch directory.
   The confined settings are built by `src/daemon/confinement.ts` (ADR 0013, the profile of the doc `Findings` of business#172); a path, a host or a sandbox key wider than that profile is the developer's decision.
+  A confined agent is started with `--strict-mcp-config` and gets attn's server and, next to it, the MCP servers named in `permissions.mcp-servers`, read from the user scope of `~/.claude.json` by `src/core/claude-servers.ts`, and nothing else.
 - Environment variables:
   - Each is read through `env` in `src/core/env.ts`, and nowhere else: `ATTN_X` only; each old `SWITCH_X` set is named on stderr as ignored (`ignoredOldVariables`).
     `SWITCH_HOME` without `ATTN_HOME` is refused by every command that opens the store (`main` in `src/cli.ts`).

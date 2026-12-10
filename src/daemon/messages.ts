@@ -235,6 +235,22 @@ Find out and say:
 Change nothing in the repository.
 Hand back a doc \`Findings\` with the answers, and ask the developer to check it.`;
 
+/** Why a confined task failed: a server named in permissions.mcp-servers is not in the user scope of Claude Code's configuration. */
+export function mcpServerMissing(names: readonly string[], file: string): string {
+  const list = names.join(", ");
+  return `MCP server${names.length > 1 ? "s" : ""} ${list} named in permissions.mcp-servers not found among the user-scope servers of ${file}; add ${names.length > 1 ? "them" : "it"} with claude mcp add --scope user, or remove ${names.length > 1 ? "them" : "it"} with attn config unset permissions.mcp-servers <name>; the agent was not started`;
+}
+
+/** Why a confined task failed: a named server is started by a package runner (`why`: runnerRefusal's words). */
+export function mcpServerRunner(name: string, why: string): string {
+  return `MCP server ${name} named in permissions.mcp-servers ${why}, or remove it from permissions.mcp-servers; the agent was not started`;
+}
+
+/** Why a confined task failed: a named server's definition points where a confined agent may write. */
+export function mcpServerWritable(name: string, at: string): string {
+  return `MCP server ${name} refers to ${at}, where a confined agent may write, and it would run outside the confinement; point it elsewhere or remove it from permissions.mcp-servers; the agent was not started`;
+}
+
 /** What the welcome and `attn try` say before a first agent runs (ADR 0013; slice H of business#118): three lines. */
 export const CONFINEMENT_LINES = [
   "Agents run confined to their task's worktree: they cannot write elsewhere or read your private SSH keys, ~/.claude or your other projects.",

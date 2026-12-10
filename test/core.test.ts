@@ -74,8 +74,10 @@ import {
   TaskNotFailedError,
   WorkingDirectoryError,
   listPullRequests,
-  MAX_CI_NUDGES,
   nudgeForFailedChecks,
+  ciNudgeLimit,
+  repositoryOfPullRequest,
+  setSetting,
   openPullRequestsOfOpenTasks,
   PullRequestUrlError,
   recordPullRequestStatus,
@@ -1908,12 +1910,32 @@ describe("pull requests", () => {
       expect(getTask(db, 1).state).toBe("attention");
       expect(nudgeForFailedChecks(db, pr, "bbb", text)).toMatchObject({ nudged: true, label: "1-2", nudge: 2 });
       handBackAgain(db);
-      expect(nudgeForFailedChecks(db, pr, "ccc", text)).toMatchObject({ nudged: true, nudge: MAX_CI_NUDGES });
+      expect(nudgeForFailedChecks(db, pr, "ccc", text)).toMatchObject({ nudged: true, nudge: 3 });
       handBackAgain(db);
       expect(nudgeForFailedChecks(db, pr, "ccc", text)).toEqual({ nudged: false, reason: "already-nudged" });
       expect(nudgeForFailedChecks(db, pr, "ddd", text)).toEqual({ nudged: false, reason: "limit-reached" });
       expect(getTask(db, 1).state).toBe("attention");
       expect(openAskFor(db, 1)).toMatchObject({ seq: 4 });
+      db.close();
+    });
+
+    it("follows ci.nudges: the repository's, 0 never, and a lowered limit stops further nudges", () => {
+      const db = openDatabase();
+      const pr = waitingWithPullRequest(db);
+      const repository = repositoryOfPullRequest(ONE)!;
+      expect(ciNudgeLimit(db, ONE)).toBe(3);
+      setSetting(db, "ci.nudges", "1", { level: "repository", repository });
+      expect(ciNudgeLimit(db, ONE)).toBe(1);
+      expect(nudgeForFailedChecks(db, pr, "aaa", text)).toMatchObject({ nudged: true, nudge: 1 });
+      handBackAgain(db);
+      expect(nudgeForFailedChecks(db, pr, "bbb", text)).toEqual({ nudged: false, reason: "limit-reached" });
+      setSetting(db, "ci.nudges", "0", { level: "repository", repository });
+      expect(nudgeForFailedChecks(db, pr, "ccc", text)).toEqual({ nudged: false, reason: "limit-reached" });
+      setSetting(db, "ci.nudges", "5", { level: "repository", repository });
+      expect(nudgeForFailedChecks(db, pr, "ddd", text)).toMatchObject({ nudged: true, nudge: 2 });
+      expect(() => setSetting(db, "ci.nudges", "11", { level: "user" })).toThrow();
+      expect(() => setSetting(db, "merge.checks-time-limit", "4", { level: "repository", repository })).toThrow();
+      expect(() => setSetting(db, "merge.checks-time-limit", "30", { level: "user" })).toThrow();
       db.close();
     });
 

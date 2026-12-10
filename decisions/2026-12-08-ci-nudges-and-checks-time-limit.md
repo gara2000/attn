@@ -1,0 +1,1 @@
+- 2026-12-08 — `ci.nudges` (0 to 10, default 3, user and repository) and `merge.checks-time-limit` (5 to 240 minutes, default 30, repository) replace `MAX_CI_NUDGES` and `CHECKS_TIME_LIMIT_MS`, read for the pull request's repository on every round; 0 never sends an agent back, and a pull request with more nudges than a lowered limit gets no more.
