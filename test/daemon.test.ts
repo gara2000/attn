@@ -3056,7 +3056,16 @@ describe("several agents at once", () => {
     git(repo, "commit", "-qm", "init");
     addTask("one", repo);
     addTask("two", repo);
-    await start(2);
+    // The second launch made slow, as a loaded machine makes it (readMachine, git worktree add):
+    // launches are one at a time, so the runs must overlap however long a launch takes.
+    let launches = 0;
+    const slowSecond = (text: string) => {
+      if (++launches === 2) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);
+      return text;
+    };
+    const started = await startDaemon({ pollMs: 20, pullRequestCheckMs: 20, print: (l) => lines.push(l), maxAgents: 2, noAskRetries: 0, confinedSettingsText: slowSecond });
+    if ("alreadyRunning" in started) throw new Error("daemon already running");
+    daemons.push(started.daemon);
     await until(allSettled(2), "both to end");
     expect(steps()).toEqual(["start", "start", "end", "end"]);
     expect(starts().map((r) => r.cwd).sort()).toEqual([
