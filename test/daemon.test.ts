@@ -3092,7 +3092,8 @@ describe("several agents at once", () => {
   });
 
   it("goes on filling places after a task that fails before its agent starts", async () => {
-    process.env.FAKE_AGENT_SLEEP_MS = "300";
+    // Long enough that the two agents overlap however slowly the second one starts.
+    process.env.FAKE_AGENT_SLEEP_MS = "30000";
     const gone = dirNamed("gone");
     addTask("lost", gone);
     addTask("a", dirNamed("a"));
@@ -3101,8 +3102,8 @@ describe("several agents at once", () => {
     await start(2);
     await until(() => starts().length === 2, "two agents to start");
     expect(stateOf(1)).toMatchObject({ state: "failed", failureReason: `working directory not found: ${gone}` });
+    expect(tasks().map((t) => t.state)).toEqual(["failed", "doing", "doing"]);
     expect(mostAtOnce()).toBe(2);
-    await until(allSettled(3), "all to end");
   });
 });
 
