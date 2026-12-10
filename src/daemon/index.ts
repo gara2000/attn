@@ -97,8 +97,8 @@ import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatus } from "./github.js";
 import { confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
-import { agentInstructions } from "./instructions.js";
-import { CONFINED_LINE, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
+import { agentInstructions, hasPlanStep } from "./instructions.js";
+import { CONFINED_LINE, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { askTitle, createNotifier, dismissalTitle, failureTitle } from "./notify.js";
 
@@ -621,6 +621,15 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       }
       confinement.servers = found;
     }
+    // A first start's prompt: the description, then the sentence the `plan.approval` value
+    // that acts asks for (decision 9 of the settings design), read here only, for a
+    // routine with the plan step. A retry with --fresh is a first start again.
+    const first = [firstPrompt(task)];
+    if (resume === undefined && !retry && hasPlanStep(task.type)) {
+      const rule = settingValue(db, "plan.approval", { task }).value as string;
+      const line = planApprovalLine(rule, task);
+      if (line !== undefined) first.push(line);
+    }
     if (stopping) {
       // No agent ran: a first start begins again from the description.
       interrupt(task.id, { forgetSession: !continues });
@@ -644,8 +653,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             : resumePrompt(resume.question, resume.answer)
           : !retry
             ? confinement !== undefined
-              ? [firstPrompt(task), CONFINED_LINE, ...(confinement.subdirectory !== undefined ? [subdirectoryLine(confinement.subdirectory)] : [])].join("\n\n")
-              : firstPrompt(task)
+              ? [...first, CONFINED_LINE, ...(confinement.subdirectory !== undefined ? [subdirectoryLine(confinement.subdirectory)] : [])].join("\n\n")
+              : first.join("\n\n")
             : afterPause
               ? ""
               : RETRY_PROMPT,

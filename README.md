@@ -910,6 +910,7 @@ attn config get model --project demo          # opus (project demo)
 attn config list --project demo               # model  opus  project demo
 attn config unset model --project demo        # the user's value acts again
 attn config set model opus --repo acme/demo   # Set model to opus for repository acme/demo.
+attn config set plan.approval always --repo acme/demo  # every plan of acme/demo waits for you
 attn config list --repo acme/demo             # model  opus  repository acme/demo
 attn config set permissions full --project demo  # the warning, then: Type yes to set it:
 attn config set permissions full --yes        # the same for a script, confirmed
@@ -919,6 +920,10 @@ The options:
 
 - `model` (for you, a repository or a project): the model of a task created without `--model`.
 - `model.<type>` (for you; `model.builder`, `model.fixer`, `model.investigator`, `model.designer`, `model.lead`): the model of that type's tasks created without one.
+- `plan.approval` (for you, a repository or a project): `always`, `when-needed` or `never`, default `when-needed`; whether a `builder`'s or `fixer`'s plan waits for your approval (see [What the agent does on a code task](#what-the-agent-does-on-a-code-task)).
+  When a task first starts, `always` adds "The plan needs approval." after its description in its first prompt, `never` adds "The plan is approved in advance.", and `when-needed` adds nothing.
+  The repository's value wins, then the project's, then yours; a description that already says either sentence gets nothing added.
+  It is read once, at the task's first start (and again by `task retry --fresh`).
 - `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.
 - `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
 - `ci.nudges` (for you or a repository, the repository's wins): how many times attn sends an agent back for failed CI on one pull request, a whole number from 0 to 10, default 3; 0 never sends it back.
@@ -1018,6 +1023,7 @@ An agent working in a worktree follows one routine:
 
    Otherwise it goes ahead without asking.
    The task description decides for it when you want: write "the plan needs approval" to always be asked, or "the plan is approved in advance" to never be asked.
+   The setting `plan.approval` says the same for every task of a repository, a project or yours (see [Settings](#settings)).
    The plan is written either way.
 3. Once the plan is approved, or needs no approval, it makes the change with tests on the task's branch and runs the repository's checks.
 4. It commits, pushes the branch, opens a pull request with `gh pr create` and registers it on the task.
