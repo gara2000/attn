@@ -1814,9 +1814,19 @@ describe("daemon and pull requests", () => {
     db.close();
     return all;
   };
+  // A line fake-gh is still writing is not there yet: the next read has it.
   const ghCalls = (): string[][] =>
     existsSync(ghRecord)
-      ? readFileSync(ghRecord, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[])
+      ? readFileSync(ghRecord, "utf8")
+          .split("\n")
+          .filter(Boolean)
+          .flatMap((l) => {
+            try {
+              return [JSON.parse(l) as string[]];
+            } catch {
+              return [];
+            }
+          })
           // A confined agent's token, asked at each launch, is not about pull requests.
           .filter((a) => !(a[0] === "auth" && a[1] === "token"))
       : [];
