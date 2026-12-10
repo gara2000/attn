@@ -78,6 +78,9 @@ The daemon owns:
 - The permission level of each task (ADR 0013), worked out at its first start through `settingValue` and recorded on the task (`tasks.permissions`), which every later run uses; a task started before levels were recorded runs at full permissions.
 - The settings given to Claude Code for a confined run (`src/daemon/confinement.ts`, which builds them from what it reads of the machine at each launch: PATH, `ssh -G`, the signing key through `src/daemon/git.ts`, the caches), passed with `--settings` and `--strict-mcp-config`, and the `GH_TOKEN` it gets from `gh auth token` through `src/daemon/github.ts`.
   The launch adds to the built-in lists the entries of those three settings that apply to the task, read at each run.
+- The person's own MCP servers a confined agent is given (`src/core/claude-servers.ts`): it reads the user-scope servers of Claude Code's configuration, the top-level `mcpServers` of `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`), and no other scope (neither a directory's local scope nor a repository's `.mcp.json`).
+  It owns the refusal of a server started by a package runner (`packageRunner`) and the check that a definition points nowhere a confined agent may write (`writableReference`).
+  The core calls it when an entry of `permissions.mcp-servers` is set (the server must exist and not be started by a runner); the daemon calls it at each confined launch, puts the named definitions next to attn's in the run's `--mcp-config` file, and fails the task when one is missing, started by a runner or pointing into a writable place.
 - A task's GitHub repository, learnt at each run's start from `origin`'s address (`originUrl` in `src/daemon/git.ts`) before the model is worked out, and recorded on the task when found.
 - Its entry in the user's list of running daemons (`src/daemon/registry.ts`: one file per daemon, outside every store, in `~/.local/state/attn/daemons`).
 - The one reading of the system's table of processes (`processInfo` in `src/daemon/processes.ts`: a process's owner, start time and command line, from `/proc` on Linux and the kernel's `sysctl` through the system's perl on macOS, never the setuid `ps`, which a confined agent's sandbox refuses).
@@ -193,6 +196,7 @@ Its screens:
 - `Daemon → notifier program` (through `src/daemon/notify.ts`)
 - `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`)
 - `Daemon → ssh, npm, uv, go` (read at a confined launch for the settings, through `src/daemon/confinement.ts`)
+- `Core → ~/.claude.json` (its user-scope MCP servers, read only, through `src/core/claude-servers.ts`, when an entry of `permissions.mcp-servers` is set and at each confined launch)
 - `CLI → daemon process`:
   - `attn start` launches `attn daemon` in the background
   - `stop` signals it
