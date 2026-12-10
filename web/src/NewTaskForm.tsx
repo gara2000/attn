@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BUTTON, PLAIN } from "./MessageBox.js";
-import { createTask, dirsQuery, typesQuery, type ProjectSummary, type TaskChanged } from "./api.js";
+import { createTask, dirsQuery, levelSettingsQuery, settingsQuery, typesQuery, type ProjectSummary, type TaskChanged } from "./api.js";
 import { taskNames, TaskNamesField } from "./TaskNamesField.js";
 
 const FIELD = "rounded border border-slate-300 bg-white px-2 py-1 text-sm";
@@ -11,8 +11,10 @@ const FIELD = "rounded border border-slate-300 bg-white px-2 py-1 text-sm";
  * a title (optional: a short name for the board; without one the first line of the description
  * serves, cut), the description (Markdown), the project (`project`, the board's, to begin with),
  * the directory (suggested from the project's earlier tasks), a model (optional), a type
- * (required: none is chosen to begin with) and the tasks it depends on (optional), and whether it starts in Ready (the default) or Backlog. A refusal by the daemon
+ * (required: none is chosen to begin with) and the tasks it depends on (optional), and whether it starts in Ready or Backlog. A refusal by the daemon
  * is shown as it was said, and what was typed stays.
+ * The state starts on the user's `task.start` (Ready while it loads, or without one); choosing
+ * a project (the board's, at opening) fills the directory with its `project.dir`, when it has one.
  */
 export function NewTaskForm(props: {
   projects: ProjectSummary[];
@@ -31,7 +33,19 @@ export function NewTaskForm(props: {
   const [type, setType] = useState("");
   const types = useQuery(typesQuery).data ?? [];
   const [dependsOn, setDependsOn] = useState("");
-  const [state, setState] = useState<"backlog" | "ready">("ready");
+  const [chosenState, setState] = useState<"backlog" | "ready" | null>(null);
+  const userSettings = useQuery(settingsQuery).data;
+  const start = Array.isArray(userSettings) ? userSettings.find((r) => r.key === "task.start")?.value : undefined;
+  const state = chosenState ?? (start === "backlog" ? "backlog" : "ready");
+  const projectSettings = useQuery(levelSettingsQuery({ project })).data;
+  const projectDir = Array.isArray(projectSettings) ? projectSettings.find((r) => r.key === "project.dir")?.value : undefined;
+  // Filled once per choice of a project, when its settings come: what is typed after stays.
+  const filledFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (projectSettings === undefined || filledFor.current === project) return;
+    filledFor.current = project;
+    if (typeof projectDir === "string") setDir(projectDir);
+  }, [project, projectSettings, projectDir]);
   const suggestions = useQuery(dirsQuery(project)).data ?? [];
   const listId = useId();
   const dependsOnId = useId();

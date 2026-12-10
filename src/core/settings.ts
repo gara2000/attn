@@ -10,6 +10,7 @@
 
 import type { DatabaseSync } from "node:sqlite";
 import { homedir } from "node:os";
+import { statSync } from "node:fs";
 import { posix } from "node:path";
 import { TASK_TYPES } from "./task-types.js";
 import { env } from "./env.js";
@@ -40,6 +41,8 @@ export interface SettingOption {
   choices?: readonly string[];
   /** For a `list`: what one entry is (`checkEntry`), and whether the paths are written to (criterion 6 of business#175). */
   entries?: { kind: "host" | "path"; writable?: boolean };
+  /** For a `text`: the value is a directory, absolute or `~/…`, that must exist when it is set (`checkValue`); stored as its absolute path. */
+  directory?: true;
   /** A value that is set only once its warning has been confirmed (`setSetting`'s `confirmed`). */
   confirm?: { value: SettingStored; warning: string };
   /** What acts when the value is set nowhere; null: nothing attn chooses (`defaultText` says what then). */
@@ -166,6 +169,26 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     about: "Paths a confined agent can write (and read) outside its worktree, besides the built-in list; config set adds one",
     group: "Permissions",
   },
+  {
+    key: "task.start",
+    kind: "choice",
+    choices: ["ready", "backlog"],
+    default: "ready",
+    defaultText: "ready",
+    levels: ["user"],
+    about: "The state a task you create starts in, unless you say: ready (an agent starts on it) or backlog",
+    group: "New tasks",
+  },
+  {
+    key: "project.dir",
+    kind: "text",
+    directory: true,
+    default: null,
+    defaultText: "none",
+    levels: ["project"],
+    about: "The directory the New task form fills in when the project is chosen; an existing directory",
+    group: "New tasks",
+  },
 ];
 
 /** The environment variables options read, by name. */
@@ -216,7 +239,7 @@ export function checkValue(option: SettingOption, text: string): SettingStored {
   if (/[\r\n]/.test(value)) throw new SettingValueError(option, "takes one line.");
   switch (option.kind) {
     case "text":
-      return value;
+      return option.directory === true ? checkDirectory(option, value) : value;
     case "number": {
       const { min, max } = option.range!;
       const n = Number(value);
@@ -236,6 +259,21 @@ export function checkValue(option: SettingOption, text: string): SettingStored {
     case "list":
       return [checkEntry(option, value)];
   }
+}
+
+/** A directory that exists, given absolute or as `~/…`, as its absolute path; throws SettingValueError. */
+function checkDirectory(option: SettingOption, value: string): string {
+  const path = value === "~" || value.startsWith("~/") ? posix.join(homedir(), value.slice(1)) : value;
+  if (!path.startsWith("/")) throw new SettingValueError(option, `takes a directory that is absolute or starts with ~/, not "${value}".`);
+  const absolute = posix.normalize(path).replace(/(.)\/$/, "$1");
+  let isDirectory = false;
+  try {
+    isDirectory = statSync(absolute).isDirectory();
+  } catch {
+    // Missing or unreadable: not a directory it can use.
+  }
+  if (!isDirectory) throw new SettingValueError(option, `must be an existing directory, not "${value}".`);
+  return absolute;
 }
 
 // A host as Claude Code's allowedDomains takes it: a name of letters, digits and dashes
@@ -585,6 +623,11 @@ function userValue(db: DatabaseSync, option: SettingOption, variables: Record<st
 }
 
 const DEFAULT_ORIGIN: SettingOrigin = { kind: "default" };
+
+/** The state a task the developer creates starts in when they do not say (`task.start`); agents' tasks start in the Backlog whatever it says. */
+export function newTaskState(db: DatabaseSync): "ready" | "backlog" {
+  return settingValue(db, "task.start", { level: "user" }).value === "backlog" ? "backlog" : "ready";
+}
 
 /** What a task needs to have its settings worked out. */
 export interface SettingTask {
