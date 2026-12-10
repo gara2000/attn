@@ -128,12 +128,18 @@ import {
   settingOption,
   originText,
   valueText,
+  listEntries,
+  listRepositories,
   UnknownSettingError,
   EntryPresentError,
+  EntryAbsentError,
+  RepositoryNameError,
   SettingLevelError,
   SettingValueError,
   ConfirmationNeededError,
   type SettingOption,
+  type SettingOrigin,
+  type SettingPlace,
   type SettingValue,
 } from "../core/index.js";
 
@@ -159,41 +165,92 @@ export interface StatusResponse {
 }
 
 /**
- * One option of `GET /api/settings` (the user's level), and what `POST /api/settings` and
- * `POST /api/settings/reset` answer: the option, the value that acts and where it comes from.
+ * One option of `GET /api/settings` (the user's level, or the repository or project the
+ * query names), and what `POST /api/settings` and `POST /api/settings/reset` answer: the
+ * option, the value that acts at that level and where it comes from.
  */
 export interface SettingRow {
   key: string;
   kind: SettingOption["kind"];
+  /** The option's one line. */
+  about: string;
+  /** The group the Settings screen shows it in. */
+  group: string;
   /** For a `choice`: the values it takes. */
   choices: readonly string[] | null;
+  /** For a `number`: its lowest and highest value. */
+  range: { min: number; max: number } | null;
   /** The value that acts; null when the default is nothing attn chooses; a list's entries, every level's added up. */
   value: string | number | boolean | string[] | null;
   /** The value as shown: itself, or what the default means. */
   shown: string;
   /** Where it comes from, as `attn config list` says it. */
   origin: string;
-  /** True when the user's stored value is what acts, so a reset would change it. */
+  /** Where it comes from, for the screen to word against its level (`set here`, `from User`). */
+  from: SettingOrigin;
+  /** For a `list`: each entry that acts and where it comes from; null for another kind. */
+  entries: { entry: string; from: SettingOrigin }[] | null;
+  /** True when a value is stored at this level, so a reset would change it. */
   stored: boolean;
+  /** True when the value cannot be changed here: at the user level, it comes from a variable or the command's option of this daemon. */
+  readOnly: boolean;
+  /** A value set only once its warning is confirmed (`confirmed` in the body): the value as typed, and the warning. */
+  confirm: { value: string; warning: string } | null;
 }
 
-/** The body of `POST /api/settings`: the option and its new value, as `attn config set` takes them. */
-export const SetSettingRequest = z.object({ key: z.string(), value: z.string() });
+/** The level a settings route reads or writes: the user's with neither, else the repository or the project named. */
+const SettingLevelFields = { repo: z.string().optional(), project: z.string().optional() };
+const oneLevel = (b: { repo?: string; project?: string }) => b.repo === undefined || b.project === undefined;
+const ONE_LEVEL = { message: "Name a repository or a project, not both." };
+
+/** The body of `POST /api/settings`: the option and its new value, as `attn config set` takes them, the level, and whether its warning was confirmed. */
+export const SetSettingRequest = z
+  .object({ key: z.string(), value: z.string(), ...SettingLevelFields, confirmed: z.boolean().optional() })
+  .refine(oneLevel, ONE_LEVEL);
 export type SetSettingRequest = z.infer<typeof SetSettingRequest>;
 
-/** The body of `POST /api/settings/reset`: the option, as `attn config unset` takes it. */
-export const ResetSettingRequest = z.object({ key: z.string() });
+/** The body of `POST /api/settings/reset`: the option, as `attn config unset` takes it, the level, and for a list one entry to remove. */
+export const ResetSettingRequest = z
+  .object({ key: z.string(), ...SettingLevelFields, entry: z.string().optional() })
+  .refine(oneLevel, ONE_LEVEL);
 export type ResetSettingRequest = z.infer<typeof ResetSettingRequest>;
 
-function settingRow(option: SettingOption, setting: SettingValue): SettingRow {
+/** The place a settings route names: the user, or a repository, or a project. */
+function settingPlace(level: { repo?: string; project?: string }): SettingPlace {
+  if (level.repo !== undefined) return { level: "repository", repository: level.repo };
+  if (level.project !== undefined) return { level: "project", project: level.project };
+  return { level: "user" };
+}
+
+/** Whether a value that acts at `place` was set there. */
+function setHere(origin: SettingOrigin, place: SettingPlace): boolean {
+  switch (place.level) {
+    case "user":
+      return origin.kind === "user";
+    case "repository":
+      return origin.kind === "repository";
+    case "project":
+      return origin.kind === "project";
+  }
+}
+
+function settingRow(db: DatabaseSync, option: SettingOption, setting: SettingValue, place: SettingPlace): SettingRow {
+  const entries = option.kind === "list" ? listEntries(db, option.key, place).map((e) => ({ entry: e.entry, from: e.origin })) : null;
   return {
     key: option.key,
     kind: option.kind,
+    about: option.about,
+    group: option.group,
     choices: option.choices ?? null,
+    range: option.range ?? null,
     value: setting.value,
     shown: valueText(option, setting.value),
     origin: originText(setting.origin, option.key),
-    stored: setting.origin.kind === "user",
+    from: setting.origin,
+    entries,
+    stored: entries !== null ? entries.some((e) => setHere(e.from, place)) : setHere(setting.origin, place),
+    readOnly: place.level === "user" && setting.origin.kind === "variable",
+    confirm: option.confirm === undefined ? null : { value: valueText(option, option.confirm.value), warning: option.confirm.warning },
   };
 }
 
@@ -716,6 +773,11 @@ export interface PageListenerOptions {
   installed?: () => string;
   startedAt: string;
   maxAgents: () => number;
+  /**
+   * The settings' variables of this daemon: its environment's and `--max-agents` when given
+   * (the daemon's `variables`). Default: the environment's alone (`settingVariables`).
+   */
+  variables?: () => Record<string, string>;
   /** Whether the daemon keeps the Mac awake right now. */
   awake: () => AwakeState;
   /**
@@ -859,6 +921,8 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof SettingValueError ||
     err instanceof ConfirmationNeededError ||
     err instanceof EntryPresentError ||
+    err instanceof EntryAbsentError ||
+    err instanceof RepositoryNameError ||
     err instanceof TaskNameError
   ) {
     return 400;
@@ -936,10 +1000,22 @@ export function pageApp(
     } satisfies StatusResponse),
   );
 
-  // The user's settings, as `attn config list` shows them.
-  app.get("/api/settings", (c) =>
-    c.json(listSettings(db, { level: "user" }, settingVariables(process.env)).map(({ option, setting }) => settingRow(option, setting)) satisfies SettingRow[]),
-  );
+  const variables = options.variables ?? (() => settingVariables(process.env));
+
+  // The settings of a level, as `attn config list` shows them: the user's, or with `repo` or `project` that one's.
+  app.get("/api/settings", (c) => {
+    const level = { repo: c.req.query("repo"), project: c.req.query("project") };
+    if (!oneLevel(level)) return c.json({ error: ONE_LEVEL.message } satisfies ErrorResponse, 400);
+    const place = settingPlace(level);
+    try {
+      return c.json(listSettings(db, place, variables()).map(({ option, setting }) => settingRow(db, option, setting, place)) satisfies SettingRow[]);
+    } catch (err) {
+      return refused(err);
+    }
+  });
+
+  // The repositories attn has seen, for the Settings screen's level picker.
+  app.get("/api/repositories", (c) => c.json(listRepositories(db) satisfies string[]));
 
   // The types a task can have, in the order they are offered.
   app.get("/api/types", (c) =>
@@ -1113,15 +1189,16 @@ export function pageApp(
   /** The request's body as JSON; undefined when it is not JSON at all, which no schema accepts. */
   const body = (c: { req: { json(): Promise<unknown> } }) => c.req.json().catch(() => undefined);
 
-  // Set and reset a user setting, as `attn config set` and `unset` do.
-  const settingAnswer = (key: string) =>
-    Response.json(settingRow(settingOption(key), settingValue(db, key, { level: "user" }, settingVariables(process.env))) satisfies SettingRow);
+  // Set and reset a setting at a level, as `attn config set` and `unset` do.
+  const settingAnswer = (key: string, place: SettingPlace) =>
+    Response.json(settingRow(db, settingOption(key), settingValue(db, key, place, variables()), place) satisfies SettingRow);
   app.post("/api/settings", async (c) => {
     const parsed = SetSettingRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
+    const place = settingPlace(parsed.data);
     try {
-      setSetting(db, parsed.data.key, parsed.data.value, { level: "user" });
-      return settingAnswer(parsed.data.key);
+      setSetting(db, parsed.data.key, parsed.data.value, place, { confirmed: parsed.data.confirmed === true });
+      return settingAnswer(parsed.data.key, place);
     } catch (err) {
       return refused(err);
     }
@@ -1129,9 +1206,10 @@ export function pageApp(
   app.post("/api/settings/reset", async (c) => {
     const parsed = ResetSettingRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
+    const place = settingPlace(parsed.data);
     try {
-      unsetSetting(db, parsed.data.key, { level: "user" });
-      return settingAnswer(parsed.data.key);
+      unsetSetting(db, parsed.data.key, place, parsed.data.entry);
+      return settingAnswer(parsed.data.key, place);
     } catch (err) {
       return refused(err);
     }

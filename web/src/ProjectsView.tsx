@@ -161,6 +161,9 @@ function ProjectRow({ project, now }: { project: ProjectDetail; now: number }) {
             <Link className="text-sm text-sky-700 underline" to={{ pathname: "/docs", search: `?project=${encodeURIComponent(name)}` }}>
               Docs
             </Link>
+            <Link className="text-sm text-sky-700 underline" to={{ pathname: "/settings", search: `?project=${encodeURIComponent(name)}` }}>
+              Settings
+            </Link>
           </>
         )}
         <span className="flex-1" />

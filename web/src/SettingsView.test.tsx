@@ -1,0 +1,271 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, useLocation } from "react-router";
+import { SettingsView } from "./SettingsView.js";
+import type { SettingRow } from "./api.js";
+
+const row = (key: string, more: Partial<SettingRow> = {}): SettingRow => ({
+  key,
+  kind: "text",
+  about: `What ${key} chooses`,
+  group: "Agents",
+  choices: null,
+  range: null,
+  value: null,
+  shown: "Claude Code's default",
+  origin: "default",
+  from: { kind: "default" },
+  entries: null,
+  stored: false,
+  readOnly: false,
+  confirm: null,
+  ...more,
+});
+
+/** What GET /api/settings answers, by its query string. */
+let answers: Record<string, SettingRow[] | { status: number; error: string }>;
+/** Every POST the page made: its address and its body. */
+let posts: { path: string; body: Record<string, unknown> }[];
+/** A refusal to answer the next POST with, once. */
+let refuseNext: { status: number; error: string } | undefined;
+
+const WARNING = "Full permissions: agents run with every check off.";
+
+beforeEach(() => {
+  answers = {
+    "": [
+      row("model", { value: "sonnet", shown: "sonnet", origin: "user", from: { kind: "user", key: "model" }, stored: true }),
+      row("agents.max", {
+        kind: "number",
+        group: "Machine",
+        range: { min: 1, max: 1000 },
+        value: 3,
+        shown: "3",
+        origin: "set by --max-agents for this daemon",
+        from: { kind: "variable", name: "--max-agents" },
+        readOnly: true,
+      }),
+      row("keep-awake", { kind: "onoff", group: "Machine", value: true, shown: "on" }),
+      row("page.conversation-order", { kind: "choice", group: "Page", choices: ["newest", "oldest"], value: "newest", shown: "newest" }),
+      row("permissions", {
+        kind: "choice",
+        group: "Permissions",
+        choices: ["confined", "full"],
+        value: "confined",
+        shown: "confined",
+        confirm: { value: "full", warning: WARNING },
+      }),
+      row("permissions.hosts", {
+        kind: "list",
+        group: "Permissions",
+        value: ["example.com"],
+        shown: "example.com",
+        origin: "user",
+        from: { kind: "user", key: "permissions.hosts" },
+        entries: [{ entry: "example.com", from: { kind: "user", key: "permissions.hosts" } }],
+        stored: true,
+      }),
+      row("later.option", { kind: "colour" as SettingRow["kind"], group: "Later", value: "red", shown: "red" }),
+    ],
+    "?project=demo": [
+      row("model", { value: "sonnet", shown: "sonnet", origin: "user", from: { kind: "user", key: "model" } }),
+      row("permissions.hosts", {
+        kind: "list",
+        group: "Permissions",
+        value: ["x.dev", "example.com"],
+        shown: "x.dev, example.com",
+        origin: "project demo",
+        from: { kind: "project", project: "demo" },
+        entries: [
+          { entry: "x.dev", from: { kind: "project", project: "demo" } },
+          { entry: "example.com", from: { kind: "user", key: "permissions.hosts" } },
+        ],
+        stored: true,
+      }),
+    ],
+    "?repo=acme%2Fdemo": [
+      row("model", { value: "opus", shown: "opus", origin: "repository acme/demo", from: { kind: "repository", repository: "acme/demo" }, stored: true }),
+    ],
+    "?project=nope": { status: 404, error: "There is no project nope." },
+  };
+  posts = [];
+  refuseNext = undefined;
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      posts.push({ path, body });
+      const refusal = refuseNext;
+      refuseNext = undefined;
+      if (refusal !== undefined) return Response.json({ error: refusal.error }, { status: refusal.status });
+      return Response.json(row(String(body.key)));
+    }
+    if (path === "/api/repositories") return Response.json(["acme/demo"]);
+    if (path === "/api/projects") return Response.json([{ name: "default", isDefault: true, openTasks: 0 }, { name: "demo", isDefault: false, openTasks: 0 }]);
+    const m = /^\/api\/settings(.*)$/.exec(path);
+    if (m !== null) {
+      const answer = answers[m[1]!];
+      if (answer === undefined) return Response.json({ error: "unexpected" }, { status: 500 });
+      if (!Array.isArray(answer)) return Response.json({ error: answer.error }, { status: answer.status });
+      return Response.json(answer);
+    }
+    return Response.json([]);
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+let location = "";
+function Where() {
+  const l = useLocation();
+  location = `${l.pathname}${l.search}`;
+  return null;
+}
+
+async function renderView(at = "/settings") {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={[at]}>
+        <SettingsView />
+        <Where />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(document.querySelector("[data-setting]")).not.toBeNull());
+}
+
+const setting = (key: string) => document.querySelector<HTMLElement>(`[data-setting="${key}"]`)!;
+const field = (key: string, name: string) => setting(key).querySelector(`[data-field="${name}"]`)?.textContent;
+const click = (key: string, button: string) => fireEvent.click(within(setting(key)).getByRole("button", { name: button }));
+
+describe("SettingsView", () => {
+  it("shows the user's options in their groups, each with its value, origin and one line", async () => {
+    await renderView();
+    expect(screen.getByRole("heading", { name: "User" })).toBeTruthy();
+    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Agents", "Machine", "Page", "Permissions", "Later"]);
+    expect(field("model", "value")).toBe("sonnet");
+    expect(field("model", "origin")).toBe("set here");
+    expect(within(setting("model")).getByText("What model chooses")).toBeTruthy();
+    expect(field("keep-awake", "origin")).toBe("default");
+    // Reset only where a value is set here.
+    expect(within(setting("model")).queryByRole("button", { name: "Reset" })).not.toBeNull();
+    expect(within(setting("keep-awake")).queryByRole("button", { name: "Reset" })).toBeNull();
+  });
+
+  it("makes a row set by the daemon's option read only, saying why", async () => {
+    await renderView();
+    expect(field("agents.max", "value")).toBe("3");
+    expect(field("agents.max", "read-only")).toContain("set by --max-agents for this daemon");
+    expect(within(setting("agents.max")).queryByRole("button")).toBeNull();
+  });
+
+  it("opens a field by kind and sends the value as config set types it", async () => {
+    await renderView();
+    click("model", "Change");
+    const text = within(setting("model")).getByRole("textbox", { name: "New value of model" }) as HTMLInputElement;
+    expect(text.value).toBe("sonnet");
+    fireEvent.change(text, { target: { value: "opus" } });
+    click("model", "Save");
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/settings", body: { key: "model", value: "opus" } }]));
+    await waitFor(() => expect(within(setting("model")).queryByRole("form")).toBeNull());
+
+    click("keep-awake", "Change");
+    const toggle = within(setting("keep-awake")).getByRole("switch") as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    fireEvent.click(toggle);
+    click("keep-awake", "Save");
+    await waitFor(() => expect(posts.at(-1)).toEqual({ path: "/api/settings", body: { key: "keep-awake", value: "off" } }));
+
+    click("page.conversation-order", "Change");
+    fireEvent.change(within(setting("page.conversation-order")).getByRole("combobox"), { target: { value: "oldest" } });
+    click("page.conversation-order", "Save");
+    await waitFor(() => expect(posts.at(-1)!.body).toEqual({ key: "page.conversation-order", value: "oldest" }));
+
+    // A kind the screen does not know is a line of text.
+    click("later.option", "Change");
+    expect((within(setting("later.option")).getByRole("textbox") as HTMLInputElement).value).toBe("red");
+  });
+
+  it("keeps what was typed when the value is refused, and shows the refusal as said", async () => {
+    await renderView();
+    click("model", "Change");
+    fireEvent.change(within(setting("model")).getByRole("textbox"), { target: { value: "  " } });
+    refuseNext = { status: 400, error: "model needs a value: give one, or unset it." };
+    click("model", "Save");
+    expect(await within(setting("model")).findByRole("alert")).toHaveProperty("textContent", "model needs a value: give one, or unset it.");
+    expect((within(setting("model")).getByRole("textbox") as HTMLInputElement).value).toBe("  ");
+  });
+
+  it("asks before a value with a warning, sends nothing on cancel, and confirmed once confirmed", async () => {
+    await renderView();
+    click("permissions", "Change");
+    fireEvent.change(within(setting("permissions")).getByRole("combobox"), { target: { value: "full" } });
+    click("permissions", "Save");
+    const confirm = within(setting("permissions")).getByRole("group", { name: "Confirm permissions full" });
+    expect(confirm.querySelector("[data-field=warning]")!.textContent).toBe(WARNING);
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    expect(posts).toEqual([]);
+    click("permissions", "Save");
+    fireEvent.click(within(setting("permissions")).getByRole("button", { name: "Yes, set permissions to full" }));
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/settings", body: { key: "permissions", value: "full", confirmed: true } }]));
+  });
+
+  it("does not ask for a value without a warning", async () => {
+    await renderView();
+    click("permissions", "Change");
+    click("permissions", "Save");
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/settings", body: { key: "permissions", value: "confined" } }]));
+  });
+
+  it("resets a value at this level", async () => {
+    await renderView();
+    click("model", "Reset");
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/settings/reset", body: { key: "model" } }]));
+  });
+
+  it("shows a list's entries with their origins, removes one set here and adds one", async () => {
+    await renderView("/settings?project=demo");
+    expect(screen.getByRole("heading", { name: "Project demo" })).toBeTruthy();
+    const entries = within(setting("permissions.hosts")).getByRole("list", { name: "Entries of permissions.hosts" });
+    expect([...entries.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["x.devset hereRemove", "example.comfrom User"]);
+    expect(field("model", "origin")).toBe("from User");
+    fireEvent.click(within(entries).getByRole("button", { name: "Remove x.dev" }));
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/settings/reset", body: { key: "permissions.hosts", project: "demo", entry: "x.dev" } }]));
+    click("permissions.hosts", "Add…");
+    fireEvent.change(within(setting("permissions.hosts")).getByRole("textbox", { name: "Entry to add to permissions.hosts" }), { target: { value: "y.dev" } });
+    click("permissions.hosts", "Add");
+    await waitFor(() => expect(posts.at(-1)).toEqual({ path: "/api/settings", body: { key: "permissions.hosts", value: "y.dev", project: "demo" } }));
+  });
+
+  it("picks the level into the address", async () => {
+    await renderView();
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Repository" }).querySelectorAll("option")).toHaveLength(2));
+    fireEvent.change(screen.getByRole("combobox", { name: "Repository" }), { target: { value: "acme/demo" } });
+    await screen.findByRole("heading", { name: "Repository acme/demo" });
+    expect(location).toBe("/settings?repo=acme%2Fdemo");
+    await waitFor(() => expect(field("model", "origin")).toBe("set here"));
+    click("model", "Change");
+    click("model", "Save");
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/settings", body: { key: "model", value: "opus", repo: "acme/demo" } }]));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Project" }).querySelectorAll("option")).toHaveLength(3));
+    fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "demo" } });
+    await screen.findByRole("heading", { name: "Project demo" });
+    expect(location).toBe("/settings?project=demo");
+    fireEvent.click(screen.getByRole("button", { name: "User" }));
+    await screen.findByRole("heading", { name: "User" });
+    expect(location).toBe("/settings");
+  });
+
+  it("says when the level does not exist", async () => {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={["/settings?project=nope"]}>
+          <SettingsView />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain("There is no project nope.");
+  });
+});
