@@ -6,12 +6,12 @@ import { tmpdir } from "node:os";
 import { env } from "../src/core/env.js";
 import { join } from "node:path";
 import { daemonsDir, type DaemonEntry, listEntries, readEntry, removeEntry, sameStore, writeEntry } from "../src/daemon/registry.js";
-import { processInfo } from "../src/daemon/processes.js";
+import { processInfo } from "../src/core/processes.js";
 
 // The table of processes as the system gives it, unless a test says it cannot be read.
 const table = vi.hoisted(() => ({ broken: false }));
-vi.mock("../src/daemon/processes.js", async (original) => {
-  const real = await original<typeof import("../src/daemon/processes.js")>();
+vi.mock("../src/core/processes.js", async (original) => {
+  const real = await original<typeof import("../src/core/processes.js")>();
   return {
     ...real,
     processInfo: (pid: number) => {

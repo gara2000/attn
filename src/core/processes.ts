@@ -83,3 +83,24 @@ function fromSysctl(pid: number): ProcessInfo | undefined {
   if (!/^\d+$/.test(uid ?? "") || !/^\d+$/.test(seconds ?? "")) throw new Error(`cannot look at running processes: perl printed "${out.slice(0, 80)}"`);
   return { uid: Number(uid), startedAt: iso(Number(seconds)), command: args.join(" ") };
 }
+
+// How much later than a daemon's file says the daemon was there its process may seem to have
+// started: the clock may have been set since (on Linux a start time is worked out from it).
+const DAEMON_TOLERANCE_MS = 60_000;
+
+/**
+ * Whether the live process `pid` can be the daemon that left a file saying it was there at
+ * `since` (milliseconds): it is this user's, and started no later. A pid given away after a
+ * daemon died goes to a process started since. With no `since` (NaN) only the owner is
+ * checked; when the table of processes cannot be read, the file is believed.
+ */
+export function isDaemonProcess(pid: number, since: number, look = processInfo): boolean {
+  let found: ProcessInfo | undefined;
+  try {
+    found = look(pid);
+  } catch {
+    return true;
+  }
+  if (found === undefined || found.uid !== process.getuid?.()) return false;
+  return !(Date.parse(found.startedAt) > since + DAEMON_TOLERANCE_MS);
+}
