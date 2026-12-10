@@ -290,7 +290,7 @@ describe("a card's menu", () => {
     stateSince: new Date().toISOString(),
     triage: false, type: "builder",
     filedBy: null, seen: 0,
-    heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null,
+    heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
   });
   function renderBoard(tasks: TaskCard[]) {
     let location = "";

@@ -361,7 +361,12 @@ describe("page listener", () => {
     // A project lists only its options; the user's value shows through until one is set here.
     expect((await send("", { key: "model", value: "sonnet" })).status).toBe(200);
     const project = (await read("?project=demo")).body as { key: string }[];
-    expect(project.map((r) => r.key)).toEqual(["model", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers"]);
+    expect(project.map((r) => r.key)).toEqual(["model", "plan.approval", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "project.dir"]);
+    // project.dir: an existing directory, refused in the core's words otherwise.
+    const nope = await send("", { key: "project.dir", value: "/nope-attn-test", project: "demo" });
+    expect(nope.status).toBe(400);
+    expect(nope.body.error).toBe('project.dir must be an existing directory, not "/nope-attn-test".');
+    expect((await send("", { key: "project.dir", value: work, project: "demo" })).body).toMatchObject({ value: work, origin: "project demo", stored: true });
     expect(await rowOf("model", "?project=demo")).toMatchObject({ value: "sonnet", from: { kind: "user", key: "model" }, stored: false });
     expect((await send("", { key: "model", value: "opus", project: "demo" })).body).toMatchObject({
       value: "opus",
@@ -653,6 +658,25 @@ describe("the board's API", () => {
     expect((await get(`${daemon.pageUrl}/api/tasks/${id}`)).body).toMatchObject({ id, state: "backlog", triage: true, filedBy });
   });
 
+  it("says on its card and in full the level each task runs at: the one recorded, else the setting it would start with (ADR 0013)", async () => {
+    const daemon = await start();
+    const made = fixture();
+    const recorded = withDb((db) => {
+      core.setSetting(db, "permissions", "full", { level: "project", project: "demo" }, { confirmed: true });
+      // Started confined before the project was set to full: it keeps its level (m4).
+      const id = createTask(db, "Started confined", work, "investigator", undefined, "backlog", "demo").id;
+      core.recordPermissions(db, id, "confined");
+      return id;
+    });
+    const cards = (await get(`${daemon.pageUrl}/api/tasks?project=demo`)).body as TaskCard[];
+    expect(cards.map((c) => [c.id, c.permissions])).toEqual([[made.backlog, "full"], [recorded, "confined"]]);
+    const others = (await get(`${daemon.pageUrl}/api/tasks?project=default`)).body as TaskCard[];
+    expect(others.map((c) => [c.id, c.permissions])).toEqual([[made.other, "confined"]]);
+    expect(((await get(`${daemon.pageUrl}/api/tasks/${made.backlog}`)).body as TaskDetail).permissions).toBe("full");
+    expect(((await get(`${daemon.pageUrl}/api/tasks/${made.other}`)).body as TaskDetail).permissions).toBe("confined");
+    expect(((await get(`${daemon.pageUrl}/api/tasks/${recorded}`)).body as TaskDetail).permissions).toBe("confined");
+  });
+
   it("says how often a triage task was seen, on its card and in full, and marks each sighting in its conversation", async () => {
     const daemon = await start();
     const made = fixture();
@@ -741,7 +765,7 @@ describe("the board's API", () => {
         leadWaiting: false,
         lead: null,
         slicesDone: null,
-        mergeQueue: null, mergePlace: null,
+        mergeQueue: null, mergePlace: null, permissions: "confined",
       },
       {
         id: made.other,
@@ -761,7 +785,7 @@ describe("the board's API", () => {
         leadWaiting: false,
         lead: null,
         slicesDone: null,
-        mergeQueue: null, mergePlace: null,
+        mergeQueue: null, mergePlace: null, permissions: "confined",
       },
     ]);
   });
@@ -883,6 +907,8 @@ describe("the task's API", () => {
       worktree: join(home, "worktrees", `task-${id}`),
       branch: `switch/task-${id}`,
       model: "haiku",
+      // Claimed here with no level recorded, as a task started before confinement: full (m6).
+      permissions: "full",
       failureReason: null,
       situation: "question",
       conversation: [

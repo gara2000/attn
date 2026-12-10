@@ -64,6 +64,7 @@ const task = (): TaskDetail => ({
   worktree: null,
   branch: null,
   model: null,
+  permissions: "confined",
   failureReason: null,
   docs: docs.filter((d) => d.taskId === 12).map(({ id, title, body, writtenBy, updatedAt }) => ({ id, title, body, writtenBy, updatedAt })),
   dismissal: null,

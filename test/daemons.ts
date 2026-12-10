@@ -1,12 +1,12 @@
 // The one place that knows which daemons a run of the tests started, and stops them. Used by vitest
 // (global-setup.ts, setup.ts) and by Playwright (e2e/global-setup.ts). daemon-guard.mjs, started by plain node,
 // imports this file too: only syntax node can strip, and no import of another file of the repository but
-// src/daemon/processes.ts, which keeps to the same rule.
+// src/core/processes.ts, which keeps to the same rule.
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { processInfo } from "../src/daemon/processes.ts";
+import { processInfo } from "../src/core/processes.ts";
 
 const GRACE_MS = 5000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

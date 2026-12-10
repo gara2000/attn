@@ -198,6 +198,9 @@ attn task list                                    # default#2  backlog  [👷 bu
 attn task ready 2                                 # Task 2 is ready.
 ```
 
+To have every task you create wait in the backlog unless you say otherwise, set `attn config set task.start backlog`; `--ready` then creates one Ready, and `--backlog` with `--ready` is refused.
+Tasks created by agents (`create_task`, `file_triage`) start in the backlog whatever it says.
+
 An agent can open tasks too, with its `create_task` tool, when its task asks for follow-up work or a plan split into pieces.
 Such a task always waits in the backlog until you make it ready; it is in the same project and directory as the task that created it (the directory that task was created with, not its worktree), unless the agent names others, and runs on the model the agent chose for its work (its tool tells it to pick one, such as `haiku` for small mechanical work, `sonnet` for ordinary features and fixes, `opus` for hard design or investigation), or the default model if it names none.
 `attn task list` marks it `(from demo#1)` and `attn task show` says `Created by: demo#1`.
@@ -482,6 +485,7 @@ It shows the task's name (`demo#12`), its title (or, when it has none, the first
 A held task's card stays in Ready and names the tasks it waits for, `depends on demo#3 (doing)`, as a warning when one was dropped; the line goes when they are Done.
 A task whose pull requests you approved is in the Merging column with the mark **✓ Approved** on its card: it waits to merge, not for you (see Approving a pull request, below).
 The card of a task with an approved pull request also says where it is in its merge queue, **✓ Approved · 2nd to merge** or **✓ Approved · waiting for CI** (see The merge queue, below), and follows the queue as it moves.
+The card of a task at full permissions carries the mark **full permissions**; a confined task's carries none (see Agents run confined, below).
 
 - **Project** chooses between all projects (the default) and one of them.
   Archived projects are not offered, and their tasks are not shown.
@@ -496,6 +500,7 @@ The card of a task with an approved pull request also says where it is in its me
 - **Project**, the one the board shows to begin with (the default project when it shows all).
 - **Directory**, an absolute path (`~/` is your home).
   It suggests the directories the project's tasks already use, most recent first; there is no file browser.
+  When the project chosen (the board's, at opening) has a `project.dir`, the field is filled with it; a project without one leaves the field as it is.
   A directory that does not exist is refused with the reason, and nothing is created.
 - **Model**, optional.
 - **Type**, required: one of the types, each with what it hands back (`builder (hands back a pull request)`); none is chosen to begin with, and the form cannot be sent until one is.
@@ -504,7 +509,7 @@ The card of a task with an approved pull request also says where it is in its me
   The down arrow in an empty field lists them all, Escape closes the list.
   A task not suggested (a closed one) can still be typed.
   A project that is not the task's own is refused (`Task 3 is default#3, not demo#3.`).
-- **Starts in** Ready (the default) or Backlog.
+- **Starts in** Ready or Backlog, starting on your `task.start` (Ready when it is not set).
 
 A refusal is shown as the daemon said it and what you typed stays.
 Once created, the task is on the board.
@@ -537,6 +542,7 @@ The state's name is always beside the colour.
 Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`).
 On a window at least 1024px wide the page has two columns.
 The main column, on the left, holds the heading (the task's name, state, the mark **✓ Approved** when its pull requests are approved, its type when it has one, the triage badge, time in that state, and under them the task's title, as on the board, with a ✎ beside it while the task is open, which opens a box to change it, emptied to remove it), the callout, the description and the conversation.
+The heading of a task at full permissions also carries the mark **full permissions**.
 A rail about 20rem wide on the right stays in view while the page scrolls (and scrolls by itself when taller than the window), and holds the actions, the details, the dependencies (while the task is open, or when it has any), the pull requests and the docs (each when it has any).
 The browser tab's title names the task too: `(2) demo#12 Fruit · attn` (the number of asks waiting stays in front; other screens say `attn`).
 Below 1024px there is one column: heading and callout, the actions, then everything else of the rail folded in one closed **Details**, then the description and the conversation.
@@ -546,6 +552,7 @@ The details show:
 - the project, a ✎ beside it opening, under it, the list of the other active projects
 - the model (`default` when none was given), a ✎ beside it opening, under it, the model's text field
 - the type, with its emoji, a ✎ beside it while the task is in the Backlog opening, under it, the list of the types
+- the permissions its agent runs with, or would start with: `confined` or `full`, as `attn task show` says them
 - the branch
 - the creation time
 - the directory and the worktree, folded under a closed **Directory, Worktree**
@@ -829,7 +836,7 @@ A retried task runs after tasks with a fresh answer and before tasks never start
 Attn never retries by itself.
 
 **Agents run confined.** With nothing set, each agent runs inside Claude Code's own sandbox (ADR 0013): its commands and its file tools write only in its task's worktree (or directory), read only that and what attn allows, and reach only GitHub and the package registries.
-What stays readable outside the worktree is worked out by the daemon at each launch: the toolchains on your `PATH`, what SSH needs for the remote (`known_hosts`, your keys' `.pub` files, `~/.ssh/config`), your signing key's `.pub`, `gh`'s configuration, and the package caches it may write (npm's, uv's, Go's, `~/.gem`, `gh`'s), each only when its tool is on `PATH`.
+What stays readable outside the worktree is worked out by the daemon at each launch: the toolchains on your `PATH`, what SSH needs for the remote (`known_hosts`, your keys' `.pub` files, `~/.ssh/config`), your signing key's `.pub`, `gh`'s configuration, and the agents' own package cache (below).
 Never readable: your private keys, the keychain, `~/.attn`, `~/.claude`, your other projects.
 The hosts reached are `github.com` and GitHub's other hosts, `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`, `proxy.golang.org` and `sum.golang.org`, `rubygems.org` and `index.rubygems.org`, and crates.io's three; anything else is refused.
 Only attn's own tools are given to the agent, not your MCP servers.
@@ -840,15 +847,32 @@ A named server runs outside the confinement, with your full access.
 A server started by a package runner is refused when named, and fails the task at launch: `npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`, `uvx`, `uv tool run`, `pipx run`, `deno run`, and a shell with `-c`, since what they run comes from a cache (or a line of shell) a confined agent could change.
 Install such a server at a fixed place instead (`npm install -g`, `uv tool install`, …) and register that command with `claude mcp add --scope user <name> -- <command>`.
 That list covers the common runners, not every way to run a package from a cache.
-A confined task fails, starting no agent, when a server it names is not found there, or when the server's command, an argument, its working directory or an environment value points where a confined agent may write (its worktree, the package caches, a temporary directory, `permissions.write`).
+A confined task fails, starting no agent, when a server it names is not found there, or when the server's command, an argument, its working directory or an environment value points where a confined agent may write (its worktree, the agents' package cache, a temporary directory, `permissions.write`).
 At full permissions your servers are loaded as before, and the list is not used.
 `gh` gets your login's token in `GH_TOKEN` (from `gh auth token`), and the SSH agent's socket (`SSH_AUTH_SOCK`) is allowed, so commits, signing, push and pull requests work without the agent reading a key.
 A refused write, read or host is shown in the task's log; the agent is told to ask you for a host or a path it needs, by name.
 A confined task created in a subdirectory of its repository starts at its worktree's root, where git works, and its first prompt names the subdirectory.
 A confined task never runs unconfined: if the sandbox cannot start, the task fails saying what to install (on Linux, `bubblewrap` and `socat`) or which setting to choose.
 `attn task show` says `Permissions: confined` or `Permissions: full`, and `attn task list` marks a task at full permissions with `full permissions`.
+The page says the same: **Permissions** `confined` or `full` in the task page's details, and the mark **full permissions** in the heading and on the card of a task at full permissions, none on a confined one.
 A task keeps the level it first started with; a task started before confinement existed keeps full permissions (`Permissions: full (started before confinement)`).
 To give agents full permissions, set `permissions` to `full` for yourself, a repository or a project ([settings](#settings)): you are shown what that means and asked to type `yes`.
+On the page's Settings screen, choosing `full` for `permissions` shows the same warning, and sets it only once you confirm; cancelling changes nothing.
+
+**Package caches.** A confined agent can neither write nor read your own package caches (`~/.npm`, uv's, pip's, Go's, `~/.gem`, `gh`'s): code you later run from a cache outside the sandbox, your own `npx …` or a server you named, would otherwise run what an agent wrote there.
+Confined agents share one cache of their own instead, `agent-cache` in attn's home (`~/.attn/agent-cache`), which the daemon creates and points each tool it knows at, for confined runs only:
+- npm: `npm_config_cache`
+- uv: `UV_CACHE_DIR`
+- pip: `PIP_CACHE_DIR`
+- Go: `GOPATH`, `GOMODCACHE` and `GOCACHE`
+- RubyGems: `GEM_SPEC_CACHE`
+
+The first install of a package there downloads it again, as into an empty cache; later installs, by any confined task, use it.
+`gh` is given no variable: its cache stays unwritable, and `gh` works without it.
+A tool attn does not point there (pnpm, yarn, cargo, bundler) cannot write your cache either: its install fails with `Operation not permitted`, where you see it.
+To let such a tool work, give it a directory of its own with that tool's own setting and allow that directory with `attn config set permissions.write <path>`.
+Allowing your real cache instead (`attn config set permissions.write ~/.npm`) works, and shares it again: what an agent writes there runs when you, or a server you named, later run code from it outside the sandbox.
+At full permissions none of this applies: no variable is set and the agents' cache is not used.
 
 **Allowing a host or a path.** When a confined agent asks for a host or a path, add it to one of three lists, for yourself, a repository (`--repo`) or a project (`--project`), then answer its ask: the lists are read at each run, so the task resumes with it.
 
@@ -868,7 +892,7 @@ The lists add up: a task gets the built-in list, plus its repository's, its proj
 A host is a name or `*.name`, optionally with `:port`; a path is absolute or starts with `~/`; anything else is refused with one line.
 Refused too: the keychain (`Library/Keychains`), which holds Claude Code's own login, to read or to write; and, to write, what Claude Code keeps unwritable whatever is allowed (`~/.claude`, `~/.claude.json`, `.mcp.json`, a `.claude` settings file or its `skills`, `agents`, `commands` and `hooks`, a repository's `.git/hooks` and `.git/config`).
 `attn task show` of a confined task lists what was added for it (`Hosts added: example.com (user)`).
-The built-in lists, which nothing here removes, are those of the paragraph above: GitHub's hosts and the package registries', and the paths worked out from your `PATH`, SSH, `gh` and the caches.
+The built-in lists, which nothing here removes, are those of the paragraph above: GitHub's hosts and the package registries', and the paths worked out from your `PATH`, SSH, `gh`, and the agents' package cache.
 With no SSH agent running, push over SSH and signing fail; start an agent (`ssh-add`), or let confined agents read the key itself with `attn config set permissions.read ~/.ssh/id_ed25519` (your choice: an agent can then copy the key).
 
 The known limits of confinement:
@@ -880,7 +904,7 @@ The known limits of confinement:
 - No setuid program runs, `ps` among them (attn itself no longer needs it).
 - pnpm does not work confined yet; cargo, yarn and git over HTTPS with a keychain helper are not tried.
 - A machine with only version-manager shims on `PATH` (no install directory) loses its toolchain.
-- The package caches are shared with your own use of the same tools.
+- Confined tasks share the agents' package cache: what one task leaves there, another may install later (npm checks what it takes against the lockfile's hashes).
 - Checked on macOS with Claude Code 2.1.323 and 2.1.332, not yet on Linux.
 
 Create test tasks in an empty scratch directory all the same.
@@ -906,6 +930,7 @@ attn config get model --project demo          # opus (project demo)
 attn config list --project demo               # model  opus  project demo
 attn config unset model --project demo        # the user's value acts again
 attn config set model opus --repo acme/demo   # Set model to opus for repository acme/demo.
+attn config set plan.approval always --repo acme/demo  # every plan of acme/demo waits for you
 attn config list --repo acme/demo             # model  opus  repository acme/demo
 attn config set permissions full --project demo  # the warning, then: Type yes to set it:
 attn config set permissions full --yes        # the same for a script, confirmed
@@ -915,6 +940,10 @@ The options:
 
 - `model` (for you, a repository or a project): the model of a task created without `--model`.
 - `model.<type>` (for you; `model.builder`, `model.fixer`, `model.investigator`, `model.designer`, `model.lead`): the model of that type's tasks created without one.
+- `plan.approval` (for you, a repository or a project): `always`, `when-needed` or `never`, default `when-needed`; whether a `builder`'s or `fixer`'s plan waits for your approval (see [What the agent does on a code task](#what-the-agent-does-on-a-code-task)).
+  When a task first starts, `always` adds "The plan needs approval." after its description in its first prompt, `never` adds "The plan is approved in advance.", and `when-needed` adds nothing.
+  The repository's value wins, then the project's, then yours; a description that already says either sentence gets nothing added.
+  It is read once, at the task's first start (and again by `task retry --fresh`).
 - `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.
 - `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
 - `ci.nudges` (for you or a repository, the repository's wins): how many times attn sends an agent back for failed CI on one pull request, a whole number from 0 to 10, default 3; 0 never sends it back.
@@ -929,6 +958,10 @@ The options:
 - `permissions.mcp-servers` (for you, a repository or a project): a list of your own user-scope MCP servers, by name, that a confined agent gets beside attn's (see the confinement section under [Watching an agent](#watching-an-agent)).
   `attn` is refused, and so is a name not among the user-scope servers of your Claude Code configuration; setting one prints a line saying it runs outside the confinement, with your full access; no confirmation is asked.
   Entries add up across levels like the other lists; `attn task show` of a confined task lists them (`MCP servers: attn, docs (user)`).
+- `task.start` (for you; `ready` or `backlog`, default `ready`): the state a task you create (`attn task create`, the New task form) starts in unless you say; `--backlog` and `--ready` say otherwise.
+- `project.dir` (for a project; none by default): the directory the New task form fills in when that project is chosen.
+  It must be an existing directory, absolute or `~/…`, when it is set, and is kept as its absolute path; a directory gone since is still shown, and a task created with it is refused.
+  `attn task create` does not read it: it uses `--dir`, else the directory it is run in.
 
 A task's model is, in order: its own (`--model`), its repository's `model`, its project's `model`, your `model.<type>` for its type, your `model`, Claude Code's default.
 It is worked out when each run starts.
@@ -1013,6 +1046,7 @@ An agent working in a worktree follows one routine:
 
    Otherwise it goes ahead without asking.
    The task description decides for it when you want: write "the plan needs approval" to always be asked, or "the plan is approved in advance" to never be asked.
+   The setting `plan.approval` says the same for every task of a repository, a project or yours (see [Settings](#settings)).
    The plan is written either way.
 3. Once the plan is approved, or needs no approval, it makes the change with tests on the task's branch and runs the repository's checks.
 4. It commits, pushes the branch, opens a pull request with `gh pr create` and registers it on the task.

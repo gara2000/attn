@@ -14,11 +14,16 @@ const DIRS: Record<string, string[]> = { demo: ["/tmp/C6", "/work/demo"], defaul
 let tasks: TaskCard[];
 let posts: { path: string; body: unknown }[];
 let refuseNext: string | undefined;
+/** The user's task.start, when set, and each project's project.dir, as GET /api/settings answers them. */
+let taskStart: string | undefined;
+let projectDirs: Record<string, string>;
 
 beforeEach(() => {
   tasks = [];
   posts = [];
   refuseNext = undefined;
+  taskStart = undefined;
+  projectDirs = {};
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const url = new URL(path, "http://127.0.0.1");
     if (init?.method === "POST") {
@@ -39,13 +44,18 @@ beforeEach(() => {
         stateSince: new Date().toISOString(),
         triage: false, type: "builder",
         filedBy: null, seen: 0,
-        heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null,
+        heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
       };
       tasks.push(task);
       return Response.json({ id: task.id, project: task.project, state: task.state });
     }
     if (url.pathname === "/api/projects") return Response.json(projects);
     if (url.pathname === "/api/types") return Response.json([{ name: "builder", icon: "👷", handsBack: "a pull request" }]);
+    if (url.pathname === "/api/settings") {
+      const level = url.searchParams.get("project");
+      if (level === null) return Response.json([{ key: "task.start", value: taskStart ?? "ready", stored: taskStart !== undefined }]);
+      return Response.json([{ key: "project.dir", value: projectDirs[level] ?? null, stored: level in projectDirs }]);
+    }
     if (url.pathname === "/api/dirs") return Response.json(DIRS[url.searchParams.get("project")!] ?? []);
     const project = url.searchParams.get("project");
     return Response.json(tasks.filter((t) => project === null || t.project === project));
@@ -162,6 +172,38 @@ describe("the New task form", () => {
     expect(posts[0]!.body).toEqual({ description: "Go", dir: "/tmp/C6", project: "demo", model: "haiku", type: "builder", state: "backlog" });
   });
 
+  it("starts in Backlog when the user's task.start says so, and sends what is chosen", async () => {
+    taskStart = "backlog";
+    renderBoard("/?project=demo");
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    await waitFor(() => expect((within(form()).getByLabelText("Backlog") as HTMLInputElement).checked).toBe(true));
+    expect((within(form()).getByLabelText(/^Ready/) as HTMLInputElement).checked).toBe(false);
+    type("Description (Markdown)", "Go");
+    type("Directory", "/tmp/C6");
+    await chooseType();
+    fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.body).toMatchObject({ state: "backlog" });
+  });
+
+  it("fills the directory with the project's project.dir at opening and when a project with one is chosen", async () => {
+    projectDirs = { demo: "/tmp/scratch" };
+    renderBoard("/?project=demo");
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    await waitFor(() => expect(field("Directory").value).toBe("/tmp/scratch"));
+    // A project without one leaves what is there; choosing one with it fills it again.
+    type("Project", "default");
+    type("Directory", "/work/mine");
+    await waitFor(() => expect(suggestions()).toEqual(["/work/default"]));
+    expect(field("Directory").value).toBe("/work/mine");
+    type("Project", "demo");
+    await waitFor(() => expect(field("Directory").value).toBe("/tmp/scratch"));
+    // What is typed after the fill stays.
+    type("Directory", "/tmp/other");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(field("Directory").value).toBe("/tmp/other");
+  });
+
   it("offers the types, with no None among them and none chosen to begin with, and sends the one chosen", async () => {
     renderBoard("/?project=demo");
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
@@ -195,7 +237,7 @@ describe("the New task form", () => {
   it("suggests tasks of the form's project first for what it depends on, and sends the one taken", async () => {
     const card = (id: number, project: string): TaskCard => ({
       id, project, state: "doing", title: `Task ${id}`, folder: null, model: null,
-      stateSince: new Date().toISOString(), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null,
+      stateSince: new Date().toISOString(), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
     });
     tasks = [card(1, "default"), card(10, "demo"), card(11, "default"), card(12, "demo")];
     renderBoard("/?project=demo");

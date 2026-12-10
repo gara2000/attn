@@ -3,7 +3,10 @@
 // confined task. The profile is the one of doc 158 (the `Findings` of business#172),
 // proven on Claude Code 2.1.323 and 2.1.332: the template of its section 3, what stays
 // readable by the rules R1 to R7 of its section 4, the built-in hosts of its section 5,
-// the writable caches of its section 6. Nothing here opens more than that profile.
+// the writable caches of its section 6 replaced by one directory of the agents' own
+// (slice K of business#118, decision 30): the developer's package caches are neither
+// writable nor readable, and the daemon points each tool it knows at that directory
+// (`cacheVariables`). Nothing here opens more than that profile.
 //
 // What the rules need from the machine is read by the daemon at each launch
 // (`readMachine`), never by the agent; the settings are then a pure function of it
@@ -59,8 +62,8 @@ export interface Machine {
   signingKey?: string;
   /** gh's configuration directory. */
   ghConfigDir: string;
-  /** The writable caches found, each for a tool on PATH (doc 158, section 6). */
-  caches: readonly string[];
+  /** The package cache kept for confined agents, `<attn home>/agent-cache`, shared between confined tasks (decision 30). */
+  agentCache: string;
   /** The agent's throwaway home (R7). */
   agentHome: string;
 }
@@ -151,9 +154,29 @@ export function readablePaths(m: Machine): string[] {
   return unique(found.filter(allowed));
 }
 
-/** What a confined agent may write outside its working directory: the caches of section 6, and its own home (R7). */
+/** What a confined agent may write outside its working directory: the agents' package cache, and its own home (R7). */
 export function writablePaths(m: Machine): string[] {
-  return unique([...m.caches, m.agentHome].filter(allowed));
+  return unique([m.agentCache, m.agentHome].filter(allowed));
+}
+
+/**
+ * The variables that point each package tool attn knows at the agents' cache, set in a
+ * confined agent's environment only (decision 30), each tried in a real confined run:
+ * npm, uv, pip, Go (its checksum database lies under GOPATH, not GOMODCACHE) and
+ * RubyGems' spec cache. None for gh: its only setting, XDG_CACHE_HOME, would move
+ * Claude Code's own cache there too, and gh works with its cache unwritable. A tool not
+ * named here cannot write the developer's cache either: its install fails.
+ */
+export function cacheVariables(agentCache: string): Record<string, string> {
+  return {
+    npm_config_cache: join(agentCache, "npm"),
+    UV_CACHE_DIR: join(agentCache, "uv"),
+    PIP_CACHE_DIR: join(agentCache, "pip"),
+    GOPATH: join(agentCache, "go"),
+    GOMODCACHE: join(agentCache, "go", "pkg", "mod"),
+    GOCACHE: join(agentCache, "go", "build"),
+    GEM_SPEC_CACHE: join(agentCache, "gem", "specs"),
+  };
 }
 
 function unique(paths: string[]): string[] {
@@ -311,43 +334,16 @@ function realpath(path: string): string {
   }
 }
 
-/** A path a command printed, when it is one line and absolute. */
-function printedPath(text: string | undefined): string | undefined {
-  const line = text?.trim() ?? "";
-  return line !== "" && !line.includes("\n") && isAbsolute(line) ? line : undefined;
-}
-
-/**
- * The writable caches of section 6, each only when its tool is on PATH: npm's
- * (`npm config get cache`), uv's (`uv cache dir`), Go's (`$(go env GOPATH)/pkg` and
- * `go env GOCACHE`), RubyGems' `~/.gem`, gh's `${XDG_CACHE_HOME:-~/.cache}/gh`. Not
- * cargo's, not pnpm's (decision 20); not pip's, which needs none.
- */
-async function readCaches(dirs: readonly string[], vars: NodeJS.ProcessEnv, home: string): Promise<string[]> {
-  const caches: (string | undefined)[] = [];
-  const npm = onPath("npm", dirs);
-  if (npm) caches.push(printedPath(await output(npm, ["config", "get", "cache"])));
-  const uv = onPath("uv", dirs);
-  if (uv) caches.push(printedPath(await output(uv, ["cache", "dir"])));
-  const go = onPath("go", dirs);
-  if (go) {
-    const [gopath, gocache] = (await output(go, ["env", "GOPATH", "GOCACHE"]))?.split("\n") ?? [];
-    const first = gopath?.split(delimiter)[0]?.trim();
-    caches.push(first && isAbsolute(first) ? join(first, "pkg") : undefined, printedPath(gocache));
-  }
-  if (onPath("gem", dirs)) caches.push(join(home, ".gem"));
-  if (onPath("gh", dirs)) caches.push(join(vars.XDG_CACHE_HOME || join(home, ".cache"), "gh"));
-  return caches.filter((c): c is string => c !== undefined);
-}
-
 /**
  * Read from the machine what the rules need, for one launch: PATH, the SSH agent's
  * socket, `ssh -G` for the remote's host (when it is reached over SSH), the signing key
- * (through git.ts), gh's configuration directory, the caches. Whatever cannot be read
+ * (through git.ts), gh's configuration directory. Whatever cannot be read
  * leaves its entries out: confinement only gets narrower.
  */
 export async function readMachine(options: {
   agentHome: string;
+  /** The agents' package cache (`<attn home>/agent-cache`). */
+  agentCache: string;
   /** The address of the task's remote `origin`, when it has one. */
   remote?: string;
   vars?: NodeJS.ProcessEnv;
@@ -376,7 +372,7 @@ export async function readMachine(options: {
     ssh,
     signingKey,
     ghConfigDir,
-    caches: await readCaches(dirs, vars, home),
+    agentCache: options.agentCache,
     agentHome: options.agentHome,
   };
 }

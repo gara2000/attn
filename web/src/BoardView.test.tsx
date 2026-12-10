@@ -23,7 +23,7 @@ const card = (id: number, state: TaskCard["state"], more: Partial<TaskCard> = {}
   stateSince: ago(5),
   triage: false, type: "builder",
   filedBy: null, seen: 0,
-  heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null,
+  heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
   ...more,
 });
 
@@ -229,6 +229,14 @@ describe("Board", () => {
     const ready = within(screen.getByRole("region", { name: "Ready" })).getByRole("listitem");
     expect(ready.querySelector("[data-field=triage]")).toBeNull();
     expect(document.querySelector("[data-field=seen]")).toBeNull();
+  });
+
+  it("marks the card of a task at full permissions, and no confined one (ADR 0013, decision 15)", () => {
+    renderBoard([card(1, "backlog", { permissions: "full" }), card(2, "ready")], false);
+    const backlog = within(screen.getByRole("region", { name: "Backlog" })).getByRole("listitem");
+    expect(backlog.querySelector("[data-field=full-permissions]")?.textContent).toBe("full permissions");
+    const ready = within(screen.getByRole("region", { name: "Ready" })).getByRole("listitem");
+    expect(ready.querySelector("[data-field=full-permissions]")).toBeNull();
   });
 
   it("says on a triage task's card how often its problem was seen, once seen again", () => {

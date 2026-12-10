@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
@@ -78,7 +79,7 @@ import {
 import { env } from "../core/env.js";
 import { type DaemonInfo, isAlive, pagePortFrom, removeDaemonInfo, writeDaemonInfo } from "./control.js";
 import type { PageListener } from "./page.js";
-import { processInfo } from "./processes.js";
+import { isDaemonProcess, processInfo } from "../core/processes.js";
 import { removeEntry, writeEntry } from "./registry.js";
 import {
   addDetachedWorktree,
@@ -95,10 +96,10 @@ import {
 } from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatus } from "./github.js";
-import { confinedSettings, readMachine, settingsText } from "./confinement.js";
+import { cacheVariables, confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
-import { agentInstructions } from "./instructions.js";
-import { CONFINED_LINE, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
+import { agentInstructions, hasPlanStep } from "./instructions.js";
+import { CONFINED_LINE, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { askTitle, createNotifier, notifySettings, dismissalTitle, failureTitle } from "./notify.js";
 
@@ -163,8 +164,9 @@ function claimPidFile(path: string): number | undefined {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
     }
     const pid = Number.parseInt(readFileSync(path, "utf8"), 10);
-    if (Number.isInteger(pid) && pid > 0 && isAlive(pid)) return pid;
-    rmSync(path, { force: true }); // stale: the process is gone
+    // The file's time is when its daemon wrote it: a pid given away since is a younger process.
+    if (Number.isInteger(pid) && pid > 0 && isAlive(pid) && isDaemonProcess(pid, statSync(path).mtimeMs)) return pid;
+    rmSync(path, { force: true }); // stale: the process is gone, or the pid is another's now
   }
   throw new Error(`Could not take ${path}`);
 }
@@ -568,7 +570,10 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     let machineHome = homedir();
     if (level === "confined") {
       try {
-        const machine = await readMachine({ agentHome: agentHomeOf(task.id), remote });
+        // The agents' own package cache, shared between confined tasks (decision 30).
+        const agentCache = join(home, "agent-cache");
+        mkdirSync(agentCache, { recursive: true, mode: 0o700 });
+        const machine = await readMachine({ agentHome: agentHomeOf(task.id), agentCache, remote });
         // What the person added to the built-in lists, read at each run (m4): a host allowed
         // while the task waited on its ask acts when it resumes.
         const added = addedPermissions(db, task);
@@ -578,7 +583,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         machineHome = machine.home;
         const built = settingsText(confined);
         const settings = settingsText(options.confinedSettingsText ? options.confinedSettingsText(built) : built);
-        confinement = { settings, ghToken: await ghToken() };
+        confinement = { settings, ghToken: await ghToken(), caches: cacheVariables(agentCache) };
       } catch (err) {
         fail(task.id, `confinement: ${(err as Error).message}; the agent was not started`);
         return;
@@ -621,6 +626,15 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       }
       confinement.servers = found;
     }
+    // A first start's prompt: the description, then the sentence the `plan.approval` value
+    // that acts asks for (decision 9 of the settings design), read here only, for a
+    // routine with the plan step. A retry with --fresh is a first start again.
+    const first = [firstPrompt(task)];
+    if (resume === undefined && !retry && hasPlanStep(task.type)) {
+      const rule = settingValue(db, "plan.approval", { task }).value as string;
+      const line = planApprovalLine(rule, task);
+      if (line !== undefined) first.push(line);
+    }
     if (stopping) {
       // No agent ran: a first start begins again from the description.
       interrupt(task.id, { forgetSession: !continues });
@@ -644,8 +658,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             : resumePrompt(resume.question, resume.answer)
           : !retry
             ? confinement !== undefined
-              ? [firstPrompt(task), CONFINED_LINE, ...(confinement.subdirectory !== undefined ? [subdirectoryLine(confinement.subdirectory)] : [])].join("\n\n")
-              : firstPrompt(task)
+              ? [...first, CONFINED_LINE, ...(confinement.subdirectory !== undefined ? [subdirectoryLine(confinement.subdirectory)] : [])].join("\n\n")
+              : first.join("\n\n")
             : afterPause
               ? ""
               : RETRY_PROMPT,
@@ -664,6 +678,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   interface Confinement {
     settings: string;
     ghToken?: string;
+    /** The variables pointing each package tool attn knows at the agents' cache (`cacheVariables`). */
+    caches: Record<string, string>;
     /** The person's own MCP servers named for it, by name, as their Claude Code configuration defines them. */
     servers?: Record<string, ServerDefinition>;
     /** The subdirectory of the worktree the task was created in, `pkg/app`, when it was not its root: the agent starts at the root. */
@@ -742,6 +758,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         ...Object.fromEntries(Object.entries(agentEnv).map(([name, value]) => [`ATTN_${name}`, value])),
         // gh's token, its keychain being out of a confined agent's reach (decision 17).
         ...(confinement?.ghToken !== undefined ? { GH_TOKEN: confinement.ghToken } : {}),
+        // Each package tool attn knows pointed at the agents' cache, the developer's being out of reach (decision 30).
+        ...(confinement?.caches ?? {}),
       },
       // A confined run's standard error is read as well as logged, for a sandbox that cannot start.
       stdio: ["pipe", "pipe", confinement !== undefined ? "pipe" : logFd],

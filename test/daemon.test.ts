@@ -33,12 +33,13 @@ import {
   type SettingPlace,
 } from "../src/core/index.js";
 import { NO_ASK_RETRIES, SANDBOX_UNAVAILABLE_REASON, startDaemon, type Daemon } from "../src/daemon/index.js";
-import { BUILT_IN_HOSTS } from "../src/daemon/confinement.js";
+import { BUILT_IN_HOSTS, cacheVariables } from "../src/daemon/confinement.js";
 import { daemonsDir, readEntry } from "../src/daemon/registry.js";
 import { ASK_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
 import { CHANNEL_ARGS } from "../src/daemon/channel.js";
 import { firstLine } from "../src/daemon/notify.js";
 import { answerQuestion, askRows, TWO_DECISIONS } from "./asks.js";
+import { removeHome } from "./remove-home.js";
 import { agentInstructions } from "../src/daemon/instructions.js";
 import { assembleRoutine, type Block, type Routine } from "../src/daemon/instructions/assemble.js";
 import { AGENT_INSTRUCTIONS } from "../src/daemon/instructions/base.js";
@@ -59,6 +60,8 @@ import {
   outsideConflictReason,
   OUTSIDE_DIFF_MAX,
   CONFINED_LINE,
+  PLAN_APPROVED_IN_ADVANCE,
+  PLAN_NEEDS_APPROVAL,
   subdirectoryLine,
 } from "../src/daemon/messages.js";
 
@@ -117,7 +120,7 @@ afterEach(async () => {
   process.env.ATTN_KEEP_AWAKE = "off";
   for (const k of ENV_KEYS) delete process.env[k];
   process.env.ATTN_GH_BIN = FAKE_GH_BIN;
-  rmSync(home, { recursive: true, force: true });
+  removeHome(home);
 });
 
 // One agent at a time unless a test says otherwise: most tests here are about one
@@ -176,6 +179,8 @@ interface AgentRecord {
   settings?: unknown;
   /** On "start": its GH_TOKEN, or null. */
   ghToken?: string | null;
+  /** On "start": the package tools' cache variables, each or null. */
+  caches?: Record<string, string | null>;
 }
 const records = (): AgentRecord[] => {
   if (!existsSync(record)) return [];
@@ -1122,6 +1127,46 @@ describe("daemon and git worktrees", () => {
     expect(lines.some((l) => l.includes("Task 2: doing") && l.endsWith(" on model sonnet"))).toBe(true);
   });
 
+  it("ends a builder's first prompt with the sentence plan.approval asks for, by the order of the levels, unless its description says one", async () => {
+    repoWithoutRemote();
+    git(repo, "remote", "add", "origin", "git@github.com:acme/demo.git");
+    const plain = join(home, "plain");
+    git(home, "init", "-q", "-b", "main", plain);
+    commit(plain, "README.md", "hello\n");
+    const ssh = process.env.GIT_SSH_COMMAND;
+    process.env.GIT_SSH_COMMAND = "false";
+    try {
+      withDb((db) => {
+        addProject(db, "demo");
+        addProject(db, "other");
+        setSetting(db, "plan.approval", "never", { level: "user" });
+        setSetting(db, "plan.approval", "always", { level: "repository", repository: "acme/demo" });
+        setSetting(db, "plan.approval", "when-needed", { level: "project", project: "other" });
+        createTask(db, "one", repo, "builder", undefined, "ready", "demo");
+        createTask(db, "two", plain, "builder", undefined, "ready", "demo");
+        createTask(db, "three", plain, "builder", undefined, "ready", "other");
+        createTask(db, "four\n\nThe plan needs approval.", plain, "fixer", undefined, "ready", "demo");
+        createTask(db, "five", plain, "investigator", undefined, "ready", "demo");
+      });
+      await start(5);
+      await until(() => [1, 2, 3, 4, 5].every((id) => settled(id)()), "every task to fail");
+    } finally {
+      if (ssh === undefined) delete process.env.GIT_SSH_COMMAND;
+      else process.env.GIT_SSH_COMMAND = ssh;
+    }
+    const prompts = records().filter((r) => r.event === "prompt").map((r) => r.text);
+    expect(prompts).toHaveLength(5);
+    expect(prompts).toEqual(
+      expect.arrayContaining([
+        `one\n\n${PLAN_NEEDS_APPROVAL}`,
+        `two\n\n${PLAN_APPROVED_IN_ADVANCE}`,
+        "three",
+        "four\n\nThe plan needs approval.",
+        "five",
+      ]),
+    );
+  });
+
   it("branches from the checkout's HEAD when the repository has no remote", async () => {
     const head = repoWithoutRemote();
     addTask("x", repo);
@@ -1814,9 +1859,19 @@ describe("daemon and pull requests", () => {
     db.close();
     return all;
   };
+  // A line fake-gh is still writing is not there yet: the next read has it.
   const ghCalls = (): string[][] =>
     existsSync(ghRecord)
-      ? readFileSync(ghRecord, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[])
+      ? readFileSync(ghRecord, "utf8")
+          .split("\n")
+          .filter(Boolean)
+          .flatMap((l) => {
+            try {
+              return [JSON.parse(l) as string[]];
+            } catch {
+              return [];
+            }
+          })
           // A confined agent's token, asked at each launch, is not about pull requests.
           .filter((a) => !(a[0] === "auth" && a[1] === "token"))
       : [];
@@ -1827,6 +1882,12 @@ describe("daemon and pull requests", () => {
     await start();
     await until(waiting(1), "task 1 to wait");
   }
+
+  it("reads the gh calls it has, not a line fake-gh is still writing", () => {
+    const first = ["pr", "view", ONE];
+    writeFileSync(ghRecord, `${JSON.stringify(first)}\n["pr","vi`);
+    expect(ghCalls()).toEqual([first]);
+  });
 
   it("records the pull request the agent registers, says so, and lets the agent go on to ask", async () => {
     github({ [ONE]: "OPEN" });
@@ -4324,6 +4385,11 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
       expect(path).not.toMatch(/\/\.ssh\/id_[a-z0-9]+$/);
     }
     expect(first!.ghToken).toBe("gho_faketoken");
+    // The agents' own package cache, shared, writable; none of the developer's; each tool attn knows pointed at it (decision 30).
+    const agentCache = join(home, "agent-cache");
+    expect(allowWrite).toEqual([agentCache, agentHome]);
+    expect(existsSync(agentCache)).toBe(true);
+    expect(first!.caches).toEqual({ ...cacheVariables(agentCache), XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? null });
     expect(prompts()[0]).toMatchObject({ text: "fix the login bug", confinedLine: true });
     expect(permissionsOf(1)).toBe("confined");
   });
@@ -4491,7 +4557,11 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
       expect(r.args).toEqual(fullArgs(r));
       expect(r.settings).toBeUndefined();
       expect(r.ghToken).toBeNull();
+      // No cache variable set: each is what the daemon's own environment has.
+      expect(r.caches).toBeDefined();
+      for (const [k, v] of Object.entries(r.caches!)) expect(v).toBe(process.env[k] ?? null);
     }
+    expect(existsSync(join(home, "agent-cache"))).toBe(false);
     expect(prompts().map((p) => p.confinedLine ?? false)).toEqual([false, false]);
     expect(prompts()[0]!.text).toBe("fix the login bug");
     expect(permissionsOf(1)).toBe("full");
