@@ -76,6 +76,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   worktree: "/Users/me/.attn/worktrees/task-12",
   branch: "switch/task-12",
   model: "haiku",
+  permissions: "confined",
   failureReason: null,
   situation: "question",
   conversation: [
@@ -205,7 +206,17 @@ describe("Task", () => {
     expect(document.querySelector("header [data-field=title]")?.textContent).toBe("Fruit");
   });
 
-  it("lists the details sorted by use: project, model, branch, created; directory and worktree are folded", () => {
+  it("marks a task at full permissions beside its state, and a confined task not at all (ADR 0013, decision 15)", () => {
+    const view = renderTask(detail({ permissions: "full" }));
+    expect(document.querySelector("header [data-field=full-permissions]")?.textContent).toBe("full permissions");
+    expect(section("Details").querySelector("[data-field=permissions]")?.textContent).toBe("full");
+    view.unmount();
+    renderTask(detail());
+    expect(document.querySelector("[data-field=full-permissions]")).toBeNull();
+    expect(section("Details").querySelector("[data-field=permissions]")?.textContent).toBe("confined");
+  });
+
+  it("lists the details sorted by use: project, model, permissions, branch, created; directory and worktree are folded", () => {
     renderTask(detail());
     const shown = Object.fromEntries(
       [...section("Details").querySelectorAll(":scope > dl dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent?.replace(/(Copy|✎)$/, "")]),
@@ -214,6 +225,7 @@ describe("Task", () => {
       Project: "demo",
       Model: "haiku",
       Type: "builder",
+      Permissions: "confined",
       Branch: "switch/task-12",
       Created: new Date(ago(600)).toLocaleString(),
     });
@@ -242,7 +254,7 @@ describe("Task", () => {
   it("leaves out the details not recorded", () => {
     renderTask(bare());
     expect(section("Details").querySelector("details")).toBeNull();
-    expect([...section("Details").querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["Project", "Model", "Type", "Created"]);
+    expect([...section("Details").querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["Project", "Model", "Type", "Permissions", "Created"]);
     // No model given: the default, said so.
     expect(section("Details").querySelectorAll("dd")[1]?.textContent).toBe("default✎");
   });
@@ -1301,7 +1313,7 @@ describe("TaskView", () => {
 
   it("is reached by clicking a card, and goes back to the board with the project still chosen", async () => {
     const cards: TaskCard[] = [
-      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null },
+      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined" },
     ];
     const view = renderAt("/?project=demo&closed=1", (url) =>
       url.pathname === "/api/projects"

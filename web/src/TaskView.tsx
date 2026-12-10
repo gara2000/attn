@@ -10,6 +10,7 @@ import { Markdown } from "./Markdown.js";
 import { StatePill, stateBar, stateCallout } from "./stateColour.js";
 import { actionsFor, ModelForm, MoveForm, RailActions, TypeForm, useOtherProjects } from "./TaskActions.js";
 import { usePageSetting } from "./pageSetting.js";
+import { PermissionsMark } from "./PermissionsMark.js";
 import { TriageBadge } from "./TriageBadge.js";
 import { iconOf, TypeBadge } from "./TypeBadge.js";
 
@@ -83,7 +84,7 @@ function FactList({ facts }: { facts: Fact[] }) {
 }
 
 /**
- * Sorted by use: project, model, type, branch and creation time show; directory and worktree are folded.
+ * Sorted by use: project, model, type, permissions, branch and creation time show; directory and worktree are folded.
  * A ✎ beside Project moves the task (when there is another active project), beside Model changes
  * its model (while the task is open), beside Type changes its type (while it is in the Backlog),
  * each opening its form under the value.
@@ -114,6 +115,8 @@ function Details({ task }: { task: TaskDetail }) {
       ...(offered.includes("type") ? { edit: () => setEditing("type") } : {}),
       ...(editing === "type" ? { editor: <TypeForm task={task} className={editForm} onDone={stop} onCancel={stop} /> } : {}),
     },
+    // The level its agent runs or would start at, as `attn task show` says it.
+    { name: "Permissions", value: <span data-field="permissions">{task.permissions}</span> },
     ...(task.branch !== null ? [{ name: "Branch", value: task.branch, mono: true, copy: task.branch }] : []),
     { name: "Created", value: <time dateTime={task.createdAt}>{local(task.createdAt)}</time> },
   ];
@@ -1089,6 +1092,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
             )}
             <TypeBadge type={task.type} icon={iconOf(types, task.type)} className="px-2 py-0.5 text-sm font-medium" />
             <TriageBadge filedBy={task.filedBy} seen={task.seen} className="px-2 py-0.5 text-sm font-medium" />
+            <PermissionsMark permissions={task.permissions} className="px-2 py-0.5 text-sm font-medium" />
             {task.lead !== null && (
               <span data-field="lead" className="text-sm text-slate-600">
                 slice of{" "}

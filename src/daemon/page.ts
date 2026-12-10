@@ -137,6 +137,8 @@ import {
   SettingLevelError,
   SettingValueError,
   ConfirmationNeededError,
+  taskPermissions,
+  type PermissionLevel,
   type SettingOption,
   type SettingOrigin,
   type SettingPlace,
@@ -335,6 +337,8 @@ export interface TaskCard {
   mergeQueue: string | null;
   /** Its approved pull request's nearest place in its merge queue (1 is next to merge), which orders the Merging column; null when none is approved. */
   mergePlace: number | null;
+  /** The level its agent runs or would start at (`taskPermissions`, ADR 0013): a task at `full` carries the mark `full permissions` (decision 15). */
+  permissions: PermissionLevel;
 }
 
 /** A task's docs with their bodies, in the order they were made. */
@@ -489,6 +493,8 @@ export interface TaskDetail {
   worktree: string | null;
   branch: string | null;
   model: string | null;
+  /** The level its agent runs or would start at (`taskPermissions`, ADR 0013), as `task show` says it: `full` carries the mark `full permissions`. */
+  permissions: PermissionLevel;
   /** Why the task failed; null unless it is Failed. */
   failureReason: string | null;
   /** What a message sent to it now would be: what the message box says sending does. */
@@ -1067,6 +1073,7 @@ export function pageApp(
           slicesDone: counts.get(t.id) ?? null,
           mergeQueue: queued.has(t.id) ? queuePlaceWords(queued.get(t.id)!) : null,
           mergePlace: queued.get(t.id)?.place ?? null,
+          permissions: taskPermissions(db, t, variables()).level,
         })) satisfies TaskCard[],
       );
     } catch (err) {
@@ -1108,6 +1115,7 @@ export function pageApp(
         worktree: t.worktree,
         branch: t.branch,
         model: t.model,
+        permissions: taskPermissions(db, t, variables()).level,
         failureReason: t.state === "failed" ? t.failureReason : null,
         situation,
         conversation: conversationOf(listConversation(db, id), t.state, situation),

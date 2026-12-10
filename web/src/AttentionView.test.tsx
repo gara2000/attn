@@ -92,6 +92,7 @@ const detail = (taskId: number): TaskDetail => {
     worktree: null,
     branch: null,
     model: null,
+    permissions: "confined",
     failureReason: null,
     situation: waiting === undefined ? "notRunning" : waiting.label === null ? "paused" : "question",
     conversation:
