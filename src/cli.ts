@@ -114,6 +114,7 @@ import {
   WorkingDirectoryError,
   article,
   listSettings,
+  newTaskState,
   originText,
   RepositoryNameError,
   repositoryName,
@@ -176,8 +177,8 @@ const USAGE = `Usage:
                                   task asking an agent what the repository is, how
                                   to build and test it, and what to do next; open
                                   the page on it (--no-open: do not)
-  attn task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] "<description>"
-  attn task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] --file <path>
+  attn task create [--backlog | --ready] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] "<description>"
+  attn task create [--backlog | --ready] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] --file <path>
                                   Create a task in the project <name> (default:
                                   the default project); its agent works in <path>
                                   (default: the current directory) on the model
@@ -185,7 +186,8 @@ const USAGE = `Usage:
                                   from attn config, else Claude Code's own). --file
                                   reads the description from a file (--file -:
                                   from standard input) instead of the command line.
-                                  --backlog creates it waiting, not Ready.
+                                  --backlog creates it waiting, --ready Ready;
+                                  default: attn config's task.start, else Ready.
                                   --depends-on names the tasks it depends on:
                                   Ready, it is held (not started) until each of
                                   them is Done, then starts by itself.
@@ -381,7 +383,7 @@ const DOC_USAGE = `Usage:
   attn doc remove <doc-id>
 `;
 const TASK_USAGE = `Usage:
-  attn task create [--backlog] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] "<description>" | --file <path>
+  attn task create [--backlog | --ready] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] "<description>" | --file <path>
   attn task list [--all] [--project <name>]
   attn task show <task-id>
   attn task tell <task-id> [--now] "<text>" | --file <path>
@@ -1005,6 +1007,7 @@ async function main(argv: string[]): Promise<number> {
   let fresh: boolean;
   let follow: boolean;
   let backlog: boolean;
+  let ready: boolean;
   let defaultModel: boolean;
   let version: boolean;
   let dir: string | undefined;
@@ -1044,6 +1047,7 @@ async function main(argv: string[]): Promise<number> {
         fresh: { type: "boolean" },
         follow: { type: "boolean" },
         backlog: { type: "boolean" },
+        ready: { type: "boolean" },
         "default-model": { type: "boolean" },
         version: { type: "boolean", short: "v" },
         dir: { type: "string" },
@@ -1081,6 +1085,7 @@ async function main(argv: string[]): Promise<number> {
     fresh = parsed.values.fresh === true;
     follow = parsed.values.follow === true;
     backlog = parsed.values.backlog === true;
+    ready = parsed.values.ready === true;
     defaultModel = parsed.values["default-model"] === true;
     version = parsed.values.version === true;
     dir = parsed.values.dir;
@@ -1162,6 +1167,10 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (command === "task create") {
+    if (backlog && ready) {
+      process.stderr.write("Give --backlog or --ready, not both.\n");
+      return 1;
+    }
     let description = rest.join(" ");
     if (file !== undefined) {
       if (rest.length > 0) {
@@ -1190,7 +1199,7 @@ async function main(argv: string[]): Promise<number> {
     }
     const db = openDatabase();
     try {
-      const task = createTask(db, description, dir ?? process.cwd(), typeOption, model, backlog ? "backlog" : "ready", project, dependsOn, title);
+      const task = createTask(db, description, dir ?? process.cwd(), typeOption, model, backlog ? "backlog" : ready ? "ready" : newTaskState(db), project, dependsOn, title);
       process.stdout.write(`Created task ${label(task)} (${task.state}, ${task.type}) in ${task.dir}\n`);
       if (dependsOn.length > 0) {
         process.stdout.write(`Depends on: ${listDependencies(db, task.id).map(refWithState).join(", ")}\n`);
