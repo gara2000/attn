@@ -84,6 +84,7 @@ import {
   addDetachedWorktree,
   addWorktree,
   baseRef,
+  branchBaseRef,
   deleteBranch,
   isClean,
   originUrl,
@@ -98,7 +99,7 @@ import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatu
 import { confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions } from "./instructions.js";
-import { CONFINED_LINE, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
+import { CONFINED_LINE, baseBranchLine, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { askTitle, createNotifier, dismissalTitle, failureTitle } from "./notify.js";
 
@@ -483,7 +484,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       branch = type?.worktree === "detached" ? null : `attn/task-${task.id}`;
       try {
         mkdirSync(join(home, "worktrees"), { recursive: true });
-        const base = await baseRef(repo.root);
+        const base = await startingPoint(task, repo.root);
         if (branch === null) await addDetachedWorktree(repo.root, worktree, base);
         else await addWorktree(repo.root, worktree, branch, base);
       } catch (err) {
@@ -503,6 +504,21 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       return undefined;
     }
     return { cwd, worktree: true, branch };
+  }
+
+  // Where a new worktree starts: origin's branch that the task's repository names
+  // (`worktree.base`), else the remote's default branch (`baseRef`). Throws, naming the
+  // setting, when that branch cannot be had.
+  async function startingPoint(task: ClaimedTask, root: string): Promise<string> {
+    const named = settingValue(db, "worktree.base", { task }).value as string | null;
+    if (named === null) return baseRef(root);
+    try {
+      const { ref, fetchFailed } = await branchBaseRef(root, named);
+      if (fetchFailed !== undefined) say(`Task ${task.id}: fetch failed (${fetchFailed}), starting from the checkout's origin/${named}`);
+      return ref;
+    } catch (err) {
+      throw new Error(`worktree.base of ${task.repository} is ${named}, but ${(err as Error).message}: set an existing branch, or unset it`);
+    }
   }
 
   // Start the task's agent. When the task fails before an agent runs, none is added to `agents`.
@@ -621,6 +637,12 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       }
       confinement.servers = found;
     }
+    // A task on a branch of a repository that names its base branch is told, in its first
+    // prompt, to open its pull request against it: gh targets the default branch.
+    const baseBranch =
+      place.branch !== null && task.repository !== null
+        ? (settingValue(db, "worktree.base", { task }).value as string | null)
+        : null;
     if (stopping) {
       // No agent ran: a first start begins again from the description.
       interrupt(task.id, { forgetSession: !continues });
@@ -643,9 +665,12 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             ? leadAnswerPrompt(resume.question, resume.answer, resume.answeredBy)
             : resumePrompt(resume.question, resume.answer)
           : !retry
-            ? confinement !== undefined
-              ? [firstPrompt(task), CONFINED_LINE, ...(confinement.subdirectory !== undefined ? [subdirectoryLine(confinement.subdirectory)] : [])].join("\n\n")
-              : firstPrompt(task)
+            ? [
+                firstPrompt(task),
+                ...(confinement !== undefined ? [CONFINED_LINE] : []),
+                ...(confinement?.subdirectory !== undefined ? [subdirectoryLine(confinement.subdirectory)] : []),
+                ...(baseBranch !== null ? [baseBranchLine(baseBranch)] : []),
+              ].join("\n\n")
             : afterPause
               ? ""
               : RETRY_PROMPT,

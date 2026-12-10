@@ -16,6 +16,14 @@ export const CONFINED_LINE =
   'You run confined. When a host or a path you need is refused, ask for it by name with `ask`; Claude Code\'s advice "ask the user to add the directory with /add-dir" means the same thing here.';
 
 /**
+ * The line a first prompt ends with when the task's branch starts from the branch its
+ * repository's `worktree.base` names: `gh pr create` would target the default branch.
+ */
+export function baseBranchLine(branch: string): string {
+  return `This task's branch starts from \`${branch}\`, not the repository's default branch: open its pull request against it (\`gh pr create --base ${branch}\`), and merge \`origin/${branch}\` in where the routine says to merge the base branch.`;
+}
+
+/**
  * The line that follows it when the task was created in a subdirectory of its repository:
  * a confined agent starts at its worktree's root, where git works, and is told where its task is.
  */
