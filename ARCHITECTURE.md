@@ -50,6 +50,7 @@ Core owns:
   The kinds of value are `text`, `number` (a whole number within the option's `range`) and `onoff` (typed `on` or `off`, stored as a boolean); a new option of a kind is one entry of the list, and the kind checks and shows its values.
   A `list` kind (`permissions.hosts`, `permissions.read`, `permissions.write`) adds up across levels instead of the most specific winning: `listEntries` gives each entry with its level.
   An option's `flag` (`--max-agents`) replaces its variable, and is kept with the variables in a daemon's `variables`.
+  Each option names its `group` and has its one line (`about`), which the Settings screen shows; a `confirm` on an entry (a value and its warning) makes `setSetting` refuse that value unless its caller says it was confirmed.
   It never reads the environment: the daemon passes the variables it was started with, the CLI those the running daemon wrote in `daemon.json`.
   A repository is its GitHub name `owner/repo`, in lower case (`repositoryName`); the core turns a remote's address (`repositoryFromRemote`) and a pull request's link (`repositoryOfPullRequest`) into one, and lists the repositories seen on tasks, pull requests and settings (`listRepositories`).
 - The repository of a task (`tasks.repository`), written by the daemon (`recordRepository`), null until its first start and when its directory has no GitHub remote.
@@ -123,6 +124,8 @@ The daemon owns:
     - `dirs`
     - `projects/<name>/docs`
     - `docs/<number>`
+    - `settings` (`?repo=owner/repo` or `?project=name`: that level's, else the user's; the daemon's `variables`, `--max-agents` included, given to the listener)
+    - `repositories` (the repositories seen, for the Settings screen's picker)
   - the JSON API under `/api`, changing, one `POST` per core operation:
     - `tasks/<number>/messages` (with `now`)
     - `tasks/<number>/pause`
@@ -138,6 +141,7 @@ The daemon owns:
     - `projects/<name>/rename`
     - `projects/<name>/archive`
     - `projects/<name>/restore`
+    - `settings` and `settings/reset` (with `repo` or `project` for that level; `confirmed` for a value with a warning; `entry` to remove one entry of a list)
     - `projects/<name>/remove`
     - `projects/<name>/docs`
     - `docs/<number>/edit`
@@ -167,6 +171,7 @@ Its actions are `POST`s to the API:
 - adding, editing and deleting a doc
 - adding, renaming, archiving, restoring and deleting a project
 - setting and resetting a user setting (`POST /api/settings`, `POST /api/settings/reset`), as a task page's order button does for `page.conversation-order`
+- setting and resetting any setting at a level from the Settings screen, through the same two routes
 
 Its screens:
 
@@ -181,6 +186,7 @@ Its screens:
 - Docs (`/docs?project=<name>`, a project's docs in two groups, its own (grouped by folder) and its tasks', a task doc linking to its task; a doc at `/docs/<number>`, written at `/docs/new` and `/docs/<number>/edit`)
 - Projects (`/projects`, every project, active then archived, each with its actions)
 - Status (`/status`)
+- Settings (`/settings`, the level in the address, `?repo=owner/repo` or `?project=name`; the options of that level in their groups, as `GET /api/settings` lists them, so an option added to the core shows with no change to the page)
 
 ## How they connect
 

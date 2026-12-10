@@ -192,7 +192,7 @@ function SettingRowView({ row, level }: { row: SettingRow; level: SettingLevel }
       </div>
       <p className="text-xs text-slate-500">{row.about}</p>
       {editing && !confirming && (
-        <form aria-label={`Change ${row.key}`} className="flex flex-wrap items-center gap-2" onSubmit={submit}>
+        <form aria-label={`Change ${row.key}`} noValidate className="flex flex-wrap items-center gap-2" onSubmit={submit}>
           <Field row={row} value={typed} onChange={setTyped} disabled={busy} />
           {row.range !== null && (
             <span className="text-xs text-slate-500">
