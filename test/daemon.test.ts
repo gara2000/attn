@@ -2196,6 +2196,63 @@ describe("daemon and pull requests", () => {
         expect(waitingForYou()).toEqual([[1, reason]]);
       });
 
+      const mergeMethod = (repository: string, method: string) =>
+        inDb((db) => setSetting(db, "merge.method", method, { level: "repository", repository }));
+
+      it("merges by the repository's merge.method, naming it in the line, and another repository's by a merge commit", async () => {
+        const THIRD = "https://github.com/acme/tools/pull/1";
+        await handedBackEach(ONE, OTHER, THIRD);
+        mergeMethod("acme/widgets", "squash");
+        mergeMethod("acme/gadgets", "rebase");
+        await approve(1, 2, 3);
+        github({ [ONE]: green(HEAD), [OTHER]: green(HEAD), [THIRD]: green(HEAD) });
+        await until(() => [1, 2, 3].every((id) => stateOf(id).state === "done"), "the three tasks to be done");
+        expect(merges().map((c) => [c[2], c[3], c[5]]).sort()).toEqual(
+          [
+            [OTHER, "--rebase", HEAD],
+            [THIRD, "--merge", HEAD],
+            [ONE, "--squash", HEAD],
+          ].sort(),
+        );
+        expect(linesOf(1).at(-1)).toBe("Merged acme/widgets#1 by squash at abc1234, the commit approved");
+        expect(linesOf(2).at(-1)).toBe("Merged acme/gadgets#1 by rebase at abc1234, the commit approved");
+        expect(linesOf(3).at(-1)).toBe("Merged acme/tools#1 at abc1234, the commit approved");
+        expect(said("Task 1: merged acme/widgets#1 by squash at abc1234, the commit approved")).toHaveLength(1);
+      });
+
+      it("reads merge.method on every round: a method the repository forbids is dismissed as any refused merge, and a changed one acts with no restart", async () => {
+        await handedBackEach(ONE);
+        mergeMethod("acme/widgets", "squash");
+        await approve(1);
+        github({ [ONE]: green(HEAD, { mergeFails: "GraphQL: Squash merges are not allowed on this repository. (mergePullRequest)" }) });
+        await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
+        expect(linesOf(1).at(-1)).toBe(
+          "Approval dismissed: GitHub refused twice to merge acme/widgets#1 at abc1234: Squash merges are not allowed on this repository.",
+        );
+        expect(merges().map((c) => c[3])).toEqual(["--squash", "--squash"]);
+        mergeMethod("acme/widgets", "rebase");
+        github({ [ONE]: green(HEAD) });
+        await approve(1);
+        await until(() => stateOf(1).state === "done", "task 1 to be done");
+        expect(merges().map((c) => c[3])).toEqual(["--squash", "--squash", "--rebase"]);
+      });
+
+      it("dismisses a conflicting head of queue of a rebase repository at once, with no agent run", async () => {
+        await handedBackEach(ONE);
+        mergeMethod("acme/widgets", "rebase");
+        await approve(1);
+        github({ [ONE]: green(HEAD, { mergeable: "CONFLICTING" }) });
+        await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
+        const reason =
+          "acme/widgets#1 conflicts with its base at abc1234, and its repository merges by rebase, which attn cannot resolve: have the branch rebased, then approve again";
+        expect(linesOf(1)).toEqual(["Approved acme/widgets#1 at abc1234", `Approval dismissed: ${reason}`]);
+        await until(() => notifications().some(([, body]) => body === reason.slice(0, 120)), "the notification"); // Cut as every notification is.
+        await rounds(5);
+        expect(prOf(1)).toMatchObject({ state: "open", resolutionFrom: null });
+        expect(records().filter((r) => r.event === "start")).toHaveLength(1);
+        expect(merges()).toEqual([]);
+      });
+
       it("dismisses the approval when its checks have not finished 30 minutes after it reached the head, and merges the next (task 104)", async () => {
         await handedBackEach(ONE, TWO);
         await approve(1, 2);

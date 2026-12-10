@@ -166,7 +166,20 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     about: "Paths a confined agent can write (and read) outside its worktree, besides the built-in list; config set adds one",
     group: "Permissions",
   },
+  {
+    key: "merge.method",
+    kind: "choice",
+    choices: ["merge", "squash", "rebase"],
+    default: "merge",
+    defaultText: "merge",
+    levels: ["repository"],
+    about: "How an approved pull request is merged: a merge commit, squash or rebase",
+    group: "Merging",
+  },
 ];
+
+/** How the daemon merges a pull request (`merge.method`, decision 12 of the settings design). */
+export type MergeMethod = "merge" | "squash" | "rebase";
 
 /** The environment variables options read, by name. */
 export const SETTING_VARIABLES: readonly string[] = SETTING_OPTIONS.flatMap((o) => (o.variable ? [o.variable] : []));

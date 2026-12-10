@@ -4,6 +4,7 @@
 import { execFile } from "node:child_process";
 import type { PullRequestState } from "../core/index.js";
 import { env } from "../core/env.js";
+import type { MergeMethod } from "../core/settings.js";
 
 /** How long one `gh` call may take. */
 const GH_TIMEOUT_MS = 30_000;
@@ -100,18 +101,19 @@ const NOT_MERGEABLE = /^(?:X )?(Pull request .* is not mergeable.*)$/;
 
 /**
  * Merge a pull request, only if its head is `commit` (ADR 0009, decision 1), by
- * `gh pr merge <url> --merge --match-head-commit <commit>`: a merge commit, and never
+ * `gh pr merge <url> --<method> --match-head-commit <commit>`: the repository's
+ * `merge.method` (a merge commit unless it asks otherwise), and never
  * `--delete-branch`, the branch being GitHub's setting's business. The one call by
  * which the daemon writes to GitHub. Resolves when gh succeeds (a pull request already
  * merged included). Throws MergeRefusedError with GitHub's message when GitHub refuses,
  * and GhError when gh is missing or fails otherwise. `signal` abandons the call.
  */
-export function mergePullRequest(url: string, commit: string, signal?: AbortSignal): Promise<void> {
+export function mergePullRequest(url: string, commit: string, method: MergeMethod, signal?: AbortSignal): Promise<void> {
   const program = env("GH_BIN") || "gh";
   return new Promise((resolve, reject) => {
     execFile(
       program,
-      ["pr", "merge", url, "--merge", "--match-head-commit", commit],
+      ["pr", "merge", url, `--${method}`, "--match-head-commit", commit],
       { env: { ...process.env, GH_PROMPT_DISABLED: "1" }, timeout: GH_TIMEOUT_MS, signal },
       (err, _stdout, stderr) => {
         if (!err) return resolve();

@@ -70,8 +70,22 @@ const task = (type = "builder", model: string | null = null, project = "demo", r
 });
 
 describe("the list of options", () => {
+  it("has merge.method for a repository alone: merge, squash or rebase, merge by default", () => {
+    const repo = { level: "repository", repository: "acme/demo" } as const;
+    expect(settingOption("merge.method")).toMatchObject({ kind: "choice", choices: ["merge", "squash", "rebase"], default: "merge", levels: ["repository"] });
+    expect(settingValue(db, "merge.method", repo)).toEqual({ value: "merge", origin: { kind: "default" } });
+    expect(() => setSetting(db, "merge.method", "fast", repo)).toThrow("merge.method takes one of: merge, squash, rebase.");
+    expect(() => setSetting(db, "merge.method", "squash", USER)).toThrow("merge.method cannot be set for a user: only for a repository.");
+    expect(() => setSetting(db, "merge.method", "squash", { level: "project", project: "default" })).toThrow(
+      "merge.method cannot be set for a project: only for a repository.",
+    );
+    expect(setSetting(db, "merge.method", "squash", repo)).toBe("squash");
+    expect(settingValue(db, "merge.method", repo)).toEqual({ value: "squash", origin: { kind: "repository", repository: "acme/demo" } });
+    expect(settingValue(db, "merge.method", { level: "repository", repository: "acme/other" }).value).toBe("merge");
+  });
+
   it("has model and permissions at the user, repository and project levels, model with ATTN_MODEL, model.<type> for each type, agents.max, keep-awake and page.conversation-order at the user level", () => {
-    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "agents.max", "keep-awake", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write"]);
+    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "agents.max", "keep-awake", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "merge.method"]);
     expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "ATTN_MODEL", default: null });
     for (const o of SETTING_OPTIONS.slice(1, SETTING_OPTIONS.findIndex((o) => o.key === "permissions"))) expect(o.levels).toEqual(["user"]);
     expect(settingOption("permissions")).toMatchObject({ kind: "choice", choices: ["confined", "full"], default: "confined", levels: ["user", "repository", "project"] });
@@ -229,7 +243,7 @@ describe("the value that acts", () => {
   });
 
   it("lists every option of a level", () => {
-    expect(listSettings(db, USER).map((s) => s.option.key)).toEqual(SETTING_OPTIONS.map((o) => o.key));
+    expect(listSettings(db, USER).map((s) => s.option.key)).toEqual(SETTING_OPTIONS.filter((o) => o.levels.includes("user")).map((o) => o.key));
     expect(listSettings(db, DEMO).map((s) => s.option.key)).toEqual(["model", "permissions", "permissions.hosts", "permissions.read", "permissions.write"]);
     expect(() => listSettings(db, { level: "project", project: "nope" })).toThrow(UnknownProjectError);
   });
@@ -284,6 +298,7 @@ describe("repositories", () => {
       ["permissions.hosts", []],
       ["permissions.read", []],
       ["permissions.write", []],
+      ["merge.method", "merge"],
     ]);
     expect(settingValue(db, "model", USER)).toEqual({ value: null, origin: { kind: "default" } });
     expect(settingValue(db, "model", DEMO).value).toBe(null);

@@ -7,7 +7,7 @@
 //   {"<url>": {"state": "OPEN", "headRefOid": "…", "statusCheckRollup": [...], "mergeable": "CONFLICTING"}}
 //   A url that is absent, or the file itself being absent, makes it fail like gh
 //   does (a line on stderr, exit 1)
-// and `pr merge <url> --merge --match-head-commit <sha>` from the same file, answering
+// and `pr merge <url> --merge|--squash|--rebase --match-head-commit <sha>` from the same file, answering
 // as gh did when tried on 2 Dec 2026: refused (a line on stderr, exit 1) when the head
 // is not <sha> or the pull request conflicts, else the url's state becomes MERGED in
 // the file and nothing is printed; an answer with "mergeFails": "<line>" fails the
@@ -88,7 +88,7 @@ if (pr === "pr" && view === "merge" && state !== undefined) {
     process.stderr.write(line + "\nsecond line\n");
     process.exit(1);
   };
-  if (method !== "--merge" || match !== "--match-head-commit" || args.length !== 6) refuse("fake gh: unexpected merge arguments");
+  if (!["--merge", "--squash", "--rebase"].includes(method) || match !== "--match-head-commit" || args.length !== 6) refuse("fake gh: unexpected merge arguments");
   if (now.state === "MERGED") process.exit(0);
   if (now.mergeFails !== undefined) refuse(now.mergeFails);
   if (now.state !== "OPEN") refuse("GraphQL: Pull Request is closed (mergePullRequest)");
