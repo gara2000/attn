@@ -1,7 +1,7 @@
 // A slice's ask goes to its lead first, end to end (ADR 0010; task 137): the daemon, the
 // fake agent as the lead and as its slice, the wake, the two tools, the notifications.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +20,7 @@ import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { AUTOMATIC_ANSWER_START, leadAnswerPrompt, resumePrompt } from "../src/daemon/messages.js";
 import { askTitle } from "../src/daemon/notify.js";
 import { RUN_HOME } from "./run-home.js";
+import { removeHome } from "./remove-home.js";
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
@@ -59,7 +60,7 @@ afterEach(async () => {
   for (const k of ENV_KEYS) delete process.env[k];
   process.env.ATTN_NOTIFY = "off";
   process.env.ATTN_HOME = RUN_HOME;
-  rmSync(home, { recursive: true, force: true });
+  removeHome(home);
 });
 
 const inDb = <T>(use: (db: ReturnType<typeof openDatabase>) => T): T => {
