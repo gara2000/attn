@@ -9,7 +9,9 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { join, relative, resolve as resolvePath, sep } from "node:path";
+import { delimiter, join, relative, resolve as resolvePath, sep } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { claudeConfigPath, namedServers, packageRunner, runnerRefusal, writableReference, type ServerDefinition } from "../core/claude-servers.js";
 import {
   AGENT_HOME_MARKER,
   claimNextReadyTask,
@@ -31,7 +33,8 @@ import {
   type MergeWait,
   askResolution,
   carryApproval,
-  CHECKS_TIME_LIMIT_MS,
+  checksTimeLimitMinutes,
+  ciNudgeLimit,
   startChecksWait,
   openAskFor,
   pullRequestName,
@@ -52,7 +55,6 @@ import {
   markDelivered,
   markHandedOver,
   undeliveredContext,
-  MAX_CI_NUDGES,
   nudgeForFailedChecks,
   openDatabase,
   renewSession,
@@ -66,8 +68,8 @@ import {
   type Task,
   taskType,
   settingValue,
-  repositoryOfPullRequest,
-  type MergeMethod,
+  mergeMethod,
+  taskMcpServers,
   addedPermissions,
   type ListEntry,
   settingVariables,
@@ -97,7 +99,7 @@ import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatu
 import { confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions } from "./instructions.js";
-import { CONFINED_LINE, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
+import { CONFINED_LINE, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { askTitle, createNotifier, dismissalTitle, failureTitle } from "./notify.js";
 
@@ -563,6 +565,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // A task that is confined never runs unconfined: a settings string that cannot be
     // built or checked fails it, and no agent starts (m9).
     let confinement: Confinement | undefined;
+    let writable: string[] = [];
+    let machineHome = homedir();
     if (level === "confined") {
       try {
         const machine = await readMachine({ agentHome: agentHomeOf(task.id), remote });
@@ -570,9 +574,10 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         // while the task waited on its ask acts when it resumes.
         const added = addedPermissions(db, task);
         const entries = (list: ListEntry[]) => list.map((e) => e.entry);
-        const built = settingsText(
-          confinedSettings(machine, { hosts: entries(added.hosts), read: entries(added.read), write: entries(added.write) }),
-        );
+        const confined = confinedSettings(machine, { hosts: entries(added.hosts), read: entries(added.read), write: entries(added.write) });
+        writable = confined.sandbox.filesystem.allowWrite.map((p) => (p === "~" ? machine.home : p.startsWith("~/") ? join(machine.home, p.slice(2)) : p));
+        machineHome = machine.home;
+        const built = settingsText(confined);
         const settings = settingsText(options.confinedSettingsText ? options.confinedSettingsText(built) : built);
         confinement = { settings, ghToken: await ghToken() };
       } catch (err) {
@@ -590,6 +595,32 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           place = { ...place, cwd: root };
         }
       }
+      // The person's own MCP servers named for it (permissions.mcp-servers), read at each run
+      // from the user scope of their Claude Code configuration (ADR 0013, decision 4). A
+      // server not found, or one whose definition points where a confined agent may write,
+      // fails the task: it never starts without a server it was given, nor with one the
+      // agent could change (each runs outside the sandbox).
+      const names = taskMcpServers(db, task).map((e) => e.entry);
+      const { found, missing } = namedServers(names);
+      if (missing.length > 0) {
+        fail(task.id, mcpServerMissing(missing, claudeConfigPath()));
+        return;
+      }
+      const places = [...writable, place.cwd, tmpdir(), "/tmp", "/private/tmp"];
+      const pathDirs = (process.env.PATH ?? "").split(delimiter).filter((d) => d !== "");
+      for (const [name, def] of Object.entries(found)) {
+        const runner = packageRunner(def);
+        if (runner !== undefined) {
+          fail(task.id, mcpServerRunner(name, runnerRefusal(runner)));
+          return;
+        }
+        const at = writableReference(def, places, { cwd: place.cwd, home: machineHome, path: pathDirs });
+        if (at !== undefined) {
+          fail(task.id, mcpServerWritable(name, at));
+          return;
+        }
+      }
+      confinement.servers = found;
     }
     if (stopping) {
       // No agent ran: a first start begins again from the description.
@@ -634,6 +665,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   interface Confinement {
     settings: string;
     ghToken?: string;
+    /** The person's own MCP servers named for it, by name, as their Claude Code configuration defines them. */
+    servers?: Record<string, ServerDefinition>;
     /** The subdirectory of the worktree the task was created in, `pkg/app`, when it was not its root: the agent starts at the root. */
     subdirectory?: string;
   }
@@ -675,6 +708,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       mcpConfig,
       JSON.stringify({
         mcpServers: {
+          // Confined: the named servers beside attn's, and nothing else (--strict-mcp-config).
+          ...(confinement?.servers ?? {}),
           attn: { type: "http", url, headers: { Authorization: `Bearer ${token}` } },
         },
       }),
@@ -1026,7 +1061,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // A gh that is missing or fails never fails a task: it is said once, the round
   // goes on with the other pull requests, and the next round tries again.
   // An open pull request with a failed check nudges its task's agent: attn answers
-  // the task's open ask itself, once per head commit and MAX_CI_NUDGES times at most.
+  // the task's open ask itself, once per head commit and `ci.nudges` times at most.
   // A task whose agent is at work, or still running after asking, is passed over and
   // seen again on a later round.
   // An approved pull request at the head of its queue (ADR 0009: one queue per
@@ -1046,19 +1081,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // that is not approved is never sent back for conflicts.
   // The guardrails of a resolution (task 104): one that differs from git's automatic
   // merge outside the conflicted files, or an agent that does not hand one back, dismisses
-  // the approval; so do checks still running CHECKS_TIME_LIMIT_MS after the head of a
+  // the approval; so do checks still running `merge.checks-time-limit` minutes after the head of a
   // queue first waited for them alone. The next of the queue is then its head.
   let ghFailing = false;
   // What each head of queue was last said to wait for: said when it changes, not every round.
   const waitingFor = new Map<number, string>();
-
-  // The `merge.method` of the repository of a pull request's link, read each time it is
-  // used; a link that gives no repository takes the default.
-  function mergeMethodOf(url: string): MergeMethod {
-    const repository = repositoryOfPullRequest(url);
-    if (repository === undefined) return "merge";
-    return settingValue(db, "merge.method", { level: "repository", repository }).value as MergeMethod;
-  }
 
   // Merge `pr`, the head of its queue, whose head on GitHub is `head`, the approved
   // commit, mergeable and green. Returns gh's failure when gh itself failed.
@@ -1069,7 +1096,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     if (now === undefined || now.state !== "open" || now.approvedHead !== head) return undefined;
     if (agents.has(pr.taskId) || getTask(db, pr.taskId).state === "doing") return undefined;
     recordMergeWait(db, pr.id, head, "merging");
-    const method = mergeMethodOf(pr.url);
+    const method = mergeMethod(db, pr.url);
     try {
       await mergePullRequest(pr.url, head, method, ghCalls.signal);
     } catch (err) {
@@ -1113,7 +1140,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     }
     // A rebase merge drops the resolution's merge commit and replays the rest, which
     // conflicts again: no agent is sent.
-    if (mergeMethodOf(pr.url) === "rebase") {
+    if (mergeMethod(db, pr.url) === "rebase") {
       dismiss(
         pr,
         head,
@@ -1220,15 +1247,16 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   }
 
   // Dismiss the approval of a pull request at the head of its queue whose checks are still
-  // running CHECKS_TIME_LIMIT_MS after it first waited for them alone (ADR 0009, task
+  // running `merge.checks-time-limit` minutes after it first waited for them alone (ADR 0009, task
   // 104), the time recorded on its row so a restart keeps it. Returns true when dismissed.
   function checksTimedOut(pr: PullRequest, head: string, pending: string[]): boolean {
     const since = startChecksWait(db, pr.id, head);
-    if (since === undefined || Date.now() - Date.parse(since) < CHECKS_TIME_LIMIT_MS) return false;
+    const minutes = checksTimeLimitMinutes(db, pr.url);
+    if (since === undefined || Date.now() - Date.parse(since) < minutes * 60_000) return false;
     dismiss(
       pr,
       head,
-      `checks on ${pullRequestName(pr.url)} have not finished ${CHECKS_TIME_LIMIT_MS / 60_000} minutes after it reached the head of its queue, at ${shortHash(head)} (${pending.join(", ")})`,
+      `checks on ${pullRequestName(pr.url)} have not finished ${minutes} minutes after it reached the head of its queue, at ${shortHash(head)} (${pending.join(", ")})`,
     );
     return true;
   }
@@ -1301,7 +1329,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
                     ? ["agent", "its task's agent is running"]
                     : [undefined, undefined];
           if (kind === "checks" && !agents.has(pr.taskId)) {
-            // Waiting for its checks alone: for CHECKS_TIME_LIMIT_MS at most.
+            // Waiting for its checks alone: for `merge.checks-time-limit` minutes at most.
             if (!checksTimedOut(pr, head, pendingChecks)) waitAtHead(pr, kind, wait);
           } else if (kind !== undefined) {
             waitAtHead(pr, kind, wait);
@@ -1319,13 +1347,14 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       // An agent that has just asked may still be running: answering now would start
       // a second run on its session before the first is gone. The next round nudges.
       if (agents.has(pr.taskId)) continue;
-      const result = nudgeForFailedChecks(db, pr.id, head, (n) => ciFailureAnswer(pr.url, head, failedChecks, n, MAX_CI_NUDGES));
+      const limit = ciNudgeLimit(db, pr.url);
+      const result = nudgeForFailedChecks(db, pr.id, head, (n) => ciFailureAnswer(pr.url, head, failedChecks, n, limit));
       const names = failedChecks.map((c) => c.name).join(", ");
       if (result.nudged) {
-        say(`Task ${pr.taskId}: CI failed on ${pr.url} (${names}), agent nudged (${result.nudge} of ${MAX_CI_NUDGES}, ask ${result.label})`);
+        say(`Task ${pr.taskId}: CI failed on ${pr.url} (${names}), agent nudged (${result.nudge} of ${limit}, ask ${result.label})`);
       } else if (result.reason === "limit-reached" && !leftFailing.has(pr.id)) {
         leftFailing.add(pr.id);
-        say(`Task ${pr.taskId}: CI still failing on ${pr.url} (${names}), not nudged again (${MAX_CI_NUDGES} of ${MAX_CI_NUDGES})`);
+        say(`Task ${pr.taskId}: CI still failing on ${pr.url} (${names}), not nudged again (${limit === 0 ? "ci.nudges is 0" : `${limit} of ${limit}`})`);
       }
     }
     if (failure !== undefined && !ghFailing) {

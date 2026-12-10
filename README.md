@@ -833,6 +833,15 @@ What stays readable outside the worktree is worked out by the daemon at each lau
 Never readable: your private keys, the keychain, `~/.attn`, `~/.claude`, your other projects.
 The hosts reached are `github.com` and GitHub's other hosts, `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`, `proxy.golang.org` and `sum.golang.org`, `rubygems.org` and `index.rubygems.org`, and crates.io's three; anything else is refused.
 Only attn's own tools are given to the agent, not your MCP servers.
+Neither a repository's `.mcp.json` nor your other servers are loaded for a confined agent (`--strict-mcp-config`), so an agent cannot add a server for itself by writing a file.
+To give confined agents one of your own servers, name it in `permissions.mcp-servers` ([settings](#settings)): only those you name are passed, beside attn's.
+An entry is the name of a user-scope server of your Claude Code configuration (`claude mcp add --scope user`), the top-level `mcpServers` of `~/.claude.json` (`$CLAUDE_CONFIG_DIR/.claude.json` when that is set), read at each run; no confined agent can write that file.
+A named server runs outside the confinement, with your full access.
+A server started by a package runner is refused when named, and fails the task at launch: `npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`, `uvx`, `uv tool run`, `pipx run`, `deno run`, and a shell with `-c`, since what they run comes from a cache (or a line of shell) a confined agent could change.
+Install such a server at a fixed place instead (`npm install -g`, `uv tool install`, …) and register that command with `claude mcp add --scope user <name> -- <command>`.
+That list covers the common runners, not every way to run a package from a cache.
+A confined task fails, starting no agent, when a server it names is not found there, or when the server's command, an argument, its working directory or an environment value points where a confined agent may write (its worktree, the package caches, a temporary directory, `permissions.write`).
+At full permissions your servers are loaded as before, and the list is not used.
 `gh` gets your login's token in `GH_TOKEN` (from `gh auth token`), and the SSH agent's socket (`SSH_AUTH_SOCK`) is allowed, so commits, signing, push and pull requests work without the agent reading a key.
 A refused write, read or host is shown in the task's log; the agent is told to ask you for a host or a path it needs, by name.
 A confined task created in a subdirectory of its repository starts at its worktree's root, where git works, and its first prompt names the subdirectory.
@@ -908,14 +917,19 @@ The options:
 - `model.<type>` (for you; `model.builder`, `model.fixer`, `model.investigator`, `model.designer`, `model.lead`): the model of that type's tasks created without one.
 - `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.
 - `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
-- `page.conversation-order` (for you; `newest` or `oldest`, default `newest`): which end of a task page's conversation comes first.
+- `ci.nudges` (for you or a repository, the repository's wins): how many times attn sends an agent back for failed CI on one pull request, a whole number from 0 to 10, default 3; 0 never sends it back.
+- `merge.checks-time-limit` (for a repository): the minutes checks may run on a pull request at the head of its queue before its approval is dismissed, a whole number from 5 to 240, default 30.
 - `merge.method` (for a repository; `merge`, `squash` or `rebase`, default `merge`): how an approved pull request of the repository is merged (see The merge queue, below).
+- `page.conversation-order` (for you; `newest` or `oldest`, default `newest`): which end of a task page's conversation comes first.
   It takes one of the choices only, and is refused with them named otherwise.
 - `permissions` (for you, a repository or a project): `confined` or `full`, default `confined`; how a task's agent runs, read when the task first starts, the most specific level winning.
   Setting `full` prints what it means and asks you to type `yes`; anything else changes nothing; `--yes` confirms for a script, and without a terminal and without `--yes` it is refused.
   Setting `confined`, and `unset`, ask nothing.
 - `permissions.hosts`, `permissions.read`, `permissions.write` (for you, a repository or a project): lists of hosts a confined agent's commands can reach, and paths it can read and write, besides the built-in ones (see **Allowing a host or a path** under [Watching an agent](#watching-an-agent)).
   `set` adds one entry, `unset <key> <entry>` removes one, `unset <key>` empties that level's list; every level's entries add up, read at each run.
+- `permissions.mcp-servers` (for you, a repository or a project): a list of your own user-scope MCP servers, by name, that a confined agent gets beside attn's (see the confinement section under [Watching an agent](#watching-an-agent)).
+  `attn` is refused, and so is a name not among the user-scope servers of your Claude Code configuration; setting one prints a line saying it runs outside the confinement, with your full access; no confirmation is asked.
+  Entries add up across levels like the other lists; `attn task show` of a confined task lists them (`MCP servers: attn, docs (user)`).
 
 A task's model is, in order: its own (`--model`), its repository's `model`, its project's `model`, your `model.<type>` for its type, your `model`, Claude Code's default.
 It is worked out when each run starts.
@@ -925,6 +939,7 @@ A repository is named `owner/repo`, in lower case whatever case you type; anythi
 `ATTN_MODEL`, when the daemon was started with it, replaces your stored `model` in that daemon; a repository's, a project's or a type's still wins.
 `attn config list` then shows `set by ATTN_MODEL for this daemon`, and `attn task show` too.
 `ATTN_MAX_AGENTS` and `ATTN_KEEP_AWAKE` do the same for `agents.max` and `keep-awake`, and `--max-agents` on `start` and `daemon` wins over `ATTN_MAX_AGENTS`: `config list` then shows `set by --max-agents for this daemon`.
+Both CI options are read on every round of the check, for the repository of the pull request (from its link), so a change acts with no restart; a pull request that already had more nudges than a lowered `ci.nudges` gets no more.
 The CLI reads that from the running daemon (`daemon.json`), not from the shell it runs in: with no daemon running, no variable acts.
 An unknown option, a level the option does not have, an empty value, a value outside an option's choices and an unknown project are refused.
 The page's order button on a task writes `page.conversation-order`, so the order you chose is kept across reloads and in every browser, and `attn config unset page.conversation-order` puts open pages back to newest first.
@@ -1249,7 +1264,7 @@ tail -f ~/.attn/daemon.log
   On this repository's history about 1 resolution in 4 does this, mostly a test adapted to both sides.
 - An agent sent to resolve that does not hand back a resolution has the approval dismissed, the question it asked staying open for you: `Approval dismissed: its agent did not hand back a resolution of acme/widgets#12: it asked a question instead, left open for you (ask 4-5)`.
   So do a task that failed or was paused during the resolution, and a hand-back that pushed nothing while the pull request still conflicts.
-- Checks that have not finished 30 minutes after the pull request reached the head of its queue with nothing else to wait for dismiss the approval: `Approval dismissed: checks on acme/widgets#12 have not finished 30 minutes after it reached the head of its queue, at 1a2b3c4 (ci)`.
+- Checks that have not finished `merge.checks-time-limit` minutes (30 unless the repository says otherwise) after the pull request reached the head of its queue with nothing else to wait for dismiss the approval: `Approval dismissed: checks on acme/widgets#12 have not finished 30 minutes after it reached the head of its queue, at 1a2b3c4 (ci)`.
   The time is kept in the store, so a restart does not reset it, and it starts again on a resolution's merge commit.
   A flaky or stuck CI therefore dismisses like a failure: approving again is one action, and nothing is re-run for you.
 - After any dismissal the next approved pull request of the queue is its head, and is merged or resolved on the same or the next check.

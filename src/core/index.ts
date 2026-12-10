@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { ciNudgeLimit } from "./settings.js";
 import { env, newOrOld } from "./env.js";
 import { versionString } from "../version.js";
 import { checkDecisions, composeAnswer, PicksError, type Decision, type Picks } from "./decisions.js";
@@ -364,7 +365,7 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE tasks ADD COLUMN title TEXT
      CHECK (title IS NULL OR (length(trim(title)) > 0 AND length(title) <= 80))`,
   // When the approved commit, at the head of its merge queue, first waited for its
-  // checks alone (ADR 0009, task 104): CHECKS_TIME_LIMIT_MS after it, checks still
+  // checks alone (ADR 0009, task 104): `merge.checks-time-limit` minutes after it, checks still
   // running dismiss the approval. It goes with the approval, and starts afresh when the
   // approval is carried to a resolution's merge commit.
   `ALTER TABLE pull_requests ADD COLUMN checks_wait_from TEXT`,
@@ -3846,16 +3847,6 @@ export function dismissalReason(db: DatabaseSync, taskId: number): string | null
   return later === undefined ? last.body.slice(DISMISSED_LINE_START.length) : null;
 }
 
-/** How many times one pull request's failed checks may nudge its task's agent. */
-export const MAX_CI_NUDGES = 3;
-
-/**
- * How long the approved commit at the head of its merge queue may wait for its checks
- * alone before its approval is dismissed (ADR 0009, task 104): this repository's CI
- * takes about 6 minutes, 7.3 at most.
- */
-export const CHECKS_TIME_LIMIT_MS = 30 * 60_000;
-
 // Record that the approved commit `approvedHead` of a pull request, at the head of its
 // queue, waits for its checks alone, unless it already did at this approval. Returns
 // when it started waiting, or undefined when the approval is no longer of that commit.
@@ -3881,7 +3872,7 @@ export type CiNudge =
 // nudge's number for the pull request, and set the task to Ready, so the answer is
 // carried to the agent like the developer's. Together or not at all. Nothing is
 // done when this commit was already nudged about, when the pull request has had
-// MAX_CI_NUDGES, or when the task is not in Attention with an open ask (its agent
+// the limit of `ci.nudges`, or when the task is not in Attention with an open ask (its agent
 // is at work, or it failed): the caller tries again later.
 export function nudgeForFailedChecks(
   db: DatabaseSync,
@@ -3894,15 +3885,15 @@ export function nudgeForFailedChecks(
     const result = ((): CiNudge => {
       const pr = db
         .prepare(
-          `SELECT p.task_id, p.nudged_head, p.nudges, t.state AS task_state
+          `SELECT p.task_id, p.url, p.nudged_head, p.nudges, t.state AS task_state
            FROM pull_requests p JOIN tasks t ON t.id = p.task_id WHERE p.id = ? AND p.state = 'open'`,
         )
         .get(pullRequestId) as
-        | { task_id: number; nudged_head: string | null; nudges: number; task_state: TaskState }
+        | { task_id: number; url: string; nudged_head: string | null; nudges: number; task_state: TaskState }
         | undefined;
       if (pr === undefined) return { nudged: false, reason: "not-waiting" };
       if (pr.nudged_head === head) return { nudged: false, reason: "already-nudged" };
-      if (pr.nudges >= MAX_CI_NUDGES) return { nudged: false, reason: "limit-reached" };
+      if (pr.nudges >= ciNudgeLimit(db, pr.url)) return { nudged: false, reason: "limit-reached" };
       const ask =
         pr.task_state === "attention"
           ? (db
