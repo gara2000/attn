@@ -1,7 +1,7 @@
 // The one reading of the table of processes: owner, start time and command line, without `ps`.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
-import { processInfo } from "../src/daemon/processes.js";
+import { isDaemonProcess, processInfo } from "../src/core/processes.js";
 
 const GONE = 2147483646;
 let children: ChildProcess[] = [];
@@ -58,5 +58,32 @@ describe("processInfo", () => {
       expect(Math.abs(Date.parse(info.startedAt) - ps.startedAt)).toBeLessThanOrEqual(1000); // Linux: ps rounds its own way
     }
     expect(processInfo(process.pid)!.command).toBe(fromPs(process.pid)!.command);
+  });
+});
+
+describe("isDaemonProcess", () => {
+  const started = Date.parse("2026-12-01T10:00:00.000Z");
+  const mine = () => ({ uid: process.getuid!(), startedAt: new Date(started).toISOString(), command: "node" });
+
+  it("takes a process of this user started no later than the file, give or take a minute", () => {
+    expect(isDaemonProcess(42, started + 3600_000, mine)).toBe(true);
+    expect(isDaemonProcess(42, started - 59_000, mine)).toBe(true);
+    expect(isDaemonProcess(42, started - 61_000, mine)).toBe(false);
+  });
+
+  it("takes no process of another user, and none that is gone", () => {
+    expect(isDaemonProcess(42, started, () => ({ ...mine(), uid: process.getuid!() + 1 }))).toBe(false);
+    expect(isDaemonProcess(42, started, () => undefined)).toBe(false);
+  });
+
+  it("checks only the owner when the file says no time", () => {
+    expect(isDaemonProcess(42, NaN, mine)).toBe(true);
+  });
+
+  it("believes the file when the table of processes cannot be read", () => {
+    const unreadable = () => {
+      throw new Error("cannot look at running processes");
+    };
+    expect(isDaemonProcess(42, started, unreadable)).toBe(true);
   });
 });

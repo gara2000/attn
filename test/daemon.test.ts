@@ -39,6 +39,7 @@ import { ASK_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
 import { CHANNEL_ARGS } from "../src/daemon/channel.js";
 import { firstLine } from "../src/daemon/notify.js";
 import { answerQuestion, askRows, TWO_DECISIONS } from "./asks.js";
+import { removeHome } from "./remove-home.js";
 import { agentInstructions } from "../src/daemon/instructions.js";
 import { assembleRoutine, type Block, type Routine } from "../src/daemon/instructions/assemble.js";
 import { AGENT_INSTRUCTIONS } from "../src/daemon/instructions/base.js";
@@ -119,7 +120,7 @@ afterEach(async () => {
   process.env.ATTN_KEEP_AWAKE = "off";
   for (const k of ENV_KEYS) delete process.env[k];
   process.env.ATTN_GH_BIN = FAKE_GH_BIN;
-  rmSync(home, { recursive: true, force: true });
+  removeHome(home);
 });
 
 // One agent at a time unless a test says otherwise: most tests here are about one

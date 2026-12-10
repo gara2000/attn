@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
@@ -78,7 +79,7 @@ import {
 import { env } from "../core/env.js";
 import { type DaemonInfo, isAlive, pagePortFrom, removeDaemonInfo, writeDaemonInfo } from "./control.js";
 import type { PageListener } from "./page.js";
-import { processInfo } from "./processes.js";
+import { isDaemonProcess, processInfo } from "../core/processes.js";
 import { removeEntry, writeEntry } from "./registry.js";
 import {
   addDetachedWorktree,
@@ -163,8 +164,9 @@ function claimPidFile(path: string): number | undefined {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
     }
     const pid = Number.parseInt(readFileSync(path, "utf8"), 10);
-    if (Number.isInteger(pid) && pid > 0 && isAlive(pid)) return pid;
-    rmSync(path, { force: true }); // stale: the process is gone
+    // The file's time is when its daemon wrote it: a pid given away since is a younger process.
+    if (Number.isInteger(pid) && pid > 0 && isAlive(pid) && isDaemonProcess(pid, statSync(path).mtimeMs)) return pid;
+    rmSync(path, { force: true }); // stale: the process is gone, or the pid is another's now
   }
   throw new Error(`Could not take ${path}`);
 }

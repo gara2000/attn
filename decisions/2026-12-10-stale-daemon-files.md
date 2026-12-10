@@ -1,0 +1,1 @@
+- 2026-12-10 — A `daemon.json` or `daemon.pid` is believed only when the process with its pid is the user's and started no later than the file says (with 60 s to spare), and a stale `daemon.json` is ignored rather than removed: a reused pid is always a younger process, no file format changes, and a reader deleting could remove a starting daemon's file.
