@@ -46,6 +46,10 @@ export interface Task {
   type: string;
   /** Its GitHub repository, `owner/repo` in lower case, once the daemon has started it in one; else null. */
   repository: string | null;
+  /** The permission level recorded at its first start; null before, and for a task started before levels were recorded (it runs at full). */
+  permissions: "confined" | "full" | null;
+  /** Whether its agent has ever been started. */
+  started: boolean;
 }
 
 // Ordered schema steps. PRAGMA user_version records how many have been applied.
@@ -474,11 +478,15 @@ const MIGRATIONS: string[] = [
   // then, and when the task's directory has no GitHub remote.
   `ALTER TABLE tasks ADD COLUMN repository TEXT
      CHECK (repository IS NULL OR (length(repository) > 0 AND repository = lower(repository)))`,
+  // The permission level a task's agent runs at (ADR 0013, decision 12): recorded by the
+  // daemon at the task's first start, and used by every later run. NULL until then, and
+  // for a task that started before this step, which keeps full permissions.
+  `ALTER TABLE tasks ADD COLUMN permissions TEXT CHECK (permissions IS NULL OR permissions IN ('confined','full'))`,
 ];
 
 /**
- * The data directory: ATTN_HOME (else SWITCH_HOME), else ~/.attn, or an existing
- * ~/.switch used in place when there is no ~/.attn.
+ * The data directory: ATTN_HOME, else ~/.attn, or an existing ~/.switch used in place
+ * when there is no ~/.attn, until `attn move-store` moves it (src/core/old-store.ts).
  */
 export function attnHome(vars: NodeJS.ProcessEnv = process.env, home = homedir()): string {
   return env("HOME", vars) || newOrOld(home, ".attn", ".switch");
@@ -487,17 +495,15 @@ export function attnHome(vars: NodeJS.ProcessEnv = process.env, home = homedir()
 /**
  * The file that makes a directory an agent's home: the daemon gives each agent a
  * directory holding it as its ATTN_HOME, and the CLI refuses to work in one, so an
- * agent cannot change the live data (agents use the MCP tools). The old name, written
- * by a daemon of a build from before the rename, is recognised too.
+ * agent cannot change the live data (agents use the MCP tools).
  */
 export const AGENT_HOME_MARKER = ".attn-agent-home";
-const OLD_AGENT_HOME_MARKER = ".switch-agent-home";
 
 export function isAgentHome(home: string): boolean {
-  return existsSync(join(home, AGENT_HOME_MARKER)) || existsSync(join(home, OLD_AGENT_HOME_MARKER));
+  return existsSync(join(home, AGENT_HOME_MARKER));
 }
 
-/** The database file in `home`: attn.db, or an existing switch.db used in place when there is no attn.db. */
+/** The database file in `home`: attn.db, or an existing switch.db used in place when there is no attn.db, until `attn move-store`. */
 export function databasePath(home: string): string {
   return newOrOld(home, "attn.db", "switch.db");
 }
@@ -660,6 +666,8 @@ interface TaskRow {
   triage: number;
   type: string;
   repository: string | null;
+  permissions: "confined" | "full" | null;
+  started_at: string | null;
 }
 
 // The current time as SQL, in the form every timestamp column uses.
@@ -678,7 +686,7 @@ const CLAIM = `${setState("'doing'")}, started_at = COALESCE(started_at, ${NOW})
 // RETURNING. `project_id` is unqualified: projects has no such column, so it
 // names the outer task's.
 const COLUMNS =
-  "id, title, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, created_by, triage, type, state_since, repository, " +
+  "id, title, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, created_by, triage, type, state_since, repository, permissions, started_at, " +
   "(SELECT p.name FROM projects p WHERE p.id = project_id) AS project";
 
 function toTask(r: TaskRow): Task {
@@ -700,6 +708,9 @@ function toTask(r: TaskRow): Task {
     type: r.type,
     stateSince: r.state_since,
     repository: r.repository,
+    permissions: r.permissions,
+    // started_at is NULL for tasks started before it was recorded; those have a session.
+    started: r.started_at !== null || r.session_id !== null,
   };
 }
 
@@ -1836,6 +1847,11 @@ export function recordWorktree(db: DatabaseSync, id: number, worktree: string, b
 
 // Record the GitHub repository the daemon found the task's directory in (`owner/repo`,
 // in lower case: `repositoryName` in settings.ts).
+/** Record the permission level a task's first start runs at; never changed after. */
+export function recordPermissions(db: DatabaseSync, id: number, level: "confined" | "full"): void {
+  db.prepare("UPDATE tasks SET permissions = ? WHERE id = ? AND permissions IS NULL").run(level, id);
+}
+
 export function recordRepository(db: DatabaseSync, id: number, repository: string): void {
   db.prepare("UPDATE tasks SET repository = ? WHERE id = ?").run(repository, id);
 }

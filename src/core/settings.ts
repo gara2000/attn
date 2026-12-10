@@ -9,6 +9,8 @@
 // (`repositoryFromRemote`); a pull request's is read from its link.
 
 import type { DatabaseSync } from "node:sqlite";
+import { homedir } from "node:os";
+import { posix } from "node:path";
 import { TASK_TYPES } from "./task-types.js";
 import { env } from "./env.js";
 import { UnknownProjectError } from "./index.js";
@@ -19,8 +21,10 @@ export type SettingLevel = "user" | "repository" | "project";
 /**
  * The kinds of value. `text`: one line, not blank, kept trimmed. `number`: a whole number
  * within the option's `range`. `onoff`: typed and shown `on` or `off`, stored as a boolean.
- * `choice`: one of the option's `choices`, kept as typed.
- * `list`: one or more of the option's `choices`, typed and shown comma-separated, stored as an array in the list's order.
+ * `choice`: one of the option's `choices`, kept as typed. `list`, stored as an array, in one
+ * of two forms: with `choices`, one or more of them, typed and shown comma-separated, kept in
+ * their order; with `entries`, `config set` adds one entry and `config unset` removes
+ * one or clears the level's list, and the lists of every level that applies add up.
  */
 export type SettingKind = "text" | "number" | "onoff" | "choice" | "list";
 
@@ -33,8 +37,12 @@ export interface SettingOption {
   kind: SettingKind;
   /** For a `number`: its lowest and highest value. */
   range?: { min: number; max: number };
-  /** For a `choice`: the values it takes, the default among them; for a `list`: the values that can be listed, in the order they are stored and shown. */
+  /** For a `choice`: the values it takes, the default among them; for a `list` without `entries`: the values that can be listed, in the order they are stored and shown. */
   choices?: readonly string[];
+  /** For a `list` of entries: what one entry is (`checkEntry`), and whether the paths are written to (criterion 6 of business#175). */
+  entries?: { kind: "host" | "path"; writable?: boolean };
+  /** A value that is set only once its warning has been confirmed (`setSetting`'s `confirmed`). */
+  confirm?: { value: SettingStored; warning: string };
   /** What acts when the value is set nowhere; null: nothing attn chooses (`defaultText` says what then). */
   default: SettingStored | null;
   /** How the default is shown when it is null. */
@@ -56,6 +64,13 @@ export const NOTIFY_EVENTS = ["ask", "failure", "dismissal"] as const;
 export type NotifyEvent = (typeof NOTIFY_EVENTS)[number];
 
 const MODEL_DEFAULT = "Claude Code's default";
+
+/** What is said before full permissions are set, and confirmed (ADR 0013, decision 14); the page shows the same words. */
+export const FULL_PERMISSIONS_WARNING =
+  "Full permissions: agents run Claude Code with every permission check off and no sandbox. An agent can read, change and delete any file your account can, run any command, reach any host, and use every credential on this machine (SSH keys, cloud logins, your GitHub login). A page or an issue it reads can make it do so. Set it only where that is acceptable.";
+
+/** The permission levels an agent runs at (ADR 0013, decision 10). */
+export type PermissionLevel = "confined" | "full";
 
 /** Every option, in the order lists show them. */
 export const SETTING_OPTIONS: readonly SettingOption[] = [
@@ -135,6 +150,43 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     levels: ["user"],
     about: "Which end of a task page's conversation comes first",
   },
+  {
+    key: "permissions",
+    kind: "choice",
+    choices: ["confined", "full"],
+    default: "confined",
+    defaultText: "confined",
+    levels: ["user", "repository", "project"],
+    confirm: { value: "full", warning: FULL_PERMISSIONS_WARNING },
+    about: "How agents run: confined to their task's worktree, or with full permissions",
+  },
+  {
+    key: "permissions.hosts",
+    kind: "list",
+    entries: { kind: "host" },
+    default: [],
+    defaultText: "none added",
+    levels: ["user", "repository", "project"],
+    about: "Hosts a confined agent's commands can reach, besides the built-in list; config set adds one",
+  },
+  {
+    key: "permissions.read",
+    kind: "list",
+    entries: { kind: "path" },
+    default: [],
+    defaultText: "none added",
+    levels: ["user", "repository", "project"],
+    about: "Paths a confined agent can read outside its worktree, besides the built-in list; config set adds one",
+  },
+  {
+    key: "permissions.write",
+    kind: "list",
+    entries: { kind: "path", writable: true },
+    default: [],
+    defaultText: "none added",
+    levels: ["user", "repository", "project"],
+    about: "Paths a confined agent can write (and read) outside its worktree, besides the built-in list; config set adds one",
+  },
 ];
 
 /** The environment variables options read, by name. */
@@ -144,7 +196,6 @@ export const SETTING_VARIABLES: readonly string[] = SETTING_OPTIONS.flatMap((o) 
 export function settingVariables(vars: NodeJS.ProcessEnv): Record<string, string> {
   const found: Record<string, string> = {};
   for (const name of SETTING_VARIABLES) {
-    // ATTN_<x>, else the old SWITCH_<x> (src/core/env.ts).
     const value = env(name.replace(/^ATTN_/, ""), vars);
     if (value !== undefined && value.trim() !== "") found[name] = value.trim();
   }
@@ -204,6 +255,7 @@ export function checkValue(option: SettingOption, text: string): SettingStored {
       return value;
     }
     case "list": {
+      if (option.entries !== undefined) return [checkEntry(option, value)];
       const given = value.split(",").map((c) => c.trim());
       const bad = given.find((c) => !option.choices!.includes(c));
       if (bad !== undefined) {
@@ -212,6 +264,65 @@ export function checkValue(option: SettingOption, text: string): SettingStored {
       return option.choices!.filter((c) => given.includes(c));
     }
   }
+}
+
+// A host as Claude Code's allowedDomains takes it: a name of letters, digits and dashes
+// in dot-separated labels, or `*.` before one, optionally with a port.
+const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+const HOST = new RegExp(`^(\\*\\.)?${LABEL}(?:\\.${LABEL})*(?::(\\d{1,5}))?$`);
+
+/**
+ * Paths Claude Code keeps unwritable whatever `allowWrite` says (doc 158, section 9;
+ * Claude Code's sandboxing docs, "Protected paths"), each as a test on the path's
+ * segments: its own configuration, a repository's hooks and configuration.
+ */
+const PROTECTED: readonly ((segments: readonly string[], home: boolean) => boolean)[] = [
+  (s, home) => home && (s[0] === ".claude" || s[0] === ".claude.json"),
+  (s) => s.includes(".mcp.json"),
+  (s) => s.some((x, i) => x === ".claude" && /^(settings(\.local)?\.json|skills|agents|commands|hooks)$/.test(s[i + 1] ?? "")),
+  (s) => s.some((x, i) => x === ".git" && (s[i + 1] === "hooks" || s[i + 1] === "config")),
+];
+
+/** The macOS keychain: never opened to a confined agent, whatever is set (ADR 0013, decision 17). */
+export const KEYCHAIN = /(^|\/)Library\/Keychains(\/|$)/;
+
+/**
+ * One entry of a list, checked and as stored. A host: a name or `*.name`, optionally
+ * with `:port`, in lower case. A path: absolute or under the home as `~/…`, without `..`,
+ * without a trailing `/`; never the keychain, and, to write, never a path Claude Code
+ * keeps protected. Throws SettingValueError with one line.
+ */
+export function checkEntry(option: SettingOption, text: string): string {
+  const value = text.trim();
+  if (option.entries?.kind === "host") {
+    const host = value.toLowerCase();
+    const m = HOST.exec(host);
+    const port = m?.[2] === undefined ? undefined : Number(m[2]);
+    if (m === null || (port !== undefined && (port < 1 || port > 65535))) {
+      throw new SettingValueError(option, `takes a host name, *.name, or either with :port (e.g. example.com, *.example.com, example.com:8443), not "${value}".`);
+    }
+    return host;
+  }
+  const home = value.startsWith("~/");
+  if (!home && !value.startsWith("/")) {
+    throw new SettingValueError(option, `takes a path that is absolute or starts with ~/, not "${value}".`);
+  }
+  const rest = home ? value.slice(2) : value;
+  const segments = rest.split("/").filter((s) => s !== "" && s !== ".");
+  if (segments.includes("..")) throw new SettingValueError(option, `takes a path without .., not "${value}".`);
+  if (segments.length === 0) throw new SettingValueError(option, `takes a path below ${home ? "the home" : "/"}, not "${value}": it would open all of it.`);
+  const path = home ? `~/${segments.join("/")}` : posix.join("/", ...segments);
+  // The same path seen from the home, for the protections that hold there.
+  const homeSegments = homedir().split("/").filter((s) => s !== "");
+  const underHome = home || (homeSegments.length > 0 && homeSegments.every((s, i) => segments[i] === s));
+  const fromHome = home ? segments : underHome ? segments.slice(homeSegments.length) : segments;
+  if (KEYCHAIN.test(path)) {
+    throw new SettingValueError(option, `cannot hold the keychain (${path}): it is never opened to a confined agent, since it holds Claude Code's own login (ADR 0013, decision 17).`);
+  }
+  if (option.entries?.writable === true && PROTECTED.some((test) => test(fromHome, underHome))) {
+    throw new SettingValueError(option, `cannot hold ${path}: Claude Code keeps it unwritable whatever is allowed (its own settings and .claude directories, .mcp.json, a repository's .git/hooks and .git/config).`);
+  }
+  return path;
 }
 
 /** Whether a value read from the store is of the option's kind (a row written by hand may not be). */
@@ -226,6 +337,7 @@ function fits(option: SettingOption, value: unknown): value is SettingStored {
     case "choice":
       return typeof value === "string" && (option.choices ?? []).includes(value);
     case "list":
+      if (option.entries !== undefined) return Array.isArray(value) && value.every((e) => typeof e === "string");
       return (
         Array.isArray(value) &&
         value.length > 0 &&
@@ -330,8 +442,11 @@ export function originText(origin: SettingOrigin, key?: string): string {
 /** How a value is shown: itself, or what its default means. */
 export function valueText(option: SettingOption, value: SettingStored | null): string {
   if (value === null) return option.defaultText;
-  if (option.kind === "onoff") return value ? "on" : "off";
-  return Array.isArray(value) ? value.join(",") : String(value);
+  if (Array.isArray(value)) {
+    if (option.entries === undefined) return value.join(",");
+    return value.length === 0 ? option.defaultText : value.join(", ");
+  }
+  return option.kind === "onoff" ? (value ? "on" : "off") : String(value);
 }
 
 function projectId(db: DatabaseSync, name: string): number {
@@ -375,29 +490,115 @@ function stored(db: DatabaseSync, key: string, at: Target): SettingStored | unde
   return fits(settingOption(key), value) ? value : undefined;
 }
 
+/** A value that needs its warning confirmed was set without the confirmation (ADR 0013, m8). */
+export class ConfirmationNeededError extends Error {
+  constructor(
+    readonly option: SettingOption,
+    readonly warning: string,
+  ) {
+    super(`${option.key} ${valueText(option, option.confirm!.value)} needs a confirmation: ${warning}`);
+    this.name = "ConfirmationNeededError";
+  }
+}
+
+/** Whether setting `text` for `key` needs its warning confirmed: the warning, or undefined. Throws as `setSetting` does for an unknown key or a bad value. */
+export function confirmationFor(key: string, text: string): string | undefined {
+  const option = settingOption(key);
+  if (option.confirm === undefined) return undefined;
+  return checkValue(option, text) === option.confirm.value ? option.confirm.warning : undefined;
+}
+
 /**
  * Set an option's value at a place. Refuses an unknown key (UnknownSettingError), a
  * level the option does not have (SettingLevelError), a value of the wrong kind
  * (SettingValueError), an unknown project (UnknownProjectError) and a repository that
- * is no `owner/repo` (RepositoryNameError). Returns the value stored.
+ * is no `owner/repo` (RepositoryNameError). A value whose warning must be confirmed
+ * (full permissions) is refused unless the caller says it was (`confirmed`), with
+ * ConfirmationNeededError: each caller asks in its own way, and none can skip it.
+ * Returns the value stored.
  */
-export function setSetting(db: DatabaseSync, key: string, text: string, place: SettingPlace): SettingStored {
+export function setSetting(
+  db: DatabaseSync,
+  key: string,
+  text: string,
+  place: SettingPlace,
+  options: { confirmed?: boolean } = {},
+): SettingStored {
   const option = settingOption(key);
   checkLevel(option, place.level);
   const value = checkValue(option, text);
   const at = target(db, place);
+  if (option.confirm !== undefined && value === option.confirm.value && options.confirmed !== true) {
+    throw new ConfirmationNeededError(option, option.confirm.warning);
+  }
+  if (option.entries !== undefined) {
+    // A list's `set` adds its one entry to the level's list, which keeps the others.
+    const entry = (value as string[])[0]!;
+    const list = (stored(db, key, at) as string[] | undefined) ?? [];
+    if (list.includes(entry)) throw new EntryPresentError(option, entry);
+    write(db, at, key, [...list, entry]);
+    return [...list, entry];
+  }
+  write(db, at, key, value);
+  return value;
+}
+
+function write(db: DatabaseSync, at: Target, key: string, value: SettingStored): void {
   db.prepare(
     `INSERT INTO settings (level, project_id, repository, key, value) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
   ).run(at.level, at.projectId, at.repository, key, JSON.stringify(value));
-  return value;
 }
 
-/** Remove an option's value at a place; false when none was set there. Refuses as `setSetting` does. */
-export function unsetSetting(db: DatabaseSync, key: string, place: SettingPlace): boolean {
+/** A list's entry set again where it already is: nothing is added. */
+export class EntryPresentError extends Error {
+  constructor(
+    readonly option: SettingOption,
+    readonly entry: string,
+  ) {
+    super(`${option.key} already holds ${entry} at this level: nothing added.`);
+    this.name = "EntryPresentError";
+  }
+}
+
+/** A list's entry to remove that the level's list does not hold. */
+export class EntryAbsentError extends Error {
+  constructor(
+    readonly option: SettingOption,
+    readonly entry: string,
+  ) {
+    super(`${option.key} does not hold ${entry} at this level: nothing removed.`);
+    this.name = "EntryAbsentError";
+  }
+}
+
+/**
+ * Remove an option's value at a place; false when none was set there. Refuses as
+ * `setSetting` does. For a list, `entry` removes that one entry (EntryAbsentError when
+ * the level's list does not hold it), the row going with the last one; without it, the
+ * level's whole list goes. Only a list takes an entry (SettingValueError).
+ */
+export function unsetSetting(db: DatabaseSync, key: string, place: SettingPlace, entry?: string): boolean {
   const option = settingOption(key);
   checkLevel(option, place.level);
   const at = target(db, place);
+  if (entry !== undefined) {
+    if (option.entries === undefined) throw new SettingValueError(option, "is one value: unset it without naming an entry.");
+    // Read back as it was stored: a host in lower case, a path as checkEntry writes it.
+    let wanted = entry.trim();
+    try {
+      wanted = checkEntry({ ...option, entries: option.entries && { kind: option.entries.kind } }, entry);
+    } catch {
+      // Not a valid entry: compared as typed, so a row written by hand can still be removed.
+    }
+    const list = (stored(db, key, at) as string[] | undefined) ?? [];
+    if (!list.includes(wanted)) throw new EntryAbsentError(option, wanted);
+    const left = list.filter((e) => e !== wanted);
+    if (left.length > 0) {
+      write(db, at, key, left);
+      return true;
+    }
+  }
   const result = db
     .prepare("DELETE FROM settings WHERE level = ? AND key = ? AND project_id IS ? AND repository IS ?")
     .run(at.level, key, at.projectId, at.repository);
@@ -450,6 +651,10 @@ export function settingValue(
   variables: Record<string, string> = {},
 ): SettingValue {
   const option = settingOption(key);
+  if (option.entries !== undefined) {
+    const entries = listEntries(db, key, at);
+    return { value: entries.map((e) => e.entry), origin: entries[0]?.origin ?? DEFAULT_ORIGIN };
+  }
   if ("task" in at) {
     const { task } = at;
     if (key === "model" && task.model !== null) return { value: task.model, origin: { kind: "task" } };
@@ -481,6 +686,66 @@ export function settingValue(
   return userValue(db, option, variables) ?? { value: option.default, origin: DEFAULT_ORIGIN };
 }
 
+/** One entry of a list that acts, and the level it comes from. */
+export interface ListEntry {
+  entry: string;
+  origin: SettingOrigin;
+}
+
+/**
+ * The entries of a list option that act, each with the level it comes from (ADR 0013,
+ * decision 11: lists add up, a repository's never replacing the user's). For a task:
+ * its repository's, its project's, the user's, in that order, without repeats; at a
+ * repository or a project: its own, then the user's; for the user: the user's. The
+ * built-in lists are not among them: they are the daemon's (`src/daemon/confinement.ts`).
+ */
+export function listEntries(db: DatabaseSync, key: string, at: SettingPlace | { task: SettingTask }): ListEntry[] {
+  const option = settingOption(key);
+  if (option.entries === undefined) throw new SettingValueError(option, "is not a list.");
+  const levels: { target: Target; origin: SettingOrigin }[] = [];
+  if ("task" in at) {
+    const { task } = at;
+    if (task.repository !== null) {
+      levels.push({ target: { level: "repository", projectId: null, repository: task.repository }, origin: { kind: "repository", repository: task.repository } });
+    }
+    levels.push({ target: { level: "project", projectId: projectId(db, task.project), repository: null }, origin: { kind: "project", project: task.project } });
+  } else {
+    checkLevel(option, at.level);
+    const place = target(db, at);
+    if (at.level === "repository") levels.push({ target: place, origin: { kind: "repository", repository: place.repository! } });
+    if (at.level === "project") levels.push({ target: place, origin: { kind: "project", project: at.project } });
+  }
+  levels.push({ target: USER, origin: { kind: "user", key } });
+  const found: ListEntry[] = [];
+  for (const { target: t, origin } of levels) {
+    for (const entry of (stored(db, key, t) as string[] | undefined) ?? []) {
+      if (!found.some((f) => f.entry === entry)) found.push({ entry, origin });
+    }
+  }
+  return found;
+}
+
+/** What a task's confined run adds to the built-in lists: each list's entries, with where each comes from. */
+export interface AddedPermissions {
+  hosts: ListEntry[];
+  read: ListEntry[];
+  write: ListEntry[];
+}
+
+/** The entries of `permissions.hosts`, `permissions.read` and `permissions.write` that act for a task, read at each run (ADR 0013, m4). */
+export function addedPermissions(db: DatabaseSync, task: SettingTask): AddedPermissions {
+  return {
+    hosts: listEntries(db, "permissions.hosts", { task }),
+    read: listEntries(db, "permissions.read", { task }),
+    write: listEntries(db, "permissions.write", { task }),
+  };
+}
+
+/** How `task show` and `config get` show entries: `example.com (user), x.dev (project demo)`. */
+export function entriesText(entries: readonly ListEntry[]): string {
+  return entries.map((e) => `${e.entry} (${originText(e.origin)})`).join(", ");
+}
+
 /** Every option of a level, with the value that acts there and where it comes from. */
 export function listSettings(
   db: DatabaseSync,
@@ -495,7 +760,7 @@ export function listSettings(
 }
 
 /**
- * The repositories Switch has seen, sorted by name: recorded on a task, in a GitHub pull
+ * The repositories attn has seen, sorted by name: recorded on a task, in a GitHub pull
  * request's link, or with a setting. For the Settings screen's level picker.
  */
 export function listRepositories(db: DatabaseSync): string[] {
@@ -512,4 +777,34 @@ export function listRepositories(db: DatabaseSync): string[] {
     if (name !== undefined) names.add(name);
   }
   return [...names].sort();
+}
+
+/** The level a task runs at, and why: recorded at its first start, kept from before levels were recorded, or the setting it would start with. */
+export interface TaskPermissions {
+  level: PermissionLevel;
+  /** `recorded`: its first start's; `before`: it started before confinement, so full; else where the setting comes from. */
+  source: { kind: "recorded" } | { kind: "before" } | { kind: "setting"; origin: SettingOrigin };
+}
+
+/**
+ * The permission level of a task (ADR 0013, decision 7 and m4, m6), the one rule: the
+ * level recorded at its first start; full for a task that started before levels were
+ * recorded; else, not started yet, the setting it would start with (settingValue's order).
+ */
+export function taskPermissions(
+  db: DatabaseSync,
+  task: SettingTask & { permissions: PermissionLevel | null; started: boolean },
+  variables: Record<string, string> = {},
+): TaskPermissions {
+  if (task.permissions !== null) return { level: task.permissions, source: { kind: "recorded" } };
+  if (task.started) return { level: "full", source: { kind: "before" } };
+  const setting = settingValue(db, "permissions", { task }, variables);
+  return { level: setting.value as PermissionLevel, source: { kind: "setting", origin: setting.origin } };
+}
+
+/** How `task show` says it: `confined`, `full (started before confinement)`, `full (project demo)`. */
+export function permissionsText(p: TaskPermissions): string {
+  if (p.source.kind === "before") return `${p.level} (started before confinement)`;
+  if (p.source.kind === "setting" && p.source.origin.kind !== "default") return `${p.level} (${originText(p.source.origin, "permissions")})`;
+  return p.level;
 }

@@ -320,6 +320,12 @@ describe("page listener", () => {
     expect((await send("", { key: "nope", value: "x" })).status).toBe(400);
     expect((await send("/reset", { key: "page.conversation-order" })).body).toMatchObject({ value: "newest", stored: false });
     expect(await order()).toMatchObject({ value: "newest", origin: "default" });
+    // A list: a value adds one entry, an entry already there is refused, reset clears the user's list.
+    expect((await send("", { key: "permissions.hosts", value: "example.com" })).body).toMatchObject({ kind: "list", value: ["example.com"], shown: "example.com" });
+    expect((await send("", { key: "permissions.hosts", value: "x.dev" })).body).toMatchObject({ value: ["example.com", "x.dev"] });
+    expect((await send("", { key: "permissions.hosts", value: "x.dev" })).status).toBe(400);
+    expect((await send("", { key: "permissions.hosts", value: "https://x.dev" })).status).toBe(400);
+    expect((await send("/reset", { key: "permissions.hosts" })).body).toMatchObject({ value: [], shown: "none added", stored: false });
   });
 
   it("writes the page's address to daemon.json", async () => {
@@ -453,8 +459,8 @@ describe("page listener", () => {
     expect(pagePortFrom()).toBe(DEFAULT_PAGE_PORT);
     expect(DEFAULT_PAGE_PORT).toBe(4747);
     expect(pagePortFrom("")).toBe(4747);
-    process.env.SWITCH_PORT = "4899"; // the old name, read when ATTN_PORT is not set
-    expect(pagePortFrom()).toBe(4899);
+    process.env.SWITCH_PORT = "4899"; // the old name is not read
+    expect(pagePortFrom()).toBe(4747);
     delete process.env.SWITCH_PORT;
     expect(pagePortFrom("4899")).toBe(4899);
     expect(pagePortFrom("0")).toBe(0);

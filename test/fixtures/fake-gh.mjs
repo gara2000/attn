@@ -29,6 +29,47 @@ if (args[0] === "auth" && args[1] === "status") {
   process.exit(0);
 }
 
+// The token a confined agent is given (src/daemon/github.ts, ghToken): logged out, it fails as gh does.
+//   FAKE_GH_TOKEN   the token printed (default gho_faketoken)
+if (args[0] === "auth" && args[1] === "token") {
+  if (process.env.FAKE_GH_LOGGED_OUT !== undefined) {
+    process.stderr.write("no oauth token found for github.com\n");
+    process.exit(1);
+  }
+  process.stdout.write(`${process.env.FAKE_GH_TOKEN ?? "gho_faketoken"}\n`);
+  process.exit(0);
+}
+
+// A failed job's log (src/daemon/github.ts, failedCheckLog):
+// `run view --job <job> --log-failed -R <owner>/<repo>`, or `run view <run> --log-failed -R …`,
+// answered from the JSON file named by FAKE_GH_LOGS: {"<job or run>": "<log>"} prints the log;
+// {"<job or run>": {"fails": "<line>"}} fails with that line, as gh does when the run's logs expired;
+// an absent key or file fails with "log not found". Logged out (FAKE_GH_LOGGED_OUT), it fails as gh does.
+if (args[0] === "run" && args[1] === "view") {
+  if (process.env.FAKE_GH_LOGGED_OUT !== undefined) {
+    process.stderr.write("To get started with GitHub CLI, please run:  gh auth login\n");
+    process.exit(4);
+  }
+  const key = args[2] === "--job" ? args[3] : args[2];
+  let logs = {};
+  try {
+    logs = JSON.parse(readFileSync(process.env.FAKE_GH_LOGS, "utf8"));
+  } catch {
+    // No file: no log.
+  }
+  const log = logs[key];
+  if (!args.includes("--log-failed") || !args.includes("-R") || log === undefined) {
+    process.stderr.write(`failed to get run log: log not found\n`);
+    process.exit(1);
+  }
+  if (typeof log === "object") {
+    process.stderr.write(`${log.fails}\nsecond line\n`);
+    process.exit(1);
+  }
+  process.stdout.write(log);
+  process.exit(0);
+}
+
 const [pr, view, url, json, fields] = args;
 let state;
 let states = {};

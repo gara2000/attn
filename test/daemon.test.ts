@@ -30,8 +30,11 @@ import {
   type Task,
   inGitRepository,
   recordWorktree,
+  getTask,
+  type SettingPlace,
 } from "../src/core/index.js";
-import { NO_ASK_RETRIES, startDaemon, type Daemon } from "../src/daemon/index.js";
+import { NO_ASK_RETRIES, SANDBOX_UNAVAILABLE_REASON, startDaemon, type Daemon } from "../src/daemon/index.js";
+import { BUILT_IN_HOSTS } from "../src/daemon/confinement.js";
 import { daemonsDir, readEntry } from "../src/daemon/registry.js";
 import { ASK_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
 import { CHANNEL_ARGS } from "../src/daemon/channel.js";
@@ -56,11 +59,14 @@ import {
   resumePrompt,
   outsideConflictReason,
   OUTSIDE_DIFF_MAX,
+  CONFINED_LINE,
+  subdirectoryLine,
 } from "../src/daemon/messages.js";
 
 const codeRoutine = (branch: string) => assembleRoutine(CODE_ROUTINE, branch);
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
+const FAKE_GH_BIN = join(import.meta.dirname, "fixtures", "fake-gh.mjs");
 const ENV_KEYS = [
   "ATTN_MODEL",
   "ATTN_CLAUDE_BIN",
@@ -80,6 +86,8 @@ const ENV_KEYS = [
   "ATTN_KEEP_AWAKE",
   "ATTN_KEEP_AWAKE_CMD",
   "FAKE_KEEP_AWAKE_RECORD",
+  "FAKE_GH_LOGGED_OUT",
+  "FAKE_GH_TOKEN",
 ];
 
 let home: string;
@@ -101,12 +109,14 @@ beforeEach(() => {
   process.env.FAKE_AGENT_RECORD = record;
   process.env.ATTN_NOTIFY = "off"; // as vitest.config.ts sets it; the notification tests turn it on
   process.env.ATTN_KEEP_AWAKE = "off"; // likewise; the keep-awake tests turn it on
+  process.env.ATTN_GH_BIN = FAKE_GH_BIN; // as vitest.config.ts sets it: a confined launch asks gh for its token
 });
 afterEach(async () => {
   for (const d of daemons) await d.stop();
   process.env.ATTN_NOTIFY = "off";
   process.env.ATTN_KEEP_AWAKE = "off";
   for (const k of ENV_KEYS) delete process.env[k];
+  process.env.ATTN_GH_BIN = FAKE_GH_BIN;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -160,6 +170,12 @@ interface AgentRecord {
   prompt?: string;
   /** On "start", filled in here: the later lines the run took during its turn, in order. */
   messages?: string[];
+  /** On "prompt", filled in here: the prompt held the confined line after the task's text, taken out of `text` (tests of other things compare the task's text). */
+  confinedLine?: boolean;
+  /** On "start": the `--settings` the run was given, parsed. */
+  settings?: unknown;
+  /** On "start": its GH_TOKEN, or null. */
+  ghToken?: string | null;
 }
 const records = (): AgentRecord[] => {
   if (!existsSync(record)) return [];
@@ -174,6 +190,13 @@ const records = (): AgentRecord[] => {
         return [];
       }
     });
+  // A confined run's first prompt ends with the confined line (ADR 0013, m5): kept apart.
+  for (const r of all) {
+    if (r.event === "prompt" && r.text?.includes(`\n\n${CONFINED_LINE}`)) {
+      r.text = r.text.replace(`\n\n${CONFINED_LINE}`, "");
+      r.confinedLine = true;
+    }
+  }
   // The prompt is no longer an argument: it is the first line written to the agent.
   for (const start of all.filter((r) => r.event === "start")) {
     const mine = (event: string) => all.filter((r) => r.event === event && r.pid === start.pid);
@@ -418,7 +441,6 @@ describe("daemon", () => {
     const args = first!.args;
     expect(first!.prompt).toBe("fix the login bug");
     expect(args[args.indexOf("--append-system-prompt") + 1]).toBe(agentInstructions("investigator", null, false));
-    expect(args).not.toContain("--strict-mcp-config");
     const configPath = args[args.indexOf("--mcp-config") + 1]!;
     expect(configPath).toBe(join(home, "runs", "task-1.mcp.json"));
     const config = JSON.parse(first!.mcpConfig!);
@@ -445,8 +467,7 @@ describe("daemon", () => {
     expect(existsSync(agentHome)).toBe(false);
   });
 
-  it("gives the agent each of those variables under its old name too, with the same value, whatever the daemon's own", async () => {
-    // The old `switch` command, still installed beside attn, reads only the old names.
+  it("gives the agent none of those variables under its old name", async () => {
     const names = ["HOME", "DAEMONS_DIR", "PORT", "NOTIFY", "KEEP_AWAKE"];
     for (const name of names) process.env[`SWITCH_${name}`] = `the developer's ${name}`;
     try {
@@ -457,10 +478,11 @@ describe("daemon", () => {
       for (const name of names) delete process.env[`SWITCH_${name}`];
     }
     const { env } = records()[0]!;
-    expect(env!.SWITCH_HOME).toBe(join(home, "runs", "task-1.home"));
+    expect(env!.ATTN_HOME).toBe(join(home, "runs", "task-1.home"));
+    // The daemon's own are passed through as they are, never set to the agent's values.
     for (const name of names) {
       expect(env![`ATTN_${name}`], name).toBeDefined();
-      expect(env![`SWITCH_${name}`], name).toBe(env![`ATTN_${name}`]);
+      expect(env![`SWITCH_${name}`], name).toBe(`the developer's ${name}`);
     }
   });
 
@@ -1109,14 +1131,36 @@ describe("daemon and git worktrees", () => {
     expect(git(repo, "branch", "--show-current")).toBe("feature");
   });
 
-  it("starts in the same subdirectory of the worktree as the task's directory", async () => {
+  it("starts in the same subdirectory of the worktree as the task's directory, at full permissions", async () => {
     repoWithoutRemote();
     mkdirSync(join(repo, "pkg", "app"), { recursive: true });
     commit(repo, "pkg/app/index.js", "");
+    withDb((db) => setSetting(db, "permissions", "full", { level: "user" }, { confirmed: true }));
     addTask("x", join(repo, "pkg", "app"));
     await start();
     await until(settled(1), "task 1 to fail");
     expect(starts()[0]!.cwd).toBe(join(worktreeOf(1), "pkg", "app"));
+    expect(records().find((r) => r.event === "prompt")!.text).toBe("x");
+  });
+
+  it("starts a confined task created in a subdirectory at its worktree's root, where git works, naming the subdirectory in its first prompt", async () => {
+    repoWithoutRemote();
+    mkdirSync(join(repo, "pkg", "app"), { recursive: true });
+    commit(repo, "pkg/app/index.js", "");
+    runs({ ask: "first" }, { ask: "second" });
+    addTask("x", join(repo, "pkg", "app"));
+    await start();
+    await until(waitingOn(1, 1), "task 1 to ask");
+    withDb((db) => answerQuestion(db, 1, "go on"));
+    await until(waitingOn(1, 2), "task 1 to ask again");
+    // Every run, resumed ones included, starts at the root; only the first prompt says where the task is.
+    expect(starts().map((r) => r.cwd)).toEqual([worktreeOf(1), worktreeOf(1)]);
+    const prompts = records().filter((r) => r.event === "prompt");
+    expect(prompts[0]).toMatchObject({ text: `x\n\n${subdirectoryLine("pkg/app")}`, confinedLine: true });
+    expect(prompts[1]!.text).not.toContain(subdirectoryLine("pkg/app"));
+    expect(subdirectoryLine("pkg/app")).toBe(
+      "This task was created in the subdirectory `pkg/app/` of the repository; you start at the repository's root, where git works, so that subdirectory is where the task's work is.",
+    );
   });
 
   it("gives a worktree task both instruction blocks, with its real branch name", async () => {
@@ -1550,7 +1594,7 @@ describe("agent instructions", () => {
     expect(text).toMatch(/\*\*Make it green and mergeable\.\*\* After opening the pull request, and again after every later push, do this before you call `ask`/);
     expect(text).toContain("timeout 1800 gh pr checks <url> --watch");
     expect(text).toContain("30 minutes at most per wait");
-    expect(text).toContain("gh run view <run id> --log-failed");
+    expect(text).toContain("read the failed jobs' logs with the tool `check_log`");
     expect(text).toMatch(/`CONFLICTING`\): merge the base branch in, resolve the conflicts, run the repository's checks, push, and wait again/);
     expect(text).toMatch(/Give up after 3 rounds.*say so in the first line of the ask, with what is failing/);
     expect(text).toContain("no remote, or the pull request has no checks, skip it");
@@ -1772,7 +1816,9 @@ describe("daemon and pull requests", () => {
   };
   const ghCalls = (): string[][] =>
     existsSync(ghRecord)
-      ? readFileSync(ghRecord, "utf8").trim().split("\n").map((l) => JSON.parse(l))
+      ? readFileSync(ghRecord, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[])
+          // A confined agent's token, asked at each launch, is not about pull requests.
+          .filter((a) => !(a[0] === "auth" && a[1] === "token"))
       : [];
   // A task whose agent registered these pull requests, reported, and stopped.
   async function handedBack(...links: string[]): Promise<void> {
@@ -4178,5 +4224,233 @@ describe("the reason of a resolution dismissed for a change outside the conflict
       diff: "+one\n",
     });
     expect(reason.split("\n").slice(2)).toEqual(["+one"]);
+  });
+});
+
+describe("daemon and confinement (ADR 0013, slice C)", () => {
+  const runs = (...plans: object[]) => {
+    process.env.FAKE_AGENT_RUNS = JSON.stringify(plans);
+  };
+  const starts = () => records().filter((r) => r.event === "start");
+  const prompts = () => records().filter((r) => r.event === "prompt");
+  const waitingOn = (id: number, askId: number) => () =>
+    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${id}-${askId})`)) && runsOver();
+  const withDb = <T>(fn: (db: ReturnType<typeof openDatabase>) => T): T => {
+    const db = openDatabase();
+    try {
+      return fn(db);
+    } finally {
+      db.close();
+    }
+  };
+  const setFull = (place: SettingPlace = { level: "user" }) =>
+    withDb((db) => setSetting(db, "permissions", "full", place, { confirmed: true }));
+  const permissionsOf = (id: number) => withDb((db) => getTask(db, id).permissions);
+  // The arguments of today's launch, with full permissions: everything but the two of confinement.
+  const fullArgs = (r: AgentRecord) => [
+    "-p",
+    ...CHANNEL_ARGS,
+    "--dangerously-skip-permissions",
+    "--append-system-prompt",
+    r.args[r.args.indexOf("--append-system-prompt") + 1],
+    "--mcp-config",
+    join(home, "runs", "task-1.mcp.json"),
+    r.args.includes("--resume") ? "--resume" : "--session-id",
+    withDb((db) => getTask(db, 1).sessionId),
+  ];
+  const saved: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    for (const k of ["SSH_AUTH_SOCK", "GH_TOKEN"]) saved[k] = process.env[k];
+    process.env.SSH_AUTH_SOCK = "/tmp/attn-test-agent.sock";
+    delete process.env.GH_TOKEN;
+  });
+  afterEach(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+
+  it("starts an agent confined with nothing set: the settings of doc 158, only attn's tools, gh's token, the line in its prompt", async () => {
+    runs({ ask: "q" });
+    addTask("fix the login bug");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to ask");
+    const [first] = starts();
+    const args = first!.args;
+    // Today's arguments plus two, right after the permission flag, and nothing else changed.
+    const at = args.indexOf("--settings");
+    expect(args.slice(at - 1, at + 3)).toEqual(["--dangerously-skip-permissions", "--settings", args[at + 1], "--strict-mcp-config"]);
+    expect([...args.slice(0, at), ...args.slice(at + 3)]).toEqual(fullArgs(first!));
+    expect(first!.settings).toEqual({
+      sandbox: {
+        enabled: true,
+        failIfUnavailable: true,
+        autoAllowBashIfSandboxed: true,
+        allowUnsandboxedCommands: false,
+        enableWeakerNetworkIsolation: true,
+        network: {
+          strictAllowlist: true,
+          allowLocalBinding: true,
+          allowUnixSockets: ["/tmp/attn-test-agent.sock"],
+          allowedDomains: [...BUILT_IN_HOSTS],
+        },
+        filesystem: { allowWrite: expect.any(Array), allowRead: expect.any(Array) },
+      },
+      permissions: { blockWritesOutsideWorkingDirectories: true, blockReadsOutsideWorkingDirectories: true },
+    });
+    const { allowRead, allowWrite } = (first!.settings as { sandbox: { filesystem: { allowRead: string[]; allowWrite: string[] } } }).sandbox.filesystem;
+    // The agent's own home (R7), writable and readable; every writable path readable; no private key, no keychain.
+    const agentHome = join(home, "runs", "task-1.home");
+    expect(allowWrite).toContain(agentHome);
+    for (const path of allowWrite) expect(allowRead).toContain(path);
+    for (const path of allowRead) {
+      expect(path).not.toMatch(/Library\/Keychains/);
+      expect(path).not.toMatch(/\/\.ssh\/id_[a-z0-9]+$/);
+    }
+    expect(first!.ghToken).toBe("gho_faketoken");
+    expect(prompts()[0]).toMatchObject({ text: "fix the login bug", confinedLine: true });
+    expect(permissionsOf(1)).toBe("confined");
+  });
+
+  it("gives no socket without an SSH agent, and no token when gh is logged out", async () => {
+    delete process.env.SSH_AUTH_SOCK;
+    process.env.FAKE_GH_LOGGED_OUT = "1";
+    runs({ ask: "q" });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to ask");
+    const [first] = starts();
+    expect((first!.settings as { sandbox: { network: { allowUnixSockets: string[] } } }).sandbox.network.allowUnixSockets).toEqual([]);
+    expect(first!.ghToken).toBeNull();
+  });
+
+  it("passes the settings again on a resumed run, keeping the level recorded at the first start whatever is set since", async () => {
+    runs({ ask: "first" }, { ask: "second" });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to ask");
+    setFull();
+    withDb((db) => answerQuestion(db, 1, "go on"));
+    await until(waitingOn(1, 2), "task 1 to ask again");
+    const [first, second] = starts();
+    expect(second!.args).toContain("--resume");
+    expect(second!.args[second!.args.indexOf("--settings") + 1]).toBe(first!.args[first!.args.indexOf("--settings") + 1]);
+    expect(second!.args).toContain("--strict-mcp-config");
+    expect(second!.ghToken).toBe("gho_faketoken");
+    // The confined line is in the first prompt only.
+    expect(prompts().map((p) => p.confinedLine ?? false)).toEqual([true, false]);
+    expect(permissionsOf(1)).toBe("confined");
+  });
+
+  it("reads the added hosts and paths at each run: a host allowed while the task waits on its ask acts when it resumes", async () => {
+    type Net = { sandbox: { network: { allowedDomains: string[] }; filesystem: { allowRead: string[]; allowWrite: string[] } } };
+    withDb((db) => setSetting(db, "permissions.read", "~/.ssh/id_ed25519", { level: "user" }));
+    runs({ ask: "may I reach example.com?" }, { ask: "second" });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to ask");
+    withDb((db) => {
+      setSetting(db, "permissions.hosts", "example.com", { level: "project", project: "default" });
+      setSetting(db, "permissions.write", "/srv/scratch", { level: "user" });
+    });
+    withDb((db) => answerQuestion(db, 1, "allowed"));
+    await until(waitingOn(1, 2), "task 1 to ask again");
+    const [first, second] = starts().map((r) => r.settings as Net);
+    expect(first!.sandbox.network.allowedDomains).toEqual([...BUILT_IN_HOSTS]);
+    expect(first!.sandbox.filesystem.allowRead).toContain("~/.ssh/id_ed25519");
+    expect(first!.sandbox.filesystem.allowWrite).not.toContain("/srv/scratch");
+    // The second run: the host added, the path to write writable and readable.
+    expect(second!.sandbox.network.allowedDomains).toEqual([...BUILT_IN_HOSTS, "example.com"]);
+    expect(second!.sandbox.filesystem.allowWrite).toContain("/srv/scratch");
+    expect(second!.sandbox.filesystem.allowRead).toEqual(expect.arrayContaining(["/srv/scratch", "~/.ssh/id_ed25519"]));
+  });
+
+  it("starts an agent at full permissions exactly as before confinement", async () => {
+    setFull();
+    runs({ ask: "first" }, { ask: "second" });
+    addTask("fix the login bug");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to ask");
+    withDb((db) => answerQuestion(db, 1, "go on"));
+    await until(waitingOn(1, 2), "task 1 to ask again");
+    for (const r of starts()) {
+      expect(r.args).toEqual(fullArgs(r));
+      expect(r.settings).toBeUndefined();
+      expect(r.ghToken).toBeNull();
+    }
+    expect(prompts().map((p) => p.confinedLine ?? false)).toEqual([false, false]);
+    expect(prompts()[0]!.text).toBe("fix the login bug");
+    expect(permissionsOf(1)).toBe("full");
+  });
+
+  it("lets a GH_TOKEN of the daemon's own through at full permissions, adding none", async () => {
+    process.env.GH_TOKEN = "the developer's own";
+    setFull();
+    runs({ ask: "q" });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to ask");
+    expect(starts()[0]!.ghToken).toBe("the developer's own");
+  });
+
+  it("takes the level of the task's project or repository, the most specific", async () => {
+    withDb((db) => {
+      addProject(db, "other");
+      createTask(db, "in other", work, "investigator", undefined, "ready", "other");
+      createTask(db, "in default", work, "investigator");
+    });
+    setFull({ level: "project", project: "other" });
+    runs({ ask: "q" }, { ask: "q" });
+    await start();
+    await until(() => waitingOn(1, 1)() && waitingOn(2, 1)(), "both tasks to ask");
+    expect(permissionsOf(1)).toBe("full");
+    expect(permissionsOf(2)).toBe("confined");
+    const [one, two] = starts();
+    expect(one!.args).not.toContain("--settings");
+    expect(two!.args).toContain("--settings");
+  });
+
+  it("runs a task that started before confinement, with no level recorded, at full permissions", async () => {
+    runs({ ask: "q" });
+    addTask("x");
+    // Started by an older daemon: a session, a first start, no level; back in Ready to be resumed.
+    withDb((db) => db.prepare("UPDATE tasks SET session_id = 'old-session', started_at = '2026-12-01T00:00:00.000Z' WHERE id = 1").run());
+    await start();
+    await until(waitingOn(1, 1), "task 1 to ask");
+    const [first] = starts();
+    expect(first!.args).toContain("--resume");
+    expect(first!.args).not.toContain("--settings");
+    expect(first!.ghToken).toBeNull();
+    expect(permissionsOf(1)).toBeNull();
+  });
+
+  for (const [what, text] of [
+    ["an empty", ""],
+    ["a blank", "  "],
+    ["a non-JSON", "settings.json"],
+    ["a sandbox-less", '{"sandbox":{"enabled":false}}'],
+  ] as const) {
+    it(`never launches a confined task with ${what} settings string: the task fails, no agent started`, async () => {
+      addTask("x");
+      const started = await startDaemon({ pollMs: 20, print: (l) => lines.push(l), maxAgents: 1, noAskRetries: 0, confinedSettingsText: () => text });
+      if ("alreadyRunning" in started) throw new Error("daemon already running");
+      daemons.push(started.daemon);
+      await until(settled(1), "task 1 to fail");
+      expect(stateOf(1).failureReason).toMatch(/^confinement: the confined settings (are empty|are not JSON|do not turn the sandbox on); the agent was not started$/);
+      expect(starts()).toEqual([]);
+    });
+  }
+
+  it("fails a confined task whose sandbox cannot start, saying what to install or which setting to choose", async () => {
+    runs({ sandboxUnavailable: true });
+    addTask("x");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe(SANDBOX_UNAVAILABLE_REASON);
+    expect(SANDBOX_UNAVAILABLE_REASON).toMatch(/install bubblewrap and socat, or choose full permissions with attn config set permissions full$/);
+    expect(prompts()).toEqual([]);
+    // Claude Code's own message stays in the task's log.
+    expect(readFileSync(join(home, "logs", "task-1.log"), "utf8")).toContain("Error: sandbox required but unavailable:");
   });
 });

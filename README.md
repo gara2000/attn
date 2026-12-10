@@ -65,8 +65,6 @@ Until you restart, the daemon still runs the build it started with, and attn say
 - `The running daemon (pid 4242) is attn 0.1.0 (abc1234); attn 0.2.0 (def5678) is installed and must upgrade the store first. Run: attn restart`: the new build changes the store's schema, and does not while a daemon runs on it; every command but `attn status`, `attn stop` and `attn restart` refuses until you restart.
 - `This store was written by a newer attn (schema 40; this build knows 37). Upgrade: npm i -g attn@latest`: an older build met a store a newer one has upgraded; it reads and writes nothing.
 
-These guards protect from this build on: uninstall the old `switch` command once you have `attn` (`npm uninstall -g switch`), since it would still open a newer store.
-
 Restarting the daemon needs no retry.
 Stopping it puts the task an agent was working on back to Ready (`Task 4: interrupted, will resume`), and the next start resumes its session, with the same answer if the agent was receiving one.
 The same happens after a crash or `kill -9`: the start line says `N task(s) will resume`, and an agent the dead daemon left running is stopped first.
@@ -82,13 +80,40 @@ To restore a backup: stop the daemon, copy the backup over `attn.db` in the data
 
 ### The old names
 
-Attn was called Switch, and the old names still work for now.
-Each variable `ATTN_X` is read as `SWITCH_X` when `ATTN_X` is not set (`SWITCH_HOME`, `SWITCH_MODEL`, …).
-With no `ATTN_HOME` or `SWITCH_HOME`, the data directory is `~/.attn`, else an existing `~/.switch` used in place; nothing is moved.
+Attn was called Switch.
+The old variables (`SWITCH_HOME`, `SWITCH_MODEL`, …) are no longer read: each one set prints `SWITCH_X is ignored; use ATTN_X.` on stderr, so rename them in your shell profile.
+`SWITCH_HOME` set without `ATTN_HOME` is refused by every command that opens the store, which says the store it would use instead and to set `ATTN_HOME` to the same value; `attn doctor`, `--version`, `--help` and `attn status --all` still run.
+With no `ATTN_HOME`, the data directory is `~/.attn`, else an existing `~/.switch` used in place.
 In it, the database is `attn.db`, else an existing `switch.db`, and backups named `switch-v…` before the rename count among the five kept.
 The list of running daemons is in `~/.local/state/attn/daemons`, else an existing `~/.local/state/switch/daemons`.
+While any of these old paths is used, `attn status` warns: `Warning: attn still uses paths from when it was called Switch: …`.
+`attn move-store` moves them to the new names: the home, the database (with its `-wal` and `-shm`) and the list of daemons, leaving no `daemon.json` of the stopped daemon behind.
+It moves nothing while a daemon runs on the store (`attn stop` first), or while a task has a worktree in `~/.switch`, which git and the agent's Claude Code session know by its path: it lists those tasks with their state.
+An open one is finished or closed first.
+A closed one's worktree is removed by starting the daemon once; one kept for its uncommitted changes is removed with `git worktree remove --force <path>` in its repository.
+Tasks begun before the rename keep their `switch/task-<id>` branch; new tasks get `attn/task-<id>`, in either home.
 
 ## Run it
+
+The quickest first run, in a git repository:
+
+```bash
+cd your-repo
+attn try                        # starts the daemon if needed, creates one task and opens the page on it
+```
+
+`attn try` runs the checks of `attn doctor` (a blocking failure stops it, and `--skip-checks` goes ahead anyway), starts the daemon if none runs, and creates one Ready `investigator` task, "First look at this repository", in the default project.
+Its agent reads the repository, changes nothing, and hands back a doc `Findings` (what the repository is, how to build and test it, three things worth doing next) and asks you to check it.
+`attn try` prints the task's name, the page's address on it and what will happen, then opens the page (`open` on macOS, `xdg-open` on Linux; `--no-open` does not).
+It refuses outside a git repository, and in one with no commit yet (make a first commit and run it again).
+A second `attn try` while its task is open creates nothing, names that task and its page, and says what it is doing: being worked on, waiting for you, or failed with its reason and `attn task retry <n>`.
+`attn` alone, before any store exists, prints a short welcome naming `attn try` and creates nothing.
+The welcome, and `attn try` before it creates its task, say in three lines how agents are confined:
+  - agents run confined to their task's worktree, and cannot write elsewhere or read your private SSH keys, `~/.claude` or your other projects;
+  - they can still reach GitHub with your login and the package registries (npm, PyPI, Go, RubyGems, crates.io), and other hosts are refused;
+  - to change it: `attn config set permissions full`, after a warning you confirm (see "Agents run confined" below).
+`attn doctor` has a `confinement` line: OK where Claude Code's sandbox can start (macOS; Linux with `bubblewrap` and `socat` installed), else a warning naming what to install; it never blocks, and `attn start` does not refuse, because a confined task fails by itself rather than run unconfined.
+It warns too when your user level is set to full permissions (`permissions`), and when no SSH agent runs (`SSH_AUTH_SOCK` unset) while the repository's `origin` is an SSH address: a confined agent then cannot push or sign over SSH.
 
 The commands below use the installed `attn`.
 To try a checkout without installing, use `node dist/cli.js` after `npm run build`.
@@ -628,7 +653,7 @@ A new ask appears within a few seconds; an ask answered from the command line di
 
 When the daemon refuses, the page says why under the box, in the words of the command line (`Ask 3-1 is already answered.`, `An agent is working on task 3; it can be closed once the agent hands it back.`), and what you typed stays.
 
-Answering resumes an agent that runs with full permissions, so the daemon takes these requests only from its own page: a request made by another site, or one that does not say where it comes from, is refused and changes nothing.
+Answering resumes an agent, which may run with full permissions, so the daemon takes these requests only from its own page: a request made by another site, or one that does not say where it comes from, is refused and changes nothing.
 
 ### Projects
 
@@ -801,8 +826,53 @@ Only a Failed task can be retried.
 A retried task runs after tasks with a fresh answer and before tasks never started.
 Attn never retries by itself.
 
-**Warning:** the agent runs with `--dangerously-skip-permissions`, so it has full permissions in the task's directory.
-Create tasks in an empty scratch directory, never in a real project.
+**Agents run confined.** With nothing set, each agent runs inside Claude Code's own sandbox (ADR 0013): its commands and its file tools write only in its task's worktree (or directory), read only that and what attn allows, and reach only GitHub and the package registries.
+What stays readable outside the worktree is worked out by the daemon at each launch: the toolchains on your `PATH`, what SSH needs for the remote (`known_hosts`, your keys' `.pub` files, `~/.ssh/config`), your signing key's `.pub`, `gh`'s configuration, and the package caches it may write (npm's, uv's, Go's, `~/.gem`, `gh`'s), each only when its tool is on `PATH`.
+Never readable: your private keys, the keychain, `~/.attn`, `~/.claude`, your other projects.
+The hosts reached are `github.com` and GitHub's other hosts, `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`, `proxy.golang.org` and `sum.golang.org`, `rubygems.org` and `index.rubygems.org`, and crates.io's three; anything else is refused.
+Only attn's own tools are given to the agent, not your MCP servers.
+`gh` gets your login's token in `GH_TOKEN` (from `gh auth token`), and the SSH agent's socket (`SSH_AUTH_SOCK`) is allowed, so commits, signing, push and pull requests work without the agent reading a key.
+A refused write, read or host is shown in the task's log; the agent is told to ask you for a host or a path it needs, by name.
+A confined task created in a subdirectory of its repository starts at its worktree's root, where git works, and its first prompt names the subdirectory.
+A confined task never runs unconfined: if the sandbox cannot start, the task fails saying what to install (on Linux, `bubblewrap` and `socat`) or which setting to choose.
+`attn task show` says `Permissions: confined` or `Permissions: full`, and `attn task list` marks a task at full permissions with `full permissions`.
+A task keeps the level it first started with; a task started before confinement existed keeps full permissions (`Permissions: full (started before confinement)`).
+To give agents full permissions, set `permissions` to `full` for yourself, a repository or a project ([settings](#settings)): you are shown what that means and asked to type `yes`.
+
+**Allowing a host or a path.** When a confined agent asks for a host or a path, add it to one of three lists, for yourself, a repository (`--repo`) or a project (`--project`), then answer its ask: the lists are read at each run, so the task resumes with it.
+
+```bash
+attn config set permissions.hosts example.com              # ADDS example.com to your list; the others stay
+attn config set permissions.hosts '*.example.com' --project demo   # every name under example.com (not example.com itself)
+attn config set permissions.hosts example.com:8443          # that port only
+attn config set permissions.read ~/data/fixtures            # readable outside the worktree
+attn config set permissions.write ~/.cache/pnpm             # writable, and so readable too
+attn config get permissions.hosts --project demo            # each entry with the level it comes from
+attn config unset permissions.hosts example.com             # removes that one entry
+attn config unset permissions.hosts                         # empties your list
+```
+
+For these three lists `config set` adds one entry, where for every other option it replaces the value; setting an entry already there says so and adds nothing.
+The lists add up: a task gets the built-in list, plus its repository's, its project's and your entries; a repository's list never replaces yours.
+A host is a name or `*.name`, optionally with `:port`; a path is absolute or starts with `~/`; anything else is refused with one line.
+Refused too: the keychain (`Library/Keychains`), which holds Claude Code's own login, to read or to write; and, to write, what Claude Code keeps unwritable whatever is allowed (`~/.claude`, `~/.claude.json`, `.mcp.json`, a `.claude` settings file or its `skills`, `agents`, `commands` and `hooks`, a repository's `.git/hooks` and `.git/config`).
+`attn task show` of a confined task lists what was added for it (`Hosts added: example.com (user)`).
+The built-in lists, which nothing here removes, are those of the paragraph above: GitHub's hosts and the package registries', and the paths worked out from your `PATH`, SSH, `gh` and the caches.
+With no SSH agent running, push over SSH and signing fail; start an agent (`ssh-add`), or let confined agents read the key itself with `attn config set permissions.read ~/.ssh/id_ed25519` (your choice: an agent can then copy the key).
+
+The known limits of confinement:
+
+- The agent can push, and call `gh`, wherever your GitHub login reaches.
+- Inside its worktree it does anything, a force push included: the pull request and its review are the guard.
+- Your own Claude Code hooks, and entries in your own `~/.claude/settings.json`, run or apply outside the confinement.
+- With no SSH agent running it cannot push over SSH or sign commits.
+- No setuid program runs, `ps` among them (attn itself no longer needs it).
+- pnpm does not work confined yet; cargo, yarn and git over HTTPS with a keychain helper are not tried.
+- A machine with only version-manager shims on `PATH` (no install directory) loses its toolchain.
+- The package caches are shared with your own use of the same tools.
+- Checked on macOS with Claude Code 2.1.323 and 2.1.332, not yet on Linux.
+
+Create test tasks in an empty scratch directory all the same.
 Each task's agent output is in `$ATTN_HOME/logs/task-<id>.log` (default `~/.attn/logs`).
 `attn task create --model <name>` picks the model for that task (`opus`, `sonnet`, a full id: passed to Claude Code as written, not checked); without it the model comes from your [settings](#settings), and without one Claude Code's default.
 Every run of a task, including resumes and retries, uses the task's model; `attn task show` prints it (`Model: default` when none is set).
@@ -826,6 +896,8 @@ attn config list --project demo               # model  opus  project demo
 attn config unset model --project demo        # the user's value acts again
 attn config set model opus --repo acme/demo   # Set model to opus for repository acme/demo.
 attn config list --repo acme/demo             # model  opus  repository acme/demo
+attn config set permissions full --project demo  # the warning, then: Type yes to set it:
+attn config set permissions full --yes        # the same for a script, confirmed
 ```
 
 The options:
@@ -836,6 +908,11 @@ The options:
 - `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
 - `page.conversation-order` (for you; `newest` or `oldest`, default `newest`): which end of a task page's conversation comes first.
   It takes one of the choices only, and is refused with them named otherwise.
+- `permissions` (for you, a repository or a project): `confined` or `full`, default `confined`; how a task's agent runs, read when the task first starts, the most specific level winning.
+  Setting `full` prints what it means and asks you to type `yes`; anything else changes nothing; `--yes` confirms for a script, and without a terminal and without `--yes` it is refused.
+  Setting `confined`, and `unset`, ask nothing.
+- `permissions.hosts`, `permissions.read`, `permissions.write` (for you, a repository or a project): lists of hosts a confined agent's commands can reach, and paths it can read and write, besides the built-in ones (see **Allowing a host or a path** under [Watching an agent](#watching-an-agent)).
+  `set` adds one entry, `unset <key> <entry>` removes one, `unset <key>` empties that level's list; every level's entries add up, read at each run.
 
 A task's model is, in order: its own (`--model`), its repository's `model`, its project's `model`, your `model.<type>` for its type, your `model`, Claude Code's default.
 It is worked out when each run starts.
@@ -1055,6 +1132,13 @@ Automatic (attn), not written by the developer: CI failed on <url> at commit 1a2
 Failed checks:
 - ci: <link to the job>
 ```
+
+The answer tells the agent to read the failed jobs' logs with its tool `check_log`.
+The daemon, not the agent, then fetches them with `gh run view --job <id> --log-failed`: a confined agent cannot reach the host GitHub serves logs from, and this works the same at full permissions.
+Each log is cut to its last 200 lines, at most 20 000 characters, with a first line saying how much was left out.
+A log that cannot be fetched (no `gh`, logged out, the run's logs expired, a commit status rather than a GitHub Actions job) is one line saying why, with the check's link.
+The agent calls the same tool when it watches its own checks before handing back.
+Nothing is written to the repository or the worktree: the log is only in the tool's answer.
 
 - One failed check is enough, even while others still run; cancelled and skipped checks do not count.
 - Only a task waiting in Attention is nudged.
