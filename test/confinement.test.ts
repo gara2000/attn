@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   BUILT_IN_HOSTS,
+  cacheVariables,
   ConfinementError,
   confinedSettings,
   type Machine,
@@ -19,7 +20,7 @@ import {
 const HOME = "/Users/dev";
 const MISE = `${HOME}/.local/share/mise/installs`;
 
-// This machine as doc 158 found it: mise's installs on PATH, an SSH remote, a signing key, gh, npm and Go.
+// This machine as doc 158 found it: mise's installs on PATH, an SSH remote, a signing key, gh; the agents' cache in attn's home.
 const machine = (over: Partial<Machine> = {}): Machine => ({
   home: HOME,
   path: [
@@ -38,7 +39,7 @@ const machine = (over: Partial<Machine> = {}): Machine => ({
   },
   signingKey: `${HOME}/.ssh/id_ed25519.pub`,
   ghConfigDir: `${HOME}/.config/gh`,
-  caches: [`${HOME}/.npm`, `${HOME}/.cache/gh`, `${HOME}/go/pkg`, `${HOME}/Library/Caches/go-build`],
+  agentCache: `${HOME}/.attn/agent-cache`,
   agentHome: `${HOME}/.attn/runs/task-7.home`,
   ...over,
 });
@@ -59,7 +60,7 @@ describe("the confined settings (doc 158, section 3)", () => {
           allowedDomains: [...BUILT_IN_HOSTS],
         },
         filesystem: {
-          allowWrite: ["~/.npm", "~/.cache/gh", "~/go/pkg", "~/Library/Caches/go-build", "~/.attn/runs/task-7.home"],
+          allowWrite: ["~/.attn/agent-cache", "~/.attn/runs/task-7.home"],
           allowRead: [
             "~/.local/share/mise/installs/node/lts/bin",
             "~/.local/share/mise/installs/node/26.13.1/bin",
@@ -74,10 +75,7 @@ describe("the confined settings (doc 158, section 3)", () => {
             "~/.ssh/id_ed25519.pub",
             "~/.ssh/config",
             "~/.config/gh",
-            "~/.npm",
-            "~/.cache/gh",
-            "~/go/pkg",
-            "~/Library/Caches/go-build",
+            "~/.attn/agent-cache",
             "~/.attn/runs/task-7.home",
           ],
         },
@@ -110,7 +108,6 @@ describe("what stays readable (doc 158, section 4)", () => {
           { written: `${HOME}/.cargo/bin`, resolved: `${HOME}/.cargo/bin` },
           { written: `${HOME}/tools/go/bin`, resolved: `${HOME}/tools/go/bin` },
         ],
-        caches: [],
       }),
     );
     expect(paths).toContain(`${HOME}/.local/bin`);
@@ -142,7 +139,7 @@ describe("what stays readable (doc 158, section 4)", () => {
       machine({
         ssh: { knownHosts: [], identityFiles: [`${HOME}/.ssh/id_rsa`, `${HOME}/.ssh/work.pub`] },
         signingKey: `${HOME}/.ssh/signing`,
-        caches: [`${HOME}/Library/Keychains`],
+        agentCache: `${HOME}/Library/Keychains`,
       }),
     );
     expect(paths).toContain(`${HOME}/.ssh/id_rsa.pub`);
@@ -151,7 +148,31 @@ describe("what stays readable (doc 158, section 4)", () => {
     expect(paths).not.toContain(`${HOME}/.ssh/id_rsa`);
     expect(paths).not.toContain(`${HOME}/.ssh/signing`);
     expect(paths.some((p) => p.includes("Keychains"))).toBe(false);
-    expect(writablePaths(machine({ caches: [`${HOME}/Library/Keychains/x`] })).some((p) => p.includes("Keychains"))).toBe(false);
+    expect(writablePaths(machine({ agentCache: `${HOME}/Library/Keychains/x` })).some((p) => p.includes("Keychains"))).toBe(false);
+  });
+
+  it("writes none of the developer's package caches, only the agents' own (decision 30)", () => {
+    const s = confinedSettings(machine());
+    for (const list of [s.sandbox.filesystem.allowWrite, s.sandbox.filesystem.allowRead]) {
+      for (const cache of ["~/.npm", "~/.cache", "~/.cache/uv", "~/.cache/gh", "~/go", "~/go/pkg", "~/Library/Caches", "~/.gem", "~/Library/pnpm"]) {
+        expect(list).not.toContain(cache);
+      }
+    }
+    expect(s.sandbox.filesystem.allowWrite).toContain("~/.attn/agent-cache");
+  });
+
+  it("points npm, uv, pip, Go and gem at the agents' cache, and nothing at gh's (XDG_CACHE_HOME)", () => {
+    const dir = "/Users/dev/.attn/agent-cache";
+    expect(cacheVariables(dir)).toEqual({
+      npm_config_cache: `${dir}/npm`,
+      UV_CACHE_DIR: `${dir}/uv`,
+      PIP_CACHE_DIR: `${dir}/pip`,
+      GOPATH: `${dir}/go`,
+      GOMODCACHE: `${dir}/go/pkg/mod`,
+      GOCACHE: `${dir}/go/build`,
+      GEM_SPEC_CACHE: `${dir}/gem/specs`,
+    });
+    expect(Object.keys(cacheVariables(dir))).not.toContain("XDG_CACHE_HOME");
   });
 
   it("makes every writable path readable, the agent's home among them", () => {
@@ -187,10 +208,16 @@ describe("what the person adds (permissions.hosts, .read, .write)", () => {
     const s = confinedSettings(machine(), {
       hosts: ["github.com"],
       read: ["~/Library/Keychains", `${HOME}/Library/Keychains/login.keychain-db`, "relative/path"],
-      write: ["~/Library/Keychains/x", "~/.npm"],
+      write: ["~/Library/Keychains/x", "~/.attn/agent-cache"],
     });
     expect(s.sandbox.network.allowedDomains).toEqual([...BUILT_IN_HOSTS]);
     expect(s.sandbox.filesystem).toEqual(confinedSettings(machine()).sandbox.filesystem);
+  });
+
+  it("still lets the person share a cache of their own by typing it (permissions.write ~/.npm)", () => {
+    const s = confinedSettings(machine(), { hosts: [], read: [], write: ["~/.npm"] });
+    expect(s.sandbox.filesystem.allowWrite).toContain("~/.npm");
+    expect(s.sandbox.filesystem.allowRead).toContain("~/.npm");
   });
 });
 
@@ -251,33 +278,13 @@ describe("reading the machine at launch", () => {
   });
 
   const read = (vars: NodeJS.ProcessEnv, remote?: string) =>
-    readMachine({ agentHome: join(dir, "agent.home"), remote, home: join(dir, "home"), vars: { PATH: `${bin}:/bin`, ...vars } });
+    readMachine({ agentHome: join(dir, "agent.home"), agentCache: join(dir, "agent-cache"), remote, home: join(dir, "home"), vars: { PATH: `${bin}:/bin`, ...vars } });
 
-  it("finds each cache only when its tool is on PATH, never cargo's nor pnpm's", async () => {
-    const home = join(dir, "home");
-    expect((await read({})).caches).toEqual([]);
-    tool("npm", `echo "${home}/.npm"`);
-    tool("uv", `echo "${home}/.cache/uv"`);
-    tool("go", `echo "${home}/go"; echo "${home}/Library/Caches/go-build"`);
-    tool("gem", "exit 0");
-    tool("gh", "exit 0");
-    tool("cargo", "exit 0");
-    tool("pnpm", `echo "${home}/Library/pnpm/store"`);
-    const m = await read({ XDG_CACHE_HOME: join(home, "xdg-cache") });
-    expect(m.caches).toEqual([
-      `${home}/.npm`,
-      `${home}/.cache/uv`,
-      `${home}/go/pkg`,
-      `${home}/Library/Caches/go-build`,
-      `${home}/.gem`,
-      `${home}/xdg-cache/gh`,
-    ]);
-  });
-
-  it("leaves out a cache whose tool fails or prints no absolute path", async () => {
-    tool("npm", "exit 1");
-    tool("uv", "echo relative/path");
-    expect((await read({})).caches).toEqual([]);
+  it("runs none of the package tools, and takes the agents' cache as given", async () => {
+    for (const name of ["npm", "uv", "go", "gem", "gh"]) tool(name, `touch "${dir}/ran-${name}"`);
+    const m = await read({});
+    expect(m.agentCache).toBe(join(dir, "agent-cache"));
+    for (const name of ["npm", "uv", "go", "gem", "gh"]) expect(existsSync(join(dir, `ran-${name}`))).toBe(false);
   });
 
   it("reads PATH with symlinks resolved, the SSH agent's socket, gh's configuration directory and the signing key", async () => {

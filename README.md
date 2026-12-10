@@ -829,7 +829,7 @@ A retried task runs after tasks with a fresh answer and before tasks never start
 Attn never retries by itself.
 
 **Agents run confined.** With nothing set, each agent runs inside Claude Code's own sandbox (ADR 0013): its commands and its file tools write only in its task's worktree (or directory), read only that and what attn allows, and reach only GitHub and the package registries.
-What stays readable outside the worktree is worked out by the daemon at each launch: the toolchains on your `PATH`, what SSH needs for the remote (`known_hosts`, your keys' `.pub` files, `~/.ssh/config`), your signing key's `.pub`, `gh`'s configuration, and the package caches it may write (npm's, uv's, Go's, `~/.gem`, `gh`'s), each only when its tool is on `PATH`.
+What stays readable outside the worktree is worked out by the daemon at each launch: the toolchains on your `PATH`, what SSH needs for the remote (`known_hosts`, your keys' `.pub` files, `~/.ssh/config`), your signing key's `.pub`, `gh`'s configuration, and the agents' own package cache (below).
 Never readable: your private keys, the keychain, `~/.attn`, `~/.claude`, your other projects.
 The hosts reached are `github.com` and GitHub's other hosts, `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`, `proxy.golang.org` and `sum.golang.org`, `rubygems.org` and `index.rubygems.org`, and crates.io's three; anything else is refused.
 Only attn's own tools are given to the agent, not your MCP servers.
@@ -840,7 +840,7 @@ A named server runs outside the confinement, with your full access.
 A server started by a package runner is refused when named, and fails the task at launch: `npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`, `uvx`, `uv tool run`, `pipx run`, `deno run`, and a shell with `-c`, since what they run comes from a cache (or a line of shell) a confined agent could change.
 Install such a server at a fixed place instead (`npm install -g`, `uv tool install`, …) and register that command with `claude mcp add --scope user <name> -- <command>`.
 That list covers the common runners, not every way to run a package from a cache.
-A confined task fails, starting no agent, when a server it names is not found there, or when the server's command, an argument, its working directory or an environment value points where a confined agent may write (its worktree, the package caches, a temporary directory, `permissions.write`).
+A confined task fails, starting no agent, when a server it names is not found there, or when the server's command, an argument, its working directory or an environment value points where a confined agent may write (its worktree, the agents' package cache, a temporary directory, `permissions.write`).
 At full permissions your servers are loaded as before, and the list is not used.
 `gh` gets your login's token in `GH_TOKEN` (from `gh auth token`), and the SSH agent's socket (`SSH_AUTH_SOCK`) is allowed, so commits, signing, push and pull requests work without the agent reading a key.
 A refused write, read or host is shown in the task's log; the agent is told to ask you for a host or a path it needs, by name.
@@ -849,6 +849,21 @@ A confined task never runs unconfined: if the sandbox cannot start, the task fai
 `attn task show` says `Permissions: confined` or `Permissions: full`, and `attn task list` marks a task at full permissions with `full permissions`.
 A task keeps the level it first started with; a task started before confinement existed keeps full permissions (`Permissions: full (started before confinement)`).
 To give agents full permissions, set `permissions` to `full` for yourself, a repository or a project ([settings](#settings)): you are shown what that means and asked to type `yes`.
+
+**Package caches.** A confined agent can neither write nor read your own package caches (`~/.npm`, uv's, pip's, Go's, `~/.gem`, `gh`'s): code you later run from a cache outside the sandbox, your own `npx …` or a server you named, would otherwise run what an agent wrote there.
+Confined agents share one cache of their own instead, `agent-cache` in attn's home (`~/.attn/agent-cache`), which the daemon creates and points each tool it knows at, for confined runs only:
+- npm: `npm_config_cache`
+- uv: `UV_CACHE_DIR`
+- pip: `PIP_CACHE_DIR`
+- Go: `GOPATH`, `GOMODCACHE` and `GOCACHE`
+- RubyGems: `GEM_SPEC_CACHE`
+
+The first install of a package there downloads it again, as into an empty cache; later installs, by any confined task, use it.
+`gh` is given no variable: its cache stays unwritable, and `gh` works without it.
+A tool attn does not point there (pnpm, yarn, cargo, bundler) cannot write your cache either: its install fails with `Operation not permitted`, where you see it.
+To let such a tool work, give it a directory of its own with that tool's own setting and allow that directory with `attn config set permissions.write <path>`.
+Allowing your real cache instead (`attn config set permissions.write ~/.npm`) works, and shares it again: what an agent writes there runs when you, or a server you named, later run code from it outside the sandbox.
+At full permissions none of this applies: no variable is set and the agents' cache is not used.
 
 **Allowing a host or a path.** When a confined agent asks for a host or a path, add it to one of three lists, for yourself, a repository (`--repo`) or a project (`--project`), then answer its ask: the lists are read at each run, so the task resumes with it.
 
@@ -868,7 +883,7 @@ The lists add up: a task gets the built-in list, plus its repository's, its proj
 A host is a name or `*.name`, optionally with `:port`; a path is absolute or starts with `~/`; anything else is refused with one line.
 Refused too: the keychain (`Library/Keychains`), which holds Claude Code's own login, to read or to write; and, to write, what Claude Code keeps unwritable whatever is allowed (`~/.claude`, `~/.claude.json`, `.mcp.json`, a `.claude` settings file or its `skills`, `agents`, `commands` and `hooks`, a repository's `.git/hooks` and `.git/config`).
 `attn task show` of a confined task lists what was added for it (`Hosts added: example.com (user)`).
-The built-in lists, which nothing here removes, are those of the paragraph above: GitHub's hosts and the package registries', and the paths worked out from your `PATH`, SSH, `gh` and the caches.
+The built-in lists, which nothing here removes, are those of the paragraph above: GitHub's hosts and the package registries', and the paths worked out from your `PATH`, SSH, `gh`, and the agents' package cache.
 With no SSH agent running, push over SSH and signing fail; start an agent (`ssh-add`), or let confined agents read the key itself with `attn config set permissions.read ~/.ssh/id_ed25519` (your choice: an agent can then copy the key).
 
 The known limits of confinement:
@@ -880,7 +895,7 @@ The known limits of confinement:
 - No setuid program runs, `ps` among them (attn itself no longer needs it).
 - pnpm does not work confined yet; cargo, yarn and git over HTTPS with a keychain helper are not tried.
 - A machine with only version-manager shims on `PATH` (no install directory) loses its toolchain.
-- The package caches are shared with your own use of the same tools.
+- Confined tasks share the agents' package cache: what one task leaves there, another may install later (npm checks what it takes against the lockfile's hashes).
 - Checked on macOS with Claude Code 2.1.323 and 2.1.332, not yet on Linux.
 
 Create test tasks in an empty scratch directory all the same.

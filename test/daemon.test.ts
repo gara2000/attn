@@ -34,7 +34,7 @@ import {
   type SettingPlace,
 } from "../src/core/index.js";
 import { NO_ASK_RETRIES, SANDBOX_UNAVAILABLE_REASON, startDaemon, type Daemon } from "../src/daemon/index.js";
-import { BUILT_IN_HOSTS } from "../src/daemon/confinement.js";
+import { BUILT_IN_HOSTS, cacheVariables } from "../src/daemon/confinement.js";
 import { daemonsDir, readEntry } from "../src/daemon/registry.js";
 import { ASK_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
 import { CHANNEL_ARGS } from "../src/daemon/channel.js";
@@ -176,6 +176,8 @@ interface AgentRecord {
   settings?: unknown;
   /** On "start": its GH_TOKEN, or null. */
   ghToken?: string | null;
+  /** On "start": the package tools' cache variables, each or null. */
+  caches?: Record<string, string | null>;
 }
 const records = (): AgentRecord[] => {
   if (!existsSync(record)) return [];
@@ -4277,6 +4279,11 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
       expect(path).not.toMatch(/\/\.ssh\/id_[a-z0-9]+$/);
     }
     expect(first!.ghToken).toBe("gho_faketoken");
+    // The agents' own package cache, shared, writable; none of the developer's; each tool attn knows pointed at it (decision 30).
+    const agentCache = join(home, "agent-cache");
+    expect(allowWrite).toEqual([agentCache, agentHome]);
+    expect(existsSync(agentCache)).toBe(true);
+    expect(first!.caches).toEqual({ ...cacheVariables(agentCache), XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? null });
     expect(prompts()[0]).toMatchObject({ text: "fix the login bug", confinedLine: true });
     expect(permissionsOf(1)).toBe("confined");
   });
@@ -4444,7 +4451,11 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
       expect(r.args).toEqual(fullArgs(r));
       expect(r.settings).toBeUndefined();
       expect(r.ghToken).toBeNull();
+      // No cache variable set: each is what the daemon's own environment has.
+      expect(r.caches).toBeDefined();
+      for (const [k, v] of Object.entries(r.caches!)) expect(v).toBe(process.env[k] ?? null);
     }
+    expect(existsSync(join(home, "agent-cache"))).toBe(false);
     expect(prompts().map((p) => p.confinedLine ?? false)).toEqual([false, false]);
     expect(prompts()[0]!.text).toBe("fix the login bug");
     expect(permissionsOf(1)).toBe("full");

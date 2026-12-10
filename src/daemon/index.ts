@@ -95,7 +95,7 @@ import {
 } from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatus } from "./github.js";
-import { confinedSettings, readMachine, settingsText } from "./confinement.js";
+import { cacheVariables, confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions } from "./instructions.js";
 import { CONFINED_LINE, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
@@ -568,7 +568,10 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     let machineHome = homedir();
     if (level === "confined") {
       try {
-        const machine = await readMachine({ agentHome: agentHomeOf(task.id), remote });
+        // The agents' own package cache, shared between confined tasks (decision 30).
+        const agentCache = join(home, "agent-cache");
+        mkdirSync(agentCache, { recursive: true, mode: 0o700 });
+        const machine = await readMachine({ agentHome: agentHomeOf(task.id), agentCache, remote });
         // What the person added to the built-in lists, read at each run (m4): a host allowed
         // while the task waited on its ask acts when it resumes.
         const added = addedPermissions(db, task);
@@ -578,7 +581,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         machineHome = machine.home;
         const built = settingsText(confined);
         const settings = settingsText(options.confinedSettingsText ? options.confinedSettingsText(built) : built);
-        confinement = { settings, ghToken: await ghToken() };
+        confinement = { settings, ghToken: await ghToken(), caches: cacheVariables(agentCache) };
       } catch (err) {
         fail(task.id, `confinement: ${(err as Error).message}; the agent was not started`);
         return;
@@ -664,6 +667,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   interface Confinement {
     settings: string;
     ghToken?: string;
+    /** The variables pointing each package tool attn knows at the agents' cache (`cacheVariables`). */
+    caches: Record<string, string>;
     /** The person's own MCP servers named for it, by name, as their Claude Code configuration defines them. */
     servers?: Record<string, ServerDefinition>;
     /** The subdirectory of the worktree the task was created in, `pkg/app`, when it was not its root: the agent starts at the root. */
@@ -742,6 +747,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         ...Object.fromEntries(Object.entries(agentEnv).map(([name, value]) => [`ATTN_${name}`, value])),
         // gh's token, its keychain being out of a confined agent's reach (decision 17).
         ...(confinement?.ghToken !== undefined ? { GH_TOKEN: confinement.ghToken } : {}),
+        // Each package tool attn knows pointed at the agents' cache, the developer's being out of reach (decision 30).
+        ...(confinement?.caches ?? {}),
       },
       // A confined run's standard error is read as well as logged, for a sandbox that cannot start.
       stdio: ["pipe", "pipe", confinement !== undefined ? "pipe" : logFd],
