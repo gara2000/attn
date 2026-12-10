@@ -319,5 +319,10 @@ describe("a lead through a merge, with the daemon", () => {
     await until(() => stateOf(1) === "attention", "the lead's hand-back");
     expect(inDb((db) => listOpenAsks(db))).toMatchObject([{ taskId: 1, kind: "handback" }]);
     expect(records().find((r) => r.event === "ask" && r.run === 7)?.result?.isError ?? false).toBe(false);
+    // The hand-back is the developer's, so notified: waited for, or the notifier would
+    // still be writing into the home as it is removed.
+    const handBack = [askTitle(1, "1-5"), "Built: First and Second, both Done. Reached when: met."];
+    await until(() => notifications().some((n) => n[0] === handBack[0]), "the hand-back's notification");
+    expect(notifications().at(-1)).toEqual(handBack);
   });
 });
