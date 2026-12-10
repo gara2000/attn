@@ -653,6 +653,25 @@ describe("the board's API", () => {
     expect((await get(`${daemon.pageUrl}/api/tasks/${id}`)).body).toMatchObject({ id, state: "backlog", triage: true, filedBy });
   });
 
+  it("says on its card and in full the level each task runs at: the one recorded, else the setting it would start with (ADR 0013)", async () => {
+    const daemon = await start();
+    const made = fixture();
+    const recorded = withDb((db) => {
+      core.setSetting(db, "permissions", "full", { level: "project", project: "demo" }, { confirmed: true });
+      // Started confined before the project was set to full: it keeps its level (m4).
+      const id = createTask(db, "Started confined", work, "investigator", undefined, "backlog", "demo").id;
+      core.recordPermissions(db, id, "confined");
+      return id;
+    });
+    const cards = (await get(`${daemon.pageUrl}/api/tasks?project=demo`)).body as TaskCard[];
+    expect(cards.map((c) => [c.id, c.permissions])).toEqual([[made.backlog, "full"], [recorded, "confined"]]);
+    const others = (await get(`${daemon.pageUrl}/api/tasks?project=default`)).body as TaskCard[];
+    expect(others.map((c) => [c.id, c.permissions])).toEqual([[made.other, "confined"]]);
+    expect(((await get(`${daemon.pageUrl}/api/tasks/${made.backlog}`)).body as TaskDetail).permissions).toBe("full");
+    expect(((await get(`${daemon.pageUrl}/api/tasks/${made.other}`)).body as TaskDetail).permissions).toBe("confined");
+    expect(((await get(`${daemon.pageUrl}/api/tasks/${recorded}`)).body as TaskDetail).permissions).toBe("confined");
+  });
+
   it("says how often a triage task was seen, on its card and in full, and marks each sighting in its conversation", async () => {
     const daemon = await start();
     const made = fixture();
@@ -741,7 +760,7 @@ describe("the board's API", () => {
         leadWaiting: false,
         lead: null,
         slicesDone: null,
-        mergeQueue: null, mergePlace: null,
+        mergeQueue: null, mergePlace: null, permissions: "confined",
       },
       {
         id: made.other,
@@ -761,7 +780,7 @@ describe("the board's API", () => {
         leadWaiting: false,
         lead: null,
         slicesDone: null,
-        mergeQueue: null, mergePlace: null,
+        mergeQueue: null, mergePlace: null, permissions: "confined",
       },
     ]);
   });
@@ -883,6 +902,8 @@ describe("the task's API", () => {
       worktree: join(home, "worktrees", `task-${id}`),
       branch: `switch/task-${id}`,
       model: "haiku",
+      // Claimed here with no level recorded, as a task started before confinement: full (m6).
+      permissions: "full",
       failureReason: null,
       situation: "question",
       conversation: [
