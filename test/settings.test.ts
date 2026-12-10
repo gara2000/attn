@@ -83,6 +83,11 @@ describe("the list of options", () => {
     expect(settingOption("keep-awake")).toMatchObject({ kind: "onoff", default: true, variable: "ATTN_KEEP_AWAKE" });
   });
 
+  it("puts every option under a heading of the Settings screen, and the MCP servers under Permissions", () => {
+    expect(SETTING_OPTIONS.filter((o) => !o.group).map((o) => o.key)).toEqual([]);
+    expect(settingOption("permissions.mcp-servers").group).toBe("Permissions");
+  });
+
   it("checks an option of the kind choice against its choices, whatever the option", () => {
     expect(SETTING_OPTIONS.find((o) => o.key === "page.conversation-order")).toMatchObject({ kind: "choice", choices: ["newest", "oldest"], default: "newest" });
     expect(settingValue(db, "page.conversation-order", USER)).toEqual({ value: "newest", origin: { kind: "default" } });
