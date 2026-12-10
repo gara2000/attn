@@ -2,6 +2,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AwakeState } from "./awake.js";
 import { attnHome, isAlive } from "../core/index.js";
+import { isDaemonProcess } from "../core/processes.js";
 
 export { isAlive };
 import { env } from "../core/env.js";
@@ -87,7 +88,8 @@ export function removeDaemonInfo(home = attnHome()): void {
 
 /**
  * The running daemon's description, or undefined when there is none: no file,
- * a file that cannot be read, or one whose process is gone.
+ * a file that cannot be read, or one whose process is gone or is not the one that
+ * wrote it (`isDaemonProcess`). A file left behind stays: a daemon that starts replaces it.
  */
 export function readDaemonInfo(home = attnHome()): DaemonInfo | undefined {
   let parsed: unknown;
@@ -102,7 +104,7 @@ export function readDaemonInfo(home = attnHome()): DaemonInfo | undefined {
   if (typeof version !== "string" || typeof startedAt !== "string" || typeof port !== "number") {
     return undefined;
   }
-  if (!isAlive(pid)) return undefined;
+  if (!isAlive(pid) || !isDaemonProcess(pid, Date.parse(startedAt))) return undefined;
   return {
     pid,
     version,

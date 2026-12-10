@@ -1,7 +1,7 @@
 // A slice's ask goes to its lead first, end to end (ADR 0010; task 137): the daemon, the
 // fake agent as the lead and as its slice, the wake, the two tools, the notifications.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +20,7 @@ import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { AUTOMATIC_ANSWER_START, leadAnswerPrompt, resumePrompt } from "../src/daemon/messages.js";
 import { askTitle } from "../src/daemon/notify.js";
 import { RUN_HOME } from "./run-home.js";
+import { removeHome } from "./remove-home.js";
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
@@ -53,7 +54,7 @@ afterEach(async () => {
   for (const k of ENV_KEYS) delete process.env[k];
   process.env.ATTN_NOTIFY = "off";
   process.env.ATTN_HOME = RUN_HOME;
-  rmSync(home, { recursive: true, force: true });
+  removeHome(home);
 });
 
 const inDb = <T>(use: (db: ReturnType<typeof openDatabase>) => T): T => {
@@ -126,6 +127,13 @@ describe("a lead and its slice, with the daemon", () => {
         askKind: "waiting",
       },
       { ask: "And the width?" },
+      // The lead, woken by the slice's second ask, answers it too: a lead cannot wait with it open.
+      {
+        calls: [{ name: "answer_task", arguments: { task: 2, text: "80 columns." } }],
+        ask: "waiting for #2",
+        askKind: "waiting",
+      },
+      { sleepMs: 60_000 }, // the slice, resumed, at work
     ]);
     await until(said("Task 2: waiting for its lead, task 1 (ask 2-1)"), "the slice to ask");
     await until(ended(3), "the lead to answer");
@@ -149,6 +157,11 @@ describe("a lead and its slice, with the daemon", () => {
     await until(said("Task 2: waiting for its lead, task 1 (ask 2-2)"), "the slice to ask again");
     expect(inDb((db) => listOpenAsks(db))).toEqual([]);
     expect(lines.some((l) => l.includes("waiting for the developer"))).toBe(false);
+    // The slice's second ask wakes the lead again (run 5): wait for that run to end, so that
+    // a notification it causes is seen whatever the machine's speed.
+    await until(ended(5), "the lead to be woken again");
+    expect(records().filter((r) => r.event === "call" && r.run === 5).map((r) => [r.name, r.result?.isError ?? false])).toEqual([["answer_task", false]]);
+    expect(records().find((r) => r.event === "ask" && r.run === 5)?.result?.isError ?? false).toBe(false);
     await new Promise((r) => setTimeout(r, 200));
     expect(notifications()).toEqual([]);
   });

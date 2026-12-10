@@ -111,6 +111,10 @@ note("start", {
   home: existsSync(env.ATTN_HOME ?? "") ? readdirSync(env.ATTN_HOME) : null,
   settings,
   ghToken: process.env.GH_TOKEN ?? null,
+  // The package tools' cache variables as the run got them, each or null (decision 30).
+  caches: Object.fromEntries(
+    ["npm_config_cache", "UV_CACHE_DIR", "PIP_CACHE_DIR", "GOPATH", "GOMODCACHE", "GOCACHE", "GEM_SPEC_CACHE", "XDG_CACHE_HOME"].map((k) => [k, process.env[k] ?? null]),
+  ),
 });
 if (plan.sandboxUnavailable) {
   const why = "the settings passed with --settings or the SDK's settings option configure the sandbox but failed validation, so none of them apply (fake). Fix them and start again";
