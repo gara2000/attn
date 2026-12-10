@@ -331,6 +331,20 @@ Proven on Claude Code 2.1.323 and 2.1.332.
 Slice C builds exactly that; anything wider goes to the developer.
 Slice C opens less in one place, approved by the lead: a signing key named by a path not ending in `.pub` is opened as `<path>.pub` only.
 
+Revised on 10 Dec 2026 (task business#194, slice K, the Brief's decision 30), opening less: section 6's writable caches are replaced by one cache of the agents' own.
+A confined agent wrote the person's package caches (`~/.npm`, uv's, Go's, `~/.gem`, `gh`'s), and whatever later runs code from them outside the sandbox (the person's own `npx …`, a named server) ran what the agent wrote.
+
+What holds instead:
+
+- None of the person's package caches is writable or readable in the settings `src/daemon/confinement.ts` builds; the daemon no longer asks npm, uv or Go where theirs are.
+- Confined agents write `<attn home>/agent-cache`, created by the daemon and shared between confined tasks.
+- The daemon points each tool it knows at it, in a confined agent's environment only, as it passes `GH_TOKEN`: npm (`npm_config_cache`), uv (`UV_CACHE_DIR`), pip (`PIP_CACHE_DIR`), Go (`GOPATH`, for its checksum database, `GOMODCACHE`, `GOCACHE`), RubyGems (`GEM_SPEC_CACHE`); each was tried in a real confined run, cold and warm.
+- `gh` gets no variable: its only one, `XDG_CACHE_HOME`, also moves Claude Code's own cache (it made `claude/staging` there), which would then lie where every confined agent writes; `gh` works with its cache unwritable.
+- A tool not pointed there fails closed (seen for pnpm: its install refused, the person's store untouched); the person may allow a path with `permissions.write`, their real cache included, which shares it again.
+- At full permissions nothing is set and the directory is not used.
+
+Rejected: a cache per task; keeping the person's caches with slice E's refusal of package runners alone (a block-list, which fails open on a runner it does not name); `XDG_CACHE_HOME` for `gh`.
+
 ### 22. attn stops needing `ps`
 
 Slice I (business#183), so that attn's own tests pass confined.
