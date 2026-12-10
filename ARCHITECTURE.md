@@ -54,7 +54,9 @@ Core owns:
   It never reads the environment: the daemon passes the variables it was started with, the CLI those the running daemon wrote in `daemon.json`.
   A repository is its GitHub name `owner/repo`, in lower case (`repositoryName`); the core turns a remote's address (`repositoryFromRemote`) and a pull request's link (`repositoryOfPullRequest`) into one, and lists the repositories seen on tasks, pull requests and settings (`listRepositories`).
 - The repository of a task (`tasks.repository`), written by the daemon (`recordRepository`), null until its first start and when its directory has no GitHub remote.
-- The guards on the schema (`openDatabase`): a store of a newer schema than the build knows is refused before anything is written (`NewerStoreError`), and no schema step is applied while a daemon runs on the store (`SchemaStepRefusedError`), which the core learns from the store's `daemon.json` and its pid (`runningDaemon`).
+- The guards on the schema (`openDatabase`): a store of a newer schema than the build knows is refused before anything is written (`NewerStoreError`), and no schema step is applied while a daemon runs on the store (`SchemaStepRefusedError`), which the core learns from the store's `daemon.json` (`runningDaemon`).
+- The one reading of the system's table of processes (`processInfo` in `src/core/processes.ts`: a process's owner, start time and command line, from `/proc` on Linux and the kernel's `sysctl` through the system's perl on macOS, never the setuid `ps`, which a confined agent's sandbox refuses).
+  Also whether the process holding the pid of a `daemon.json` or `daemon.pid` can be the daemon that wrote it (`isDaemonProcess`: this user's, and started no later than the file says), which every reading of either file asks.
 
 ### CLI
 
@@ -84,7 +86,6 @@ The daemon owns:
   The core calls it when an entry of `permissions.mcp-servers` is set (the server must exist and not be started by a runner); the daemon calls it at each confined launch, puts the named definitions next to attn's in the run's `--mcp-config` file, and fails the task when one is missing, started by a runner or pointing into a writable place.
 - A task's GitHub repository, learnt at each run's start from `origin`'s address (`originUrl` in `src/daemon/git.ts`) before the model is worked out, and recorded on the task when found.
 - Its entry in the user's list of running daemons (`src/daemon/registry.ts`: one file per daemon, outside every store, in `~/.local/state/attn/daemons`).
-- The one reading of the system's table of processes (`processInfo` in `src/daemon/processes.ts`: a process's owner, start time and command line, from `/proc` on Linux and the kernel's `sysctl` through the system's perl on macOS, never the setuid `ps`, which a confined agent's sandbox refuses).
 - The polling loop.
 - The agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`.
 - The open channel to each (`src/daemon/channel.ts`, the one module that speaks Claude Code's input protocol: the run's prompt and the developer's context messages written as lines, each stamped handed over when Claude Code echoes it, the interrupt behind which an urgent message is written, or with nothing behind it to pause the task, and the end of the run read from the result line).
