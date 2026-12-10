@@ -85,6 +85,7 @@ describe("ProjectsView", () => {
     expect(row("demo").querySelector("[data-field=open]")!.textContent).toBe("1 open");
     expect(within(row("demo")).getByRole("link", { name: "Board" }).getAttribute("href")).toBe("/?project=demo");
     expect(within(row("demo")).getByRole("link", { name: "Docs" }).getAttribute("href")).toBe("/docs?project=demo");
+    expect(within(row("demo")).getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("/settings?project=demo");
     expect(row("old").querySelector("[data-field=archived]")!.textContent).toBe("archived 3 h ago");
     expect(within(row("old")).queryByRole("link")).toBeNull();
   });

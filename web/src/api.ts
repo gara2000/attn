@@ -271,15 +271,35 @@ export const editDoc = (id: number, title: string, body: string, since: string) 
 /** Delete a doc for good. */
 export const deleteDoc = (id: number) => postJson<DocDetail>(`/api/docs/${id}/delete`, {} satisfies DeleteDocRequest);
 
+/** A level of the settings: the user's (neither), a repository's (`repo`, `owner/repo`) or a project's. */
+export interface SettingLevel {
+  repo?: string;
+  project?: string;
+}
+
+/** The settings of a level, as `attn config list` shows them; the user's with no level. */
+export function levelSettingsQuery(level: SettingLevel = {}) {
+  const query = level.repo !== undefined ? `?repo=${encodeURIComponent(level.repo)}` : level.project !== undefined ? `?project=${encodeURIComponent(level.project)}` : "";
+  return {
+    queryKey: query === "" ? ["settings"] : ["settings", query],
+    queryFn: () => getJson<SettingRow[]>(`/api/settings${query}`),
+    retry: (failures: number, error: Error) => !(error instanceof ApiError && error.status < 500) && failures < 3,
+  };
+}
+
 /** The user's settings, as `attn config list` shows them. */
-export const settingsQuery = {
-  queryKey: ["settings"],
-  queryFn: () => getJson<SettingRow[]>("/api/settings"),
+export const settingsQuery = levelSettingsQuery();
+
+/** The repositories attn has seen, for the Settings screen's level picker. */
+export const repositoriesQuery = {
+  queryKey: ["repositories"],
+  queryFn: () => getJson<string[]>("/api/repositories"),
 };
 
-/** Set a user setting, as `attn config set` does. */
-export const setSetting = (key: string, value: string) =>
-  postJson<SettingRow>("/api/settings", { key, value } satisfies SetSettingRequest);
+/** Set a setting at a level (the user's by default), as `attn config set` does; `confirmed` once its warning was confirmed. */
+export const setSetting = (key: string, value: string, level: SettingLevel = {}, confirmed?: boolean) =>
+  postJson<SettingRow>("/api/settings", { key, value, ...level, ...(confirmed === true ? { confirmed } : {}) } satisfies SetSettingRequest);
 
-/** Remove a user setting's stored value, as `attn config unset` does. */
-export const resetSetting = (key: string) => postJson<SettingRow>("/api/settings/reset", { key } satisfies ResetSettingRequest);
+/** Remove a setting's value at a level (the user's by default), as `attn config unset` does; for a list, `entry` removes that one entry. */
+export const resetSetting = (key: string, level: SettingLevel = {}, entry?: string) =>
+  postJson<SettingRow>("/api/settings/reset", { key, ...level, ...(entry !== undefined ? { entry } : {}) } satisfies ResetSettingRequest);

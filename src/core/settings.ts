@@ -57,6 +57,8 @@ export interface SettingOption {
   variantOf?: { key: string; type: string };
   /** One line saying what it chooses. */
   about: string;
+  /** The group the Settings screen shows it in; groups come in the order they first appear here. */
+  group: string;
 }
 
 /** The events that can notify, in the order they are stored and shown. */
@@ -82,6 +84,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     levels: ["user", "repository", "project"],
     variable: "ATTN_MODEL",
     about: "The model of a task created without one",
+    group: "Agents",
   },
   ...TASK_TYPES.map(
     (t): SettingOption => ({
@@ -92,6 +95,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
       levels: ["user"],
       variantOf: { key: "model", type: t.name },
       about: `The model of ${t.name} tasks created without one, unless their repository or project has one`,
+      group: "Agents",
     }),
   ),
   {
@@ -104,6 +108,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     variable: "ATTN_MAX_AGENTS",
     flag: "--max-agents",
     about: "How many agents run at the same time",
+    group: "Machine",
   },
   {
     key: "keep-awake",
@@ -113,9 +118,11 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     levels: ["user"],
     variable: "ATTN_KEEP_AWAKE",
     about: "Keep the Mac awake while agents run",
+    group: "Machine",
   },
   {
     key: "notify.enabled",
+    group: "Notifications",
     kind: "onoff",
     default: true,
     defaultText: "on",
@@ -125,6 +132,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
   },
   {
     key: "notify.events",
+    group: "Notifications",
     kind: "list",
     choices: NOTIFY_EVENTS,
     default: [...NOTIFY_EVENTS],
@@ -134,6 +142,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
   },
   {
     key: "notify.command",
+    group: "Notifications",
     kind: "text",
     default: null,
     defaultText: "the system's notifier",
@@ -149,6 +158,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     defaultText: "newest",
     levels: ["user"],
     about: "Which end of a task page's conversation comes first",
+    group: "Page",
   },
   {
     key: "permissions",
@@ -159,6 +169,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     levels: ["user", "repository", "project"],
     confirm: { value: "full", warning: FULL_PERMISSIONS_WARNING },
     about: "How agents run: confined to their task's worktree, or with full permissions",
+    group: "Permissions",
   },
   {
     key: "permissions.hosts",
@@ -168,6 +179,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     defaultText: "none added",
     levels: ["user", "repository", "project"],
     about: "Hosts a confined agent's commands can reach, besides the built-in list; config set adds one",
+    group: "Permissions",
   },
   {
     key: "permissions.read",
@@ -177,6 +189,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     defaultText: "none added",
     levels: ["user", "repository", "project"],
     about: "Paths a confined agent can read outside its worktree, besides the built-in list; config set adds one",
+    group: "Permissions",
   },
   {
     key: "permissions.write",
@@ -186,6 +199,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     defaultText: "none added",
     levels: ["user", "repository", "project"],
     about: "Paths a confined agent can write (and read) outside its worktree, besides the built-in list; config set adds one",
+    group: "Permissions",
   },
 ];
 

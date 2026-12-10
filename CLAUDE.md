@@ -91,6 +91,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   What acts for a task or at a level, and where it comes from, is `settingValue` there, and nowhere else.
   What notifies is read at each notification by `notifySettings` in `src/daemon/notify.ts`: `notify.enabled`, `notify.events`, `notify.command`.
   A later option is a new entry in that list; its keys are those of the settings `Decision` (task system-config#109).
+  Each entry names its `group`, the heading the Settings screen (`/settings`, `web/src/SettingsView.tsx`) shows it under, which reads the options from `GET /api/settings` and needs no change for a new one.
   Its kind is `text`, `number` (with its `range`), `onoff`, `choice` (one of its `choices`) or `list` (several of its `choices`, typed comma-separated, stored in their order), each checked and shown by `checkValue` and `valueText` there, never by code of the option's own.
   A `list` with `entries` instead of `choices` (a host or a path, checked by `checkEntry`) is stored as a JSON array: `setSetting` adds one entry, `unsetSetting` with an entry removes one, and the entries of every level that applies add up, each with its level, in `listEntries` there.
   A repository is its GitHub name in lower case (`repositoryName` there); a task's is recorded by the daemon at each run's start from `origin`'s address, a pull request's read from its link, and an option is read for a repository by name alone with `settingValue(db, key, { level: "repository", repository })`.

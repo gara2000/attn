@@ -456,13 +456,14 @@ Tasks created before attn recorded directories run where the daemon was started.
 ### The page
 
 The daemon serves a page in your browser at `http://127.0.0.1:4747`; `attn status` prints the address (`Page: …`).
-It has five screens named in its header:
+It has six screens named in its header:
 
 - the board (below), which is the first one and leads to each task's own page
 - Attention (below), where you answer
 - Docs (below), where you read and write a project's docs
 - Projects (below), where you add, rename, archive and delete projects
 - Status, which shows what `attn status` shows: the daemon's data directory, the build it runs, since when, and how many open tasks are in each state
+- Settings (see [Settings in the page](#settings-in-the-page)), where you read and change every setting, yours, a repository's or a project's
 
 It keeps itself up to date: a task created or changed from the command line, or by an agent, shows within a few seconds without reloading.
 A mark in the header says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back.
@@ -696,6 +697,7 @@ Each action is the `attn project` command of the same name, with the same rules 
 - **Delete** (asks you to confirm): `attn project remove`; only a project with no task and no doc can be deleted, any other is refused and can be archived instead.
 
 The default project offers only **Rename…**.
+Each active project also links to its settings (`/settings?project=<name>`).
 A board or docs address that names a renamed or deleted project (`/?project=old-name`) no longer finds it.
 
 ### Docs
@@ -926,6 +928,28 @@ The CLI reads that from the running daemon (`daemon.json`), not from the shell i
 An unknown option, a level the option does not have, an empty value, a value outside an option's choices and an unknown project are refused.
 The page's order button on a task writes `page.conversation-order`, so the order you chose is kept across reloads and in every browser, and `attn config unset page.conversation-order` puts open pages back to newest first.
 A project's settings are kept when it is renamed and removed with it.
+
+### Settings in the page
+
+**Settings** in the header opens `http://127.0.0.1:4747/settings`: what `attn config list` shows, for the level picked at the top.
+- **User** is yours; a repository is picked among those attn has seen (on tasks, in pull requests' links, with a setting); a project among the active ones.
+- The level is in the address: `/settings`, `/settings?repo=owner/repo`, `/settings?project=name`.
+
+Every option that can be set at that level is listed in its group, with its one line, the value that acts and where it comes from:
+
+- `set here`
+- `from User`
+- `from Project <name>`
+- `from Repository <owner/repo>`
+- `default`
+- `set by ATTN_MODEL for this daemon` (or `--max-agents`, or another option's variable): read only at the User level, until the daemon is restarted without it
+
+**Change** opens a field of the option's kind in place: a line of text, a whole number within its range, an on/off switch, or a choice.
+A list (`permissions.hosts`, `.read`, `.write`) shows every entry that acts with where it comes from; **Add…** adds one at this level, and **Remove** takes out one set here.
+**Reset**, shown when a value is set at this level, removes it, as `attn config unset` does, so the level below shows through.
+A refused value is shown as `attn config set` says it, and what you typed stays.
+A value with a warning (`permissions` set to `full`) shows the warning and is set only once you confirm it; **Cancel** sets nothing.
+A `config set` in a terminal shows on an open screen within a few seconds.
 
 ### Notifications
 
