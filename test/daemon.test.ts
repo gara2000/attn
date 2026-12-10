@@ -2965,17 +2965,20 @@ describe("several agents at once", () => {
   const allSettled = (count: number) => () => tasks().filter((t) => t.state === "failed").length === count;
 
   it("runs two of three ready tasks with a limit of 2, and the third when one ends", async () => {
-    process.env.FAKE_AGENT_SLEEP_MS = "400";
+    // The agents last until the test ends one: an agent ending on a timer races the test's look.
+    process.env.FAKE_AGENT_SLEEP_MS = "30000";
     for (const name of ["a", "b", "c"]) addTask(name, dirNamed(name));
     await start(2);
     await until(() => starts().length === 2, "two agents to start");
+    await new Promise((r) => setTimeout(r, 200));
     expect(tasks().map((t) => t.state)).toEqual(["doing", "doing", "ready"]);
-    await until(allSettled(3), "all three to end");
-    expect(mostAtOnce()).toBe(2);
-    // The third started only after one of the first two had ended.
-    const events = steps();
-    expect(events.slice(0, 2)).toEqual(["start", "start"]);
-    expect(events.indexOf("end")).toBeLessThan(events.lastIndexOf("start"));
+    expect(starts()).toHaveLength(2);
+    // Task 1's agent ends; only then does the third start.
+    const pid = Number(readFileSync(join(home, "runs", "task-1.pid"), "utf8").split("\n")[0]);
+    process.kill(pid, "SIGKILL");
+    await until(() => starts().length === 3, "the third agent to start");
+    expect(tasks().map((t) => t.state)).toEqual(["failed", "doing", "doing"]);
+    expect(starts().at(-1)!.cwd).toBe(join(home, "c"));
     expect(lines[0]).toMatch(/up to 2 agents\)$/);
   });
 
