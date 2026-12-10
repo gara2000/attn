@@ -24,10 +24,16 @@ describe("a stale daemon.json whose pid was reused", () => {
     writeFileSync(join(home, "daemon.pid"), `${pid}\n`);
     utimesSync(join(home, "daemon.pid"), then, then);
   };
-  const behind = () => {
+  // A store at the first schema, as an old build left it: this build has steps to apply.
+  const oldStore = () => {
     const db = new DatabaseSync(join(home, "attn.db"));
-    const { user_version } = db.prepare("PRAGMA user_version").get() as { user_version: number };
-    db.exec(`PRAGMA user_version = ${user_version - 1}`);
+    db.exec(`CREATE TABLE tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+      state TEXT NOT NULL DEFAULT 'ready' CHECK (state IN ('ready','doing','attention','done','failed')),
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    )`);
+    db.exec("INSERT INTO tasks (description) VALUES ('an old task'); PRAGMA user_version = 1");
     db.close();
   };
 
@@ -63,8 +69,7 @@ describe("a stale daemon.json whose pid was reused", () => {
   });
 
   it("does not keep a command from upgrading the store", () => {
-    expect(attn("task", "list").code).toBe(0);
-    behind();
+    oldStore();
     leftBehind(1);
     const listed = attn("task", "list");
     expect(listed.err).toMatch(/Database upgraded/);
