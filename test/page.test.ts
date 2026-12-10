@@ -40,6 +40,7 @@ import {
   markHandedOver,
   tellTask,
   readyTask,
+  FULL_PERMISSIONS_WARNING,
 } from "../src/core/index.js";
 import * as core from "../src/core/index.js";
 import { answerQuestion, TWO_DECISIONS } from "./asks.js";
@@ -326,6 +327,89 @@ describe("page listener", () => {
     expect((await send("", { key: "permissions.hosts", value: "x.dev" })).status).toBe(400);
     expect((await send("", { key: "permissions.hosts", value: "https://x.dev" })).status).toBe(400);
     expect((await send("/reset", { key: "permissions.hosts" })).body).toMatchObject({ value: [], shown: "none added", stored: false });
+  });
+
+  it("reads, sets and resets settings at a repository and a project, refusing what the core refuses", async () => {
+    // A daemon started with --max-agents (start() gives 1): the agent limit's row says so and is read only, as `attn config list` does.
+    const daemon = await start();
+    const url = `${daemon.pageUrl}/api/settings`;
+    const send = async (path: string, body: unknown) => {
+      const r = await fetch(`${url}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
+        body: JSON.stringify(body),
+      });
+      return { status: r.status, body: await r.json() };
+    };
+    const read = async (query = "") => {
+      const r = await fetch(`${url}${query}`);
+      return { status: r.status, body: await r.json() };
+    };
+    const rowOf = async (key: string, query = "") => ((await read(query)).body as { key: string }[]).find((r) => r.key === key);
+    expect(await rowOf("agents.max")).toMatchObject({
+      value: 1,
+      origin: "set by --max-agents for this daemon",
+      from: { kind: "variable", name: "--max-agents" },
+      readOnly: true,
+      range: { min: 1, max: 1000 },
+      group: "Machine",
+      about: "How many agents run at the same time",
+    });
+    expect(await rowOf("permissions")).toMatchObject({ confirm: { value: "full", warning: FULL_PERMISSIONS_WARNING }, readOnly: false });
+
+    withDb((db) => addProject(db, "demo"));
+    // A project lists only its options; the user's value shows through until one is set here.
+    expect((await send("", { key: "model", value: "sonnet" })).status).toBe(200);
+    const project = (await read("?project=demo")).body as { key: string }[];
+    expect(project.map((r) => r.key)).toEqual(["model", "permissions", "permissions.hosts", "permissions.read", "permissions.write"]);
+    expect(await rowOf("model", "?project=demo")).toMatchObject({ value: "sonnet", from: { kind: "user", key: "model" }, stored: false });
+    expect((await send("", { key: "model", value: "opus", project: "demo" })).body).toMatchObject({
+      value: "opus",
+      origin: "project demo",
+      from: { kind: "project", project: "demo" },
+      stored: true,
+    });
+    // The user's level is untouched.
+    expect(await rowOf("model")).toMatchObject({ value: "sonnet", stored: true });
+    expect((await send("/reset", { key: "model", project: "demo" })).body).toMatchObject({ value: "sonnet", stored: false });
+
+    // A repository: named by owner/repo, in any case.
+    expect((await send("", { key: "model", value: "haiku", repo: "Acme/Demo" })).body).toMatchObject({ value: "haiku", from: { kind: "repository", repository: "acme/demo" }, stored: true });
+    expect(await rowOf("model", "?repo=acme/demo")).toMatchObject({ value: "haiku", origin: "repository acme/demo" });
+    expect(await (await fetch(`${daemon.pageUrl}/api/repositories`)).json()).toEqual(["acme/demo"]);
+
+    // A list at a level: entries add up, each with its origin; an entry is removed alone.
+    await send("", { key: "permissions.hosts", value: "example.com" });
+    expect((await send("", { key: "permissions.hosts", value: "x.dev", project: "demo" })).body).toMatchObject({
+      value: ["x.dev", "example.com"],
+      entries: [
+        { entry: "x.dev", from: { kind: "project", project: "demo" } },
+        { entry: "example.com", from: { kind: "user", key: "permissions.hosts" } },
+      ],
+      stored: true,
+    });
+    expect((await send("/reset", { key: "permissions.hosts", project: "demo", entry: "x.dev" })).body).toMatchObject({ value: ["example.com"], stored: false });
+    expect((await send("/reset", { key: "permissions.hosts", project: "demo", entry: "x.dev" })).status).toBe(400);
+
+    // A value with a warning: refused without the confirmation, set with it.
+    const unconfirmed = await send("", { key: "permissions", value: "full", project: "demo" });
+    expect(unconfirmed.status).toBe(400);
+    expect(unconfirmed.body.error).toContain(FULL_PERMISSIONS_WARNING);
+    expect(await rowOf("permissions", "?project=demo")).toMatchObject({ value: "confined" });
+    expect((await send("", { key: "permissions", value: "full", project: "demo", confirmed: true })).body).toMatchObject({ value: "full", stored: true });
+
+    // Refusals.
+    expect((await read("?project=nope")).status).toBe(404);
+    expect((await send("", { key: "model", value: "x", project: "nope" })).status).toBe(404);
+    expect((await send("/reset", { key: "model", project: "nope" })).status).toBe(404);
+    const badRepo = await read("?repo=not-a-repo");
+    expect(badRepo.status).toBe(400);
+    expect(badRepo.body.error).toContain("owner/repo");
+    expect((await send("", { key: "model", value: "x", repo: "nope" })).status).toBe(400);
+    expect((await read("?repo=acme/demo&project=demo")).status).toBe(400);
+    expect((await send("", { key: "model", value: "x", repo: "acme/demo", project: "demo" })).status).toBe(400);
+    expect((await send("", { key: "agents.max", value: "2", project: "demo" })).status).toBe(400);
+    expect((await send("", { key: "agents.max", value: "0" })).status).toBe(400);
   });
 
   it("writes the page's address to daemon.json", async () => {
