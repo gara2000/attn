@@ -48,7 +48,7 @@ export function originWords(from: SettingOrigin, level: SettingLevel): string {
 /** The value as the field starts with it, typed as `attn config set` takes it. */
 function typedValue(row: SettingRow): string {
   const { value } = row;
-  if (Array.isArray(value) && row.entries === null) return value.join(",");
+  if (Array.isArray(value) && row.kind === "multichoice") return value.join(",");
   if (value === null || Array.isArray(value)) return row.kind === "choice" ? (row.choices?.[0] ?? "") : "";
   if (typeof value === "boolean") return value ? "on" : "off";
   return String(value);
@@ -56,7 +56,7 @@ function typedValue(row: SettingRow): string {
 
 /** The field of an option's kind; a kind the screen does not know is a line of text. */
 function Field({ row, value, onChange, disabled }: { row: SettingRow; value: string; onChange: (v: string) => void; disabled: boolean }) {
-  const label = row.entries !== null ? `Entry to add to ${row.key}` : `New value of ${row.key}`;
+  const label = row.kind === "list" ? `Entry to add to ${row.key}` : `New value of ${row.key}`;
   switch (row.kind) {
     case "number":
       return (
@@ -128,7 +128,7 @@ function SettingRowView({ row, level }: { row: SettingRow; level: SettingLevel }
   const busy = change.isPending;
   const open = () => {
     change.reset();
-    setTyped(row.entries !== null ? "" : typedValue(row));
+    setTyped(row.kind === "list" ? "" : typedValue(row));
     setConfirming(false);
     setEditing(true);
   };
@@ -180,7 +180,7 @@ function SettingRowView({ row, level }: { row: SettingRow; level: SettingLevel }
           !editing && (
             <span className="flex gap-2">
               <button type="button" className={PLAIN} disabled={busy} onClick={open}>
-                {row.entries !== null ? "Add…" : "Change"}
+                {row.kind === "list" ? "Add…" : "Change"}
               </button>
               {row.stored && (
                 <button type="button" className={PLAIN} disabled={busy} onClick={() => change.mutate({ action: "reset" })}>
@@ -201,7 +201,7 @@ function SettingRowView({ row, level }: { row: SettingRow; level: SettingLevel }
             </span>
           )}
           <button type="submit" className={PRIMARY} disabled={busy}>
-            {row.entries !== null ? "Add" : "Save"}
+            {row.kind === "list" ? "Add" : "Save"}
           </button>
           <button type="button" className={PLAIN} disabled={busy} onClick={() => setEditing(false)}>
             Cancel

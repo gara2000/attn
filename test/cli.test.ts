@@ -3104,15 +3104,16 @@ describe("config", () => {
           "permissions              confined               default\n" +
           "permissions.hosts        none added             default\n" +
           "permissions.read         none added             default\n" +
-          "permissions.write        none added             default\n",
+          "permissions.write        none added             default\n" +
+          "permissions.mcp-servers  none                   default\n",
       ),
     );
     run("project", "add", "demo");
     expect(run("config", "set", "model", "sonnet")).toEqual(ok("Set model to sonnet for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model              sonnet      user\npermissions        confined    default\npermissions.hosts  none added  default\npermissions.read   none added  default\npermissions.write  none added  default\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    sonnet      user\npermissions              confined    default\npermissions.hosts        none added  default\npermissions.read         none added  default\npermissions.write        none added  default\npermissions.mcp-servers  none        default\n"));
     expect(run("config", "set", "model", "opus", "--project", "demo")).toEqual(ok("Set model to opus for project demo.\n"));
     expect(run("config", "set", "model.designer", "opus")).toEqual(ok("Set model.designer to opus for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model              opus        project demo\npermissions        confined    default\npermissions.hosts  none added  default\npermissions.read   none added  default\npermissions.write  none added  default\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    opus        project demo\npermissions              confined    default\npermissions.hosts        none added  default\npermissions.read         none added  default\npermissions.write        none added  default\npermissions.mcp-servers  none        default\n"));
     expect(run("config", "get", "model", "--project", "demo")).toEqual(ok("opus (project demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("sonnet (user)\n"));
     expect(run("config", "list").out).toContain("model.designer           opus                   user\n");
@@ -3120,7 +3121,7 @@ describe("config", () => {
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake, notify.enabled, notify.events, notify.command, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake, notify.enabled, notify.events, notify.command, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(
@@ -3201,6 +3202,30 @@ describe("config", () => {
     expect(run("task", "list").out).toContain("demo#2     ready  [🕵️ investigator] t2  full permissions\n");
   });
 
+  it("names a server of yours for confined agents with one line saying it runs outside the confinement, task show listing it", () => {
+    const dir = process.env.CLAUDE_CONFIG_DIR!;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { docs: { type: "http", url: "https://x.dev/mcp" } } }));
+    try {
+      run("task", "create", "--type", "investigator", "t1");
+      expect(run("task", "show", "1").out).not.toContain("MCP servers");
+      expect(run("config", "set", "permissions.mcp-servers", "docs")).toEqual(
+        ok(
+          "Added docs to permissions.mcp-servers for you; it now holds: docs.\n" +
+            "A confined task reads it at its next run, a task waiting on an ask once answered.\n" +
+            "A named server runs outside the confinement, with your full access, for every confined agent it is given to.\n",
+        ),
+      );
+      expect(run("task", "show", "1").out).toContain("\nPermissions: confined\n  MCP servers: attn, docs (user)\n");
+      expect(run("config", "set", "permissions.mcp-servers", "attn")).toEqual(refused("permissions.mcp-servers cannot hold attn: it is attn's own server, which every agent gets.\n"));
+      expect(run("config", "set", "permissions.mcp-servers", "gone").err).toMatch(/^permissions\.mcp-servers cannot hold gone: no user-scope server of that name in .+\.claude\.json \(add it with claude mcp add --scope user, then set it again\)\.\n$/);
+      run("config", "set", "permissions", "full", "--yes");
+      expect(run("task", "show", "1").out).not.toContain("MCP servers");
+    } finally {
+      rmSync(join(dir, ".claude.json"), { force: true });
+    }
+  });
+
   it("adds one entry to a list with set and removes one with unset <key> <entry>, the entries shown with their level", () => {
     run("project", "add", "demo");
     expect(run("config", "set", "permissions.hosts", "example.com")).toEqual(
@@ -3221,6 +3246,7 @@ describe("config", () => {
       ["permissions.hosts", "api.example.org:8443", "user"],
       ["permissions.read", "none added", "default"],
       ["permissions.write", "none added", "default"],
+      ["permissions.mcp-servers", "none", "default"],
     ]);
     expect(run("config", "unset", "permissions.hosts", "example.com")).toEqual(ok("Removed example.com from permissions.hosts for you.\n"));
     expect(run("config", "unset", "permissions.hosts", "example.com")).toEqual(refused("permissions.hosts does not hold example.com at this level: nothing removed.\n"));
@@ -3270,7 +3296,7 @@ describe("config", () => {
 
   it("sets, reads, lists and unsets a value for a repository, named in lower case", () => {
     expect(run("config", "set", "model", "opus", "--repo", "Acme/Demo")).toEqual(ok("Set model to opus for repository acme/demo.\n"));
-    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model              opus        repository acme/demo\npermissions        confined    default\npermissions.hosts  none added  default\npermissions.read   none added  default\npermissions.write  none added  default\n"));
+    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model                    opus        repository acme/demo\npermissions              confined    default\npermissions.hosts        none added  default\npermissions.read         none added  default\npermissions.write        none added  default\npermissions.mcp-servers  none        default\n"));
     expect(run("config", "get", "model", "--repo", "acme/demo")).toEqual(ok("opus (repository acme/demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("Claude Code's default (default)\n"));
     expect(run("config", "unset", "model", "--repo", "acme/demo")).toEqual(ok("Unset model for repository acme/demo.\n"));

@@ -239,6 +239,27 @@ describe("SettingsView", () => {
     await waitFor(() => expect(posts.at(-1)).toEqual({ path: "/api/settings", body: { key: "permissions.hosts", value: "y.dev", project: "demo" } }));
   });
 
+  it("shows the notify options, edits the events as one comma-separated line, and leaves a variable's row read only", async () => {
+    const notify = (key: string, more: Partial<SettingRow>) => row(key, { group: "Notifications", ...more });
+    answers[""] = [
+      notify("notify.enabled", { kind: "onoff", value: false, shown: "off", origin: "set by ATTN_NOTIFY for this daemon", from: { kind: "variable", name: "ATTN_NOTIFY" }, readOnly: true }),
+      notify("notify.events", { kind: "multichoice", choices: ["ask", "failure", "dismissal"], value: ["ask", "failure"], shown: "ask,failure" }),
+      notify("notify.command", { shown: "the system's notifier" }),
+    ];
+    await renderView();
+    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Notifications"]);
+    expect(field("notify.enabled", "read-only")).toContain("set by ATTN_NOTIFY for this daemon");
+    expect(within(setting("notify.enabled")).queryByRole("button")).toBeNull();
+    expect(field("notify.events", "value")).toBe("ask,failure");
+    expect(field("notify.command", "value")).toBe("the system's notifier");
+    click("notify.events", "Change");
+    const events = within(setting("notify.events")).getByRole("textbox", { name: "New value of notify.events" }) as HTMLInputElement;
+    expect(events.value).toBe("ask,failure");
+    fireEvent.change(events, { target: { value: "failure" } });
+    click("notify.events", "Save");
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/settings", body: { key: "notify.events", value: "failure" } }]));
+  });
+
   it("picks the level into the address", async () => {
     await renderView();
     await waitFor(() => expect(screen.getByRole("combobox", { name: "Repository" }).querySelectorAll("option")).toHaveLength(2));

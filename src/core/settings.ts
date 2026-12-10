@@ -14,6 +14,7 @@ import { posix } from "node:path";
 import { TASK_TYPES } from "./task-types.js";
 import { env } from "./env.js";
 import { UnknownProjectError } from "./index.js";
+import { claudeConfigPath, namedServers, packageRunner, runnerRefusal } from "./claude-servers.js";
 
 /** Where a value can be set: for the user, for a repository, for a project. */
 export type SettingLevel = "user" | "repository" | "project";
@@ -21,12 +22,13 @@ export type SettingLevel = "user" | "repository" | "project";
 /**
  * The kinds of value. `text`: one line, not blank, kept trimmed. `number`: a whole number
  * within the option's `range`. `onoff`: typed and shown `on` or `off`, stored as a boolean.
- * `choice`: one of the option's `choices`, kept as typed. `list`, stored as an array, in one
- * of two forms: with `choices`, one or more of them, typed and shown comma-separated, kept in
- * their order; with `entries`, `config set` adds one entry and `config unset` removes
+ * `choice`: one of the option's `choices`, kept as typed. `list`: entries of the option's
+ * `entries` kind, stored as an array; `config set` adds one entry and `config unset` removes
  * one or clears the level's list, and the lists of every level that applies add up.
+ * `multichoice`: one or more of the option's `choices`, typed and shown comma-separated, stored
+ * as an array in their order.
  */
-export type SettingKind = "text" | "number" | "onoff" | "choice" | "list";
+export type SettingKind = "text" | "number" | "onoff" | "choice" | "list" | "multichoice";
 
 /** A value as stored (as JSON): what `SettingKind` says. */
 export type SettingStored = string | number | boolean | string[];
@@ -37,10 +39,12 @@ export interface SettingOption {
   kind: SettingKind;
   /** For a `number`: its lowest and highest value. */
   range?: { min: number; max: number };
-  /** For a `choice`: the values it takes, the default among them; for a `list` without `entries`: the values that can be listed, in the order they are stored and shown. */
+  /** For a `choice`: the values it takes, the default among them; for a `multichoice`: the values that can be listed, in the order they are stored and shown. */
   choices?: readonly string[];
-  /** For a `list` of entries: what one entry is (`checkEntry`), and whether the paths are written to (criterion 6 of business#175). */
-  entries?: { kind: "host" | "path"; writable?: boolean };
+  /** For a `list`: what one entry is (`checkEntry`), and whether the paths are written to (criterion 6 of business#175). */
+  entries?: { kind: "host" | "path" | "server"; writable?: boolean };
+  /** One line said each time a value or an entry is set, after it is stored (`config set` prints it). */
+  notice?: string;
   /** A value that is set only once its warning has been confirmed (`setSetting`'s `confirmed`). */
   confirm?: { value: SettingStored; warning: string };
   /** What acts when the value is set nowhere; null: nothing attn chooses (`defaultText` says what then). */
@@ -70,6 +74,13 @@ const MODEL_DEFAULT = "Claude Code's default";
 /** What is said before full permissions are set, and confirmed (ADR 0013, decision 14); the page shows the same words. */
 export const FULL_PERMISSIONS_WARNING =
   "Full permissions: agents run Claude Code with every permission check off and no sandbox. An agent can read, change and delete any file your account can, run any command, reach any host, and use every credential on this machine (SSH keys, cloud logins, your GitHub login). A page or an issue it reads can make it do so. Set it only where that is acceptable.";
+
+/** Said when an entry of `permissions.mcp-servers` is set (ADR 0013, decision 4). */
+export const MCP_SERVER_NOTICE =
+  "A named server runs outside the confinement, with your full access, for every confined agent it is given to.";
+
+/** The name of attn's own server in an agent's MCP configuration, which no entry may take. */
+export const ATTN_SERVER = "attn";
 
 /** The permission levels an agent runs at (ADR 0013, decision 10). */
 export type PermissionLevel = "confined" | "full";
@@ -133,7 +144,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
   {
     key: "notify.events",
     group: "Notifications",
-    kind: "list",
+    kind: "multichoice",
     choices: NOTIFY_EVENTS,
     default: [...NOTIFY_EVENTS],
     defaultText: NOTIFY_EVENTS.join(","),
@@ -199,6 +210,17 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     defaultText: "none added",
     levels: ["user", "repository", "project"],
     about: "Paths a confined agent can write (and read) outside its worktree, besides the built-in list; config set adds one",
+    group: "Permissions",
+  },
+  {
+    key: "permissions.mcp-servers",
+    kind: "list",
+    entries: { kind: "server" },
+    default: [],
+    defaultText: "none",
+    levels: ["user", "repository", "project"],
+    notice: MCP_SERVER_NOTICE,
+    about: "Your own MCP servers (user scope of ~/.claude.json, by name) a confined agent gets beside attn's; config set adds one",
     group: "Permissions",
   },
 ];
@@ -268,8 +290,9 @@ export function checkValue(option: SettingOption, text: string): SettingStored {
       if (!choices.includes(value)) throw new SettingValueError(option, `takes one of: ${choices.join(", ")}.`);
       return value;
     }
-    case "list": {
-      if (option.entries !== undefined) return [checkEntry(option, value)];
+    case "list":
+      return [checkEntry(option, value)];
+    case "multichoice": {
       const given = value.split(",").map((c) => c.trim());
       const bad = given.find((c) => !option.choices!.includes(c));
       if (bad !== undefined) {
@@ -308,6 +331,13 @@ export const KEYCHAIN = /(^|\/)Library\/Keychains(\/|$)/;
  */
 export function checkEntry(option: SettingOption, text: string): string {
   const value = text.trim();
+  if (option.entries?.kind === "server") {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) {
+      throw new SettingValueError(option, `takes the name of an MCP server (letters, digits, - and _), not "${value}".`);
+    }
+    if (value.toLowerCase() === ATTN_SERVER) throw new SettingValueError(option, `cannot hold ${value}: it is attn's own server, which every agent gets.`);
+    return value;
+  }
   if (option.entries?.kind === "host") {
     const host = value.toLowerCase();
     const m = HOST.exec(host);
@@ -351,7 +381,8 @@ function fits(option: SettingOption, value: unknown): value is SettingStored {
     case "choice":
       return typeof value === "string" && (option.choices ?? []).includes(value);
     case "list":
-      if (option.entries !== undefined) return Array.isArray(value) && value.every((e) => typeof e === "string");
+      return Array.isArray(value) && value.every((e) => typeof e === "string");
+    case "multichoice":
       return (
         Array.isArray(value) &&
         value.length > 0 &&
@@ -457,7 +488,7 @@ export function originText(origin: SettingOrigin, key?: string): string {
 export function valueText(option: SettingOption, value: SettingStored | null): string {
   if (value === null) return option.defaultText;
   if (Array.isArray(value)) {
-    if (option.entries === undefined) return value.join(",");
+    if (option.kind === "multichoice") return value.join(",");
     return value.length === 0 ? option.defaultText : value.join(", ");
   }
   return option.kind === "onoff" ? (value ? "on" : "off") : String(value);
@@ -545,9 +576,20 @@ export function setSetting(
   if (option.confirm !== undefined && value === option.confirm.value && options.confirmed !== true) {
     throw new ConfirmationNeededError(option, option.confirm.warning);
   }
-  if (option.entries !== undefined) {
+  if (option.kind === "list") {
     // A list's `set` adds its one entry to the level's list, which keeps the others.
     const entry = (value as string[])[0]!;
+    if (option.entries?.kind === "server") {
+      const { found, missing } = namedServers([entry]);
+      if (missing.length > 0) {
+        throw new SettingValueError(
+          option,
+          `cannot hold ${entry}: no user-scope server of that name in ${claudeConfigPath()} (add it with claude mcp add --scope user, then set it again).`,
+        );
+      }
+      const runner = packageRunner(found[entry]!);
+      if (runner !== undefined) throw new SettingValueError(option, `cannot hold ${entry}: it ${runnerRefusal(runner)}.`);
+    }
     const list = (stored(db, key, at) as string[] | undefined) ?? [];
     if (list.includes(entry)) throw new EntryPresentError(option, entry);
     write(db, at, key, [...list, entry]);
@@ -597,7 +639,7 @@ export function unsetSetting(db: DatabaseSync, key: string, place: SettingPlace,
   checkLevel(option, place.level);
   const at = target(db, place);
   if (entry !== undefined) {
-    if (option.entries === undefined) throw new SettingValueError(option, "is one value: unset it without naming an entry.");
+    if (option.kind !== "list") throw new SettingValueError(option, "is one value: unset it without naming an entry.");
     // Read back as it was stored: a host in lower case, a path as checkEntry writes it.
     let wanted = entry.trim();
     try {
@@ -665,7 +707,7 @@ export function settingValue(
   variables: Record<string, string> = {},
 ): SettingValue {
   const option = settingOption(key);
-  if (option.entries !== undefined) {
+  if (option.kind === "list") {
     const entries = listEntries(db, key, at);
     return { value: entries.map((e) => e.entry), origin: entries[0]?.origin ?? DEFAULT_ORIGIN };
   }
@@ -715,7 +757,7 @@ export interface ListEntry {
  */
 export function listEntries(db: DatabaseSync, key: string, at: SettingPlace | { task: SettingTask }): ListEntry[] {
   const option = settingOption(key);
-  if (option.entries === undefined) throw new SettingValueError(option, "is not a list.");
+  if (option.kind !== "list") throw new SettingValueError(option, "is not a list.");
   const levels: { target: Target; origin: SettingOrigin }[] = [];
   if ("task" in at) {
     const { task } = at;
@@ -753,6 +795,11 @@ export function addedPermissions(db: DatabaseSync, task: SettingTask): AddedPerm
     read: listEntries(db, "permissions.read", { task }),
     write: listEntries(db, "permissions.write", { task }),
   };
+}
+
+/** The MCP servers a task's confined run gets besides attn's, read at each run (ADR 0013, m4). */
+export function taskMcpServers(db: DatabaseSync, task: SettingTask): ListEntry[] {
+  return listEntries(db, "permissions.mcp-servers", { task });
 }
 
 /** How `task show` and `config get` show entries: `example.com (user), x.dev (project demo)`. */

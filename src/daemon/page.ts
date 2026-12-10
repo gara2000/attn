@@ -235,7 +235,7 @@ function setHere(origin: SettingOrigin, place: SettingPlace): boolean {
 }
 
 function settingRow(db: DatabaseSync, option: SettingOption, setting: SettingValue, place: SettingPlace): SettingRow {
-  const entries = option.entries !== undefined ? listEntries(db, option.key, place).map((e) => ({ entry: e.entry, from: e.origin })) : null;
+  const entries = option.kind === "list" ? listEntries(db, option.key, place).map((e) => ({ entry: e.entry, from: e.origin })) : null;
   return {
     key: option.key,
     kind: option.kind,

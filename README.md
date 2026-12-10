@@ -833,6 +833,15 @@ What stays readable outside the worktree is worked out by the daemon at each lau
 Never readable: your private keys, the keychain, `~/.attn`, `~/.claude`, your other projects.
 The hosts reached are `github.com` and GitHub's other hosts, `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`, `proxy.golang.org` and `sum.golang.org`, `rubygems.org` and `index.rubygems.org`, and crates.io's three; anything else is refused.
 Only attn's own tools are given to the agent, not your MCP servers.
+Neither a repository's `.mcp.json` nor your other servers are loaded for a confined agent (`--strict-mcp-config`), so an agent cannot add a server for itself by writing a file.
+To give confined agents one of your own servers, name it in `permissions.mcp-servers` ([settings](#settings)): only those you name are passed, beside attn's.
+An entry is the name of a user-scope server of your Claude Code configuration (`claude mcp add --scope user`), the top-level `mcpServers` of `~/.claude.json` (`$CLAUDE_CONFIG_DIR/.claude.json` when that is set), read at each run; no confined agent can write that file.
+A named server runs outside the confinement, with your full access.
+A server started by a package runner is refused when named, and fails the task at launch: `npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`, `uvx`, `uv tool run`, `pipx run`, `deno run`, and a shell with `-c`, since what they run comes from a cache (or a line of shell) a confined agent could change.
+Install such a server at a fixed place instead (`npm install -g`, `uv tool install`, …) and register that command with `claude mcp add --scope user <name> -- <command>`.
+That list covers the common runners, not every way to run a package from a cache.
+A confined task fails, starting no agent, when a server it names is not found there, or when the server's command, an argument, its working directory or an environment value points where a confined agent may write (its worktree, the package caches, a temporary directory, `permissions.write`).
+At full permissions your servers are loaded as before, and the list is not used.
 `gh` gets your login's token in `GH_TOKEN` (from `gh auth token`), and the SSH agent's socket (`SSH_AUTH_SOCK`) is allowed, so commits, signing, push and pull requests work without the agent reading a key.
 A refused write, read or host is shown in the task's log; the agent is told to ask you for a host or a path it needs, by name.
 A confined task created in a subdirectory of its repository starts at its worktree's root, where git works, and its first prompt names the subdirectory.
@@ -915,6 +924,9 @@ The options:
   Setting `confined`, and `unset`, ask nothing.
 - `permissions.hosts`, `permissions.read`, `permissions.write` (for you, a repository or a project): lists of hosts a confined agent's commands can reach, and paths it can read and write, besides the built-in ones (see **Allowing a host or a path** under [Watching an agent](#watching-an-agent)).
   `set` adds one entry, `unset <key> <entry>` removes one, `unset <key>` empties that level's list; every level's entries add up, read at each run.
+- `permissions.mcp-servers` (for you, a repository or a project): a list of your own user-scope MCP servers, by name, that a confined agent gets beside attn's (see the confinement section under [Watching an agent](#watching-an-agent)).
+  `attn` is refused, and so is a name not among the user-scope servers of your Claude Code configuration; setting one prints a line saying it runs outside the confinement, with your full access; no confirmation is asked.
+  Entries add up across levels like the other lists; `attn task show` of a confined task lists them (`MCP servers: attn, docs (user)`).
 
 A task's model is, in order: its own (`--model`), its repository's `model`, its project's `model`, your `model.<type>` for its type, your `model`, Claude Code's default.
 It is worked out when each run starts.

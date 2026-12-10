@@ -133,6 +133,8 @@ import {
   valueText,
   listEntries as listSettingEntries,
   addedPermissions,
+  taskMcpServers,
+  type ListEntry,
   entriesText,
   EntryPresentError,
   EntryAbsentError,
@@ -1382,10 +1384,12 @@ async function main(argv: string[]): Promise<number> {
     let model;
     let permissions;
     let added;
+    let servers: ListEntry[] = [];
     try {
       task = getTask(db, Number(id));
       permissions = taskPermissions(db, task, daemonVariables());
       added = addedPermissions(db, task);
+      servers = taskMcpServers(db, task);
       // As the daemon works it out at the run's start, with the running daemon's variables.
       model = settingValue(db, "model", { task }, daemonVariables());
       dependsOn = listDependencies(db, task.id);
@@ -1443,6 +1447,8 @@ async function main(argv: string[]): Promise<number> {
       if (added.hosts.length > 0) lines.push(`  Hosts added: ${entriesText(added.hosts)}`);
       if (added.read.length > 0) lines.push(`  Readable added: ${entriesText(added.read)}`);
       if (added.write.length > 0) lines.push(`  Writable added: ${entriesText(added.write)}`);
+      // attn's own server always; the person's own ones named for it, when any.
+      if (servers.length > 0) lines.push(`  MCP servers: attn, ${entriesText(servers)}`);
     }
     if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
     if (task.branch) lines.push(`Branch: ${task.branch}`);
@@ -2105,7 +2111,7 @@ async function configCommand(args: string[], project: string | undefined, repo: 
     if (sub === "list") {
       // A list: one row per entry, with the level it comes from (lists add up across levels).
       const rows = listSettings(db, place, variables).flatMap(({ option, setting }) => {
-        const entries = option.entries !== undefined ? listSettingEntries(db, option.key, place) : [];
+        const entries = option.kind === "list" ? listSettingEntries(db, option.key, place) : [];
         if (entries.length > 0) return entries.map((e) => [option.key, e.entry, originText(e.origin, option.key)]);
         return [[option.key, valueText(option, setting.value), originText(setting.origin, option.key)]];
       });
@@ -2113,7 +2119,7 @@ async function configCommand(args: string[], project: string | undefined, repo: 
     } else if (sub === "get") {
       const option = settingOption(key);
       const setting = settingValue(db, key, place, variables);
-      const entries = option.entries !== undefined ? listSettingEntries(db, key, place) : [];
+      const entries = option.kind === "list" ? listSettingEntries(db, key, place) : [];
       if (entries.length > 0) {
         process.stdout.write(entries.map((e) => `${e.entry} (${originText(e.origin, key)})\n`).join(""));
       } else {
@@ -2139,11 +2145,12 @@ async function configCommand(args: string[], project: string | undefined, repo: 
         }
       }
       const stored = setSetting(db, key, value, place, { confirmed });
-      if (option.entries !== undefined) {
+      if (option.kind === "list") {
         // set adds to a list: said in so many words, with what the level's list now holds.
         const added = (stored as string[]).at(-1)!;
         process.stdout.write(`Added ${added} to ${key} ${where}; it now holds: ${(stored as string[]).join(", ")}.\n`);
         process.stdout.write(`A confined task reads it at its next run, a task waiting on an ask once answered.\n`);
+        if (option.notice !== undefined) process.stdout.write(`${option.notice}\n`);
         return 0;
       }
       process.stdout.write(`Set ${key} to ${valueText(option, stored)} ${where}.\n`);
