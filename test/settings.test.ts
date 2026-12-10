@@ -40,7 +40,10 @@ import {
   entriesText,
   EntryPresentError,
   EntryAbsentError,
+  MCP_SERVER_NOTICE,
+  taskMcpServers,
 } from "../src/core/index.js";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { RUN_HOME } from "./run-home.js";
 import { BEFORE_PERMISSIONS, BEFORE_REPOSITORY, BEFORE_SETTINGS } from "./asks.js";
@@ -71,7 +74,7 @@ const task = (type = "builder", model: string | null = null, project = "demo", r
 
 describe("the list of options", () => {
   it("has model and permissions at the user, repository and project levels, model with ATTN_MODEL, model.<type> for each type, agents.max, keep-awake and page.conversation-order at the user level", () => {
-    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "agents.max", "keep-awake", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write"]);
+    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "agents.max", "keep-awake", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers"]);
     expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "ATTN_MODEL", default: null });
     for (const o of SETTING_OPTIONS.slice(1, SETTING_OPTIONS.findIndex((o) => o.key === "permissions"))) expect(o.levels).toEqual(["user"]);
     expect(settingOption("permissions")).toMatchObject({ kind: "choice", choices: ["confined", "full"], default: "confined", levels: ["user", "repository", "project"] });
@@ -230,7 +233,7 @@ describe("the value that acts", () => {
 
   it("lists every option of a level", () => {
     expect(listSettings(db, USER).map((s) => s.option.key)).toEqual(SETTING_OPTIONS.map((o) => o.key));
-    expect(listSettings(db, DEMO).map((s) => s.option.key)).toEqual(["model", "permissions", "permissions.hosts", "permissions.read", "permissions.write"]);
+    expect(listSettings(db, DEMO).map((s) => s.option.key)).toEqual(["model", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers"]);
     expect(() => listSettings(db, { level: "project", project: "nope" })).toThrow(UnknownProjectError);
   });
 });
@@ -284,6 +287,7 @@ describe("repositories", () => {
       ["permissions.hosts", []],
       ["permissions.read", []],
       ["permissions.write", []],
+      ["permissions.mcp-servers", []],
     ]);
     expect(settingValue(db, "model", USER)).toEqual({ value: null, origin: { kind: "default" } });
     expect(settingValue(db, "model", DEMO).value).toBe(null);
@@ -588,5 +592,61 @@ describe("the lists of hosts and paths (ADR 0013, decisions 5, 6, 11; business#1
   it("are read as if unset from a row written by hand that is not a list of strings", () => {
     db.prepare("INSERT INTO settings (level, project_id, repository, key, value) VALUES ('user', NULL, NULL, ?, ?)").run(HOSTS, JSON.stringify("example.com"));
     expect(listEntries(db, HOSTS, USER)).toEqual([]);
+  });
+});
+
+describe("the MCP servers named for confined agents (ADR 0013, decision 4; business#176)", () => {
+  const SERVERS = "permissions.mcp-servers";
+  const config = (servers: Record<string, unknown>) => {
+    const dir = process.env.CLAUDE_CONFIG_DIR!;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: servers }));
+  };
+  afterEach(() => rmSync(join(process.env.CLAUDE_CONFIG_DIR!, ".claude.json"), { force: true }));
+  const refusal = (text: string) => {
+    try {
+      setSetting(db, SERVERS, text, USER);
+    } catch (err) {
+      expect(err).toBeInstanceOf(SettingValueError);
+      return (err as Error).message;
+    }
+    throw new Error(`${text} was not refused`);
+  };
+
+  it("is a list at the user, repository and project levels, empty by default, with a notice and no confirmation", () => {
+    expect(settingOption(SERVERS)).toMatchObject({ kind: "list", default: [], levels: ["user", "repository", "project"], notice: MCP_SERVER_NOTICE });
+    expect(settingOption(SERVERS).confirm).toBeUndefined();
+    expect(settingValue(db, SERVERS, USER)).toEqual({ value: [], origin: { kind: "default" } });
+  });
+
+  it("takes the name of a user-scope server of Claude Code's configuration, never attn's own, and nothing else", () => {
+    config({ docs: { type: "http", url: "https://x.dev/mcp" }, ATTN: { command: "x" } });
+    expect(setSetting(db, SERVERS, " docs ", USER)).toEqual(["docs"]);
+    expect(refusal("attn")).toBe("permissions.mcp-servers cannot hold attn: it is attn's own server, which every agent gets.");
+    expect(refusal("ATTN")).toBe("permissions.mcp-servers cannot hold ATTN: it is attn's own server, which every agent gets.");
+    expect(refusal("my server")).toBe('permissions.mcp-servers takes the name of an MCP server (letters, digits, - and _), not "my server".');
+    expect(refusal("../x")).toMatch(/^permissions\.mcp-servers takes the name of an MCP server/);
+    expect(refusal("other")).toBe(
+      `permissions.mcp-servers cannot hold other: no user-scope server of that name in ${join(process.env.CLAUDE_CONFIG_DIR!, ".claude.json")} (add it with claude mcp add --scope user, then set it again).`,
+    );
+    // A server started by a package runner is refused, saying what to do instead.
+    config({ docs: { type: "http", url: "https://x.dev/mcp" }, gh: { command: "npx", args: ["-y", "@scope/server-github"] } });
+    expect(refusal("gh")).toBe(
+      "permissions.mcp-servers cannot hold gh: it is started by npx, which runs code from a cache or a line of shell that a confined agent could change; install the server at a fixed place and name that command (claude mcp add --scope user <name> -- <command>).",
+    );
+    // Removed even once it is gone from Claude Code's configuration.
+    config({});
+    expect(unsetSetting(db, SERVERS, USER, "docs")).toBe(true);
+  });
+
+  it("add up across levels for a task, each with its level", () => {
+    config({ a: { command: "/bin/a" }, b: { command: "/bin/b" } });
+    setSetting(db, SERVERS, "a", USER);
+    setSetting(db, SERVERS, "b", DEMO);
+    const t = task("builder", null, "demo", "acme/demo");
+    expect(taskMcpServers(db, t)).toEqual([
+      { entry: "b", origin: { kind: "project", project: "demo" } },
+      { entry: "a", origin: { kind: "user", key: SERVERS } },
+    ]);
   });
 });
