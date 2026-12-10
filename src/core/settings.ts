@@ -107,6 +107,16 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     }),
   ),
   {
+    key: "plan.approval",
+    kind: "choice",
+    choices: ["always", "when-needed", "never"],
+    default: "when-needed",
+    defaultText: "when-needed",
+    levels: ["user", "repository", "project"],
+    about: "Whether a builder's or fixer's plan waits for approval: always, when it calls for it, or never; read when a task first starts",
+    group: "Agents",
+  },
+  {
     key: "agents.max",
     kind: "number",
     range: { min: 1, max: 1000 },

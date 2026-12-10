@@ -6,6 +6,7 @@ import { CODE_ROUTINE } from "./instructions/routines/code.js";
 import { DESIGN_ROUTINE } from "./instructions/routines/design.js";
 import { INVESTIGATION_ROUTINE } from "./instructions/routines/investigation.js";
 import { LEAD_ROUTINE } from "./instructions/routines/lead.js";
+import { PLAN } from "./instructions/blocks/plan.js";
 
 /** Each routine a type can name, by its key. */
 const ROUTINES: Record<TaskType["routine"], Routine> = {
@@ -33,4 +34,10 @@ export function agentInstructions(
   }
   const routine = known !== undefined ? ROUTINES[known.routine] : CODE_ROUTINE;
   return branch ? `${AGENT_INSTRUCTIONS}\n\n${assembleRoutine(routine, branch)}` : AGENT_INSTRUCTIONS;
+}
+
+/** Whether the routine of the type named has the plan step, which the `plan.approval` setting speaks to. */
+export function hasPlanStep(type: string): boolean {
+  const known = taskType(type);
+  return known !== undefined && ROUTINES[known.routine].steps.includes(PLAN);
 }

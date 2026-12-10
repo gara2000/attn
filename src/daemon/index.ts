@@ -98,8 +98,8 @@ import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatus } from "./github.js";
 import { confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
-import { agentInstructions } from "./instructions.js";
-import { CONFINED_LINE, baseBranchLine, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
+import { agentInstructions, hasPlanStep } from "./instructions.js";
+import { CONFINED_LINE, baseBranchLine, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { askTitle, createNotifier, dismissalTitle, failureTitle } from "./notify.js";
 
@@ -637,12 +637,22 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       }
       confinement.servers = found;
     }
+    // A first start's prompt: the description, then the sentence the `plan.approval` value
+    // that acts asks for (decision 9 of the settings design), read here only, for a
+    // routine with the plan step. A retry with --fresh is a first start again.
+    const first = [firstPrompt(task)];
+    if (resume === undefined && !retry && hasPlanStep(task.type)) {
+      const rule = settingValue(db, "plan.approval", { task }).value as string;
+      const line = planApprovalLine(rule, task);
+      if (line !== undefined) first.push(line);
+    }
     // A task on a branch of a repository that names its base branch is told, in its first
     // prompt, to open its pull request against it: gh targets the default branch.
     const baseBranch =
       place.branch !== null && task.repository !== null
         ? (settingValue(db, "worktree.base", { task }).value as string | null)
         : null;
+    if (baseBranch !== null) first.push(baseBranchLine(baseBranch));
     if (stopping) {
       // No agent ran: a first start begins again from the description.
       interrupt(task.id, { forgetSession: !continues });
@@ -665,12 +675,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             ? leadAnswerPrompt(resume.question, resume.answer, resume.answeredBy)
             : resumePrompt(resume.question, resume.answer)
           : !retry
-            ? [
-                firstPrompt(task),
-                ...(confinement !== undefined ? [CONFINED_LINE] : []),
-                ...(confinement?.subdirectory !== undefined ? [subdirectoryLine(confinement.subdirectory)] : []),
-                ...(baseBranch !== null ? [baseBranchLine(baseBranch)] : []),
-              ].join("\n\n")
+            ? confinement !== undefined
+              ? [...first, CONFINED_LINE, ...(confinement.subdirectory !== undefined ? [subdirectoryLine(confinement.subdirectory)] : [])].join("\n\n")
+              : first.join("\n\n")
             : afterPause
               ? ""
               : RETRY_PROMPT,
