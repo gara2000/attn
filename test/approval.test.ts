@@ -14,7 +14,6 @@ import {
   askDeveloper,
   askResolution,
   carryApproval,
-  CHECKS_TIME_LIMIT_MS,
   claimNextReadyTask,
   closeTask,
   countOpenTasks,
@@ -47,6 +46,7 @@ import {
   waitsToMerge,
   withdrawApproval,
   type AskKind,
+  checksTimeLimitMinutes,
 } from "../src/core/index.js";
 import { startPageListener } from "../src/daemon/page.js";
 import { RUN_HOME } from "./run-home.js";
@@ -675,7 +675,7 @@ describe("the time an approved head of queue waits for its checks (task 104)", (
     expect(pr(id).checksWaitFrom).toBeNull();
   });
 
-  it("is 30 minutes", () => {
-    expect(CHECKS_TIME_LIMIT_MS).toBe(30 * 60_000);
+  it("is 30 minutes unless the repository says otherwise", () => {
+    expect(checksTimeLimitMinutes(db, "https://github.com/acme/widgets/pull/1")).toBe(30);
   });
 });

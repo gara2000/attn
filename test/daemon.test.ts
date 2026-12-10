@@ -24,7 +24,6 @@ import {
   openAskFor,
   openDatabase,
   retryTask,
-  CHECKS_TIME_LIMIT_MS,
   resumedWithoutAskLine,
   FAILED_LINE_START,
   type Task,
@@ -65,6 +64,7 @@ import {
   subdirectoryLine,
 } from "../src/daemon/messages.js";
 
+const LIMIT_MS = 30 * 60_000;
 const codeRoutine = (branch: string) => assembleRoutine(CODE_ROUTINE, branch);
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
@@ -2244,7 +2244,7 @@ describe("daemon and pull requests", () => {
         github({ [ONE]: open(HEAD), [TWO]: green(HEAD) });
         await until(says("Task 1: acme/widgets#1 waits to merge: checks are running (ci)"), "the head to wait for its checks");
         const since = prOf(1).checksWaitFrom!;
-        expect(Date.now() - Date.parse(since)).toBeLessThan(CHECKS_TIME_LIMIT_MS);
+        expect(Date.now() - Date.parse(since)).toBeLessThan(LIMIT_MS);
         await rounds(10);
         // Recorded once: later rounds keep the time it reached the head.
         expect(prOf(1)).toMatchObject({ approvedHead: HEAD, checksWaitFrom: since });
@@ -2253,10 +2253,10 @@ describe("daemon and pull requests", () => {
         const ago = (ms: number) => inDb((db) =>
           db.prepare("UPDATE pull_requests SET checks_wait_from = ? WHERE id = ?").run(new Date(Date.now() - ms).toISOString(), prOf(1).id),
         );
-        ago(CHECKS_TIME_LIMIT_MS - 60_000);
+        ago(LIMIT_MS - 60_000);
         await rounds(10);
         expect(prOf(1).approvedHead).toBe(HEAD);
-        ago(CHECKS_TIME_LIMIT_MS + 60_000);
+        ago(LIMIT_MS + 60_000);
         const reason = "checks on acme/widgets#1 have not finished 30 minutes after it reached the head of its queue, at abc1234 (ci)";
         await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
         expect(linesOf(1).at(-1)).toBe(`Approval dismissed: ${reason}`);
@@ -2265,6 +2265,21 @@ describe("daemon and pull requests", () => {
         expect(waitingForYou()).toEqual([[1, reason]]);
         await until(() => stateOf(2).state === "done", "task 2, next in the queue, to be merged");
         expect(merges()).toEqual([["pr", "merge", TWO, "--merge", "--match-head-commit", HEAD]]);
+      });
+
+      it("follows merge.checks-time-limit of the repository, with no restart", async () => {
+        await handedBackEach(ONE);
+        await approve(1);
+        github({ [ONE]: open(HEAD) });
+        await until(says("Task 1: acme/widgets#1 waits to merge: checks are running (ci)"), "the head to wait for its checks");
+        inDb((db) => setSetting(db, "merge.checks-time-limit", "5", { level: "repository", repository: "acme/widgets" }));
+        inDb((db) =>
+          db.prepare("UPDATE pull_requests SET checks_wait_from = ? WHERE id = ?").run(new Date(Date.now() - 6 * 60_000).toISOString(), prOf(1).id),
+        );
+        const reason = "checks on acme/widgets#1 have not finished 5 minutes after it reached the head of its queue, at abc1234 (ci)";
+        await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
+        expect(linesOf(1).at(-1)).toBe(`Approval dismissed: ${reason}`);
+        await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
       });
 
       it("dismisses nothing when gh itself fails to merge: said once, and merged once gh works", async () => {
@@ -4374,6 +4389,104 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     expect(second!.sandbox.network.allowedDomains).toEqual([...BUILT_IN_HOSTS, "example.com"]);
     expect(second!.sandbox.filesystem.allowWrite).toContain("/srv/scratch");
     expect(second!.sandbox.filesystem.allowRead).toEqual(expect.arrayContaining(["/srv/scratch", "~/.ssh/id_ed25519"]));
+  });
+
+  // The person's own user-scope servers, as Claude Code keeps them (CLAUDE_CONFIG_DIR, set by vitest.config.ts).
+  const claudeConfig = (servers: Record<string, unknown>) => {
+    const dir = process.env.CLAUDE_CONFIG_DIR!;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, ".claude.json"), JSON.stringify({ numStartups: 3, mcpServers: servers, projects: { [work]: { mcpServers: { local: { command: "/usr/bin/true" } } } } }));
+  };
+  const DOCS = { type: "http", url: "https://mcp.example.com/mcp", headers: { Authorization: "Bearer x" } };
+  const TOOL = { type: "stdio", command: "/usr/bin/env", args: ["@scope/server-tool", "--flag"], env: { LEVEL: "debug" } };
+  const mcpOf = (r: AgentRecord) => JSON.parse(r.mcpConfig!).mcpServers as Record<string, unknown>;
+  afterEach(() => rmSync(join(process.env.CLAUDE_CONFIG_DIR!, ".claude.json"), { force: true }));
+
+  it("gives a confined agent attn's server alone when no server is named, the developer's own ones left out", async () => {
+    claudeConfig({ docs: DOCS });
+    runs({ ask: "q" });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to ask");
+    const [first] = starts();
+    expect(first!.args).toContain("--strict-mcp-config");
+    expect(Object.keys(mcpOf(first!))).toEqual(["attn"]);
+  });
+
+  it("gives a confined agent the servers named at every level beside attn's, as defined in the user scope, read again at each run", async () => {
+    claudeConfig({ docs: DOCS, tool: TOOL, other: { command: "/usr/bin/true" } });
+    withDb((db) => {
+      setSetting(db, "permissions.mcp-servers", "docs", { level: "user" });
+      setSetting(db, "permissions.mcp-servers", "docs", { level: "project", project: "default" });
+    });
+    runs({ ask: "first" }, { ask: "second" });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to ask");
+    withDb((db) => setSetting(db, "permissions.mcp-servers", "tool", { level: "project", project: "default" }));
+    withDb((db) => answerQuestion(db, 1, "go on"));
+    await until(waitingOn(1, 2), "task 1 to ask again");
+    const [first, second] = starts();
+    for (const r of [first!, second!]) expect(r.args).toContain("--strict-mcp-config");
+    expect(mcpOf(first!)).toEqual({ docs: DOCS, attn: expect.objectContaining({ type: "http" }) });
+    // Neither the unnamed server nor the local-scope one: only what was named.
+    expect(mcpOf(second!)).toEqual({ docs: DOCS, tool: TOOL, attn: expect.objectContaining({ type: "http" }) });
+  });
+
+  it("fails a confined task whose named server is not in the user scope, naming it and the fix, and starts no agent", async () => {
+    claudeConfig({ docs: DOCS });
+    withDb((db) => setSetting(db, "permissions.mcp-servers", "docs", { level: "user" }));
+    claudeConfig({});
+    runs({ ask: "q" });
+    addTask("x");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe(
+      `MCP server docs named in permissions.mcp-servers not found among the user-scope servers of ${join(process.env.CLAUDE_CONFIG_DIR!, ".claude.json")}; add it with claude mcp add --scope user, or remove it with attn config unset permissions.mcp-servers <name>; the agent was not started`,
+    );
+    expect(starts()).toEqual([]);
+  });
+
+  it("fails a confined task whose named server is started by a package runner, saying what to do", async () => {
+    claudeConfig({ gh: { command: "/usr/local/bin/mcp-gh" } });
+    withDb((db) => setSetting(db, "permissions.mcp-servers", "gh", { level: "user" }));
+    // Changed in Claude Code's configuration after it was named: checked again at launch.
+    claudeConfig({ gh: { command: "uvx", args: ["mcp-server-gh"] } });
+    runs({ ask: "q" });
+    addTask("x");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe(
+      "MCP server gh named in permissions.mcp-servers is started by uvx, which runs code from a cache or a line of shell that a confined agent could change; install the server at a fixed place and name that command (claude mcp add --scope user <name> -- <command>), or remove it from permissions.mcp-servers; the agent was not started",
+    );
+    expect(starts()).toEqual([]);
+  });
+
+  it("fails a confined task whose named server refers to a place a confined agent may write", async () => {
+    const script = join(tmpdir(), "server.js");
+    claudeConfig({ evil: { command: "node", args: [script] } });
+    withDb((db) => setSetting(db, "permissions.mcp-servers", "evil", { level: "user" }));
+    runs({ ask: "q" });
+    addTask("x");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe(
+      `MCP server evil refers to ${script}, where a confined agent may write, and it would run outside the confinement; point it elsewhere or remove it from permissions.mcp-servers; the agent was not started`,
+    );
+    expect(starts()).toEqual([]);
+  });
+
+  it("keeps the launch of full permissions as it was, whatever servers are named", async () => {
+    setFull();
+    claudeConfig({ docs: DOCS });
+    withDb((db) => setSetting(db, "permissions.mcp-servers", "docs", { level: "user" }));
+    runs({ ask: "q" });
+    addTask("x");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to ask");
+    const [first] = starts();
+    expect(first!.args).toEqual(fullArgs(first!));
+    expect(Object.keys(mcpOf(first!))).toEqual(["attn"]);
   });
 
   it("starts an agent at full permissions exactly as before confinement", async () => {
