@@ -1856,9 +1856,19 @@ describe("daemon and pull requests", () => {
     db.close();
     return all;
   };
+  // A line fake-gh is still writing is not there yet: the next read has it.
   const ghCalls = (): string[][] =>
     existsSync(ghRecord)
-      ? readFileSync(ghRecord, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[])
+      ? readFileSync(ghRecord, "utf8")
+          .split("\n")
+          .filter(Boolean)
+          .flatMap((l) => {
+            try {
+              return [JSON.parse(l) as string[]];
+            } catch {
+              return [];
+            }
+          })
           // A confined agent's token, asked at each launch, is not about pull requests.
           .filter((a) => !(a[0] === "auth" && a[1] === "token"))
       : [];
@@ -1869,6 +1879,12 @@ describe("daemon and pull requests", () => {
     await start();
     await until(waiting(1), "task 1 to wait");
   }
+
+  it("reads the gh calls it has, not a line fake-gh is still writing", () => {
+    const first = ["pr", "view", ONE];
+    writeFileSync(ghRecord, `${JSON.stringify(first)}\n["pr","vi`);
+    expect(ghCalls()).toEqual([first]);
+  });
 
   it("records the pull request the agent registers, says so, and lets the agent go on to ask", async () => {
     github({ [ONE]: "OPEN" });
