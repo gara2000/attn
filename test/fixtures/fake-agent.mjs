@@ -51,6 +51,8 @@
 //                         "sandboxUnavailable": true  it refuses to start as Claude Code does when the sandbox its
 //                                                --settings require cannot start (doc 158, section 10): its line
 //                                                on stderr, a result line of no turn, exit 1, its prompt never taken
+//                         "exitDelayMs": n       with sandboxUnavailable, how long it waits between its result line
+//                                                and its exit, so the daemon may stop it first
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -123,6 +125,7 @@ if (plan.sandboxUnavailable) {
     JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0, errors: [`Sandbox required but unavailable: ${why}`] }) + "\n",
   );
   note("end");
+  if (plan.exitDelayMs) await new Promise((resolve) => setTimeout(resolve, plan.exitDelayMs));
   process.exit(1);
 }
 
