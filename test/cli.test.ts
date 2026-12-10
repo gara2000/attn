@@ -3095,6 +3095,7 @@ describe("config", () => {
           "model.investigator       the user's model       default\n" +
           "model.designer           the user's model       default\n" +
           "model.lead               the user's model       default\n" +
+          "plan.approval            when-needed            default\n" +
           "agents.max               10                     default\n" +
           "keep-awake               on                     default\n" +
           "page.conversation-order  newest                 default\n" +
@@ -3106,10 +3107,10 @@ describe("config", () => {
     );
     run("project", "add", "demo");
     expect(run("config", "set", "model", "sonnet")).toEqual(ok("Set model to sonnet for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model              sonnet      user\npermissions        confined    default\npermissions.hosts  none added  default\npermissions.read   none added  default\npermissions.write  none added  default\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model              sonnet       user\nplan.approval      when-needed  default\npermissions        confined     default\npermissions.hosts  none added   default\npermissions.read   none added   default\npermissions.write  none added   default\n"));
     expect(run("config", "set", "model", "opus", "--project", "demo")).toEqual(ok("Set model to opus for project demo.\n"));
     expect(run("config", "set", "model.designer", "opus")).toEqual(ok("Set model.designer to opus for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model              opus        project demo\npermissions        confined    default\npermissions.hosts  none added  default\npermissions.read   none added  default\npermissions.write  none added  default\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model              opus         project demo\nplan.approval      when-needed  default\npermissions        confined     default\npermissions.hosts  none added   default\npermissions.read   none added   default\npermissions.write  none added   default\n"));
     expect(run("config", "get", "model", "--project", "demo")).toEqual(ok("opus (project demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("sonnet (user)\n"));
     expect(run("config", "list").out).toContain("model.designer           opus              user\n");
@@ -3117,7 +3118,7 @@ describe("config", () => {
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, agents.max, keep-awake, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(
@@ -3267,7 +3268,7 @@ describe("config", () => {
 
   it("sets, reads, lists and unsets a value for a repository, named in lower case", () => {
     expect(run("config", "set", "model", "opus", "--repo", "Acme/Demo")).toEqual(ok("Set model to opus for repository acme/demo.\n"));
-    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model              opus        repository acme/demo\npermissions        confined    default\npermissions.hosts  none added  default\npermissions.read   none added  default\npermissions.write  none added  default\n"));
+    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model              opus         repository acme/demo\nplan.approval      when-needed  default\npermissions        confined     default\npermissions.hosts  none added   default\npermissions.read   none added   default\npermissions.write  none added   default\n"));
     expect(run("config", "get", "model", "--repo", "acme/demo")).toEqual(ok("opus (repository acme/demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("Claude Code's default (default)\n"));
     expect(run("config", "unset", "model", "--repo", "acme/demo")).toEqual(ok("Unset model for repository acme/demo.\n"));

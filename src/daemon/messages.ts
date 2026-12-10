@@ -8,6 +8,23 @@ export function firstPrompt(task: { title: string | null; description: string })
   return task.title === null ? task.description : `${task.title}\n\n${task.description}`;
 }
 
+/** The sentences the plan step understands (blocks/plan.ts), added by the `plan.approval` setting. */
+export const PLAN_NEEDS_APPROVAL = "The plan needs approval.";
+export const PLAN_APPROVED_IN_ADVANCE = "The plan is approved in advance.";
+
+/**
+ * The sentence that follows a first prompt's description for the `plan.approval` value
+ * that acts: none for `when-needed`, and none when the title or the description already
+ * says either sentence, which then wins.
+ */
+export function planApprovalLine(rule: string, task: { title: string | null; description: string }): string | undefined {
+  const line = rule === "always" ? PLAN_NEEDS_APPROVAL : rule === "never" ? PLAN_APPROVED_IN_ADVANCE : undefined;
+  if (line === undefined) return undefined;
+  const said = `${task.title ?? ""}\n${task.description}`.toLowerCase();
+  const already = [PLAN_NEEDS_APPROVAL, PLAN_APPROVED_IN_ADVANCE].some((s) => said.includes(s.slice(0, -1).toLowerCase()));
+  return already ? undefined : line;
+}
+
 /**
  * The line a confined agent's first prompt ends with (ADR 0013, m5): what to do when a
  * host or a path is refused, Claude Code's own advice included.

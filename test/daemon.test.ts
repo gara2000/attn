@@ -60,6 +60,8 @@ import {
   outsideConflictReason,
   OUTSIDE_DIFF_MAX,
   CONFINED_LINE,
+  PLAN_APPROVED_IN_ADVANCE,
+  PLAN_NEEDS_APPROVAL,
   subdirectoryLine,
 } from "../src/daemon/messages.js";
 
@@ -1120,6 +1122,46 @@ describe("daemon and git worktrees", () => {
     expect(lines.some((l) => l.endsWith("Task 1: repository acme/demo"))).toBe(true);
     expect(lines.some((l) => l.includes("Task 1: doing") && l.endsWith(" on model opus"))).toBe(true);
     expect(lines.some((l) => l.includes("Task 2: doing") && l.endsWith(" on model sonnet"))).toBe(true);
+  });
+
+  it("ends a builder's first prompt with the sentence plan.approval asks for, by the order of the levels, unless its description says one", async () => {
+    repoWithoutRemote();
+    git(repo, "remote", "add", "origin", "git@github.com:acme/demo.git");
+    const plain = join(home, "plain");
+    git(home, "init", "-q", "-b", "main", plain);
+    commit(plain, "README.md", "hello\n");
+    const ssh = process.env.GIT_SSH_COMMAND;
+    process.env.GIT_SSH_COMMAND = "false";
+    try {
+      withDb((db) => {
+        addProject(db, "demo");
+        addProject(db, "other");
+        setSetting(db, "plan.approval", "never", { level: "user" });
+        setSetting(db, "plan.approval", "always", { level: "repository", repository: "acme/demo" });
+        setSetting(db, "plan.approval", "when-needed", { level: "project", project: "other" });
+        createTask(db, "one", repo, "builder", undefined, "ready", "demo");
+        createTask(db, "two", plain, "builder", undefined, "ready", "demo");
+        createTask(db, "three", plain, "builder", undefined, "ready", "other");
+        createTask(db, "four\n\nThe plan needs approval.", plain, "fixer", undefined, "ready", "demo");
+        createTask(db, "five", plain, "investigator", undefined, "ready", "demo");
+      });
+      await start(5);
+      await until(() => [1, 2, 3, 4, 5].every((id) => settled(id)()), "every task to fail");
+    } finally {
+      if (ssh === undefined) delete process.env.GIT_SSH_COMMAND;
+      else process.env.GIT_SSH_COMMAND = ssh;
+    }
+    const prompts = records().filter((r) => r.event === "prompt").map((r) => r.text);
+    expect(prompts).toHaveLength(5);
+    expect(prompts).toEqual(
+      expect.arrayContaining([
+        `one\n\n${PLAN_NEEDS_APPROVAL}`,
+        `two\n\n${PLAN_APPROVED_IN_ADVANCE}`,
+        "three",
+        "four\n\nThe plan needs approval.",
+        "five",
+      ]),
+    );
   });
 
   it("branches from the checkout's HEAD when the repository has no remote", async () => {
