@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { isAutomaticAnswer } from "./messages.js";
+import { failedCheckLog, GhError, pullRequestStatus } from "./github.js";
 import type { DatabaseSync } from "node:sqlite";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -135,6 +136,60 @@ export const WAITING_RECORDED =
 
 export const PULL_REQUEST_DESCRIPTION =
   "Register a pull request you opened for this task, by its full link (https://github.com/<owner>/<repo>/pull/<number>). Attn then watches it and closes the task once it is merged. Call it once for each pull request, right after opening it. It does not reach the developer: report with ask as usual.";
+
+/** How much of one failed check's log `check_log` gives: its last lines, at most this many. */
+export const CHECK_LOG_MAX_LINES = 200;
+/** …and at most this many characters of them. */
+export const CHECK_LOG_MAX_CHARS = 20_000;
+
+export const CHECK_LOG_DESCRIPTION = `The logs of the checks that failed on this task's pull request, fetched by attn with gh: use it instead of \`gh run view --log-failed\`, whose logs are on a host you cannot reach when you run confined. Without url, every open pull request registered for this task; with url, that one, which must be registered for it. For each failed check: its name, its link, and the failed steps' log, cut to its last ${CHECK_LOG_MAX_LINES} lines (at most ${CHECK_LOG_MAX_CHARS} characters) with a line saying so when it is longer; or one line saying why its log could not be fetched. It reads the checks of the pull request's head commit as GitHub has them now: checks still running are named, not waited for.`;
+
+/** A failed check's log as `check_log` gives it: its end, cut to CHECK_LOG_MAX_LINES lines and CHECK_LOG_MAX_CHARS characters, with a first line saying how much was cut. */
+export function cutLog(log: string): string {
+  const lines = log.replace(/\r\n/g, "\n").replace(/\n+$/, "").split("\n");
+  let kept = lines.slice(-CHECK_LOG_MAX_LINES);
+  while (kept.length > 1 && kept.join("\n").length > CHECK_LOG_MAX_CHARS) kept = kept.slice(1);
+  let text = kept.join("\n");
+  const lineCut = text.length > CHECK_LOG_MAX_CHARS;
+  if (lineCut) text = text.slice(-CHECK_LOG_MAX_CHARS);
+  const cut = lines.length - kept.length;
+  if (cut === 0 && !lineCut) return text;
+  return `${CUT_LOG_START} ${cut} earlier line${cut === 1 ? "" : "s"} left out${lineCut ? ", and the start of the last one" : ""}: the limit is the last ${CHECK_LOG_MAX_LINES} lines, at most ${CHECK_LOG_MAX_CHARS} characters]\n${text}`;
+}
+
+/** How a log cut by `cutLog` begins. */
+export const CUT_LOG_START = "[attn cut this log, keeping its end:";
+
+/** The reply of `check_log` when the task has no open pull request registered. */
+export const NO_PULL_REQUEST_FOR_LOG =
+  "No open pull request is registered for this task: open it, register it with pull_request, then call check_log again.";
+
+/** What `check_log` says of one pull request: its failed checks, each with its log or why it has none. */
+async function checkLogText(url: string): Promise<string> {
+  let status: Awaited<ReturnType<typeof pullRequestStatus>>;
+  try {
+    status = await pullRequestStatus(url);
+  } catch (err) {
+    if (!(err instanceof GhError)) throw err;
+    return `Could not read the checks of ${url}: ${err.message}`;
+  }
+  const at = status.head === undefined ? "" : ` at commit ${status.head.slice(0, 7)}`;
+  const running = status.pendingChecks.length === 0 ? "" : ` Still running: ${status.pendingChecks.join(", ")}.`;
+  if (status.failedChecks.length === 0) return `No check has failed on ${url}${at}.${running}`;
+  const n = status.failedChecks.length;
+  const parts = [`${n} check${n === 1 ? "" : "s"} failed on ${url}${at}.${running}`];
+  for (const check of status.failedChecks) {
+    const link = check.link ?? "no link given";
+    try {
+      const log = await failedCheckLog(check.link);
+      parts.push(`--- ${check.name}: ${link}\n${log.trim() === "" ? "(gh gave an empty log)" : cutLog(log)}`);
+    } catch (err) {
+      if (!(err instanceof GhError)) throw err;
+      parts.push(`--- ${check.name}: its log could not be fetched (${err.message}); open ${link}`);
+    }
+  }
+  return parts.join("\n\n");
+}
 
 export const PULL_REQUEST_RECORDED =
   "Recorded: this pull request is now watched, and merging it will close the task. Carry on: the developer has not been told, so report with ask as usual.";
@@ -879,6 +934,21 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
       return { content: [{ type: "text", text: askPassedReply(passed) }] };
     },
   );
+  server.registerTool(
+    "check_log",
+    { description: CHECK_LOG_DESCRIPTION, inputSchema: z.object({ url: z.string().optional() }).strict() },
+    async ({ url }) => {
+      const open = listPullRequests(db, taskId).filter((pr) => pr.state === "open");
+      const chosen = url === undefined ? open : listPullRequests(db, taskId).filter((pr) => pr.url === url.trim());
+      if (chosen.length === 0) {
+        const text = url === undefined ? NO_PULL_REQUEST_FOR_LOG : `${url} is not a pull request registered for this task.`;
+        return { content: [{ type: "text", text }], isError: true };
+      }
+      const texts: string[] = [];
+      for (const pr of chosen) texts.push(await checkLogText(pr.url));
+      return { content: [{ type: "text", text: texts.join("\n\n") }] };
+    },
+  );
   return server;
 }
 
@@ -886,7 +956,7 @@ function reply(res: ServerResponse, status: number, message: string, headers = {
   res.writeHead(status, { "Content-Type": "text/plain", ...headers }).end(`${message}\n`);
 }
 
-// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`, `triage_list`, `triage_read`, `triage_seen`, `task_list`, `task_read`, `edit_task`, `ready_task`, `close_task`, `note`, `answer_task`, `pass_to_developer`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
+// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`, `triage_list`, `triage_read`, `triage_seen`, `task_list`, `task_read`, `edit_task`, `ready_task`, `close_task`, `note`, `answer_task`, `pass_to_developer`, `check_log`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
 export async function startToolEndpoint(
   db: DatabaseSync,
   options: ToolEndpointOptions = {},

@@ -27,7 +27,8 @@ Status: working.
 Core owns:
 
 - The database file and every operation on it.
-- Where the data is and how the environment is read (`src/core/env.ts`): `ATTN_X` else the old `SWITCH_X`, and `~/.attn`, `attn.db` else an existing `~/.switch`, `switch.db` used in place.
+- Where the data is and how the environment is read (`src/core/env.ts`): `ATTN_X` only, and `~/.attn`, `attn.db` else an existing `~/.switch`, `switch.db` used in place.
+- The old paths and their move (`src/core/old-store.ts`): which are in use, the warning of `attn status`, and `attn move-store`, refused while a daemon runs or a task has a worktree in the old home.
 - The types a task can have (`src/core/task-types.ts`: each one's name, routine, deliverable and kind of worktree).
 - The check of a typed task's hand-back (a registered pull request, a task doc `Findings`, or a task doc `Decision` or titled `ADR…`) and of a pull request registered on a type that hands back none.
   A `lead`'s hand-back needs a task doc `Brief`.
@@ -95,6 +96,7 @@ The daemon owns:
   - `ready_task` and `close_task` (a Backlog task made Ready, a task closed as Done or Dropped, as `attn task ready` and `attn task close [--drop]`; never the calling task)
   - `note`
   - `answer_task` and `pass_to_developer` (a lead answers the open ask of a task it created, or passes it on to the developer with its recommendation; refused for any other caller and any other task)
+  - `check_log` (the failed checks of the calling task's open pull requests, each with its failed log, fetched by the daemon with `gh` through `src/daemon/github.ts` and cut to its end; a confined agent cannot reach the logs' host)
 - The per-run tokens.
 - The wake of a lead that waits for its slices, on each poll: its `waiting` ask is answered by the daemon itself with the events of its slices, as the CI nudge answers an ask.
   An ask that is with its lead, and a lead's `waiting` ask, send no notification; an ask passed on does.
@@ -185,7 +187,7 @@ Its screens:
 - `CLI → Core → SQLite file`
 - `Daemon → Core`
 - `Daemon → claude process` (started by the daemon, then talked to through `src/daemon/channel.ts`: lines on its standard input, its output read)
-- `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, task_list, task_read, edit_task, ready_task, close_task, note, answer_task and pass_to_developer tools, MCP over HTTP) → Core`
+- `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, task_list, task_read, edit_task, ready_task, close_task, note, answer_task, pass_to_developer and check_log tools, MCP over HTTP) → Core`
 - `Daemon → git` (worktrees, `origin`'s address, and the fetch and reading of a resolution's merge commit and its comparison with `git merge-tree`, through `src/daemon/git.ts`)
 - `Daemon → gh` (pull request state, head, base branch and checks, read, and one call that writes, the merge of an approved pull request at the approved commit, all through `src/daemon/github.ts`)
 - `Daemon → notifier program` (through `src/daemon/notify.ts`)

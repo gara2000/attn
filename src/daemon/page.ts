@@ -142,7 +142,7 @@ import {
 
 /** `GET /api/status`: what `attn status` shows. The front end imports this type. */
 export interface StatusResponse {
-  /** The daemon's data directory (ATTN_HOME, else ~/.attn or an existing ~/.switch), where its tasks are stored. */
+  /** The daemon's data directory (ATTN_HOME, else ~/.attn, or an existing ~/.switch until moved), where its tasks are stored. */
   home: string;
   /** The version line of the running daemon, e.g. "attn 0.1.0 (0d2c00e)". */
   build: string;

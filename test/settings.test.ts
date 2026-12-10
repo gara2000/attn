@@ -97,7 +97,7 @@ describe("the list of options", () => {
   it("takes from an environment the option variables that are set and not blank", () => {
     expect(settingVariables({ ATTN_MODEL: " haiku ", ATTN_HOME: "/x" })).toEqual({ ATTN_MODEL: "haiku" });
     expect(settingVariables({ ATTN_MODEL: "" })).toEqual({});
-    expect(settingVariables({ SWITCH_MODEL: "opus" })).toEqual({ ATTN_MODEL: "opus" }); // the old name, when the new one is not set
+    expect(settingVariables({ SWITCH_MODEL: "opus" })).toEqual({}); // the old name is not read
   });
 });
 

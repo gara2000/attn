@@ -72,7 +72,7 @@ function runWithEnv(cwd: string, input: string | undefined, env: Record<string, 
 
 describe("an agent's home", () => {
   it("refuses every command, saying to use the MCP tools, and opens no store", () => {
-    writeFileSync(join(home, ".switch-agent-home"), "");
+    writeFileSync(join(home, ".attn-agent-home"), "");
     const r = run("task", "list");
     expect(r.code).toBe(1);
     expect(r.err).toContain("MCP tools");

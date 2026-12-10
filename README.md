@@ -65,8 +65,6 @@ Until you restart, the daemon still runs the build it started with, and attn say
 - `The running daemon (pid 4242) is attn 0.1.0 (abc1234); attn 0.2.0 (def5678) is installed and must upgrade the store first. Run: attn restart`: the new build changes the store's schema, and does not while a daemon runs on it; every command but `attn status`, `attn stop` and `attn restart` refuses until you restart.
 - `This store was written by a newer attn (schema 40; this build knows 37). Upgrade: npm i -g attn@latest`: an older build met a store a newer one has upgraded; it reads and writes nothing.
 
-These guards protect from this build on: uninstall the old `switch` command once you have `attn` (`npm uninstall -g switch`), since it would still open a newer store.
-
 Restarting the daemon needs no retry.
 Stopping it puts the task an agent was working on back to Ready (`Task 4: interrupted, will resume`), and the next start resumes its session, with the same answer if the agent was receiving one.
 The same happens after a crash or `kill -9`: the start line says `N task(s) will resume`, and an agent the dead daemon left running is stopped first.
@@ -82,11 +80,18 @@ To restore a backup: stop the daemon, copy the backup over `attn.db` in the data
 
 ### The old names
 
-Attn was called Switch, and the old names still work for now.
-Each variable `ATTN_X` is read as `SWITCH_X` when `ATTN_X` is not set (`SWITCH_HOME`, `SWITCH_MODEL`, …).
-With no `ATTN_HOME` or `SWITCH_HOME`, the data directory is `~/.attn`, else an existing `~/.switch` used in place; nothing is moved.
+Attn was called Switch.
+The old variables (`SWITCH_HOME`, `SWITCH_MODEL`, …) are no longer read: each one set prints `SWITCH_X is ignored; use ATTN_X.` on stderr, so rename them in your shell profile.
+`SWITCH_HOME` set without `ATTN_HOME` is refused by every command that opens the store, which says the store it would use instead and to set `ATTN_HOME` to the same value; `attn doctor`, `--version`, `--help` and `attn status --all` still run.
+With no `ATTN_HOME`, the data directory is `~/.attn`, else an existing `~/.switch` used in place.
 In it, the database is `attn.db`, else an existing `switch.db`, and backups named `switch-v…` before the rename count among the five kept.
 The list of running daemons is in `~/.local/state/attn/daemons`, else an existing `~/.local/state/switch/daemons`.
+While any of these old paths is used, `attn status` warns: `Warning: attn still uses paths from when it was called Switch: …`.
+`attn move-store` moves them to the new names: the home, the database (with its `-wal` and `-shm`) and the list of daemons, leaving no `daemon.json` of the stopped daemon behind.
+It moves nothing while a daemon runs on the store (`attn stop` first), or while a task has a worktree in `~/.switch`, which git and the agent's Claude Code session know by its path: it lists those tasks with their state.
+An open one is finished or closed first.
+A closed one's worktree is removed by starting the daemon once; one kept for its uncommitted changes is removed with `git worktree remove --force <path>` in its repository.
+Tasks begun before the rename keep their `switch/task-<id>` branch; new tasks get `attn/task-<id>`, in either home.
 
 ## Run it
 
@@ -873,7 +878,6 @@ The known limits of confinement:
 - No setuid program runs, `ps` among them (attn itself no longer needs it).
 - pnpm does not work confined yet; cargo, yarn and git over HTTPS with a keychain helper are not tried.
 - A machine with only version-manager shims on `PATH` (no install directory) loses its toolchain.
-- A failed check's log (`gh run view --log`) cannot be read until the slice that fetches it merges.
 - The package caches are shared with your own use of the same tools.
 - Checked on macOS with Claude Code 2.1.323 and 2.1.332, not yet on Linux.
 
@@ -1137,6 +1141,13 @@ Automatic (attn), not written by the developer: CI failed on <url> at commit 1a2
 Failed checks:
 - ci: <link to the job>
 ```
+
+The answer tells the agent to read the failed jobs' logs with its tool `check_log`.
+The daemon, not the agent, then fetches them with `gh run view --job <id> --log-failed`: a confined agent cannot reach the host GitHub serves logs from, and this works the same at full permissions.
+Each log is cut to its last 200 lines, at most 20 000 characters, with a first line saying how much was left out.
+A log that cannot be fetched (no `gh`, logged out, the run's logs expired, a commit status rather than a GitHub Actions job) is one line saying why, with the check's link.
+The agent calls the same tool when it watches its own checks before handing back.
+Nothing is written to the repository or the worktree: the log is only in the tool's answer.
 
 - One failed check is enough, even while others still run; cancelled and skipped checks do not count.
 - Only a task waiting in Attention is nudged.
