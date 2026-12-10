@@ -1828,6 +1828,12 @@ describe("daemon and pull requests", () => {
     await until(waiting(1), "task 1 to wait");
   }
 
+  it("reads the gh calls it has, not a line fake-gh is still writing", () => {
+    const first = ["pr", "view", ONE];
+    writeFileSync(ghRecord, `${JSON.stringify(first)}\n["pr","vi`);
+    expect(ghCalls()).toEqual([first]);
+  });
+
   it("records the pull request the agent registers, says so, and lets the agent go on to ask", async () => {
     github({ [ONE]: "OPEN" });
     await handedBack(ONE);
