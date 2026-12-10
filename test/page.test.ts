@@ -361,7 +361,12 @@ describe("page listener", () => {
     // A project lists only its options; the user's value shows through until one is set here.
     expect((await send("", { key: "model", value: "sonnet" })).status).toBe(200);
     const project = (await read("?project=demo")).body as { key: string }[];
-    expect(project.map((r) => r.key)).toEqual(["model", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers"]);
+    expect(project.map((r) => r.key)).toEqual(["model", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "project.dir"]);
+    // project.dir: an existing directory, refused in the core's words otherwise.
+    const nope = await send("", { key: "project.dir", value: "/nope-attn-test", project: "demo" });
+    expect(nope.status).toBe(400);
+    expect(nope.body.error).toBe('project.dir must be an existing directory, not "/nope-attn-test".');
+    expect((await send("", { key: "project.dir", value: work, project: "demo" })).body).toMatchObject({ value: work, origin: "project demo", stored: true });
     expect(await rowOf("model", "?project=demo")).toMatchObject({ value: "sonnet", from: { kind: "user", key: "model" }, stored: false });
     expect((await send("", { key: "model", value: "opus", project: "demo" })).body).toMatchObject({
       value: "opus",
