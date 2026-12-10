@@ -5,6 +5,18 @@ import { MemoryRouter, useLocation } from "react-router";
 import { App } from "./App.js";
 import type { DocDetail, ProjectSummary, TaskDetail } from "./api.js";
 
+/**
+ * React schedules its low-priority renders, the router's change of address among them, with setImmediate.
+ * Under load they can come after react-query's timers; `scheduler.late` makes them always do so.
+ * Hoisted, as React takes hold of setImmediate when it is loaded.
+ */
+const scheduler = vi.hoisted(() => {
+  const state = { late: false };
+  const real = globalThis.setImmediate;
+  globalThis.setImmediate = ((run: () => void) => (state.late ? setTimeout(run, 50) : real(run))) as typeof setImmediate;
+  return state;
+});
+
 /** Stands in for the browser's EventSource, which jsdom lacks; `changed()` is the daemon saying something changed. */
 class FakeEventSource {
   static all: FakeEventSource[] = [];
@@ -147,6 +159,7 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
+  scheduler.late = false;
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -389,6 +402,7 @@ describe("task docs on the task page", () => {
       expect(open).not.toBeNull();
       return open!;
     });
+    scheduler.late = true;
     fireEvent.click(within(viewer).getByRole("button", { name: "Delete" }));
     fireEvent.click(within(screen.getByRole("group", { name: "Delete Plan" })).getByRole("button", { name: "Delete doc" }));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Docs" })).toBeNull());
