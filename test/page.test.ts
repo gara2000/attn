@@ -361,7 +361,7 @@ describe("page listener", () => {
     // A project lists only its options; the user's value shows through until one is set here.
     expect((await send("", { key: "model", value: "sonnet" })).status).toBe(200);
     const project = (await read("?project=demo")).body as { key: string }[];
-    expect(project.map((r) => r.key)).toEqual(["model", "permissions", "permissions.hosts", "permissions.read", "permissions.write"]);
+    expect(project.map((r) => r.key)).toEqual(["model", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers"]);
     expect(await rowOf("model", "?project=demo")).toMatchObject({ value: "sonnet", from: { kind: "user", key: "model" }, stored: false });
     expect((await send("", { key: "model", value: "opus", project: "demo" })).body).toMatchObject({
       value: "opus",

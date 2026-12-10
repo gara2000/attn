@@ -185,6 +185,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     levels: ["user", "repository", "project"],
     notice: MCP_SERVER_NOTICE,
     about: "Your own MCP servers (user scope of ~/.claude.json, by name) a confined agent gets beside attn's; config set adds one",
+    group: "Permissions",
   },
 ];
 
