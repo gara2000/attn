@@ -356,7 +356,7 @@ describe("cli", () => {
     expect(r.out).toMatch(/attn task close <task-id> \[--drop\]/);
     expect(r.out).toMatch(/attn task retry <task-id> \[--fresh\]/);
     expect(r.out).toMatch(/attn task ready <task-id>/);
-    expect(r.out).toMatch(/attn task create \[--backlog\]/);
+    expect(r.out).toMatch(/attn task create \[--backlog \| --ready\]/);
     expect(r.out).toMatch(/attn task list \[--all\]/);
     expect(r.out).toMatch(/attn --version/);
   });
@@ -1312,6 +1312,43 @@ describe("cli", () => {
       const tasks = run("task", "list").out.split("\n");
       expect(tasks[0]).toMatch(/^default#1  backlog  \[🕵️ investigator\] First idea$/);
       expect(tasks[1]).toMatch(/^default#2  ready    \[🕵️ investigator\] Starts now$/);
+    });
+
+    it("starts a task where task.start says, unless --backlog or --ready says otherwise, and refuses both", () => {
+      const dir = join(home, "w");
+      mkdirSync(dir);
+      expect(run("config", "set", "task.start", "later")).toMatchObject({ err: "task.start takes one of: ready, backlog.\n", code: 1 });
+      expect(run("config", "set", "task.start", "backlog").code).toBe(0);
+      expect(runIn(dir, "task", "create", "--type", "investigator", "--title", "t", "t")).toMatchObject({
+        out: `Created task default#1 (backlog, investigator) in ${dir}\n`,
+        code: 0,
+      });
+      expect(runIn(dir, "task", "create", "--type", "investigator", "--title", "u", "--ready", "u")).toMatchObject({
+        out: `Created task default#2 (ready, investigator) in ${dir}\n`,
+        code: 0,
+      });
+      expect(runIn(dir, "task", "create", "--type", "investigator", "--backlog", "--ready", "v")).toMatchObject({
+        out: "",
+        err: "Give --backlog or --ready, not both.\n",
+        code: 1,
+      });
+      expect(run("config", "set", "task.start", "ready").code).toBe(0);
+      expect(runIn(dir, "task", "create", "--type", "investigator", "w").out).toBe(`Created task default#3 (ready, investigator) in ${dir}\n`);
+    });
+
+    it("keeps creating a task in the directory it is run in, whatever the project's project.dir", () => {
+      const dir = join(home, "w");
+      const other = join(home, "other");
+      mkdirSync(dir);
+      mkdirSync(other);
+      run("project", "add", "demo");
+      expect(run("config", "set", "project.dir", other, "--project", "demo").code).toBe(0);
+      expect(run("config", "set", "project.dir", join(home, "nope"), "--project", "demo")).toMatchObject({
+        err: `project.dir must be an existing directory, not "${join(home, "nope")}".\n`,
+        code: 1,
+      });
+      expect(run("config", "get", "project.dir", "--project", "demo").out).toContain(other);
+      expect(runIn(dir, "task", "create", "--type", "investigator", "--project", "demo", "x").out).toBe(`Created task demo#1 (ready, investigator) in ${dir}\n`);
     });
 
     it("readies a backlog task, and refuses a task that is not in the backlog", () => {
@@ -3103,15 +3140,16 @@ describe("config", () => {
           "permissions.hosts        none added             default\n" +
           "permissions.read         none added             default\n" +
           "permissions.write        none added             default\n" +
-          "permissions.mcp-servers  none                   default\n",
+          "permissions.mcp-servers  none                   default\n" +
+          "task.start               ready                  default\n",
       ),
     );
     run("project", "add", "demo");
     expect(run("config", "set", "model", "sonnet")).toEqual(ok("Set model to sonnet for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    sonnet      user\npermissions              confined    default\npermissions.hosts        none added  default\npermissions.read         none added  default\npermissions.write        none added  default\npermissions.mcp-servers  none        default\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    sonnet      user\npermissions              confined    default\npermissions.hosts        none added  default\npermissions.read         none added  default\npermissions.write        none added  default\npermissions.mcp-servers  none        default\nproject.dir              none        default\n"));
     expect(run("config", "set", "model", "opus", "--project", "demo")).toEqual(ok("Set model to opus for project demo.\n"));
     expect(run("config", "set", "model.designer", "opus")).toEqual(ok("Set model.designer to opus for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    opus        project demo\npermissions              confined    default\npermissions.hosts        none added  default\npermissions.read         none added  default\npermissions.write        none added  default\npermissions.mcp-servers  none        default\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    opus        project demo\npermissions              confined    default\npermissions.hosts        none added  default\npermissions.read         none added  default\npermissions.write        none added  default\npermissions.mcp-servers  none        default\nproject.dir              none        default\n"));
     expect(run("config", "get", "model", "--project", "demo")).toEqual(ok("opus (project demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("sonnet (user)\n"));
     expect(run("config", "list").out).toContain("model.designer           opus              user\n");
@@ -3119,7 +3157,7 @@ describe("config", () => {
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake, ci.nudges, merge.checks-time-limit, worktree.base, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, agents.max, keep-awake, ci.nudges, merge.checks-time-limit, worktree.base, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(
