@@ -133,6 +133,8 @@ import {
   valueText,
   listEntries as listSettingEntries,
   addedPermissions,
+  taskMcpServers,
+  type ListEntry,
   entriesText,
   EntryPresentError,
   EntryAbsentError,
@@ -1382,10 +1384,12 @@ async function main(argv: string[]): Promise<number> {
     let model;
     let permissions;
     let added;
+    let servers: ListEntry[] = [];
     try {
       task = getTask(db, Number(id));
       permissions = taskPermissions(db, task, daemonVariables());
       added = addedPermissions(db, task);
+      servers = taskMcpServers(db, task);
       // As the daemon works it out at the run's start, with the running daemon's variables.
       model = settingValue(db, "model", { task }, daemonVariables());
       dependsOn = listDependencies(db, task.id);
@@ -1443,6 +1447,8 @@ async function main(argv: string[]): Promise<number> {
       if (added.hosts.length > 0) lines.push(`  Hosts added: ${entriesText(added.hosts)}`);
       if (added.read.length > 0) lines.push(`  Readable added: ${entriesText(added.read)}`);
       if (added.write.length > 0) lines.push(`  Writable added: ${entriesText(added.write)}`);
+      // attn's own server always; the person's own ones named for it, when any.
+      if (servers.length > 0) lines.push(`  MCP servers: attn, ${entriesText(servers)}`);
     }
     if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
     if (task.branch) lines.push(`Branch: ${task.branch}`);
@@ -2144,6 +2150,7 @@ async function configCommand(args: string[], project: string | undefined, repo: 
         const added = (stored as string[]).at(-1)!;
         process.stdout.write(`Added ${added} to ${key} ${where}; it now holds: ${(stored as string[]).join(", ")}.\n`);
         process.stdout.write(`A confined task reads it at its next run, a task waiting on an ask once answered.\n`);
+        if (option.notice !== undefined) process.stdout.write(`${option.notice}\n`);
         return 0;
       }
       process.stdout.write(`Set ${key} to ${valueText(option, stored)} ${where}.\n`);

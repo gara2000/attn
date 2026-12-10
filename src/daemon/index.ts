@@ -9,7 +9,9 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { join, relative, resolve as resolvePath, sep } from "node:path";
+import { delimiter, join, relative, resolve as resolvePath, sep } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { claudeConfigPath, namedServers, packageRunner, runnerRefusal, writableReference, type ServerDefinition } from "../core/claude-servers.js";
 import {
   AGENT_HOME_MARKER,
   claimNextReadyTask,
@@ -66,6 +68,7 @@ import {
   type Task,
   taskType,
   settingValue,
+  taskMcpServers,
   addedPermissions,
   type ListEntry,
   settingVariables,
@@ -95,7 +98,7 @@ import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatu
 import { confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions } from "./instructions.js";
-import { CONFINED_LINE, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
+import { CONFINED_LINE, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { askTitle, createNotifier, dismissalTitle, failureTitle } from "./notify.js";
 
@@ -561,6 +564,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // A task that is confined never runs unconfined: a settings string that cannot be
     // built or checked fails it, and no agent starts (m9).
     let confinement: Confinement | undefined;
+    let writable: string[] = [];
+    let machineHome = homedir();
     if (level === "confined") {
       try {
         const machine = await readMachine({ agentHome: agentHomeOf(task.id), remote });
@@ -568,9 +573,10 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         // while the task waited on its ask acts when it resumes.
         const added = addedPermissions(db, task);
         const entries = (list: ListEntry[]) => list.map((e) => e.entry);
-        const built = settingsText(
-          confinedSettings(machine, { hosts: entries(added.hosts), read: entries(added.read), write: entries(added.write) }),
-        );
+        const confined = confinedSettings(machine, { hosts: entries(added.hosts), read: entries(added.read), write: entries(added.write) });
+        writable = confined.sandbox.filesystem.allowWrite.map((p) => (p === "~" ? machine.home : p.startsWith("~/") ? join(machine.home, p.slice(2)) : p));
+        machineHome = machine.home;
+        const built = settingsText(confined);
         const settings = settingsText(options.confinedSettingsText ? options.confinedSettingsText(built) : built);
         confinement = { settings, ghToken: await ghToken() };
       } catch (err) {
@@ -588,6 +594,32 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           place = { ...place, cwd: root };
         }
       }
+      // The person's own MCP servers named for it (permissions.mcp-servers), read at each run
+      // from the user scope of their Claude Code configuration (ADR 0013, decision 4). A
+      // server not found, or one whose definition points where a confined agent may write,
+      // fails the task: it never starts without a server it was given, nor with one the
+      // agent could change (each runs outside the sandbox).
+      const names = taskMcpServers(db, task).map((e) => e.entry);
+      const { found, missing } = namedServers(names);
+      if (missing.length > 0) {
+        fail(task.id, mcpServerMissing(missing, claudeConfigPath()));
+        return;
+      }
+      const places = [...writable, place.cwd, tmpdir(), "/tmp", "/private/tmp"];
+      const pathDirs = (process.env.PATH ?? "").split(delimiter).filter((d) => d !== "");
+      for (const [name, def] of Object.entries(found)) {
+        const runner = packageRunner(def);
+        if (runner !== undefined) {
+          fail(task.id, mcpServerRunner(name, runnerRefusal(runner)));
+          return;
+        }
+        const at = writableReference(def, places, { cwd: place.cwd, home: machineHome, path: pathDirs });
+        if (at !== undefined) {
+          fail(task.id, mcpServerWritable(name, at));
+          return;
+        }
+      }
+      confinement.servers = found;
     }
     if (stopping) {
       // No agent ran: a first start begins again from the description.
@@ -632,6 +664,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   interface Confinement {
     settings: string;
     ghToken?: string;
+    /** The person's own MCP servers named for it, by name, as their Claude Code configuration defines them. */
+    servers?: Record<string, ServerDefinition>;
     /** The subdirectory of the worktree the task was created in, `pkg/app`, when it was not its root: the agent starts at the root. */
     subdirectory?: string;
   }
@@ -673,6 +707,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       mcpConfig,
       JSON.stringify({
         mcpServers: {
+          // Confined: the named servers beside attn's, and nothing else (--strict-mcp-config).
+          ...(confinement?.servers ?? {}),
           attn: { type: "http", url, headers: { Authorization: `Bearer ${token}` } },
         },
       }),

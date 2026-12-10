@@ -20,7 +20,8 @@ Last checked against `main`: 28 Nov 2026.
 - [x] **Confinement**: run the agent limited to its working directory instead of with full permissions. (ADR 0013, slice C)
 - [x] **Model per task**: `attn task create --model <name>`. (B6)
 - [x] **Change the model of an open task**: `attn task edit <task-id> --model <name>`.
-- [ ] **Only attn's tools**: an option to hide your own MCP servers from the agent.
+- [x] **Only attn's tools**: an option to hide your own MCP servers from the agent.
+  Shipped as the reverse: a confined agent gets only attn's tools and the servers you name in `permissions.mcp-servers`; an agent at full permissions keeps all of yours. (ADR 0013, slice E)
 - [ ] **Run time limit**: stop an agent that has run too long without asking.
 - [ ] **Stop asking twice**: end an agent that keeps working after it has asked.
 
