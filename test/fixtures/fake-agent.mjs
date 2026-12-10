@@ -23,6 +23,8 @@
 //   FAKE_AGENT_ASK_KIND   the `kind` to pass to `ask` (default: none)
 //   FAKE_AGENT_ASK_DECISIONS  the `decisions` to pass to `ask`, as JSON (default: none)
 //   FAKE_AGENT_SLEEP_MS   how long its action lasts, before the turn ends
+//   FAKE_AGENT_HOLD_FILE  when set, each action also lasts until this file exists (polled every 20 ms),
+//                         so a test ends the runs when it has seen what it checks, not after a fixed time
 //   FAKE_AGENT_EXIT       exit code
 //   FAKE_AGENT_RUNS       JSON array, one entry per run in order (counted from the record file):
 //                         {"ask": "q", "askTimes": n, "askKind": "plan", "decisions": [...], "sleepMs": n, "exit": n,
@@ -155,6 +157,7 @@ async function interrupted(id) {
   interrupt = true;
   cutShort();
 }
+const holdFile = process.env.FAKE_AGENT_HOLD_FILE;
 // The agent's action. True when an interrupt cut it short: its turn has then ended with a result line.
 async function action(ms) {
   if (!interrupt) {
@@ -162,6 +165,12 @@ async function action(ms) {
       cutShort = resolve;
       setTimeout(resolve, ms);
     });
+    while (!interrupt && holdFile && !existsSync(holdFile)) {
+      await new Promise((resolve) => {
+        cutShort = resolve;
+        setTimeout(resolve, 20);
+      });
+    }
   }
   if (!interrupt) return false;
   interrupt = false;
