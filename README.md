@@ -198,6 +198,9 @@ attn task list                                    # default#2  backlog  [👷 bu
 attn task ready 2                                 # Task 2 is ready.
 ```
 
+To have every task you create wait in the backlog unless you say otherwise, set `attn config set task.start backlog`; `--ready` then creates one Ready, and `--backlog` with `--ready` is refused.
+Tasks created by agents (`create_task`, `file_triage`) start in the backlog whatever it says.
+
 An agent can open tasks too, with its `create_task` tool, when its task asks for follow-up work or a plan split into pieces.
 Such a task always waits in the backlog until you make it ready; it is in the same project and directory as the task that created it (the directory that task was created with, not its worktree), unless the agent names others, and runs on the model the agent chose for its work (its tool tells it to pick one, such as `haiku` for small mechanical work, `sonnet` for ordinary features and fixes, `opus` for hard design or investigation), or the default model if it names none.
 `attn task list` marks it `(from demo#1)` and `attn task show` says `Created by: demo#1`.
@@ -496,6 +499,7 @@ The card of a task with an approved pull request also says where it is in its me
 - **Project**, the one the board shows to begin with (the default project when it shows all).
 - **Directory**, an absolute path (`~/` is your home).
   It suggests the directories the project's tasks already use, most recent first; there is no file browser.
+  When the project chosen (the board's, at opening) has a `project.dir`, the field is filled with it; a project without one leaves the field as it is.
   A directory that does not exist is refused with the reason, and nothing is created.
 - **Model**, optional.
 - **Type**, required: one of the types, each with what it hands back (`builder (hands back a pull request)`); none is chosen to begin with, and the form cannot be sent until one is.
@@ -504,7 +508,7 @@ The card of a task with an approved pull request also says where it is in its me
   The down arrow in an empty field lists them all, Escape closes the list.
   A task not suggested (a closed one) can still be typed.
   A project that is not the task's own is refused (`Task 3 is default#3, not demo#3.`).
-- **Starts in** Ready (the default) or Backlog.
+- **Starts in** Ready or Backlog, starting on your `task.start` (Ready when it is not set).
 
 A refusal is shown as the daemon said it and what you typed stays.
 Once created, the task is on the board.
@@ -930,6 +934,10 @@ The options:
 - `permissions.mcp-servers` (for you, a repository or a project): a list of your own user-scope MCP servers, by name, that a confined agent gets beside attn's (see the confinement section under [Watching an agent](#watching-an-agent)).
   `attn` is refused, and so is a name not among the user-scope servers of your Claude Code configuration; setting one prints a line saying it runs outside the confinement, with your full access; no confirmation is asked.
   Entries add up across levels like the other lists; `attn task show` of a confined task lists them (`MCP servers: attn, docs (user)`).
+- `task.start` (for you; `ready` or `backlog`, default `ready`): the state a task you create (`attn task create`, the New task form) starts in unless you say; `--backlog` and `--ready` say otherwise.
+- `project.dir` (for a project; none by default): the directory the New task form fills in when that project is chosen.
+  It must be an existing directory, absolute or `~/…`, when it is set, and is kept as its absolute path; a directory gone since is still shown, and a task created with it is refused.
+  `attn task create` does not read it: it uses `--dir`, else the directory it is run in.
 
 A task's model is, in order: its own (`--model`), its repository's `model`, its project's `model`, your `model.<type>` for its type, your `model`, Claude Code's default.
 It is worked out when each run starts.
