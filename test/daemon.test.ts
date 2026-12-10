@@ -2971,6 +2971,10 @@ describe("several agents at once", () => {
     await start(2);
     await until(() => starts().length === 2, "two agents to start");
     expect(tasks().map((t) => t.state)).toEqual(["doing", "doing", "ready"]);
+    // While both run, the third waits, however long that is.
+    await new Promise((r) => setTimeout(r, 500));
+    expect(tasks().map((t) => t.state)).toEqual(["doing", "doing", "ready"]);
+    expect(starts()).toHaveLength(2);
     await until(allSettled(3), "all three to end");
     expect(mostAtOnce()).toBe(2);
     // The third started only after one of the first two had ended.
