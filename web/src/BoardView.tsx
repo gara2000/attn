@@ -14,6 +14,7 @@ import { HeldLine } from "./Dependencies.js";
 import { NewTaskDialog } from "./NewTaskForm.js";
 import { StateDot, stateEdge } from "./stateColour.js";
 import { TaskActions, useDismiss } from "./TaskActions.js";
+import { PermissionsMark } from "./PermissionsMark.js";
 import { TriageBadge } from "./TriageBadge.js";
 import { iconOf, TypeBadge } from "./TypeBadge.js";
 
@@ -115,6 +116,7 @@ function Card({ task, now, types }: { task: TaskCard; now: number; types?: TaskT
       <div className="mt-2 flex flex-wrap gap-1 text-xs text-slate-600">
         <TypeBadge type={task.type} icon={iconOf(types, task.type)} className="px-1.5 py-0.5" />
         <TriageBadge filedBy={task.filedBy} seen={task.seen} className="px-1.5 py-0.5" />
+        <PermissionsMark permissions={task.permissions} className="px-1.5 py-0.5" />
         {task.folder !== null && (
           <span data-field="folder" className="rounded bg-slate-100 px-1.5 py-0.5 font-mono">
             {task.folder}

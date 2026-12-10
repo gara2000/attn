@@ -485,6 +485,7 @@ It shows the task's name (`demo#12`), its title (or, when it has none, the first
 A held task's card stays in Ready and names the tasks it waits for, `depends on demo#3 (doing)`, as a warning when one was dropped; the line goes when they are Done.
 A task whose pull requests you approved is in the Merging column with the mark **✓ Approved** on its card: it waits to merge, not for you (see Approving a pull request, below).
 The card of a task with an approved pull request also says where it is in its merge queue, **✓ Approved · 2nd to merge** or **✓ Approved · waiting for CI** (see The merge queue, below), and follows the queue as it moves.
+The card of a task at full permissions carries the mark **full permissions**; a confined task's carries none (see Agents run confined, below).
 
 - **Project** chooses between all projects (the default) and one of them.
   Archived projects are not offered, and their tasks are not shown.
@@ -541,6 +542,7 @@ The state's name is always beside the colour.
 Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`).
 On a window at least 1024px wide the page has two columns.
 The main column, on the left, holds the heading (the task's name, state, the mark **✓ Approved** when its pull requests are approved, its type when it has one, the triage badge, time in that state, and under them the task's title, as on the board, with a ✎ beside it while the task is open, which opens a box to change it, emptied to remove it), the callout, the description and the conversation.
+The heading of a task at full permissions also carries the mark **full permissions**.
 A rail about 20rem wide on the right stays in view while the page scrolls (and scrolls by itself when taller than the window), and holds the actions, the details, the dependencies (while the task is open, or when it has any), the pull requests and the docs (each when it has any).
 The browser tab's title names the task too: `(2) demo#12 Fruit · attn` (the number of asks waiting stays in front; other screens say `attn`).
 Below 1024px there is one column: heading and callout, the actions, then everything else of the rail folded in one closed **Details**, then the description and the conversation.
@@ -550,6 +552,7 @@ The details show:
 - the project, a ✎ beside it opening, under it, the list of the other active projects
 - the model (`default` when none was given), a ✎ beside it opening, under it, the model's text field
 - the type, with its emoji, a ✎ beside it while the task is in the Backlog opening, under it, the list of the types
+- the permissions its agent runs with, or would start with: `confined` or `full`, as `attn task show` says them
 - the branch
 - the creation time
 - the directory and the worktree, folded under a closed **Directory, Worktree**
@@ -851,8 +854,10 @@ A refused write, read or host is shown in the task's log; the agent is told to a
 A confined task created in a subdirectory of its repository starts at its worktree's root, where git works, and its first prompt names the subdirectory.
 A confined task never runs unconfined: if the sandbox cannot start, the task fails saying what to install (on Linux, `bubblewrap` and `socat`) or which setting to choose.
 `attn task show` says `Permissions: confined` or `Permissions: full`, and `attn task list` marks a task at full permissions with `full permissions`.
+The page says the same: **Permissions** `confined` or `full` in the task page's details, and the mark **full permissions** in the heading and on the card of a task at full permissions, none on a confined one.
 A task keeps the level it first started with; a task started before confinement existed keeps full permissions (`Permissions: full (started before confinement)`).
 To give agents full permissions, set `permissions` to `full` for yourself, a repository or a project ([settings](#settings)): you are shown what that means and asked to type `yes`.
+On the page's Settings screen, choosing `full` for `permissions` shows the same warning, and sets it only once you confirm; cancelling changes nothing.
 
 **Allowing a host or a path.** When a confined agent asks for a host or a path, add it to one of three lists, for yourself, a repository (`--repo`) or a project (`--project`), then answer its ask: the lists are read at each run, so the task resumes with it.
 
