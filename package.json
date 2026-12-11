@@ -2,12 +2,14 @@
   "name": "attn",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "files": [
-    "dist"
+    "dist",
+    "LICENSE"
   ],
   "bin": {
     "attn": "dist/bin.js"

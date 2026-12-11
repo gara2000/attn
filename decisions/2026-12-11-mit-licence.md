@@ -1,0 +1,1 @@
+- 2026-12-11 — attn is under the MIT licence ("Copyright (c) 2026 Firas Gara"), `"license": "MIT"` in `package.json` and `LICENSE` in its `files`, so that "no lock-in" is true and GitHub and npm detect it; the repository stays private until the one-command install and the safe permission default exist (ADR 0014).
