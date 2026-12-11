@@ -752,6 +752,7 @@ attn doc edit 3 --no-folder                                         # take it ou
   A project that has docs cannot be removed.
 
 Agents use docs too, through three tools: `doc_list` and `doc_read` reach every doc of the task's project (other tasks' docs are read only), and `doc_write` writes on the agent's own task or among the project's own docs, replacing a doc of the same title there.
+`doc_edit` replaces one exact text of such a doc (`title`, `old_text`, `new_text`, and `scope` as `doc_write`) without sending the rest, and is refused when the text is not found exactly once.
 `doc_list` gives each doc's folder and can list one folder only (for example a project's decisions), and `doc_write` can put a project doc in a folder (when it replaces a doc and names no folder, the doc keeps its own).
 Agents are told to put long material in a doc and keep their asks short, and to look at the project's docs before starting, so a project doc is the place for context every task should know.
 

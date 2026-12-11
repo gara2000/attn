@@ -70,6 +70,7 @@ import {
   DOC_LIST_DESCRIPTION,
   DOC_READ_DESCRIPTION,
   DOC_WRITE_DESCRIPTION,
+  DOC_EDIT_DESCRIPTION,
   NOTE_DESCRIPTION,
   NOTE_RECORDED,
   ANSWER_TASK_DESCRIPTION,
@@ -180,15 +181,18 @@ describe("tool endpoint", () => {
     }
   });
 
-  it("offers nineteen tools, none taking the calling task's id", async () => {
+  it("offers twenty tools, none taking the calling task's id", async () => {
     const id = doingTask("x");
     const client = await connect(endpoint.issueToken(id));
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual([
       "ask", "pull_request", "doc_write", "doc_read", "doc_list", "create_task",
       "file_triage", "triage_list", "triage_read", "triage_seen", "task_list", "task_read", "edit_task",
-      "ready_task", "close_task", "note", "answer_task", "pass_to_developer", "check_log",
+      "ready_task", "close_task", "note", "answer_task", "pass_to_developer", "check_log", "doc_edit",
     ]);
+    expect(tools[19]!.description).toBe(DOC_EDIT_DESCRIPTION);
+    expect(Object.keys(tools[19]!.inputSchema.properties ?? {})).toEqual(["title", "old_text", "new_text", "scope"]);
+    expect(tools[19]!.inputSchema.required).toEqual(["title", "old_text", "new_text"]);
     // check_log reads the calling task's pull requests; its one argument picks one of them.
     expect(tools[18]!.description).toBe(CHECK_LOG_DESCRIPTION);
     expect(Object.keys(tools[18]!.inputSchema.properties ?? {})).toEqual(["url"]);
@@ -462,6 +466,56 @@ describe("tool endpoint", () => {
       for (const r of [first, again]) expect(text(r)).not.toMatch(/end your turn|stop/i);
       expect(listTasks(db)[0]!.state).toBe("doing");
       await client.close();
+    });
+
+    describe("doc_edit", () => {
+      const edit = (client: Client, args: Record<string, unknown>) => client.callTool({ name: "doc_edit", arguments: args });
+
+      it("changes one place of a task doc, says so without the body, and bumps the time", async () => {
+        const client = await setUp();
+        await client.callTool({ name: "doc_write", arguments: { title: "Note", body: "one\ntwo\nthree" } });
+        const before = getDoc(db, 1).updatedAt;
+        const r = await edit(client, { title: "Note", old_text: "two", new_text: "2" });
+        expect(r.isError).toBeFalsy();
+        expect(text(r)).toMatch(/^Edited doc 1, "Note", on this task\./);
+        expect(text(r)).not.toContain("three");
+        expect(getDoc(db, 1)).toMatchObject({ body: "one\n2\nthree", writtenBy: "agent" });
+        expect(getDoc(db, 1).updatedAt > before).toBe(true);
+        await client.close();
+      });
+
+      it("reaches the project's docs with scope project, and not the task's without it", async () => {
+        const client = await setUp();
+        await client.callTool({ name: "doc_write", arguments: { title: "Rules", body: "a b", scope: "project" } });
+        const missing = await edit(client, { title: "Rules", old_text: "a", new_text: "c" });
+        expect(missing.isError).toBe(true);
+        expect(text(missing)).toMatch(/no doc titled "Rules" on this task/);
+        const r = await edit(client, { title: "Rules", old_text: "a", new_text: "c", scope: "project" });
+        expect(text(r)).toMatch(/^Edited doc 1, "Rules", on the project's docs\./);
+        expect(getDoc(db, 1).body).toBe("c b");
+        await client.close();
+      });
+
+      it("changes nothing and says why: absent, repeated, same, too long, empty, another task's", async () => {
+        const client = await setUp();
+        await client.callTool({ name: "doc_write", arguments: { title: "Note", body: "x y x" } });
+        addDoc(db, { task: 2 }, "Theirs", "secret");
+        const refuse = async (args: Record<string, unknown>, re: RegExp) => {
+          const r = await edit(client, args);
+          expect(r.isError).toBe(true);
+          expect(text(r)).toMatch(re);
+        };
+        await refuse({ title: "Nope", old_text: "x", new_text: "z" }, /no doc titled "Nope"/);
+        await refuse({ title: "Note", old_text: "q", new_text: "z" }, /not in doc 1/);
+        await refuse({ title: "Note", old_text: "x", new_text: "z" }, /found 2 times/);
+        await refuse({ title: "Note", old_text: "x", new_text: "x" }, /are the same/);
+        await refuse({ title: "Note", old_text: "y", new_text: "y".repeat(MAX_DOC_BODY) }, /at most 200000 characters/);
+        await refuse({ title: "Note", old_text: "x y x", new_text: "  " }, /empty/);
+        await refuse({ title: "Theirs", old_text: "secret", new_text: "z" }, /belongs to another task/);
+        expect(getDoc(db, 1).body).toBe("x y x");
+        expect(getDoc(db, 2).body).toBe("secret");
+        await client.close();
+      });
     });
 
     it("writes a project doc with scope project", async () => {

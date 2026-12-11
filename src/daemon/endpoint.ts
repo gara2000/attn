@@ -79,6 +79,8 @@ import {
   type AskKind,
   type Doc,
   DocBodyError,
+  DocEditError,
+  editAgentDoc,
   DocFolderError,
   docName,
   DocTitleError,
@@ -193,6 +195,8 @@ async function checkLogText(url: string): Promise<string> {
 
 export const PULL_REQUEST_RECORDED =
   "Recorded: this pull request is now watched, and merging it will close the task. Carry on: the developer has not been told, so report with ask as usual.";
+
+export const DOC_EDIT_DESCRIPTION = `Change part of a doc without sending the rest: replace an exact text of it, as Claude Code's Edit tool does in a file. Give the doc's title, the old_text (exactly as it is in the doc, with its spaces and line breaks) and the new_text. It is refused, and nothing changes, when there is no doc of that title in that place, when old_text is not in it or is found more than once (give more text around it), when the two texts are the same, when the result would pass ${MAX_DOC_BODY} characters, or when the doc is another task's. scope "task" (the default) is this task's docs; scope "project" the project's own. Use doc_write to write a doc whole or when most of it changes.`;
 
 export const DOC_WRITE_DESCRIPTION = `Write a doc: a titled Markdown text kept by attn, for anything too long for an ask (a plan, findings, a report). scope "task" (the default) attaches it to this task; scope "project" puts it among the project's own docs, for every task of the project; use it only when the developer or the task explicitly asks. A project doc can be put in a folder (folder: one name of lower case letters, digits and dashes, such as "adr" for decisions; a task doc has none); omitted when replacing, the doc keeps its folder. A doc with the same title in that place is replaced, titles being unique across the project's folders. At most ${MAX_DOC_BODY} characters. It does not reach the developer: name the doc in your ask when they should read it.`;
 
@@ -949,6 +953,41 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
       return { content: [{ type: "text", text: texts.join("\n\n") }] };
     },
   );
+  server.registerTool(
+    "doc_edit",
+    {
+      description: DOC_EDIT_DESCRIPTION,
+      inputSchema: {
+        title: z.string(),
+        old_text: z.string(),
+        new_text: z.string(),
+        scope: z.enum(["task", "project"]).optional(),
+      },
+    },
+    async ({ title, old_text, new_text, scope }) => {
+      let doc: Doc;
+      try {
+        doc = editAgentDoc(db, taskId, scope ?? "task", title, old_text, new_text);
+      } catch (err) {
+        const refused =
+          err instanceof DocEditError ||
+          err instanceof DocTitleError ||
+          err instanceof DocBodyError ||
+          err instanceof ProjectArchivedError;
+        if (!refused) throw err;
+        return { content: [{ type: "text", text: err.message }], isError: true };
+      }
+      const where = doc.taskId === null ? `the project's docs` : "this task";
+      return {
+        content: [
+          {
+            type: "text",
+            text: `Edited doc ${doc.id}, "${docName(doc)}", on ${where}. The developer has not been told: name the doc in your ask when they should read it.`,
+          },
+        ],
+      };
+    },
+  );
   return server;
 }
 
@@ -956,7 +995,7 @@ function reply(res: ServerResponse, status: number, message: string, headers = {
   res.writeHead(status, { "Content-Type": "text/plain", ...headers }).end(`${message}\n`);
 }
 
-// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`, `triage_list`, `triage_read`, `triage_seen`, `task_list`, `task_read`, `edit_task`, `ready_task`, `close_task`, `note`, `answer_task`, `pass_to_developer`, `check_log`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
+// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`, `triage_list`, `triage_read`, `triage_seen`, `task_list`, `task_read`, `edit_task`, `ready_task`, `close_task`, `note`, `answer_task`, `pass_to_developer`, `check_log`, `doc_edit`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
 export async function startToolEndpoint(
   db: DatabaseSync,
   options: ToolEndpointOptions = {},

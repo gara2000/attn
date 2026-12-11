@@ -50,6 +50,7 @@ const KEYS: Record<string, string> = {
   Task: "description",
   ask: "question",
   doc_write: "title",
+  doc_edit: "title",
   doc_read: "doc",
   pull_request: "url",
   create_task: "description",
