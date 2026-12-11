@@ -75,6 +75,7 @@ const ENV_KEYS = [
   "ATTN_CLAUDE_BIN",
   "FAKE_AGENT_RECORD",
   "FAKE_AGENT_SLEEP_MS",
+  "FAKE_AGENT_HOLD_FILE",
   "FAKE_AGENT_EXIT",
   "FAKE_AGENT_ASK",
   "FAKE_AGENT_ASK_TIMES",
@@ -2966,11 +2967,18 @@ describe("several agents at once", () => {
   const allSettled = (count: number) => () => tasks().filter((t) => t.state === "failed").length === count;
 
   it("runs two of three ready tasks with a limit of 2, and the third when one ends", async () => {
-    process.env.FAKE_AGENT_SLEEP_MS = "400";
+    // The runs last until the test has seen the third wait, not a fixed time a loaded machine may outlast.
+    const release = join(home, "release");
+    process.env.FAKE_AGENT_HOLD_FILE = release;
     for (const name of ["a", "b", "c"]) addTask(name, dirNamed(name));
     await start(2);
     await until(() => starts().length === 2, "two agents to start");
     expect(tasks().map((t) => t.state)).toEqual(["doing", "doing", "ready"]);
+    // While both run, the third waits, however long that is.
+    await new Promise((r) => setTimeout(r, 500));
+    expect(tasks().map((t) => t.state)).toEqual(["doing", "doing", "ready"]);
+    expect(starts()).toHaveLength(2);
+    writeFileSync(release, "");
     await until(allSettled(3), "all three to end");
     expect(mostAtOnce()).toBe(2);
     // The third started only after one of the first two had ended.
