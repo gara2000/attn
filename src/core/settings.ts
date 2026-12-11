@@ -26,8 +26,10 @@ export type SettingLevel = "user" | "repository" | "project";
  * `choice`: one of the option's `choices`, kept as typed. `list`: entries of the option's
  * `entries` kind, stored as an array; `config set` adds one entry and `config unset` removes
  * one or clears the level's list, and the lists of every level that applies add up.
+ * `multichoice`: one or more of the option's `choices`, typed and shown comma-separated, stored
+ * as an array in their order.
  */
-export type SettingKind = "text" | "number" | "onoff" | "choice" | "list";
+export type SettingKind = "text" | "number" | "onoff" | "choice" | "list" | "multichoice";
 
 /** A value as stored (as JSON): what `SettingKind` says. */
 export type SettingStored = string | number | boolean | string[];
@@ -38,7 +40,7 @@ export interface SettingOption {
   kind: SettingKind;
   /** For a `number`: its lowest and highest value. */
   range?: { min: number; max: number };
-  /** For a `choice`: the values it takes, the default among them. */
+  /** For a `choice`: the values it takes, the default among them; for a `multichoice`: the values that can be listed, in the order they are stored and shown. */
   choices?: readonly string[];
   /** For a `list`: what one entry is (`checkEntry`), and whether the paths are written to (criterion 6 of business#175). */
   entries?: { kind: "host" | "path" | "server"; writable?: boolean };
@@ -65,6 +67,10 @@ export interface SettingOption {
   /** The group the Settings screen shows it in; groups come in the order they first appear here. */
   group: string;
 }
+
+/** The events that can notify, in the order they are stored and shown. */
+export const NOTIFY_EVENTS = ["ask", "failure", "dismissal"] as const;
+export type NotifyEvent = (typeof NOTIFY_EVENTS)[number];
 
 const MODEL_DEFAULT = "Claude Code's default";
 
@@ -137,6 +143,36 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     variable: "ATTN_KEEP_AWAKE",
     about: "Keep the Mac awake while agents run",
     group: "Machine",
+  },
+  {
+    key: "notify.enabled",
+    group: "Notifications",
+    kind: "onoff",
+    default: true,
+    defaultText: "on",
+    levels: ["user"],
+    variable: "ATTN_NOTIFY",
+    about: "Send notifications",
+  },
+  {
+    key: "notify.events",
+    group: "Notifications",
+    kind: "multichoice",
+    choices: NOTIFY_EVENTS,
+    default: [...NOTIFY_EVENTS],
+    defaultText: NOTIFY_EVENTS.join(","),
+    levels: ["user"],
+    about: "Which events notify: ask (a task asks), failure (a task fails), dismissal (an approval is dismissed)",
+  },
+  {
+    key: "notify.command",
+    group: "Notifications",
+    kind: "text",
+    default: null,
+    defaultText: "the system's notifier",
+    levels: ["user"],
+    variable: "ATTN_NOTIFY_CMD",
+    about: "A program run with the title and the message instead of the system's notifier",
   },
   {
     key: "ci.nudges",
@@ -309,6 +345,14 @@ export function checkValue(option: SettingOption, text: string): SettingStored {
     }
     case "list":
       return [checkEntry(option, value)];
+    case "multichoice": {
+      const given = value.split(",").map((c) => c.trim());
+      const bad = given.find((c) => !option.choices!.includes(c));
+      if (bad !== undefined) {
+        throw new SettingValueError(option, `takes ${option.choices!.join(", ")}, separated by commas, not "${bad}".`);
+      }
+      return option.choices!.filter((c) => given.includes(c));
+    }
   }
 }
 
@@ -406,6 +450,13 @@ function fits(option: SettingOption, value: unknown): value is SettingStored {
       return typeof value === "string" && (option.choices ?? []).includes(value);
     case "list":
       return Array.isArray(value) && value.every((e) => typeof e === "string");
+    case "multichoice":
+      return (
+        Array.isArray(value) &&
+        value.length > 0 &&
+        value.every((c) => typeof c === "string" && option.choices!.includes(c)) &&
+        new Set(value).size === value.length
+      );
   }
 }
 
@@ -504,7 +555,10 @@ export function originText(origin: SettingOrigin, key?: string): string {
 /** How a value is shown: itself, or what its default means. */
 export function valueText(option: SettingOption, value: SettingStored | null): string {
   if (value === null) return option.defaultText;
-  if (Array.isArray(value)) return value.length === 0 ? option.defaultText : value.join(", ");
+  if (Array.isArray(value)) {
+    if (option.kind === "multichoice") return value.join(",");
+    return value.length === 0 ? option.defaultText : value.join(", ");
+  }
   return option.kind === "onoff" ? (value ? "on" : "off") : String(value);
 }
 
