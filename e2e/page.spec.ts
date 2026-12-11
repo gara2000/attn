@@ -32,7 +32,7 @@ test("the page shows the board and the status, and follows changes made from the
   sw("project", "add", "demo");
   sw("task", "create", "--type", "investigator", "--backlog", "--project", "demo", "Waiting in the backlog");
   const backlog = page.getByRole("region", { name: "Backlog" });
-  await expect(backlog.getByRole("listitem")).toHaveCount(1, { timeout: 5_000 });
+  await expect(backlog.getByRole("listitem")).toHaveCount(1, { timeout: 30_000 });
   await expect(backlog.getByRole("listitem")).toContainText("demo#1");
   await expect(backlog.getByRole("listitem")).toContainText("Waiting in the backlog");
   expect(await kept()).toBe(true);
@@ -46,7 +46,7 @@ test("the page shows the board and the status, and follows changes made from the
 
   // A closed task leaves the board; "Show closed" brings it back under Done.
   sw("task", "close", "1");
-  await expect(page.getByText("No open tasks in demo.")).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByText("No open tasks in demo.")).toBeVisible({ timeout: 30_000 });
   // click, not check: the box follows the address, which React Router changes a moment after the click.
   await page.getByRole("checkbox", { name: "Show closed" }).click();
   await expect(page.getByRole("checkbox", { name: "Show closed" })).toBeChecked();
@@ -60,7 +60,7 @@ test("the page shows the board and the status, and follows changes made from the
   await expect(page.getByText(version)).toBeVisible();
   await expect(page.getByText("No open tasks.")).toBeVisible();
   sw("task", "create", "--type", "investigator", "--backlog", "Another one");
-  await expect(page.getByRole("listitem")).toHaveText("backlog 1", { timeout: 5_000 });
+  await expect(page.getByRole("listitem")).toHaveText("backlog 1", { timeout: 30_000 });
   expect(await kept()).toBe(true);
 
   // A screen's address can be opened directly.

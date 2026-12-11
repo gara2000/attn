@@ -44,6 +44,6 @@ test("a doc written in the page is a doc for the CLI, and the page follows a doc
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-  await expect(page.locator("[data-doc] a")).toHaveText(["Roadmap", "Notes"], { timeout: 5_000 });
+  await expect(page.locator("[data-doc] a")).toHaveText(["Roadmap", "Notes"], { timeout: 30_000 });
   expect(problems).toEqual([]);
 });

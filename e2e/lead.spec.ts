@@ -19,7 +19,7 @@ async function goOn(task: number, run: number): Promise<void> {
   const took = () =>
     existsSync(record) &&
     readFileSync(record, "utf8").split("\n").some((l) => l.includes('"event":"prompt"') && l.includes(`"run":${run},`));
-  await expect.poll(took, { timeout: 15_000 }).toBe(true);
+  await expect.poll(took, { timeout: 30_000 }).toBe(true);
   sw("task", "tell", String(task), "go on");
 }
 
@@ -58,7 +58,7 @@ test("a slice's ask is with its lead in its own column, the lead's answer is the
   // The slice asks; its lead is woken and works on it: the slice is With lead, not in Attention, and nothing waits for you.
   await page.goto(daemon.url);
   const slice = page.locator('[data-state=withLead] [data-task="2"]');
-  await expect(slice).toBeVisible({ timeout: 15_000 });
+  await expect(slice).toBeVisible({ timeout: 30_000 });
   await expect(slice.locator("[data-field=with-lead]")).toHaveText("with its lead default#1");
   await expect(page.locator('[data-state=attention] [data-task="2"]')).toHaveCount(0);
   await expect(page.locator('[data-state=doing] [data-task="1"] [data-field=leading]')).toHaveText("leading: 0 of 1 slices done");
@@ -66,12 +66,12 @@ test("a slice's ask is with its lead in its own column, the lead's answer is the
 
   // The lead answers: the slice leaves With lead for Doing without a reload, and the column goes with it.
   await goOn(1, 3);
-  await expect(page.locator('[data-state=doing] [data-task="2"]')).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('[data-state=doing] [data-task="2"]')).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("[data-state=withLead]")).toHaveCount(0);
 
   // The slice's next ask is with its lead again; its page says so, and the earlier answer is the lead's.
   await goOn(2, 4);
-  await expect(page.locator('[data-state=withLead] [data-task="2"]')).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('[data-state=withLead] [data-task="2"]')).toBeVisible({ timeout: 30_000 });
   await page.goto(`${daemon.url}/tasks/2`);
   await expect(page.locator("header [data-field=lead]")).toHaveText("slice of default#1");
   await expect(page.locator("[data-callout=attention] [data-waiting]")).toHaveText("With its lead default#1, not with you");
@@ -83,7 +83,7 @@ test("a slice's ask is with its lead in its own column, the lead's answer is the
 
   // The lead passes the plan on: it is the developer's, the recommendation above it, here and on the Attention screen.
   await goOn(1, 5);
-  await expect(page.locator("[data-callout=attention] [data-waiting]")).toHaveText("Waiting for you", { timeout: 15_000 });
+  await expect(page.locator("[data-callout=attention] [data-waiting]")).toHaveText("Waiting for you", { timeout: 30_000 });
   await expect(page.locator("[data-callout=attention] [data-field=recommendation]")).toContainText(RECOMMENDATION);
   await expect(page).toHaveTitle(/^\(1\) /);
   await page.goto(`${daemon.url}/attention`);
@@ -94,7 +94,7 @@ test("a slice's ask is with its lead in its own column, the lead's answer is the
   // On the board: the slice in Attention, the waiting lead in Doing, not in Attention.
   await page.goto(daemon.url);
   await expect(page.locator('[data-state=attention] [data-task="2"]')).toBeVisible();
-  await expect(page.locator('[data-state=doing] [data-task="1"] [data-field=leading]')).toHaveText("leading: 0 of 1 slices done", { timeout: 15_000 });
+  await expect(page.locator('[data-state=doing] [data-task="1"] [data-field=leading]')).toHaveText("leading: 0 of 1 slices done", { timeout: 30_000 });
   await expect(page.locator("[data-state=withLead]")).toHaveCount(0);
 
   // The lead's page: its slice listed live, and its waiting ask not drawn as a question to answer.

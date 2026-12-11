@@ -46,7 +46,7 @@ test("a project is added, renamed, emptied by moving its task, archived, restore
 
   // A task in it: the project can be neither archived nor deleted, and says why.
   sw("task", "create", "--type", "investigator", "--backlog", "--project", "shop", "--dir", dir, "Paint the shop");
-  await expect(row("shop").locator("[data-field=open]")).toHaveText("1 open", { timeout: 5_000 });
+  await expect(row("shop").locator("[data-field=open]")).toHaveText("1 open", { timeout: 30_000 });
   await row("shop").getByRole("button", { name: "Archive" }).click();
   await row("shop").getByRole("button", { name: "Yes, archive" }).click();
   await expect(row("shop").getByRole("alert")).toHaveText("Project shop has 1 open task; close them or move them to another project first.");

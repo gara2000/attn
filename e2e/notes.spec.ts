@@ -17,13 +17,13 @@ test.afterAll(() => daemon.stop());
 
 test("a note shows on the open task page without reloading, and the task is still doing", async ({ page }) => {
   const id = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--type", "investigator", "# Two files"))![1]);
-  await expect.poll(() => daemon.sw("task", "list"), { timeout: 10_000 }).toContain(`default#${id}  doing`);
+  await expect.poll(() => daemon.sw("task", "list"), { timeout: 30_000 }).toContain(`default#${id}  doing`);
   await page.goto(`${daemon.url}/tasks/${id}`);
   await expect(page.getByText("No messages yet.")).toBeVisible();
 
   daemon.sw("task", "tell", String(id), "skip the second");
   const note = page.locator("[data-note]");
-  await expect(note).toContainText("Skipping the second file.", { timeout: 10_000 });
+  await expect(note).toContainText("Skipping the second file.", { timeout: 30_000 });
   await expect(note.locator("strong")).toHaveText("second");
   await expect(page.locator("[data-field=state]")).toHaveText("Doing");
   await expect(page.locator("[data-ask]")).toHaveCount(0);

@@ -42,7 +42,7 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
   const id = Number(/#(\d+)/.exec(sw("task", "create", "--type", "builder", "--dir", repo(), "# Widgets"))![1]);
   await page.goto(`${daemon.url}/attention`);
   const entry = page.locator(`[data-ask="${id}-1"]`);
-  await expect(entry).toContainText("check it", { timeout: 10_000 });
+  await expect(entry).toContainText("check it", { timeout: 30_000 });
 
   // No head is known until the daemon has asked GitHub: nothing to approve yet.
   await page.goto(`${daemon.url}/tasks/${id}`);
@@ -53,7 +53,7 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
   await daemon.restart();
   await page.goto(`${daemon.url}/tasks/${id}`);
   const approve = prs.getByRole("button", { name: "Approve acme/widgets#1 at abc1234" });
-  await expect(approve).toBeVisible({ timeout: 10_000 });
+  await expect(approve).toBeVisible({ timeout: 30_000 });
   await approve.click();
   await expect(prs.locator("[data-field=pr-approved]")).toHaveText("✓ Approved at abc1234");
   await expect(page.locator("header [data-field=approved]")).toHaveText("✓ Approved");
@@ -74,7 +74,7 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
   await daemon.restart();
   const reason = "Approval dismissed: the head of acme/widgets#1 moved from abc1234, the commit approved, to def5678";
   await page.goto(`${daemon.url}/attention`);
-  await expect(entry.locator("[data-field=dismissal]")).toHaveText(reason, { timeout: 10_000 });
+  await expect(entry.locator("[data-field=dismissal]")).toHaveText(reason, { timeout: 30_000 });
   await expect(entry).toContainText("check it");
   await expect(page).toHaveTitle("(1) Attn");
   expect(sw("ask", "list")).toContain(reason);

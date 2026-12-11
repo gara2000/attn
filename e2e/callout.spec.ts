@@ -24,7 +24,7 @@ test("the open ask is under the heading, once; a failure says why there; older a
 
   for (const [n, question] of ["First?", "Second?", "Third?", "Fourth?"].entries()) {
     const callout = page.locator("[data-callout=attention]");
-    await expect(callout).toContainText(question, { timeout: 10_000 });
+    await expect(callout).toContainText(question, { timeout: 30_000 });
     await expect(callout).toBeInViewport();
     await expect(page.locator(`[data-ask="${id}-${n + 1}"]`)).toHaveCount(1);
     await callout.getByRole("textbox").fill(`Answer ${n + 1}`);
@@ -32,7 +32,7 @@ test("the open ask is under the heading, once; a failure says why there; older a
     await expect(callout).toHaveCount(0);
   }
 
-  await expect(state(page)).toHaveText("Failed", { timeout: 10_000 });
+  await expect(state(page)).toHaveText("Failed", { timeout: 30_000 });
   const failed = page.locator("[data-callout=failed]");
   await expect(failed).toContainText("Failed: exited without asking");
   await expect(failed).toBeInViewport();
@@ -63,5 +63,5 @@ test("a held task says what it waits for under its heading, until that is done",
 
   // Closed as done, the task it waited for holds it no more: it starts, and the line goes.
   daemon.sw("task", "close", String(first));
-  await expect(callout).toHaveCount(0, { timeout: 10_000 });
+  await expect(callout).toHaveCount(0, { timeout: 30_000 });
 });

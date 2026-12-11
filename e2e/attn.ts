@@ -58,7 +58,7 @@ export async function startAttn(
   const launch = async () => {
     daemon = spawn(process.execPath, [CLI, "daemon"], { cwd: work, env, stdio: "ignore" });
     try {
-      await expect.poll(() => existsSync(info), { timeout: 10_000 }).toBe(true);
+      await expect.poll(() => existsSync(info), { timeout: 60_000 }).toBe(true);
     } catch (err) {
       await stop(); // the spec has nothing to stop it by
       throw err;

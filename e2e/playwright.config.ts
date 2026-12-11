@@ -7,7 +7,9 @@ for (const name of SETTING_VARIABLES) delete process.env[name];
 export default defineConfig({
   testDir: ".",
   globalSetup: "./global-setup.ts",
-  timeout: 30_000,
+  // Generous, for a machine under load (several agents running tests): a slow run is not a failed one.
+  timeout: 120_000,
+  expect: { timeout: 30_000 },
   forbidOnly: !!process.env.CI,
   reporter: process.env.CI ? "github" : "list",
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],

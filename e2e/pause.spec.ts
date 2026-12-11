@@ -21,13 +21,13 @@ test("a paused task waits in the queue and is resumed from there, then from its 
   page.on("pageerror", (e) => problems.push(e.message));
   await page.goto(`${daemon.url}/attention`);
   const id = Number(/#(\d+)/.exec(sw("task", "create", "--type", "investigator", "# Long work"))![1]);
-  const doing = () => expect.poll(() => sw("task", "list"), { timeout: 10_000 }).toContain(`default#${id}  doing`);
+  const doing = () => expect.poll(() => sw("task", "list"), { timeout: 30_000 }).toContain(`default#${id}  doing`);
   await doing();
   await page.waitForTimeout(500);
 
   expect(sw("task", "pause", String(id))).toBe(`Pausing default#${id}.\n`);
   const entry = page.locator(`[data-paused="${id}"]`);
-  await expect(entry).toBeVisible({ timeout: 10_000 });
+  await expect(entry).toBeVisible({ timeout: 30_000 });
   await expect(entry).toContainText("Paused by you");
   await expect(entry).toContainText("Long work");
   await expect(page).toHaveTitle("(1) Attn");
@@ -42,12 +42,12 @@ test("a paused task waits in the queue and is resumed from there, then from its 
   sw("task", "pause", String(id));
   await page.goto(`${daemon.url}/tasks/${id}`);
   const box = page.getByRole("form", { name: `Message to default#${id}` });
-  await expect(page.locator("[data-message=system]").first()).toContainText("Paused by you", { timeout: 10_000 });
+  await expect(page.locator("[data-message=system]").first()).toContainText("Paused by you", { timeout: 30_000 });
   await expect(box.locator("[data-field=hint]")).toHaveText("Resumes the paused agent");
   await box.getByRole("textbox").fill("and again");
   await box.getByRole("button", { name: "Send" }).click();
   await expect(box.locator("[data-field=hint]")).not.toHaveText("Resumes the paused agent");
-  await expect(page.locator(`[data-ask="${id}-1"]`)).toContainText("Resumed twice", { timeout: 10_000 });
+  await expect(page.locator(`[data-ask="${id}-1"]`)).toContainText("Resumed twice", { timeout: 30_000 });
   expect(sw("task", "show", String(id)).match(/Paused by you/g)).toHaveLength(2);
   expect(problems).toEqual([]);
 });

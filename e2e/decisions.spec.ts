@@ -70,7 +70,7 @@ test("an ask with two decisions is answered with clicks, and the agent resumes w
   const id = create("# Nudges\n\nAsk me two things");
   await page.goto(`${daemon.url}/attention`);
   const first = ask(page, `${id}-1`);
-  await expect(first).toBeVisible({ timeout: 5_000 });
+  await expect(first).toBeVisible({ timeout: 30_000 });
 
   // The groups: titles, options with their detail, the recommended ones marked, nothing chosen.
   await expect(first.getByRole("group", { name: "1. How the agent is nudged" })).toBeVisible();
@@ -95,7 +95,7 @@ test("an ask with two decisions is answered with clicks, and the agent resumes w
 
   const answer = "1. How the agent is nudged: A new nudge concept\n2. When CI counts as failed: As soon as any one check fails\n\nComment: and log each nudge";
   // The agent was resumed with the sentences, and asks again.
-  await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 10_000 });
+  await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 30_000 });
   expect(prompts()).toHaveLength(2);
   expect(prompts()[1]).toContain(answer);
   expect(sw("ask", "show", `${id}-1`)).toContain(answer);
@@ -107,13 +107,13 @@ test("an ask with two decisions is answered with clicks, and the agent resumes w
   await expect(answered).toContainText("Comment: and log each nudge");
   await expect(ask(page, `${id}-2`)).toContainText("Waiting for you");
   await page.getByRole("form", { name: `Message to default#${id}` }).getByRole("button", { name: "Accept all recommended" }).click();
-  await expect(page.locator(`[data-answer="${id}-2"]`)).toContainText("When CI counts as failed: When all are done", { timeout: 5_000 });
-  await expect.poll(() => prompts().length, { timeout: 10_000 }).toBe(3);
+  await expect(page.locator(`[data-answer="${id}-2"]`)).toContainText("When CI counts as failed: When all are done", { timeout: 30_000 });
+  await expect.poll(() => prompts().length, { timeout: 30_000 }).toBe(3);
   expect(prompts()[2]).toContain(
     "1. How the agent is nudged: Switch answers the open ask itself\n2. When CI counts as failed: When all are done",
   );
   // Its next ask is in: while the agent works, the close would be refused.
-  await expect(ask(page, `${id}-3`)).toBeVisible({ timeout: 10_000 });
+  await expect(ask(page, `${id}-3`)).toBeVisible({ timeout: 30_000 });
   expect(problems).toEqual([]);
   sw("task", "close", String(id));
 });
@@ -127,6 +127,6 @@ test("free text alone answers an ask with decisions", async ({ page }) => {
   await expect(first).toHaveCount(0);
   expect(sw("ask", "show", `${id}-1`)).toContain("neither: wait for me");
   // Its next ask is in: while the agent works, the close would be refused.
-  await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 10_000 });
+  await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 30_000 });
   sw("task", "close", String(id));
 });

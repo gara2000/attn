@@ -40,7 +40,7 @@ const scrollY = (page: Page) => page.evaluate(() => window.scrollY);
 async function openTask(page: Page): Promise<number> {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${daemon.url}/tasks/${id}`);
-  await expect(page.locator("[data-box]")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator("[data-box]")).toBeVisible({ timeout: 30_000 });
   // The long description, clipped once the task has asked, opened whole so that the page is tall.
   await page.getByRole("region", { name: "Description" }).getByRole("button", { name: "Show all" }).click();
   await page.evaluate(() => window.scrollTo(0, 900));
@@ -116,7 +116,7 @@ test("on the Attention queue a doc opens in the same viewer over the queue, and 
   const problems = watch(page);
   await page.goto(`${daemon.url}/attention`);
   const entry = page.locator(`[data-ask^="${id}-"]`);
-  await expect(entry).toBeVisible({ timeout: 10_000 });
+  await expect(entry).toBeVisible({ timeout: 30_000 });
   await entry.getByRole("textbox").fill("half an answer");
   await entry.locator("[data-field=docs]").getByRole("link", { name: "Plan" }).click();
   await expect(viewer(page)).toBeVisible();

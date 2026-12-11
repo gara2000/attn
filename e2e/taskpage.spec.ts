@@ -58,7 +58,7 @@ test("on a narrow window there is one column: heading, actions, folded details, 
 test("a long description on an Attention task is clipped, and its open ask is on the first screen", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`${daemon.url}/tasks/${asked}`);
-  await expect(page.locator(`[data-ask="${asked}-1"]`)).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(`[data-ask="${asked}-1"]`)).toBeVisible({ timeout: 30_000 });
   const description = page.getByRole("region", { name: "Description" });
   await expect(description.getByText("Row 1 of sixty.")).toBeInViewport();
   await expect(description.getByText("Row 60 of sixty.")).not.toBeInViewport();

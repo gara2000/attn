@@ -58,19 +58,19 @@ test("a task created with a dependency is held until it is Done, and a dependenc
   await page.locator("[data-needed-by='3']").getByRole("link").click();
   await page.getByRole("button", { name: "Remove the dependency on default#1" }).click();
   await expect(page.locator("[data-depends-on]")).toHaveCount(0);
-  await expect(page.locator("header [data-field=state]")).toHaveText("Attention", { timeout: 10_000 });
+  await expect(page.locator("header [data-field=state]")).toHaveText("Attention", { timeout: 30_000 });
 
   // The base released, then Done: the line goes and task 2 starts, with no reload.
   await page.getByRole("link", { name: /Back to the board/ }).click();
   await page.getByRole("button", { name: "Menu of default#1" }).click();
   await page.getByRole("button", { name: "Make ready" }).click();
-  await expect(attention.locator("[data-task='1']")).toBeVisible({ timeout: 10_000 });
+  await expect(attention.locator("[data-task='1']")).toBeVisible({ timeout: 30_000 });
   await expect(held(2)).toHaveText("depends on default#1 Attention");
   await page.getByRole("button", { name: "Menu of default#1" }).click();
   await page.getByRole("button", { name: "Close as done" }).click();
   await page.getByRole("button", { name: "Yes, close as Done" }).click();
   await expect(held(2)).toHaveCount(0);
-  await expect(attention.locator("[data-task='2']")).toBeVisible({ timeout: 10_000 });
+  await expect(attention.locator("[data-task='2']")).toBeVisible({ timeout: 30_000 });
   expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
 });
 
