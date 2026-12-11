@@ -136,6 +136,7 @@ attn stop --others              # stop those of other stores
 ```
 
 `start` and `status` also print the page's address (below): `Page: http://127.0.0.1:4747`.
+The address printed ends in `#key=…`, the page's key (see [The page](#the-page)).
 The `Home:` line of `status` is the data directory of the shell you run it in (`ATTN_HOME`, else `~/.attn`): where `attn task create` there would put a task, and whose daemon the next line is about.
 
 `start` passes your environment (`ATTN_HOME`, `ATTN_MODEL`, …) to the daemon and appends its output to `daemon.log` in the data directory.
@@ -475,7 +476,11 @@ After an upgrade an open page reloads itself.
 - `ATTN_PORT=<port>` (set where you run `attn start`) serves the page on another port.
 - If the port is taken, the daemon still starts and runs agents without the page, and says why: `Page not available: port 4747 is in use`, in `attn start`, `attn status` and its log.
 - The page is reachable only as `127.0.0.1` or `localhost` on this machine, and refuses requests made by other sites.
-  Other users of the same machine can reach it.
+- The page answers only a browser that has its key: open, once per browser, the address `attn status` prints, which ends in `#key=…`.
+  The page keeps the key in that browser and takes it out of the address, so every other address of the page then works as written, across restarts and upgrades.
+  A browser without the key sees one screen saying to run `attn status`, and nothing of your tasks.
+  The key is what keeps another program of this machine out, a confined agent's command included: it reaches `127.0.0.1` but cannot read the key, kept in `page.key` in the data directory.
+  Removing that file and running `attn restart` makes a new key, and every browser then needs the new address.
 
 ### The board
 

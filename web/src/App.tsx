@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, NavLink, Route, Routes, useMatch } from "react-router";
-import { asksQuery, taskQuery } from "./api.js";
+import { asksQuery, isNoKey, taskQuery } from "./api.js";
 import { AttentionView } from "./AttentionView.js";
 import { BoardView } from "./BoardView.js";
 import { ConnectionMark } from "./ConnectionMark.js";
@@ -22,6 +22,20 @@ function NotFound() {
   );
 }
 
+/** What a browser that was not given the page's key sees, in place of every screen: nothing of the store. */
+function Locked() {
+  return (
+    <main className="mx-auto max-w-xl px-6 py-16" data-screen="locked">
+      <h1 className="text-lg font-bold">Attn</h1>
+      <p className="mt-4">This browser does not have the page's key.</p>
+      <p className="mt-2">
+        Run <code className="rounded bg-slate-100 px-1">attn status</code> in a terminal and open the address it prints, which ends in{" "}
+        <code className="rounded bg-slate-100 px-1">#key=…</code>. It is needed once per browser.
+      </p>
+    </main>
+  );
+}
+
 // The header's navigation: one entry per screen, in order. Later screens are added here.
 const SCREENS = [
   { to: "/", name: "Board" },
@@ -35,7 +49,8 @@ const SCREENS = [
 export function App() {
   const connection = useEvents(useQueryClient());
   // How many asks and paused tasks wait, on every screen: beside "Attention" in the header and at the start of the tab's title.
-  const waiting = useQuery(asksQuery).data?.length ?? 0;
+  const asks = useQuery(asksQuery);
+  const waiting = asks.data?.length ?? 0;
   // On a task's page the title names the task: `(2) demo#12 Fruit · Attn`; elsewhere `Attn`.
   const taskId = useMatch("/tasks/:id")?.params.id;
   const task = useQuery({ ...taskQuery(taskId ?? ""), enabled: taskId !== undefined }).data;
@@ -43,6 +58,7 @@ export function App() {
   useEffect(() => {
     document.title = waiting > 0 ? `(${waiting}) ${what}` : what;
   }, [waiting, what]);
+  if (isNoKey(asks.error)) return <div className="min-h-screen bg-white text-slate-900"><Locked /></div>;
   return (
     <div className="min-h-screen bg-white text-slate-900">
       <header className="flex items-center gap-8 border-b border-slate-200 px-6 py-3">
