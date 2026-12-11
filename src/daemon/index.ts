@@ -774,9 +774,10 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       stderrTail = (stderrTail + chunk.toString("utf8")).slice(-8192);
     });
     child.stderr?.on("error", () => undefined);
-    // Claude Code refused to start without its sandbox: exit status 1 and its line on standard error.
+    // Claude Code refused to start without its sandbox: its line on standard error, and exit status 1,
+    // or none when the daemon stopped it first, on its result line with the prompt not taken.
     const sandboxFailure = (code: number | null): string | undefined =>
-      confinement !== undefined && code === 1 && stderrTail.toLowerCase().includes(SANDBOX_UNAVAILABLE) ? SANDBOX_UNAVAILABLE_REASON : undefined;
+      confinement !== undefined && (code === 1 || stopped) && stderrTail.toLowerCase().includes(SANDBOX_UNAVAILABLE) ? SANDBOX_UNAVAILABLE_REASON : undefined;
     // Recorded so the next daemon can stop this agent if this one dies without doing so.
     const runPidFile = join(home, "runs", `task-${task.id}.pid`);
     if (child.pid !== undefined) writeFileSync(runPidFile, `${child.pid}\n${sessionId}\n`);
