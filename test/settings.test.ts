@@ -74,12 +74,26 @@ const task = (type = "builder", model: string | null = null, project = "demo", r
 });
 
 describe("the list of options", () => {
+  it("has merge.method for a repository alone: merge, squash or rebase, merge by default", () => {
+    const repo = { level: "repository", repository: "acme/demo" } as const;
+    expect(settingOption("merge.method")).toMatchObject({ kind: "choice", choices: ["merge", "squash", "rebase"], default: "merge", levels: ["repository"] });
+    expect(settingValue(db, "merge.method", repo)).toEqual({ value: "merge", origin: { kind: "default" } });
+    expect(() => setSetting(db, "merge.method", "fast", repo)).toThrow("merge.method takes one of: merge, squash, rebase.");
+    expect(() => setSetting(db, "merge.method", "squash", USER)).toThrow("merge.method cannot be set for a user: only for a repository.");
+    expect(() => setSetting(db, "merge.method", "squash", { level: "project", project: "default" })).toThrow(
+      "merge.method cannot be set for a project: only for a repository.",
+    );
+    expect(setSetting(db, "merge.method", "squash", repo)).toBe("squash");
+    expect(settingValue(db, "merge.method", repo)).toEqual({ value: "squash", origin: { kind: "repository", repository: "acme/demo" } });
+    expect(settingValue(db, "merge.method", { level: "repository", repository: "acme/other" }).value).toBe("merge");
+  });
+
   it("has model and permissions at the user, repository and project levels, model with ATTN_MODEL, model.<type> for each type, agents.max, keep-awake and page.conversation-order at the user level", () => {
-    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "plan.approval", "agents.max", "keep-awake", "notify.enabled", "notify.events", "notify.command", "ci.nudges", "merge.checks-time-limit", "worktree.base", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
+    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "plan.approval", "agents.max", "keep-awake", "notify.enabled", "notify.events", "notify.command", "ci.nudges", "merge.checks-time-limit", "merge.method", "worktree.base", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
     expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "ATTN_MODEL", default: null });
     for (const o of SETTING_OPTIONS.slice(1, SETTING_OPTIONS.findIndex((o) => o.key === "permissions"))) {
       if (o.key === "ci.nudges") expect(o.levels).toEqual(["user", "repository"]);
-      else if (o.key === "merge.checks-time-limit" || o.key === "worktree.base") expect(o.levels).toEqual(["repository"]);
+      else if (o.key === "merge.checks-time-limit" || o.key === "merge.method" || o.key === "worktree.base") expect(o.levels).toEqual(["repository"]);
       else if (o.key !== "plan.approval") expect(o.levels).toEqual(["user"]);
     }
     expect(settingOption("ci.nudges")).toMatchObject({ kind: "number", range: { min: 0, max: 10 }, default: 3 });
@@ -368,6 +382,7 @@ describe("repositories", () => {
       ["plan.approval", "when-needed"],
       ["ci.nudges", 3],
       ["merge.checks-time-limit", 30],
+      ["merge.method", "merge"],
       ["worktree.base", null],
       ["permissions", "confined"],
       ["permissions.hosts", []],

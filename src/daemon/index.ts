@@ -69,6 +69,7 @@ import {
   type Task,
   taskType,
   settingValue,
+  mergeMethod,
   taskMcpServers,
   addedPermissions,
   type ListEntry,
@@ -1112,6 +1113,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // empty list of checks seconds after a push is not green. One merge per queue per
   // round at most. A check that failed on the approved commit dismisses the approval,
   // at any place in the queue; so does a merge GitHub refuses twice in a row.
+  // It is merged by its repository's `merge.method`; in a `rebase` one a conflicting
+  // head of queue is dismissed with no agent sent.
   // A conflicting head of queue is resolved (task 103), and its queue waits for it: its
   // agent is sent once per approval, by an automatic answer to its open ask, to merge
   // the base in as one merge commit and hand back; the approval is then carried to that
@@ -1135,8 +1138,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     if (now === undefined || now.state !== "open" || now.approvedHead !== head) return undefined;
     if (agents.has(pr.taskId) || getTask(db, pr.taskId).state === "doing") return undefined;
     recordMergeWait(db, pr.id, head, "merging");
+    const method = mergeMethod(db, pr.url);
     try {
-      await mergePullRequest(pr.url, head, ghCalls.signal);
+      await mergePullRequest(pr.url, head, method, ghCalls.signal);
     } catch (err) {
       if (stopping) return undefined;
       if (err instanceof MergeRefusedError) {
@@ -1151,8 +1155,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       if (err instanceof GhError) return err.message;
       throw err;
     }
-    recordMerged(db, pr.id, head);
-    say(`Task ${pr.taskId}: merged ${name} at ${shortHash(head)}, the commit approved`);
+    recordMerged(db, pr.id, head, method);
+    say(`Task ${pr.taskId}: merged ${name} ${method === "merge" ? "" : `by ${method} `}at ${shortHash(head)}, the commit approved`);
     return undefined;
   }
 
@@ -1174,6 +1178,16 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     if (pr.resolutionFrom === head) return waitAtHead(pr, "resolving", RESOLVING);
     if (pr.resolutionFrom !== null) {
       dismiss(pr, head, `${name} conflicts with its base again at ${shortHash(head)}, after its resolution: one resolution per approval`);
+      return;
+    }
+    // A rebase merge drops the resolution's merge commit and replays the rest, which
+    // conflicts again: no agent is sent.
+    if (mergeMethod(db, pr.url) === "rebase") {
+      dismiss(
+        pr,
+        head,
+        `${name} conflicts with its base at ${shortHash(head)}, and its repository merges by rebase, which attn cannot resolve: have the branch rebased, then approve again`,
+      );
       return;
     }
     if (base === undefined) return waitAtHead(pr, "conflict", "it conflicts with its base, which GitHub has not named");
