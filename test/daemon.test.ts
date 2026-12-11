@@ -2127,9 +2127,19 @@ describe("daemon and pull requests", () => {
     });
     const green = (headRefOid: string, more: object = {}) => open(headRefOid, { statusCheckRollup: PASSED, ...more });
     let notified: string;
+    // A line the notifier is still writing is not there yet: the next read has it.
     const notifications = (): string[][] =>
       existsSync(notified)
-        ? readFileSync(notified, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))
+        ? readFileSync(notified, "utf8")
+            .split("\n")
+            .filter(Boolean)
+            .flatMap((l) => {
+              try {
+                return [JSON.parse(l) as string[]];
+              } catch {
+                return [];
+              }
+            })
         : [];
     const inDb = <T>(use: (db: ReturnType<typeof openDatabase>) => T): T => {
       const db = openDatabase();
@@ -3412,9 +3422,19 @@ describe("several agents at once", () => {
 describe("notifications", () => {
   const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
   let notified: string;
+  // A line the notifier is still writing is not there yet: the next read has it.
   const notifications = (): string[][] =>
     existsSync(notified)
-      ? readFileSync(notified, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))
+      ? readFileSync(notified, "utf8")
+          .split("\n")
+          .filter(Boolean)
+          .flatMap((l) => {
+            try {
+              return [JSON.parse(l) as string[]];
+            } catch {
+              return [];
+            }
+          })
       : [];
   // Agents run side by side, so the order notifications arrive in is a race: compare them sorted.
   const sorted = (list: string[][]): string[][] => [...list].sort((a, b) => a.join("\n").localeCompare(b.join("\n")));
