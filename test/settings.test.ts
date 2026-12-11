@@ -356,7 +356,6 @@ describe("repositories", () => {
       ["ci.nudges", 3],
       ["merge.checks-time-limit", 30],
       ["merge.method", "merge"],
-      ["merge.method", "merge"],
       ["permissions", "confined"],
       ["permissions.hosts", []],
       ["permissions.read", []],
