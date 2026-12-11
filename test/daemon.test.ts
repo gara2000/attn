@@ -3597,6 +3597,8 @@ describe("daemon cutting in", () => {
       db.exec("INSERT INTO messages (task_id, kind, body, urgent) VALUES (1, 'developer', 'one', 1), (1, 'developer', 'two', 1)"),
     );
     await until(asked(1), "the ask");
+    // The second line can reach the agent a moment after the first: taken then behind the ask, in the same turn.
+    await until(handedOver, "both to be handed over");
     expect(told().map((r) => r.text)).toEqual([urgentMessage("one"), urgentMessage("two")]);
     expect(interrupts()).toHaveLength(1);
     neverFailed();
