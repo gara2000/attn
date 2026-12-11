@@ -310,7 +310,7 @@ export function taskClosedReply(task: Pick<Task, "id" | "project" | "state">): s
 }
 
 export const TASK_READ_DESCRIPTION =
-  "Read one task of this task's project, this one included, by its number (from task_list), in any state: its state, title, type, model, who created it, what it depends on and what needs it, its directory, worktree and branch, its pull requests, its docs (read them with doc_read), its description and its whole conversation (questions, answers, the developer's messages, notes, sightings, attn's lines). Tasks of other projects cannot be read.";
+  "Read one task of this task's project, this one included, by its number (from task_list), in any state. Without part or after: its state, title, type, model, who created it, what it depends on and what needs it, its directory, worktree and branch, its pull requests, its docs (read them with doc_read), its description and its whole conversation (questions, answers, the developer's messages, notes, sightings, attn's lines), each entry numbered, the reply ending with the number of the last one. Use it when you need the task whole. With part \"ask\": only its state, title, type, pull requests and its open ask (kind and text), or that it has none; use it to answer or judge an ask. With after (an entry's number from an earlier read): the same heading and only the entries after that number, or that there is none; use it to read what is new since your last read. part \"ask\" given with after wins: after is ignored. Any other value of part is refused. Nothing is remembered of what you read. Tasks of other projects cannot be read.";
 
 export const TASK_LIST_DESCRIPTION =
   "List the tasks of this task's project, oldest first, one per line: its number, its state, its type and its name, and when it is held, the tasks it waits for. Only open tasks (Backlog, Ready, Doing, Attention, Failed) unless closed is true, which adds Done and Dropped ones. Read one in full with task_read.";
@@ -332,8 +332,9 @@ export const noTasksReply = (closed: boolean): string =>
   closed ? "This project has no tasks." : "This project has no open tasks. Give closed true to list Done and Dropped ones too.";
 
 /** One task in full, as task_read gives it, read from the database. */
-export function taskText(db: DatabaseSync, task: Task): string {
+export function taskText(db: DatabaseSync, task: Task, form: { part?: "ask"; after?: number } = {}): string {
   const conversation = listConversation(db, task.id);
+  const short = form.part === "ask" || form.after !== undefined;
   const dependsOn = listDependencies(db, task.id);
   const neededBy = listDependents(db, task.id);
   const holders = heldBy(db, task.id);
@@ -345,6 +346,20 @@ export function taskText(db: DatabaseSync, task: Task): string {
     const creator = label(getTask(db, task.createdBy));
     const sightings = conversation.filter((m) => m.seenBy !== null).length;
     lines.push(task.triage ? `Triage: filed by ${creator}, seen ${sightings + 1} times` : `Created by: ${creator}`);
+  }
+  if (short) {
+    if (task.failureReason) lines.push(`Failed: ${task.failureReason}`);
+    const pullRequests = listPullRequests(db, task.id);
+    if (pullRequests.length > 0) {
+      lines.push("Pull requests:", ...pullRequests.map((p) => `  ${p.url}  ${p.state}${p.approvedHead === null ? "" : "  approved"}`));
+    }
+    if (form.part === "ask") {
+      const answeredIds = new Set(conversation.map((m) => m.answers).filter((id) => id !== null));
+      const open = conversation.filter((m) => m.kind === "question" && !answeredIds.has(m.id) && task.state === "attention").at(-1);
+      if (open === undefined) return [...lines, "", "Open ask: none."].join("\n");
+      return [...lines, "", `Open ask #${open.id} ${open.label} (${open.askKind}), ${open.createdAt}`, open.body].join("\n");
+    }
+    return entriesText(task, conversation, lines, form.after!);
   }
   if (task.failureReason) lines.push(`Failed: ${task.failureReason}`);
   if (dependsOn.length > 0) lines.push(`Depends on: ${dependsOn.map(refWithState).join(", ")}`);
@@ -363,8 +378,16 @@ export function taskText(db: DatabaseSync, task: Task): string {
   const docs = listDocs(db, { task: task.id });
   if (docs.length > 0) lines.push("Docs:", ...docs.map((d) => `  ${d.id}. ${d.title}`));
   lines.push("", "Description:", task.description);
+  return entriesText(task, conversation, lines, 0);
+}
+
+/** The entries of the conversation after number `after`, each numbered by its id (stable as the conversation grows), appended to `lines`, ending with a line naming the last entry. */
+function entriesText(task: Task, conversation: ReturnType<typeof listConversation>, lines: string[], after: number): string {
+  const last = conversation.at(-1)?.id;
+  const shown = conversation.filter((m) => m.id > after);
+  if (after > 0 && shown.length === 0) return [...lines, "", `No entry after #${after}.${last === undefined ? "" : ` The last entry is #${last}.`}`].join("\n");
   const answered = new Set(conversation.map((m) => m.answers).filter((id) => id !== null));
-  for (const m of conversation) {
+  for (const m of shown) {
     let heading: string;
     if (m.kind === "question") {
       const status = answered.has(m.id) ? "" : task.state === "attention" ? ", waiting for an answer" : ", never answered";
@@ -387,8 +410,9 @@ export function taskText(db: DatabaseSync, task: Task): string {
       `${i + 1}. ${d.title}`,
       ...d.options.map((o, j) => `   ${j + 1}) ${o.label}${d.recommended === j + 1 ? " (recommended)" : ""}`),
     ]);
-    lines.push("", `--- ${heading}`, m.body, ...decisions);
+    lines.push("", `--- #${m.id} ${heading}`, m.body, ...decisions);
   }
+  lines.push("", last === undefined ? "The conversation has no entry yet." : `The last entry is #${last}.`);
   return lines.join("\n");
 }
 
@@ -766,8 +790,8 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
   );
   server.registerTool(
     "task_read",
-    { description: TASK_READ_DESCRIPTION, inputSchema: z.object({ task: z.number().int() }).strict() },
-    async ({ task: id }) => {
+    { description: TASK_READ_DESCRIPTION, inputSchema: z.object({ task: z.number().int(), part: z.enum(["ask"]).optional(), after: z.number().int().min(0).optional() }).strict() },
+    async ({ task: id, part, after }) => {
       let task: Task;
       try {
         task = readTaskForAgent(db, taskId, id);
@@ -775,7 +799,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
         if (!(err instanceof UnknownTaskError || err instanceof TaskNotInProjectError)) throw err;
         return { content: [{ type: "text", text: `${err.message} Use task_list to see the tasks you can read.` }], isError: true };
       }
-      return { content: [{ type: "text", text: taskText(db, task) }] };
+      return { content: [{ type: "text", text: taskText(db, task, part === "ask" ? { part } : { after }) }] };
     },
   );
   server.registerTool(
