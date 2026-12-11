@@ -23,6 +23,8 @@
 //   FAKE_AGENT_ASK_KIND   the `kind` to pass to `ask` (default: none)
 //   FAKE_AGENT_ASK_DECISIONS  the `decisions` to pass to `ask`, as JSON (default: none)
 //   FAKE_AGENT_SLEEP_MS   how long its action lasts, before the turn ends
+//   FAKE_AGENT_HOLD_FILE  when set, each action also lasts until this file exists (polled every 20 ms),
+//                         so a test ends the runs when it has seen what it checks, not after a fixed time
 //   FAKE_AGENT_EXIT       exit code
 //   FAKE_AGENT_RUNS       JSON array, one entry per run in order (counted from the record file):
 //                         {"ask": "q", "askTimes": n, "askKind": "plan", "decisions": [...], "sleepMs": n, "exit": n,
@@ -51,6 +53,8 @@
 //                         "sandboxUnavailable": true  it refuses to start as Claude Code does when the sandbox its
 //                                                --settings require cannot start (doc 158, section 10): its line
 //                                                on stderr, a result line of no turn, exit 1, its prompt never taken
+//                         "exitAfterMs": n       with "sandboxUnavailable", how long it waits after its result line
+//                                                before exiting, so that the daemon stops it first
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -111,6 +115,10 @@ note("start", {
   home: existsSync(env.ATTN_HOME ?? "") ? readdirSync(env.ATTN_HOME) : null,
   settings,
   ghToken: process.env.GH_TOKEN ?? null,
+  // The package tools' cache variables as the run got them, each or null (decision 30).
+  caches: Object.fromEntries(
+    ["npm_config_cache", "UV_CACHE_DIR", "PIP_CACHE_DIR", "GOPATH", "GOMODCACHE", "GOCACHE", "GEM_SPEC_CACHE", "XDG_CACHE_HOME"].map((k) => [k, process.env[k] ?? null]),
+  ),
 });
 if (plan.sandboxUnavailable) {
   const why = "the settings passed with --settings or the SDK's settings option configure the sandbox but failed validation, so none of them apply (fake). Fix them and start again";
@@ -119,7 +127,8 @@ if (plan.sandboxUnavailable) {
     JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0, errors: [`Sandbox required but unavailable: ${why}`] }) + "\n",
   );
   note("end");
-  process.exit(1);
+  if (plan.exitAfterMs) setTimeout(() => process.exit(1), Number(plan.exitAfterMs));
+  else process.exit(1);
 }
 
 // The input: lines wait in `inbox` until the agent takes them.
@@ -151,6 +160,7 @@ async function interrupted(id) {
   interrupt = true;
   cutShort();
 }
+const holdFile = process.env.FAKE_AGENT_HOLD_FILE;
 // The agent's action. True when an interrupt cut it short: its turn has then ended with a result line.
 async function action(ms) {
   if (!interrupt) {
@@ -158,6 +168,12 @@ async function action(ms) {
       cutShort = resolve;
       setTimeout(resolve, ms);
     });
+    while (!interrupt && holdFile && !existsSync(holdFile)) {
+      await new Promise((resolve) => {
+        cutShort = resolve;
+        setTimeout(resolve, 20);
+      });
+    }
   }
   if (!interrupt) return false;
   interrupt = false;

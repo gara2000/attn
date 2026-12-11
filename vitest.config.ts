@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
+import { SETTING_VARIABLES } from "./src/core/settings.js";
 import { makeRunDir } from "./test/daemons.js";
 
 // Every test and every CLI process or daemon a test starts lands in this directory: `home` is the data directory
@@ -13,6 +14,9 @@ const runDir = (process.env.ATTN_RUN_HOME ??= makeRunDir());
 // The old names of the variables (SWITCH_*) are not read, but each one set adds a line to the stderr of every
 // CLI process (`SWITCH_X is ignored`), which tests compare: none from the developer's shell may reach a test.
 for (const name of Object.keys(process.env)) if (name.startsWith("SWITCH_")) delete process.env[name];
+// Nor one that replaces a stored setting (ATTN_MODEL, which an agent's shell has): the daemons tests start would
+// use it. A test that wants one sets it itself.
+for (const name of SETTING_VARIABLES) delete process.env[name];
 const home = join(runDir, "home");
 const tmp = join(runDir, "tmp");
 for (const dir of [home, tmp]) mkdirSync(dir, { recursive: true });
@@ -38,6 +42,7 @@ export const nodeTests = {
     ATTN_DAEMONS_DIR: join(runDir, "entries"),
     TMPDIR: tmp,
     // Claude Code's own configuration (its user-scope MCP servers, src/core/claude-servers.ts) is read from here, never the developer's ~/.claude.json.
+    // test/setup.ts gives each test file a directory of its own inside it.
     CLAUDE_CONFIG_DIR: join(runDir, "claude"),
     NODE_OPTIONS: recordDaemon,
   },

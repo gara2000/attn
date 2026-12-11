@@ -89,12 +89,12 @@ describe("the list of options", () => {
   });
 
   it("has model and permissions at the user, repository and project levels, model with ATTN_MODEL, model.<type> for each type, agents.max, keep-awake and page.conversation-order at the user level", () => {
-    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "agents.max", "keep-awake", "ci.nudges", "merge.checks-time-limit", "merge.method", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
+    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "plan.approval", "agents.max", "keep-awake", "ci.nudges", "merge.checks-time-limit", "merge.method", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
     expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "ATTN_MODEL", default: null });
     for (const o of SETTING_OPTIONS.slice(1, SETTING_OPTIONS.findIndex((o) => o.key === "permissions"))) {
       if (o.key === "ci.nudges") expect(o.levels).toEqual(["user", "repository"]);
       else if (o.key === "merge.checks-time-limit" || o.key === "merge.method") expect(o.levels).toEqual(["repository"]);
-      else expect(o.levels).toEqual(["user"]);
+      else if (o.key !== "plan.approval") expect(o.levels).toEqual(["user"]);
     }
     expect(settingOption("ci.nudges")).toMatchObject({ kind: "number", range: { min: 0, max: 10 }, default: 3 });
     expect(settingOption("merge.checks-time-limit")).toMatchObject({ kind: "number", range: { min: 5, max: 240 }, default: 30 });
@@ -118,6 +118,20 @@ describe("the list of options", () => {
     expect(() => setSetting(db, "page.conversation-order", "Oldest", USER)).toThrow(SettingValueError);
     expect(settingValue(db, "page.conversation-order", USER).value).toBe("oldest");
     expect(unsetSetting(db, "page.conversation-order", USER)).toBe(true);
+  });
+
+  it("has plan.approval, always, when-needed or never, at every level, the repository's winning for a task, then the project's, then the user's", () => {
+    expect(settingOption("plan.approval")).toMatchObject({ kind: "choice", choices: ["always", "when-needed", "never"], default: "when-needed", levels: ["user", "repository", "project"], group: "Agents" });
+    expect(() => setSetting(db, "plan.approval", "sometimes", USER)).toThrow("plan.approval takes one of: always, when-needed, never.");
+    const task = { model: null, project: "demo", type: "builder", repository: "acme/demo" };
+    expect(settingValue(db, "plan.approval", { task })).toEqual({ value: "when-needed", origin: { kind: "default" } });
+    setSetting(db, "plan.approval", "never", USER);
+    expect(settingValue(db, "plan.approval", { task })).toEqual({ value: "never", origin: { kind: "user", key: "plan.approval" } });
+    setSetting(db, "plan.approval", "when-needed", { level: "project", project: "demo" });
+    expect(settingValue(db, "plan.approval", { task })).toEqual({ value: "when-needed", origin: { kind: "project", project: "demo" } });
+    setSetting(db, "plan.approval", "always", { level: "repository", repository: "acme/demo" });
+    expect(settingValue(db, "plan.approval", { task })).toEqual({ value: "always", origin: { kind: "repository", repository: "acme/demo" } });
+    expect(settingValue(db, "plan.approval", { task: { ...task, repository: null } }).value).toBe("when-needed");
   });
 
   it("has task.start, ready or backlog, for the user, which newTaskState follows", () => {
@@ -288,7 +302,7 @@ describe("the value that acts", () => {
 
   it("lists every option of a level", () => {
     expect(listSettings(db, USER).map((s) => s.option.key)).toEqual(SETTING_OPTIONS.filter((o) => o.levels.includes("user")).map((o) => o.key));
-    expect(listSettings(db, DEMO).map((s) => s.option.key)).toEqual(["model", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "project.dir"]);
+    expect(listSettings(db, DEMO).map((s) => s.option.key)).toEqual(["model", "plan.approval", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "project.dir"]);
     expect(() => listSettings(db, { level: "project", project: "nope" })).toThrow(UnknownProjectError);
   });
 });
@@ -338,8 +352,10 @@ describe("repositories", () => {
     expect(settingValue(db, "model", ACME)).toEqual({ value: "opus", origin: { kind: "repository", repository: "acme/demo" } });
     expect(listSettings(db, ACME).map((s) => [s.option.key, s.setting.value])).toEqual([
       ["model", "opus"],
+      ["plan.approval", "when-needed"],
       ["ci.nudges", 3],
       ["merge.checks-time-limit", 30],
+      ["merge.method", "merge"],
       ["merge.method", "merge"],
       ["permissions", "confined"],
       ["permissions.hosts", []],

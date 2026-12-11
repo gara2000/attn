@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSy
 import { userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { isAlive } from "./control.js";
-import { processInfo } from "./processes.js";
+import { processInfo } from "../core/processes.js";
 import { env, newOrOld } from "../core/env.js";
 
 /** What a running daemon says about itself to every store's `attn`. */

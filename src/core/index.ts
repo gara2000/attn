@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { ciNudgeLimit } from "./settings.js";
 import { env, newOrOld } from "./env.js";
+import { isDaemonProcess } from "./processes.js";
 import { versionString } from "../version.js";
 import { checkDecisions, composeAnswer, PicksError, type Decision, type Picks } from "./decisions.js";
 import { ADR_PREFIX, BRIEF_DOC, DECISION_DOC, deliverableName, FINDINGS_DOC, isLead, LEAD_TYPES, RENAMED_TYPES, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
@@ -579,7 +580,8 @@ export function isAlive(pid: number): boolean {
 /**
  * The daemon running on the store in `home`, other than this process, as its
  * `daemon.json` says: its pid and its version line; undefined when there is none,
- * the file cannot be read, or its process is gone. The daemon opens the store
+ * the file cannot be read, or its process is gone or is not the one that wrote it
+ * (`isDaemonProcess`). The daemon opens the store
  * before it writes the file, and tests run daemons in their own process, hence
  * this process is left out.
  */
@@ -591,9 +593,9 @@ export function runningDaemon(home: string): { pid: number; version: string } | 
     return undefined;
   }
   if (typeof parsed !== "object" || parsed === null) return undefined;
-  const { pid, version } = parsed as Record<string, unknown>;
+  const { pid, version, startedAt } = parsed as Record<string, unknown>;
   if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0 || pid === process.pid) return undefined;
-  if (!isAlive(pid)) return undefined;
+  if (!isAlive(pid) || !isDaemonProcess(pid, Date.parse(String(startedAt)))) return undefined;
   return { pid, version: typeof version === "string" ? version : "an unknown build" };
 }
 

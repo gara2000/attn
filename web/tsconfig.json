@@ -7,7 +7,7 @@
     "jsx": "react-jsx",
     "strict": true,
     "noEmit": true,
-    // test/daemons.ts imports src/daemon/processes.ts by its own name, as plain node needs (daemon-guard.mjs).
+    // test/daemons.ts imports src/core/processes.ts by its own name, as plain node needs (daemon-guard.mjs).
     "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     // node: the API's types are imported from the server code, and vite.config.ts and e2e/ run in Node.
