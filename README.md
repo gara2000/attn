@@ -932,6 +932,7 @@ attn config unset model --project demo        # the user's value acts again
 attn config set model opus --repo acme/demo   # Set model to opus for repository acme/demo.
 attn config set plan.approval always --repo acme/demo  # every plan of acme/demo waits for you
 attn config list --repo acme/demo             # model  opus  repository acme/demo
+attn config set worktree.base develop --repo acme/demo  # its tasks start from origin/develop
 attn config set permissions full --project demo  # the warning, then: Type yes to set it:
 attn config set permissions full --yes        # the same for a script, confirmed
 ```
@@ -949,6 +950,10 @@ The options:
 - `ci.nudges` (for you or a repository, the repository's wins): how many times attn sends an agent back for failed CI on one pull request, a whole number from 0 to 10, default 3; 0 never sends it back.
 - `merge.checks-time-limit` (for a repository): the minutes checks may run on a pull request at the head of its queue before its approval is dismissed, a whole number from 5 to 240, default 30.
 - `merge.method` (for a repository; `merge`, `squash` or `rebase`, default `merge`): how an approved pull request of the repository is merged (see The merge queue, below).
+- `worktree.base` (for a repository): the name of a branch of `origin`, such as `develop`, that the repository's new tasks start from, after a fetch, instead of the remote's default branch (`origin/HEAD`, else `origin/main`, else `HEAD`).
+  It is read when a task's worktree is created, so a task already started keeps where it started.
+  A branch `origin` does not have fails the task, naming `worktree.base`; when the fetch fails, the task starts from the checkout's own `origin/<branch>` from an earlier fetch, and fails naming the setting if there is none.
+  A task on a branch is told, in its first prompt, to open its pull request against that branch (`gh pr create --base <branch>`) and to merge `origin/<branch>` in.
 - `page.conversation-order` (for you; `newest` or `oldest`, default `newest`): which end of a task page's conversation comes first.
   It takes one of the choices only, and is refused with them named otherwise.
 - `permissions` (for you, a repository or a project): `confined` or `full`, default `confined`; how a task's agent runs, read when the task first starts, the most specific level winning.
