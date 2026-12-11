@@ -4018,7 +4018,8 @@ describe("daemon cutting in", () => {
   });
 
   it("leaves a task that asked as the interrupt landed in Attention, and gives the message to its next run", async () => {
-    runs({ sleepMs: 30_000, askOnInterrupt: "which one?" }, { ask: "done" });
+    // A slow ask, as on a loaded machine: longer than the 300 ms the other tests give an interrupt.
+    runs({ sleepMs: 30_000, askOnInterrupt: "which one?", askOnInterruptAfterMs: 500 }, { ask: "done" });
     await begin();
     now("cut");
     await until(asked(1), "the ask");
@@ -4137,7 +4138,8 @@ describe("daemon pausing", () => {
   });
 
   it("lets a question asked as the pause landed win", async () => {
-    runs({ sleepMs: 30_000, askOnInterrupt: "which one?" }, { ask: "done" });
+    // A slow ask, as on a loaded machine: longer than the 300 ms the other tests give an interrupt.
+    runs({ sleepMs: 30_000, askOnInterrupt: "which one?", askOnInterruptAfterMs: 500 }, { ask: "done" });
     await begin();
     pause();
     await until(asked(1), "the ask");
