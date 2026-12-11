@@ -3040,7 +3040,13 @@ describe("several agents at once", () => {
   });
 
   it("never runs two tasks in the same plain directory together, even with free places", async () => {
-    process.env.FAKE_AGENT_SLEEP_MS = "300";
+    // One and three (the first two runs, in either order) hold until told, so neither ends before the check
+    // however long the other's agent takes to start; two (the third run) does not.
+    process.env.FAKE_AGENT_RUNS = JSON.stringify([
+      { awaitLine: true, sleepMs: 300 },
+      { awaitLine: true, sleepMs: 300 },
+      { sleepMs: 300 },
+    ]);
     const other = dirNamed("other");
     addTask("one");
     addTask("two");
@@ -3049,6 +3055,10 @@ describe("several agents at once", () => {
     await until(() => starts().length === 2, "two agents to start");
     // Task 2 waits for task 1's directory; task 3, after it in the order, does not wait.
     expect(tasks().map((t) => t.state)).toEqual(["doing", "ready", "doing"]);
+    const db = openDatabase();
+    tellTask(db, 1, "go on");
+    tellTask(db, 3, "go on");
+    db.close();
     await until(allSettled(3), "all three to end");
     expect(mostAtOnce((r) => r.cwd === work)).toBe(1);
     expect(mostAtOnce()).toBe(2);
