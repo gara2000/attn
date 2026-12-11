@@ -1987,6 +1987,17 @@ describe("the docs' API", () => {
     expect(edited.body).toMatchObject({ title: "0001 Stack v2", folder: "adr" });
   });
 
+  it("shows a doc as an agent's doc_edit left it, and moves its written time", async () => {
+    const ids = fixture();
+    const url = await serve();
+    const before = (await get(`${url}/api/docs/${ids.plan}`)).body;
+    const edited = withDb((db) => core.editAgentDoc(db, ids.task, "task", "Plan", "step", "changed step"));
+    const after = (await get(`${url}/api/docs/${ids.plan}`)).body;
+    expect(after).toMatchObject({ id: ids.plan, body: "1. changed step", writtenBy: "agent" });
+    expect(after.updatedAt).toBe(edited.updatedAt);
+    expect(after.updatedAt > before.updatedAt).toBe(true);
+  });
+
   it("reads one doc in full, a project's or a task's; 404 for a number that is no doc", async () => {
     const ids = fixture();
     const url = await serve();
