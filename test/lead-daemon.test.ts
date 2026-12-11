@@ -51,6 +51,12 @@ beforeEach(() => {
 afterEach(async () => {
   await daemon?.stop();
   daemon = undefined;
+  // The daemon never waits for its notifier: a notification still on its way when the
+  // test ends would write into the home while it is removed (ENOTEMPTY, task 170). Each
+  // test waits for the notifications it causes, which this checks.
+  const before = notifications();
+  await new Promise((r) => setTimeout(r, 500));
+  expect(notifications(), "a notification arrived after the test ended").toEqual(before);
   for (const k of ENV_KEYS) delete process.env[k];
   process.env.ATTN_NOTIFY = "off";
   process.env.ATTN_HOME = RUN_HOME;
@@ -314,5 +320,10 @@ describe("a lead through a merge, with the daemon", () => {
     await until(() => stateOf(1) === "attention", "the lead's hand-back");
     expect(inDb((db) => listOpenAsks(db))).toMatchObject([{ taskId: 1, kind: "handback" }]);
     expect(records().find((r) => r.event === "ask" && r.run === 7)?.result?.isError ?? false).toBe(false);
+    // The hand-back is the developer's, so notified: waited for, or the notifier would
+    // still be writing into the home as it is removed.
+    const handBack = [askTitle(1, "1-5"), "Built: First and Second, both Done. Reached when: met."];
+    await until(() => notifications().some((n) => n[0] === handBack[0]), "the hand-back's notification");
+    expect(notifications().at(-1)).toEqual(handBack);
   });
 });
