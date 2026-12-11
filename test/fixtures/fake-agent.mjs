@@ -51,6 +51,8 @@
 //                         "sandboxUnavailable": true  it refuses to start as Claude Code does when the sandbox its
 //                                                --settings require cannot start (doc 158, section 10): its line
 //                                                on stderr, a result line of no turn, exit 1, its prompt never taken
+//                         "exitAfterMs": n       with "sandboxUnavailable", how long it waits after its result line
+//                                                before exiting, so that the daemon stops it first
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -123,7 +125,8 @@ if (plan.sandboxUnavailable) {
     JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0, errors: [`Sandbox required but unavailable: ${why}`] }) + "\n",
   );
   note("end");
-  process.exit(1);
+  if (plan.exitAfterMs) setTimeout(() => process.exit(1), Number(plan.exitAfterMs));
+  else process.exit(1);
 }
 
 // The input: lines wait in `inbox` until the agent takes them.

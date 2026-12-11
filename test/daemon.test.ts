@@ -4619,4 +4619,14 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     // Claude Code's own message stays in the task's log.
     expect(readFileSync(join(home, "logs", "task-1.log"), "utf8")).toContain("Error: sandbox required but unavailable:");
   });
+
+  it("fails a confined task whose sandbox cannot start the same way when the daemon stops it before it exits", async () => {
+    // The daemon stops at once a process whose turn ends with its prompt not taken: under load, that
+    // can land before Claude Code exits with status 1 by itself.
+    runs({ sandboxUnavailable: true, exitAfterMs: 5000 });
+    addTask("x");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe(SANDBOX_UNAVAILABLE_REASON);
+  });
 });
