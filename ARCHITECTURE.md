@@ -86,6 +86,9 @@ The daemon owns:
   It owns the refusal of a server started by a package runner (`packageRunner`) and the check that a definition points nowhere a confined agent may write (`writableReference`).
   The core calls it when an entry of `permissions.mcp-servers` is set (the server must exist and not be started by a runner); the daemon calls it at each confined launch, puts the named definitions next to attn's in the run's `--mcp-config` file, and fails the task when one is missing, started by a runner or pointing into a writable place.
 - A task's GitHub repository, learnt at each run's start from `origin`'s address (`originUrl` in `src/daemon/git.ts`) before the model is worked out, and recorded on the task when found.
+- The worktree set-up command (`worktree.setup`, `src/daemon/setup.ts`): a command the developer stored for a repository, run with `sh` at the top of each new worktree before the agent starts, unconfined, with the daemon's environment, its output in the task's log, 10 minutes at most.
+  It runs beside the one-at-a-time starts, counted as an agent, and the worktree is recorded only once it has succeeded.
+  A failure removes the worktree and its new branch and fails the task forgetting its session, so a retry makes a new worktree and runs the command again as a first start; stopped with the daemon, the task is interrupted the same way.
 - Its entry in the user's list of running daemons (`src/daemon/registry.ts`: one file per daemon, outside every store, in `~/.local/state/attn/daemons`).
 - The polling loop.
 - The agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`.
@@ -202,6 +205,7 @@ Its screens:
 - `Daemon → git` (worktrees, `origin`'s address, and the fetch and reading of a resolution's merge commit and its comparison with `git merge-tree`, through `src/daemon/git.ts`)
 - `Daemon → gh` (pull request state, head, base branch and checks, read, and one call that writes, the merge of an approved pull request at the approved commit, all through `src/daemon/github.ts`)
 - `Daemon → notifier program` (through `src/daemon/notify.ts`)
+- `Daemon → sh` (a repository's worktree set-up command, the developer's text from the settings, run unconfined with the developer's permissions in each new worktree, through `src/daemon/setup.ts`)
 - `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`)
 - `Daemon → ssh, npm, uv, go` (read at a confined launch for the settings, through `src/daemon/confinement.ts`)
 - `Core → ~/.claude.json` (its user-scope MCP servers, read only, through `src/core/claude-servers.ts`, when an entry of `permissions.mcp-servers` is set and at each confined launch)

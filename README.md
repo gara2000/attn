@@ -933,6 +933,7 @@ attn config set model opus --repo acme/demo   # Set model to opus for repository
 attn config set plan.approval always --repo acme/demo  # every plan of acme/demo waits for you
 attn config list --repo acme/demo             # model  opus  repository acme/demo
 attn config set worktree.base develop --repo acme/demo  # its tasks start from origin/develop
+attn config set worktree.setup 'npm ci' --repo acme/demo  # run in each new worktree of acme/demo
 attn config set permissions full --project demo  # the warning, then: Type yes to set it:
 attn config set permissions full --yes        # the same for a script, confirmed
 ```
@@ -953,6 +954,12 @@ The options:
   It is read when a task's worktree is created, so a task already started keeps where it started.
   A branch `origin` does not have fails the task, naming `worktree.base`; when the fetch fails, the task starts from the checkout's own `origin/<branch>` from an earlier fetch, and fails naming the setting if there is none.
   A task on a branch is told, in its first prompt, to open its pull request against that branch (`gh pr create --base <branch>`) and to merge `origin/<branch>` in.
+- `worktree.setup` (for a repository; none by default): a command the daemon runs once in each new worktree of the repository, right after creating it and before the agent starts, such as `npm ci` or `cp "$ATTN_CHECKOUT/.env" .`.
+  It runs with `sh -c` at the top of the worktree, with the daemon's environment plus `ATTN_CHECKOUT`, the checkout's top directory; its output goes to the task's log (`logs/task-<n>.log`), and it may run 10 minutes.
+  It runs unconfined, with your own permissions, whatever `permissions` says: it can reach the network and files a confined agent cannot; setting it prints a line saying so, and asks no confirmation.
+  It is read from the settings only, never from a file in the repository, and no agent tool can set it; the page's settings API, though, is reachable from a confined agent's commands (triage task system-config#215), so only set it on a machine where that is acceptable.
+  A non-zero exit, or running over 10 minutes, fails the task with the command and its last lines; the worktree is removed, and `attn task retry` makes a new one and runs the command again.
+  It is not run again on a resume, nor on a retry of a task whose set-up succeeded, nor for a task with no GitHub repository.
 - `page.conversation-order` (for you; `newest` or `oldest`, default `newest`): which end of a task page's conversation comes first.
   It takes one of the choices only, and is refused with them named otherwise.
 - `permissions` (for you, a repository or a project): `confined` or `full`, default `confined`; how a task's agent runs, read when the task first starts, the most specific level winning.

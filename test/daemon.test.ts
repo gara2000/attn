@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
@@ -1227,6 +1227,111 @@ describe("daemon and git worktrees", () => {
       expect(stateOf(2).failureReason).toMatch(
         /^could not create worktree: worktree\.base of acme\/demo is release, but the fetch from origin failed \(.+\) and the checkout has no origin\/release: set an existing branch, or unset it$/,
       );
+    });
+  });
+
+  describe("worktree.setup: the command a repository's new worktrees are set up with", () => {
+    // A checkout whose origin is git@github.com:acme/demo.git; the fetch fails at once,
+    // and tasks branch from HEAD.
+    let ssh: string | undefined;
+    beforeEach(() => {
+      ssh = process.env.GIT_SSH_COMMAND;
+      process.env.GIT_SSH_COMMAND = "false";
+      repoWithoutRemote();
+      git(repo, "remote", "add", "origin", "git@github.com:acme/demo.git");
+    });
+    afterEach(() => {
+      if (ssh === undefined) delete process.env.GIT_SSH_COMMAND;
+      else process.env.GIT_SSH_COMMAND = ssh;
+    });
+    const setSetup = (command: string) =>
+      withDb((db) => setSetting(db, "worktree.setup", command, { level: "repository", repository: "acme/demo" }));
+    const logOf = (id: number) => readFileSync(join(home, "logs", `task-${id}.log`), "utf8");
+    const branches = () => git(repo, "branch", "--list", "attn/*");
+    const sessionOf = (id: number) => withDb((db) => (db.prepare("SELECT session_id FROM tasks WHERE id = ?").get(id) as { session_id: string | null }).session_id);
+
+    it("runs it with sh at the top of a builder's and an investigator's new worktree before the agent starts, its output in the task's log; not where there is no repository", async () => {
+      setSetup('echo ready > .setup-done; printf "%s" "$ATTN_CHECKOUT" > checkout.txt; pwd > where.txt; echo said-by-setup');
+      const plain = join(home, "plain");
+      git(home, "init", "-q", "-b", "main", plain);
+      commit(plain, "README.md", "hello\n");
+      addTask("x", repo);
+      withDb((db) => createTask(db, "y", repo, "investigator"));
+      addTask("z", plain);
+      await start(3);
+      await until(() => settled(1)() && settled(2)() && settled(3)(), "the three tasks to fail");
+      for (const id of [1, 2]) {
+        expect(readFileSync(join(worktreeOf(id), ".setup-done"), "utf8")).toBe("ready\n");
+        expect(readFileSync(join(worktreeOf(id), "checkout.txt"), "utf8")).toBe(realpathSync(repo));
+        expect(realpathSync(readFileSync(join(worktreeOf(id), "where.txt"), "utf8").trim())).toBe(realpathSync(worktreeOf(id)));
+        expect(logOf(id)).toContain("said-by-setup\n");
+        expect(logOf(id)).toContain("attn: set-up command succeeded\n");
+      }
+      // The agent started after it.
+      const ran = statSync(join(worktreeOf(1), ".setup-done")).mtimeMs;
+      const first = starts().find((s) => realpathSync(s.cwd) === realpathSync(worktreeOf(1)))!;
+      expect(first.time).toBeGreaterThanOrEqual(Math.floor(ran));
+      expect(existsSync(join(worktreeOf(3), ".setup-done"))).toBe(false);
+      expect(lines.filter((l) => l.includes("running the set-up command"))).toHaveLength(2);
+    });
+
+    it("fails the task with the command's last lines, removing the worktree and its branch; a retry runs it again in a new one, as a first start", async () => {
+      setSetup("echo first; echo broken >&2; exit 3");
+      addTask("x", repo);
+      await start();
+      await until(settled(1), "task 1 to fail");
+      expect(stateOf(1).failureReason).toBe("set-up command failed (exit 3) (echo first; echo broken >&2; exit 3): first | broken");
+      expect(existsSync(worktreeOf(1))).toBe(false);
+      expect(branches()).toBe("");
+      expect(stateOf(1).worktree).toBe(null);
+      expect(sessionOf(1)).toBe(null);
+      expect(starts()).toHaveLength(0);
+      expect(logOf(1)).toContain("attn: set-up command failed (exit 3)\n");
+      setSetup("echo ready > .setup-done");
+      withDb((db) => retryTask(db, 1));
+      await until(() => starts().length === 1 && settled(1)(), "task 1 to run and fail");
+      expect(readFileSync(join(worktreeOf(1), ".setup-done"), "utf8")).toBe("ready\n");
+      expect(starts()[0]!.prompt).toBe("x");
+    });
+
+    it("kills a command that runs over its time limit, and fails the task saying so", async () => {
+      setSetup("echo slow; sleep 30");
+      addTask("x", repo);
+      const started = await startDaemon({ pollMs: 20, pullRequestCheckMs: 20, print: (l) => lines.push(l), maxAgents: 1, noAskRetries: 0, setupTimeLimitMs: 300 });
+      if ("alreadyRunning" in started) throw new Error("daemon already running");
+      daemons.push(started.daemon);
+      await until(settled(1), "task 1 to fail");
+      expect(stateOf(1).failureReason).toBe("set-up command ran over its time limit and was killed (echo slow; sleep 30): slow");
+      expect(existsSync(worktreeOf(1))).toBe(false);
+    });
+
+    it("is not run again on a retry of a task whose worktree was set up", async () => {
+      setSetup("echo run >> count.txt");
+      addTask("x", repo);
+      await start();
+      await until(settled(1), "task 1 to fail");
+      withDb((db) => retryTask(db, 1));
+      await until(() => starts().length === 2 && settled(1)(), "task 1 to run again and fail");
+      expect(readFileSync(join(worktreeOf(1), "count.txt"), "utf8")).toBe("run\n");
+    });
+
+    it("runs beside the starts: another task starts meanwhile; stopped with the daemon, its task is interrupted and set up again next time", async () => {
+      setSetup("sleep 30");
+      addTask("x", repo);
+      const plain = join(home, "plain");
+      git(home, "init", "-q", "-b", "main", plain);
+      commit(plain, "README.md", "hello\n");
+      addTask("y", plain);
+      const daemon = await start(2);
+      await until(() => settled(2)(), "task 2 to run and fail");
+      expect(stateOf(1).state).toBe("doing");
+      expect(existsSync(worktreeOf(1))).toBe(true);
+      await daemon.stop();
+      expect(stateOf(1).state).toBe("ready");
+      expect(sessionOf(1)).toBe(null);
+      expect(existsSync(worktreeOf(1))).toBe(false);
+      expect(branches()).toBe("");
+      expect(logOf(1)).toContain("attn: set-up command stopped with the daemon\n");
     });
   });
 
