@@ -91,6 +91,8 @@ import {
   isClean,
   originUrl,
   removeWorktree,
+  deleteNewBranch,
+  pruneWorktrees,
   repositoryOf,
   resolutionDifference,
   resolutionShape,
@@ -101,8 +103,9 @@ import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatu
 import { cacheVariables, confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
-import { CONFINED_LINE, baseBranchLine, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
+import { CONFINED_LINE, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
+import { runSetup } from "./setup.js";
 import { askTitle, createNotifier, notifySettings, dismissalTitle, failureTitle } from "./notify.js";
 
 /** Where an agent runs: its directory, and whether that is a worktree, on which branch. */
@@ -117,6 +120,8 @@ export interface DaemonOptions {
   pollMs?: number;
   /** Milliseconds between checks of the registered pull requests. Default 60000. */
   pullRequestCheckMs?: number;
+  /** How long a worktree's set-up command may run (`worktree.setup`); default 10 minutes. */
+  setupTimeLimitMs?: number;
   /** Where event lines go. Default: standard output. */
   print?: (line: string) => void;
   /** The version line to print when starting, e.g. "attn 0.1.0 (0d2c00e)". Default "attn". */
@@ -449,8 +454,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // Closed tasks whose worktree was left because it had changes, told once per run.
   const keptWorktrees = new Set<number>();
 
-  const fail = (id: number, reason: string) => {
-    if (!failTask(db, id, reason)) return;
+  const fail = (id: number, reason: string, options?: { forgetSession?: boolean }) => {
+    if (!failTask(db, id, reason, options)) return;
     say(`Task ${id}: failed — ${reason}`);
     notify("failure", failureTitle(id), reason);
   };
@@ -471,15 +476,18 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // none recorded, else in the directory itself. Also whether it is a worktree, and the
   // worktree's branch: none for a type that works with no branch (`detached`).
   // A task whose type works on a branch fails when its directory is in no repository.
+  // A new worktree whose repository has a set-up command (`worktree.setup`) is not
+  // recorded yet: it comes back with `setup`, to be run (`setUp`) before it is recorded.
   // Undefined when the task failed.
-  async function workingDirectory(task: ClaimedTask, dir: string): Promise<Place | undefined> {
+  async function workingDirectory(task: ClaimedTask, dir: string): Promise<{ place: Place; setup?: Setup } | undefined> {
     const repo = await repositoryOf(dir);
     let worktree = task.worktree;
     let branch = task.branch;
+    let setup: Setup | undefined;
     if (worktree === null) {
       const type = taskType(task.type);
       if (repo === undefined) {
-        if (type?.worktree !== "branch") return { cwd: dir, worktree: false, branch: null };
+        if (type?.worktree !== "branch") return { place: { cwd: dir, worktree: false, branch: null } };
         fail(task.id, `a ${type.name} task needs a git repository: ${dir} is not in one`);
         return undefined;
       }
@@ -487,6 +495,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       branch = type?.worktree === "detached" ? null : `attn/task-${task.id}`;
       try {
         mkdirSync(join(home, "worktrees"), { recursive: true });
+        // Left by a daemon that ended during its set-up: never recorded, so no agent used it.
+        if (isDirectory(worktree)) await discardWorktree(repo.root, worktree, branch);
         const base = await startingPoint(task, repo.root);
         if (branch === null) await addDetachedWorktree(repo.root, worktree, base);
         else await addWorktree(repo.root, worktree, branch, base);
@@ -494,7 +504,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         fail(task.id, `could not create worktree: ${(err as Error).message}`);
         return undefined;
       }
-      recordWorktree(db, task.id, worktree, branch);
+      const command = task.repository === null ? null : (settingValue(db, "worktree.setup", { task }).value as string | null);
+      if (command !== null) setup = { command, root: repo.root, worktree, branch };
+      else recordWorktree(db, task.id, worktree, branch);
     } else if (!isDirectory(worktree)) {
       fail(task.id, `worktree not found: ${worktree}`);
       return undefined;
@@ -503,10 +515,61 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // A task created in a subdirectory of the repository starts in the same one.
     const cwd = join(worktree, repo?.prefix ?? "");
     if (!isDirectory(cwd)) {
+      if (setup !== undefined) await discardWorktree(setup.root, setup.worktree, setup.branch).catch(() => undefined);
       fail(task.id, `working directory not found: ${cwd}`);
       return undefined;
     }
-    return { cwd, worktree: true, branch };
+    return { place: { cwd, worktree: true, branch }, setup };
+  }
+
+  // A new worktree's set-up command still to run, and where.
+  interface Setup {
+    command: string;
+    /** The checkout's top directory. */
+    root: string;
+    worktree: string;
+    branch: string | null;
+  }
+
+  // A worktree attn has just made and no agent has used, removed with its new branch.
+  async function discardWorktree(root: string, worktree: string, branch: string | null): Promise<void> {
+    try {
+      await removeWorktree(worktree, { force: true });
+    } catch {
+      // Not a worktree git knows: only the directory is left.
+      rmSync(worktree, { recursive: true, force: true });
+      await pruneWorktrees(root).catch(() => undefined);
+    }
+    if (branch !== null) await deleteNewBranch(root, branch).catch(() => undefined);
+  }
+
+  // The set-ups running, by task id, each counted as an agent: `stop` aborts them and
+  // waits for what follows each.
+  const settingUp = new Map<number, { abort: AbortController; done: Promise<void> }>();
+
+  // Run a new worktree's set-up command, then record the worktree. True when it
+  // succeeded. On a failure the worktree goes with its branch and the task fails,
+  // forgetting its session (no agent ran): its retry makes a new worktree and runs the
+  // command again, as a first start. Stopped with the daemon, it is interrupted the same
+  // way, and the next start runs it again.
+  async function setUp(task: ClaimedTask, setup: Setup, signal: AbortSignal): Promise<boolean> {
+    say(`Task ${task.id}: running the set-up command of ${task.repository}`);
+    const result = await runSetup(setup.command, {
+      cwd: setup.worktree,
+      checkout: setup.root,
+      logPath: join(home, "logs", `task-${task.id}.log`),
+      timeLimitMs: options.setupTimeLimitMs,
+      signal,
+    });
+    if (result.ok) {
+      recordWorktree(db, task.id, setup.worktree, setup.branch);
+      say(`Task ${task.id}: set-up command succeeded`);
+      return true;
+    }
+    await discardWorktree(setup.root, setup.worktree, setup.branch);
+    if (result.stopped) interrupt(task.id, { forgetSession: true });
+    else fail(task.id, setupFailed(setup.command, result), { forgetSession: true });
+    return false;
   }
 
   // Where a new worktree starts: origin's branch that the task's repository names
@@ -576,123 +639,144 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       fail(task.id, `working directory not found: ${dir}`);
       return;
     }
-    let place: Place | undefined =
-      task.dir === null ? { cwd: dir, worktree: false, branch: null } : await workingDirectory(task, dir);
-    if (place === undefined) return;
-    // A confined run's settings, read from the machine at each launch, and gh's token.
-    // A task that is confined never runs unconfined: a settings string that cannot be
-    // built or checked fails it, and no agent starts (m9).
-    let confinement: Confinement | undefined;
-    let writable: string[] = [];
-    let machineHome = homedir();
-    if (level === "confined") {
+    const made =
+      task.dir === null ? { place: { cwd: dir, worktree: false, branch: null } } : await workingDirectory(task, dir);
+    if (made === undefined) return;
+    const { setup } = made;
+    if (setup === undefined) return start(made.place);
+    // Beside the one-at-a-time starts: a slow set-up delays no other task's start.
+    const abort = new AbortController();
+    const done = (async () => {
       try {
-        // The agents' own package cache, shared between confined tasks (decision 30).
-        const agentCache = join(home, "agent-cache");
-        mkdirSync(agentCache, { recursive: true, mode: 0o700 });
-        const machine = await readMachine({ agentHome: agentHomeOf(task.id), agentCache, remote });
-        // What the person added to the built-in lists, read at each run (m4): a host allowed
-        // while the task waited on its ask acts when it resumes.
-        const added = addedPermissions(db, task);
-        const entries = (list: ListEntry[]) => list.map((e) => e.entry);
-        const confined = confinedSettings(machine, { hosts: entries(added.hosts), read: entries(added.read), write: entries(added.write) });
-        writable = confined.sandbox.filesystem.allowWrite.map((p) => (p === "~" ? machine.home : p.startsWith("~/") ? join(machine.home, p.slice(2)) : p));
-        machineHome = machine.home;
-        const built = settingsText(confined);
-        const settings = settingsText(options.confinedSettingsText ? options.confinedSettingsText(built) : built);
-        confinement = { settings, ghToken: await ghToken(), caches: cacheVariables(agentCache) };
+        if (await setUp(task, setup, abort.signal)) await start(made.place);
       } catch (err) {
-        fail(task.id, `confinement: ${(err as Error).message}; the agent was not started`);
-        return;
+        say(`Task ${task.id}: ${(err as Error).message}`);
+        fail(task.id, (err as Error).message);
+      } finally {
+        settingUp.delete(task.id);
       }
-      // A task created in a subdirectory of its repository starts, confined, at its
-      // worktree's root: Claude Code opens a linked worktree's shared `.git` only for an
-      // agent started there, so git fails anywhere below it. Its first prompt names the subdirectory.
-      if (place.worktree) {
-        const root = task.worktree ?? join(home, "worktrees", `task-${task.id}`);
-        const below = relative(root, place.cwd);
-        if (below !== "") {
-          confinement.subdirectory = below.split(sep).join("/");
-          place = { ...place, cwd: root };
-        }
-      }
-      // The person's own MCP servers named for it (permissions.mcp-servers), read at each run
-      // from the user scope of their Claude Code configuration (ADR 0013, decision 4). A
-      // server not found, or one whose definition points where a confined agent may write,
-      // fails the task: it never starts without a server it was given, nor with one the
-      // agent could change (each runs outside the sandbox).
-      const names = taskMcpServers(db, task).map((e) => e.entry);
-      const { found, missing } = namedServers(names);
-      if (missing.length > 0) {
-        fail(task.id, mcpServerMissing(missing, claudeConfigPath()));
-        return;
-      }
-      const places = [...writable, place.cwd, tmpdir(), "/tmp", "/private/tmp"];
-      const pathDirs = (process.env.PATH ?? "").split(delimiter).filter((d) => d !== "");
-      for (const [name, def] of Object.entries(found)) {
-        const runner = packageRunner(def);
-        if (runner !== undefined) {
-          fail(task.id, mcpServerRunner(name, runnerRefusal(runner)));
+    })();
+    settingUp.set(task.id, { abort, done });
+    return;
+
+    // The rest of the launch, in the place the agent works.
+    async function start(at: Place): Promise<void> {
+      let place = at;
+      // A confined run's settings, read from the machine at each launch, and gh's token.
+      // A task that is confined never runs unconfined: a settings string that cannot be
+      // built or checked fails it, and no agent starts (m9).
+      let confinement: Confinement | undefined;
+      let writable: string[] = [];
+      let machineHome = homedir();
+      if (level === "confined") {
+        try {
+          // The agents' own package cache, shared between confined tasks (decision 30).
+          const agentCache = join(home, "agent-cache");
+          mkdirSync(agentCache, { recursive: true, mode: 0o700 });
+          const machine = await readMachine({ agentHome: agentHomeOf(task.id), agentCache, remote });
+          // What the person added to the built-in lists, read at each run (m4): a host allowed
+          // while the task waited on its ask acts when it resumes.
+          const added = addedPermissions(db, task);
+          const entries = (list: ListEntry[]) => list.map((e) => e.entry);
+          const confined = confinedSettings(machine, { hosts: entries(added.hosts), read: entries(added.read), write: entries(added.write) });
+          writable = confined.sandbox.filesystem.allowWrite.map((p) => (p === "~" ? machine.home : p.startsWith("~/") ? join(machine.home, p.slice(2)) : p));
+          machineHome = machine.home;
+          const built = settingsText(confined);
+          const settings = settingsText(options.confinedSettingsText ? options.confinedSettingsText(built) : built);
+          confinement = { settings, ghToken: await ghToken(), caches: cacheVariables(agentCache) };
+        } catch (err) {
+          fail(task.id, `confinement: ${(err as Error).message}; the agent was not started`);
           return;
         }
-        const at = writableReference(def, places, { cwd: place.cwd, home: machineHome, path: pathDirs });
-        if (at !== undefined) {
-          fail(task.id, mcpServerWritable(name, at));
+        // A task created in a subdirectory of its repository starts, confined, at its
+        // worktree's root: Claude Code opens a linked worktree's shared `.git` only for an
+        // agent started there, so git fails anywhere below it. Its first prompt names the subdirectory.
+        if (place.worktree) {
+          const root = task.worktree ?? join(home, "worktrees", `task-${task.id}`);
+          const below = relative(root, place.cwd);
+          if (below !== "") {
+            confinement.subdirectory = below.split(sep).join("/");
+            place = { ...place, cwd: root };
+          }
+        }
+        // The person's own MCP servers named for it (permissions.mcp-servers), read at each run
+        // from the user scope of their Claude Code configuration (ADR 0013, decision 4). A
+        // server not found, or one whose definition points where a confined agent may write,
+        // fails the task: it never starts without a server it was given, nor with one the
+        // agent could change (each runs outside the sandbox).
+        const names = taskMcpServers(db, task).map((e) => e.entry);
+        const { found, missing } = namedServers(names);
+        if (missing.length > 0) {
+          fail(task.id, mcpServerMissing(missing, claudeConfigPath()));
           return;
         }
+        const places = [...writable, place.cwd, tmpdir(), "/tmp", "/private/tmp"];
+        const pathDirs = (process.env.PATH ?? "").split(delimiter).filter((d) => d !== "");
+        for (const [name, def] of Object.entries(found)) {
+          const runner = packageRunner(def);
+          if (runner !== undefined) {
+            fail(task.id, mcpServerRunner(name, runnerRefusal(runner)));
+            return;
+          }
+          const at = writableReference(def, places, { cwd: place.cwd, home: machineHome, path: pathDirs });
+          if (at !== undefined) {
+            fail(task.id, mcpServerWritable(name, at));
+            return;
+          }
+        }
+        confinement.servers = found;
       }
-      confinement.servers = found;
+      // A first start's prompt: the description, then the sentence the `plan.approval` value
+      // that acts asks for (decision 9 of the settings design), read here only, for a
+      // routine with the plan step. A retry with --fresh is a first start again.
+      const first = [firstPrompt(task)];
+      if (resume === undefined && !retry && hasPlanStep(task.type)) {
+        const rule = settingValue(db, "plan.approval", { task }).value as string;
+        const line = planApprovalLine(rule, task);
+        if (line !== undefined) first.push(line);
+      }
+      // A task on a branch of a repository that names its base branch is told, in its first
+      // prompt, to open its pull request against it: gh targets the default branch.
+      const baseBranch =
+        place.branch !== null && task.repository !== null
+          ? (settingValue(db, "worktree.base", { task }).value as string | null)
+          : null;
+      if (baseBranch !== null) first.push(baseBranchLine(baseBranch));
+      if (stopping) {
+        // No agent ran: a first start begins again from the description.
+        interrupt(task.id, { forgetSession: !continues });
+        return;
+      }
+      // No prompt argument: it is the first line written on the open channel, and the
+      // developer's kept messages follow as lines of their own, whichever kind of run
+      // this is, unless one of them resumes a paused task (above). A resumed or retried
+      // run continues the existing session: Claude Code refuses --session-id for it.
+      run({
+        task,
+        dir,
+        place,
+        model,
+        sessionId: task.sessionId!,
+        continues,
+        opening:
+          resume !== undefined
+            ? resume.answeredBy !== null
+              ? leadAnswerPrompt(resume.question, resume.answer, resume.answeredBy)
+              : resumePrompt(resume.question, resume.answer)
+            : !retry
+              ? confinement !== undefined
+                ? [...first, CONFINED_LINE, ...(confinement.subdirectory !== undefined ? [subdirectoryLine(confinement.subdirectory)] : [])].join("\n\n")
+                : first.join("\n\n")
+              : afterPause
+                ? ""
+                : RETRY_PROMPT,
+        // Nothing is being stopped for an urgent one here, and an agent that starts over
+        // knows of no pause: both are plain.
+        inPrompt: afterPause ? kept.map((m) => ({ ...m, urgent: false, resumes: m.resumes && continues })) : [],
+        kept: afterPause ? [] : kept,
+        confinement,
+      });
     }
-    // A first start's prompt: the description, then the sentence the `plan.approval` value
-    // that acts asks for (decision 9 of the settings design), read here only, for a
-    // routine with the plan step. A retry with --fresh is a first start again.
-    const first = [firstPrompt(task)];
-    if (resume === undefined && !retry && hasPlanStep(task.type)) {
-      const rule = settingValue(db, "plan.approval", { task }).value as string;
-      const line = planApprovalLine(rule, task);
-      if (line !== undefined) first.push(line);
-    }
-    // A task on a branch of a repository that names its base branch is told, in its first
-    // prompt, to open its pull request against it: gh targets the default branch.
-    const baseBranch =
-      place.branch !== null && task.repository !== null
-        ? (settingValue(db, "worktree.base", { task }).value as string | null)
-        : null;
-    if (baseBranch !== null) first.push(baseBranchLine(baseBranch));
-    if (stopping) {
-      // No agent ran: a first start begins again from the description.
-      interrupt(task.id, { forgetSession: !continues });
-      return;
-    }
-    // No prompt argument: it is the first line written on the open channel, and the
-    // developer's kept messages follow as lines of their own, whichever kind of run
-    // this is, unless one of them resumes a paused task (above). A resumed or retried
-    // run continues the existing session: Claude Code refuses --session-id for it.
-    run({
-      task,
-      dir,
-      place,
-      model,
-      sessionId: task.sessionId!,
-      continues,
-      opening:
-        resume !== undefined
-          ? resume.answeredBy !== null
-            ? leadAnswerPrompt(resume.question, resume.answer, resume.answeredBy)
-            : resumePrompt(resume.question, resume.answer)
-          : !retry
-            ? confinement !== undefined
-              ? [...first, CONFINED_LINE, ...(confinement.subdirectory !== undefined ? [subdirectoryLine(confinement.subdirectory)] : [])].join("\n\n")
-              : first.join("\n\n")
-            : afterPause
-              ? ""
-              : RETRY_PROMPT,
-      // Nothing is being stopped for an urgent one here, and an agent that starts over
-      // knows of no pause: both are plain.
-      inPrompt: afterPause ? kept.map((m) => ({ ...m, urgent: false, resumes: m.resumes && continues })) : [],
-      kept: afterPause ? [] : kept,
-      confinement,
-    });
   }
 
   // The agent's own home, a throwaway directory (see run).
@@ -1445,10 +1529,10 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     if (!stopping) tellRunningAgents();
     // Fill the free places. One launch at a time, so two worktrees are never
     // being added to the same repository at once.
-    while (!stopping && agents.size < maxAgents) {
+    while (!stopping && agents.size + settingUp.size < maxAgents) {
       const dirs = [...agents.values()].flatMap((a) => (a.busyDir === undefined ? [] : [a.busyDir]));
       // A task whose agent has not exited yet, answered meanwhile, waits for it.
-      const task = claimNextReadyTask(db, { dirs, defaultDir: process.cwd(), running: [...agents.keys()] });
+      const task = claimNextReadyTask(db, { dirs, defaultDir: process.cwd(), running: [...agents.keys(), ...settingUp.keys()] });
       if (task === undefined) break;
       await launch(task);
     }
@@ -1481,6 +1565,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         ghCalls.abort();
         await checking;
         await polling?.catch(() => undefined);
+        // A set-up still running is killed; its task is interrupted, to run it again.
+        for (const s of settingUp.values()) s.abort.abort();
+        await Promise.all([...settingUp.values()].map((s) => s.done));
         await Promise.all(
           [...agents.values()].map(async ({ child, finished }) => {
             child.kill("SIGTERM");

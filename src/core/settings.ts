@@ -82,6 +82,10 @@ export const FULL_PERMISSIONS_WARNING =
 export const MCP_SERVER_NOTICE =
   "A named server runs outside the confinement, with your full access, for every confined agent it is given to.";
 
+/** Said when `worktree.setup` is set (task 160): the daemon runs it, not an agent. */
+export const WORKTREE_SETUP_NOTICE =
+  "The command runs in each new worktree of the repository, unconfined, with your own permissions.";
+
 /** The name of attn's own server in an agent's MCP configuration, which no entry may take. */
 export const ATTN_SERVER = "attn";
 
@@ -211,6 +215,16 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     defaultText: "the remote's default branch",
     levels: ["repository"],
     about: "The branch of origin a task's worktree starts from, and its pull request targets",
+    group: "Worktrees",
+  },
+  {
+    key: "worktree.setup",
+    kind: "text",
+    default: null,
+    defaultText: "none",
+    levels: ["repository"],
+    notice: WORKTREE_SETUP_NOTICE,
+    about: "A command the daemon runs with sh at the top of each new worktree of the repository, before the agent starts; 10 minutes at most",
     group: "Worktrees",
   },
   {

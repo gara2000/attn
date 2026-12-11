@@ -295,3 +295,22 @@ export const PERMISSIONS_FULL_WARNING =
   "your user level is full: agents run with every permission check off and no sandbox. To confine them again: attn config unset permissions";
 export const SSH_NO_AGENT_WARNING =
   "this repository's remote is SSH but no SSH agent is running (SSH_AUTH_SOCK is not set): a confined agent cannot push or sign. Start an agent and add your key (ssh-add), or allow the key with permissions.read";
+
+/**
+ * A task's failure reason when its worktree's set-up command (`worktree.setup`) failed:
+ * how, the command, and its last lines of output on one line (the whole output is in the task's log).
+ */
+export function setupFailed(
+  command: string,
+  result: { exit: number | null; signal: string | null; timedOut: boolean; lastLines: string },
+): string {
+  const how = result.timedOut
+    ? "ran over its time limit and was killed"
+    : result.exit !== null
+      ? `failed (exit ${result.exit})`
+      : result.signal !== null
+        ? `was killed by ${result.signal}`
+        : "could not start";
+  const out = result.lastLines === "" ? ", with no output" : `: ${result.lastLines.split("\n").map((l) => l.trim()).filter((l) => l !== "").join(" | ")}`;
+  return `set-up command ${how} (${command})${out}`;
+}

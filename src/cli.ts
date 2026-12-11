@@ -1712,7 +1712,9 @@ async function main(argv: string[]): Promise<number> {
       process.stdout.write(
         fresh
           ? `Task ${task.id} is ready again; it will start over in a new session. The agent will not remember earlier asks and answers.\n`
-          : `Task ${task.id} is ready again; its session will be resumed.\n`,
+          : task.sessionId === null
+            ? `Task ${task.id} is ready again; its agent never ran, so it starts from its description.\n`
+            : `Task ${task.id} is ready again; its session will be resumed.\n`,
       );
       return 0;
     } catch (err) {
@@ -2163,6 +2165,7 @@ async function configCommand(args: string[], project: string | undefined, repo: 
         return 0;
       }
       process.stdout.write(`Set ${key} to ${valueText(option, stored)} ${where}.\n`);
+      if (option.notice !== undefined) process.stdout.write(`${option.notice}\n`);
       const acting = settingValue(db, key, place, variables);
       if (acting.origin.kind === "variable") {
         process.stdout.write(`The running daemon uses ${valueText(option, acting.value)} (${originText(acting.origin)}) until it is restarted without it.\n`);

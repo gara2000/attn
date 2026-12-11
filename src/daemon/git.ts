@@ -167,6 +167,20 @@ export async function deleteBranch(root: string, branch: string): Promise<void> 
   await git(root, ["branch", "-d", "--quiet", branch]);
 }
 
+/** Forget the worktrees of the repository at `root` whose directory is gone (`git worktree prune`). Throws GitError. */
+export async function pruneWorktrees(root: string): Promise<void> {
+  await git(root, ["worktree", "prune"]);
+}
+
+/**
+ * Delete a local branch whatever is on it (`git branch -D`): only for a branch attn has
+ * just created and no agent has worked on, such as one whose worktree's set-up command
+ * failed. Throws GitError.
+ */
+export async function deleteNewBranch(root: string, branch: string): Promise<void> {
+  await git(root, ["branch", "-D", "--quiet", branch]);
+}
+
 /**
  * Whether `head` is the shape of a resolution of conflicts (ADR 0009, task 103): one
  * merge commit whose first parent is `approved`, the commit the developer approved, and

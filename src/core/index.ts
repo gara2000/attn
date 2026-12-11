@@ -1889,10 +1889,13 @@ export const retriedLine = (fresh: boolean): string => (fresh ? "Retried by you,
 
 // Fail a task only if it is Doing, with attn's line in its conversation (from which
 // `flowStats` measures the time it spent Failed). Returns whether anything changed.
-export function failTask(db: DatabaseSync, id: number, reason: string): boolean {
+export function failTask(db: DatabaseSync, id: number, reason: string, options: { forgetSession?: boolean } = {}): boolean {
+  // With `forgetSession` the session id is cleared, for a first start whose agent never
+  // ran (a failed worktree set-up): its retry is a first start, not a resume.
+  const session = options.forgetSession ? ", session_id = NULL" : "";
   return inTransaction(db, () => {
     const r = db
-      .prepare(`UPDATE tasks SET ${setState("'failed'")}, failure_reason = ? WHERE id = ? AND state = 'doing'`)
+      .prepare(`UPDATE tasks SET ${setState("'failed'")}, failure_reason = ?${session} WHERE id = ? AND state = 'doing'`)
       .run(reason, id);
     if (Number(r.changes) === 0) return false;
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(id, FAILED_LINE_START + reason);

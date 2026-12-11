@@ -42,6 +42,7 @@ import {
   EntryPresentError,
   EntryAbsentError,
   MCP_SERVER_NOTICE,
+  WORKTREE_SETUP_NOTICE,
   taskMcpServers,
 } from "../src/core/index.js";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -89,16 +90,17 @@ describe("the list of options", () => {
   });
 
   it("has model and permissions at the user, repository and project levels, model with ATTN_MODEL, model.<type> for each type, agents.max, keep-awake and page.conversation-order at the user level", () => {
-    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "plan.approval", "agents.max", "keep-awake", "notify.enabled", "notify.events", "notify.command", "ci.nudges", "merge.checks-time-limit", "merge.method", "worktree.base", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
+    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "plan.approval", "agents.max", "keep-awake", "notify.enabled", "notify.events", "notify.command", "ci.nudges", "merge.checks-time-limit", "merge.method", "worktree.base", "worktree.setup", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
     expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "ATTN_MODEL", default: null });
     for (const o of SETTING_OPTIONS.slice(1, SETTING_OPTIONS.findIndex((o) => o.key === "permissions"))) {
       if (o.key === "ci.nudges") expect(o.levels).toEqual(["user", "repository"]);
-      else if (o.key === "merge.checks-time-limit" || o.key === "merge.method" || o.key === "worktree.base") expect(o.levels).toEqual(["repository"]);
+      else if (o.key === "merge.checks-time-limit" || o.key === "merge.method" || o.key === "worktree.base" || o.key === "worktree.setup") expect(o.levels).toEqual(["repository"]);
       else if (o.key !== "plan.approval") expect(o.levels).toEqual(["user"]);
     }
     expect(settingOption("ci.nudges")).toMatchObject({ kind: "number", range: { min: 0, max: 10 }, default: 3 });
     expect(settingOption("merge.checks-time-limit")).toMatchObject({ kind: "number", range: { min: 5, max: 240 }, default: 30 });
     expect(settingOption("worktree.base")).toMatchObject({ kind: "text", default: null, defaultText: "the remote's default branch" });
+    expect(settingOption("worktree.setup")).toMatchObject({ kind: "text", default: null, defaultText: "none", notice: WORKTREE_SETUP_NOTICE });
     expect(settingOption("permissions")).toMatchObject({ kind: "choice", choices: ["confined", "full"], default: "confined", levels: ["user", "repository", "project"] });
     expect(settingOption("permissions").variable).toBeUndefined();
     expect(settingOption("agents.max")).toMatchObject({ kind: "number", range: { min: 1, max: 1000 }, default: 10, variable: "ATTN_MAX_AGENTS", flag: "--max-agents" });
@@ -384,6 +386,7 @@ describe("repositories", () => {
       ["merge.checks-time-limit", 30],
       ["merge.method", "merge"],
       ["worktree.base", null],
+      ["worktree.setup", null],
       ["permissions", "confined"],
       ["permissions.hosts", []],
       ["permissions.read", []],

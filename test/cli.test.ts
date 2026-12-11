@@ -1249,6 +1249,21 @@ describe("cli", () => {
       process.env.ATTN_HOME = RUN_HOME;
     };
 
+    it("says a task whose agent never ran (a failed worktree set-up) starts from its description", () => {
+      run("task", "create", "--type", "investigator", "x");
+      process.env.ATTN_HOME = home;
+      const db = openDatabase();
+      claimNextReadyTask(db);
+      failTask(db, 1, "set-up command failed (exit 3) (false)", { forgetSession: true });
+      db.close();
+      process.env.ATTN_HOME = RUN_HOME;
+      expect(run("task", "retry", "1")).toMatchObject({
+        out: "Task 1 is ready again; its agent never ran, so it starts from its description.\n",
+        code: 0,
+      });
+      expect(sql("SELECT session_id FROM tasks")).toEqual([{ session_id: null }]);
+    });
+
     it("puts a failed task back to ready, keeping its session", () => {
       failed();
       const [before] = sql("SELECT session_id FROM tasks");
@@ -3161,7 +3176,7 @@ describe("config", () => {
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, agents.max, keep-awake, notify.enabled, notify.events, notify.command, ci.nudges, merge.checks-time-limit, merge.method, worktree.base, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, agents.max, keep-awake, notify.enabled, notify.events, notify.command, ci.nudges, merge.checks-time-limit, merge.method, worktree.base, worktree.setup, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(
@@ -3334,9 +3349,17 @@ describe("config", () => {
     expect(run("config", "get", "agents.max")).toEqual(ok("3 (user)\n"));
   });
 
+  it("sets a repository's worktree set-up command, saying it runs unconfined, and only for a repository", () => {
+    expect(run("config", "set", "worktree.setup", "cp \"$ATTN_CHECKOUT/.env\" . && npm ci", "--repo", "acme/demo")).toEqual(
+      ok('Set worktree.setup to cp "$ATTN_CHECKOUT/.env" . && npm ci for repository acme/demo.\nThe command runs in each new worktree of the repository, unconfined, with your own permissions.\n'),
+    );
+    expect(run("config", "get", "worktree.setup", "--repo", "acme/demo")).toEqual(ok('cp "$ATTN_CHECKOUT/.env" . && npm ci (repository acme/demo)\n'));
+    expect(run("config", "set", "worktree.setup", "npm ci")).toEqual(refused("worktree.setup cannot be set for a user: only for a repository.\n"));
+  });
+
   it("sets, reads, lists and unsets a value for a repository, named in lower case", () => {
     expect(run("config", "set", "model", "opus", "--repo", "Acme/Demo")).toEqual(ok("Set model to opus for repository acme/demo.\n"));
-    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model                    opus                         repository acme/demo\nplan.approval            when-needed                  default\nci.nudges                3                            default\nmerge.checks-time-limit  30                           default\nmerge.method             merge                        default\nworktree.base            the remote's default branch  default\npermissions              confined                     default\npermissions.hosts        none added                   default\npermissions.read         none added                   default\npermissions.write        none added                   default\npermissions.mcp-servers  none                         default\n"));
+    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model                    opus                         repository acme/demo\nplan.approval            when-needed                  default\nci.nudges                3                            default\nmerge.checks-time-limit  30                           default\nmerge.method             merge                        default\nworktree.base            the remote's default branch  default\nworktree.setup           none                         default\npermissions              confined                     default\npermissions.hosts        none added                   default\npermissions.read         none added                   default\npermissions.write        none added                   default\npermissions.mcp-servers  none                         default\n"));
     expect(run("config", "set", "merge.method", "squash", "--repo", "acme/demo")).toEqual(ok("Set merge.method to squash for repository acme/demo.\n"));
     expect(run("config", "get", "merge.method", "--repo", "acme/demo")).toEqual(ok("squash (repository acme/demo)\n"));
     expect(run("config", "set", "merge.method", "fast", "--repo", "acme/demo")).toEqual(refused("merge.method takes one of: merge, squash, rebase.\n"));

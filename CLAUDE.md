@@ -147,6 +147,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A test stops no daemon by hand for safety's sake: `test/daemons.ts` (through `test/setup.ts`, `test/global-setup.ts` and `e2e/global-setup.ts`) finds and stops every daemon a run started, at the end of each test and of the run, however the run ends, and fails the run if one is left.
   A test that runs a process with an environment of its own keeps `process.env` in it, which is how its daemons are recognised.
 - The daemon runs `gh` only through `src/daemon/github.ts`, as it runs `git` only through `src/daemon/git.ts`.
+- The daemon runs a repository's worktree set-up command (`worktree.setup`) only through `src/daemon/setup.ts`, unconfined, with `ATTN_CHECKOUT` set; daemon tests shorten its 10 minutes with `setupTimeLimitMs`.
+  It is the developer's text from the settings only: never read it from a file in a repository or a worktree, and never give an agent tool a way to set it.
 - A routine's text depends only on where its agent works (`Place` in `src/daemon/instructions/assemble.ts`: a worktree or not, its branch or none), never on the task: `test/fixtures/instructions/` holds one file per routine and place (`code-routine.txt`, `investigation-routine.txt` and `design-routine.txt` in a worktree, `investigation-routine-directory.txt` and `design-routine-directory.txt` in the task's directory).
   A lead's are `lead-routine.txt` and `lead-routine-directory.txt`.
 - The types of task live in `src/core/task-types.ts`, one entry each (its name, the key of its routine, what it hands back, its kind of worktree); `src/daemon/instructions.ts` maps a routine's key to its text.
