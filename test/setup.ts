@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, vi } from "vitest";
 import type { Daemon } from "../src/daemon/index.js";
@@ -11,6 +11,13 @@ const runDir = process.env.ATTN_RUN_HOME!;
 const records = join(runDir, "daemons", String(process.pid));
 mkdirSync(records, { recursive: true });
 process.env.ATTN_TEST_DAEMONS = records;
+
+// Claude Code's configuration (its user-scope MCP servers) in a directory of this test file's own: several files
+// write and remove .claude.json while files run in parallel, and a directory shared by the run let one file's
+// removal reach another's test (task 205). The CLI processes and daemons a test starts inherit it.
+const claudeDir = join(runDir, "claude");
+mkdirSync(claudeDir, { recursive: true });
+process.env.CLAUDE_CONFIG_DIR = mkdtempSync(join(claudeDir, "file-"));
 
 // Daemons inside the test's process: every startDaemon a test calls is this one.
 const inProcess: Daemon[] = [];

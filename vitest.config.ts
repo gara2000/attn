@@ -42,6 +42,7 @@ export const nodeTests = {
     ATTN_DAEMONS_DIR: join(runDir, "entries"),
     TMPDIR: tmp,
     // Claude Code's own configuration (its user-scope MCP servers, src/core/claude-servers.ts) is read from here, never the developer's ~/.claude.json.
+    // test/setup.ts gives each test file a directory of its own inside it.
     CLAUDE_CONFIG_DIR: join(runDir, "claude"),
     NODE_OPTIONS: recordDaemon,
   },

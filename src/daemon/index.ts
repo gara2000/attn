@@ -775,7 +775,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     });
     child.stderr?.on("error", () => undefined);
     // Claude Code refused to start without its sandbox: its line on standard error, and exit status 1,
-    // or none when the daemon, having read its result line, stopped it before it exited.
+    // or none when the daemon stopped it first, on its result line with the prompt not taken.
     const sandboxFailure = (code: number | null): string | undefined =>
       confinement !== undefined && (code === 1 || stopped) && stderrTail.toLowerCase().includes(SANDBOX_UNAVAILABLE) ? SANDBOX_UNAVAILABLE_REASON : undefined;
     // Recorded so the next daemon can stop this agent if this one dies without doing so.
