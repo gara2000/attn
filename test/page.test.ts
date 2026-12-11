@@ -507,6 +507,22 @@ describe("page listener", () => {
       expect(r.status).toBe(status);
     });
 
+    // Task 215: a program that is not a browser (curl, run by a confined agent, which reaches
+    // 127.0.0.1) writes whatever Host, Origin and Sec-Fetch-Site it likes. None of them proves
+    // the request comes from the developer's page.
+    it.each([
+      ["the page's own Origin", (h: string): Record<string, string> => ({ Origin: `http://${h}` })],
+      ["Sec-Fetch-Site: same-origin", (): Record<string, string> => ({ "Sec-Fetch-Site": "same-origin" })],
+    ])("refuses a write by a program that only sends %s, as curl can", async (_name, forged) => {
+      const r = await send(`${url}/api/settings`, {
+        method: "POST",
+        headers: { Host: host, ...json, ...forged(host) },
+        body: JSON.stringify({ key: "permissions", value: "full", confirmed: true }),
+      });
+      expect(withDb((db) => core.settingValue(db, "permissions", { level: "user" }).value)).toBe("confined");
+      expect(r.status).toBe(403);
+    });
+
     it("refuses other non-GET methods by the same rule", async () => {
       for (const method of ["PUT", "DELETE", "PATCH"]) {
         expect((await send(`${url}/api/status`, { method, headers: { Host: host }, body: "{}" })).status).toBe(403);
