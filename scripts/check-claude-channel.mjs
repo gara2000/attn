@@ -8,13 +8,13 @@
 // changing that module. Prints each fact with `holds`, `does not hold` or `skipped`,
 // and exits 1 if one does not hold.
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, rmSync, writeSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, realpathSync, rmSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { CHANNEL_ARGS, interruptLine, openChannel, readOutputLine, userLine } from "../dist/daemon/channel.js";
 import { env } from "../dist/core/env.js";
-import { checkConfinement } from "./check-claude-confinement.mjs";
+import { checkConfinement, removeSessions } from "./check-claude-confinement.mjs";
 
 const bin = env("CLAUDE_BIN") || "claude";
 const model = env("CHECK_MODEL") || "haiku";
@@ -22,7 +22,8 @@ const SLEEP_S = 8;
 const LONG_S = 60;
 const LIMIT_MS = 120_000;
 
-const dir = mkdtempSync(join(tmpdir(), "attn-check-claude-"));
+// The real path: Claude Code names its sessions after it (/private/var/…, not /var/…).
+const dir = realpathSync(mkdtempSync(join(tmpdir(), "attn-check-claude-")));
 const logFd = openSync(join(dir, "claude.log"), "a");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -352,7 +353,9 @@ if (failing.length > 0) {
   console.log(`\n${failing.length} fact(s) do not hold, which attn relies on:`);
   for (const fact of failing) console.log(`- ${fact}`);
   console.log(`Claude Code's output is in ${join(dir, "claude.log")}.`);
+  removeSessions(dir);
   process.exit(1);
 }
+removeSessions(dir);
 rmSync(dir, { recursive: true, force: true });
 console.log("\nEvery fact holds.");
