@@ -19,7 +19,7 @@ const card = (id: number, state: TaskCard["state"], more: Partial<TaskCard> = {}
   state,
   title: `Task ${id}`,
   folder: "work",
-  model: null,
+  model: null, modelUsed: null, modelFrom: null,
   stateSince: ago(5),
   triage: false, type: "builder",
   filedBy: null, seen: 0,
@@ -30,7 +30,7 @@ const card = (id: number, state: TaskCard["state"], more: Partial<TaskCard> = {}
 const tasks: TaskCard[] = [
   card(1, "backlog", { title: "Waiting in the backlog", project: "demo" }),
   card(2, "ready"),
-  card(3, "doing", { model: "haiku", folder: "attn", stateSince: ago(180) }),
+  card(3, "doing", { model: "haiku", modelUsed: "haiku", folder: "attn", stateSince: ago(180) }),
   card(4, "attention", { project: "demo" }),
   card(5, "attention"),
   card(6, "failed"),
