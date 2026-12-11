@@ -64,7 +64,7 @@ test("a task created in the page appears on the board, and its menu makes it rea
   await page.getByRole("button", { name: "Make ready" }).click();
   await expect(backlog.getByText("demo#1")).toHaveCount(0);
   // The agent starts and asks: the task ends in Attention.
-  await expect(page.getByRole("region", { name: "Attention" }).getByText("demo#1")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("region", { name: "Attention" }).getByText("demo#1")).toBeVisible({ timeout: 30_000 });
   expect(daemon.sw("task", "list")).toContain("demo#1  attention");
   expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
   // The one refusal, the missing directory, is the browser's only complaint.

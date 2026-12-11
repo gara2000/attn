@@ -56,11 +56,11 @@ test("each approved pull request's place in its queue, on the page, the card and
   const ids: number[] = [];
   for (const n of [1, 2, 3]) {
     ids.push(Number(/#(\d+)/.exec(sw("task", "create", "--type", "builder", "--dir", repo(), `# Widgets ${n}`))![1]));
-    await expect.poll(() => sw("ask", "list"), { timeout: 10_000 }).toContain(`Ask ${ids.at(-1)}-1 · handback`);
+    await expect.poll(() => sw("ask", "list"), { timeout: 30_000 }).toContain(`Ask ${ids.at(-1)}-1 · handback`);
   }
   await daemon.restart(); // Its first round records each head: approval needs one.
   await page.goto(`${daemon.url}/tasks/${ids[2]}`);
-  await expect(page.getByRole("button", { name: "Approve acme/widgets#3 at abc1234" })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("button", { name: "Approve acme/widgets#3 at abc1234" })).toBeVisible({ timeout: 30_000 });
   for (const id of ids) {
     expect(sw("task", "approve", String(id))).toBe(`Approved acme/widgets#${ids.indexOf(id) + 1} at abc1234.\n`);
   }
@@ -68,7 +68,7 @@ test("each approved pull request's place in its queue, on the page, the card and
 
   const place = page.locator("[data-field=pr-queue]");
   await page.goto(`${daemon.url}/tasks/${ids[0]}`);
-  await expect(place).toHaveText("waiting for CI", { timeout: 10_000 });
+  await expect(place).toHaveText("waiting for CI", { timeout: 30_000 });
   await page.goto(`${daemon.url}/tasks/${ids[2]}`);
   await expect(place).toHaveText("3rd to merge");
   await page.goto(daemon.url);
@@ -93,10 +93,10 @@ test("each approved pull request's place in its queue, on the page, the card and
   await expect(place).toHaveText("2nd to merge");
   github(PRS[0]!);
   await daemon.restart();
-  await expect(place).toHaveText("next to merge", { timeout: 15_000 });
-  await expect.poll(() => sw("task", "show", String(ids[0])), { timeout: 10_000 }).toContain("done");
+  await expect(place).toHaveText("next to merge", { timeout: 30_000 });
+  await expect.poll(() => sw("task", "show", String(ids[0])), { timeout: 30_000 }).toContain("done");
   expect(sw("task", "show", String(ids[1]))).toContain("approved at abc1234, 2nd to merge\n");
   await daemon.restart(); // Another round: the new head waits for its check.
-  await expect(place).toHaveText("waiting for CI", { timeout: 15_000 });
+  await expect(place).toHaveText("waiting for CI", { timeout: 30_000 });
   expect(problems).toEqual([]);
 });

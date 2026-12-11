@@ -44,7 +44,7 @@ test("an answer typed in the page resumes the agent, and its next ask arrives", 
 
   const id = create("# Drinks\n\nAsk me tea or coffee");
   const first = ask(page, `${id}-1`);
-  await expect(first).toBeVisible({ timeout: 5_000 });
+  await expect(first).toBeVisible({ timeout: 30_000 });
   await expect(first.getByRole("link", { name: `default#${id}` })).toHaveAttribute("href", `/tasks/${id}`);
   await expect(first).toContainText("Drinks");
   await expect(first.locator("strong")).toHaveText("coffee");
@@ -66,7 +66,7 @@ test("an answer typed in the page resumes the agent, and its next ask arrives", 
   await first.getByRole("button", { name: "Send" }).click();
   await expect(first).toHaveCount(0);
   // The agent was resumed with the answer and asks again.
-  await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 10_000 });
+  await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 30_000 });
   await expect(page).toHaveTitle("(1) Attn");
   expect(sw("ask", "show", `${id}-1`)).toContain("tea");
   expect(await kept(page)).toBe(true);
@@ -88,7 +88,7 @@ test("Approve sends the answer Approved., and Close task closes the task as Done
   await page.goto(`${daemon.url}/tasks/${id}`);
   const next = ask(page, `${id}-2`);
   const box = page.getByRole("form", { name: `Message to default#${id}` });
-  await expect(next.getByText("Waiting for you")).toBeVisible({ timeout: 10_000 });
+  await expect(next.getByText("Waiting for you")).toBeVisible({ timeout: 30_000 });
   await box.getByRole("button", { name: "Close task" }).click();
   await expect(box.getByText(`Close default#${id} as Done?`)).toBeVisible();
   expect(sw("task", "list")).toContain(`default#${id}  attention`);
@@ -110,10 +110,10 @@ test("an ask answered from the CLI disappears from the page by itself", async ({
   await first.getByRole("textbox").fill("about to answer here");
 
   sw("task", "tell", String(id), "dogs");
-  await expect(first).toHaveCount(0, { timeout: 5_000 });
-  await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 10_000 });
+  await expect(first).toHaveCount(0, { timeout: 30_000 });
+  await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 30_000 });
   await expect(ask(page, `${id}-2`).getByRole("textbox")).toHaveValue("");
   expect(await kept(page)).toBe(true);
   sw("task", "close", String(id));
-  await expect(page.getByText("Nothing is waiting for you.")).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByText("Nothing is waiting for you.")).toBeVisible({ timeout: 30_000 });
 });

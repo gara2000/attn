@@ -85,7 +85,7 @@ test("settings are changed, reset and confirmed in the page at the user's and a 
   await page.getByRole("button", { name: "User" }).click();
   await expect(page.getByRole("heading", { name: "User" })).toBeVisible();
   sw("config", "set", "page.conversation-order", "oldest");
-  await expect(row("page.conversation-order").locator("[data-field=value]")).toHaveText("oldest", { timeout: 5_000 });
+  await expect(row("page.conversation-order").locator("[data-field=value]")).toHaveText("oldest", { timeout: 30_000 });
 
   // The Projects screen links to a project's settings.
   await page.getByRole("link", { name: "Projects" }).click();

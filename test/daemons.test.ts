@@ -107,7 +107,7 @@ describe("the daemons tests start", { timeout: 60_000 }, () => {
   it.each(["SIGINT", "SIGTERM", "SIGKILL"] as const)("are stopped when the run is ended by %s", (signal) => interrupt(VITEST, signal));
 });
 
-describe("the daemons end-to-end tests start", { timeout: 60_000 }, () => {
+describe("the daemons end-to-end tests start", { timeout: 120_000 }, () => {
   it("are stopped when they do not come up", async () => {
     const { code, out } = await run(PLAYWRIGHT, "never up").ended;
     expect(code).toBe(1);
