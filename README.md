@@ -950,6 +950,7 @@ The options:
 - `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
 - `ci.nudges` (for you or a repository, the repository's wins): how many times attn sends an agent back for failed CI on one pull request, a whole number from 0 to 10, default 3; 0 never sends it back.
 - `merge.checks-time-limit` (for a repository): the minutes checks may run on a pull request at the head of its queue before its approval is dismissed, a whole number from 5 to 240, default 30.
+- `merge.method` (for a repository; `merge`, `squash` or `rebase`, default `merge`): how an approved pull request of the repository is merged (see The merge queue, below).
 - `worktree.base` (for a repository): the name of a branch of `origin`, such as `develop`, that the repository's new tasks start from, after a fetch, instead of the remote's default branch (`origin/HEAD`, else `origin/main`, else `HEAD`).
   It is read when a task's worktree is created, so a task already started keeps where it started.
   A branch `origin` does not have fails the task, naming `worktree.base`; when the fetch fails, the task starts from the checkout's own `origin/<branch>` from an earlier fetch, and fails naming the setting if there is none.
@@ -1271,6 +1272,7 @@ attn task unapprove 4          # Approval of acme/widgets#12 withdrawn.
 ### The merge queue
 
 The daemon merges an approved pull request itself, as a merge commit, and its task closes as Done as for any merge (ADR 0009).
+A repository can ask for squash or rebase instead, with `attn config set merge.method squash --repo owner/repo` (below).
 
 ```
 attn task approve 4 ; attn task approve 5
@@ -1286,10 +1288,17 @@ tail -f ~/.attn/daemon.log
 - Only the pull request at the head of its queue is merged, one per queue on each check of the pull requests (about once a minute).
 - It is merged when GitHub says it can be and every check on the approved commit has finished with none failed.
   The call is `gh pr merge <url> --merge --match-head-commit <the commit approved>`: GitHub refuses it if the head is any other commit.
+- `merge.method` of the pull request's repository, `merge` (the default), `squash` or `rebase`, replaces `--merge` in that call; it is read each time, so a change acts with no restart.
+  Squashed or rebased, the commit on the base branch is not the approved one, though its content is, and a resolution's merge commit does not stay in its history.
+  The line in the conversation then says how: `Merged acme/widgets#12 by squash at 1a2b3c4, the commit approved`.
+  A method the repository forbids on GitHub is a refused merge, as below.
+- In a `rebase` repository a conflict at the head of the queue is not resolved, since GitHub cannot rebase a resolution's merge commit: the approval is dismissed at once, with no agent run, `… and its repository merges by rebase, which attn cannot resolve: have the branch rebased, then approve again`.
+  That GitHub refuses to rebase a resolution's merge commit is our reading of it, not tried.
+  For the same reason, in a `rebase` repository a branch that merged its base in (as an agent does when its pull request conflicts) may be refused when merged: it is dismissed after two refusals, with GitHub's message, and the branch then needs rebasing.
 - A commit is never merged on the check that first sees it, since its checks take a few seconds to appear.
   A repository with no checks at all is merged on the second check.
 - The head of a queue waits, and the daemon says for what once (`Task 4: acme/widgets#12 waits to merge: checks are running (ci, e2e)`), while checks run, while GitHub has not said whether it can be merged, and while its task's agent is running.
-- A pull request at the head of its queue that conflicts with its base is resolved, and the pull requests behind it wait.
+- A pull request at the head of its queue that conflicts with its base is resolved, and the pull requests behind it wait (not in a `rebase` repository, above).
   Attn answers its task's open ask itself (`Automatic (attn), not written by the developer: the developer approved <url> at commit 1a2b3c4 and it is next to merge, but it conflicts with its base branch main.`), sending its agent to merge the base branch in as exactly one merge commit, resolve the conflicts, change nothing else, run the checks, push and hand back.
   The daemon logs `Task 4: acme/widgets#12 conflicts with its base at 1a2b3c4: agent sent to resolve it (ask 4-3)`, and that run is started before any other waiting run.
   Once the agent has handed back, the daemon fetches the new head in the task's repository and checks that it is one merge commit whose first parent is the commit you approved and whose second parent is a commit of the base branch.

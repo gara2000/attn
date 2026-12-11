@@ -199,6 +199,16 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     group: "Pull requests",
   },
   {
+    key: "merge.method",
+    kind: "choice",
+    choices: ["merge", "squash", "rebase"],
+    default: "merge",
+    defaultText: "merge",
+    levels: ["repository"],
+    about: "How an approved pull request is merged: a merge commit, squash or rebase",
+    group: "Pull requests",
+  },
+  {
     key: "worktree.base",
     kind: "text",
     default: null,
@@ -300,6 +310,9 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     group: "New tasks",
   },
 ];
+
+/** How the daemon merges a pull request (`merge.method`, decision 12 of the settings design). */
+export type MergeMethod = "merge" | "squash" | "rebase";
 
 /** The environment variables options read, by name. */
 export const SETTING_VARIABLES: readonly string[] = SETTING_OPTIONS.flatMap((o) => (o.variable ? [o.variable] : []));
@@ -948,6 +961,13 @@ export function checksTimeLimitMinutes(db: DatabaseSync, pullRequestUrl: string)
   const repository = repositoryOfPullRequest(pullRequestUrl);
   if (repository === undefined) return settingOption("merge.checks-time-limit").default as number;
   return settingValue(db, "merge.checks-time-limit", { level: "repository", repository }).value as number;
+}
+
+/** How a pull request is merged: its repository's `merge.method`, else the default. */
+export function mergeMethod(db: DatabaseSync, pullRequestUrl: string): MergeMethod {
+  const repository = repositoryOfPullRequest(pullRequestUrl);
+  if (repository === undefined) return settingOption("merge.method").default as MergeMethod;
+  return settingValue(db, "merge.method", { level: "repository", repository }).value as MergeMethod;
 }
 
 /** The level a task runs at, and why: recorded at its first start, kept from before levels were recorded, or the setting it would start with. */

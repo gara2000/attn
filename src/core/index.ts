@@ -9,6 +9,7 @@ import { isDaemonProcess } from "./processes.js";
 import { versionString } from "../version.js";
 import { checkDecisions, composeAnswer, PicksError, type Decision, type Picks } from "./decisions.js";
 import { ADR_PREFIX, BRIEF_DOC, DECISION_DOC, deliverableName, FINDINGS_DOC, isLead, LEAD_TYPES, RENAMED_TYPES, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
+import type { MergeMethod } from "./settings.js";
 
 export * from "./decisions.js";
 export * from "./task-types.js";
@@ -3628,12 +3629,14 @@ export function mergeQueues(db: DatabaseSync): PullRequest[][] {
 }
 
 /** The line attn writes in a task's conversation when it has merged its pull request. */
-const mergedLine = (name: string, head: string): string => `Merged ${name} at ${shortHash(head)}, the commit approved`;
+const mergedLine = (name: string, head: string, method: MergeMethod): string =>
+  `Merged ${name} ${method === "merge" ? "" : `by ${method} `}at ${shortHash(head)}, the commit approved`;
 
-// Record that the daemon merged a pull request at `head`, the commit approved: it is
+// Record that the daemon merged a pull request at `head`, the commit approved, by
+// `method` (named in the line unless it is a merge commit): it is
 // merged, with a line in the task's conversation, together. The task then closes by
 // the rule of every merge (`tasksClosableByMerge`).
-export function recordMerged(db: DatabaseSync, pullRequestId: number, head: string): void {
+export function recordMerged(db: DatabaseSync, pullRequestId: number, head: string, method: MergeMethod = "merge"): void {
   inTransaction(db, () => {
     const row = db
       .prepare("UPDATE pull_requests SET state = 'merged' WHERE id = ? AND state = 'open' RETURNING task_id, url")
@@ -3641,7 +3644,7 @@ export function recordMerged(db: DatabaseSync, pullRequestId: number, head: stri
     if (row === undefined) return;
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(
       row.task_id,
-      mergedLine(pullRequestName(row.url), head),
+      mergedLine(pullRequestName(row.url), head, method),
     );
   });
 }
