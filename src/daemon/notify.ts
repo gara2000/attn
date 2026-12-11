@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { env } from "../core/env.js";
+import type { DatabaseSync } from "node:sqlite";
+import { settingValue, type NotifyEvent } from "../core/settings.js";
 
 const MESSAGE_MAX = 120;
 
@@ -17,12 +18,18 @@ export function firstLine(text: string): string {
   return Array.from(line).slice(0, MESSAGE_MAX).join("");
 }
 
+/** What the options say about notifications, read at each notification. */
+export interface NotifySettings {
+  enabled: boolean;
+  events: readonly NotifyEvent[];
+  /** The program that replaces the system's notifier; undefined: the system's. */
+  command: string | undefined;
+}
+
 // The program to run and the arguments before the title and the message, or undefined for none:
-// ATTN_NOTIFY=off disables, ATTN_NOTIFY_CMD replaces the notifier, macOS has one by default.
-function notifier(): { program: string; args: string[] } | undefined {
-  if (env("NOTIFY") === "off") return undefined;
-  const custom = env("NOTIFY_CMD");
-  if (custom) return { program: custom, args: [] };
+// the option notify.command replaces the notifier, macOS has one by default.
+function notifier(command: string | undefined): { program: string; args: string[] } | undefined {
+  if (command) return { program: command, args: [] };
   if (process.platform === "darwin") return { program: "osascript", args: OSASCRIPT_ARGS };
   return undefined;
 }
@@ -32,10 +39,15 @@ function notifier(): { program: string; args: string[] } | undefined {
  * message. It never throws and never waits for the notifier; the first failure of a notifier
  * is said once through `say`, later ones are silent.
  */
-export function createNotifier(say: (message: string) => void): (title: string, text: string) => void {
+export function createNotifier(
+  say: (message: string) => void,
+  settings: () => NotifySettings,
+): (event: NotifyEvent, title: string, text: string) => void {
   let told = false;
-  return (title, text) => {
-    const target = notifier();
+  return (event, title, text) => {
+    const now = settings();
+    if (!now.enabled || !now.events.includes(event)) return;
+    const target = notifier(now.command);
     if (target === undefined) return;
     const failed = (why: string) => {
       if (told) return;
@@ -52,5 +64,16 @@ export function createNotifier(say: (message: string) => void): (title: string, 
     } catch (err) {
       failed((err as Error).message);
     }
+  };
+}
+
+/** The notification options as they act now: the daemon's variables over the stored values. */
+export function notifySettings(db: DatabaseSync, variables: Record<string, string>): NotifySettings {
+  const read = (key: string) => settingValue(db, key, { level: "user" }, variables).value;
+  const command = read("notify.command");
+  return {
+    enabled: read("notify.enabled") !== false,
+    events: read("notify.events") as NotifyEvent[],
+    command: typeof command === "string" ? command : undefined,
   };
 }

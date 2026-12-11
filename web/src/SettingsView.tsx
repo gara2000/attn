@@ -48,6 +48,7 @@ export function originWords(from: SettingOrigin, level: SettingLevel): string {
 /** The value as the field starts with it, typed as `attn config set` takes it. */
 function typedValue(row: SettingRow): string {
   const { value } = row;
+  if (Array.isArray(value) && row.kind === "multichoice") return value.join(",");
   if (value === null || Array.isArray(value)) return row.kind === "choice" ? (row.choices?.[0] ?? "") : "";
   if (typeof value === "boolean") return value ? "on" : "off";
   return String(value);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeConfigPath, namedServers, packageRunner, userServers, writableReference } from "../src/core/claude-servers.js";
@@ -18,6 +18,16 @@ describe("the person's own MCP servers (permissions.mcp-servers)", () => {
   it("reads Claude Code's configuration from CLAUDE_CONFIG_DIR, else the home", () => {
     expect(claudeConfigPath({ CLAUDE_CONFIG_DIR: "/c" })).toBe("/c/.claude.json");
     expect(claudeConfigPath({})).toMatch(/\/\.claude\.json$/);
+  });
+
+  // Several test files write and remove $CLAUDE_CONFIG_DIR/.claude.json while files run in parallel (task 205):
+  // shared across the run, one file's removal made another's `config set permissions.mcp-servers` find no server.
+  it("gives each test file a CLAUDE_CONFIG_DIR of its own inside the run's directory, never one shared by the run", () => {
+    const runDir = process.env.ATTN_RUN_HOME!;
+    const dir = process.env.CLAUDE_CONFIG_DIR!;
+    expect(dir).not.toBe(join(runDir, "claude"));
+    expect(dir.startsWith(join(runDir, "claude") + "/")).toBe(true);
+    expect(existsSync(dir)).toBe(true);
   });
 
   it("reads only the user scope: the top-level mcpServers, never a directory's", () => {

@@ -76,6 +76,7 @@ const ENV_KEYS = [
   "ATTN_CLAUDE_BIN",
   "FAKE_AGENT_RECORD",
   "FAKE_AGENT_SLEEP_MS",
+  "FAKE_AGENT_HOLD_FILE",
   "FAKE_AGENT_EXIT",
   "FAKE_AGENT_ASK",
   "FAKE_AGENT_ASK_TIMES",
@@ -400,7 +401,7 @@ describe("daemon", () => {
       awake: { holding: false, agents: 0, unavailable: "off", offBy: "ATTN_KEEP_AWAKE=off" },
       maxAgents: 10, // the default: no limit was given
       pageUrl: daemon.daemon.pageUrl,
-      variables: { ATTN_KEEP_AWAKE: "off" }, // the suite's; no other option variable set
+      variables: { ATTN_KEEP_AWAKE: "off", ATTN_NOTIFY: "off" }, // the suite's; no other option variable set
     });
     expect(daemon.daemon.pageUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     await daemon.daemon.stop();
@@ -3068,11 +3069,18 @@ describe("several agents at once", () => {
   const allSettled = (count: number) => () => tasks().filter((t) => t.state === "failed").length === count;
 
   it("runs two of three ready tasks with a limit of 2, and the third when one ends", async () => {
-    process.env.FAKE_AGENT_SLEEP_MS = "400";
+    // The runs last until the test has seen the third wait, not a fixed time a loaded machine may outlast.
+    const release = join(home, "release");
+    process.env.FAKE_AGENT_HOLD_FILE = release;
     for (const name of ["a", "b", "c"]) addTask(name, dirNamed(name));
     await start(2);
     await until(() => starts().length === 2, "two agents to start");
     expect(tasks().map((t) => t.state)).toEqual(["doing", "doing", "ready"]);
+    // While both run, the third waits, however long that is.
+    await new Promise((r) => setTimeout(r, 500));
+    expect(tasks().map((t) => t.state)).toEqual(["doing", "doing", "ready"]);
+    expect(starts()).toHaveLength(2);
+    writeFileSync(release, "");
     await until(allSettled(3), "all three to end");
     expect(mostAtOnce()).toBe(2);
     // The third started only after one of the first two had ended.
@@ -3134,7 +3142,13 @@ describe("several agents at once", () => {
   });
 
   it("never runs two tasks in the same plain directory together, even with free places", async () => {
-    process.env.FAKE_AGENT_SLEEP_MS = "300";
+    // One and three (the first two runs, in either order) hold until told, so neither ends before the check
+    // however long the other's agent takes to start; two (the third run) does not.
+    process.env.FAKE_AGENT_RUNS = JSON.stringify([
+      { awaitLine: true, sleepMs: 300 },
+      { awaitLine: true, sleepMs: 300 },
+      { sleepMs: 300 },
+    ]);
     const other = dirNamed("other");
     addTask("one");
     addTask("two");
@@ -3143,6 +3157,10 @@ describe("several agents at once", () => {
     await until(() => starts().length === 2, "two agents to start");
     // Task 2 waits for task 1's directory; task 3, after it in the order, does not wait.
     expect(tasks().map((t) => t.state)).toEqual(["doing", "ready", "doing"]);
+    const db = openDatabase();
+    tellTask(db, 1, "go on");
+    tellTask(db, 3, "go on");
+    db.close();
     await until(allSettled(3), "all three to end");
     expect(mostAtOnce((r) => r.cwd === work)).toBe(1);
     expect(mostAtOnce()).toBe(2);
@@ -3153,7 +3171,8 @@ describe("several agents at once", () => {
   });
 
   it("runs two tasks in the same git repository together, each in its own worktree", async () => {
-    process.env.FAKE_AGENT_SLEEP_MS = "400";
+    // Long enough that neither run ends during the test: afterEach stops the daemon, which interrupts them.
+    process.env.FAKE_AGENT_SLEEP_MS = "30000";
     const repo = join(home, "repo");
     git(home, "init", "-q", "-b", "main", repo);
     writeFileSync(join(repo, "README.md"), "hello\n");
@@ -3161,9 +3180,20 @@ describe("several agents at once", () => {
     git(repo, "commit", "-qm", "init");
     addTask("one", repo);
     addTask("two", repo);
-    await start(2);
-    await until(allSettled(2), "both to end");
-    expect(steps()).toEqual(["start", "start", "end", "end"]);
+    // The second launch made slow, as a loaded machine makes it (readMachine, git worktree add):
+    // launches are one at a time, so the runs must overlap however long a launch takes.
+    let launches = 0;
+    const slowSecond = (text: string) => {
+      if (++launches === 2) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);
+      return text;
+    };
+    const started = await startDaemon({ pollMs: 20, pullRequestCheckMs: 20, print: (l) => lines.push(l), maxAgents: 2, noAskRetries: 0, confinedSettingsText: slowSecond });
+    if ("alreadyRunning" in started) throw new Error("daemon already running");
+    daemons.push(started.daemon);
+    await until(() => starts().length === 2, "both agents to start");
+    // Both running at the same moment: neither has ended.
+    expect(steps()).toEqual(["start", "start"]);
+    expect(tasks().map((t) => t.state)).toEqual(["doing", "doing"]);
     expect(starts().map((r) => r.cwd).sort()).toEqual([
       join(home, "worktrees", "task-1"),
       join(home, "worktrees", "task-2"),
@@ -3197,7 +3227,8 @@ describe("several agents at once", () => {
   });
 
   it("goes on filling places after a task that fails before its agent starts", async () => {
-    process.env.FAKE_AGENT_SLEEP_MS = "300";
+    // Long enough that the two agents overlap however slowly the second one starts.
+    process.env.FAKE_AGENT_SLEEP_MS = "30000";
     const gone = dirNamed("gone");
     addTask("lost", gone);
     addTask("a", dirNamed("a"));
@@ -3206,8 +3237,8 @@ describe("several agents at once", () => {
     await start(2);
     await until(() => starts().length === 2, "two agents to start");
     expect(stateOf(1)).toMatchObject({ state: "failed", failureReason: `working directory not found: ${gone}` });
+    expect(tasks().map((t) => t.state)).toEqual(["failed", "doing", "doing"]);
     expect(mostAtOnce()).toBe(2);
-    await until(allSettled(3), "all to end");
   });
 });
 
@@ -3332,6 +3363,38 @@ describe("notifications", () => {
     await pause();
     expect(notifications()).toEqual([]);
     expect(openAsks().map((a) => a.question)).toEqual(["Cats or dogs?"]);
+  });
+
+  it("follows the stored notify options with no restart: events, enabled, command; the variables win", async () => {
+    runs({ ask: "Cats or dogs?" }, {}, {}, {}, {});
+    delete process.env.ATTN_NOTIFY_CMD;
+    await start();
+    const set = (key: string, value: string) => {
+      const db = openDatabase();
+      try {
+        setSetting(db, key, value, { level: "user" });
+      } finally {
+        db.close();
+      }
+    };
+    set("notify.command", FAKE_NOTIFIER);
+    set("notify.events", "failure");
+    addTask("a"); // asks: nothing
+    await until(waiting(1), "the ask");
+    addTask("b"); // fails: a line
+    await until(() => notifications().length === 1, "the failure line");
+    expect(notifications()).toEqual([["Attn — task 2 failed", "exited without asking"]]);
+    set("notify.enabled", "off");
+    addTask("c");
+    await until(settled(3), "task 3 to fail");
+    await pause();
+    expect(notifications()).toHaveLength(1);
+    set("notify.enabled", "on");
+    set("notify.events", "ask,failure");
+    addTask("d");
+    await until(settled(4), "task 4 to fail");
+    await until(() => notifications().length === 2, "the line");
+    expect(notifications()[1]![0]).toBe("Attn — task 4 failed");
   });
 
   for (const [what, setUp, why] of [
@@ -3698,6 +3761,8 @@ describe("daemon cutting in", () => {
       db.exec("INSERT INTO messages (task_id, kind, body, urgent) VALUES (1, 'developer', 'one', 1), (1, 'developer', 'two', 1)"),
     );
     await until(asked(1), "the ask");
+    // The second line can reach the agent a moment after the first: taken then behind the ask, in the same turn.
+    await until(handedOver, "both to be handed over");
     expect(told().map((r) => r.text)).toEqual([urgentMessage("one"), urgentMessage("two")]);
     expect(interrupts()).toHaveLength(1);
     neverFailed();
@@ -4705,5 +4770,15 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     expect(prompts()).toEqual([]);
     // Claude Code's own message stays in the task's log.
     expect(readFileSync(join(home, "logs", "task-1.log"), "utf8")).toContain("Error: sandbox required but unavailable:");
+  });
+
+  it("fails a confined task whose sandbox cannot start the same way when the daemon stops it before it exits", async () => {
+    // The daemon stops at once a process whose turn ends with its prompt not taken: under load, that
+    // can land before Claude Code exits with status 1 by itself.
+    runs({ sandboxUnavailable: true, exitAfterMs: 5000 });
+    addTask("x");
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe(SANDBOX_UNAVAILABLE_REASON);
   });
 });
