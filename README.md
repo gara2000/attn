@@ -1121,6 +1121,7 @@ It adds a note to the task at each step it reaches and for each slice it release
     Then it asks you to approve the Brief (a plan).
 11. Once you approve, it creates the slices, each description being its contract and naming the doc `Brief`, and makes Ready those that depend on nothing.
 12. It waits for its slices, on an ask of kind `waiting` that is never in your queue, and attn wakes it when a slice's agent asks, or a slice is merged, fails, or is closed or dropped by you.
+    Only what it must act on wakes it: an ask still with it, a failure not yet retried, a merge, close or drop that leaves a slice to release or to rethink, or its last slice ending; the rest is told at its next wake.
 13. It answers each ask, or passes it on to you, with one note per answer saying what it rests on, then waits again.
 14. After a merge it reads what was merged, revises the contracts of the slices that depend on it, and releases those whose dependencies are all Done.
     A revision that changes what was agreed comes to you first, as a plan.
