@@ -75,7 +75,7 @@ const task = (): TaskDetail => ({
   dir: null,
   worktree: null,
   branch: null,
-  model: null,
+  model: null, modelUsed: null, modelFrom: null,
   permissions: "confined",
   failureReason: null,
   docs: docs.filter((d) => d.taskId === 12).map(({ id, title, body, writtenBy, updatedAt }) => ({ id, title, body, writtenBy, updatedAt })),

@@ -40,7 +40,7 @@ beforeEach(() => {
         state: body.state,
         title: body.description,
         folder: null,
-        model: null,
+        model: null, modelUsed: null, modelFrom: null,
         stateSince: new Date().toISOString(),
         triage: false, type: "builder",
         filedBy: null, seen: 0,
@@ -236,7 +236,7 @@ describe("the New task form", () => {
 
   it("suggests tasks of the form's project first for what it depends on, and sends the one taken", async () => {
     const card = (id: number, project: string): TaskCard => ({
-      id, project, state: "doing", title: `Task ${id}`, folder: null, model: null,
+      id, project, state: "doing", title: `Task ${id}`, folder: null, model: null, modelUsed: null, modelFrom: null,
       stateSince: new Date().toISOString(), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
     });
     tasks = [card(1, "default"), card(10, "demo"), card(11, "default"), card(12, "demo")];

@@ -105,7 +105,15 @@ function Details({ task }: { task: TaskDetail }) {
     },
     {
       name: "Model",
-      value: task.model ?? <span className="text-slate-500">default</span>,
+      value:
+        task.modelUsed === null ? (
+          <span className="text-slate-500">default</span>
+        ) : (
+          <>
+            {task.modelUsed}
+            {task.modelFrom !== null && <span className="text-slate-500"> ({task.modelFrom})</span>}
+          </>
+        ),
       ...(offered.includes("model") ? { edit: () => setEditing("model") } : {}),
       ...(editing === "model" ? { editor: <ModelForm task={task} className={editForm} onDone={stop} onCancel={stop} /> } : {}),
     },

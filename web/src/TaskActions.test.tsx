@@ -286,7 +286,7 @@ describe("a card's menu", () => {
     state,
     title: `Task ${id}`,
     folder: null,
-    model: null,
+    model: null, modelUsed: null, modelFrom: null,
     stateSince: new Date().toISOString(),
     triage: false, type: "builder",
     filedBy: null, seen: 0,

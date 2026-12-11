@@ -91,7 +91,7 @@ const detail = (taskId: number): TaskDetail => {
     dir: null,
     worktree: null,
     branch: null,
-    model: null,
+    model: null, modelUsed: null, modelFrom: null,
     permissions: "confined",
     failureReason: null,
     situation: waiting === undefined ? "notRunning" : waiting.label === null ? "paused" : "question",

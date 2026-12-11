@@ -75,7 +75,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   dir: "/Users/me/work/fruit",
   worktree: "/Users/me/.attn/worktrees/task-12",
   branch: "switch/task-12",
-  model: "haiku",
+  model: "haiku", modelUsed: "haiku", modelFrom: null,
   permissions: "confined",
   failureReason: null,
   situation: "question",
@@ -98,7 +98,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
 });
 
 const bare = (more: Partial<TaskDetail> = {}) =>
-  detail({ dir: null, worktree: null, branch: null, model: null, situation: "notRunning", conversation: [], docs: [], pullRequests: [], ...more });
+  detail({ dir: null, worktree: null, branch: null, model: null, modelUsed: null, modelFrom: null, situation: "notRunning", conversation: [], docs: [], pullRequests: [], ...more });
 
 const TYPES = [
   { name: "builder", icon: "👷", handsBack: "a pull request" },
@@ -971,6 +971,12 @@ describe("the rail's actions and the details' edits", () => {
     expect(screen.queryByRole("button", { name: "Change model…" })).toBeNull();
   });
 
+  it("shows the model the settings choose, and where it comes from, when the task has none of its own", () => {
+    renderTask(bare({ modelUsed: "opus", modelFrom: "project demo" }));
+    const dd = [...section("Details").querySelectorAll("dt")].find((dt) => dt.textContent === "Model")!.nextElementSibling!;
+    expect(dd.textContent).toContain("opus (project demo)");
+  });
+
   it("changes the model with the ✎ beside it, starting from the current one; emptied, back to the default", async () => {
     const posts = renderWithPosts(bare({ state: "attention", model: "sonnet" }));
     fireEvent.click(screen.getByRole("button", { name: "Change the model" }));
@@ -1313,7 +1319,7 @@ describe("TaskView", () => {
 
   it("is reached by clicking a card, and goes back to the board with the project still chosen", async () => {
     const cards: TaskCard[] = [
-      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, stateSince: ago(5), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined" },
+      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, modelUsed: null, modelFrom: null, stateSince: ago(5), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined" },
     ];
     const view = renderAt("/?project=demo&closed=1", (url) =>
       url.pathname === "/api/projects"
