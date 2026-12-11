@@ -400,7 +400,7 @@ describe("daemon", () => {
       awake: { holding: false, agents: 0, unavailable: "off", offBy: "ATTN_KEEP_AWAKE=off" },
       maxAgents: 10, // the default: no limit was given
       pageUrl: daemon.daemon.pageUrl,
-      variables: { ATTN_KEEP_AWAKE: "off" }, // the suite's; no other option variable set
+      variables: { ATTN_KEEP_AWAKE: "off", ATTN_NOTIFY: "off" }, // the suite's; no other option variable set
     });
     expect(daemon.daemon.pageUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     await daemon.daemon.stop();
@@ -3318,6 +3318,38 @@ describe("notifications", () => {
     await pause();
     expect(notifications()).toEqual([]);
     expect(openAsks().map((a) => a.question)).toEqual(["Cats or dogs?"]);
+  });
+
+  it("follows the stored notify options with no restart: events, enabled, command; the variables win", async () => {
+    runs({ ask: "Cats or dogs?" }, {}, {}, {}, {});
+    delete process.env.ATTN_NOTIFY_CMD;
+    await start();
+    const set = (key: string, value: string) => {
+      const db = openDatabase();
+      try {
+        setSetting(db, key, value, { level: "user" });
+      } finally {
+        db.close();
+      }
+    };
+    set("notify.command", FAKE_NOTIFIER);
+    set("notify.events", "failure");
+    addTask("a"); // asks: nothing
+    await until(waiting(1), "the ask");
+    addTask("b"); // fails: a line
+    await until(() => notifications().length === 1, "the failure line");
+    expect(notifications()).toEqual([["Attn — task 2 failed", "exited without asking"]]);
+    set("notify.enabled", "off");
+    addTask("c");
+    await until(settled(3), "task 3 to fail");
+    await pause();
+    expect(notifications()).toHaveLength(1);
+    set("notify.enabled", "on");
+    set("notify.events", "ask,failure");
+    addTask("d");
+    await until(settled(4), "task 4 to fail");
+    await until(() => notifications().length === 2, "the line");
+    expect(notifications()[1]![0]).toBe("Attn — task 4 failed");
   });
 
   for (const [what, setUp, why] of [

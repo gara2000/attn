@@ -89,7 +89,7 @@ describe("the list of options", () => {
   });
 
   it("has model and permissions at the user, repository and project levels, model with ATTN_MODEL, model.<type> for each type, agents.max, keep-awake and page.conversation-order at the user level", () => {
-    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "plan.approval", "agents.max", "keep-awake", "ci.nudges", "merge.checks-time-limit", "merge.method", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
+    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "plan.approval", "agents.max", "keep-awake", "notify.enabled", "notify.events", "notify.command", "ci.nudges", "merge.checks-time-limit", "merge.method", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
     expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "ATTN_MODEL", default: null });
     for (const o of SETTING_OPTIONS.slice(1, SETTING_OPTIONS.findIndex((o) => o.key === "permissions"))) {
       if (o.key === "ci.nudges") expect(o.levels).toEqual(["user", "repository"]);
@@ -191,6 +191,32 @@ describe("the kinds of value", () => {
     expect(valueText(settingOption("agents.max"), 4)).toBe("4");
     expect(() => setSetting(db, "keep-awake", "maybe", USER)).toThrow('keep-awake must be on or off, not "maybe".');
     expect(() => setSetting(db, "keep-awake", "true", USER)).toThrow(SettingValueError);
+  });
+
+  it("several of a list: typed comma-separated, stored in the list's order, an unknown one and an empty list refused", () => {
+    const events = settingOption("notify.events");
+    expect(settingValue(db, "notify.events", USER)).toEqual({ value: ["ask", "failure", "dismissal"], origin: { kind: "default" } });
+    expect(setSetting(db, "notify.events", " failure , ask,ask", USER)).toEqual(["ask", "failure"]);
+    expect(db.prepare("SELECT value FROM settings WHERE key = 'notify.events'").get()).toEqual({ value: '["ask","failure"]' });
+    expect(valueText(events, settingValue(db, "notify.events", USER).value)).toBe("ask,failure");
+    expect(() => setSetting(db, "notify.events", "ask,party", USER)).toThrow(
+      'notify.events takes ask, failure, dismissal, separated by commas, not "party".',
+    );
+    expect(() => setSetting(db, "notify.events", "ask,", USER)).toThrow(SettingValueError);
+    expect(() => setSetting(db, "notify.events", "  ", USER)).toThrow("needs a value");
+    expect(settingValue(db, "notify.events", USER).value).toEqual(["ask", "failure"]);
+    db.prepare("UPDATE settings SET value = '[]' WHERE key = 'notify.events'").run();
+    expect(settingValue(db, "notify.events", USER).origin).toEqual({ kind: "default" });
+  });
+
+  it("ATTN_NOTIFY replaces notify.enabled when it is on or off, and does nothing otherwise; ATTN_NOTIFY_CMD replaces notify.command", () => {
+    setSetting(db, "notify.enabled", "off", USER);
+    expect(settingValue(db, "notify.enabled", USER, { ATTN_NOTIFY: "on" })).toEqual({
+      value: true,
+      origin: { kind: "variable", name: "ATTN_NOTIFY" },
+    });
+    expect(settingValue(db, "notify.enabled", USER, { ATTN_NOTIFY: "perhaps" }).origin).toEqual({ kind: "user", key: "notify.enabled" });
+    expect(settingValue(db, "notify.command", USER, { ATTN_NOTIFY_CMD: "/bin/x" }).value).toBe("/bin/x");
   });
 
   it("a variable replaces the stored value, the command's option replaces the variable; one of the wrong kind is ignored", () => {

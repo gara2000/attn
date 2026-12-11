@@ -3135,6 +3135,9 @@ describe("config", () => {
           "plan.approval            when-needed            default\n" +
           "agents.max               10                     default\n" +
           "keep-awake               on                     default\n" +
+          "notify.enabled           on                     default\n" +
+          "notify.events            ask,failure,dismissal  default\n" +
+          "notify.command           the system's notifier  default\n" +
           "ci.nudges                3                      default\n" +
           "page.conversation-order  newest                 default\n" +
           "permissions              confined               default\n" +
@@ -3153,12 +3156,12 @@ describe("config", () => {
     expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    opus         project demo\nplan.approval            when-needed  default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
     expect(run("config", "get", "model", "--project", "demo")).toEqual(ok("opus (project demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("sonnet (user)\n"));
-    expect(run("config", "list").out).toContain("model.designer           opus              user\n");
+    expect(run("config", "list").out).toContain("model.designer           opus                   user\n");
   });
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, agents.max, keep-awake, ci.nudges, merge.checks-time-limit, merge.method, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, agents.max, keep-awake, notify.enabled, notify.events, notify.command, ci.nudges, merge.checks-time-limit, merge.method, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(
