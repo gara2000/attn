@@ -2150,6 +2150,11 @@ describe("daemon and pull requests", () => {
       process.env.FAKE_NOTIFIER_RECORD = notified;
     });
 
+    it("reads the notifications it has, not a line the notifier is still writing", () => {
+      writeFileSync(notified, `${JSON.stringify(["a", "b"])}\n["c","d`);
+      expect(notifications()).toEqual([["a", "b"]]);
+    });
+
     // Task 1 handed back with its pull request at HEAD, seen by the check, then approved.
     async function approved(): Promise<void> {
       github({ [ONE]: open(HEAD) });
@@ -3424,6 +3429,11 @@ describe("notifications", () => {
     delete process.env.ATTN_NOTIFY;
     process.env.ATTN_NOTIFY_CMD = FAKE_NOTIFIER;
     process.env.FAKE_NOTIFIER_RECORD = notified;
+  });
+
+  it("reads the notifications it has, not a line the notifier is still writing", () => {
+    writeFileSync(notified, `${JSON.stringify(["a", "b"])}\n["c","d`);
+    expect(notifications()).toEqual([["a", "b"]]);
   });
 
   it("is off for the test suite unless a test turns it on", async () => {
