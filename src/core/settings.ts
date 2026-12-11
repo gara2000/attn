@@ -195,6 +195,15 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     group: "Pull requests",
   },
   {
+    key: "worktree.base",
+    kind: "text",
+    default: null,
+    defaultText: "the remote's default branch",
+    levels: ["repository"],
+    about: "The branch of origin a task's worktree starts from, and its pull request targets",
+    group: "Worktrees",
+  },
+  {
     key: "page.conversation-order",
     kind: "choice",
     choices: ["newest", "oldest"],

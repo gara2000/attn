@@ -92,6 +92,39 @@ export async function baseRef(root: string): Promise<string> {
   return "HEAD";
 }
 
+/** Why a task cannot start from the branch its repository's `worktree.base` names: the end of a sentence. */
+export class BaseBranchError extends Error {
+  constructor(why: string) {
+    super(why);
+    this.name = "BaseBranchError";
+  }
+}
+
+/**
+ * The commit a task starts from when its repository names a branch (`worktree.base`):
+ * `origin/<branch>` after a fetch. A branch origin does not have is refused. When the
+ * fetch fails, the checkout's `origin/<branch>` from an earlier fetch, possibly behind,
+ * with the fetch's error in `fetchFailed`; refused when the checkout has none.
+ * Throws BaseBranchError.
+ */
+export async function branchBaseRef(root: string, branch: string): Promise<{ ref: string; fetchFailed?: string }> {
+  const ref = `refs/remotes/origin/${branch}`;
+  try {
+    await git(root, ["fetch", "--quiet", "origin"], FETCH_TIMEOUT_MS);
+  } catch (err) {
+    if (await resolves(root, ref)) return { ref, fetchFailed: (err as Error).message };
+    throw new BaseBranchError(`the fetch from origin failed (${(err as Error).message}) and the checkout has no origin/${branch}`);
+  }
+  // A fetch keeps a branch deleted on origin as it was: origin itself is asked.
+  try {
+    await git(root, ["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${branch}`], FETCH_TIMEOUT_MS);
+  } catch {
+    throw new BaseBranchError(`origin has no branch ${branch}`);
+  }
+  if (!(await resolves(root, ref))) throw new BaseBranchError(`origin has no branch ${branch}`);
+  return { ref };
+}
+
 /** Add a worktree at `path` on a new branch `branch` from `base`. Throws GitError. */
 export async function addWorktree(
   root: string,

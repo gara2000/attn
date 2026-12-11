@@ -63,6 +63,7 @@ import {
   PLAN_APPROVED_IN_ADVANCE,
   PLAN_NEEDS_APPROVAL,
   subdirectoryLine,
+  baseBranchLine,
 } from "../src/daemon/messages.js";
 
 const LIMIT_MS = 30 * 60_000;
@@ -1126,6 +1127,107 @@ describe("daemon and git worktrees", () => {
     expect(lines.some((l) => l.endsWith("Task 1: repository acme/demo"))).toBe(true);
     expect(lines.some((l) => l.includes("Task 1: doing") && l.endsWith(" on model opus"))).toBe(true);
     expect(lines.some((l) => l.includes("Task 2: doing") && l.endsWith(" on model sonnet"))).toBe(true);
+  });
+
+  describe("worktree.base: the branch a repository's tasks start from", () => {
+    // A checkout whose origin is git@github.com:acme/demo.git, served by a fake ssh from a
+    // bare repository in the home; on origin, develop is ahead of main, and the checkout
+    // has fetched neither since.
+    let saved: Record<string, string | undefined>;
+    function githubRepo(): { develop: string; main: string } {
+      const served = join(home, "served");
+      mkdirSync(join(served, "acme"), { recursive: true });
+      const bare = join(served, "acme", "demo.git");
+      git(home, "init", "-q", "--bare", "-b", "main", bare);
+      git(home, "clone", "-q", bare, repo);
+      commit(repo, "README.md", "hello\n");
+      git(repo, "push", "-q", "origin", "HEAD:main");
+      git(repo, "remote", "set-head", "origin", "main");
+      git(repo, "remote", "set-url", "origin", "git@github.com:acme/demo.git");
+      const other = join(home, "other-clone");
+      git(home, "clone", "-q", bare, other);
+      const main = commit(other, "main.txt", "main\n");
+      git(other, "push", "-q", "origin", "HEAD:main");
+      git(other, "checkout", "-qb", "develop");
+      const develop = commit(other, "develop.txt", "develop\n");
+      git(other, "push", "-q", "origin", "develop");
+      const ssh = join(home, "fake-ssh.sh");
+      writeFileSync(ssh, `#!/bin/sh\ncd '${served}' && exec sh -c "$2"\n`, { mode: 0o755 });
+      process.env.GIT_SSH_COMMAND = ssh;
+      process.env.GIT_SSH_VARIANT = "simple";
+      return { develop, main };
+    }
+    const setBase = (branch: string) =>
+      withDb((db) => setSetting(db, "worktree.base", branch, { level: "repository", repository: "acme/demo" }));
+
+    beforeEach(() => {
+      saved = { GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: process.env.GIT_SSH_VARIANT };
+    });
+    afterEach(() => {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    });
+
+    it("starts a builder's branch and an investigator's detached worktree from origin's branch it names, and tells the builder to target it", async () => {
+      const { develop } = githubRepo();
+      setBase("develop");
+      addTask("x", repo);
+      withDb((db) => createTask(db, "y", repo, "investigator"));
+      await start();
+      await until(() => settled(1)() && settled(2)(), "both tasks to fail");
+      expect(stateOf(1).repository).toBe("acme/demo");
+      expect(git(worktreeOf(1), "rev-parse", "HEAD")).toBe(develop);
+      expect(git(worktreeOf(2), "rev-parse", "HEAD")).toBe(develop);
+      const prompts = records().filter((r) => r.event === "prompt");
+      expect(prompts.find((p) => p.text?.startsWith("x"))!.text).toBe(`x\n\n${baseBranchLine("develop")}`);
+      // An investigator opens no pull request: nothing to target.
+      expect(prompts.find((p) => p.text?.startsWith("y"))!.text).toBe("y");
+      expect(baseBranchLine("develop")).toBe(
+        "This task's branch starts from `develop`, not the repository's default branch: open its pull request against it (`gh pr create --base develop`), and merge `origin/develop` in where the routine says to merge the base branch.",
+      );
+    });
+
+    it("starts from the remote's default branch, with no line, when the repository names none", async () => {
+      const { main } = githubRepo();
+      addTask("x", repo);
+      await start();
+      await until(settled(1), "task 1 to fail");
+      expect(git(worktreeOf(1), "rev-parse", "HEAD")).toBe(main);
+      expect(records().find((r) => r.event === "prompt")!.text).toBe("x");
+    });
+
+    it("fails a task whose repository names a branch origin does not have, naming the setting, with no worktree", async () => {
+      githubRepo();
+      setBase("nope");
+      addTask("x", repo);
+      await start();
+      await until(settled(1), "task 1 to fail");
+      expect(stateOf(1).failureReason).toBe(
+        "could not create worktree: worktree.base of acme/demo is nope, but origin has no branch nope: set an existing branch, or unset it",
+      );
+      expect(existsSync(worktreeOf(1))).toBe(false);
+      expect(starts()).toHaveLength(0);
+    });
+
+    it("when the fetch fails, starts from the checkout's origin branch it already has, else fails naming the setting", async () => {
+      const { develop } = githubRepo();
+      git(repo, "fetch", "-q", "origin");
+      process.env.GIT_SSH_COMMAND = "false";
+      setBase("develop");
+      addTask("x", repo);
+      await start();
+      await until(settled(1), "task 1 to fail");
+      expect(git(worktreeOf(1), "rev-parse", "HEAD")).toBe(develop);
+      expect(lines.some((l) => l.includes("Task 1: fetch failed (") && l.endsWith("starting from the checkout's origin/develop"))).toBe(true);
+      setBase("release");
+      addTask("y", repo);
+      await until(settled(2), "task 2 to fail");
+      expect(stateOf(2).failureReason).toMatch(
+        /^could not create worktree: worktree\.base of acme\/demo is release, but the fetch from origin failed \(.+\) and the checkout has no origin\/release: set an existing branch, or unset it$/,
+      );
+    });
   });
 
   it("ends a builder's first prompt with the sentence plan.approval asks for, by the order of the levels, unless its description says one", async () => {
