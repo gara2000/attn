@@ -59,7 +59,7 @@ const plainFetch = globalThis.fetch;
 const fetch = keyedFetch;
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
-const ENV_KEYS = ["ATTN_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_SLEEP_MS", "ATTN_PORT"];
+const ENV_KEYS = ["ATTN_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_SLEEP_MS", "FAKE_AGENT_HOLD_FILE", "ATTN_PORT"];
 const BUILD = "attn 9.9.9 (test)";
 
 let home: string;
@@ -453,16 +453,17 @@ describe("page listener", () => {
   });
 
   it("says changed after the daemon's own write", async () => {
-    process.env.FAKE_AGENT_SLEEP_MS = "1500";
-    withDb((db) => createTask(db, "will fail", work, "investigator"));
+    // The agent's run lasts until the stream is open, however slow the machine.
+    const release = join(home, "release");
+    process.env.FAKE_AGENT_HOLD_FILE = release;
+    withDb((db) => createTask(db, "will be resumed", work, "investigator"));
     const daemon = await start();
     const stream = await listen(daemon.pageUrl!);
     await stream.next("build");
-    // The task was claimed at start; the only write left is the daemon failing it when the agent exits.
+    // From here only the daemon writes: it resumes the agent, which exits without asking, or fails the task.
     const before = stream.seen.length;
-    await stream.next("changed");
-    expect(stream.seen.length).toBeGreaterThan(before);
-    await until(() => withDb((db) => listTasks(db, { all: true })[0]!.state === "failed"), "task 1 to fail");
+    writeFileSync(release, "");
+    await until(() => stream.seen.slice(before).some((e) => e.event === "changed"), "a \"changed\" event after the agent exits");
   });
 
   it("answers an unknown /api path with 404 as JSON", async () => {
