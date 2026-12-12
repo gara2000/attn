@@ -588,6 +588,9 @@ describe("daemon resume", () => {
     expect(first!.args).not.toContain("--resume");
     expect(arg(second!, "--resume")).toBe(session);
     expect(second!.args).not.toContain("--session-id");
+    // A resumed run reads the current routine, not its first run's (doc Findings of task 225).
+    expect(first!.args).not.toContain("--system-prompt-snapshot");
+    expect(arg(second!, "--system-prompt-snapshot")).toBe("off");
     expect(second!.prompt).toBe(resumePrompt("apples or pears?", "pears"));
     expect(second!.prompt).toContain("apples or pears?");
     expect(second!.prompt).toContain("pears");
