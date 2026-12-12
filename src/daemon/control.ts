@@ -1,4 +1,5 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AwakeState } from "./awake.js";
 import { attnHome, isAlive } from "../core/index.js";
@@ -76,6 +77,48 @@ export function daemonInfoPath(home = attnHome()): string {
 
 export function daemonLogPath(home = attnHome()): string {
   return join(home, "daemon.log");
+}
+
+/** The header a request to the page's API carries the page's key in. */
+export const PAGE_KEY_HEADER = "X-Attn-Key";
+
+/** The file of the page's key, in the home, where a confined agent reads nothing. */
+export function pageKeyPath(home = attnHome()): string {
+  return join(home, "page.key");
+}
+
+const PAGE_KEY = /^[A-Za-z0-9_-]{32,}$/;
+
+/** The page's key as the home holds it; undefined when there is none yet (no daemon of this build started there), or it is not one. */
+export function readPageKey(home = attnHome()): string | undefined {
+  let text: string;
+  try {
+    text = readFileSync(pageKeyPath(home), "utf8").trim();
+  } catch {
+    return undefined;
+  }
+  return PAGE_KEY.test(text) ? text : undefined;
+}
+
+/**
+ * The page's key, made on first use and kept: one per home, so a browser is given it
+ * once. Only its owner reads the file. Removing the file makes the next daemon write a new one.
+ */
+export function ensurePageKey(home = attnHome()): string {
+  const kept = readPageKey(home);
+  if (kept !== undefined) {
+    chmodSync(pageKeyPath(home), 0o600);
+    return kept;
+  }
+  const key = randomBytes(32).toString("base64url");
+  rmSync(pageKeyPath(home), { force: true }); // a file that held no key
+  writeFileSync(pageKeyPath(home), key + "\n", { mode: 0o600, flag: "wx" });
+  return key;
+}
+
+/** An address of the page that gives a browser the key: after `#`, which no browser sends to a server. The plain address when there is no key. */
+export function keyedAddress(url: string, key: string | undefined): string {
+  return key === undefined ? url : `${url}#key=${key}`;
 }
 
 export function writeDaemonInfo(info: DaemonInfo, home = attnHome()): void {

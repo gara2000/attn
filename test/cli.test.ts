@@ -1434,17 +1434,21 @@ describe("cli", () => {
 
       const started = sw({ FAKE_AGENT_ASK: "Which colour?" }, "start");
       expect(started.code).toBe(0);
-      const m = /^Started \(pid (\d+)\)\. Log: (.+)\nPage: (http:\/\/127\.0\.0\.1:\d+)\n$/.exec(started.out);
+      // The address carries the page's key, which gives it to the browser that opens it (task 215).
+      const m = /^Started \(pid (\d+)\)\. Log: (.+)\nPage: (http:\/\/127\.0\.0\.1:\d+)#key=([A-Za-z0-9_-]{43})\n$/.exec(started.out);
       expect(m).not.toBeNull();
       const pid = Number(m![1]);
       expect(m![2]).toBe(join(home, "daemon.log"));
       const pageUrl = m![3]!;
+      const key = m![4]!;
+      expect(readFileSync(join(home, "page.key"), "utf8")).toBe(`${key}\n`);
+      expect(readFileSync(join(home, "daemon.json"), "utf8")).not.toContain(key);
       expect(JSON.parse(readFileSync(join(home, "daemon.json"), "utf8"))).toMatchObject({ pid, pageUrl });
 
       const status = sw({}, "status");
       expect(status.code).toBe(0);
       expect(status.out).toMatch(
-        new RegExp(`^Home: ${escapeRegExp(home)}\nRunning \\(pid ${pid}\\) since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d, attn \\d+\\.\\d+\\.\\d+ \\(\\S+\\), up to 10 agents\nPage: ${pageUrl}\nNot keeping the Mac awake \\(ATTN_KEEP_AWAKE=off\\)\.\nNo open tasks\.\n$`),
+        new RegExp(`^Home: ${escapeRegExp(home)}\nRunning \\(pid ${pid}\\) since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d, attn \\d+\\.\\d+\\.\\d+ \\(\\S+\\), up to 10 agents\nPage: ${pageUrl}#key=${key}\nNot keeping the Mac awake \\(ATTN_KEEP_AWAKE=off\\)\.\nNo open tasks\.\n$`),
       );
 
       // The daemon outlives the command that started it and runs a task.
@@ -1629,7 +1633,7 @@ describe("cli", () => {
         const r = tryIn(repo, { FAKE_AGENT_ASK: "Findings are ready" }, "--no-open");
         expect(r.err).toBe("");
         expect(r.code).toBe(0);
-        const page = /^Page: (http:\/\/127\.0\.0\.1:\d+)\/tasks\/1$/m.exec(r.out);
+        const page = /^Page: (http:\/\/127\.0\.0\.1:\d+)\/tasks\/1#key=[A-Za-z0-9_-]{43}$/m.exec(r.out);
         expect(page).not.toBeNull();
         expect(r.out).toContain(`${confinementLines()}Created task default#1: First look at this repository\n`);
         expect(r.out).toContain("An agent is reading the repository; it will hand back a doc `Findings` and ask you to check it.\n");
@@ -1647,7 +1651,7 @@ describe("cli", () => {
         expect(tryIn(repo, { FAKE_AGENT_SLEEP_MS: "30000" }, "--no-open").code).toBe(0);
         const again = tryIn(repo, {}, "--no-open");
         expect(again.code).toBe(0);
-        expect(again.out).toMatch(/^This repository already has its first task open: default#1, First look at this repository\nPage: \S+\/tasks\/1\n/);
+        expect(again.out).toMatch(/^This repository already has its first task open: default#1, First look at this repository\nPage: \S+\/tasks\/1#key=\S+\n/);
         expect(tasks().trim().split("\n").length).toBe(1);
         expect(sw({}, "stop").out).toBe("Stopped.\n");
       });
@@ -1697,7 +1701,7 @@ describe("cli", () => {
         expect(existsSync(opened)).toBe(false);
         expect(tryIn(repo, env).code).toBe(0);
         await until(() => existsSync(opened), "the browser to be asked");
-        expect(readFileSync(opened, "utf8")).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/tasks\/1\n$/);
+        expect(readFileSync(opened, "utf8")).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/tasks\/1#key=[A-Za-z0-9_-]{43}\n$/);
         expect(sw({}, "stop").out).toBe("Stopped.\n");
       });
 

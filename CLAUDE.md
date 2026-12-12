@@ -48,6 +48,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Typecheck: `npm run typecheck` (both tsconfigs: `tsconfig.json` for `src/`, `web/tsconfig.json` for `web/` and `e2e/`)
 - Web page: `npm run build` puts it in `dist/web`, served by the daemon.
   `npm run dev:web` runs Vite's server with live reload, forwarding `/api` to a daemon already running on `ATTN_PORT` (default 4747).
+  Open it once with the key the daemon's own address carries (`http://localhost:5173/#key=…`, the key from `attn status`).
   Component tests (`web/**/*.test.tsx`, jsdom) run in `npm test`.
 - Browser flows: `npm run test:e2e` (Playwright, Chromium; build first, and `npx playwright install chromium` once).
   `npm test` never needs a browser.
@@ -150,6 +151,10 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A test stops no daemon by hand for safety's sake: `test/daemons.ts` (through `test/setup.ts`, `test/global-setup.ts` and `e2e/global-setup.ts`) finds and stops every daemon a run started, at the end of each test and of the run, however the run ends, and fails the run if one is left.
   A test that runs a process with an environment of its own keeps `process.env` in it, which is how its daemons are recognised.
 - The daemon runs `gh` only through `src/daemon/github.ts`, as it runs `git` only through `src/daemon/git.ts`.
+- Every route under `/api` of the page listener answers only a request carrying the page's key (`X-Attn-Key`, checked by `protection` in `src/daemon/page.ts`), `/api/events` alone left out, so it must never carry data.
+  The key reaches a browser only through the home (`page.key`, `ensurePageKey` in `src/daemon/control.ts`) and the address the CLI prints (`keyedAddress`): never serve it, log it or write it to `daemon.json`.
+  A confined run is refused the file by name (`hidden` of `readMachine`, `denyRead` in `src/daemon/confinement.ts`), since the read block hides only the home and the common mount points; a copy of the key anywhere else would not be.
+  A test's requests carry it through `test/page-key.ts`; the browser flows through `e2e/playwright.config.ts`, `e2e/key.spec.ts` alone going the way a browser gets it.
 - The daemon runs a repository's worktree set-up command (`worktree.setup`) only through `src/daemon/setup.ts`, unconfined, with `ATTN_CHECKOUT` set; daemon tests shorten its 10 minutes with `setupTimeLimitMs`.
   It is the developer's text from the settings only: never read it from a file in a repository or a worktree, and never give an agent tool a way to set it.
 - A routine's text depends only on where its agent works (`Place` in `src/daemon/instructions/assemble.ts`: a worktree or not, its branch or none), never on the task: `test/fixtures/instructions/` holds one file per routine and place (`code-routine.txt`, `investigation-routine.txt` and `design-routine.txt` in a worktree, `investigation-routine-directory.txt` and `design-routine-directory.txt` in the task's directory).

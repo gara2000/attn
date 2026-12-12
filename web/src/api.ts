@@ -39,6 +39,7 @@ import type {
   SetSettingRequest,
   ResetSettingRequest,
 } from "../../src/daemon/page.js";
+import { keyHeader } from "./key.js";
 
 export type {
   SettingRow,
@@ -74,6 +75,9 @@ export class ApiError extends Error {
   }
 }
 
+/** Whether `error` is the API refusing a browser that does not have the page's key. */
+export const isNoKey = (error: unknown): boolean => error instanceof ApiError && error.status === 401;
+
 /** The answer to a request, or an ApiError carrying what the API said when it refused. */
 async function readJson<T>(path: string, response: Response): Promise<T> {
   if (!response.ok) {
@@ -88,19 +92,20 @@ async function readJson<T>(path: string, response: Response): Promise<T> {
 }
 
 async function getJson<T>(path: string): Promise<T> {
-  return readJson<T>(path, await fetch(path, { headers: { Accept: "application/json" } }));
+  return readJson<T>(path, await fetch(path, { headers: { Accept: "application/json", ...keyHeader() } }));
 }
 
 /**
  * A request that changes something. The daemon takes it only from this page: the
  * browser itself says where a request comes from (Sec-Fetch-Site, Origin), and the body must be JSON.
+ * Like every request, it carries the page's key (`key.ts`).
  */
 async function postJson<T>(path: string, body: unknown): Promise<T> {
   return readJson<T>(
     path,
     await fetch(path, {
       method: "POST",
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      headers: { Accept: "application/json", "Content-Type": "application/json", ...keyHeader() },
       body: JSON.stringify(body),
     }),
   );

@@ -150,6 +150,8 @@ import {
   pagePortFrom,
   PagePortError,
   readDaemonInfo,
+  readPageKey,
+  keyedAddress,
 } from "./daemon/control.js";
 import type { AwakeState } from "./daemon/awake.js";
 import { type DaemonEntry, listEntries, readEntry, sameStore } from "./daemon/registry.js";
@@ -590,9 +592,9 @@ function logTail(path: string, from: number): string {
   return lines.slice(-LOG_TAIL_LINES).map((l) => l + "\n").join("");
 }
 
-/** "Page: <url>", or why the running daemon does not serve the page; empty for an older build's daemon.json. */
+/** "Page: <url>" with the page's key, which gives it to the browser that opens it (once per browser), or why the running daemon does not serve the page; empty for an older build's daemon.json. */
 function pageLine(info: DaemonInfo): string {
-  if (info.pageUrl !== undefined) return `Page: ${info.pageUrl}\n`;
+  if (info.pageUrl !== undefined) return `Page: ${keyedAddress(info.pageUrl, readPageKey())}\n`;
   if (info.pageError !== undefined) return `Page not available: ${info.pageError}\n`;
   return "";
 }
@@ -719,7 +721,7 @@ async function tryAttn(options: { skipChecks: boolean; open: boolean; model: str
   }
   const running = readDaemonInfo();
   if (running === undefined) return 0;
-  const page = running.pageUrl === undefined ? undefined : `${running.pageUrl}/tasks/${task.id}`;
+  const page = running.pageUrl === undefined ? undefined : keyedAddress(`${running.pageUrl}/tasks/${task.id}`, readPageKey());
   process.stdout.write(
     (page === undefined ? pageLine(running) : `Page: ${page}\n`) +
       installedLine(running.version, versionString()) +

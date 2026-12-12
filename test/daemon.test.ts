@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import {
@@ -2128,9 +2128,19 @@ describe("daemon and pull requests", () => {
     });
     const green = (headRefOid: string, more: object = {}) => open(headRefOid, { statusCheckRollup: PASSED, ...more });
     let notified: string;
+    // A line the notifier is still writing is not there yet: the next read has it.
     const notifications = (): string[][] =>
       existsSync(notified)
-        ? readFileSync(notified, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))
+        ? readFileSync(notified, "utf8")
+            .split("\n")
+            .filter(Boolean)
+            .flatMap((l) => {
+              try {
+                return [JSON.parse(l) as string[]];
+              } catch {
+                return [];
+              }
+            })
         : [];
     const inDb = <T>(use: (db: ReturnType<typeof openDatabase>) => T): T => {
       const db = openDatabase();
@@ -2149,6 +2159,11 @@ describe("daemon and pull requests", () => {
       delete process.env.ATTN_NOTIFY;
       process.env.ATTN_NOTIFY_CMD = FAKE_NOTIFIER;
       process.env.FAKE_NOTIFIER_RECORD = notified;
+    });
+
+    it("reads the notifications it has, not a line the notifier is still writing", () => {
+      writeFileSync(notified, `${JSON.stringify(["a", "b"])}\n["c","d`);
+      expect(notifications()).toEqual([["a", "b"]]);
     });
 
     // Task 1 handed back with its pull request at HEAD, seen by the check, then approved.
@@ -3408,9 +3423,19 @@ describe("several agents at once", () => {
 describe("notifications", () => {
   const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
   let notified: string;
+  // A line the notifier is still writing is not there yet: the next read has it.
   const notifications = (): string[][] =>
     existsSync(notified)
-      ? readFileSync(notified, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))
+      ? readFileSync(notified, "utf8")
+          .split("\n")
+          .filter(Boolean)
+          .flatMap((l) => {
+            try {
+              return [JSON.parse(l) as string[]];
+            } catch {
+              return [];
+            }
+          })
       : [];
   // Agents run side by side, so the order notifications arrive in is a race: compare them sorted.
   const sorted = (list: string[][]): string[][] => [...list].sort((a, b) => a.join("\n").localeCompare(b.join("\n")));
@@ -3425,6 +3450,11 @@ describe("notifications", () => {
     delete process.env.ATTN_NOTIFY;
     process.env.ATTN_NOTIFY_CMD = FAKE_NOTIFIER;
     process.env.FAKE_NOTIFIER_RECORD = notified;
+  });
+
+  it("reads the notifications it has, not a line the notifier is still writing", () => {
+    writeFileSync(notified, `${JSON.stringify(["a", "b"])}\n["c","d`);
+    expect(notifications()).toEqual([["a", "b"]]);
   });
 
   it("is off for the test suite unless a test turns it on", async () => {
@@ -4674,10 +4704,14 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
           allowedDomains: [...BUILT_IN_HOSTS],
           allowMachLookup: ["com.apple.TrustEvaluationAgent"],
         },
-        filesystem: { allowWrite: expect.any(Array), allowRead: expect.any(Array) },
+        filesystem: { allowWrite: expect.any(Array), allowRead: expect.any(Array), denyRead: expect.any(Array) },
       },
       permissions: { blockWritesOutsideWorkingDirectories: true, blockReadsOutsideWorkingDirectories: true },
     });
+    // The page's key is hidden by name: the read block alone hides it only in a store under the home (task 215).
+    const { denyRead } = (first!.settings as { sandbox: { filesystem: { denyRead: string[] } } }).sandbox.filesystem;
+    expect(existsSync(join(home, "page.key"))).toBe(true);
+    expect(denyRead.map((p) => p.replace(/^~/, homedir()))).toContain(join(home, "page.key"));
     const { allowRead, allowWrite } = (first!.settings as { sandbox: { filesystem: { allowRead: string[]; allowWrite: string[] } } }).sandbox.filesystem;
     // The agent's own home (R7), writable and readable; every writable path readable; no private key, no keychain.
     const agentHome = join(home, "runs", "task-1.home");
