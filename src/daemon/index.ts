@@ -102,7 +102,7 @@ import {
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatus } from "./github.js";
 import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, settingsText } from "./confinement.js";
-import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
+import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
 import { CONFINED_LINE, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
@@ -843,9 +843,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // Confined (ADR 0013): the sandbox's settings, on every run, resumed ones included, and only attn's tools.
     if (confinement !== undefined) args.push("--settings", confinement.settings, "--strict-mcp-config");
     if (model) args.push("--model", model);
-    // The same text on every run of the task: its type's routine.
+    // Its type's routine as it is at this run.
     args.push("--append-system-prompt", agentInstructions(task.type, place.branch, place.worktree), "--mcp-config", mcpConfig);
     args.push(continues ? "--resume" : "--session-id", sessionId);
+    // A resumed agent reads its routine as it is now, not as its first run had it.
+    if (continues) args.push(...RESUME_ARGS);
 
     // The agent never gets the live data: its home is a directory of its own, which the
     // CLI refuses, and nothing it inherits reaches this daemon (its list of daemons, its port).

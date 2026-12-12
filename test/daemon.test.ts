@@ -36,7 +36,7 @@ import { NO_ASK_RETRIES, SANDBOX_UNAVAILABLE_REASON, startDaemon, type Daemon } 
 import { BUILT_IN_HOSTS, cacheVariables } from "../src/daemon/confinement.js";
 import { daemonsDir, readEntry } from "../src/daemon/registry.js";
 import { ASK_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
-import { CHANNEL_ARGS } from "../src/daemon/channel.js";
+import { CHANNEL_ARGS, RESUME_ARGS } from "../src/daemon/channel.js";
 import { firstLine } from "../src/daemon/notify.js";
 import { answerQuestion, askRows, TWO_DECISIONS } from "./asks.js";
 import { removeHome } from "./remove-home.js";
@@ -588,6 +588,9 @@ describe("daemon resume", () => {
     expect(first!.args).not.toContain("--resume");
     expect(arg(second!, "--resume")).toBe(session);
     expect(second!.args).not.toContain("--session-id");
+    // A resumed run reads the current routine, not its first run's (doc Findings of task 225).
+    expect(first!.args).not.toContain("--system-prompt-snapshot");
+    expect(arg(second!, "--system-prompt-snapshot")).toBe("off");
     expect(second!.prompt).toBe(resumePrompt("apples or pears?", "pears"));
     expect(second!.prompt).toContain("apples or pears?");
     expect(second!.prompt).toContain("pears");
@@ -4665,6 +4668,7 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     join(home, "runs", "task-1.mcp.json"),
     r.args.includes("--resume") ? "--resume" : "--session-id",
     withDb((db) => getTask(db, 1).sessionId),
+    ...(r.args.includes("--resume") ? RESUME_ARGS : []),
   ];
   const saved: Record<string, string | undefined> = {};
   beforeEach(() => {
