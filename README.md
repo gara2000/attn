@@ -307,6 +307,17 @@ A lead's is refused too.
 An agent that cannot deliver says why (the `ask` tool's `impossible`), and its reason is shown with the hand-back, `Handed back without a pull request: <why>`.
 Questions and plans are never refused.
 
+A task's directory can be changed while no agent has worked on it, in the Backlog or Ready and never started:
+
+```bash
+attn task edit 5 --dir ../other-app                    # Task 5 works in /work/other-app now.
+```
+
+A relative path is taken from the shell's directory, as with `task create --dir`.
+The directory must exist, and be in a git repository for a `builder` or `fixer` task.
+Once the task has started, `task edit --dir` is refused (`Task 5 has started or left the Backlog and Ready, so its directory can no longer change: …`).
+On the web page, the ✎ beside Directory, in a task's details, does the same.
+
 A task can depend on other tasks: released, it waits until each of them is Done, then starts by itself, so a chain released in one go runs in order.
 A Ready task waiting this way is **held**: still Ready, not started.
 Only Done counts (a merged pull request makes a task Done, or `task close`); a Failed task holds until it is retried and ends Done, and a Dropped one holds for good, until you remove the dependency or drop the held task.

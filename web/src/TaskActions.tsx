@@ -1,7 +1,7 @@
 import { useEffect, useState, type RefObject } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BUTTON, PLAIN } from "./MessageBox.js";
-import { closeTask, editTask, moveTask, projectsQuery, readyTask, retryTask, typesQuery, type TaskState } from "./api.js";
+import { closeTask, dirsQuery, editTask, moveTask, projectsQuery, readyTask, retryTask, typesQuery, type TaskState } from "./api.js";
 
 /** What can be done to a task from the page, each the same as a CLI command. */
 export type Action = "ready" | "done" | "drop" | "retry" | "fresh" | "move" | "model" | "type";
@@ -41,7 +41,7 @@ export function actionsFor(state: TaskState): Action[] {
 }
 
 type Request = { action: "ready" | "done" | "drop" | "retry" | "fresh" } | { action: "move"; project: string }
-  | { action: "model"; model: string | null } | { action: "type"; type: string };
+  | { action: "model"; model: string | null } | { action: "type"; type: string } | { action: "dir"; dir: string };
 
 function perform(id: number, request: Request) {
   switch (request.action) {
@@ -61,6 +61,8 @@ function perform(id: number, request: Request) {
       return editTask(id, { model: request.model });
     case "type":
       return editTask(id, { type: request.type });
+    case "dir":
+      return editTask(id, { dir: request.dir });
   }
 }
 
@@ -225,6 +227,51 @@ export function TypeForm(props: { task: Task; className: string; onDone?: () => 
           ))}
         </select>
         <button type="submit" className={SAVE} disabled={busy}>
+          Save
+        </button>
+        <button type="button" className={PLAIN} disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </form>
+      <Refusal error={action.error} />
+    </div>
+  );
+}
+
+/** Types the directory its agent will work in, absolute or from `~/`, starting from the current one, with the project's directories as suggestions. */
+export function DirForm(props: { task: Task & { dir: string | null }; className: string; onDone?: () => void; onCancel: () => void }) {
+  const { task, className, onDone, onCancel } = props;
+  const [dir, setDir] = useState(task.dir ?? "");
+  const suggestions = useQuery(dirsQuery(task.project)).data ?? [];
+  const action = useAction(task, onDone);
+  const busy = action.isPending;
+  const listId = `dirs-${task.project}-${task.id}`;
+  return (
+    <div className="flex flex-col gap-2">
+      <form
+        aria-label={`Change the directory of ${task.project}#${task.id}`}
+        className={className}
+        onSubmit={(e) => {
+          e.preventDefault();
+          action.mutate({ action: "dir", dir: dir.trim() });
+        }}
+      >
+        <input
+          aria-label="Directory"
+          className={`${FIELD} min-w-80 flex-1 font-mono`}
+          list={listId}
+          placeholder="/path/to/the/work"
+          value={dir}
+          disabled={busy}
+          autoFocus
+          onChange={(e) => setDir(e.target.value)}
+        />
+        <datalist id={listId}>
+          {suggestions.map((d) => (
+            <option key={d} value={d} />
+          ))}
+        </datalist>
+        <button type="submit" className={SAVE} disabled={busy || dir.trim() === ""}>
           Save
         </button>
         <button type="button" className={PLAIN} disabled={busy} onClick={onCancel}>

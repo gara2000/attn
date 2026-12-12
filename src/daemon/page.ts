@@ -116,6 +116,8 @@ import {
   TASK_TYPES,
   deliverableName,
   TaskTypeFixedError,
+  TaskDirFixedError,
+  dirChangeable,
   TaskTypeRequiredError,
   TypeNeedsRepositoryError,
   TaskTitleError,
@@ -496,6 +498,8 @@ export interface TaskDetail {
   description: string;
   /** The directory given to `create`, the agent's worktree and its branch; each null when not recorded. */
   dir: string | null;
+  /** Whether `dir` may still change (`dirChangeable`): in the Backlog, or Ready and never started. */
+  dirChangeable: boolean;
   worktree: string | null;
   branch: string | null;
   model: string | null;
@@ -747,8 +751,10 @@ export const EditTaskRequest = z
     title: z.string().nullable().optional(),
     description: z.string().optional(),
     type: z.string().optional(),
+    /** The directory its agent will work in, absolute or from `~/`; only while `dirChangeable`. */
+    dir: z.string().optional(),
   })
-  .refine((r) => r.model !== undefined || r.title !== undefined || r.description !== undefined || r.type !== undefined);
+  .refine((r) => r.model !== undefined || r.title !== undefined || r.description !== undefined || r.type !== undefined || r.dir !== undefined);
 export type EditTaskRequest = z.infer<typeof EditTaskRequest>;
 
 /**
@@ -931,7 +937,8 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof ProjectHasTasksError ||
     err instanceof ProjectHasDocsError ||
     err instanceof DependencyCircleError ||
-    err instanceof TaskTypeFixedError
+    err instanceof TaskTypeFixedError ||
+    err instanceof TaskDirFixedError
   ) {
     return 409;
   }
@@ -941,6 +948,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof EmptyDescriptionError ||
     err instanceof EmptyModelError ||
     err instanceof WorkingDirectoryError ||
+    err instanceof RelativeDirectoryError ||
     err instanceof DocTitleError ||
     err instanceof DocBodyError ||
     err instanceof ProjectNameError ||
@@ -1003,6 +1011,14 @@ function namedTask(db: DatabaseSync, typed: string): number {
 }
 
 /** A directory typed in the page as an absolute path: `~` and `~/…` are the developer's home. Undefined when it is relative. */
+/** A directory typed on the page that is neither absolute nor from `~/`. */
+class RelativeDirectoryError extends Error {
+  constructor(dir: string) {
+    super(`${dir.trim() || "The directory"}: give the directory as an absolute path, starting with / or ~/.`);
+    this.name = "RelativeDirectoryError";
+  }
+}
+
 function absoluteDir(text: string): string | undefined {
   const typed = text.trim();
   const expanded = typed === "~" ? homedir() : typed.startsWith("~/") ? join(homedir(), typed.slice(2)) : typed;
@@ -1146,6 +1162,7 @@ export function pageApp(
         givenTitle: t.title,
         description: t.description,
         dir: t.dir,
+        dirChangeable: dirChangeable(t),
         worktree: t.worktree,
         branch: t.branch,
         model: t.model,
@@ -1358,7 +1375,11 @@ export function pageApp(
   // Move a task to another active project, as `attn task move` does.
   taskAction("move", MoveRequest, (id, { project }) => moveTask(db, id, project).task);
   // Change an open task's model, title, description or type, as `attn task edit` does.
-  taskAction("edit", EditTaskRequest, (id, { model, title, description, type }) => editTask(db, id, { model, title, description, type }).task);
+  taskAction("edit", EditTaskRequest, (id, { model, title, description, type, dir }) => {
+    const absolute = dir === undefined ? undefined : absoluteDir(dir);
+    if (dir !== undefined && absolute === undefined) throw new RelativeDirectoryError(dir);
+    return editTask(db, id, { model, title, description, type, ...(absolute === undefined ? {} : { dir: absolute }) }).task;
+  });
   // Add to and remove from the tasks an open task depends on: the list as it is now, so one set meanwhile elsewhere stays.
   taskAction("dependencies", DependenciesRequest, (id, { add = [], remove = [] }) => {
     const kept = listDependencies(db, id)

@@ -73,6 +73,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   givenTitle: null,
   description: "# Fruit\n\nAsk me **apples or pears**.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nA ──▶ B\n      ▲\n```\n\n<script>alert(1)</script>\n",
   dir: "/Users/me/work/fruit",
+  dirChangeable: false,
   worktree: "/Users/me/.attn/worktrees/task-12",
   branch: "switch/task-12",
   model: "haiku", modelUsed: "haiku", modelFrom: null,
@@ -98,7 +99,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
 });
 
 const bare = (more: Partial<TaskDetail> = {}) =>
-  detail({ dir: null, worktree: null, branch: null, model: null, modelUsed: null, modelFrom: null, situation: "notRunning", conversation: [], docs: [], pullRequests: [], ...more });
+  detail({ dir: null, dirChangeable: false, worktree: null, branch: null, model: null, modelUsed: null, modelFrom: null, situation: "notRunning", conversation: [], docs: [], pullRequests: [], ...more });
 
 const TYPES = [
   { name: "builder", icon: "👷", handsBack: "a pull request" },
@@ -1015,6 +1016,19 @@ describe("the rail's actions and the details' edits", () => {
       renderWithPosts(bare({ state }));
       expect(screen.queryByRole("button", { name: "Change the type" }), state).toBeNull();
     }
+  });
+
+  it("changes the directory with the ✎ beside it while the task may still move; otherwise there is no ✎ for it", async () => {
+    const posts = renderWithPosts(bare({ state: "ready", dir: "/work/app", dirChangeable: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Change the directory" }));
+    const field = within(section("Details")).getByRole("combobox", { name: "Directory" }) as HTMLInputElement;
+    expect(field.value).toBe("/work/app");
+    fireEvent.change(field, { target: { value: " ~/work/other " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/edit", body: { dir: "~/work/other" } }]));
+    cleanup();
+    renderWithPosts(bare({ state: "ready", dir: "/work/app", dirChangeable: false }));
+    expect(screen.queryByRole("button", { name: "Change the directory" })).toBeNull();
   });
 
   it("moves the task with the ✎ beside Project, to one of the other active projects", async () => {
