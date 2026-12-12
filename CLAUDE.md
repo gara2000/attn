@@ -83,6 +83,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `designer`
   - `lead`
   An old name (`feature`, `bugfix`, `investigation`, `design`) is refused naming the new one (`RENAMED_TYPES`); the routine keys and files keep the old names, as they name the work.
+- A task's directory changes with `task edit <task-id> --dir <path>` (and the ✎ beside Directory on its page) while no agent has worked on it: in the Backlog, or Ready and never started (`TaskDirFixedError` in `src/core/index.ts`).
 - A task's open pull request is approved with `task approve <task-id> [--pr <number>]` and the approval withdrawn with `task unapprove` (ADR 0009).
   The rule that says which tasks then no longer wait for the developer is `WAITS_TO_MERGE` in `src/core/index.ts`, and nowhere else.
 - A task created by a `lead` task is its slice: its ask is with its lead first (ADR 0010), which `task list` and `task show` say (`with its lead <project>#<n>`, `Waiting for its slices`).

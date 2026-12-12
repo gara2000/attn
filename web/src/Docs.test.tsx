@@ -73,6 +73,7 @@ const task = (): TaskDetail => ({
   givenTitle: null,
   description: "Fruit",
   dir: null,
+  dirChangeable: false,
   worktree: null,
   branch: null,
   model: null, modelUsed: null, modelFrom: null,

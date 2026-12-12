@@ -1029,6 +1029,7 @@ describe("the task's API", () => {
       givenTitle: null,
       description: DESCRIPTION,
       dir: work,
+      dirChangeable: false,
       worktree: join(home, "worktrees", `task-${id}`),
       branch: `switch/task-${id}`,
       model: "haiku",
@@ -1712,6 +1713,30 @@ describe("the actions' API", () => {
         status: 409,
         body: { error: "Task 1 has started, so its type can no longer change: its agent follows the routine the type chose." },
       });
+    });
+
+    it("changes a task's directory with POST /api/tasks/<number>/edit while it is unstarted, and says on its page whether it may", async () => {
+      const repo = join(work, "repo");
+      const other = join(work, "other");
+      execFileSync("git", ["init", "-q", repo]);
+      execFileSync("git", ["init", "-q", other]);
+      const url = await serve();
+      expect((await post(`${url}/api/tasks`, { description: "x", dir: repo, type: "builder" })).status).toBe(200);
+      expect((await get(`${url}/api/tasks/1`)).body.dirChangeable).toBe(true);
+      expect((await post(`${url}/api/tasks/1/edit`, { dir: other })).status).toBe(200);
+      expect(withDb((db) => getTask(db, 1).dir)).toBe(other);
+      expect(await post(`${url}/api/tasks/1/edit`, { dir: "repo" })).toEqual({
+        status: 400,
+        body: { error: "repo: give the directory as an absolute path, starting with / or ~/." },
+      });
+      expect((await post(`${url}/api/tasks/1/edit`, { dir: work })).status).toBe(400);
+      withDb((db) => db.exec("UPDATE tasks SET started_at = '2026-12-02T00:00:00.000Z' WHERE id = 1"));
+      expect((await get(`${url}/api/tasks/1`)).body.dirChangeable).toBe(false);
+      expect(await post(`${url}/api/tasks/1/edit`, { dir: repo })).toEqual({
+        status: 409,
+        body: { error: "Task 1 has started or left the Backlog and Ready, so its directory can no longer change: its agent works there." },
+      });
+      expect(withDb((db) => getTask(db, 1).dir)).toBe(other);
     });
 
     it("refuses a task with no type, an unknown type and builder outside a repository with the core's message", async () => {

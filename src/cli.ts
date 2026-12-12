@@ -58,6 +58,7 @@ import {
   SelfDependencyError,
   DependencyCircleError,
   TaskTypeFixedError,
+  TaskDirFixedError,
   TaskTypeRequiredError,
   TypeNeedsRepositoryError,
   UnknownTaskTypeError,
@@ -243,7 +244,7 @@ const USAGE = `Usage:
                                   Move a task, in any state, to another project
   attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]
                        [--depends-on <id>,<id> | --no-depends-on] [--type <name>]
-                       [--title "<title>" | --no-title]
+                       [--title "<title>" | --no-title] [--dir <path>]
                                   Change the model of an open task (--default-model:
                                   back to attn config's, else Claude Code's own);
                                   it is used from the task's next run, a running
@@ -255,7 +256,9 @@ const USAGE = `Usage:
                                   --no-depends-on clears them; a task that has
                                   already started is never held. --type changes
                                   its type, only until the task first starts. --title changes its title,
-                                  --no-title removes it, at any time
+                                  --no-title removes it, at any time. --dir changes
+                                  the directory its agent works in, only while it
+                                  is in the Backlog, or Ready and never started
   attn task close <task-id> [--drop]
                                   Close a task as done (--drop: as dropped)
   attn task retry <task-id> [--fresh]
@@ -376,7 +379,7 @@ const READY_USAGE = `Usage: attn task ready <task-id>\n`;
 const WATCH_USAGE = `Usage: attn task watch <task-id> [--all] [--follow]\n`;
 const RETRY_USAGE = `Usage: attn task retry <task-id> [--fresh]\n`;
 const MOVE_USAGE = `Usage: attn task move <task-id> <project>\n`;
-const EDIT_USAGE = `Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title]\n`;
+const EDIT_USAGE = `Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>]\n`;
 const DOC_USAGE = `Usage:
   attn doc add --title "<title>" [--project <name> [--folder <name>] | --task <task-id>] --file <path>
   attn doc list [--project <name> | --task <task-id>] [--folder <name>]
@@ -395,7 +398,7 @@ const TASK_USAGE = `Usage:
   attn task unapprove <task-id> [--pr <number>]
   attn task ready <task-id>
   attn task move <task-id> <project>
-  attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title]
+  attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>]
   attn task close <task-id> [--drop]
   attn task retry <task-id> [--fresh]
   attn task watch <task-id> [--all] [--follow]
@@ -1761,6 +1764,7 @@ async function main(argv: string[]): Promise<number> {
     const changesDependencies = dependsOnOption !== undefined || noDependsOn;
     const changesType = typeOption !== undefined;
     const changesTitle = title !== undefined || noTitle;
+    const changesDir = dir !== undefined;
     // At most one of --model and --default-model, at most one of --description and
     // --description-file, at most one of --depends-on and --no-depends-on, and at
     // least one change.
@@ -1772,7 +1776,7 @@ async function main(argv: string[]): Promise<number> {
       (descriptionOption !== undefined && descriptionFile !== undefined) ||
       (dependsOnOption !== undefined && noDependsOn) ||
       (title !== undefined && noTitle) ||
-      (!changesModel && !changesDescription && !changesDependencies && !changesType && !changesTitle)
+      (!changesModel && !changesDescription && !changesDependencies && !changesType && !changesTitle && !changesDir)
     ) {
       process.stderr.write(EDIT_USAGE);
       return 1;
@@ -1805,6 +1809,7 @@ async function main(argv: string[]): Promise<number> {
         ...(changesDependencies ? { dependsOn } : {}),
         ...(changesType ? { type: typeOption } : {}),
         ...(changesTitle ? { title: noTitle ? null : title } : {}),
+        ...(dir !== undefined ? { dir } : {}),
       });
       const shown = (m: string | null) => m ?? "the default";
       if (changesModel) {
@@ -1828,6 +1833,9 @@ async function main(argv: string[]): Promise<number> {
             ? `Task ${task.id} has no title now: it is named by the first line of its description.\n`
             : `Task ${task.id} is titled "${task.title}" now.\n`,
         );
+      }
+      if (changesDir) {
+        process.stdout.write(`Task ${task.id} works in ${task.dir} now.\n`);
       }
       if (changesType) {
         process.stdout.write(`Task ${task.id} is ${article(task.type)} ${task.type} task now.\n`);
@@ -1865,6 +1873,8 @@ async function main(argv: string[]): Promise<number> {
         err instanceof TaskTypeRequiredError ||
         err instanceof TypeNeedsRepositoryError ||
         err instanceof TaskTypeFixedError ||
+        err instanceof TaskDirFixedError ||
+        err instanceof WorkingDirectoryError ||
         err instanceof TaskTitleError;
       if (!refused) throw err;
       process.stderr.write(`${err.message}\n`);

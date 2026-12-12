@@ -27,6 +27,7 @@ const detail = (id: number, more: Partial<TaskDetail> = {}): TaskDetail => {
   givenTitle: null,
   description: `Task ${id}`,
   dir: null,
+  dirChangeable: false,
   worktree: null,
   branch: null,
   model: null, modelUsed: null, modelFrom: null,
