@@ -22,6 +22,7 @@ import { AUTOMATIC_ANSWER_START, conversationLimitLine, conversationLimitParagra
 import { askTitle } from "../src/daemon/notify.js";
 import { RUN_HOME } from "./run-home.js";
 import { removeHome } from "./remove-home.js";
+import { jsonLines } from "./json-lines.js";
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
@@ -102,8 +103,7 @@ const records = (): Recorded[] =>
 /** The prompt run `n` took. */
 const promptOf = (n: number) => records().find((r) => r.event === "prompt" && r.run === n)?.text;
 const ended = (n: number) => () => records().some((r) => r.event === "end" && r.run === n);
-const notifications = (): string[][] =>
-  existsSync(notified) ? readFileSync(notified, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+const notifications = (): string[][] => jsonLines<string[]>(notified);
 const said = (text: string) => () => lines.some((l) => l.includes(text));
 
 // One agent at a time, so the runs come in a known order. Task 1 is the lead, task 2 its slice.

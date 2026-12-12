@@ -39,6 +39,7 @@ function claimNextReadyTask(db: Parameters<typeof coreClaim>[0]): ReturnType<typ
 }
 const lead = { ...core, claimNextReadyTask };
 import { askRows, TWO_DECISIONS } from "./asks.js";
+import { jsonLines } from "./json-lines.js";
 import { AUTOMATIC_ANSWER_START, CONFINEMENT_LINES, OLD_AUTOMATIC_ANSWER_START, confinementLines } from "../src/daemon/messages.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
@@ -1905,7 +1906,7 @@ describe("cli", () => {
         expect(again).not.toBe(pid);
         expect(sw({}, "status").out).toMatch(new RegExp(`^Home: [^\n]*\nRunning \\(pid ${again}\\) [^\n]*, up to 2 agents\n`));
         const starts = () =>
-          readFileSync(record, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { event: string; args: string[] }).filter((l) => l.event === "start");
+          jsonLines<{ event: string; args: string[] }>(record).filter((l) => l.event === "start");
         await until(() => starts().length === 2, "task 1 to resume");
         const log = readFileSync(join(home, "daemon.log"), "utf8");
         expect(log).toMatch(/Task 1: interrupted, will resume/);

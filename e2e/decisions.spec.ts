@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startAttn, type Attn } from "./attn.js";
+import { jsonLines } from "../test/json-lines.js";
 
 // An ask with decisions, answered with clicks in a real browser: the page sends the
 // choices, the daemon composes the answer, and the fake agent is resumed with its sentences.
@@ -58,10 +59,7 @@ function watch(page: Page): string[] {
 const ask = (page: Page, label: string) => page.locator(`[data-ask="${label}"]`);
 /** The prompts the fake agent was given, in order: the first line each run took from its input. */
 const prompts = () =>
-  readFileSync(record, "utf8")
-    .split("\n")
-    .filter((l) => l !== "")
-    .map((l) => JSON.parse(l) as { event: string; text?: string })
+  jsonLines<{ event: string; text?: string }>(record)
     .filter((l) => l.event === "prompt")
     .map((l) => l.text!);
 
