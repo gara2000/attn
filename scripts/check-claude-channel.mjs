@@ -254,6 +254,77 @@ async function pausedAndResumed() {
   return { t, reply };
 }
 
+// Run 6, through the channel module: a renewal as the daemon does it for a lead (task 224). A first
+// process takes a turn with one appended text; a second resumes the session with another, compacts it
+// with `Channel.compact`, and writes a question once the compaction's result is read.
+async function compacted() {
+  const session = randomUUID();
+  const t = { sessions: new Set() };
+  const first = start("--session-id", session, "--append-system-prompt", "The codeword is ZEBRA-17.");
+  let firstResult;
+  const firstOver = new Promise((resolve) => (firstResult = resolve));
+  onLines(first.child, (m) => m.type === "result" && firstResult());
+  first.child.stdin.on("error", () => undefined);
+  first.child.stdin.write(userLine("Remember: the fruit is MANGO. Reply with the single word OK.", randomUUID()));
+  await Promise.race([firstOver, first.exited]);
+  first.child.stdin.end();
+  await first.exited;
+
+  const second = start("--append-system-prompt", "The codeword is ZEBRA-99.", "--resume", session);
+  let ended;
+  const over = new Promise((resolve) => (ended = resolve));
+  const channel = openChannel({ input: second.child.stdin, output: second.child.stdout }, logFd, (r) => {
+    t.result = Date.now();
+    t.pending = r.pending;
+    ended();
+  });
+  onLines(second.child, (m) => {
+    if (typeof m.session_id === "string") t.sessions.add(m.session_id);
+    if (m.type === "system" && m.subtype === "compact_boundary") t.boundary = m.compact_metadata;
+    if (m.type === "user" && m.isSynthetic === true && typeof m.message?.content === "string") t.summary = m.message.content;
+    if (m.type === "result" && m.local_command === "compact") t.compactResult = m;
+    else if (m.type === "result") {
+      t.turns = m.num_turns;
+      t.reply = typeof m.result === "string" ? m.result : "";
+    }
+  });
+  t.asked = channel.compact("Start the summary with the line STEERED-OK, and keep the fruit.", (outcome) => {
+    t.outcome = outcome;
+    channel.send("Without tools, reply with two words separated by a space: the fruit, then the codeword your system prompt gives.", () => (t.taken = Date.now()));
+  });
+  await Promise.race([over, second.exited]);
+  await second.exited;
+  channel.release();
+  t.session = session;
+  return t;
+}
+
+// Run 7, through the channel module: a compaction that fails, on a session with nothing to compact,
+// then a line written once its result is read.
+async function compactionFails() {
+  const t = {};
+  const { child, exited } = start("--session-id", randomUUID());
+  let ended;
+  const over = new Promise((resolve) => (ended = resolve));
+  const channel = openChannel({ input: child.stdin, output: child.stdout }, logFd, () => {
+    t.result = Date.now();
+    ended();
+  });
+  onLines(child, (m) => {
+    if (m.type === "system" && m.subtype === "compact_boundary") t.boundary = true;
+    if (m.type === "result" && m.local_command === "compact") t.compactResult = m;
+    else if (m.type === "result") t.reply = typeof m.result === "string" ? m.result : "";
+  });
+  channel.compact("Keep everything.", (outcome) => {
+    t.outcome = outcome;
+    channel.send("Reply with the single word AFTER.", () => (t.taken = Date.now()));
+  });
+  await Promise.race([over, exited]);
+  await exited;
+  channel.release();
+  return t;
+}
+
 let version = "unknown version";
 try {
   version = execFileSync(bin, ["--version"], { encoding: "utf8" }).trim();
@@ -279,6 +350,8 @@ const two = await afterTheTurn();
 const three = await interrupted();
 const four = await interruptAfterTheTurn();
 const five = await pausedAndResumed();
+const six = await compacted();
+const seven = await compactionFails();
 const confined = await checkConfinement({ bin, model, log: (chunk) => writeSync(logFd, chunk) });
 closeSync(logFd);
 
@@ -352,6 +425,31 @@ const facts = [
       five.t.firstSize > 0 &&
       five.t.secondSize > five.t.firstSize,
     `main-thread replies: ${shape.replies}, with the three counts: ${shape.wellFormed}, size at the end of the first process: ${five.t.firstSize ?? "none"}, of the resumed one: ${five.t.secondSize ?? "none"}`,
+  ],
+  [
+    "A line `/compact <instructions>` compacts the conversation as the instructions say: a `compact_boundary` line (trigger manual, with `pre_tokens` and `post_tokens`), then a result line of no turn (`num_turns` 0, `local_command` \"compact\") that does not end the turn",
+    six.boundary?.trigger === "manual" &&
+      six.boundary.pre_tokens > 0 &&
+      six.boundary.post_tokens > 0 &&
+      six.compactResult?.num_turns === 0 &&
+      "pre" in (six.outcome ?? {}) &&
+      /STEERED-OK/.test(six.summary ?? ""),
+    `boundary: ${JSON.stringify(six.boundary ? { trigger: six.boundary.trigger, pre_tokens: six.boundary.pre_tokens, post_tokens: six.boundary.post_tokens } : null)}, its result: ${JSON.stringify(six.compactResult ? { num_turns: six.compactResult.num_turns, local_command: six.compactResult.local_command, is_error: six.compactResult.is_error } : null)}, summary steered: ${/STEERED-OK/.test(six.summary ?? "")}`,
+  ],
+  [
+    "The session id stays the same through the compaction",
+    six.sessions.size === 1 && six.sessions.has(six.session),
+    `session ids seen: ${six.sessions.size}, the one resumed: ${six.sessions.has(six.session)}`,
+  ],
+  [
+    "A line written once the compaction's result is read takes a normal turn, ending on its own result, with the appended instruction text of this start, not the first one's",
+    six.taken !== undefined && six.turns >= 1 && six.pending === 0 && /MANGO/i.test(six.reply ?? "") && /ZEBRA-99/.test(six.reply ?? ""),
+    `taken: ${six.taken !== undefined}, its result's num_turns: ${six.turns}, left: ${six.pending}, reply: ${JSON.stringify((six.reply ?? "").slice(0, 60))}`,
+  ],
+  [
+    "A compaction with nothing to compact fails: no `compact_boundary`, a `<synthetic>` reply with the error, the same result line; a line written after it still takes a turn",
+    seven.boundary !== true && typeof seven.outcome?.error === "string" && seven.compactResult?.num_turns === 0 && seven.taken !== undefined && /AFTER/i.test(seven.reply ?? ""),
+    `outcome: ${JSON.stringify(seven.outcome ?? null)}, its result: ${JSON.stringify(seven.compactResult ? { num_turns: seven.compactResult.num_turns, is_error: seven.compactResult.is_error } : null)}, reply after it: ${JSON.stringify((seven.reply ?? "").slice(0, 30))}`,
   ],
   [
     "`claude auth status` prints JSON with a boolean `loggedIn` and `claude --version` starts with the version (what `attn doctor` reads)",

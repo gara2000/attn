@@ -14,11 +14,13 @@ import {
   listOpenAsks,
   openDatabase,
   requestPause,
+  retryTask,
+  tellTask,
   setSetting,
   waitsForLead,
 } from "../src/core/index.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
-import { AUTOMATIC_ANSWER_START, conversationLimitLine, conversationLimitParagraph, leadAnswerPrompt, resumePrompt } from "../src/daemon/messages.js";
+import { AUTOMATIC_ANSWER_START, RENEWAL_INSTRUCTIONS, conversationLimitLine, conversationLimitParagraph, leadAnswerPrompt, renewalFailedLine, renewedLine, renewedParagraph, resumePrompt } from "../src/daemon/messages.js";
 import { askTitle } from "../src/daemon/notify.js";
 import { RUN_HOME } from "./run-home.js";
 import { removeHome } from "./remove-home.js";
@@ -286,6 +288,109 @@ describe("a lead at its conversation's limit, with the daemon (task 223)", () =>
     expect(session(3)).toBeDefined();
     expect(session(5)).toBe(session(3));
     await until(() => JSON.stringify(kept()) === JSON.stringify([{ id: 1, tokens: 66_000 }, { id: 2, tokens: null }]), "the lead's size after run 5");
+  });
+});
+
+describe("a lead renewed at its conversation's limit, with the daemon (task 224)", () => {
+  const answers = (text: string) => ({
+    calls: [{ name: "answer_task", arguments: { task: 2, text } }],
+    ask: "waiting for #2",
+    askKind: "waiting",
+  });
+  // The lead scopes (its doc Brief written), its slice asks, the lead is woken and told it is over
+  // the limit, the slice asks again, the lead is woken again: run 5 is the one that renews.
+  const runs = (fifth: object, more: object[] = []) => [
+    { ...SCOPED, calls: [{ name: "doc_write", arguments: { title: "Brief", body: "what was agreed" } }, ...SCOPED.calls], size: 60_000 },
+    { ask: "Tabs or spaces?" },
+    { ...answers("Spaces."), size: 65_000 },
+    { ask: "And the width?" },
+    { ...answers("80 columns."), size: 30_000, ...fifth },
+    ...more,
+  ];
+  const marks = () => inDb((db) => db.prepare("SELECT conversation_tokens AS tokens, limit_told_at AS told FROM tasks WHERE id = 1").get()) as { tokens: number | null; told: string | null };
+  const systemLines = () => inDb((db) => listConversation(db, 1).filter((m) => m.kind === "system").map((m) => m.body));
+  const eventsOf = (run: number) => records().filter((r) => r.run === run && ["compact", "prompt", "message"].includes(r.event));
+  const argsOf = (run: number) => records().find((r) => r.event === "start" && r.run === run)!.args!;
+  const briefNumber = () => inDb((db) => (db.prepare("SELECT id FROM docs WHERE task_id = 1 AND title = 'Brief'").get() as { id: number }).id);
+  const waitingAnswer = (n: number) => inDb((db) => listAsksForTask(db, 1).filter((a) => a.kind === "waiting")[n]!.answer!);
+  beforeEach(() => inDb((db) => setSetting(db, "lead.conversation-limit", "50000", { level: "user" })));
+
+  it("writes /compact first at the wake after the told run, then the wake text saying so, on the same session", async () => {
+    await start(runs({ compact: { pre: 65_000, post: 9_000 } }, [{ sleepMs: 60_000 }]));
+    await until(ended(5), "the renewed run");
+    // Run 3 was told, and did not compact.
+    expect(eventsOf(3).map((e) => e.event)).toEqual(["prompt"]);
+    const [compact, prompt, ...rest] = eventsOf(5);
+    expect(compact).toMatchObject({ event: "compact", text: `/compact ${RENEWAL_INSTRUCTIONS}` });
+    expect(prompt!.event).toBe("prompt");
+    expect(rest).toEqual([]);
+    // The wake text: renewed first, naming the Brief, then the events as usual, told once.
+    const woken = resumePrompt("waiting for #2", waitingAnswer(1));
+    expect(prompt!.text).toBe(`${renewedParagraph(briefNumber())}\n\n${woken}`);
+    expect(prompt!.text).toContain(`read your doc \`Brief\` (doc ${briefNumber()})`);
+    expect(prompt!.text).toContain("Event 1 of 1. default#2 (Add a tag) asked, kind `question` (ask 2-2):\n\nAnd the width?");
+    expect(prompt!.text).not.toContain("Tabs or spaces?");
+    // The same session, resumed; no --autocompact.
+    const resumed = (run: number) => argsOf(run)[argsOf(run).indexOf("--resume") + 1];
+    expect(resumed(5)).toBe(resumed(3));
+    expect(argsOf(5)).not.toContain("--autocompact");
+    // The line in its conversation; the mark cleared; the size its run's last.
+    expect(systemLines()).toContain(renewedLine({ pre: 65_000, post: 9_000 }));
+    await until(() => marks().tokens === 30_000, "the size of the renewed run");
+    expect(marks().told).toBeNull();
+    expect(lines.some((l) => l.includes("Task 1: its conversation was renewed, from 65000 tokens to 9000"))).toBe(true);
+    // The log holds the compaction's lines, before the turn's.
+    const log = readFileSync(join(home, "logs", "task-1.log"), "utf8");
+    expect(log.indexOf('"subtype":"compact_boundary"')).toBeGreaterThan(-1);
+    expect(log.indexOf('"local_command":"compact"')).toBeLessThan(log.lastIndexOf("fake agent output (run 5)"));
+  });
+
+  it("a failed compaction wakes the lead with its events all the same, says so, and the next wake tries again", async () => {
+    await start(
+      runs({ compactFails: "Error: No messages to compact" }, [{ ask: "And the font?" }, { ...answers("Mono."), compact: { pre: 40_000, post: 8_000 } }, { sleepMs: 60_000 }]),
+    );
+    await until(ended(5), "the run whose renewal failed");
+    const [compact, prompt] = eventsOf(5);
+    expect(compact!.event).toBe("compact");
+    expect(prompt!.text).toBe(resumePrompt("waiting for #2", waitingAnswer(1)));
+    expect(prompt!.text).toContain("And the width?");
+    expect(systemLines()).toContain(renewalFailedLine("Error: No messages to compact"));
+    expect(marks().told).not.toBeNull();
+    await until(ended(7), "the next wake");
+    expect(eventsOf(7).map((e) => e.event)).toEqual(["compact", "prompt"]);
+    expect(eventsOf(7)[1]!.text).toContain("And the font?");
+    expect(systemLines()).toContain(renewedLine({ pre: 40_000, post: 8_000 }));
+    await until(() => marks().told === null, "the mark cleared");
+  });
+
+  it("a run that ends in its compaction fails as any run that ends without asking; its retry carries the events", async () => {
+    await start(runs({ compactExit: 1 }, [{ ...answers("80 columns."), compact: { pre: 65_000, post: 9_000 } }, { sleepMs: 60_000 }]));
+    await until(() => inDb((db) => getTask(db, 1).state) === "failed", "the lead to fail");
+    expect(eventsOf(5).map((e) => e.event)).toEqual(["compact"]);
+    expect(marks().told).not.toBeNull();
+    inDb((db) => retryTask(db, 1));
+    await until(ended(6), "the retry");
+    const events = eventsOf(6);
+    expect(events.map((e) => e.event)).toEqual(["compact", "prompt"]);
+    expect(events[1]!.text).toContain("And the width?");
+    expect(systemLines()).toContain(renewedLine({ pre: 65_000, post: 9_000 }));
+  });
+
+  it("is not renewed when the developer answers its waiting ask themselves", async () => {
+    // Told at its first wake, the lead passes the slice's ask on and waits: nothing wakes it but the developer.
+    await start([
+      ...runs({}).slice(0, 2),
+      { calls: [{ name: "pass_to_developer", arguments: { task: 2, recommendation: "Spaces." } }], ask: "waiting for #2", askKind: "waiting", size: 65_000 },
+      { ask: "waiting for #2", askKind: "waiting" },
+    ]);
+    await until(() => inDb((db) => getTask(db, 1).state === "attention" && listAsksForTask(db, 1).filter((a) => a.kind === "waiting").length === 2), "the told lead to wait");
+    expect(marks().told).not.toBeNull();
+    inDb((db) => tellTask(db, 1, "Carry on."));
+    await until(ended(4), "the lead's run on the developer's answer");
+    expect(eventsOf(4).map((e) => e.event)).toEqual(["prompt"]);
+    expect(eventsOf(4)[0]!.text).toContain("Carry on.");
+    expect(records().some((r) => r.event === "compact")).toBe(false);
+    expect(marks().told).not.toBeNull();
   });
 });
 
