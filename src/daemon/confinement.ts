@@ -189,6 +189,13 @@ export function cacheVariables(agentCache: string): Record<string, string> {
   };
 }
 
+/**
+ * Node's built-in fetch ignores HTTPS_PROXY unless this is set, and a confined agent's DNS
+ * is denied, so `fetch('https://api.github.com')` fails with ENOTFOUND although the host is allowed.
+ * Set in a confined agent's environment only, so that Node clients reach the sandbox's proxy.
+ */
+export const NODE_PROXY_VARIABLES: Record<string, string> = { NODE_USE_ENV_PROXY: "1" };
+
 function unique(paths: string[]): string[] {
   return [...new Set(paths)];
 }

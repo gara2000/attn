@@ -117,6 +117,7 @@ note("start", {
   settings,
   ghToken: process.env.GH_TOKEN ?? null,
   // The package tools' cache variables as the run got them, each or null (decision 30).
+  nodeEnvProxy: process.env.NODE_USE_ENV_PROXY ?? null,
   caches: Object.fromEntries(
     ["npm_config_cache", "UV_CACHE_DIR", "PIP_CACHE_DIR", "GOPATH", "GOMODCACHE", "GOCACHE", "GEM_SPEC_CACHE", "XDG_CACHE_HOME"].map((k) => [k, process.env[k] ?? null]),
   ),
