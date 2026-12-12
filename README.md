@@ -840,6 +840,7 @@ Attn never retries by itself.
 What stays readable outside the worktree is worked out by the daemon at each launch: the toolchains on your `PATH`, what SSH needs for the remote (`known_hosts`, your keys' `.pub` files, `~/.ssh/config`), your signing key's `.pub`, `gh`'s configuration, and the agents' own package cache (below).
 Never readable: your private keys, the keychain, `~/.attn`, `~/.claude`, your other projects.
 The hosts reached are `github.com` and GitHub's other hosts, `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`, `proxy.golang.org` and `sum.golang.org`, `rubygems.org` and `index.rubygems.org`, and crates.io's three; anything else is refused.
+Over TLS, a confined command trusts the certificates your own shell trusts: on macOS it may ask the system's trust service (and only that one), so `/usr/bin/curl` and `/usr/bin/python3` reach a host you added as they do outside the sandbox.
 Only attn's own tools are given to the agent, not your MCP servers.
 Neither a repository's `.mcp.json` nor your other servers are loaded for a confined agent (`--strict-mcp-config`), so an agent cannot add a server for itself by writing a file.
 To give confined agents one of your own servers, name it in `permissions.mcp-servers` ([settings](#settings)): only those you name are passed, beside attn's.

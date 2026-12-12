@@ -58,6 +58,7 @@ describe("the confined settings (doc 158, section 3)", () => {
           allowLocalBinding: true,
           allowUnixSockets: ["/private/tmp/com.apple.launchd.x/Listeners"],
           allowedDomains: [...BUILT_IN_HOSTS],
+          allowMachLookup: ["com.apple.TrustEvaluationAgent"],
         },
         filesystem: {
           allowWrite: ["~/.attn/agent-cache", "~/.attn/runs/task-7.home"],
@@ -214,6 +215,11 @@ describe("what the person adds (permissions.hosts, .read, .write)", () => {
     expect(s.sandbox.filesystem).toEqual(confinedSettings(machine()).sandbox.filesystem);
   });
 
+  it("adds no Mach service: the trust service alone, whatever the person listed (business#190)", () => {
+    const s = confinedSettings(machine(), { hosts: ["com.apple.sysmond"], read: ["com.apple.sysmond"], write: [] });
+    expect(s.sandbox.network.allowMachLookup).toEqual(["com.apple.TrustEvaluationAgent"]);
+  });
+
   it("still lets the person share a cache of their own by typing it (permissions.write ~/.npm)", () => {
     const s = confinedSettings(machine(), { hosts: [], read: [], write: ["~/.npm"] });
     expect(s.sandbox.filesystem.allowWrite).toContain("~/.npm");
@@ -253,6 +259,13 @@ describe("the settings string (m9)", () => {
     for (const bad of ["", "  ", "settings.json", "null", "{}", '{"sandbox":{"enabled":true}}', JSON.stringify({ ...s, permissions: {} })]) {
       expect(() => settingsText(bad), bad).toThrow(ConfinementError);
     }
+  });
+
+  it("does not require the trust service's Mach lookup, which only widens what TLS trusts", () => {
+    const s = confinedSettings(machine());
+    const { allowMachLookup: _, ...network } = s.sandbox.network;
+    const without = { ...s, sandbox: { ...s.sandbox, network } };
+    expect(JSON.parse(settingsText(without))).toEqual(without);
   });
 });
 

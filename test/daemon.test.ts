@@ -4671,6 +4671,7 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
           allowLocalBinding: true,
           allowUnixSockets: ["/tmp/attn-test-agent.sock"],
           allowedDomains: [...BUILT_IN_HOSTS],
+          allowMachLookup: ["com.apple.TrustEvaluationAgent"],
         },
         filesystem: { allowWrite: expect.any(Array), allowRead: expect.any(Array) },
       },
