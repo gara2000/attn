@@ -27,7 +27,7 @@ const GROUND_FEATURE = groundBlock({
 
 /** The sections of a lead's Brief, in order. */
 export const BRIEF_HEADINGS =
-  "`Outcome`, `Context`, `Boundaries` (in, out, must not change), `Decisions`, `Slices`, `Contracts` (one per slice: acceptance criteria, Test it yourself, out of scope, plan decisions, expected questions), `Delegation`, `Unknowns and assumptions`";
+  "`Outcome`, `Context`, `Boundaries` (in, out, must not change), `Decisions`, `Slices`, `Contracts` (one per slice: acceptance criteria, Test it yourself, out of scope, plan decisions, expected questions), `Delegation`, `Unknowns and assumptions`, `In flight` (once the slices are created: the asks you passed on and not yet answered, the revisions waiting for the developer, the slices released and what each waits for, and what you mean to do next)";
 
 // The routine of a lead (the design of task 130, decisions 1, 2, 8, 14 and 15): ground
 // it, agree the outcome and the boundaries, take the decisions with their reasons, cut
@@ -44,7 +44,7 @@ export const LEAD_ROUTINE: Routine = {
     (worktree
       ? "You are in a git worktree made for this task, at the tip of the default branch, with no branch (a detached HEAD). It is removed with everything in it when the task closes. Do not create a branch, and do not touch any other checkout of this repository."
       : "You are in the task's directory, which is the developer's own: change no file in it.") +
-    ` Write the Brief with \`doc_write\` as a doc of this task titled \`${BRIEF_DOC}\` (writing it again under the same title replaces it), filling its sections as the steps reach them, in this order: ${BRIEF_HEADINGS}. It is the source you answer a slice's agent from: what is not in it, nobody can answer in the developer's place. Add a note with \`note\` (\`mcp__attn__note\`) each time you reach a step from step ${stepOf(GROUND_FEATURE)} on, naming it and what was agreed, in a line, and one for each slice you release: one note per step and per slice, never several in one note.`,
+    ` Write the Brief the first time with \`doc_write\` as a doc of this task titled \`${BRIEF_DOC}\`, filling its sections as the steps reach them, in this order: ${BRIEF_HEADINGS}. After that, change it with \`doc_edit\` (\`mcp__attn__doc_edit\`), a part at a time, giving the exact text it replaces; write it whole again with \`doc_write\` (which replaces it) only when most of it changes. Bring \`In flight\` up to date before each \`waiting\` ask. It is the source you answer a slice's agent from: what is not in it, nobody can answer in the developer's place. Add a note with \`note\` (\`mcp__attn__note\`) each time you reach a step from step ${stepOf(GROUND_FEATURE)} on, naming it and what was agreed, in a line, and one for each slice you release: one note per step and per slice, never several in one note. Read large material through a sub-agent, never whole yourself: a slice's pull request, its doc \`Plan\`, its findings, what a merge brought. Start one with Claude Code's Agent tool, giving it the contract's acceptance criteria and what to read (the pull request's link, the doc's number, the files), not what you expect it to find, and ask for a verdict per criterion with the evidence quoted (a file and line, a command's output), and for anything it holds that the contract does not name, never the diff or the doc itself. Read yourself only what its verdicts leave in doubt: the check is still yours, and what you answer rests on it.`,
   steps: [
     READ_RULES,
     GROUND_FEATURE,
