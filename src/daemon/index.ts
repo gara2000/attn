@@ -605,6 +605,17 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             ? "resumed after a pause"
             : "retry, session resumed"
           : `session ${task.sessionId}`;
+    // The permission level (ADR 0013, m4, m6): the one recorded at the task's first start;
+    // full for a run that continues a session started before levels were recorded; else,
+    // this being its first start, the setting's, recorded now for every later run.
+    // Recorded before the first wait, in the claim's tick: a task Doing with no level reads
+    // as started before confinement. Recorded again below if its repository is learnt.
+    const first = task.permissions === null && !continues;
+    const firstLevel = () => settingValue(db, "permissions", { task }, settingVariables(process.env)).value as PermissionLevel;
+    if (first) {
+      task.permissions = firstLevel();
+      recordPermissions(db, task.id, task.permissions);
+    }
     // The task's GitHub repository, learnt from origin's address at each run's start,
     // before its settings are read, so a repository's values act from its first start.
     // Recorded when found; a directory with no GitHub remote keeps what was recorded.
@@ -618,22 +629,16 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         recordRepository(db, task.id, name);
         task.repository = name;
         say(`Task ${task.id}: repository ${name}`);
+        if (first) {
+          task.permissions = firstLevel();
+          recordPermissions(db, task.id, task.permissions, { firstStart: true });
+        }
       }
     }
     // Worked out at each run's start from the store (settingValue's order), ATTN_MODEL
     // replacing the user's stored model: a value set since acts with no restart.
     const model = settingValue(db, "model", { task }, settingVariables(process.env)).value as string | null;
-    // The permission level (ADR 0013, m4, m6): the one recorded at the task's first start;
-    // full for a run that continues a session started before levels were recorded; else,
-    // this being its first start, the setting's, recorded now for every later run.
-    let level: PermissionLevel;
-    if (task.permissions !== null) level = task.permissions;
-    else if (continues) level = "full";
-    else {
-      level = settingValue(db, "permissions", { task }, settingVariables(process.env)).value as PermissionLevel;
-      recordPermissions(db, task.id, level);
-      task.permissions = level;
-    }
+    const level: PermissionLevel = task.permissions ?? "full";
     const messages = kept.length > 0 ? `, with ${kept.length} message(s)` : "";
     say(`Task ${task.id}: doing (${how}${messages}) in ${dir}${model ? ` on model ${model}` : ""}`);
     if (!isDirectory(dir)) {

@@ -1883,9 +1883,17 @@ export function recordWorktree(db: DatabaseSync, id: number, worktree: string, b
 
 // Record the GitHub repository the daemon found the task's directory in (`owner/repo`,
 // in lower case: `repositoryName` in settings.ts).
-/** Record the permission level a task's first start runs at; never changed after. */
-export function recordPermissions(db: DatabaseSync, id: number, level: "confined" | "full"): void {
-  db.prepare("UPDATE tasks SET permissions = ? WHERE id = ? AND permissions IS NULL").run(level, id);
+/**
+ * Record the permission level a task's first start runs at; never changed after, except
+ * by that first start itself (`firstStart`), once it has learnt the task's repository.
+ */
+export function recordPermissions(
+  db: DatabaseSync,
+  id: number,
+  level: "confined" | "full",
+  { firstStart = false }: { firstStart?: boolean } = {},
+): void {
+  db.prepare(`UPDATE tasks SET permissions = ? WHERE id = ?${firstStart ? "" : " AND permissions IS NULL"}`).run(level, id);
 }
 
 export function recordRepository(db: DatabaseSync, id: number, repository: string): void {

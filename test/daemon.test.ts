@@ -32,6 +32,7 @@ import {
   getTask,
   type SettingPlace,
 } from "../src/core/index.js";
+import { permissionsText, taskPermissions } from "../src/core/settings.js";
 import { NO_ASK_RETRIES, SANDBOX_UNAVAILABLE_REASON, startDaemon, type Daemon } from "../src/daemon/index.js";
 import { BUILT_IN_HOSTS, cacheVariables } from "../src/daemon/confinement.js";
 import { daemonsDir, readEntry } from "../src/daemon/registry.js";
@@ -1117,6 +1118,7 @@ describe("daemon and git worktrees", () => {
         addProject(db, "demo");
         setSetting(db, "model", "sonnet", { level: "project", project: "demo" });
         setSetting(db, "model", "opus", { level: "repository", repository: "acme/demo" });
+        setSetting(db, "permissions", "full", { level: "repository", repository: "acme/demo" }, { confirmed: true });
         createTask(db, "one", repo, "investigator", undefined, "ready", "demo");
         createTask(db, "two", plain, "investigator", undefined, "ready", "demo");
       });
@@ -1131,6 +1133,9 @@ describe("daemon and git worktrees", () => {
     expect(lines.some((l) => l.endsWith("Task 1: repository acme/demo"))).toBe(true);
     expect(lines.some((l) => l.includes("Task 1: doing") && l.endsWith(" on model opus"))).toBe(true);
     expect(lines.some((l) => l.includes("Task 2: doing") && l.endsWith(" on model sonnet"))).toBe(true);
+    // Its permission level too: recorded at its first start, the repository's.
+    expect(withDb((db) => getTask(db, 1).permissions)).toBe("full");
+    expect(withDb((db) => getTask(db, 2).permissions)).toBe("confined");
   });
 
   describe("worktree.base: the branch a repository's tasks start from", () => {
@@ -4936,6 +4941,32 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     const [one, two] = starts();
     expect(one!.args).not.toContain("--settings");
     expect(two!.args).toContain("--settings");
+  });
+
+  it("says a task being started is at the level it starts with, never started before confinement, while git answers", async () => {
+    // The level is recorded once the task's repository is known, which waits on git: slowed
+    // here until released, as on a machine under load, the claimed task is Doing meanwhile.
+    const bin = join(home, "bin");
+    const release = join(home, "release-git");
+    mkdirSync(bin);
+    const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nwhile [ ! -e '${release}' ]; do sleep 0.02; done\nexec '${realGit}' "$@"\n`, { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      runs({ ask: "q" });
+      addTask("x");
+      await start();
+      await until(() => stateOf(1).state === "doing", "task 1 to be claimed");
+      const shown = withDb((db) => permissionsText(taskPermissions(db, getTask(db, 1))));
+      writeFileSync(release, "");
+      expect(shown).toBe("confined");
+      await until(waitingOn(1, 1), "task 1 to ask");
+      expect(permissionsOf(1)).toBe("confined");
+    } finally {
+      writeFileSync(release, "");
+      process.env.PATH = path;
+    }
   });
 
   it("runs a task that started before confinement, with no level recorded, at full permissions", async () => {
