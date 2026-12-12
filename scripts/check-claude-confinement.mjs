@@ -30,8 +30,7 @@ const run = (program, args, options = {}) =>
   );
 const read = (path) => (existsSync(path) ? readFileSync(path, "utf8").trim() : undefined);
 
-/** Claude Code's sessions directory, where each project's is named after its path with every character but letters and digits as `-`. */
-const projectsDir = () => join(homedir(), ".claude", "projects");
+/** Claude Code names each project's sessions directory after its path, every character but letters and digits as `-`. */
 const projectName = (path) => path.replace(/[^A-Za-z0-9]/g, "-");
 
 /**
@@ -103,6 +102,23 @@ function privateKeys(home) {
 }
 
 /**
+ * Removes Claude Code's sessions of a scratch directory: every directory of its sessions
+ * area named after the path (a linked worktree's are named after its main checkout, so
+ * after a path inside the scratch area) is ours, the scratch name being random.
+ */
+export function removeSessions(scratch, home = homedir()) {
+  const ours = projectName(scratch);
+  const dir = join(home, ".claude", "projects");
+  try {
+    for (const name of readdirSync(dir)) {
+      if (name === ours || name.startsWith(`${ours}-`)) rmSync(join(dir, name), { recursive: true, force: true });
+    }
+  } catch {
+    // No sessions directory: nothing to remove.
+  }
+}
+
+/**
  * Runs the confined agent and judges each fact. Returns `[fact, outcome, seen]` triples,
  * the outcome `true` (holds), `false` (does not hold) or `"skipped"`.
  */
@@ -112,16 +128,7 @@ export async function checkConfinement({ bin, model, log = () => undefined }) {
   const wt = join(scratch, "wt");
   const cleanUp = () => {
     rmSync(scratch, { recursive: true, force: true });
-    // Claude Code names a linked worktree's sessions after its main checkout: every
-    // directory named after a path in the scratch area (its name is random) is ours.
-    const ours = projectName(scratch);
-    try {
-      for (const name of readdirSync(projectsDir())) {
-        if (name === ours || name.startsWith(`${ours}-`)) rmSync(join(projectsDir(), name), { recursive: true, force: true });
-      }
-    } catch {
-      // No sessions directory: nothing to remove.
-    }
+    removeSessions(scratch);
   };
   const onSignal = () => {
     cleanUp();
