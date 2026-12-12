@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useSearchParams } from "react-router";
 import {
+  asksQuery,
   projectsQuery,
   tasksQuery,
   typesQuery,
@@ -236,9 +237,17 @@ export function byType(tasks: TaskCard[], type: string | undefined): TaskCard[] 
   return tasks.filter((t) => t.type === type);
 }
 
+/** How many asks and paused tasks wait for the developer in each project: the Attention screen's queue, counted per project. */
+function waitingByProject(asks: { project: string }[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const ask of asks) counts.set(ask.project, (counts.get(ask.project) ?? 0) + 1);
+  return counts;
+}
+
 function Controls(props: {
   projects: ProjectSummary[];
   project: string | undefined;
+  waiting: Map<string, number>;
   types: TaskTypeSummary[];
   type: string | undefined;
   showClosed: boolean;
@@ -264,7 +273,7 @@ function Controls(props: {
           <option value="">All projects</option>
           {names.map((name) => (
             <option key={name} value={name}>
-              {name}
+              {(props.waiting.get(name) ?? 0) > 0 ? `${name} (${props.waiting.get(name)})` : name}
             </option>
           ))}
         </select>
@@ -312,6 +321,8 @@ export function BoardView() {
     });
 
   const projects = useQuery(projectsQuery);
+  // What waits for the developer in each project, beside its name in the Project choice.
+  const asks = useQuery(asksQuery);
   const tasks = useQuery({ ...tasksQuery({ project, closed: showClosed }), placeholderData: keepPreviousData });
   const now = useNow();
   const [creating, setCreating] = useState(false);
@@ -341,6 +352,7 @@ export function BoardView() {
       <Controls
         projects={projects.data ?? []}
         project={project}
+        waiting={waitingByProject(asks.data ?? [])}
         types={types.data ?? []}
         type={type}
         showClosed={showClosed}
