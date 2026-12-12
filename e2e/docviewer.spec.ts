@@ -35,6 +35,11 @@ function watch(page: Page): string[] {
 
 const viewer = (page: Page) => page.locator("dialog[data-viewer]");
 const scrollY = (page: Page) => page.evaluate(() => window.scrollY);
+/** The page's scroll offset may differ by a rounded pixel from the one set: layout under load shifts it. */
+const SCROLL_SLACK = 1;
+/** Waits for the page to be at `y`, within the slack, returning where it is. */
+const expectScrollNear = async (page: Page, y: number, message?: string) =>
+  expect.poll(() => scrollY(page).then((now) => (Math.abs(now - y) <= SCROLL_SLACK ? y : now)), { message }).toBe(y);
 
 /** The task page, waiting on its ask, scrolled down part of the way. */
 async function openTask(page: Page): Promise<number> {
@@ -43,8 +48,17 @@ async function openTask(page: Page): Promise<number> {
   await expect(page.locator("[data-box]")).toBeVisible({ timeout: 30_000 });
   // The long description, clipped once the task has asked, opened whole so that the page is tall.
   await page.getByRole("region", { name: "Description" }).getByRole("button", { name: "Show all" }).click();
-  await page.evaluate(() => window.scrollTo(0, 900));
-  await expect.poll(() => scrollY(page)).toBe(900);
+  // No scroll anchoring: a late layout change above (the description measured again, a refresh) must not move the offset set here.
+  await page.evaluate(() => { document.documentElement.style.overflowAnchor = "none"; document.body.style.overflowAnchor = "none"; });
+  await page.evaluate(() => document.fonts.ready);
+  // The page is tall enough once the whole description is laid out; scroll only then, again if it moved.
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(2500);
+  await expect
+    .poll(async () => {
+      await page.evaluate(() => window.scrollTo(0, 900));
+      return Math.abs((await scrollY(page)) - 900) <= SCROLL_SLACK;
+    })
+    .toBe(true);
   return 900;
 }
 
@@ -65,7 +79,7 @@ test("a doc of the list opens over the page, its header in view at the end of a 
   await viewer(page).getByRole("button", { name: "Close" }).click();
   await expect(viewer(page)).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`/tasks/${id}$`));
-  expect(await scrollY(page)).toBe(y);
+  await expectScrollNear(page, y);
   // Focus goes back to the link that opened it.
   expect(await page.evaluate(() => document.activeElement?.textContent)).toBe("Plan");
   expect(problems).toEqual([]);
@@ -85,7 +99,7 @@ test("Escape, a click outside and Back each close it, the page where it was", as
     await close();
     await expect(viewer(page), how).toBeHidden();
     await expect(page, how).toHaveURL(new RegExp(`/tasks/${id}$`));
-    expect(await scrollY(page), how).toBe(y);
+    await expectScrollNear(page, y, how);
   }
 });
 
