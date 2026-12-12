@@ -46,6 +46,8 @@ import {
   pauseTask,
   readyTask,
   readyTaskForAgent,
+  recordConversationSize,
+  setSetting,
   recordPullRequestStatus,
   registerPullRequest,
   requestPause,
@@ -66,9 +68,9 @@ import {
   type AskKind,
   type LeadEvent,
 } from "../src/core/index.js";
-import { AUTOMATIC_ANSWER_START, isAutomaticAnswer, leadAnswerPrompt, leadWakeAnswer } from "../src/daemon/messages.js";
+import { AUTOMATIC_ANSWER_START, conversationLimitLine, conversationLimitParagraph, isAutomaticAnswer, leadAnswerPrompt, leadWakeAnswer } from "../src/daemon/messages.js";
 import { RUN_HOME } from "./run-home.js";
-import { BEFORE_LEAD } from "./asks.js";
+import { BEFORE_CONVERSATION_SIZE, BEFORE_LEAD } from "./asks.js";
 
 let home: string;
 let work: string;
@@ -570,7 +572,7 @@ describe("the schema step", () => {
     db.close();
 
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 38 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 39 });
     expect(readdirSync(join(home, "backups")).length).toBe(1);
     expect(db.prepare(`SELECT ${columns} FROM messages ORDER BY id`).all()).toEqual(before);
     expect(db.prepare("SELECT count(*) AS n FROM messages WHERE passed_at IS NOT NULL OR recommendation IS NOT NULL OR answered_by IS NOT NULL").get()).toEqual({ n: 0 });
@@ -970,5 +972,102 @@ describe("what wakes a lead", () => {
     tellTask(db, lead, "Look at B again.");
     expect(getTask(db, lead).state).toBe("ready");
     expect(listAsksForTask(db, lead).at(-1)!.answer).toBe("Look at B again.");
+  });
+});
+
+describe("a lead's conversation at its limit (task 223)", () => {
+  const sizeOf = (id: number) =>
+    db.prepare("SELECT conversation_tokens AS tokens, limit_told_at AS told FROM tasks WHERE id = ?").get(id) as { tokens: number | null; told: string | null };
+  /** The lead's last automatic answer, and the system lines of its conversation. */
+  const lastAnswer = (lead: number) => listAsksForTask(db, lead).at(-1)!.answer!;
+  const systemLines = (lead: number) => listConversation(db, lead).filter((m) => m.kind === "system").map((m) => m.body);
+  /** The lead waits and a slice asks; it is woken: what it was told. */
+  function wokenWith(lead: number, slice: number, question = "Tabs or spaces?"): ReturnType<typeof wakeLead> {
+    sliceAsks(lead, slice, "question", question);
+    const woken = wakeLead(db, lead, leadWakeAnswer, conversationLimitLine);
+    expect(woken).toBeDefined();
+    doing(lead);
+    answerTaskForLead(db, lead, slice, "Tabs.");
+    return woken;
+  }
+
+  it("keeps the size of a lead only, the last one given", () => {
+    const { lead, slice } = leadWithSlice();
+    recordConversationSize(db, lead, 120_000);
+    recordConversationSize(db, lead, 130_500);
+    recordConversationSize(db, slice, 99_000);
+    expect(sizeOf(lead)).toEqual({ tokens: 130_500, told: null });
+    expect(sizeOf(slice)).toEqual({ tokens: null, told: null });
+  });
+
+  it("under the limit, or with no size, the answer is the same as before, and nothing is stamped", () => {
+    const { lead, slice } = leadWithSlice();
+    const first = wokenWith(lead, slice);
+    expect(first!.limit).toBeUndefined();
+    expect(lastAnswer(lead)).toBe(leadWakeAnswer(first!.events).trim());
+    recordConversationSize(db, lead, 300_000); // the default limit, not over it
+    const second = wokenWith(lead, slice, "Again?");
+    expect(second!.limit).toBeUndefined();
+    expect(lastAnswer(lead)).toBe(leadWakeAnswer(second!.events).trim());
+    expect(sizeOf(lead).told).toBeNull();
+    expect(systemLines(lead).some((l) => l.includes("lead.conversation-limit"))).toBe(false);
+  });
+
+  it("over the limit, the wake carries the paragraph after the events and a line says it, once", () => {
+    const { lead, slice } = leadWithSlice();
+    setSetting(db, "lead.conversation-limit", "50000", { level: "user" });
+    recordConversationSize(db, lead, 60_000);
+    const woken = wokenWith(lead, slice);
+    const limit = { tokens: 60_000, limit: 50_000 };
+    expect(woken!.limit).toEqual(limit);
+    const text = lastAnswer(lead);
+    expect(text).toBe(`${leadWakeAnswer(woken!.events)}\n\n${conversationLimitParagraph(limit)}`);
+    expect(text.indexOf(conversationLimitParagraph(limit))).toBeGreaterThan(text.indexOf("Event 1 of 1."));
+    expect(text).toContain("Your conversation has reached 60000 tokens, over the limit of 50000");
+    expect(systemLines(lead)).toContain(conversationLimitLine(limit));
+    expect(sizeOf(lead).told).not.toBeNull();
+    // Told once: the next wake, still over the limit, is as before.
+    recordConversationSize(db, lead, 70_000);
+    const next = wokenWith(lead, slice, "Again?");
+    expect(next!.limit).toBeUndefined();
+    expect(lastAnswer(lead)).toBe(leadWakeAnswer(next!.events).trim());
+    expect(systemLines(lead).filter((l) => l.includes("lead.conversation-limit"))).toHaveLength(1);
+  });
+
+  it("reads the limit of the lead's project before the user's", () => {
+    const { lead, slice } = leadWithSlice();
+    setSetting(db, "lead.conversation-limit", "50000", { level: "user" });
+    setSetting(db, "lead.conversation-limit", "100000", { level: "project", project: "default" });
+    recordConversationSize(db, lead, 60_000);
+    expect(wokenWith(lead, slice)!.limit).toBeUndefined();
+  });
+
+  it("stamps the lead told only together with the answer that tells it", () => {
+    const { lead, slice } = leadWithSlice();
+    setSetting(db, "lead.conversation-limit", "50000", { level: "user" });
+    recordConversationSize(db, lead, 60_000);
+    sliceAsks(lead, slice);
+    // An answer that cannot be stored: nothing is stamped, no line written, the events stay untold.
+    expect(() => wakeLead(db, lead, () => "   ", conversationLimitLine)).toThrow();
+    expect(sizeOf(lead).told).toBeNull();
+    expect(systemLines(lead).some((l) => l.includes("lead.conversation-limit"))).toBe(false);
+    expect(leadsToWake(db)).toEqual([lead]);
+    expect(wakeLead(db, lead, leadWakeAnswer, conversationLimitLine)!.limit).toEqual({ tokens: 60_000, limit: 50_000 });
+    expect(sizeOf(lead).told).not.toBeNull();
+  });
+});
+
+describe("the schema step of a lead's conversation size", () => {
+  it("adds the two columns, empty, to every task kept", () => {
+    const { lead, slice } = leadWithSlice();
+    db.exec(BEFORE_CONVERSATION_SIZE);
+    db.close();
+    db = openDatabase();
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 39 });
+    expect(db.prepare("SELECT id, conversation_tokens, limit_told_at FROM tasks ORDER BY id").all()).toEqual([
+      { id: lead, conversation_tokens: null, limit_told_at: null },
+      { id: slice, conversation_tokens: null, limit_told_at: null },
+    ]);
+    expect(() => db.prepare("UPDATE tasks SET conversation_tokens = -1 WHERE id = ?").run(lead)).toThrow();
   });
 });

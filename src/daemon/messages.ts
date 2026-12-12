@@ -1,7 +1,7 @@
 // Every text attn writes to an agent besides its instructions (instructions.ts):
 // the prompts of resumed and retried runs, the answers attn gives itself, and the
 // lines over the developer's messages; and the reason of a dismissal too long to write inline.
-import { commitLink, pullRequestName, type LeadEvent } from "../core/index.js";
+import { commitLink, pullRequestName, type ConversationLimit, type LeadEvent } from "../core/index.js";
 
 /** The prompt of a task's first run: its description, under its title when it has one, which may say what the description does not repeat. */
 export function firstPrompt(task: { title: string | null; description: string }): string {
@@ -173,16 +173,29 @@ It waits for you: answer it with \`answer_task\` or pass it on with \`pass_to_de
 // The answer attn itself gives to a lead's open \`waiting\` ask when tasks it created
 // asked (ADR 0010, decision 10): every event since it was last told, oldest first. Its
 // first line says the developer did not write it.
-export function leadWakeAnswer(events: readonly LeadEvent[]): string {
+// When its conversation is over its limit (`limit`, told once), a last paragraph says
+// so, complete in itself: a running lead may still read the routine of its first run.
+export function leadWakeAnswer(events: readonly LeadEvent[], limit?: ConversationLimit): string {
   const n = events.length;
   const list = events.map((e, i) => `Event ${i + 1} of ${n}. ${leadEventText(e)}`).join("\n\n---\n\n");
-  return `${AUTOMATIC_ANSWER_START} ${n === 1 ? "one event" : `${n} events`} on the tasks you lead since your last turn, oldest first.
+  const answer = `${AUTOMATIC_ANSWER_START} ${n === 1 ? "one event" : `${n} events`} on the tasks you lead since your last turn, oldest first.
 
 ${list}
 
 ---
 
 Handle each in order, as your routine says, then end your turn on \`ask\`, kind \`waiting\`, again.`;
+  return limit === undefined ? answer : `${answer}\n\n${conversationLimitParagraph(limit)}`;
+}
+
+// The paragraph that tells a lead its conversation is over its limit, after the events of its wake.
+export function conversationLimitParagraph({ tokens, limit }: ConversationLimit): string {
+  return `Your conversation has reached ${tokens} tokens, over the limit of ${limit} set for leads (\`lead.conversation-limit\`): at your next wake-up it will be renewed, replaced by a summary of itself, and what the summary drops is lost unless it is written down. You are told this once. In this run: handle the events above as usual; then bring your doc \`Brief\` and its last section, \`In flight\`, up to date with \`doc_edit\`, adding the section if it has none, so that they hold everything that is only in your conversation: what the developer said that the Brief lacks, what you told your slices that still holds, the asks you passed on and not yet answered, the slices released and what each waits for, and what you mean to do next; then end your turn on \`ask\`, kind \`waiting\`, as usual.`;
+}
+
+// The line in a lead's conversation saying it was told so.
+export function conversationLimitLine({ tokens, limit }: ConversationLimit): string {
+  return `Its conversation has reached ${tokens} tokens, over the limit of ${limit} (\`lead.conversation-limit\`): told with this wake-up to write down what is only in its conversation, as it will be renewed at its next wake-up.`;
 }
 
 // The fixed line over each message the developer sent as context (not an answer),

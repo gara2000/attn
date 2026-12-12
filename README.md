@@ -948,6 +948,9 @@ The options:
   When a task first starts, `always` adds "The plan needs approval." after its description in its first prompt, `never` adds "The plan is approved in advance.", and `when-needed` adds nothing.
   The repository's value wins, then the project's, then yours; a description that already says either sentence gets nothing added.
   It is read once, at the task's first start (and again by `task retry --fresh`).
+- `lead.conversation-limit` (for you or a project, the project's wins): the size in tokens, a whole number from 50000 to 1000000, default 300000, past which a lead's conversation is to be renewed.
+  At the end of each run of a lead, attn keeps the size of its conversation; when it is over the limit at a wake for its slices, the lead is told once, after the events, to bring its Brief and its `In flight` up to date before the renewal, and a line in its conversation says so.
+  The renewal itself comes with a later change: until then nothing is renewed.
 - `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.
 - `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
 - `ci.nudges` (for you or a repository, the repository's wins): how many times attn sends an agent back for failed CI on one pull request, a whole number from 0 to 10, default 3; 0 never sends it back.

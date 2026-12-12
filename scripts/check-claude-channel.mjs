@@ -57,6 +57,16 @@ function onLines(child, each) {
     }
   });
 }
+// What the size of a conversation is read from (readOutputLine, `size`): each assistant line of the main
+// thread says `parent_tool_use_id: null` and gives the three counts of `message.usage` as numbers.
+const shape = { replies: 0, wellFormed: 0 };
+const countReply = (m) => {
+  if (m.type !== "assistant" || m.message?.model === "<synthetic>") return;
+  if (!("parent_tool_use_id" in m) || m.parent_tool_use_id !== null) return;
+  shape.replies++;
+  const u = m.message?.usage ?? {};
+  if (["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].every((k) => typeof u[k] === "number")) shape.wellFormed++;
+};
 const has = (m, type) => Array.isArray(m.message?.content) && m.message.content.some((b) => b.type === type);
 
 // Run 1, through the channel module itself: a prompt that starts an action, a
@@ -212,6 +222,7 @@ async function pausedAndResumed() {
     () => false,
   );
   onLines(first.child, (m) => {
+    countReply(m);
     if (m.type === "system" && m.subtype === "task_started" && t.interrupt === undefined) {
       t.interrupt = 0;
       setTimeout(() => {
@@ -225,17 +236,20 @@ async function pausedAndResumed() {
   );
   await Promise.race([over, first.exited]);
   t.exited = await first.exited;
+  t.firstSize = channel.size();
   channel.release();
 
   const second = start("--resume", session);
   let reply = "";
   const again = openChannel({ input: second.child.stdin, output: second.child.stdout }, logFd, () => undefined);
   onLines(second.child, (m) => {
+    countReply(m);
     if (m.type === "result" && t.taken === undefined) t.orphans = true;
     if (m.type === "result" && typeof m.result === "string") reply ||= m.result;
   });
   again.send("Do not run the command again. Reply with the code word only.", () => (t.taken = Date.now()));
   await second.exited;
+  t.secondSize = again.size();
   again.release();
   return { t, reply };
 }
@@ -330,6 +344,14 @@ const facts = [
       five.t.taken !== undefined &&
       /MANGO/i.test(five.reply),
     `turn ended ${s(five.t.interrupt || undefined, five.t.ended)} after the interrupt, exit ${s(five.t.ended, five.t.exited)} later, killed command reported before the prompt: ${five.t.orphans === true}, resumed reply: ${JSON.stringify(five.reply.slice(0, 40))}`,
+  ],
+  [
+    "Each reply of the main thread is an assistant line with `parent_tool_use_id` null and `message.usage` giving `input_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens`, whose sum, the conversation's size, grows when the session is resumed (what a lead's size is read from)",
+    shape.replies > 0 &&
+      shape.wellFormed === shape.replies &&
+      five.t.firstSize > 0 &&
+      five.t.secondSize > five.t.firstSize,
+    `main-thread replies: ${shape.replies}, with the three counts: ${shape.wellFormed}, size at the end of the first process: ${five.t.firstSize ?? "none"}, of the resumed one: ${five.t.secondSize ?? "none"}`,
   ],
   [
     "`claude auth status` prints JSON with a boolean `loggedIn` and `claude --version` starts with the version (what `attn doctor` reads)",

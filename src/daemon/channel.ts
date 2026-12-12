@@ -29,6 +29,12 @@
 //   does that) first reports them when resumed, with a result line of no turn at all
 //   (`num_turns` 0, its `origin` a task notification), and only then takes its prompt:
 //   that line is not the end of anything and is passed over;
+// - each reply of the model is an `assistant` line whose `message.usage` holds
+//   `input_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens`, whose
+//   sum is the size of the conversation the reply was given; a sub-agent's lines carry
+//   its tool use's id in `parent_tool_use_id` (null on the main thread's), and a line
+//   Claude Code writes itself (`/context`'s output) has the model `<synthetic>` and no
+//   real usage (doc `Findings` of lead-optimization#218, section 4);
 // - an interrupt that arrives once the turn is over is acknowledged too, with no
 //   interrupted result: only an acknowledged one explains such a result.
 import { randomUUID } from "node:crypto";
@@ -66,10 +72,13 @@ export type OutputEvent =
   | { kind: "echo"; uuid: string }
   | { kind: "result"; error?: string; cancelled?: true }
   | { kind: "acknowledged"; requestId: string }
+  | { kind: "size"; tokens: number }
   | undefined;
 
 /**
- * Read one line of the agent's output. A result marked as an error carries Claude
+ * Read one line of the agent's output. A reply of the model on the main thread
+ * gives the size of the conversation, in tokens; a sub-agent's, or one of Claude
+ * Code's own (`<synthetic>`), gives none. A result marked as an error carries Claude
  * Code's own account of it (a model it rejects, for one), on one line.
  */
 export function readOutputLine(line: string): OutputEvent {
@@ -82,6 +91,7 @@ export function readOutputLine(line: string): OutputEvent {
   if (typeof parsed !== "object" || parsed === null) return undefined;
   const m = parsed as { type?: unknown; isReplay?: unknown; uuid?: unknown; is_error?: unknown; result?: unknown; subtype?: unknown; response?: unknown; num_turns?: unknown; origin?: { kind?: unknown } | null };
   if (m.type === "user" && m.isReplay === true && typeof m.uuid === "string") return { kind: "echo", uuid: m.uuid };
+  if (m.type === "assistant") return sizeOf(parsed as { parent_tool_use_id?: unknown; message?: unknown });
   if (m.type === "control_response") {
     const r = m.response as { subtype?: unknown; request_id?: unknown } | null | undefined;
     return r?.subtype === "success" && typeof r.request_id === "string" ? { kind: "acknowledged", requestId: r.request_id } : undefined;
@@ -92,6 +102,20 @@ export function readOutputLine(line: string): OutputEvent {
     return { kind: "result", ...errorOf(m) };
   }
   return undefined;
+}
+
+// The size of the conversation a main-thread reply was given: what it read, from the
+// cache or not, and what it wrote to the cache.
+function sizeOf(m: { parent_tool_use_id?: unknown; message?: unknown }): OutputEvent {
+  if (m.parent_tool_use_id !== null) return undefined;
+  const message = m.message as { model?: unknown; usage?: Record<string, unknown> | null } | null | undefined;
+  if (typeof message !== "object" || message === null || message.model === "<synthetic>") return undefined;
+  const usage = message.usage;
+  if (typeof usage !== "object" || usage === null) return undefined;
+  const parts = [usage.input_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens];
+  if (!parts.every((p) => p === undefined || (typeof p === "number" && Number.isFinite(p) && p >= 0))) return undefined;
+  const tokens = parts.reduce<number>((sum, p) => sum + ((p as number | undefined) ?? 0), 0);
+  return tokens > 0 ? { kind: "size", tokens: Math.round(tokens) } : undefined;
 }
 
 // Claude Code's own account of a failure, on one line; nothing when there is none.
@@ -127,6 +151,8 @@ export interface Channel {
   cutIn(texts: readonly { text: string; taken?: () => void }[]): boolean;
   /** Stop reading and writing: the process is gone. Lines read so far are in the log. */
   release(): void;
+  /** The size of the conversation, in tokens, at the last reply of the model on the main thread read so far; undefined before any. */
+  size(): number | undefined;
 }
 
 /**
@@ -150,13 +176,19 @@ export function openChannel(
   let rest = "";
   // The interrupt written and not yet seen to end the turn.
   let interrupt: { id: string; acknowledged: boolean } | undefined;
+  // The size at the last main-thread reply, read even after the turn is over.
+  let size: number | undefined;
 
   // A process that died leaves a broken pipe: the exit says what happened.
   input?.on("error", () => undefined);
 
   const onLine = (line: string) => {
-    if (!open) return;
     const event = readOutputLine(line);
+    if (event?.kind === "size") {
+      size = event.tokens;
+      return;
+    }
+    if (!open) return;
     if (event === undefined) return;
     if (event.kind === "echo") {
       if (!waiting.has(event.uuid)) return;
@@ -214,5 +246,6 @@ export function openChannel(
       input?.destroy();
       output?.destroy();
     },
+    size: () => size,
   };
 }
