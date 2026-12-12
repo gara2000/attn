@@ -1118,6 +1118,7 @@ describe("daemon and git worktrees", () => {
         addProject(db, "demo");
         setSetting(db, "model", "sonnet", { level: "project", project: "demo" });
         setSetting(db, "model", "opus", { level: "repository", repository: "acme/demo" });
+        setSetting(db, "permissions", "full", { level: "repository", repository: "acme/demo" }, { confirmed: true });
         createTask(db, "one", repo, "investigator", undefined, "ready", "demo");
         createTask(db, "two", plain, "investigator", undefined, "ready", "demo");
       });
@@ -1132,6 +1133,9 @@ describe("daemon and git worktrees", () => {
     expect(lines.some((l) => l.endsWith("Task 1: repository acme/demo"))).toBe(true);
     expect(lines.some((l) => l.includes("Task 1: doing") && l.endsWith(" on model opus"))).toBe(true);
     expect(lines.some((l) => l.includes("Task 2: doing") && l.endsWith(" on model sonnet"))).toBe(true);
+    // Its permission level too: recorded at its first start, the repository's.
+    expect(withDb((db) => getTask(db, 1).permissions)).toBe("full");
+    expect(withDb((db) => getTask(db, 2).permissions)).toBe("confined");
   });
 
   describe("worktree.base: the branch a repository's tasks start from", () => {
