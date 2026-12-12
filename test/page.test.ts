@@ -49,6 +49,15 @@ import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { versionString } from "../src/version.js";
 import { CONTENT_SECURITY_POLICY, startPageListener, watchDatabase, type PageListener, type TaskCard, type TaskDetail } from "../src/daemon/page.js";
 
+import { keyedFetch, keyHeader, pageKey } from "./page-key.js";
+import { NO_KEY } from "../src/daemon/page.js";
+import { ensurePageKey, keyedAddress, pageKeyPath, readPageKey } from "../src/daemon/control.js";
+import { statSync } from "node:fs";
+
+// Every request of this file is the developer's browser's, with the page's key, unless a test says otherwise.
+const plainFetch = globalThis.fetch;
+const fetch = keyedFetch;
+
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const ENV_KEYS = ["ATTN_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_SLEEP_MS", "ATTN_PORT"];
 const BUILD = "attn 9.9.9 (test)";
@@ -120,7 +129,10 @@ interface Reply {
 }
 
 /** An HTTP request with exactly the headers given (fetch would not let a test set Host). */
-function send(url: string, options: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Reply> {
+function send(
+  url: string,
+  options: { method?: string; headers?: Record<string, string>; body?: string; /** Without the page's key: another program of this machine. */ keyless?: boolean } = {},
+): Promise<Reply> {
   const { port, pathname } = new URL(url);
   return new Promise((resolve, reject) => {
     const req = request(
@@ -129,7 +141,11 @@ function send(url: string, options: { method?: string; headers?: Record<string, 
         port,
         path: pathname,
         method: options.method ?? "GET",
-        headers: { ...(options.body !== undefined && { "Content-Length": Buffer.byteLength(options.body) }), ...options.headers },
+        headers: {
+          ...(options.body !== undefined && { "Content-Length": Buffer.byteLength(options.body) }),
+          ...(options.keyless !== true && keyHeader()),
+          ...options.headers,
+        },
       },
       (res) => {
         let body = "";
@@ -236,6 +252,9 @@ function protectionRefusals(url: string): { why: string; headers: Record<string,
       status: 403,
       error: "This address is not served here.",
     },
+    // Another program of this machine writes the headers a browser would; it does not have the key (task 215).
+    { why: "same-origin, not the page's key", headers: { ...json, "Sec-Fetch-Site": "same-origin", "X-Attn-Key": "another" }, status: 401, error: NO_KEY },
+    { why: "the page's own Origin, not the page's key", headers: { ...json, Origin: url, "X-Attn-Key": "another" }, status: 401, error: NO_KEY },
   ];
 }
 
@@ -243,6 +262,7 @@ function protectionRefusals(url: string): { why: string; headers: Record<string,
 async function serve(): Promise<string> {
   const db = openDatabase();
   const page = await startPageListener(db, {
+    key: pageKey(),
     port: 0,
     home,
     build: BUILD,
@@ -260,6 +280,7 @@ describe("page listener", () => {
     const db = openDatabase();
     let installed = BUILD;
     const page = await startPageListener(db, {
+    key: pageKey(),
       port: 0,
       home,
       build: BUILD,
@@ -507,6 +528,87 @@ describe("page listener", () => {
       expect(r.status).toBe(status);
     });
 
+    // Task 215: a program that is not a browser (curl, run by a confined agent, which reaches
+    // 127.0.0.1) writes whatever Host, Origin and Sec-Fetch-Site it likes. None of them proves
+    // the request comes from the developer's page.
+    it.each([
+      ["the page's own Origin", (h: string): Record<string, string> => ({ Origin: `http://${h}` })],
+      ["Sec-Fetch-Site: same-origin", (): Record<string, string> => ({ "Sec-Fetch-Site": "same-origin" })],
+    ])("refuses a write by a program that only sends %s, as curl can", async (_name, forged) => {
+      const r = await send(`${url}/api/settings`, {
+        keyless: true,
+        method: "POST",
+        headers: { Host: host, ...json, ...forged(host) },
+        body: JSON.stringify({ key: "permissions", value: "full", confirmed: true }),
+      });
+      expect(withDb((db) => core.settingValue(db, "permissions", { level: "user" }).value)).toBe("confined");
+      expect(r.status).toBe(401);
+      expect(JSON.parse(r.body)).toEqual({ error: NO_KEY });
+    });
+
+    it("refuses a wrong key as it does none", async () => {
+      const body = JSON.stringify({ key: "permissions", value: "full", confirmed: true });
+      for (const key of ["", "nope", pageKey().slice(0, -1), `${pageKey()}x`]) {
+        const r = await send(`${url}/api/settings`, {
+          method: "POST",
+          headers: { Host: host, ...json, "Sec-Fetch-Site": "same-origin", "X-Attn-Key": key },
+          body,
+        });
+        expect(r.status, key).toBe(401);
+      }
+      expect(withDb((db) => core.settingValue(db, "permissions", { level: "user" }).value)).toBe("confined");
+    });
+
+    it("gives nothing of the store to a request without the key: every route under /api but the event stream", async () => {
+      withDb((db) => {
+        createTask(db, "Secret task", work, "investigator");
+        addDoc(db, "default", "Secret doc", "secret");
+      });
+      const paths = [
+        "/api",
+        "/api/status",
+        "/api/settings",
+        "/api/repositories",
+        "/api/types",
+        "/api/projects",
+        "/api/tasks",
+        "/api/tasks/1",
+        "/api/dirs",
+        "/api/asks",
+        "/api/projects/default/docs",
+        "/api/docs/1",
+        "/api/nope",
+      ];
+      for (const path of paths) {
+        const r = await send(`${url}${path}`, { keyless: true, headers: { Host: host } });
+        expect(r.status, path).toBe(401);
+        expect(JSON.parse(r.body), path).toEqual({ error: NO_KEY });
+        expect((await send(`${url}${path}`, { headers: { Host: host } })).status, path).not.toBe(401);
+      }
+      // The page's files hold no data, and the stream says only that something changed.
+      expect((await send(`${url}/`, { keyless: true, headers: { Host: host } })).status).not.toBe(401);
+      const stream = await plainFetch(`${url}/api/events`);
+      expect(stream.status).toBe(200);
+      await stream.body!.cancel();
+    });
+
+    it("keeps one key per home, in a file only its owner reads, and makes a new one when the file is gone", async () => {
+      const key = pageKey();
+      expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(statSync(pageKeyPath()).mode & 0o777).toBe(0o600);
+      expect(ensurePageKey()).toBe(key);
+      expect(readPageKey()).toBe(key);
+      expect(keyedAddress("http://127.0.0.1:1/tasks/2", key)).toBe(`http://127.0.0.1:1/tasks/2#key=${key}`);
+      expect(keyedAddress("http://127.0.0.1:1", undefined)).toBe("http://127.0.0.1:1");
+      rmSync(pageKeyPath());
+      expect(readPageKey()).toBeUndefined();
+      writeFileSync(pageKeyPath(), "not a key\n");
+      expect(readPageKey()).toBeUndefined();
+      const next = ensurePageKey();
+      expect(next).not.toBe(key);
+      expect(statSync(pageKeyPath()).mode & 0o777).toBe(0o600);
+    });
+
     it("refuses other non-GET methods by the same rule", async () => {
       for (const method of ["PUT", "DELETE", "PATCH"]) {
         expect((await send(`${url}/api/status`, { method, headers: { Host: host }, body: "{}" })).status).toBe(403);
@@ -521,6 +623,7 @@ describe("page listener", () => {
     writeFileSync(join(web, "assets", "app.js"), "console.log(1)");
     const db = openDatabase();
     const page: PageListener = await startPageListener(db, {
+    key: pageKey(),
       port: 0,
       home,
       build: BUILD,

@@ -79,7 +79,7 @@ import {
   type PermissionLevel,
 } from "../core/index.js";
 import { env } from "../core/env.js";
-import { type DaemonInfo, isAlive, pagePortFrom, removeDaemonInfo, writeDaemonInfo } from "./control.js";
+import { type DaemonInfo, ensurePageKey, pageKeyPath, isAlive, pagePortFrom, removeDaemonInfo, writeDaemonInfo } from "./control.js";
 import type { PageListener } from "./page.js";
 import { isDaemonProcess, processInfo } from "../core/processes.js";
 import { removeEntry, writeEntry } from "./registry.js";
@@ -357,7 +357,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // Loaded here, not at the top: importing @hono/node-server's serve-static makes
     // standard input non-blocking, which breaks the CLI's `--file -` in every other command.
     const { startPageListener } = await import("./page.js");
-    page = await startPageListener(db, { port: pagePort, home, build: version, startedAt, maxAgents: () => maxAgents, variables, watch: openDatabase(), awake: () => keepAwake.state() });
+    page = await startPageListener(db, { port: pagePort, home, key: ensurePageKey(home), build: version, startedAt, maxAgents: () => maxAgents, variables, watch: openDatabase(), awake: () => keepAwake.state() });
   } catch (err) {
     pageError = (err as Error).message;
   }
@@ -674,7 +674,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           // The agents' own package cache, shared between confined tasks (decision 30).
           const agentCache = join(home, "agent-cache");
           mkdirSync(agentCache, { recursive: true, mode: 0o700 });
-          const machine = await readMachine({ agentHome: agentHomeOf(task.id), agentCache, remote });
+          const machine = await readMachine({ agentHome: agentHomeOf(task.id), agentCache, remote, hidden: [pageKeyPath(home)] });
           // What the person added to the built-in lists, read at each run (m4): a host allowed
           // while the task waited on its ask acts when it resumes.
           const added = addedPermissions(db, task);

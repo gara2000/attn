@@ -75,6 +75,12 @@ export interface Machine {
   agentCache: string;
   /** The agent's throwaway home (R7). */
   agentHome: string;
+  /**
+   * Files of attn's own that no confined command reads, wherever the store lies: the page's
+   * key (task 215). The read block hides the home and the common mount points only, so a
+   * store elsewhere (`/opt`, `/tmp`, `/data`) is readable but for what is named here.
+   */
+  hidden?: readonly string[];
 }
 
 /** The settings, as passed to Claude Code. */
@@ -92,7 +98,7 @@ export interface ConfinedSettings {
       allowedDomains: string[];
       allowMachLookup: string[];
     };
-    filesystem: { allowWrite: string[]; allowRead: string[] };
+    filesystem: { allowWrite: string[]; allowRead: string[]; denyRead: string[] };
   };
   permissions: {
     blockWritesOutsideWorkingDirectories: true;
@@ -220,6 +226,9 @@ export function confinedSettings(m: Machine, added: Added = NOTHING_ADDED): Conf
   const expand = (paths: readonly string[]) =>
     paths.map((p) => (p === "~" ? m.home : p.startsWith("~/") ? join(m.home, p.slice(2)) : p)).filter(allowed);
   const write = expand(added.write);
+  // Each hidden file as written and as resolved (`/tmp` is `/private/tmp` on macOS); a listed path never opens one again.
+  const hidden = unique((m.hidden ?? []).flatMap((p) => [p, (m.resolve ?? ((x: string) => x))(p)]));
+  const open = (paths: string[]) => paths.filter((p) => !hidden.includes(p));
   return {
     sandbox: {
       enabled: true,
@@ -235,8 +244,9 @@ export function confinedSettings(m: Machine, added: Added = NOTHING_ADDED): Conf
         allowMachLookup: [...MACH_SERVICES],
       },
       filesystem: {
-        allowWrite: shown([...writablePaths(m), ...write]),
-        allowRead: shown([...readablePaths(m), ...write, ...expand(added.read)]),
+        allowWrite: shown(open([...writablePaths(m), ...write])),
+        allowRead: shown(open([...readablePaths(m), ...write, ...expand(added.read)])),
+        denyRead: shown(hidden),
       },
     },
     permissions: {
@@ -278,6 +288,7 @@ export function settingsText(settings: unknown): string {
     Array.isArray(s.network.allowedDomains) &&
     Array.isArray(s.filesystem?.allowRead) &&
     Array.isArray(s.filesystem?.allowWrite) &&
+    Array.isArray(s.filesystem?.denyRead) &&
     p?.blockWritesOutsideWorkingDirectories === true &&
     p.blockReadsOutsideWorkingDirectories === true;
   if (!ok) throw new ConfinementError("the confined settings do not turn the sandbox on");
@@ -364,6 +375,8 @@ export async function readMachine(options: {
   agentCache: string;
   /** The address of the task's remote `origin`, when it has one. */
   remote?: string;
+  /** Files no confined command reads (`Machine.hidden`): the page's key. */
+  hidden?: readonly string[];
   vars?: NodeJS.ProcessEnv;
   home?: string;
 }): Promise<Machine> {
@@ -392,5 +405,6 @@ export async function readMachine(options: {
     ghConfigDir,
     agentCache: options.agentCache,
     agentHome: options.agentHome,
+    hidden: options.hidden ?? [],
   };
 }

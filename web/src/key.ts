@@ -1,0 +1,39 @@
+// The page's key: what says to the daemon that a request comes from a browser the developer
+// opened the page in, and not from another program of this machine. It arrives once, in the
+// address `attn status` prints (`#key=…`, which the browser sends to no server), and is kept
+// in this origin's localStorage, which no page of another port reads.
+
+/** The header the key travels in (`PAGE_KEY_HEADER` in the daemon). */
+const HEADER = "X-Attn-Key";
+const STORED = "attn.key";
+
+/** The key this browser was given; undefined when it was given none. */
+function pageKey(): string | undefined {
+  try {
+    return localStorage.getItem(STORED) ?? undefined;
+  } catch {
+    return undefined; // storage refused by the browser: every request is then refused, and the page says how to get the key
+  }
+}
+
+/** The header that carries the key, to spread into a request's headers; nothing without a key. */
+export function keyHeader(): Record<string, string> {
+  const key = pageKey();
+  return key === undefined ? {} : { [HEADER]: key };
+}
+
+/**
+ * Take the key out of the address when it holds one: keep it, and leave the address as it
+ * is without it, so that it is neither shown nor copied with a link. True when one was taken.
+ */
+export function takeKeyFromAddress(): boolean {
+  const key = /^#key=([A-Za-z0-9_-]+)$/.exec(window.location.hash)?.[1];
+  if (key === undefined) return false;
+  try {
+    localStorage.setItem(STORED, key);
+  } catch {
+    // kept nowhere: the page stays locked
+  }
+  window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+  return true;
+}
