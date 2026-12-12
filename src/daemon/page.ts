@@ -310,6 +310,10 @@ export interface TaskCard {
   folder: string | null;
   /** The model chosen for the task (`create`, `edit`); null when none is. */
   model: string | null;
+  /** The model its run uses: its own, else the one the settings choose (`settingValue`); null when none is chosen. */
+  modelUsed: string | null;
+  /** Where `modelUsed` comes from, as `task show` says it (`project demo`); null for the task's own or when none is chosen. */
+  modelFrom: string | null;
   /** The task's type (`GET /api/types`). */
   type: string;
   /** When the task entered its state, as an ISO timestamp (UTC). */
@@ -495,6 +499,10 @@ export interface TaskDetail {
   worktree: string | null;
   branch: string | null;
   model: string | null;
+  /** The model its run uses: its own, else the one the settings choose (`settingValue`); null when none is chosen. */
+  modelUsed: string | null;
+  /** Where `modelUsed` comes from, as `task show` says it (`project demo`); null for the task's own or when none is chosen. */
+  modelFrom: string | null;
   /** The level its agent runs or would start at (`taskPermissions`, ADR 0013), as `task show` says it: `full` carries the mark `full permissions`. */
   permissions: PermissionLevel;
   /** Why the task failed; null unless it is Failed. */
@@ -1026,6 +1034,12 @@ export function pageApp(
   );
 
   const variables = options.variables ?? (() => settingVariables(process.env));
+  /** The model a task runs on and where it comes from, as `task show` says it. */
+  const modelShown = (t: Parameters<typeof settingValue>[2] extends infer P ? (P extends { task: infer T } ? T : never) : never) => {
+    const m = settingValue(db, "model", { task: t }, variables());
+    const own = m.origin.kind === "task" || m.origin.kind === "default";
+    return { modelUsed: m.value as string | null, modelFrom: own ? null : originText(m.origin, "model") };
+  };
 
   // The settings of a level, as `attn config list` shows them: the user's, or with `repo` or `project` that one's.
   app.get("/api/settings", (c) => {
@@ -1079,6 +1093,7 @@ export function pageApp(
           title: taskName(t),
           folder: t.dir === null ? null : basename(t.dir),
           model: t.model,
+          ...modelShown(t),
           type: t.type,
           stateSince: t.stateSince,
           triage: t.triage,
@@ -1134,6 +1149,7 @@ export function pageApp(
         worktree: t.worktree,
         branch: t.branch,
         model: t.model,
+        ...modelShown(t),
         permissions: taskPermissions(db, t, variables()).level,
         failureReason: t.state === "failed" ? t.failureReason : null,
         situation,

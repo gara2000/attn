@@ -46,6 +46,7 @@
 //                                                killed with the last process, with a result line of no turn
 //                         "noPrompt": true       it never takes its prompt, nor anything else (it hangs)
 //                         "askOnInterrupt": "q"  it calls `ask` as an interrupt lands, before acknowledging it
+//                         "askOnInterruptAfterMs": n  with "askOnInterrupt", how long it waits before that ask
 //                         "askAfter": "q"        it calls `ask` in the turn that follows an interrupt
 //                         "sleepAfterMs": n      how long its action lasts in a turn that follows an interrupt
 //                         "lingers": true        it does not exit when its input is closed, only on SIGTERM,
@@ -116,6 +117,7 @@ note("start", {
   settings,
   ghToken: process.env.GH_TOKEN ?? null,
   // The package tools' cache variables as the run got them, each or null (decision 30).
+  nodeEnvProxy: process.env.NODE_USE_ENV_PROXY ?? null,
   caches: Object.fromEntries(
     ["npm_config_cache", "UV_CACHE_DIR", "PIP_CACHE_DIR", "GOPATH", "GOMODCACHE", "GOCACHE", "GEM_SPEC_CACHE", "XDG_CACHE_HOME"].map((k) => [k, process.env[k] ?? null]),
   ),
@@ -153,7 +155,10 @@ let cutShort = () => undefined;
 async function interrupted(id) {
   note("interrupt");
   if (plan.noAck || plan.noPrompt) return;
-  if (plan.askOnInterrupt !== undefined) await callAsk(plan.askOnInterrupt);
+  if (plan.askOnInterrupt !== undefined) {
+    if (plan.askOnInterruptAfterMs) await new Promise((resolve) => setTimeout(resolve, Number(plan.askOnInterruptAfterMs)));
+    await callAsk(plan.askOnInterrupt);
+  }
   const response = { subtype: "success", request_id: id, response: { still_queued: inbox.map((l) => l.uuid) } };
   emit({ type: "control_response", response });
   if (turnOver) return; // acknowledged, and nothing to cancel

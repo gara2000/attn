@@ -183,6 +183,7 @@ interface AgentRecord {
   ghToken?: string | null;
   /** On "start": the package tools' cache variables, each or null. */
   caches?: Record<string, string | null>;
+  nodeEnvProxy?: string | null;
 }
 const records = (): AgentRecord[] => {
   if (!existsSync(record)) return [];
@@ -3887,9 +3888,10 @@ describe("daemon cutting in", () => {
   const handedOver = () => context().length > 0 && context().every((m) => m.deliveredAt !== null);
   const asked = (n: number) => () => lines.some((l) => l.includes(`(ask 1-${n})`));
   const neverFailed = () => expect(lines.filter((l) => /failed|interrupted, will resume/.test(l))).toEqual([]);
-  const begin = async () => {
+  // An agent that asks before acknowledging an interrupt needs longer than 300 ms on a loaded machine.
+  const begin = async (interruptMs = 300) => {
     addTask("x");
-    const started = await startDaemon({ pollMs: 20, print: (l) => lines.push(l), maxAgents: 1, interruptMs: 300 });
+    const started = await startDaemon({ pollMs: 20, print: (l) => lines.push(l), maxAgents: 1, interruptMs });
     if ("alreadyRunning" in started) throw new Error("daemon already running");
     daemons.push(started.daemon);
     await until(() => starts()[0]?.prompt !== undefined, "the agent to take its prompt");
@@ -4018,8 +4020,9 @@ describe("daemon cutting in", () => {
   });
 
   it("leaves a task that asked as the interrupt landed in Attention, and gives the message to its next run", async () => {
-    runs({ sleepMs: 30_000, askOnInterrupt: "which one?" }, { ask: "done" });
-    await begin();
+    // A slow ask, as on a loaded machine: longer than the 300 ms the other tests give an interrupt, shorter than 5 s.
+    runs({ sleepMs: 30_000, askOnInterrupt: "which one?", askOnInterruptAfterMs: 500 }, { ask: "done" });
+    await begin(5000);
     now("cut");
     await until(asked(1), "the ask");
     await until(() => !lines.some((l) => l.includes("handed")) && stateOf(1).state === "attention", "attention");
@@ -4075,14 +4078,15 @@ describe("daemon pausing", () => {
       return true;
     }
   };
-  const launch = async () => {
-    const started = await startDaemon({ pollMs: 20, print: (l) => lines.push(l), maxAgents: 1, interruptMs: 300 });
+  const launch = async (interruptMs = 300) => {
+    const started = await startDaemon({ pollMs: 20, print: (l) => lines.push(l), maxAgents: 1, interruptMs });
     if ("alreadyRunning" in started) throw new Error("daemon already running");
     daemons.push(started.daemon);
   };
-  const begin = async () => {
+  // An agent that asks before acknowledging an interrupt needs longer than 300 ms on a loaded machine.
+  const begin = async (interruptMs = 300) => {
     addTask("x");
-    await launch();
+    await launch(interruptMs);
     await until(() => starts()[0]?.prompt !== undefined, "the agent to take its prompt");
   };
 
@@ -4137,8 +4141,9 @@ describe("daemon pausing", () => {
   });
 
   it("lets a question asked as the pause landed win", async () => {
-    runs({ sleepMs: 30_000, askOnInterrupt: "which one?" }, { ask: "done" });
-    await begin();
+    // A slow ask, as on a loaded machine: longer than the 300 ms the other tests give an interrupt, shorter than 5 s.
+    runs({ sleepMs: 30_000, askOnInterrupt: "which one?", askOnInterruptAfterMs: 500 }, { ask: "done" });
+    await begin(5000);
     pause();
     await until(asked(1), "the ask");
     await until(() => gone(starts()[0]!.pid as number), "the run to end");
@@ -4667,6 +4672,7 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
           allowLocalBinding: true,
           allowUnixSockets: ["/tmp/attn-test-agent.sock"],
           allowedDomains: [...BUILT_IN_HOSTS],
+          allowMachLookup: ["com.apple.TrustEvaluationAgent"],
         },
         filesystem: { allowWrite: expect.any(Array), allowRead: expect.any(Array), denyRead: expect.any(Array) },
       },
@@ -4690,6 +4696,8 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     const agentCache = join(home, "agent-cache");
     expect(allowWrite).toEqual([agentCache, agentHome]);
     expect(existsSync(agentCache)).toBe(true);
+    // Node's fetch uses the sandbox's proxy: its DNS is denied.
+    expect(first!.nodeEnvProxy).toBe("1");
     expect(first!.caches).toEqual({ ...cacheVariables(agentCache), XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? null });
     expect(prompts()[0]).toMatchObject({ text: "fix the login bug", confinedLine: true });
     expect(permissionsOf(1)).toBe("confined");
@@ -4858,6 +4866,7 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
       expect(r.args).toEqual(fullArgs(r));
       expect(r.settings).toBeUndefined();
       expect(r.ghToken).toBeNull();
+      expect(r.nodeEnvProxy).toBe(process.env.NODE_USE_ENV_PROXY ?? null);
       // No cache variable set: each is what the daemon's own environment has.
       expect(r.caches).toBeDefined();
       for (const [k, v] of Object.entries(r.caches!)) expect(v).toBe(process.env[k] ?? null);

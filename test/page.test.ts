@@ -761,6 +761,23 @@ describe("the board's API", () => {
     expect((await get(`${daemon.pageUrl}/api/tasks/${id}`)).body).toMatchObject({ id, state: "backlog", triage: true, filedBy });
   });
 
+  it("says on its card and in full the model a task runs on: its own, else the one the settings choose, and where it comes from", async () => {
+    const daemon = await start();
+    const made = fixture();
+    withDb((db) => core.setSetting(db, "model", "opus", { level: "project", project: "demo" }));
+    const own = { modelUsed: "haiku", modelFrom: null };
+    const chosen = { modelUsed: "opus", modelFrom: "project demo" };
+    const cards = (await get(`${daemon.pageUrl}/api/tasks`)).body as TaskCard[];
+    const other = cards.find((c) => c.id === made.other)!;
+    expect(other).toMatchObject({ model: null, modelUsed: null, modelFrom: null });
+    const inDemo = withDb((db) => core.createTask(db, "Chosen by the project", work, "investigator", undefined, "backlog", "demo").id);
+    expect((await get(`${daemon.pageUrl}/api/tasks/${made.backlog}`)).body).toMatchObject({ model: "haiku", ...own });
+    expect((await get(`${daemon.pageUrl}/api/tasks/${inDemo}`)).body).toMatchObject({ model: null, ...chosen });
+    const after = (await get(`${daemon.pageUrl}/api/tasks?project=demo`)).body as TaskCard[];
+    expect(after.find((c) => c.id === inDemo)).toMatchObject({ model: null, ...chosen });
+    expect(after.find((c) => c.id === made.backlog)).toMatchObject({ model: "haiku", ...own });
+  });
+
   it("says on its card and in full the level each task runs at: the one recorded, else the setting it would start with (ADR 0013)", async () => {
     const daemon = await start();
     const made = fixture();
@@ -857,6 +874,8 @@ describe("the board's API", () => {
         title: "Waiting in the backlog",
         folder: "my-repo",
         model: "haiku",
+        modelUsed: "haiku",
+        modelFrom: null,
         stateSince: since,
         type: "builder",
         triage: false,
@@ -877,6 +896,8 @@ describe("the board's API", () => {
         title: "In the default project",
         folder: "work",
         model: null,
+        modelUsed: null,
+        modelFrom: null,
         stateSince: expect.any(String),
         type: "investigator",
         triage: false,
@@ -1010,6 +1031,8 @@ describe("the task's API", () => {
       worktree: join(home, "worktrees", `task-${id}`),
       branch: `switch/task-${id}`,
       model: "haiku",
+      modelUsed: "haiku",
+      modelFrom: null,
       // Claimed here with no level recorded, as a task started before confinement: full (m6).
       permissions: "full",
       failureReason: null,
@@ -1077,6 +1100,8 @@ describe("the task's API", () => {
       worktree: null,
       branch: null,
       model: null,
+      modelUsed: null,
+      modelFrom: null,
       failureReason: null,
       situation: "notRunning",
       conversation: [],
@@ -2063,6 +2088,17 @@ describe("the docs' API", () => {
     expect(one.body).toMatchObject({ title: "0001 Stack", folder: "adr" });
     const edited = await post(`${url}/api/docs/${adr}/edit`, { title: "0001 Stack v2", body: "s2", since: one.body.updatedAt });
     expect(edited.body).toMatchObject({ title: "0001 Stack v2", folder: "adr" });
+  });
+
+  it("shows a doc as an agent's doc_edit left it, and moves its written time", async () => {
+    const ids = fixture();
+    const url = await serve();
+    const before = (await get(`${url}/api/docs/${ids.plan}`)).body;
+    const edited = withDb((db) => core.editAgentDoc(db, ids.task, "task", "Plan", "step", "changed step"));
+    const after = (await get(`${url}/api/docs/${ids.plan}`)).body;
+    expect(after).toMatchObject({ id: ids.plan, body: "1. changed step", writtenBy: "agent" });
+    expect(after.updatedAt).toBe(edited.updatedAt);
+    expect(after.updatedAt > before.updatedAt).toBe(true);
   });
 
   it("reads one doc in full, a project's or a task's; 404 for a number that is no doc", async () => {

@@ -74,6 +74,7 @@ Docs read on 6 Dec 2026 (`code.claude.com/docs/en/`) and `claude --help` of 2.1.
     When it cannot start, commands run **unsandboxed** unless `failIfUnavailable: true`.
   - Named incompatibilities: `docker`; `gh` and other Go tools "may fail TLS verification under Seatbelt"; git over SSH "can fail" on macOS.
     `enableWeakerNetworkIsolation` gives macOS's trust service to Go tools.
+    `network.allowMachLookup` names further Mach services a command may look up; Claude Code counts it among the settings that weaken isolation (read on 12 Dec 2026).
 - **File tools:** `permissions.blockWritesOutsideWorkingDirectories` (2.1.314+) and `blockReadsOutsideWorkingDirectories` make Read, Edit and Write refuse outside paths "in every permission mode, including `bypassPermissions`".
   Deny rules also hold in every mode.
 - **Permission modes** in `-p`: `manual`, `acceptEdits`, `dontAsk`, `auto` (a classifier), `bypassPermissions`.
@@ -344,6 +345,19 @@ What holds instead:
 - At full permissions nothing is set and the directory is not used.
 
 Rejected: a cache per task; keeping the person's caches with slice E's refusal of package runners alone (a block-list, which fails open on a runner it does not name); `XDG_CACHE_HOME` for `gh`.
+
+Revised on 12 Dec 2026 (task business#190, the developer's decision), opening one Mach service: the template gains `"allowMachLookup": ["com.apple.TrustEvaluationAgent"]` in `sandbox.network`, beside `enableWeakerNetworkIsolation`.
+Confined, `/usr/bin/curl https://example.com` failed with `(60) unable to get local issuer certificate`, example.com added to the hosts, where the developer's shell reached it.
+Apple's LibreSSL, which `/usr/bin/curl` and `/usr/bin/python3` use, checks a chain against `/etc/ssl/cert.pem` first and then asks macOS's trust service (TEA), which the sandbox profile did not allow; example.com's root (SSL.com TLS ECC Root CA 2022) is not in `cert.pem`.
+With the key, on Claude Code 2.1.332, both got 200, and every fact of `npm run check:claude` still held, although Claude Code counts the key among the settings that weaken isolation.
+
+What holds:
+
+- The key is built in only: the person's lists (`permissions.hosts`, `.read`, `.write`) cannot add a Mach service.
+- `settingsText` does not require it: without it TLS only trusts less.
+- No keychain file is opened, so decision 17 still holds.
+- It differs from `com.apple.sysmond`, rejected in decision 25: the trust service answers whether a chain is trusted and lists nothing, where `sysmond` let every confined command list the machine's processes.
+- The host list still decides what is reached: the key widens which certificates are trusted, not which hosts.
 
 ### 22. attn stops needing `ps`
 

@@ -3144,10 +3144,24 @@ export function listSlices(db: DatabaseSync, leadId: number): Slice[] {
  */
 export type LeadEventKind = "asked" | "answered" | "merged" | "failed" | "closed" | "dropped";
 
-// The kinds that wake a waiting lead by themselves: all but the developer's own answer,
-// which is told with the next wake.
-const WAKING_KINDS_SQL = "('asked', 'merged', 'failed', 'closed', 'dropped')";
-const WAKING_KINDS: readonly LeadEventKind[] = ["asked", "merged", "failed", "closed", "dropped"];
+// Whether the untold event `e` (a row of lead_events) wakes its waiting lead, judged from
+// how things are now (D5 of business#195): only what the lead must act on. An ask still
+// open and with it; a failure still Failed; a merge or close that leaves a Backlog task
+// the lead created with every dependency Done, a drop that such a task depends on; or a
+// merge, close or drop that leaves every task the lead created Done or Dropped. The rest
+// (an ask answered meanwhile or waiting to merge, a failure retried, a merge or drop that
+// unblocks nothing while other slices are open, the developer's own answer) is told with
+// the next wake.
+const WAKES = `(
+  (e.kind = 'asked' AND NOT EXISTS (SELECT 1 FROM messages d WHERE d.answers = e.message_id)
+     AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.slice_id AND ${WAITS_FOR_LEAD}))
+  OR (e.kind = 'failed' AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.slice_id AND t.state = 'failed'))
+  OR (e.kind IN ('merged', 'closed', 'dropped') AND (
+       EXISTS (SELECT 1 FROM tasks s JOIN task_dependencies x ON x.task_id = s.id AND x.depends_on = e.slice_id
+               WHERE s.created_by = e.lead_id AND s.triage = 0 AND s.state = 'backlog'
+                 AND (e.kind = 'dropped' OR NOT EXISTS (SELECT 1 FROM task_dependencies y JOIN tasks b ON b.id = y.depends_on
+                                                        WHERE y.task_id = s.id AND b.state <> 'done')))
+       OR NOT EXISTS (SELECT 1 FROM tasks s WHERE s.created_by = e.lead_id AND s.triage = 0 AND s.state NOT IN ('done', 'dropped')))))`;
 
 // Record, for the lead of task `sliceId`, that something happened to it: nothing when
 // the task was not created by a lead, was filed as triage, or its lead is closed.
@@ -3285,15 +3299,14 @@ function untoldEvents(db: DatabaseSync, leadId: number): LeadEvent[] {
 }
 
 /**
- * The leads to wake: each waits for its slices (`leadWaits`) and something happened to
- * one of its tasks since it was last told (asked, merged, failed, closed or dropped; the
- * developer's own answer to one does not wake it).
+ * The leads to wake: each waits for its slices (`leadWaits`) and something it must act
+ * on happened to one of its tasks since it was last told (`WAKES`, judged on each poll).
  */
 export function leadsToWake(db: DatabaseSync): number[] {
   const rows = db
     .prepare(
       `SELECT t.id FROM tasks t WHERE ${LEAD_WAITS("t")}
-         AND EXISTS (SELECT 1 FROM lead_events e WHERE e.lead_id = t.id AND e.told_at IS NULL AND e.kind IN ${WAKING_KINDS_SQL})
+         AND EXISTS (SELECT 1 FROM lead_events e WHERE e.lead_id = t.id AND e.told_at IS NULL AND ${WAKES})
        ORDER BY t.id ASC`,
     )
     .all() as { id: number }[];
@@ -3304,8 +3317,8 @@ export function leadsToWake(db: DatabaseSync): number[] {
 // `waiting` ask with `answer(events)`, the events being everything it has not been told,
 // oldest first, the task going to Ready as for any answer, and stamp those events told,
 // together or not at all. Nothing is done, and undefined returned, when the lead no
-// longer waits or nothing that wakes it happened: the developer's own answer to a slice
-// is told with the next event, and does not wake it.
+// longer waits or nothing that wakes it happened (`WAKES`): the rest is told with the
+// next event that does.
 export function wakeLead(
   db: DatabaseSync,
   leadId: number,
@@ -3319,8 +3332,9 @@ export function wakeLead(
       )
       .get(leadId) as { id: number; task_id: number; seq: number } | undefined;
     if (ask === undefined) return undefined;
+    const wakes = db.prepare(`SELECT 1 FROM lead_events e WHERE e.lead_id = ? AND e.told_at IS NULL AND ${WAKES}`).get(leadId);
+    if (wakes === undefined) return undefined;
     const events = untoldEvents(db, leadId);
-    if (!events.some((e) => WAKING_KINDS.includes(e.kind))) return undefined;
     const text = answer(events).trim();
     if (text === "") throw new EmptyAnswerError();
     storeAnswer(db, ask, text);
@@ -4576,6 +4590,13 @@ export class DocBodyError extends Error {
   }
 }
 
+export class DocEditError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DocEditError";
+  }
+}
+
 export class DocTitleTakenError extends Error {
   constructor(title: string, place: string, existing: number) {
     super(`${place} already has a doc titled "${title}" (doc ${existing}).`);
@@ -4760,6 +4781,53 @@ export function writeAgentDoc(
     const existing = docIdTitled(db, place, t);
     if (existing !== undefined) return { doc: replaceBody(db, existing, b, "agent", f), replaced: true };
     return { doc: insertDoc(db, place, t, b, "agent", f ?? null), replaced: false };
+  });
+}
+
+// An agent replaces one exact text of a doc of its own task (`scope` task) or of its
+// project's own docs (`scope` project), as Claude Code's Edit tool does in a file.
+// Nothing changes, and DocEditError says why, when the doc is not there, `oldText` is
+// not found exactly once, the texts are the same, or the result is not a valid body.
+export function editAgentDoc(
+  db: DatabaseSync,
+  taskId: number,
+  scope: "task" | "project",
+  title: string,
+  oldText: string,
+  newText: string,
+): Doc {
+  const t = checkTitle(title);
+  if (oldText === "") throw new DocEditError("old_text is empty. Give the exact text to replace.");
+  if (oldText === newText) throw new DocEditError("old_text and new_text are the same: nothing to change.");
+  return inTransaction(db, () => {
+    const place = placeFor(db, { task: taskId });
+    if (scope === "project") place.taskId = null;
+    const id = docIdTitled(db, place, t);
+    if (id === undefined) {
+      const other = db
+        .prepare(
+          "SELECT id FROM docs WHERE project_id = ? AND title = ? AND task_id IS NOT NULL AND task_id IS NOT ?",
+        )
+        .get(place.projectId, t, taskId) as { id: number } | undefined;
+      const where = scope === "project" ? "among the project's docs" : "on this task";
+      throw new DocEditError(
+        other !== undefined && scope === "task"
+          ? `Doc ${other.id}, "${t}", belongs to another task and cannot be changed; no doc of that title is on this task.`
+          : `There is no doc titled "${t}" ${where}. Use doc_list to see the docs, or doc_write to write it.`,
+      );
+    }
+    const doc = getDoc(db, id);
+    const parts = doc.body.split(oldText);
+    if (parts.length === 1) {
+      throw new DocEditError(`old_text is not in doc ${id}, "${t}". Read it with doc_read and give the exact text.`);
+    }
+    if (parts.length > 2) {
+      throw new DocEditError(
+        `old_text is found ${parts.length - 1} times in doc ${id}, "${t}". Give more of the text around it so that it is found once.`,
+      );
+    }
+    const body = checkBody(parts[0]! + newText + parts[1]!);
+    return replaceBody(db, id, body, "agent");
   });
 }
 

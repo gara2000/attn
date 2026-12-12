@@ -759,6 +759,7 @@ attn doc edit 3 --no-folder                                         # take it ou
   A project that has docs cannot be removed.
 
 Agents use docs too, through three tools: `doc_list` and `doc_read` reach every doc of the task's project (other tasks' docs are read only), and `doc_write` writes on the agent's own task or among the project's own docs, replacing a doc of the same title there.
+`doc_edit` replaces one exact text of such a doc (`title`, `old_text`, `new_text`, and `scope` as `doc_write`) without sending the rest, and is refused when the text is not found exactly once.
 `doc_list` gives each doc's folder and can list one folder only (for example a project's decisions), and `doc_write` can put a project doc in a folder (when it replaces a doc and names no folder, the doc keeps its own).
 Agents are told to put long material in a doc and keep their asks short, and to look at the project's docs before starting, so a project doc is the place for context every task should know.
 
@@ -846,6 +847,7 @@ Attn never retries by itself.
 What stays readable outside the worktree is worked out by the daemon at each launch: the toolchains on your `PATH`, what SSH needs for the remote (`known_hosts`, your keys' `.pub` files, `~/.ssh/config`), your signing key's `.pub`, `gh`'s configuration, and the agents' own package cache (below).
 Never readable: your private keys, the keychain, `~/.attn`, `~/.claude`, your other projects.
 The hosts reached are `github.com` and GitHub's other hosts, `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`, `proxy.golang.org` and `sum.golang.org`, `rubygems.org` and `index.rubygems.org`, and crates.io's three; anything else is refused.
+Over TLS, a confined command trusts the certificates your own shell trusts: on macOS it may ask the system's trust service (and only that one), so `/usr/bin/curl` and `/usr/bin/python3` reach a host you added as they do outside the sandbox.
 Only attn's own tools are given to the agent, not your MCP servers.
 Neither a repository's `.mcp.json` nor your other servers are loaded for a confined agent (`--strict-mcp-config`), so an agent cannot add a server for itself by writing a file.
 To give confined agents one of your own servers, name it in `permissions.mcp-servers` ([settings](#settings)): only those you name are passed, beside attn's.
@@ -1128,6 +1130,7 @@ It adds a note to the task at each step it reaches and for each slice it release
     Then it asks you to approve the Brief (a plan).
 11. Once you approve, it creates the slices, each description being its contract and naming the doc `Brief`, and makes Ready those that depend on nothing.
 12. It waits for its slices, on an ask of kind `waiting` that is never in your queue, and attn wakes it when a slice's agent asks, or a slice is merged, fails, or is closed or dropped by you.
+    Only what it must act on wakes it: an ask still with it, a failure not yet retried, a merge, close or drop that leaves a slice to release or to rethink, or its last slice ending; the rest is told at its next wake.
 13. It answers each ask, or passes it on to you, with one note per answer saying what it rests on, then waits again.
 14. After a merge it reads what was merged, revises the contracts of the slices that depend on it, and releases those whose dependencies are all Done.
     A revision that changes what was agreed comes to you first, as a plan.
@@ -1395,6 +1398,11 @@ Waiting on you includes time paused and time Failed before a retry.
 - **Answered by attn:** an ask attn answered itself (CI failed, a resolution of conflicts) was not waiting on you: it is in no count, and its time is in the agent's.
 - **Answered by a lead:** an ask a slice's lead answered was not waiting on you either: it is in no count, its time is in the agent's, and the line says how many there were.
   An ask the lead passed on waits on you from the moment it was passed, and a lead's own `waiting` asks are in no count.
+
+## Licence
+
+attn is under the MIT licence: you may use, copy, change, merge, publish, distribute, sublicense and sell it, provided the copyright and licence notice are kept with it.
+The full text is in [LICENSE](LICENSE).
 
 ## More
 

@@ -43,6 +43,15 @@ export const BUILT_IN_HOSTS: readonly string[] = [
   "static.crates.io",
 ];
 
+/**
+ * The Mach services a confined command may look up (business#190, decided 12 Dec 2026):
+ * macOS's trust service, which Apple's LibreSSL (/usr/bin/curl, /usr/bin/python3) asks
+ * when a chain's root is not in /etc/ssl/cert.pem, so that confined TLS trusts what the
+ * developer's shell trusts. It answers trust questions only and lists nothing; no
+ * keychain file is opened (decision 17). Built in only: the person's lists add none.
+ */
+export const MACH_SERVICES: readonly string[] = ["com.apple.TrustEvaluationAgent"];
+
 /** The roots the read block hides from commands, besides the home (doc 158, section 4). */
 const HIDDEN_ROOTS: readonly string[] = ["/Users", "/home", "/root", "/Volumes", "/mnt", "/media", "/run/media", "/srv"];
 
@@ -87,6 +96,7 @@ export interface ConfinedSettings {
       allowLocalBinding: true;
       allowUnixSockets: string[];
       allowedDomains: string[];
+      allowMachLookup: string[];
     };
     filesystem: { allowWrite: string[]; allowRead: string[]; denyRead: string[] };
   };
@@ -185,6 +195,13 @@ export function cacheVariables(agentCache: string): Record<string, string> {
   };
 }
 
+/**
+ * Node's built-in fetch ignores HTTPS_PROXY unless this is set, and a confined agent's DNS
+ * is denied, so `fetch('https://api.github.com')` fails with ENOTFOUND although the host is allowed.
+ * Set in a confined agent's environment only, so that Node clients reach the sandbox's proxy.
+ */
+export const NODE_PROXY_VARIABLES: Record<string, string> = { NODE_USE_ENV_PROXY: "1" };
+
 function unique(paths: string[]): string[] {
   return [...new Set(paths)];
 }
@@ -224,6 +241,7 @@ export function confinedSettings(m: Machine, added: Added = NOTHING_ADDED): Conf
         allowLocalBinding: true,
         allowUnixSockets: m.sshAuthSock ? [m.sshAuthSock] : [],
         allowedDomains: unique([...BUILT_IN_HOSTS, ...added.hosts]),
+        allowMachLookup: [...MACH_SERVICES],
       },
       filesystem: {
         allowWrite: shown(open([...writablePaths(m), ...write])),

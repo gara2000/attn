@@ -122,9 +122,9 @@ function Card({ task, now, types }: { task: TaskCard; now: number; types?: TaskT
             {task.folder}
           </span>
         )}
-        {task.model !== null && (
+        {task.modelUsed !== null && (
           <span data-field="model" className="rounded bg-indigo-50 px-1.5 py-0.5 text-indigo-700">
-            {task.model}
+            {task.modelUsed}
           </span>
         )}
       </div>
