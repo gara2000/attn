@@ -1326,7 +1326,9 @@ describe("TaskView", () => {
         ? [{ name: "demo", isDefault: false, openTasks: 1 }]
         : url.pathname === "/api/tasks"
           ? cards
-          : detail(),
+          : url.pathname === "/api/asks"
+            ? []
+            : detail(),
     );
     fireEvent.click(await screen.findByRole("link", { name: "Fruit" }));
     expect(await screen.findByRole("heading", { level: 1, name: "demo#12" })).toBeTruthy();

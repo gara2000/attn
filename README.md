@@ -496,6 +496,7 @@ The card of a task at full permissions carries the mark **full permissions**; a 
 
 - **Project** chooses between all projects (the default) and one of them.
   Archived projects are not offered, and their tasks are not shown.
+  A project with asks or paused tasks waiting for you shows how many beside its name (`main (2)`), the count the header gives beside Attention, split by project.
 - **Type** chooses between all types (the default) and one type.
 - **Show closed** adds two columns, Done and Dropped.
 - The choices are part of the address (`http://127.0.0.1:4747/?project=demo&type=builder&closed=1`), so a view can be bookmarked.
