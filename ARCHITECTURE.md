@@ -38,7 +38,8 @@ Core owns:
   Every list and count of what waits for the developer leaves it out, and a lead's own `waiting` ask too.
 - A lead's answer to a task it created and the passing on of its ask (`answerTaskForLead`, `passToDeveloper`): the answer's row records the lead's task, the question's row when it was passed on and the lead's recommendation.
 - What a lead is told at its next wake (the table `lead_events`, written where each thing happens: a task it created asked, the developer answered one themselves), and the wake itself (`leadsToWake`, `wakeLead`), which answers the lead's `waiting` ask with them.
-  The other things written there: a task it created was merged (`closeTask` called by the daemon for a merge), failed (`failTask`), or was closed or dropped (`closeTask` otherwise); each wakes the lead, the developer's own answer does not.
+  The other things written there: a task it created was merged (`closeTask` called by the daemon for a merge), failed (`failTask`), or was closed or dropped (`closeTask` otherwise).
+  Only what the lead must act on wakes it (`WAKES`, judged on each poll from the tasks' states then): an ask still open and with it, a failure still Failed, a merge or close that leaves a Backlog task it created with every dependency Done, a drop such a task depends on, or the end of its last open slice; the rest, the developer's own answer included, is told with the next wake, in order.
   A lead's `waiting` ask is refused while one of those it was told of still needs it and it has not asked the developer since.
 - The merge queues, worked out from the approvals on each read, and the first refusal of a merge, remembered on the pull request's row.
   The place of each approved pull request in its queue and, at the head, what it waits for (`pull_requests.merge_wait`, written by the daemon), in the words the page, the card and `task show` all use (`mergeQueuePlaces`, `queuePlaceWords`).
