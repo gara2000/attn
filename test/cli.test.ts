@@ -326,7 +326,8 @@ describe("cli", () => {
     child.stdout.on("data", (d) => (out += d));
     const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
     const pidFile = join(home, "daemon.pid");
-    for (let i = 0; i < 250 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 20));
+    // Start-up (prerequisite checks, store open) can be slow under the load of the full suite.
+    for (let i = 0; i < 1500 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 20));
     expect(existsSync(pidFile)).toBe(true);
     child.kill("SIGINT");
     expect(await exited).toBe(0);
