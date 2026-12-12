@@ -45,6 +45,22 @@ const machine = (over: Partial<Machine> = {}): Machine => ({
 });
 
 describe("the confined settings (doc 158, section 3)", () => {
+  // Task 215: the read block hides the home and the common mount points, not a store kept elsewhere.
+  it("hide the page's key from commands by name, wherever the store lies, and no listed path opens it again", () => {
+    const key = "/opt/attn/page.key";
+    const m = machine({ agentCache: "/opt/attn/agent-cache", agentHome: "/opt/attn/runs/task-7.home", hidden: [key], resolve: (p) => p.replace(/^\/opt\//, "/private/opt/") });
+    const s = confinedSettings(m, { hosts: [], read: [key, "/opt/attn"], write: ["/private/opt/attn/page.key"] });
+    expect(s.sandbox.filesystem.denyRead).toEqual([key, "/private/opt/attn/page.key"]);
+    for (const list of [s.sandbox.filesystem.allowRead, s.sandbox.filesystem.allowWrite]) {
+      expect(list.filter((p) => p.endsWith("page.key"))).toEqual([]);
+    }
+    expect(s.sandbox.filesystem.allowRead).toContain("/opt/attn"); // a broader path stays; the exact entry wins inside it
+    expect(JSON.parse(settingsText(s))).toEqual(s);
+    // Under the home it is written as the settings write the home's paths.
+    expect(confinedSettings(machine({ hidden: [`${HOME}/.attn/page.key`] })).sandbox.filesystem.denyRead).toEqual(["~/.attn/page.key"]);
+    expect(confinedSettings(machine()).sandbox.filesystem.denyRead).toEqual([]);
+  });
+
   it("hold every key of the template, the hosts, the socket, and the paths worked out by the rules", () => {
     expect(confinedSettings(machine())).toEqual({
       sandbox: {
@@ -78,6 +94,7 @@ describe("the confined settings (doc 158, section 3)", () => {
             "~/.attn/agent-cache",
             "~/.attn/runs/task-7.home",
           ],
+          denyRead: [],
         },
       },
       permissions: { blockWritesOutsideWorkingDirectories: true, blockReadsOutsideWorkingDirectories: true },

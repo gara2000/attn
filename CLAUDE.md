@@ -150,6 +150,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - The daemon runs `gh` only through `src/daemon/github.ts`, as it runs `git` only through `src/daemon/git.ts`.
 - Every route under `/api` of the page listener answers only a request carrying the page's key (`X-Attn-Key`, checked by `protection` in `src/daemon/page.ts`), `/api/events` alone left out, so it must never carry data.
   The key reaches a browser only through the home (`page.key`, `ensurePageKey` in `src/daemon/control.ts`) and the address the CLI prints (`keyedAddress`): never serve it, log it or write it to `daemon.json`.
+  A confined run is refused the file by name (`hidden` of `readMachine`, `denyRead` in `src/daemon/confinement.ts`), since the read block hides only the home and the common mount points; a copy of the key anywhere else would not be.
   A test's requests carry it through `test/page-key.ts`; the browser flows through `e2e/playwright.config.ts`, `e2e/key.spec.ts` alone going the way a browser gets it.
 - The daemon runs a repository's worktree set-up command (`worktree.setup`) only through `src/daemon/setup.ts`, unconfined, with `ATTN_CHECKOUT` set; daemon tests shorten its 10 minutes with `setupTimeLimitMs`.
   It is the developer's text from the settings only: never read it from a file in a repository or a worktree, and never give an agent tool a way to set it.

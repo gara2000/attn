@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import {
@@ -4668,10 +4668,14 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
           allowUnixSockets: ["/tmp/attn-test-agent.sock"],
           allowedDomains: [...BUILT_IN_HOSTS],
         },
-        filesystem: { allowWrite: expect.any(Array), allowRead: expect.any(Array) },
+        filesystem: { allowWrite: expect.any(Array), allowRead: expect.any(Array), denyRead: expect.any(Array) },
       },
       permissions: { blockWritesOutsideWorkingDirectories: true, blockReadsOutsideWorkingDirectories: true },
     });
+    // The page's key is hidden by name: the read block alone hides it only in a store under the home (task 215).
+    const { denyRead } = (first!.settings as { sandbox: { filesystem: { denyRead: string[] } } }).sandbox.filesystem;
+    expect(existsSync(join(home, "page.key"))).toBe(true);
+    expect(denyRead.map((p) => p.replace(/^~/, homedir()))).toContain(join(home, "page.key"));
     const { allowRead, allowWrite } = (first!.settings as { sandbox: { filesystem: { allowRead: string[]; allowWrite: string[] } } }).sandbox.filesystem;
     // The agent's own home (R7), writable and readable; every writable path readable; no private key, no keychain.
     const agentHome = join(home, "runs", "task-1.home");
