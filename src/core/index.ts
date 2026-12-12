@@ -4590,6 +4590,13 @@ export class DocBodyError extends Error {
   }
 }
 
+export class DocEditError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DocEditError";
+  }
+}
+
 export class DocTitleTakenError extends Error {
   constructor(title: string, place: string, existing: number) {
     super(`${place} already has a doc titled "${title}" (doc ${existing}).`);
@@ -4774,6 +4781,53 @@ export function writeAgentDoc(
     const existing = docIdTitled(db, place, t);
     if (existing !== undefined) return { doc: replaceBody(db, existing, b, "agent", f), replaced: true };
     return { doc: insertDoc(db, place, t, b, "agent", f ?? null), replaced: false };
+  });
+}
+
+// An agent replaces one exact text of a doc of its own task (`scope` task) or of its
+// project's own docs (`scope` project), as Claude Code's Edit tool does in a file.
+// Nothing changes, and DocEditError says why, when the doc is not there, `oldText` is
+// not found exactly once, the texts are the same, or the result is not a valid body.
+export function editAgentDoc(
+  db: DatabaseSync,
+  taskId: number,
+  scope: "task" | "project",
+  title: string,
+  oldText: string,
+  newText: string,
+): Doc {
+  const t = checkTitle(title);
+  if (oldText === "") throw new DocEditError("old_text is empty. Give the exact text to replace.");
+  if (oldText === newText) throw new DocEditError("old_text and new_text are the same: nothing to change.");
+  return inTransaction(db, () => {
+    const place = placeFor(db, { task: taskId });
+    if (scope === "project") place.taskId = null;
+    const id = docIdTitled(db, place, t);
+    if (id === undefined) {
+      const other = db
+        .prepare(
+          "SELECT id FROM docs WHERE project_id = ? AND title = ? AND task_id IS NOT NULL AND task_id IS NOT ?",
+        )
+        .get(place.projectId, t, taskId) as { id: number } | undefined;
+      const where = scope === "project" ? "among the project's docs" : "on this task";
+      throw new DocEditError(
+        other !== undefined && scope === "task"
+          ? `Doc ${other.id}, "${t}", belongs to another task and cannot be changed; no doc of that title is on this task.`
+          : `There is no doc titled "${t}" ${where}. Use doc_list to see the docs, or doc_write to write it.`,
+      );
+    }
+    const doc = getDoc(db, id);
+    const parts = doc.body.split(oldText);
+    if (parts.length === 1) {
+      throw new DocEditError(`old_text is not in doc ${id}, "${t}". Read it with doc_read and give the exact text.`);
+    }
+    if (parts.length > 2) {
+      throw new DocEditError(
+        `old_text is found ${parts.length - 1} times in doc ${id}, "${t}". Give more of the text around it so that it is found once.`,
+      );
+    }
+    const body = checkBody(parts[0]! + newText + parts[1]!);
+    return replaceBody(db, id, body, "agent");
   });
 }
 

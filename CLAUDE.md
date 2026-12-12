@@ -130,6 +130,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `ask` (`mcp__attn__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires; its kind `waiting` is a lead's, which attn answers itself when a slice asks)
   - `pull_request` (`mcp__attn__pull_request`, registers a pull request link on the calling task)
   - the docs tools `doc_write`, `doc_read`, `doc_list` (`mcp__attn__doc_*`, reaching the calling task's project)
+  - `doc_edit` (`mcp__attn__doc_edit`, replaces one exact text of a doc of the calling task, or of the project with `scope: project`; refused when the text is absent, found more than once, unchanged by it, or the result is over `doc_write`'s limit)
   - `create_task` (`mcp__attn__create_task`, creates a Backlog task recording the calling task as its creator; `title` names it, required; `depends_on` lists the numbers of the tasks it depends on, `type` its type, required)
   - `file_triage` (`mcp__attn__file_triage`, files a Backlog task marked triage from a title, a description and a type, required; when the description is close to an open triage task it files nothing and names it, unless `confirm` is true)
   - `triage_list`, `triage_read` and `triage_seen` (`mcp__attn__triage_*`: the open triage tasks of every project, one in full, and a sighting added to one, a note in its conversation recording the calling task, from which the count of sightings is worked out)

@@ -94,10 +94,11 @@ The daemon owns:
 - The polling loop.
 - The agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`.
 - The open channel to each (`src/daemon/channel.ts`, the one module that speaks Claude Code's input protocol: the run's prompt and the developer's context messages written as lines, each stamped handed over when Claude Code echoes it, the interrupt behind which an urgent message is written, or with nothing behind it to pause the task, and the end of the run read from the result line).
-- The agent tool endpoint (MCP over HTTP, eighteen tools):
+- The agent tool endpoint (MCP over HTTP, twenty tools):
   - `ask`
   - `pull_request`
   - the docs tools `doc_write`, `doc_read`, `doc_list`
+  - `doc_edit` (replaces one exact text of a doc of the calling task or of its project, as `doc_write` reaches)
   - `create_task` (with the dependencies of the task it creates)
   - `file_triage` (which files nothing when the description is close to an open triage task, until the agent confirms)
   - the triage tools `triage_list`, `triage_read` and `triage_seen` (the open triage tasks of every project, and a sighting added to one)
@@ -203,7 +204,7 @@ Its screens:
 - `CLI → Core → SQLite file`
 - `Daemon → Core`
 - `Daemon → claude process` (started by the daemon, then talked to through `src/daemon/channel.ts`: lines on its standard input, its output read)
-- `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, task_list, task_read, edit_task, ready_task, close_task, note, answer_task, pass_to_developer and check_log tools, MCP over HTTP) → Core`
+- `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, task_list, task_read, edit_task, ready_task, close_task, note, answer_task, pass_to_developer, check_log and doc_edit tools, MCP over HTTP) → Core`
 - `Daemon → git` (worktrees, `origin`'s address, and the fetch and reading of a resolution's merge commit and its comparison with `git merge-tree`, through `src/daemon/git.ts`)
 - `Daemon → gh` (pull request state, head, base branch and checks, read, and one call that writes, the merge of an approved pull request at the approved commit, all through `src/daemon/github.ts`)
 - `Daemon → notifier program` (through `src/daemon/notify.ts`)
