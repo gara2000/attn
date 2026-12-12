@@ -127,6 +127,16 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     group: "Agents",
   },
   {
+    key: "lead.conversation-limit",
+    kind: "number",
+    range: { min: 50_000, max: 1_000_000 },
+    default: 300_000,
+    defaultText: "300000",
+    levels: ["user", "project"],
+    about: "The size in tokens past which a lead's conversation is renewed; the lead is told first, at a wake for its slices, to write down what is only in it",
+    group: "Agents",
+  },
+  {
     key: "agents.max",
     kind: "number",
     range: { min: 1, max: 1000 },

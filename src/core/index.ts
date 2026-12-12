@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { ciNudgeLimit } from "./settings.js";
+import { ciNudgeLimit, settingValue } from "./settings.js";
 import { env, newOrOld } from "./env.js";
 import { isDaemonProcess } from "./processes.js";
 import { versionString } from "../version.js";
@@ -485,6 +485,12 @@ const MIGRATIONS: string[] = [
   // daemon at the task's first start, and used by every later run. NULL until then, and
   // for a task that started before this step, which keeps full permissions.
   `ALTER TABLE tasks ADD COLUMN permissions TEXT CHECK (permissions IS NULL OR permissions IN ('confined','full'))`,
+  // A lead's conversation and its limit (D2 of lead-optimization#195, task 223): the size
+  // of its conversation in tokens at the end of its last run that gave one, and when it
+  // was told, at a wake for its slices, that the size is over `lead.conversation-limit`
+  // and it will be renewed. Both NULL until then, and always for the other types.
+  `ALTER TABLE tasks ADD COLUMN conversation_tokens INTEGER CHECK (conversation_tokens IS NULL OR conversation_tokens >= 0);
+   ALTER TABLE tasks ADD COLUMN limit_told_at TEXT`,
 ];
 
 /**
@@ -3322,8 +3328,9 @@ export function leadsToWake(db: DatabaseSync): number[] {
 export function wakeLead(
   db: DatabaseSync,
   leadId: number,
-  answer: (events: LeadEvent[]) => string,
-): { label: string; events: LeadEvent[] } | undefined {
+  answer: (events: LeadEvent[], limit?: ConversationLimit) => string,
+  limitLine: (limit: ConversationLimit) => string = () => "",
+): { label: string; events: LeadEvent[]; limit?: ConversationLimit } | undefined {
   return inTransaction(db, () => {
     const ask = db
       .prepare(
@@ -3335,15 +3342,55 @@ export function wakeLead(
     const wakes = db.prepare(`SELECT 1 FROM lead_events e WHERE e.lead_id = ? AND e.told_at IS NULL AND ${WAKES}`).get(leadId);
     if (wakes === undefined) return undefined;
     const events = untoldEvents(db, leadId);
-    const text = answer(events).trim();
+    const limit = limitToTell(db, leadId);
+    const text = answer(events, limit).trim();
     if (text === "") throw new EmptyAnswerError();
     storeAnswer(db, ask, text);
     db.prepare(`UPDATE lead_events SET told_at = ${NOW} WHERE lead_id = ? AND told_at IS NULL AND id <= ?`).run(
       leadId,
       events[events.length - 1]!.id,
     );
-    return { label: `${ask.task_id}-${ask.seq}`, events };
+    if (limit === undefined) return { label: `${ask.task_id}-${ask.seq}`, events };
+    db.prepare(`UPDATE tasks SET limit_told_at = ${NOW} WHERE id = ?`).run(leadId);
+    const line = limitLine(limit).trim();
+    if (line !== "") db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(leadId, line);
+    return { label: `${ask.task_id}-${ask.seq}`, events, limit };
   });
+}
+
+/** A lead's conversation over its limit: its size at the end of its last run, and the limit, in tokens. */
+export interface ConversationLimit {
+  tokens: number;
+  limit: number;
+}
+
+/** The setting that says at what size, in tokens, a lead's conversation is to be renewed. */
+export const CONVERSATION_LIMIT_KEY = "lead.conversation-limit";
+
+/**
+ * Keep the size of a lead's conversation at the end of a run, in tokens (read from the
+ * stream by src/daemon/channel.ts). Nothing is kept for a task that is not a lead.
+ */
+export function recordConversationSize(db: DatabaseSync, taskId: number, tokens: number): void {
+  const row = db.prepare("SELECT type FROM tasks WHERE id = ?").get(taskId) as { type: string | null } | undefined;
+  if (row === undefined || !isLead(row.type)) return;
+  db.prepare("UPDATE tasks SET conversation_tokens = ? WHERE id = ?").run(Math.max(0, Math.round(tokens)), taskId);
+}
+
+// The size to tell lead `leadId` of at this wake: its last size, when it is over its
+// limit and it has not been told yet (it is told once, until it is renewed).
+function limitToTell(db: DatabaseSync, leadId: number): ConversationLimit | undefined {
+  const row = db
+    .prepare(
+      `SELECT t.type, t.model, t.repository, t.conversation_tokens, t.limit_told_at, p.name AS project
+       FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?`,
+    )
+    .get(leadId) as
+    | { type: string; model: string | null; repository: string | null; conversation_tokens: number | null; limit_told_at: string | null; project: string }
+    | undefined;
+  if (row === undefined || !isLead(row.type) || row.conversation_tokens === null || row.limit_told_at !== null) return undefined;
+  const limit = Number(settingValue(db, CONVERSATION_LIMIT_KEY, { task: { type: row.type, model: row.model, repository: row.repository, project: row.project } }).value);
+  return row.conversation_tokens > limit ? { tokens: row.conversation_tokens, limit } : undefined;
 }
 
 /** The two tools only a lead may call, as their refusals name them. */

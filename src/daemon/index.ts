@@ -17,6 +17,7 @@ import {
   AGENT_HOME_MARKER,
   claimNextReadyTask,
   leadsToWake,
+  recordConversationSize,
   wakeLead,
   waitsForLead,
   closeTask,
@@ -103,7 +104,7 @@ import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatu
 import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
-import { CONFINED_LINE, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
+import { CONFINED_LINE, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import { askTitle, createNotifier, notifySettings, dismissalTitle, failureTitle } from "./notify.js";
@@ -996,6 +997,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         rmSync(runPidFile, { force: true });
         rmSync(agentHome, { recursive: true, force: true });
         closeSync(logFd);
+        // A lead's size, as its last reply read it; a run that gave none keeps the last one known.
+        const size = channel.size();
+        if (size !== undefined) recordConversationSize(db, task.id, size);
         if (pause(task.id, { forgetSession: !promptTaken && !continues })) {
           // An answer it never took is handed over again.
           if (resume !== undefined && promptTaken) markDelivered(db, resume.askId);
@@ -1511,8 +1515,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // 10): its `waiting` ask is answered with the events, and the claim below resumes it.
   function wakeLeads(): void {
     for (const id of leadsToWake(db)) {
-      const woken = wakeLead(db, id, leadWakeAnswer);
+      const woken = wakeLead(db, id, leadWakeAnswer, conversationLimitLine);
       if (woken !== undefined) say(`Task ${id}: woken with ${woken.events.length} event(s) of its slices (ask ${woken.label})`);
+      if (woken?.limit !== undefined) say(`Task ${id}: its conversation, ${woken.limit.tokens} tokens, is over its limit of ${woken.limit.limit}: told so`);
     }
   }
 

@@ -85,6 +85,30 @@ describe("channel", () => {
     expect(readOutputLine("12")).toBeUndefined();
   });
 
+  it("reads the size of the conversation from a reply of the main thread, not a sub-agent's or a synthetic one", () => {
+    const reply = (parent: string | null, model: string, usage: object | undefined) =>
+      JSON.stringify({ type: "assistant", parent_tool_use_id: parent, message: { model, content: [], ...(usage && { usage }) } });
+    const usage = { input_tokens: 3, cache_read_input_tokens: 40_000, cache_creation_input_tokens: 1_500, output_tokens: 200 };
+    expect(readOutputLine(reply(null, "claude-opus-5-5", usage))).toEqual({ kind: "size", tokens: 41_503 });
+    expect(readOutputLine(reply("toolu_1", "claude-opus-5-5", usage))).toBeUndefined();
+    expect(readOutputLine(reply(null, "<synthetic>", { input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }))).toBeUndefined();
+    expect(readOutputLine(reply(null, "claude-opus-5-5", undefined))).toBeUndefined();
+    expect(readOutputLine(reply(null, "claude-opus-5-5", { input_tokens: "3" }))).toBeUndefined();
+    // A line with no parent_tool_use_id at all is not known to be the main thread's.
+    expect(readOutputLine(JSON.stringify({ type: "assistant", message: { model: "m", usage } }))).toBeUndefined();
+  });
+
+  it("keeps the size at the last reply of the main thread, even read after the result", async () => {
+    const { channel, says } = open();
+    const reply = (parent: string | null, model: string, tokens: number) =>
+      JSON.stringify({ type: "assistant", parent_tool_use_id: parent, message: { model, usage: { input_tokens: tokens, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }) + "\n";
+    expect(channel.size()).toBeUndefined();
+    await says(reply(null, "m", 50_000) + reply(null, "m", 61_000) + reply("toolu_1", "m", 27_000) + reply(null, "<synthetic>", 0));
+    expect(channel.size()).toBe(61_000);
+    await says('{"type":"result","subtype":"success","is_error":false,"result":"done"}\n' + reply(null, "m", 62_000));
+    expect(channel.size()).toBe(62_000);
+  });
+
   it("writes each message as a line and reports it taken when its own echo arrives", async () => {
     const { channel, written, says, echo, tick } = open();
     const taken: string[] = [];

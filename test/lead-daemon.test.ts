@@ -14,10 +14,11 @@ import {
   listOpenAsks,
   openDatabase,
   requestPause,
+  setSetting,
   waitsForLead,
 } from "../src/core/index.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
-import { AUTOMATIC_ANSWER_START, leadAnswerPrompt, resumePrompt } from "../src/daemon/messages.js";
+import { AUTOMATIC_ANSWER_START, conversationLimitLine, conversationLimitParagraph, leadAnswerPrompt, resumePrompt } from "../src/daemon/messages.js";
 import { askTitle } from "../src/daemon/notify.js";
 import { RUN_HOME } from "./run-home.js";
 import { removeHome } from "./remove-home.js";
@@ -85,6 +86,7 @@ interface Recorded {
   text?: string;
   name?: string;
   result?: { isError?: boolean; content: { text: string }[] };
+  args?: string[];
 }
 const records = (): Recorded[] =>
   existsSync(record)
@@ -242,6 +244,51 @@ describe("a lead and its slice, with the daemon", () => {
 });
 
 // M3 (task 138): the lead follows a merge, releases the next slice, and hands back at the end.
+describe("a lead at its conversation's limit, with the daemon (task 223)", () => {
+  it("keeps the lead's size from its stream, tells it once at a wake over the limit, and resumes the same session", async () => {
+    inDb((db) => setSetting(db, "lead.conversation-limit", "50000", { level: "user" }));
+    const answers = (text: string) => ({
+      calls: [{ name: "answer_task", arguments: { task: 2, text } }],
+      ask: "waiting for #2",
+      askKind: "waiting",
+    });
+    await start([
+      { ...SCOPED, size: 60_000 },
+      { ask: "Tabs or spaces?", size: 90_000 },
+      { ...answers("Spaces."), size: 65_000 },
+      { ask: "And the width?" },
+      { ...answers("80 columns."), size: 66_000 },
+      { sleepMs: 60_000 }, // the slice, resumed, at work
+    ]);
+    const kept = () => inDb((db) => db.prepare("SELECT id, conversation_tokens AS tokens FROM tasks ORDER BY id").all());
+    await until(ended(3), "the lead to be woken");
+    const limit = { tokens: 60_000, limit: 50_000 };
+    // The paragraph comes last, after the events; the conversation says the same.
+    const woken = promptOf(3)!;
+    expect(woken).toContain("default#2 (Add a tag) asked, kind `question` (ask 2-1):\n\nTabs or spaces?");
+    expect(woken).toContain(`\n\n${conversationLimitParagraph(limit)}\n\nContinue the task with this answer.`);
+    expect(inDb((db) => listAsksForTask(db, 1)[0]!.answer!.endsWith(`again.\n\n${conversationLimitParagraph(limit)}`))).toBe(true);
+    expect(inDb((db) => listConversation(db, 1).filter((m) => m.kind === "system").map((m) => m.body))).toContain(conversationLimitLine(limit));
+    expect(lines.some((l) => l.includes("Task 1: its conversation, 60000 tokens, is over its limit of 50000: told so"))).toBe(true);
+    // The slice's size is not kept; the lead's is its last run's.
+    await until(() => JSON.stringify(kept()) === JSON.stringify([{ id: 1, tokens: 65_000 }, { id: 2, tokens: null }]), "the lead's size after run 3");
+    // Told once: the next wake, still over the limit, does not repeat it, and resumes the same session.
+    await until(ended(5), "the lead to be woken again");
+    const again = promptOf(5)!;
+    expect(again).toContain("And the width?");
+    expect(again).not.toContain("lead.conversation-limit");
+    expect(inDb((db) => listConversation(db, 1).filter((m) => m.body.includes("lead.conversation-limit")).length)).toBe(2); // the line, and the answer of run 3
+    const session = (run: number) => {
+      const args = records().find((r) => r.event === "start" && r.run === run)!.args!;
+      const at = args.indexOf("--resume");
+      return at < 0 ? undefined : args[at + 1];
+    };
+    expect(session(3)).toBeDefined();
+    expect(session(5)).toBe(session(3));
+    await until(() => JSON.stringify(kept()) === JSON.stringify([{ id: 1, tokens: 66_000 }, { id: 2, tokens: null }]), "the lead's size after run 5");
+  });
+});
+
 describe("a lead through a merge, with the daemon", () => {
   const ONE = "https://github.com/acme/widgets/pull/1";
   let states: string;
