@@ -72,8 +72,9 @@ const inDb = <T>(use: (db: ReturnType<typeof openDatabase>) => T): T => {
     db.close();
   }
 };
-async function until(check: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 15_000;
+/** Waits for `check`, 15 s for each of the `runs` agent runs it waits for: each run is a process whose time follows the machine's load. */
+async function until(check: () => boolean, what: string, runs = 1): Promise<void> {
+  const deadline = Date.now() + 15_000 * runs;
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}\n${lines.join("\n")}`);
     await new Promise((r) => setTimeout(r, 20));
@@ -342,7 +343,7 @@ describe("a lead through a merge, with the daemon", () => {
       ],
       50,
     );
-    await until(ended(3), "the lead to pass the first hand-back on");
+    await until(ended(3), "the lead to pass the first hand-back on", 3);
     expect(inDb((db) => listOpenAsks(db).map((a) => a.taskId))).toEqual([2]);
     expect(stateOf(3)).toBe("backlog");
     // The developer merges it on GitHub: the daemon closes the slice, which wakes the lead.
@@ -358,7 +359,7 @@ describe("a lead through a merge, with the daemon", () => {
       "Merge read: default#2 (acme/widgets#1); the contract of default#3 needs no change.",
       "Released default#3.",
     ]);
-    await until(ended(6), "the lead to pass the second hand-back on");
+    await until(ended(6), "the lead to pass the second hand-back on", 2);
     expect(inDb((db) => listOpenAsks(db).map((a) => a.taskId))).toEqual([3]);
     // The developer accepts it and closes it: the lead is woken, and hands back.
     inDb((db) => closeTask(db, 3, "done"));
@@ -372,5 +373,7 @@ describe("a lead through a merge, with the daemon", () => {
     const handBack = [askTitle(1, "1-5"), "Built: First and Second, both Done. Reached when: met."];
     await until(() => notifications().some((n) => n[0] === handBack[0]), "the hand-back's notification");
     expect(notifications().at(-1)).toEqual(handBack);
-  });
+    // Seven agent runs, each a process: under load (task 208, about 5 s a run at a load average of 450)
+    // they outlast the 30 s that suits the other tests.
+  }, 120_000);
 });
