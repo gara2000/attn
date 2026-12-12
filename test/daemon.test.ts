@@ -183,6 +183,7 @@ interface AgentRecord {
   ghToken?: string | null;
   /** On "start": the package tools' cache variables, each or null. */
   caches?: Record<string, string | null>;
+  nodeEnvProxy?: string | null;
 }
 const records = (): AgentRecord[] => {
   if (!existsSync(record)) return [];
@@ -4691,6 +4692,8 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     const agentCache = join(home, "agent-cache");
     expect(allowWrite).toEqual([agentCache, agentHome]);
     expect(existsSync(agentCache)).toBe(true);
+    // Node's fetch uses the sandbox's proxy: its DNS is denied.
+    expect(first!.nodeEnvProxy).toBe("1");
     expect(first!.caches).toEqual({ ...cacheVariables(agentCache), XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? null });
     expect(prompts()[0]).toMatchObject({ text: "fix the login bug", confinedLine: true });
     expect(permissionsOf(1)).toBe("confined");
@@ -4859,6 +4862,7 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
       expect(r.args).toEqual(fullArgs(r));
       expect(r.settings).toBeUndefined();
       expect(r.ghToken).toBeNull();
+      expect(r.nodeEnvProxy).toBe(process.env.NODE_USE_ENV_PROXY ?? null);
       // No cache variable set: each is what the daemon's own environment has.
       expect(r.caches).toBeDefined();
       for (const [k, v] of Object.entries(r.caches!)) expect(v).toBe(process.env[k] ?? null);

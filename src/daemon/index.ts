@@ -100,7 +100,7 @@ import {
 } from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatus } from "./github.js";
-import { cacheVariables, confinedSettings, readMachine, settingsText } from "./confinement.js";
+import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
 import { CONFINED_LINE, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
@@ -868,6 +868,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         ...(confinement?.ghToken !== undefined ? { GH_TOKEN: confinement.ghToken } : {}),
         // Each package tool attn knows pointed at the agents' cache, the developer's being out of reach (decision 30).
         ...(confinement?.caches ?? {}),
+        // Node's fetch told to use the sandbox's proxy, its DNS being denied.
+        ...(confinement !== undefined ? NODE_PROXY_VARIABLES : {}),
       },
       // A confined run's standard error is read as well as logged, for a sandbox that cannot start.
       stdio: ["pipe", "pipe", confinement !== undefined ? "pipe" : logFd],
