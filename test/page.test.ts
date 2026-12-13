@@ -1063,6 +1063,7 @@ describe("the task's API", () => {
           text: "Apples or **pears**?",
           decisions: [],
           createdAt: expect.any(String),
+          attachments: [],
           status: "answered",
           passedAt: null,
           recommendation: null,
@@ -1072,6 +1073,7 @@ describe("the task's API", () => {
           kind: "developer",
           text: "pears",
           createdAt: expect.any(String),
+          attachments: [],
           answers: `${id}-1`,
           answeredBy: null,
           automatic: false,
@@ -1079,7 +1081,7 @@ describe("the task's API", () => {
           handedOver: true,
           handedOverAt: null,
         },
-        { id: expect.any(Number), kind: "note", text: "Writing the **file** now.", createdAt: expect.any(String), seenBy: null },
+        { id: expect.any(Number), kind: "note", text: "Writing the **file** now.", createdAt: expect.any(String), attachments: [], seenBy: null },
         {
           id: expect.any(Number),
           kind: "question",
@@ -1088,6 +1090,7 @@ describe("the task's API", () => {
           text: "Done: see the pull request.",
           decisions: [],
           createdAt: expect.any(String),
+          attachments: [],
           status: "waiting",
           passedAt: null,
           recommendation: null,
@@ -2596,10 +2599,10 @@ describe("talking to a task from the page", () => {
     const url = await serve();
     const { body } = await get(`${url}/api/tasks/${id}`);
     expect(body.conversation).toEqual([
-      { id: expect.any(Number), kind: "developer", text: "early", createdAt: expect.any(String), answers: null, answeredBy: null, automatic: false, urgent: false, handedOver: true, handedOverAt: expect.any(String) },
-      { id: expect.any(Number), kind: "developer", text: "now please", createdAt: expect.any(String), answers: null, answeredBy: null, automatic: false, urgent: true, handedOver: false, handedOverAt: null },
-      { id: expect.any(Number), kind: "note", text: "Understood.", createdAt: expect.any(String), seenBy: null },
-      { id: expect.any(Number), kind: "system", text: "Paused by you", createdAt: expect.any(String) },
+      { id: expect.any(Number), kind: "developer", text: "early", createdAt: expect.any(String), attachments: [], answers: null, answeredBy: null, automatic: false, urgent: false, handedOver: true, handedOverAt: expect.any(String) },
+      { id: expect.any(Number), kind: "developer", text: "now please", createdAt: expect.any(String), attachments: [], answers: null, answeredBy: null, automatic: false, urgent: true, handedOver: false, handedOverAt: null },
+      { id: expect.any(Number), kind: "note", text: "Understood.", createdAt: expect.any(String), attachments: [], seenBy: null },
+      { id: expect.any(Number), kind: "system", text: "Paused by you", createdAt: expect.any(String), attachments: [] },
     ]);
     expect(new Date(body.conversation[0].handedOverAt).toISOString()).toBe(body.conversation[0].handedOverAt);
   });

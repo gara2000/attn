@@ -67,6 +67,7 @@ const detail = (taskId: number): TaskDetail => {
   const question = {
     id: 1,
     kind: "question" as const,
+    attachments: [],
     label: `${taskId}-1`,
     askKind: "question" as const,
     text: `Question of task ${taskId}?`,
@@ -101,7 +102,7 @@ const detail = (taskId: number): TaskDetail => {
         ? [{ ...question, status: "waiting" }]
         : [
             { ...question, status: "answered" },
-            { id: 2, kind: "developer", text: "tea", createdAt: new Date().toISOString(), answers: `${taskId}-1`, answeredBy: null, automatic: false, urgent: false, handedOver: false, handedOverAt: null },
+            { id: 2, kind: "developer", text: "tea", attachments: [], createdAt: new Date().toISOString(), answers: `${taskId}-1`, answeredBy: null, automatic: false, urgent: false, handedOver: false, handedOverAt: null },
           ],
     docs: [],
     dismissal: null,

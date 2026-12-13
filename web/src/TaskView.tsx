@@ -7,6 +7,7 @@ import { AddDependency, DependsOn, NeededBy, TaskLink } from "./Dependencies.js"
 import { AskKindBadge, BUTTON, Dismissal, MessageBox, PLAIN } from "./MessageBox.js";
 import { DocLink, DocViewer } from "./DocViewer.js";
 import { Markdown } from "./Markdown.js";
+import { Attachments } from "./Attachments.js";
 import { StatePill, stateBar, stateCallout } from "./stateColour.js";
 import { actionsFor, DirForm, ModelForm, MoveForm, RailActions, TypeForm, useOtherProjects } from "./TaskActions.js";
 import { usePageSetting } from "./pageSetting.js";
@@ -223,6 +224,7 @@ function QuestionText({ message, now }: { message: Kind<"question">; now: number
         <Ago iso={message.createdAt} now={now} />
       </div>
       <Markdown text={message.text} />
+      <Attachments attachments={message.attachments} />
     </>
   );
 }
@@ -368,6 +370,7 @@ function Yours({ message, now }: { message: Kind<"developer">; now: number }) {
         <HandedOver message={message} />
       </div>
       <Markdown text={message.text} />
+      <Attachments attachments={message.attachments} />
     </li>
   );
 }
@@ -394,6 +397,7 @@ function Note({ message, now }: { message: Kind<"note">; now: number }) {
         <Ago iso={message.createdAt} now={now} />
       </div>
       <Markdown text={message.text} />
+      <Attachments attachments={message.attachments} />
     </li>
   );
 }

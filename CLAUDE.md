@@ -103,6 +103,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   A `text` entry with `directory: true` (`project.dir`) takes an existing directory, checked in `checkValue` and kept as its absolute path.
   `task.start` (`newTaskState` there) is the state `task create` and the New task form start a task in; agents' tasks start in the Backlog whatever it says.
   A repository is its GitHub name in lower case (`repositoryName` there); a task's is recorded by the daemon at each run's start from `origin`'s address, a pull request's read from its link, and an option is read for a repository by name alone with `settingValue(db, key, { level: "repository", repository })`.
+- A conversation entry can carry attachments, pictures and PDFs: what a file may be (its kind by its first bytes, the limits) is `src/core/attachments.ts`, and nowhere else.
+  Their rows are the table `attachments`, their files `attachments/<id>` beside the database (`attachmentsDir` in `src/core/index.ts`), and the page reads each from `GET /api/attachments/<id>` under the key and shows it from a `blob:` address (`web/src/Attachments.tsx`).
 - A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
   A Ready task never started is held, not started, until each is Done.
 - `attn try [--no-open] [--model <name>] [--skip-checks]` is `tryAttn` in `src/cli.ts`: in a git repository, the checks, the daemon if none runs, and one Ready `investigator` task whose title and text are `TRY_TASK_TITLE` and `TRY_TASK_DESCRIPTION` in `src/daemon/messages.ts`.

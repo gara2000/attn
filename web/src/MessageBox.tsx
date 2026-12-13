@@ -29,6 +29,42 @@ export function AskKindBadge({ kind }: { kind: AskKind }) {
 /** The answer the Approve button sends. */
 export const APPROVED = "Approved.";
 
+/** What the file picker offers: the kinds an entry can carry (the daemon judges each file by its content all the same). */
+const PICKABLE = "image/png,image/jpeg,image/gif,image/webp,application/pdf";
+
+/** A size as the page says it, in decimal units as the limits are given. */
+export function sizeText(bytes: number): string {
+  if (bytes < 1000) return `${bytes} bytes`;
+  if (bytes < 1_000_000) return `${Math.round(bytes / 1000)} kB`;
+  const mb = bytes / 1_000_000;
+  return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
+}
+
+/** The files picked to go with the message, each named and removable before it is sent. */
+function PickedFiles({ files, disabled, onRemove }: { files: readonly File[]; disabled: boolean; onRemove: (i: number) => void }) {
+  if (files.length === 0) return null;
+  return (
+    <ul aria-label="Attachments" className="flex flex-wrap gap-2">
+      {files.map((file, i) => (
+        <li key={i} data-attachment={file.name} className="flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-sm">
+          <span className="break-all">{file.name}</span>
+          <span className="text-xs text-slate-500">{sizeText(file.size)}</span>
+          <button
+            type="button"
+            className="ml-1 rounded px-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            aria-label={`Remove ${file.name}`}
+            title={`Remove ${file.name}`}
+            disabled={disabled}
+            onClick={() => onRemove(i)}
+          >
+            ×
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** Button styles shared by the screens that change something. */
 export const BUTTON = "rounded border px-3 py-1 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50";
 export const PLAIN = `${BUTTON} border-slate-300 bg-white text-slate-800 hover:bg-slate-50`;
@@ -139,6 +175,10 @@ export function Dismissal({ reason }: { reason: string | null }) {
  *
  * Paused: Close task too. With the agent at work: Send now, which cuts in on it, and
  * Pause, neither asking for confirmation.
+ *
+ * Attach files picks pictures and PDFs, listed by name and removable until sent; they go
+ * with what is typed (Send, Send now, or the choices' Send), never with Approve's fixed
+ * answer. The daemon judges them, and a refusal is shown as said, the files kept.
  */
 export function MessageBox({
   task,
@@ -175,6 +215,8 @@ export function MessageBox({
   const choosing = decisions.length > 0;
   const own = useState("");
   const [text, setText] = draft ?? own;
+  // The files picked to go with the message: kept until it is sent, like what is typed.
+  const [files, setFiles] = useState<File[]>([]);
   // Choices are for one question, and a confirmation for one wait: neither carries over to the next.
   const [chosenFor, setChosenFor] = useState<{ label: string; picks: (number | null)[] }>();
   const picks = decisions.map((_, i) => (chosenFor?.label === label ? (chosenFor?.picks[i] ?? null) : null));
@@ -187,9 +229,10 @@ export function MessageBox({
     setConfirmingFor(undefined);
   }
   const action = useMutation({
-    mutationFn: ({ run }: { run: () => Promise<unknown>; sendsText?: boolean }) => run(),
-    onSuccess: (_, { sendsText }) => {
+    mutationFn: ({ run }: { run: () => Promise<unknown>; sendsText?: boolean; sendsFiles?: boolean }) => run(),
+    onSuccess: (_, { sendsText, sendsFiles }) => {
       if (sendsText) setText("");
+      if (sendsFiles) setFiles([]);
       // What changed shows once the queries are read again; no waiting for the daemon's event.
       return queryClient.invalidateQueries();
     },
@@ -199,10 +242,14 @@ export function MessageBox({
   const working = situation === "working";
   const closable = situation === "question" || situation === "paused";
 
-  const say = (said: string, now = false) =>
-    action.mutate({ run: () => tellTask(task.id, said, now), sendsText: said === text });
+  // What is typed carries the files picked; Approve's fixed answer carries none.
+  const say = (said: string, now = false) => {
+    const typed = said === text;
+    const sent = typed ? files : [];
+    action.mutate({ run: () => tellTask(task.id, said, now, sent), sendsText: typed, sendsFiles: sent.length > 0 });
+  };
   const choose = (said: (number | null)[] | "recommended") =>
-    action.mutate({ run: () => pickAnswer(task.id, label!, said, text), sendsText: true });
+    action.mutate({ run: () => pickAnswer(task.id, label!, said, text, files), sendsText: true, sendsFiles: files.length > 0 });
   const chosen = picks.filter((pick) => pick !== null).length;
   // Send: a choice for every decision, or words; without decisions, words.
   const sendable = text.trim() !== "" || (choosing && chosen === decisions.length);
@@ -254,6 +301,7 @@ export function MessageBox({
           }
         }}
       />
+      <PickedFiles files={files} disabled={busy} onRemove={(i) => setFiles(files.filter((_, j) => j !== i))} />
       {closable && confirmingFor !== undefined ? (
         <div role="group" aria-label={`Close ${name}`} className="flex flex-wrap items-center gap-2">
           <span className="text-sm">Close {name} as Done? Its agent will not be resumed.</span>
@@ -282,6 +330,26 @@ export function MessageBox({
           >
             Send
           </button>
+          {/* A label over the file input, which it keeps focusable: a control to pick files, not one of the box's buttons. */}
+          <label
+            className={`${PLAIN} cursor-pointer focus-within:ring-2 focus-within:ring-sky-600 ${busy ? "pointer-events-none opacity-50" : ""}`}
+            title="Attach pictures (PNG, JPEG, GIF, WebP) or PDFs to the message"
+          >
+            Attach files
+            <input
+              type="file"
+              multiple
+              accept={PICKABLE}
+              className="sr-only"
+              disabled={busy}
+              onChange={(e) => {
+                const picked = [...(e.currentTarget.files ?? [])];
+                // Emptied, so that picking the same file again after removing it is seen.
+                e.currentTarget.value = "";
+                setFiles([...files, ...picked]);
+              }}
+            />
+          </label>
           {working && (
             <>
               <button

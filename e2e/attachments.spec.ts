@@ -1,0 +1,137 @@
+import { expect, test, type Page } from "@playwright/test";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { startAttn, type Attn } from "./attn.js";
+
+// Pictures and PDFs attached from the message box (task 243): picked, listed, sent with a line,
+// kept, and shown in the conversation after a reload: a picture inline from memory, a PDF
+// opened in a new tab. The content security policy lets images come from blob: addresses only
+// besides the page's own: a remote image in Markdown still does not load.
+
+let daemon: Attn;
+const sw = (...args: string[]) => daemon.sw(...args);
+
+test.beforeAll(async () => {
+  daemon = await startAttn({ FAKE_AGENT_ASK: "What does the screen show?" });
+});
+test.afterAll(() => daemon.stop());
+test.describe.configure({ mode: "serial" });
+// Chromium itself, not its headless shell: the shell has no PDF viewer and downloads a PDF instead.
+test.use({ channel: "chromium" });
+
+// A 1×1 PNG and a one-page PDF.
+const PNG = Buffer.from(
+  "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8cfc0f01f0005000201a5f5e8bb0000000049454e44ae426082",
+  "hex",
+);
+const PDF = Buffer.from(
+  "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n" +
+    "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n",
+);
+
+function create(description: string): number {
+  return Number(/#(\d+)/.exec(sw("task", "create", "--type", "investigator", description))![1]);
+}
+
+function watch(page: Page): string[] {
+  const problems: string[] = [];
+  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+  page.on("pageerror", (e) => problems.push(e.message));
+  return problems;
+}
+
+test("answer an ask with a picture and a PDF picked in the box, see them after a reload, open the PDF", async ({ page, context }) => {
+  const problems = watch(page);
+  const id = create("Look at my screen");
+  await expect.poll(() => sw("ask", "list"), { timeout: 30_000 }).toContain(`${id}-1`);
+  await page.goto(`${daemon.url}/tasks/${id}`);
+  const box = page.getByRole("form", { name: `Message to default#${id}` });
+  await expect(box.locator("[data-field=hint]")).toHaveText("Answers the question above");
+
+  // Picked, listed by name, removable.
+  await box.getByLabel("Attach files").setInputFiles([
+    { name: "screen.png", mimeType: "image/png", buffer: PNG },
+    { name: "spec.pdf", mimeType: "application/pdf", buffer: PDF },
+    { name: "extra.png", mimeType: "image/png", buffer: PNG },
+  ]);
+  const picked = box.getByRole("list", { name: "Attachments" }).getByRole("listitem");
+  await expect(picked).toHaveText([/screen\.png/, /spec\.pdf/, /extra\.png/]);
+  await box.getByRole("button", { name: "Remove extra.png" }).click();
+  await expect(picked).toHaveText([/screen\.png/, /spec\.pdf/]);
+
+  await box.getByRole("textbox").fill("The **header** overlaps the menu: see the screenshot and page 1.");
+  await box.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.locator(`[data-answer="${id}-1"]`)).toContainText("overlaps the menu");
+
+  // Kept: after a reload the entry shows the picture inline and the PDF as a named link.
+  await page.reload();
+  const answer = page.locator(`[data-answer="${id}-1"]`);
+  const img = answer.getByRole("img", { name: "screen.png" });
+  await expect(img).toHaveAttribute("src", /^blob:/);
+  await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(1);
+  const link = answer.getByRole("link", { name: "spec.pdf" });
+  await expect(link).toBeVisible();
+
+  // The PDF opens in a new tab, from memory, in the browser's PDF viewer, which the policy does not stop.
+  const [tab] = await Promise.all([context.waitForEvent("page"), link.click()]);
+  const viewer: string[] = [];
+  const tabProblems: string[] = [];
+  tab.on("framenavigated", (f) => f.url().startsWith("chrome-extension://") && viewer.push(f.url()));
+  tab.on("console", (m) => m.type() === "error" && tabProblems.push(m.text()));
+  await expect.poll(() => tab.url()).toMatch(/^blob:http:\/\/(127\.0\.0\.1|localhost):\d+\//);
+  await expect.poll(() => tab.evaluate(() => document.contentType)).toBe("application/pdf");
+  await expect.poll(() => viewer.length).toBeGreaterThan(0);
+  expect(tabProblems).toEqual([]);
+  await tab.close();
+
+  // The files are in the home, named by their ids.
+  expect(readdirSync(join(daemon.home, "attachments")).sort()).toEqual(["1", "2"]);
+  expect(problems).toEqual([]);
+});
+
+test("refuses a file that is not a picture or a PDF by its content, saying why, and keeps what was typed", async ({ page }) => {
+  const id = create("Refuse a fake picture");
+  await expect.poll(() => sw("ask", "list"), { timeout: 30_000 }).toContain(`${id}-1`);
+  await page.goto(`${daemon.url}/tasks/${id}`);
+  const box = page.getByRole("form", { name: `Message to default#${id}` });
+  await box.getByLabel("Attach files").setInputFiles([{ name: "notes.png", mimeType: "image/png", buffer: Buffer.from("plain text") }]);
+  await box.getByRole("textbox").fill("see this");
+  await box.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(box.getByRole("alert")).toHaveText(
+    "notes.png is not a PNG, JPEG, GIF or WebP picture or a PDF, judged by its content. Nothing was sent.",
+  );
+  await expect(box.getByRole("textbox")).toHaveValue("see this");
+  expect(sw("ask", "list")).toContain(`${id}-1`);
+});
+
+test("the attention view's box picks files too", async ({ page }) => {
+  const id = create("From the queue");
+  await expect.poll(() => sw("ask", "list"), { timeout: 30_000 }).toContain(`${id}-1`);
+  await page.goto(`${daemon.url}/attention`);
+  const box = page.getByRole("form", { name: `Message to default#${id}` });
+  await box.getByLabel("Attach files").setInputFiles([{ name: "queue.png", mimeType: "image/png", buffer: PNG }]);
+  await box.getByRole("textbox").fill("from the queue");
+  await box.getByRole("button", { name: "Send", exact: true }).click();
+  // Answered: the ask leaves the queue.
+  await expect(page.locator(`[data-ask="${id}-1"]`)).toHaveCount(0);
+  await page.goto(`${daemon.url}/tasks/${id}`);
+  await expect(page.locator(`[data-answer="${id}-1"]`).getByRole("img", { name: "queue.png" })).toHaveAttribute("src", /^blob:/);
+});
+
+test("a remote image in Markdown still does not load", async ({ page }) => {
+  const problems = watch(page);
+  // Served if the browser ever asked for it: the policy stops it before.
+  const served: string[] = [];
+  await page.route("https://example.com/**", (route) => {
+    served.push(route.request().url());
+    return route.fulfill({ status: 200, contentType: "image/png", body: PNG });
+  });
+  const id = create("Remote image");
+  sw("task", "tell", String(id), "![remote](https://example.com/remote.png)");
+  await page.goto(`${daemon.url}/tasks/${id}`);
+  const img = page.getByRole("img", { name: "remote" });
+  await expect(img).toHaveAttribute("src", "https://example.com/remote.png");
+  await expect.poll(() => problems.some((p) => /Content Security Policy/.test(p))).toBe(true);
+  expect(await img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(0);
+  expect(served).toEqual([]);
+});

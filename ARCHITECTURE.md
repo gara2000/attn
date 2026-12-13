@@ -58,6 +58,9 @@ Core owns:
   It never reads the environment: the daemon passes the variables it was started with, the CLI those the running daemon wrote in `daemon.json`.
   A repository is its GitHub name `owner/repo`, in lower case (`repositoryName`); the core turns a remote's address (`repositoryFromRemote`) and a pull request's link (`repositoryOfPullRequest`) into one, and lists the repositories seen on tasks, pull requests and settings (`listRepositories`).
 - The repository of a task (`tasks.repository`), written by the daemon (`recordRepository`), null until its first start and when its directory has no GitHub remote.
+- The attachments of a conversation entry (task 243): a row each in the table `attachments` (its entry, the name its sender gave it, its kind, its size), fixed once written, and its content a file `attachments/<id>` beside the database, never in it.
+  What a file may be is `src/core/attachments.ts`: a PNG, JPEG, GIF or WebP picture of 5 MB at most or a PDF of 20 MB at most, judged by its first bytes, five to an entry; `tellTask` takes them with the developer's message, checked before anything is written, rows and files written in its transaction.
+  A file can be missing behind its row: every reader survives it.
 - The guards on the schema (`openDatabase`): a store of a newer schema than the build knows is refused before anything is written (`NewerStoreError`), and no schema step is applied while a daemon runs on the store (`SchemaStepRefusedError`), which the core learns from the store's `daemon.json` (`runningDaemon`).
 - The one reading of the system's table of processes (`processInfo` in `src/core/processes.ts`: a process's owner, start time and command line, from `/proc` on Linux and the kernel's `sysctl` through the system's perl on macOS, never the setuid `ps`, which a confined agent's sandbox refuses).
   Also whether the process holding the pid of a `daemon.json` or `daemon.pid` can be the daemon that wrote it (`isDaemonProcess`: this user's, and started no later than the file says), which every reading of either file asks.
@@ -184,6 +187,7 @@ It reads the API and fetches again when the event stream says something changed.
 Its actions are `POST`s to the API:
 
 - telling a task from the one message box of its page and of the Attention screen, which answers its open ask, resumes it when paused, is handed to its working agent, at once with Send now, or is kept for its next run
+  The files picked in the box go in the same request, in base64 (`attachments` of `POST /api/tasks/<number>/messages`, whose body is limited to five PDFs at their limit).
 - pausing a working task
 - approving a task's open pull request at the head commit shown, and withdrawing that approval
 - creating a task
@@ -202,6 +206,7 @@ Its screens:
 - the board (`/`, tasks as cards in a column per state, for one project or all, and a column `Merging`, after Attention, for the tasks that wait to merge)
   A column `With lead`, between Doing and Attention and only when it has a card, holds the tasks whose ask is with their lead; a lead that waits for its slices is drawn in Doing with its count of slices Done; a slice's card names its lead.
 - a task (`/tasks/<number>`, a callout under its heading saying where it stands, its whole conversation and its message box, in the callout or above the conversation, whose hint says what sending will do from the situation the API gives)
+  An entry's attachments show under its text (`web/src/Attachments.tsx`): each fetched with the key from `GET /api/attachments/<id>`, served with its stored kind, and shown from a `blob:` address, a picture inline, a PDF opened in a new tab when its link is clicked.
   A task page reads its conversation order from the user's settings (`GET /api/settings`, one row per option, with its value, its origin and, for a `choice`, its choices).
   On a slice's page, an answer its lead wrote is headed as the lead's, and a passed-on ask shows the lead's recommendation above it; a lead's page lists its slices with their states (`GET /api/tasks/<number>` gives them as `slices`).
 - Attention (`/attention`, every ask waiting and every paused task, each with the box to answer or resume it)
@@ -233,6 +238,7 @@ Its screens:
   - `status --all` and `stop --others` read the list of running daemons, check each process through `processInfo`, and open no store
 - `Browser (Web) → Daemon: page listener (files, /api, events over HTTP) → Core`
 - `Daemon: page listener → SQLite file` (a connection of its own, only watching for changes)
+- `Daemon: page listener → attachments/` (an attachment's file, read for `GET /api/attachments/<id>` and looked for when a conversation is listed)
 - `Daemon: page listener → package files` (`package.json` and `build-info.json`, read on each status request, to say which build is installed)
 
 The front end imports the API's types from `src/daemon/page.ts`, type-only.

@@ -1,9 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { ciNudgeLimit, settingValue } from "./settings.js";
+import { ATTACHMENT_NEEDS_TEXT, AttachmentError, checkAttachments, type AttachmentInput, type AttachmentKind, type CheckedAttachment } from "./attachments.js";
 import { env, newOrOld } from "./env.js";
 import { isDaemonProcess } from "./processes.js";
 import { versionString } from "../version.js";
@@ -14,6 +15,7 @@ import type { MergeMethod } from "./settings.js";
 export * from "./decisions.js";
 export * from "./task-types.js";
 export * from "./settings.js";
+export * from "./attachments.js";
 
 export type TaskState = "backlog" | "ready" | "doing" | "attention" | "done" | "failed" | "dropped";
 
@@ -501,6 +503,21 @@ const MIGRATIONS: string[] = [
      status    TEXT NOT NULL,
      seen_at   TEXT NOT NULL
    )`,
+  // Pictures and PDFs attached to a conversation entry (decision 1 of the Brief of
+  // media-support#128, task 243): one row each, its entry, the name its sender gave it,
+  // its kind judged by content, its size in bytes. Its content is a file of the home,
+  // attachments/<id>, never in the database. Fixed once written, like an entry.
+  `CREATE TABLE attachments (
+     id         INTEGER PRIMARY KEY AUTOINCREMENT,
+     message_id INTEGER NOT NULL REFERENCES messages(id),
+     name       TEXT NOT NULL CHECK (length(trim(name)) > 0),
+     kind       TEXT NOT NULL CHECK (kind IN ('image/png','image/jpeg','image/gif','image/webp','application/pdf')),
+     size       INTEGER NOT NULL CHECK (size > 0),
+     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+   );
+   CREATE INDEX attachments_message ON attachments(message_id, id);
+   CREATE TRIGGER attachments_fixed BEFORE UPDATE ON attachments
+   BEGIN SELECT RAISE(ABORT, 'an attachment is fixed once written'); END`,
 ];
 
 /**
@@ -2783,8 +2800,11 @@ export function tellTask(
   db: DatabaseSync,
   taskId: number,
   message: string | PickedAnswer,
-  options: { now?: boolean } = {},
+  options: { now?: boolean; attachments?: readonly AttachmentInput[] } = {},
 ): TellResult {
+  // Checked before anything is written: a refused file refuses the whole message.
+  const files = checkAttachments(options.attachments ?? []);
+  const written: string[] = [];
   db.exec("BEGIN IMMEDIATE");
   try {
     const task = getTask(db, taskId);
@@ -2798,28 +2818,35 @@ export function tellTask(
     }
     const body =
       typeof message === "string" ? message.trim() : composeAnswer(ask!.decisions, message.picks, message.comment);
-    if (body === "") throw new EmptyMessageError();
+    if (body === "") throw files.length > 0 ? new AttachmentError(ATTACHMENT_NEEDS_TEXT) : new EmptyMessageError();
     let result: Told;
+    let entry: number;
     if (ask !== undefined) {
       // A slice's lead is told of the developer's own answer at its next wake.
       storeAnswer(db, { id: ask.id, task_id: ask.taskId, seq: ask.seq }, body, { tellLead: true });
+      entry = (db.prepare("SELECT id FROM messages WHERE answers = ?").get(ask.id) as { id: number }).id;
       result = { outcome: "answered", task: getTask(db, taskId), label: askLabel(ask), answer: body };
     } else if (situation === "paused") {
-      db.prepare("INSERT INTO messages (task_id, kind, body, resumes) VALUES (?, 'developer', ?, 1)").run(taskId, body);
+      entry = Number(db.prepare("INSERT INTO messages (task_id, kind, body, resumes) VALUES (?, 'developer', ?, 1)").run(taskId, body).lastInsertRowid);
       db.prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ?`).run(taskId);
       result = { outcome: "resumed", task: getTask(db, taskId) };
     } else {
       const running = situation === "working" || situation === "pausing";
       const urgent = running && options.now === true;
-      db.prepare("INSERT INTO messages (task_id, kind, body, urgent) VALUES (?, 'developer', ?, ?)").run(taskId, body, urgent ? 1 : 0);
+      entry = Number(
+        db.prepare("INSERT INTO messages (task_id, kind, body, urgent) VALUES (?, 'developer', ?, ?)").run(taskId, body, urgent ? 1 : 0).lastInsertRowid,
+      );
       result = { outcome: "kept", task, running, urgent };
     }
+    storeAttachments(db, entry, files, written);
     // Whatever the message is, the agent may push because of it: what was approved may not be what merges.
     const withdrawn = withdrawApprovals(db, taskId, undefined, ": you sent a message");
     db.exec("COMMIT");
     return { ...result, withdrawn };
   } catch (err) {
     db.exec("ROLLBACK");
+    // The rows are gone with the transaction: so are the files written for them.
+    for (const path of written) rmSync(path, { force: true });
     throw err;
   }
 }
@@ -2848,6 +2875,80 @@ function storeAnswer(
     .get(ask.id) as unknown as AskRow;
   db.prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ?`).run(ask.task_id);
   return { ...toAsk(question), answer: stored.body, answeredAt: stored.created_at };
+}
+
+/** The directory of the attachments' files: `attachments/` beside the database, in the home (decision 1). */
+export function attachmentsDir(db: DatabaseSync): string {
+  const location = db.location();
+  if (location === null) throw new Error("An in-memory database keeps no attachments.");
+  return join(dirname(location), "attachments");
+}
+
+/**
+ * Write the rows and the files of an entry's attachments, inside the caller's
+ * transaction; each file is named by its row's id, never by the name its sender gave
+ * (m4). The paths written are added to `written`, for the caller to remove if the
+ * transaction does not commit.
+ */
+function storeAttachments(db: DatabaseSync, messageId: number, files: readonly CheckedAttachment[], written: string[]): void {
+  if (files.length === 0) return;
+  const dir = attachmentsDir(db);
+  mkdirSync(dir, { recursive: true });
+  for (const file of files) {
+    const { id } = db
+      .prepare("INSERT INTO attachments (message_id, name, kind, size) VALUES (?, ?, ?, ?) RETURNING id")
+      .get(messageId, file.name, file.kind, file.content.length) as { id: number };
+    const path = join(dir, String(id));
+    writeFileSync(path, file.content, { flag: "wx", mode: 0o600 });
+    written.push(path);
+  }
+}
+
+/** A file attached to a conversation entry, as its row says; its content is the file `attachmentPath` names. */
+export interface Attachment {
+  id: number;
+  messageId: number;
+  name: string;
+  kind: AttachmentKind;
+  /** In bytes. */
+  size: number;
+  createdAt: string;
+}
+
+const toAttachment = (r: { id: number; message_id: number; name: string; kind: AttachmentKind; size: number; created_at: string }): Attachment => ({
+  id: r.id,
+  messageId: r.message_id,
+  name: r.name,
+  kind: r.kind,
+  size: r.size,
+  createdAt: r.created_at,
+});
+
+/** The attachments of a task's conversation, by entry, each entry's in the order they were sent; an entry without any is absent. */
+export function listAttachments(db: DatabaseSync, taskId: number): Map<number, Attachment[]> {
+  const rows = db
+    .prepare(
+      `SELECT a.id, a.message_id, a.name, a.kind, a.size, a.created_at FROM attachments a
+       JOIN messages m ON m.id = a.message_id WHERE m.task_id = ? ORDER BY a.message_id, a.id`,
+    )
+    .all(taskId) as Parameters<typeof toAttachment>[0][];
+  const byEntry = new Map<number, Attachment[]>();
+  for (const row of rows) {
+    const attachment = toAttachment(row);
+    byEntry.set(attachment.messageId, [...(byEntry.get(attachment.messageId) ?? []), attachment]);
+  }
+  return byEntry;
+}
+
+/** An attachment by its id; undefined when there is none. */
+export function getAttachment(db: DatabaseSync, id: number): Attachment | undefined {
+  const row = db.prepare("SELECT id, message_id, name, kind, size, created_at FROM attachments WHERE id = ?").get(id);
+  return row === undefined ? undefined : toAttachment(row as Parameters<typeof toAttachment>[0]);
+}
+
+/** The file holding an attachment's content; it can be missing behind its row, which every reader survives. */
+export function attachmentPath(db: DatabaseSync, id: number): string {
+  return join(attachmentsDir(db), String(id));
 }
 
 export type PullRequestState = "open" | "merged" | "closed";
