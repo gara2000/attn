@@ -2,6 +2,8 @@
 import type { AskKind, Decision, Situation, TaskState } from "../../src/core/index.js";
 import type {
   CloseRequest,
+  AttachmentSummary,
+  AttachmentUpload,
   ConversationMessage,
   CreateRequest,
   DeleteDocRequest,
@@ -43,6 +45,7 @@ import type {
 import { keyHeader } from "./key.js";
 
 export type {
+  AttachmentSummary,
   SettingRow,
   AskKind,
   ConversationMessage,
@@ -82,15 +85,17 @@ export const isNoKey = (error: unknown): boolean => error instanceof ApiError &&
 
 /** The answer to a request, or an ApiError carrying what the API said when it refused. */
 async function readJson<T>(path: string, response: Response): Promise<T> {
-  if (!response.ok) {
-    // A refusal says why in its body; anything else is named by its status.
-    const said = await response
-      .json()
-      .then((body: Partial<ErrorResponse>) => body.error)
-      .catch(() => undefined);
-    throw new ApiError(typeof said === "string" ? said : `${path}: ${response.status} ${response.statusText}`, response.status);
-  }
+  if (!response.ok) throw await refusal(path, response);
   return (await response.json()) as T;
+}
+
+/** The ApiError for a refused request: a refusal says why in its body; anything else is named by its status. */
+async function refusal(path: string, response: Response): Promise<ApiError> {
+  const said = await response
+    .json()
+    .then((body: Partial<ErrorResponse>) => body.error)
+    .catch(() => undefined);
+  return new ApiError(typeof said === "string" ? said : `${path}: ${response.status} ${response.statusText}`, response.status);
 }
 
 async function getJson<T>(path: string): Promise<T> {
@@ -194,9 +199,35 @@ export const asksQuery = {
   queryFn: () => getJson<WaitingSummary[]>("/api/asks"),
 };
 
-/** Tell task `id` something: waiting on a question, it is the answer and the agent resumes; paused, it resumes the agent; with its agent at work, the agent gets it when its current action ends, or with `now` at once; otherwise it is kept for its next run. */
-export const tellTask = (id: number, text: string, now = false) =>
-  postJson<MessageResponse>(`/api/tasks/${id}/messages`, { text, ...(now && { now }) } satisfies MessageRequest);
+/** A file's content in base64, as the messages route takes it (m1). */
+async function base64(file: Blob): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  // In pieces: a spread of millions of bytes into one call overflows the stack.
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+/** Files picked in the message box, as the messages route takes them; nothing when there are none, so a message without any is sent as before. */
+async function uploads(files: readonly File[]): Promise<{ attachments?: AttachmentUpload[] }> {
+  if (files.length === 0) return {};
+  return { attachments: await Promise.all(files.map(async (file) => ({ name: file.name, data: await base64(file) }))) };
+}
+
+/** Tell task `id` something: waiting on a question, it is the answer and the agent resumes; paused, it resumes the agent; with its agent at work, the agent gets it when its current action ends, or with `now` at once; otherwise it is kept for its next run. `files` go with it as its attachments. */
+export const tellTask = async (id: number, text: string, now = false, files: readonly File[] = []) =>
+  postJson<MessageResponse>(`/api/tasks/${id}/messages`, { text, ...(now && { now }), ...(await uploads(files)) } satisfies MessageRequest);
+
+/**
+ * An attachment's content, fetched with the key (decision 3): the page shows it from
+ * memory, through a `blob:` address it makes itself.
+ */
+export async function fetchAttachment(id: number): Promise<Blob> {
+  const path = `/api/attachments/${id}`;
+  const response = await fetch(path, { headers: keyHeader() });
+  if (!response.ok) throw await refusal(path, response);
+  return response.blob();
+}
 
 /** Approve the open pull request numbered `pr` of task `id`, at the head commit the daemon last saw. */
 export const approvePullRequest = (id: number, pr: number) =>
@@ -214,11 +245,12 @@ export const pauseTask = (id: number) => postJson<TaskChanged>(`/api/tasks/${id}
  * to the comment) or every recommended one, with a comment if there is one. The daemon
  * composes the answer's text, and refuses when that ask is no longer the one waiting.
  */
-export const pickAnswer = (id: number, ask: string, picks: (number | null)[] | "recommended", comment: string) =>
+export const pickAnswer = async (id: number, ask: string, picks: (number | null)[] | "recommended", comment: string, files: readonly File[] = []) =>
   postJson<MessageResponse>(`/api/tasks/${id}/messages`, {
     picks,
     ask,
     ...(comment.trim() !== "" && { text: comment }),
+    ...(await uploads(files)),
   } satisfies MessageRequest);
 
 /** The directories a project's tasks were created with, most recently used first: the new task form's suggestions. */

@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { attnHome, databasePath } from "../src/core/index.js";
+import { attachmentPath, attnHome, databasePath, tellTask } from "../src/core/index.js";
 import { env, ignoredOldVariables } from "../src/core/env.js";
 import { moveStore, oldPaths, oldPathsWarning } from "../src/core/old-store.js";
 import { DatabaseSync } from "node:sqlite";
@@ -215,6 +215,23 @@ describe("the old names", () => {
     moveStore({ vars: {}, userHome: user, stateHome: user });
     expect(existsSync(join(user, ".attn", "daemon.json"))).toBe(false);
     expect(existsSync(join(user, ".attn", "daemon.pid"))).toBe(false);
+    rmSync(user, { recursive: true, force: true });
+  });
+
+  it("carries the attachments with the home it moves, each still found from its row", () => {
+    const user = scratch();
+    oldStore(user);
+    const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+    const before = new DatabaseSync(join(user, ".switch", "switch.db"));
+    tellTask(before, 1, "see the picture", { attachments: [{ name: "shot.png", content: png }] });
+    before.close();
+    expect(readdirSync(join(user, ".switch", "attachments"))).toEqual(["1"]);
+    moveStore({ vars: {}, userHome: user, stateHome: user });
+    expect(existsSync(join(user, ".switch"))).toBe(false);
+    const after = new DatabaseSync(join(user, ".attn", "attn.db"));
+    expect(attachmentPath(after, 1)).toBe(join(user, ".attn", "attachments", "1"));
+    expect(readFileSync(attachmentPath(after, 1)).equals(png)).toBe(true);
+    after.close();
     rmSync(user, { recursive: true, force: true });
   });
 

@@ -1,0 +1,1 @@
+- 2026-12-13 — An entry with attachments always has text: files sent with no text are refused, saying to add a line (decision 6 of media-support#128's Brief), so the store's rule that a message is not empty and every reader of an entry's text stay as they are; an answer by choices has its composed text, so choices with files and no comment are taken.

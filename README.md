@@ -634,6 +634,14 @@ With a question open, the task's docs are named above the box, in the callout, a
 With a question open, **Approve** and **Close task** are there, and the question's decisions, as on the Attention screen (below); a paused task has **Close task** too.
 What you type stays in the box while the page follows the task, even when its situation changes under it and the box moves; it is emptied only once sent (Approve sends `Approved.` and leaves it).
 A Done or Dropped task shows its conversation and no box.
+
+**Attach files**, beside Send, picks pictures (PNG, JPEG, GIF, WebP) and PDFs to go with what you type, in the message box of the task page and of the Attention screen.
+The files picked are listed by name under the text, each with × to remove it, until you send.
+They go with Send, Send now, and an answer by choices (Accept all recommended included); Approve sends its answer alone.
+A file is judged by its content, not its name: anything else (an SVG, a text file named `.png`) is refused, as is a picture over 5 MB, a PDF over 20 MB, a sixth file, or files with no text, each with the reason and nothing sent.
+In the conversation, a picture shows under its message's text and a PDF is a link, named by its file, that opens it in a new tab; a file gone from the disk is said to be missing.
+The files are kept in `$ATTN_HOME/attachments/` (`~/.attn/attachments`), one per attachment, named by its number; they are never removed, and `attn move-store` carries them with the home.
+Until a later change, the agent is given your text only, not the files.
 A message's hand-over, a note, a pause and a resume show within a few seconds, without reloading.
 
 ### Answering from the page

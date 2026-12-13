@@ -18,6 +18,7 @@ type Message = TaskDetail["conversation"][number];
 const question = (id: number, more: Partial<Extract<Message, { kind: "question" }>> = {}): Message => ({
   id,
   kind: "question",
+  attachments: [],
   label: "12-1",
   askKind: "question",
   text: "Apples or **pears**?",
@@ -32,6 +33,7 @@ const yours = (id: number, text: string, more: Partial<Extract<Message, { kind: 
   id,
   kind: "developer",
   text,
+  attachments: [],
   answeredBy: null,
   automatic: false,
   createdAt: ago(50),
@@ -41,8 +43,8 @@ const yours = (id: number, text: string, more: Partial<Extract<Message, { kind: 
   handedOverAt: null,
   ...more,
 });
-const note = (id: number, text: string, createdAt: string): Message => ({ id, kind: "note", text, createdAt, seenBy: null });
-const line = (id: number, text: string, createdAt: string): Message => ({ id, kind: "system", text, createdAt });
+const note = (id: number, text: string, createdAt: string): Message => ({ id, kind: "note", text, createdAt, seenBy: null, attachments: [] });
+const line = (id: number, text: string, createdAt: string): Message => ({ id, kind: "system", text, createdAt, attachments: [] });
 
 const HEAD = "abc1234def5678900000000000000000000000ff";
 const pr = (
@@ -183,7 +185,7 @@ describe("Task", () => {
         triage: true,
         filedBy: { id: 3, project: "other" },
         seen: 2,
-        conversation: [{ id: 7, kind: "note", text: "Seen on main abc123.", createdAt: ago(5), seenBy: { id: 9, project: "web" } }],
+        conversation: [{ id: 7, kind: "note", text: "Seen on main abc123.", createdAt: ago(5), seenBy: { id: 9, project: "web" }, attachments: [] }],
       }),
     );
     expect(document.querySelector("header [data-field=triage]")?.textContent).toBe("triage from other#3 · seen 2 times");

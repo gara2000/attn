@@ -149,3 +149,79 @@ describe("the message box", () => {
     expect(text().value).toBe("stop");
   });
 });
+
+describe("attaching files", () => {
+  const picker = () => screen.getByLabelText("Attach files") as HTMLInputElement;
+  const pick = (...files: File[]) => fireEvent.change(picker(), { target: { files } });
+  const listed = () => [...box().queryAllByRole("listitem")].map((li) => li.getAttribute("data-attachment"));
+  const png = () => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "shot.png", { type: "image/png" });
+  const pdf = () => new File(["%PDF-1.4"], "spec.pdf", { type: "application/pdf" });
+
+  it("offers to pick pictures and PDFs, lists the files picked by name, each removable, and is not one of the box's buttons", () => {
+    renderBox({ situation: "working", where: "below" });
+    expect(picker().type).toBe("file");
+    expect(picker().multiple).toBe(true);
+    expect(picker().accept).toBe("image/png,image/jpeg,image/gif,image/webp,application/pdf");
+    expect(listed()).toEqual([]);
+    pick(png(), pdf());
+    expect(listed()).toEqual(["shot.png", "spec.pdf"]);
+    expect(buttons()).toEqual(["×", "×", "Send", "Send now", "Pause"]);
+    fireEvent.click(button("Remove shot.png"));
+    expect(listed()).toEqual(["spec.pdf"]);
+  });
+
+  it("sends the files in base64 with the text, then forgets them with it", async () => {
+    renderBox({ situation: "working", where: "below" });
+    pick(png(), pdf());
+    type("see these");
+    fireEvent.click(button("Send"));
+    await waitFor(() => expect(text().value).toBe(""));
+    expect(posts).toEqual([
+      {
+        path: "/api/tasks/4/messages",
+        body: {
+          text: "see these",
+          attachments: [
+            { name: "shot.png", data: btoa("\x89PNG") },
+            { name: "spec.pdf", data: btoa("%PDF-1.4") },
+          ],
+        },
+      },
+    ]);
+    expect(listed()).toEqual([]);
+  });
+
+  it("sends them with Send now, and with the choices of an ask's decisions", async () => {
+    renderBox({ situation: "working", where: "below" });
+    pick(png());
+    type("now");
+    fireEvent.click(button("Send now"));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.body).toEqual({ text: "now", now: true, attachments: [{ name: "shot.png", data: btoa("\x89PNG") }] });
+    cleanup();
+    renderBox({
+      situation: "question",
+      where: "above",
+      question: { label: "4-1", decisions: [{ title: "Which", options: [{ label: "A" }, { label: "B" }], recommended: 1 }] },
+    });
+    pick(pdf());
+    fireEvent.click(button("Accept all recommended"));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]!.body).toEqual({ picks: "recommended", ask: "4-1", attachments: [{ name: "spec.pdf", data: btoa("%PDF-1.4") }] });
+  });
+
+  it("shows a refusal as said, keeping the text and the files; Approve sends its answer without them", async () => {
+    renderBox({ situation: "question", where: "above", question: { label: "4-1", decisions: [] } });
+    pick(png());
+    type("look");
+    refuseNext = { status: 400, error: "shot.png is not a PNG, JPEG, GIF or WebP picture or a PDF, judged by its content. Nothing was sent." };
+    fireEvent.click(button("Send"));
+    await waitFor(() => expect(box().getByRole("alert").textContent).toContain("judged by its content"));
+    expect(text().value).toBe("look");
+    expect(listed()).toEqual(["shot.png"]);
+    fireEvent.click(button("Approve"));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]!.body).toEqual({ text: "Approved." });
+    expect(listed()).toEqual(["shot.png"]);
+  });
+});

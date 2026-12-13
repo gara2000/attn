@@ -186,6 +186,8 @@ interface AgentRecord {
   caches?: Record<string, string | null>;
   nodeEnvProxy?: string | null;
 }
+// A picture attached to a message: until slice S4 the agent is given the message's text alone.
+const ATTACHED = [{ name: "shot.png", content: Buffer.from("89504e470d0a1a0a0000000d49484452", "hex") }];
 const records = (): AgentRecord[] => {
   if (!existsSync(record)) return [];
   // A line the agent is still writing is not there yet: the next read has it.
@@ -574,6 +576,18 @@ describe("daemon resume", () => {
         "1. How the agent is nudged: Switch answers the open ask itself\n2. When CI counts as failed: Never\n\nComment: and also this",
       ),
     );
+  });
+
+  it("resumes with the answer's text alone when it carries attachments: the agent is not given them yet (S4)", async () => {
+    runs({ ask: "apples or pears?" }, { ask: "done" });
+    addTask("ask about fruit");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait on ask 1");
+    const db = openDatabase();
+    tellTask(db, 1, "pears", { attachments: ATTACHED });
+    db.close();
+    await until(waitingOn(1, 2), "task 1 to wait on ask 2");
+    expect(starts()[1]!.prompt).toBe(resumePrompt("apples or pears?", "pears"));
   });
 
   it("resumes the same session with the question and answer as the prompt", async () => {
@@ -3741,6 +3755,17 @@ describe("daemon open channel", () => {
     expect(first!.messages).toEqual([]);
   });
 
+  it("hands a message with attachments to the agent as its text alone, byte for byte as without them", async () => {
+    runs({ awaitLine: true, sleepMs: 600, ask: "q" });
+    addTask("x");
+    await start();
+    await until(() => starts().length === 1, "the agent to start");
+    withDb((db) => tellTask(db, 1, "also this", { attachments: ATTACHED }));
+    await until(waitingOn(1, 1), "the ask");
+    await until(handedOver(1), "the message to be marked");
+    expect(starts()[0]!.messages).toEqual([contextMessage("also this")]);
+  });
+
   it("hands a message told during a run to that run's agent, and marks it on the echo", async () => {
     runs({ awaitLine: true, sleepMs: 600, ask: "q" });
     addTask("x");
@@ -3934,6 +3959,16 @@ describe("daemon cutting in", () => {
     daemons.push(started.daemon);
     await until(() => starts()[0]?.prompt !== undefined, "the agent to take its prompt");
   };
+
+  it("hands an urgent message with attachments as its text alone", async () => {
+    runs({ sleepMs: 30_000, sleepAfterMs: 300, askAfter: "done" });
+    await begin();
+    withDb((db) => tellTask(db, 1, "do this instead", { now: true, attachments: ATTACHED }));
+    await until(handedOver, "the message to be handed over");
+    expect(told().map((r) => r.text)).toEqual([urgentMessage("do this instead")]);
+    await until(asked(1), "the ask");
+    await until(runsOver, "the run to end");
+  });
 
   it("stops a long action for an urgent message, the same process going on and the task staying Doing", async () => {
     runs({ sleepMs: 30_000, sleepAfterMs: 300, askAfter: "done" });

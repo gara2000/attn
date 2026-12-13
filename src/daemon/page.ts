@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,7 @@ import { createAdaptorServer } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
+import { bodyLimit } from "hono/body-limit";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { z } from "zod";
@@ -93,6 +94,14 @@ import {
   UnknownDocError,
   UnknownProjectError,
   UnknownTaskError,
+  AttachmentError,
+  attachmentPath,
+  getAttachment,
+  listAttachments,
+  MAX_ATTACHMENTS,
+  MAX_PDF_BYTES,
+  type Attachment,
+  type AttachmentKind,
   type Doc,
   type Task,
   WorkingDirectoryError,
@@ -392,8 +401,20 @@ function filedBy(db: DatabaseSync, t: Task): TaskCard["filedBy"] {
   return { id, project };
 }
 
-/** One message of a task's conversation, as the task page shows it. */
-export type ConversationMessage = { id: number; text: string; createdAt: string } & (
+/** A file attached to an entry, as the page shows it; its content is at `GET /api/attachments/<id>`. */
+export interface AttachmentSummary {
+  id: number;
+  /** The name its sender gave it. */
+  name: string;
+  kind: AttachmentKind;
+  /** In bytes. */
+  size: number;
+  /** Whether its file is missing behind its row: the entry still shows, and says so. */
+  missing: boolean;
+}
+
+/** One message of a task's conversation, as the task page shows it; `attachments` is empty for an entry without any. */
+export type ConversationMessage = { id: number; text: string; createdAt: string; attachments: AttachmentSummary[] } & (
   | {
       kind: "question";
       /** The name `attn ask show` takes, e.g. "3-1". */
@@ -436,11 +457,21 @@ export type ConversationMessage = { id: number; text: string; createdAt: string 
 );
 
 /** A task's messages as the task page shows them, in order; `state` and `situation` are the task's. */
-function conversationOf(messages: Message[], state: TaskState, situation: Situation): ConversationMessage[] {
+function conversationOf(
+  messages: Message[],
+  state: TaskState,
+  situation: Situation,
+  attachments: Map<number, (Attachment & { missing: boolean })[]> = new Map(),
+): ConversationMessage[] {
   const labels = new Map(messages.map((m) => [m.id, m.label]));
   const answered = new Set(messages.map((m) => m.answers));
   return messages.map((m): ConversationMessage => {
-    const common = { id: m.id, text: m.body, createdAt: m.createdAt };
+    const common = {
+      id: m.id,
+      text: m.body,
+      createdAt: m.createdAt,
+      attachments: (attachments.get(m.id) ?? []).map(({ id, name, kind, size, missing }) => ({ id, name, kind, size, missing })),
+    };
     switch (m.kind) {
       case "question":
         return {
@@ -631,14 +662,23 @@ export interface OpenAskSummary {
  * in on the agent at work, as `attn task tell --now`; with none it changes nothing. With
  * `picks` (an option number per decision of the open question, null for one left
  * to the comment; or "recommended"), `text` is the comment beside them and may be
- * left out, and `ask` is the label of the question they were made for.
+ * left out, and `ask` is the label of the question they were made for. Either form
+ * may carry `attachments`, files in base64 (m1), judged by the core.
  */
+const AttachmentUpload = z.strictObject({
+  /** The file's name, as picked; kept, never used to name the stored file. */
+  name: z.string(),
+  /** Its content, in base64. */
+  data: z.string(),
+});
+export type AttachmentUpload = z.infer<typeof AttachmentUpload>;
 export const MessageRequest = z.union([
-  z.strictObject({ text: z.string(), now: z.boolean().optional() }),
+  z.strictObject({ text: z.string(), now: z.boolean().optional(), attachments: z.array(AttachmentUpload).optional() }),
   z.strictObject({
     picks: z.union([z.array(z.number().int().nullable()), z.literal("recommended")]),
     text: z.string().optional(),
     ask: z.string().optional(),
+    attachments: z.array(AttachmentUpload).optional(),
   }),
 ]);
 export type MessageRequest = z.infer<typeof MessageRequest>;
@@ -831,9 +871,12 @@ export interface PageListener {
 // From src/daemon or dist/daemon alike, two levels up is the package.
 const DEFAULT_WEB_ROOT = fileURLToPath(new URL("../../dist/web", import.meta.url));
 
-/** The content security policy: scripts, images, styles and requests from the page's own address only, never framed. */
+/**
+ * The content security policy: scripts, images, styles and requests from the page's own address only, never framed.
+ * Images also from `blob:` addresses, which only the page itself can make: an attachment fetched with the key and shown from memory (decision 3).
+ */
 export const CONTENT_SECURITY_POLICY =
-  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; " +
   "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 /**
@@ -867,6 +910,15 @@ const sameKey = (given: string | undefined, key: string): boolean => given !== u
 
 /** What the key guards: everything under `/api`, but the event stream, which says only "changed" and the build, and which a browser's EventSource cannot send a header to. */
 const guarded = (path: string): boolean => (path === "/api" || path.startsWith("/api/")) && path !== "/api/events";
+
+/**
+ * The largest body the messages route reads: five PDFs at their limit in base64
+ * (decision 5, m1), and room for the text and the JSON around them.
+ */
+export const MESSAGE_BODY_LIMIT = MAX_ATTACHMENTS * Math.ceil(MAX_PDF_BYTES / 3) * 4 + 1_000_000;
+
+/** What a message over that body limit is told. */
+export const TOO_LARGE = "The message is too large to be sent, with its attachments. Nothing was sent.";
 
 const refuse = (status: 401 | 403 | 415, error: string): Response =>
   Response.json({ error } satisfies ErrorResponse, { status });
@@ -949,6 +1001,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
   }
   if (
     err instanceof EmptyMessageError ||
+    err instanceof AttachmentError ||
     err instanceof PicksError ||
     err instanceof EmptyDescriptionError ||
     err instanceof EmptyModelError ||
@@ -1055,6 +1108,15 @@ export function pageApp(
   );
 
   app.get("/api/usage", (c) => c.json(claudeUsage(db) satisfies UsageResponse));
+
+  /** A task's attachments by entry, each with whether its file is there. */
+  const attachmentsOf = (taskId: number) =>
+    new Map(
+      [...listAttachments(db, taskId)].map(([entry, list]) => [
+        entry,
+        list.map((a) => ({ ...a, missing: !existsSync(attachmentPath(db, a.id)) })),
+      ]),
+    );
 
   const variables = options.variables ?? (() => settingVariables(process.env));
   /** The model a task runs on and where it comes from, as `task show` says it. */
@@ -1177,7 +1239,7 @@ export function pageApp(
         permissions: taskPermissions(db, t, variables()).level,
         failureReason: t.state === "failed" ? t.failureReason : null,
         situation,
-        conversation: conversationOf(listConversation(db, id), t.state, situation),
+        conversation: conversationOf(listConversation(db, id), t.state, situation, attachmentsOf(id)),
         docs: taskDocs(db, id),
         pullRequests: listPullRequests(db, id).map((pr) => pullRequestSummary(pr, places)),
         approved: waitsToMerge(db, id),
@@ -1284,7 +1346,7 @@ export function pageApp(
 
   // Tell a task something, as `attn task tell` does: the answer to its open
   // question (the daemon resumes its agent), else context: handed to its agent when its current action ends (with `now`, at once), or kept for its next run.
-  app.post("/api/tasks/:number/messages", async (c) => {
+  app.post("/api/tasks/:number/messages", bodyLimit({ maxSize: MESSAGE_BODY_LIMIT, onError: (c) => c.json({ error: TOO_LARGE } satisfies ErrorResponse, 413) }), async (c) => {
     const parsed = MessageRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
     const text = c.req.param("number");
@@ -1296,7 +1358,12 @@ export function pageApp(
         db,
         number,
         "picks" in said ? { picks: said.picks, comment: said.text, ask: said.ask } : said.text,
-        { now: !("picks" in said) && said.now === true },
+        {
+          now: !("picks" in said) && said.now === true,
+          ...(said.attachments !== undefined && {
+            attachments: said.attachments.map(({ name, data }) => ({ name, content: Buffer.from(data, "base64") })),
+          }),
+        },
       );
       const { id, project, state } = told.task;
       return c.json(
@@ -1307,6 +1374,26 @@ export function pageApp(
     } catch (err) {
       return refused(err);
     }
+  });
+
+  // An attachment's content, under the key like every /api route (decision 3): the page
+  // fetches it and shows it from memory. Served with its stored kind, never sniffed.
+  app.get("/api/attachments/:id", (c) => {
+    const text = c.req.param("id");
+    const id = taskNumber(text);
+    const attachment = id === undefined ? undefined : getAttachment(db, id);
+    if (attachment === undefined) return c.json({ error: `No such attachment: ${text}` } satisfies ErrorResponse, 404);
+    let content: Buffer;
+    try {
+      content = readFileSync(attachmentPath(db, attachment.id));
+    } catch {
+      return c.json({ error: `The file of ${attachment.name} is missing.` } satisfies ErrorResponse, 404);
+    }
+    return c.body(new Uint8Array(content), 200, {
+      "Content-Type": attachment.kind,
+      "Content-Length": String(content.length),
+      "Cache-Control": "private, no-store",
+    });
   });
 
   // Approve a task's open pull request at the head last seen, and withdraw that
