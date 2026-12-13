@@ -1,0 +1,40 @@
+name: dco
+
+# Fails when a commit of a pull request from a fork lacks `Signed-off-by:` (CONTRIBUTING.md), naming the commit.
+# Pull requests from this repository's own branches (attn's agents, the owner) are not checked.
+# Runs by hand only (`gh workflow run dco -f pr=<number>`) while the repository is private, like ci.yml (decisions/2026-12-08-ci-by-hand.md).
+# Put the `pull_request` trigger back when the repository is public; the job reads either event.
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Number of the pull request to check
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  signoff:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Find the pull request's commits
+        id: range
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+        run: |
+          read -r base head fork < <(gh pr view "$PR" --json baseRefOid,headRefOid,isCrossRepository --jq '"\(.baseRefOid) \(.headRefOid) \(.isCrossRepository)"')
+          git fetch --quiet origin "pull/$PR/head" "$base"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          echo "fork=$fork" >> "$GITHUB_OUTPUT"
+      - if: steps.range.outputs.fork == 'true'
+        run: node scripts/check-signoff.mjs "${{ steps.range.outputs.base }}" "${{ steps.range.outputs.head }}"
+      - if: steps.range.outputs.fork != 'true'
+        run: echo "Not a pull request from a fork; sign-off not required."

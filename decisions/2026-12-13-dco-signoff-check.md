@@ -1,0 +1,1 @@
+- 2026-12-13 — Outside contributions need a DCO sign-off on each commit, checked by `scripts/check-signoff.mjs` in the `dco` workflow on pull requests from forks only (so attn's agents are unaffected), run by hand while the repository is private.
