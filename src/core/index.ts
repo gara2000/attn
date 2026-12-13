@@ -3411,6 +3411,43 @@ export function recordConversationSize(db: DatabaseSync, taskId: number, tokens:
   db.prepare("UPDATE tasks SET conversation_tokens = ? WHERE id = ?").run(Math.max(0, Math.round(tokens)), taskId);
 }
 
+/**
+ * Whether the run of task `taskId` that resumes with the answer to its ask `askId` renews its
+ * conversation (D1 of lead-optimization#195): the task is a lead, the ask is of kind
+ * `waiting`, and the lead was told its conversation is over its limit (`limit_told_at`)
+ * before it made that ask, so in the run that was told or later. Whether the answer is
+ * attn's own wake, and not the developer's, is for the caller to judge. When it renews,
+ * the number of the lead's task doc `Brief`, or null when it has none.
+ */
+export function leadRenewal(db: DatabaseSync, taskId: number, askId: number): { brief: number | null } | undefined {
+  const row = db
+    .prepare(
+      `SELECT t.type, (SELECT d.id FROM docs d WHERE d.task_id = t.id AND d.title = 'Brief') AS brief
+       FROM tasks t JOIN messages q ON q.task_id = t.id
+       WHERE t.id = ? AND q.id = ? AND q.kind = 'question' AND q.ask_kind = 'waiting'
+         AND t.limit_told_at IS NOT NULL AND t.limit_told_at < q.created_at`,
+    )
+    .get(taskId, askId) as { type: string | null; brief: number | null } | undefined;
+  if (row === undefined || !isLead(row.type)) return undefined;
+  return { brief: row.brief };
+}
+
+/**
+ * A lead's conversation was renewed: it is told again at the next passing of its limit,
+ * its size is the summary's until its run ends, and `line` goes in its conversation.
+ */
+export function recordRenewal(db: DatabaseSync, leadId: number, size: number, line: string): void {
+  inTransaction(db, () => {
+    db.prepare("UPDATE tasks SET limit_told_at = NULL, conversation_tokens = ? WHERE id = ?").run(Math.max(0, Math.round(size)), leadId);
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(leadId, line);
+  });
+}
+
+/** A lead's renewal failed: `line` goes in its conversation, and its mark stays, so that its next wake tries again. */
+export function recordRenewalFailure(db: DatabaseSync, leadId: number, line: string): void {
+  db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(leadId, line);
+}
+
 // The size to tell lead `leadId` of at this wake: its last size, when it is over its
 // limit and it has not been told yet (it is told once, until it is renewed).
 function limitToTell(db: DatabaseSync, leadId: number): ConversationLimit | undefined {
