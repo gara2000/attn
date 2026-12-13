@@ -130,6 +130,7 @@ The daemon owns:
   Every route under `/api` but `/api/events` answers only a request that carries the page's key in `X-Attn-Key` (`protection` there; task 215): a random key per home, made by the daemon and kept in `page.key` (`ensurePageKey` in `src/daemon/control.ts`), which the CLI prints after `#key=` in the page's address and the page keeps in `localStorage` (`web/src/key.ts`).
   It is what tells the developer's browser from another program of the machine, such as a confined agent's command, which reaches 127.0.0.1 but reads nothing of the home.
   The confined settings name `page.key` in the sandbox's `denyRead` (`src/daemon/confinement.ts`), so it is hidden from commands in a store outside the home too.
+  They name the whole data directory in `denyRead` too, as written and as resolved, and in `allowRead` only the run's working directory, `agent-cache` and the agent's own `runs/task-<n>.home` of it (`Machine.store` and `Machine.workingDirectory`, task 239), so the store is hidden from commands wherever it lies; no list of `permissions.read` or `.write` opens the store itself or `page.key` again.
   - the page's files
   - the JSON API under `/api`, reading:
     - `status`

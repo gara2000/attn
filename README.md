@@ -492,7 +492,7 @@ After an upgrade an open page reloads itself.
   A browser without the key sees one screen saying to run `attn status`, and nothing of your tasks.
   The key is what keeps another program of this machine out, a confined agent's command included: it reaches `127.0.0.1` but cannot read the key, kept in `page.key` in the data directory.
   A confined agent's commands are refused that file by name, so the key stays hidden where the data directory is not under your home (`ATTN_HOME=/opt/attn`), a place confinement does not otherwise hide.
-  The rest of such a data directory is readable by confined agents' commands: keep it under your home.
+  The whole data directory is hidden from confined agents' commands, wherever it lies: of it, an agent's commands read only its own worktree, the agents' package cache and its own throwaway home.
   Removing that file and running `attn restart` makes a new key, and every browser then needs the new address.
 
 ### The board

@@ -76,11 +76,19 @@ export interface Machine {
   /** The agent's throwaway home (R7). */
   agentHome: string;
   /**
-   * Files of attn's own that no confined command reads, wherever the store lies: the page's
-   * key (task 215). The read block hides the home and the common mount points only, so a
-   * store elsewhere (`/opt`, `/tmp`, `/data`) is readable but for what is named here.
+   * Files of attn's own that no confined command reads, and no list opens again: the page's
+   * key (task 215). The read block hides the home and the common mount points only; a store
+   * elsewhere (`/opt`, `/tmp`, `/data`) is hidden by `store`, and the key named here besides.
    */
   hidden?: readonly string[];
+  /**
+   * The data directory (`ATTN_HOME`), named whole in `denyRead` wherever it lies (task 239):
+   * of it, only the run's working directory, the agents' cache and the agent's own home are
+   * opened again, and no list opens the directory itself.
+   */
+  store?: string;
+  /** The directory the agent starts in (a worktree's root), opened again when it lies in the store. */
+  workingDirectory?: string;
 }
 
 /** The settings, as passed to Claude Code. */
@@ -226,9 +234,29 @@ export function confinedSettings(m: Machine, added: Added = NOTHING_ADDED): Conf
   const expand = (paths: readonly string[]) =>
     paths.map((p) => (p === "~" ? m.home : p.startsWith("~/") ? join(m.home, p.slice(2)) : p)).filter(allowed);
   const write = expand(added.write);
-  // Each hidden file as written and as resolved (`/tmp` is `/private/tmp` on macOS); a listed path never opens one again.
-  const hidden = unique((m.hidden ?? []).flatMap((p) => [p, (m.resolve ?? ((x: string) => x))(p)]));
-  const open = (paths: string[]) => paths.filter((p) => !hidden.includes(p));
+  const resolve = m.resolve ?? ((x: string) => x);
+  // The store as written and as resolved (`/tmp` is `/private/tmp` on macOS), denied whole (task 239).
+  const store = m.store === undefined ? [] : unique([m.store, resolve(m.store)]);
+  const under = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
+  const inStore = (p: string) => store.some((dir) => under(p, dir));
+  // A path in both forms: resolved itself, and, inside the store, through the store's other
+  // form (a path not made yet, such as the agent's home, cannot be resolved by itself).
+  const forms = (p: string): string[] => {
+    const found = [p, resolve(p)];
+    for (const from of store.filter((dir) => under(p, dir))) {
+      for (const to of store) found.push(to + p.slice(from.length));
+    }
+    return unique(found);
+  };
+  const both = (paths: string[]) => unique(paths.flatMap((p) => (inStore(p) ? forms(p) : [p])));
+  // Each hidden file in both forms; a listed path never opens one again, nor the store itself.
+  const hidden = unique((m.hidden ?? []).flatMap(forms));
+  const open = (paths: string[]) => paths.filter((p) => !hidden.includes(p) && !store.includes(p));
+  // Of the store, the rules open only the agents' cache, the agent's home and the working directory.
+  const builtWrite = both(writablePaths(m));
+  const cwd = m.workingDirectory;
+  const reopened = cwd !== undefined && inStore(cwd) && allowed(cwd) ? forms(cwd) : [];
+  const builtRead = unique([...readablePaths(m).filter((p) => !inStore(p)), ...builtWrite, ...reopened]);
   return {
     sandbox: {
       enabled: true,
@@ -244,9 +272,9 @@ export function confinedSettings(m: Machine, added: Added = NOTHING_ADDED): Conf
         allowMachLookup: [...MACH_SERVICES],
       },
       filesystem: {
-        allowWrite: shown(open([...writablePaths(m), ...write])),
-        allowRead: shown(open([...readablePaths(m), ...write, ...expand(added.read)])),
-        denyRead: shown(hidden),
+        allowWrite: shown(open([...builtWrite, ...write])),
+        allowRead: shown(open([...builtRead, ...write, ...expand(added.read)])),
+        denyRead: shown(unique([...store, ...hidden])),
       },
     },
     permissions: {
@@ -377,6 +405,10 @@ export async function readMachine(options: {
   remote?: string;
   /** Files no confined command reads (`Machine.hidden`): the page's key. */
   hidden?: readonly string[];
+  /** The data directory, denied whole (`Machine.store`). */
+  store?: string;
+  /** The directory the agent starts in (`Machine.workingDirectory`). */
+  workingDirectory?: string;
   vars?: NodeJS.ProcessEnv;
   home?: string;
 }): Promise<Machine> {
@@ -406,5 +438,7 @@ export async function readMachine(options: {
     agentCache: options.agentCache,
     agentHome: options.agentHome,
     hidden: options.hidden ?? [],
+    ...(options.store !== undefined ? { store: options.store } : {}),
+    ...(options.workingDirectory !== undefined ? { workingDirectory: options.workingDirectory } : {}),
   };
 }
