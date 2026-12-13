@@ -3,7 +3,7 @@ import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { CHANNEL_ARGS, interruptLine, openChannel, readOutputLine, userLine, type TurnResult } from "../src/daemon/channel.js";
+import { CHANNEL_ARGS, compactLine, interruptLine, openChannel, readOutputLine, userLine, type Compaction, type TurnResult } from "../src/daemon/channel.js";
 
 let dir: string;
 let logPath: string;
@@ -292,6 +292,63 @@ describe("channel", () => {
     await says('{"type":"result","is_error":false}\n').catch(() => undefined);
     expect(results).toEqual([]);
     expect(readFileSync(logPath, "utf8")).toBe("");
+  });
+
+  // A compaction as Claude Code 2.1.332 writes it (doc `Plan` of #224): what the channel reads of its lines.
+  const boundary = (pre: number, post: number) =>
+    JSON.stringify({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: pre, post_tokens: post } });
+  const compactResult = JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 0, result: "", local_command: "compact" });
+  const synthetic = (text: string) =>
+    JSON.stringify({ type: "assistant", parent_tool_use_id: null, message: { model: "<synthetic>", content: [{ type: "text", text }], usage: { input_tokens: 0 } } });
+
+  it("builds the compaction's line, and reads its boundary, its result and a synthetic reply's text", () => {
+    expect(JSON.parse(compactLine("Keep A.", "u-1"))).toEqual({ type: "user", message: { role: "user", content: [{ type: "text", text: "/compact Keep A." }] }, uuid: "u-1" });
+    expect(readOutputLine(boundary(62_000, 9_000))).toEqual({ kind: "compacted", pre: 62_000, post: 9_000 });
+    expect(readOutputLine(compactResult)).toEqual({ kind: "compactEnd" });
+    expect(readOutputLine(JSON.stringify({ type: "result", is_error: true, result: "Prompt too long", num_turns: 0, local_command: "compact" }))).toEqual({
+      kind: "compactEnd",
+      error: "Prompt too long",
+    });
+    expect(readOutputLine(synthetic("Error: No messages to compact"))).toEqual({ kind: "synthetic", text: "Error: No messages to compact" });
+    expect(readOutputLine(JSON.stringify({ type: "system", subtype: "status", status: "compacting" }))).toBeUndefined();
+  });
+
+  it("compacts first: holds what is sent until the compaction's result, which does not end the turn, then writes it in order", async () => {
+    const { channel, written, results, says, echo } = open();
+    const outcomes: Compaction[] = [];
+    expect(channel.compact("Keep A.", (o) => outcomes.push(o) && void channel.send("the wake"))).toBe(true);
+    expect(channel.send("a message")).toBe(true);
+    expect(channel.compact("again", () => undefined)).toBe(false); // one at a time
+    await says("");
+    expect(written.map((w) => w.text)).toEqual(["/compact Keep A."]);
+    await says(`${JSON.stringify({ type: "system", subtype: "status", status: "compacting" })}\n${boundary(62_000, 9_000)}\n${echo(written[0]!.uuid)}${compactResult}\n`);
+    expect(outcomes).toEqual([{ pre: 62_000, post: 9_000 }]);
+    expect(results).toEqual([]);
+    expect(written.map((w) => w.text)).toEqual(["/compact Keep A.", "the wake", "a message"]);
+    // The turn's own result ends it, nothing pending: the compaction's line is not waited for.
+    await says(echo(written[1]!.uuid) + echo(written[2]!.uuid) + '{"type":"result","subtype":"success","is_error":false,"result":"done"}\n');
+    expect(results).toEqual([{ pending: 0 }]);
+  });
+
+  it("says why a compaction failed: the synthetic reply's text, with no boundary before its result", async () => {
+    const { channel, says } = open();
+    const outcomes: Compaction[] = [];
+    channel.compact("Keep A.", (o) => void outcomes.push(o));
+    await says(`${synthetic("Error: No messages to compact")}\n${compactResult}\n`);
+    expect(outcomes).toEqual([{ error: "Error: No messages to compact" }]);
+    // A compaction Claude Code does of itself, not asked for, is passed over.
+    await says(`${boundary(90_000, 20_000)}\n${compactResult}\n`);
+    expect(outcomes).toHaveLength(1);
+  });
+
+  it("holds a cut-in during a compaction, and writes the interrupt after it", async () => {
+    const { channel, written, says } = open();
+    channel.compact("Keep A.", () => void channel.send("the wake"));
+    expect(channel.cutIn([{ text: "urgent" }])).toBe(true);
+    await says("");
+    expect(written.map((w) => w.text)).toEqual(["/compact Keep A."]);
+    await says(`${boundary(1, 1)}\n${compactResult}\n`);
+    expect(written.map((w) => w.text)).toEqual(["/compact Keep A.", "the wake", "INTERRUPT", "urgent"]);
   });
 
   it("opens on a process that could not be started, and sends nothing", () => {

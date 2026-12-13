@@ -47,6 +47,9 @@ import {
   readyTask,
   readyTaskForAgent,
   recordConversationSize,
+  leadRenewal,
+  recordRenewal,
+  recordRenewalFailure,
   setSetting,
   recordPullRequestStatus,
   registerPullRequest,
@@ -68,7 +71,7 @@ import {
   type AskKind,
   type LeadEvent,
 } from "../src/core/index.js";
-import { AUTOMATIC_ANSWER_START, conversationLimitLine, conversationLimitParagraph, isAutomaticAnswer, leadAnswerPrompt, leadWakeAnswer } from "../src/daemon/messages.js";
+import { AUTOMATIC_ANSWER_START, RENEWAL_INSTRUCTIONS, conversationLimitLine, conversationLimitParagraph, isAutomaticAnswer, leadAnswerPrompt, leadWakeAnswer, renewalFailedLine, renewedLine, renewedParagraph } from "../src/daemon/messages.js";
 import { RUN_HOME } from "./run-home.js";
 import { BEFORE_CONVERSATION_SIZE, BEFORE_LEAD } from "./asks.js";
 
@@ -1054,6 +1057,102 @@ describe("a lead's conversation at its limit (task 223)", () => {
     expect(leadsToWake(db)).toEqual([lead]);
     expect(wakeLead(db, lead, leadWakeAnswer, conversationLimitLine)!.limit).toEqual({ tokens: 60_000, limit: 50_000 });
     expect(sizeOf(lead).told).not.toBeNull();
+  });
+});
+
+describe("a lead's conversation renewed at its limit (task 224)", () => {
+  const marks = (id: number) =>
+    db.prepare("SELECT conversation_tokens AS tokens, limit_told_at AS told FROM tasks WHERE id = ?").get(id) as { tokens: number | null; told: string | null };
+  const systemLines = (lead: number) => listConversation(db, lead).filter((m) => m.kind === "system").map((m) => m.body);
+  /** The lead waits, a slice asks, attn wakes the lead: the claim that resumes it, and whether that run renews. */
+  // The store's times are to the millisecond: the told stamp and a later ask must differ, as they do between runs.
+  const tick = () => {
+    const at = Date.now();
+    while (Date.now() < at + 2);
+  };
+  function woken(lead: number, slice: number, question = "Tabs or spaces?") {
+    tick();
+    sliceAsks(lead, slice, "question", question);
+    expect(wakeLead(db, lead, leadWakeAnswer, conversationLimitLine)).toBeDefined();
+    const claimed = claimNextReadyTask(db)!;
+    expect(claimed.id).toBe(lead);
+    answerTaskForLead(db, lead, slice, "Tabs.");
+    return { claimed, renewal: leadRenewal(db, lead, claimed.resume!.askId) };
+  }
+  function overTheLimit() {
+    const { lead, slice } = leadWithSlice();
+    setSetting(db, "lead.conversation-limit", "50000", { level: "user" });
+    recordConversationSize(db, lead, 60_000);
+    return { lead, slice };
+  }
+
+  it("renews at the first wake after the one that told it, not at that one, nor under the limit", () => {
+    const { lead, slice } = overTheLimit();
+    expect(woken(lead, slice).renewal).toBeUndefined(); // the told wake
+    expect(marks(lead).told).not.toBeNull();
+    expect(woken(lead, slice, "Again?").renewal).toEqual({ brief: null });
+  });
+
+  it("never renews a lead under its limit", () => {
+    const { lead, slice } = leadWithSlice();
+    recordConversationSize(db, lead, 60_000);
+    expect(woken(lead, slice).renewal).toBeUndefined();
+    expect(woken(lead, slice, "Again?").renewal).toBeUndefined();
+  });
+
+  it("names the lead's doc Brief by its number", () => {
+    const { lead, slice } = overTheLimit();
+    woken(lead, slice);
+    const brief = writeAgentDoc(db, lead, "task", "Brief", "what was agreed");
+    expect(woken(lead, slice, "Again?").renewal).toEqual({ brief: brief.doc.id });
+  });
+
+  it("does not renew at the developer's answer to its own question, nor at a waiting ask made before it was told", () => {
+    const { lead, slice } = overTheLimit();
+    woken(lead, slice);
+    askDeveloper(db, lead, "Shall I split B?", "plan");
+    tellTask(db, lead, "Yes.");
+    const claimed = claimNextReadyTask(db)!;
+    expect(leadRenewal(db, lead, claimed.resume!.askId)).toBeUndefined();
+    // Not a lead: never.
+    expect(leadRenewal(db, slice, claimed.resume!.askId)).toBeUndefined();
+  });
+
+  it("a renewal clears the mark and keeps the summary's size, so that the next passing of the limit tells it again", () => {
+    const { lead, slice } = overTheLimit();
+    woken(lead, slice);
+    woken(lead, slice, "Again?");
+    recordRenewal(db, lead, 9_000, renewedLine({ pre: 60_000, post: 9_000 }));
+    expect(marks(lead)).toEqual({ tokens: 9_000, told: null });
+    expect(systemLines(lead)).toContain("Its conversation was renewed at this wake-up, replaced by a summary of itself (`/compact`): from 60000 tokens to 9000.");
+    recordConversationSize(db, lead, 30_000);
+    expect(woken(lead, slice, "Under?").renewal).toBeUndefined();
+    recordConversationSize(db, lead, 55_000);
+    const told = woken(lead, slice, "Over again?");
+    expect(told.renewal).toBeUndefined();
+    expect(told.claimed.resume!.answer).toContain(conversationLimitParagraph({ tokens: 55_000, limit: 50_000 }));
+    expect(woken(lead, slice, "And now?").renewal).toBeDefined();
+  });
+
+  it("a failed renewal keeps the mark, so that the next wake tries again", () => {
+    const { lead, slice } = overTheLimit();
+    woken(lead, slice);
+    expect(woken(lead, slice, "Again?").renewal).toBeDefined();
+    recordRenewalFailure(db, lead, renewalFailedLine("Error: No messages to compact"));
+    expect(marks(lead).told).not.toBeNull();
+    expect(systemLines(lead).at(-1)).toBe(
+      "Its conversation could not be renewed at this wake-up (`/compact`: Error: No messages to compact): it was woken with its events as usual, and attn tries again at its next wake-up.",
+    );
+    expect(woken(lead, slice, "Third?").renewal).toBeDefined();
+  });
+
+  it("asks the summary to keep, word for word, the four things a renewed lead needs, and tells the lead to read its Brief first", () => {
+    expect(RENEWAL_INSTRUCTIONS).toContain("Copy word for word");
+    for (const kept of ["every ask the lead has open", "`In flight`", "everything the developer said to the lead that the Brief does not hold yet", "every task (as project#number), pull request (with its link) and doc (with its number)"])
+      expect(RENEWAL_INSTRUCTIONS).toContain(kept);
+    expect(renewedParagraph(198)).toMatch(/^Your conversation was renewed just before this message/);
+    expect(renewedParagraph(198)).toContain("read your doc `Brief` (doc 198) with `doc_read`, its last section `In flight` above all");
+    expect(renewedParagraph(null)).toContain("read your doc `Brief` (`doc_list` names it)");
   });
 });
 
