@@ -98,6 +98,7 @@ The daemon owns:
 - The open channel to each (`src/daemon/channel.ts`, the one module that speaks Claude Code's input protocol: the run's prompt and the developer's context messages written as lines, each stamped handed over when Claude Code echoes it, the interrupt behind which an urgent message is written, or with nothing behind it to pause the task, and the end of the run read from the result line).
   It also reads the size of the conversation from the last reply of the main thread (`readOutputLine`'s `size`, `Channel.size`), which the daemon keeps on a lead's task at the end of each run.
   It writes the compaction that renews a lead (`Channel.compact`: the line `/compact <instructions>`, what is sent meanwhile held until its result line, which does not end the turn), and reads how it ended: the sizes of its `compact_boundary` line, or the error of a `<synthetic>` reply when there is none.
+  It also owns the arguments of a resumed run (`RESUME_ARGS`, `--system-prompt-snapshot off`), so that a resumed agent reads its routine as it is now, not as its first run had it.
 - The agent tool endpoint (MCP over HTTP, twenty tools):
   - `ask`
   - `pull_request`

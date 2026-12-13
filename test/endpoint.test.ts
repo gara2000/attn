@@ -92,6 +92,7 @@ import {
 } from "../src/daemon/endpoint.js";
 import { RUN_HOME } from "./run-home.js";
 import { TWO_DECISIONS } from "./asks.js";
+import { jsonLines } from "./json-lines.js";
 
 let home: string;
 let db: ReturnType<typeof openDatabase>;
@@ -1558,7 +1559,7 @@ describe("tool endpoint", () => {
           "ci\tTest\t2026-12-10T10:00:00Z FAIL test/sum.test.ts > adds\nci\tTest\t2026-12-10T10:00:01Z expected 3, got 4",
       );
       // One gh call for the checks, one for the failed job's log, in its repository: nothing else.
-      const args = readFileSync(calls, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[]);
+      const args = jsonLines<string[]>(calls);
       expect(args.slice(1)).toEqual([["run", "view", "--job", "11", "--log-failed", "-R", "acme/widgets"]]);
       // With the pull request named, the same; one not registered for the task is refused.
       expect(text(await client.callTool({ name: "check_log", arguments: { url: PR } }))).toBe(text(result));

@@ -46,7 +46,10 @@
 //   of anything; the process then waits for input, and a line written after it takes a
 //   normal turn, with the instruction text given at this start. A compaction that fails
 //   (nothing to compact) writes an assistant line of the model `<synthetic>` with its
-//   error, no `compact_boundary`, and the same result line.
+//   error, no `compact_boundary`, and the same result line;
+// - a resumed session keeps the system prompt of its first run, ignoring a changed
+//   `--append-system-prompt`, unless started with RESUME_ARGS, which works on sessions
+//   created without it (Claude Code 2.1.332, doc `Findings` of task 225).
 import { randomUUID } from "node:crypto";
 import { writeSync } from "node:fs";
 import type { Readable, Writable } from "node:stream";
@@ -63,6 +66,9 @@ export const CHANNEL_ARGS: readonly string[] = [
   "--verbose",
   "--replay-user-messages",
 ];
+
+/** The arguments that go with `--resume`, so that the resumed agent reads the current appended text, not its first run's. */
+export const RESUME_ARGS: readonly string[] = ["--system-prompt-snapshot", "off"];
 
 /** The line that hands `text` to the agent as a user message; `uuid` comes back on its echo. */
 export function userLine(text: string, uuid: string): string {

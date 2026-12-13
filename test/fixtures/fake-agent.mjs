@@ -2,6 +2,7 @@
 // A stand-in for `claude` in tests. It speaks the open channel's protocol (src/daemon/channel.ts):
 // it reads one JSON user line per line of standard input, echoes each line (marked isReplay) when
 // it "takes" it, writes a result line when its turn ends, and exits when its input is closed.
+// It accepts any argument and records them all (`--system-prompt-snapshot off` on a resume included).
 // One run: record how it was called, take the first line (the prompt), optionally call the
 // `note` tool, then the `pull_request` tool, then any other tool by name ("calls": a lead's
 // `answer_task` and `pass_to_developer`), then the `ask` tool (kind `waiting` included), optionally sleep, take the lines that came meanwhile

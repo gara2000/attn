@@ -818,6 +818,18 @@ export class TaskTypeRequiredError extends Error {
   }
 }
 
+/** Whether a task's directory may still change: no agent has worked on it, in the Backlog or Ready and never started. */
+export function dirChangeable(task: Pick<Task, "state" | "started" | "worktree">): boolean {
+  return (task.state === "backlog" || task.state === "ready") && !task.started && task.worktree === null;
+}
+
+export class TaskDirFixedError extends Error {
+  constructor(taskId: number) {
+    super(`Task ${taskId} has started or left the Backlog and Ready, so its directory can no longer change: its agent works there.`);
+    this.name = "TaskDirFixedError";
+  }
+}
+
 export class TaskTypeFixedError extends Error {
   constructor(taskId: number) {
     super(`Task ${taskId} has started, so its type can no longer change: its agent follows the routine the type chose.`);
@@ -871,6 +883,16 @@ interface NewTask {
   triage: boolean;
 }
 
+// A task's directory made absolute against `base` (default the working directory);
+// refused unless it is an existing directory.
+function checkDirectory(dir: string, base?: string): string {
+  const absolute = base === undefined ? resolve(dir) : resolve(base, dir);
+  const stat = statSync(absolute, { throwIfNoEntry: false });
+  if (stat === undefined) throw new WorkingDirectoryError(absolute, "does not exist");
+  if (!stat.isDirectory()) throw new WorkingDirectoryError(absolute, "is not a directory");
+  return absolute;
+}
+
 // Check a new task's fields: the description and model are trimmed (a blank one is
 // refused; undefined model means no choice), the directory is made absolute against
 // `base` and must be an existing directory.
@@ -887,10 +909,7 @@ function checkNewTask(
   const named = checkTaskTitle(title);
   const chosen = model === undefined ? null : model.trim();
   if (chosen === "") throw new EmptyModelError();
-  const absolute = base === undefined ? resolve(dir) : resolve(base, dir);
-  const stat = statSync(absolute, { throwIfNoEntry: false });
-  if (stat === undefined) throw new WorkingDirectoryError(absolute, "does not exist");
-  if (!stat.isDirectory()) throw new WorkingDirectoryError(absolute, "is not a directory");
+  const absolute = checkDirectory(dir, base);
   return { title: named, description: trimmed, dir: absolute, model: chosen, type: checkType(type, absolute) };
 }
 
@@ -1368,7 +1387,7 @@ export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome, o
 export function editTask(
   db: DatabaseSync,
   id: number,
-  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string },
+  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string; dir?: string },
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   return inTransaction(db, () => {
     const current = db.prepare(`SELECT ${COLUMNS} FROM tasks WHERE id = ?`).get(id) as
@@ -1383,7 +1402,7 @@ export function editTask(
 function changeTask(
   db: DatabaseSync,
   current: TaskRow,
-  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string },
+  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string; dir?: string },
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   const model = typeof changes.model === "string" ? changes.model.trim() : changes.model;
   if (model === "") throw new EmptyModelError();
@@ -1393,24 +1412,31 @@ function changeTask(
   if (current.state === "done" || current.state === "dropped") {
     throw new TaskAlreadyClosedError(current.id, current.state);
   }
+  let dir = current.dir;
+  if (changes.dir !== undefined) {
+    if (!dirChangeable(toTask(current))) throw new TaskDirFixedError(current.id);
+    dir = checkDirectory(changes.dir);
+  }
   let type = current.type;
   if (changes.type !== undefined) {
     const { started_at } = db.prepare("SELECT started_at FROM tasks WHERE id = ?").get(current.id) as {
       started_at: string | null;
     };
     if (started_at !== null) throw new TaskTypeFixedError(current.id);
-    type = checkType(changes.type, current.dir);
+    type = checkType(changes.type, dir);
+  } else if (changes.dir !== undefined) {
+    type = checkType(current.type, dir);
   }
   const previous = { previousModel: current.model, previousDescription: current.description };
   if (changes.dependsOn !== undefined) setDependencies(db, current.id, changes.dependsOn);
-  if (model === undefined && description === undefined && changes.type === undefined && changes.title === undefined) {
+  if (model === undefined && description === undefined && changes.type === undefined && changes.title === undefined && changes.dir === undefined) {
     return { task: toTask(current), ...previous };
   }
   const row = db
     .prepare(
-      `UPDATE tasks SET model = ?, title = ?, description = ?, type = ? WHERE id = ? RETURNING ${COLUMNS}`,
+      `UPDATE tasks SET model = ?, title = ?, description = ?, type = ?, dir = ? WHERE id = ? RETURNING ${COLUMNS}`,
     )
-    .get(model === undefined ? current.model : model, title, description ?? current.description, type, current.id) as unknown as TaskRow;
+    .get(model === undefined ? current.model : model, title, description ?? current.description, type, dir, current.id) as unknown as TaskRow;
   return { task: toTask(row), ...previous };
 }
 
@@ -1857,9 +1883,17 @@ export function recordWorktree(db: DatabaseSync, id: number, worktree: string, b
 
 // Record the GitHub repository the daemon found the task's directory in (`owner/repo`,
 // in lower case: `repositoryName` in settings.ts).
-/** Record the permission level a task's first start runs at; never changed after. */
-export function recordPermissions(db: DatabaseSync, id: number, level: "confined" | "full"): void {
-  db.prepare("UPDATE tasks SET permissions = ? WHERE id = ? AND permissions IS NULL").run(level, id);
+/**
+ * Record the permission level a task's first start runs at; never changed after, except
+ * by that first start itself (`firstStart`), once it has learnt the task's repository.
+ */
+export function recordPermissions(
+  db: DatabaseSync,
+  id: number,
+  level: "confined" | "full",
+  { firstStart = false }: { firstStart?: boolean } = {},
+): void {
+  db.prepare(`UPDATE tasks SET permissions = ? WHERE id = ?${firstStart ? "" : " AND permissions IS NULL"}`).run(level, id);
 }
 
 export function recordRepository(db: DatabaseSync, id: number, repository: string): void {

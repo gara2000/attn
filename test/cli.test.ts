@@ -39,6 +39,7 @@ function claimNextReadyTask(db: Parameters<typeof coreClaim>[0]): ReturnType<typ
 }
 const lead = { ...core, claimNextReadyTask };
 import { askRows, TWO_DECISIONS } from "./asks.js";
+import { jsonLines } from "./json-lines.js";
 import { AUTOMATIC_ANSWER_START, CONFINEMENT_LINES, OLD_AUTOMATIC_ANSWER_START, confinementLines } from "../src/daemon/messages.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
@@ -1905,7 +1906,7 @@ describe("cli", () => {
         expect(again).not.toBe(pid);
         expect(sw({}, "status").out).toMatch(new RegExp(`^Home: [^\n]*\nRunning \\(pid ${again}\\) [^\n]*, up to 2 agents\n`));
         const starts = () =>
-          readFileSync(record, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { event: string; args: string[] }).filter((l) => l.event === "start");
+          jsonLines<{ event: string; args: string[] }>(record).filter((l) => l.event === "start");
         await until(() => starts().length === 2, "task 1 to resume");
         const log = readFileSync(join(home, "daemon.log"), "utf8");
         expect(log).toMatch(/Task 1: interrupted, will resume/);
@@ -2262,7 +2263,7 @@ describe("cli", () => {
       expect(run("task", "edit", "99", "--model", "opus")).toMatchObject(refused("Task 99 does not exist.\n"));
       for (const args of [["1"], ["--model", "opus"], ["x", "--model", "opus"], ["1", "2", "--model", "opus"], ["1", "--model", "opus", "--default-model"]]) {
         expect(run("task", "edit", ...args), args.join(" ")).toMatchObject(
-          refused('Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title]\n'),
+          refused('Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>]\n'),
         );
       }
       run("task", "close", "1");
@@ -2298,7 +2299,7 @@ describe("cli", () => {
         refused(`Cannot read ${join(home, "nope.md")}: ENOENT\n`),
       );
       expect(run("task", "edit", "1", "--description", "x", "--description-file", empty)).toMatchObject(
-        refused('Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title]\n'),
+        refused('Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>]\n'),
       );
       expect(run("task", "show", "1").out).toContain("a");
       run("task", "close", "1");
@@ -2987,6 +2988,22 @@ describe("the type of a task", () => {
     const fixed = refused("Task 1 has started, so its type can no longer change: its agent follows the routine the type chose.\n");
     expect(run("task", "edit", "1", "--type", "fixer")).toMatchObject(fixed);
     expect(run("task", "show", "1").out).toContain("Type: 👷 builder\n");
+  });
+
+  it("changes the directory with --dir, relative to the shell's, until the task starts, then refuses, saying why", () => {
+    runIn(repo, "task", "create", "--backlog", "--type", "builder", "x");
+    const other = join(repo, "sub");
+    mkdirSync(other, { recursive: true });
+    expect(runIn(repo, "task", "edit", "1", "--dir", "sub")).toMatchObject(ok(`Task 1 works in ${other} now.\n`));
+    expect(run("task", "show", "1").out).toContain(`Directory: ${other}\n`);
+    expect(runIn(repo, "task", "edit", "1", "--dir", "missing")).toMatchObject(
+      refused(`${join(repo, "missing")} does not exist; a task's directory must be an existing directory.\n`),
+    );
+    sql("UPDATE tasks SET state = 'ready', session_id = 's-1', started_at = '2026-12-02T00:00:00.000Z'");
+    expect(runIn(repo, "task", "edit", "1", "--dir", ".")).toMatchObject(
+      refused("Task 1 has started or left the Backlog and Ready, so its directory can no longer change: its agent works there.\n"),
+    );
+    expect(run("task", "show", "1").out).toContain(`Directory: ${other}\n`);
   });
 
   it("has no --no-type: a type cannot be removed", () => {
