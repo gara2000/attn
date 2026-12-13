@@ -369,7 +369,7 @@ cat task.md | attn task create --type builder --file -
   - the messages you sent as context, under `Your message`
   - the agent's notes, under `Note from the agent`
   - Attn's own lines, under `attn` (`Paused by you`)
-  - an entry with attachments is followed by one line naming them, `Attached: shot.png (PNG, 12 kB); spec.pdf (PDF, 1.2 MB)`: the files are named there, not shown, as in the agent's `task_read` and the notification of an ask that carries them
+  - an entry with attachments is followed by one line naming them, `Attached: "shot.png" (PNG, 12 kB); "spec.pdf" (PDF, 1.2 MB)`, each name quoted so that it cannot pass for text of attn: the files are named there, not shown, as in the agent's `task_read` and the notification of an ask that carries them
 
 An answer or message the agent does not have yet is marked `(not handed over yet)`; a message it has says `(handed over at <time>)`.
 

@@ -51,7 +51,6 @@ import {
   getTask,
   listConversation,
   listAttachments,
-  attachmentsOfEntries,
   type Attachment,
   listDependents,
   heldBy,
@@ -364,9 +363,9 @@ export function taskText(db: DatabaseSync, task: Task, form: { part?: "ask"; aft
       const answeredIds = new Set(conversation.map((m) => m.answers).filter((id) => id !== null));
       const open = conversation.filter((m) => m.kind === "question" && !answeredIds.has(m.id) && task.state === "attention").at(-1);
       if (open === undefined) return [...lines, "", "Open ask: none."].join("\n");
-      return [...lines, "", `Open ask #${open.id} ${open.label} (${open.askKind}), ${open.createdAt}`, withAttached(open.body, attachmentsOfEntries(db, [open.id]).get(open.id))].join("\n");
+      return [...lines, "", `Open ask #${open.id} ${open.label} (${open.askKind}), ${open.createdAt}`, withAttached(open.body, listAttachments(db, task.id).get(open.id))].join("\n");
     }
-    return entriesText(task, conversation, lines, form.after!, attachmentsOfEntries(db, conversation.filter((m) => m.id > form.after!).map((m) => m.id)));
+    return entriesText(task, conversation, lines, form.after!, listAttachments(db, task.id));
   }
   if (task.failureReason) lines.push(`Failed: ${task.failureReason}`);
   if (dependsOn.length > 0) lines.push(`Depends on: ${dependsOn.map(refWithState).join(", ")}`);
