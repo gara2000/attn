@@ -89,17 +89,15 @@ test("answer an ask with a picture and a PDF picked in the box, see them after a
   expect(problems).toEqual([]);
 });
 
-test("refuses a file that is not a picture or a PDF by its content, saying why, and keeps what was typed", async ({ page }) => {
+test("the box refuses a file that is not a picture or a PDF by its content, saying why, and keeps what was typed", async ({ page }) => {
   const id = create("Refuse a fake picture");
   await expect.poll(() => sw("ask", "list"), { timeout: 30_000 }).toContain(`${id}-1`);
   await page.goto(`${daemon.url}/tasks/${id}`);
   const box = page.getByRole("form", { name: `Message to default#${id}` });
   await box.getByLabel("Attach files").setInputFiles([{ name: "notes.png", mimeType: "image/png", buffer: Buffer.from("plain text") }]);
   await box.getByRole("textbox").fill("see this");
-  await box.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(box.getByRole("alert")).toHaveText(
-    "notes.png is not a PNG, JPEG, GIF or WebP picture or a PDF, judged by its content. Nothing was sent.",
-  );
+  await expect(box.getByRole("alert")).toHaveText("notes.png is not a PNG, JPEG, GIF or WebP picture or a PDF, judged by its content.");
+  await expect(box.getByLabel("Attachments")).toHaveCount(0);
   await expect(box.getByRole("textbox")).toHaveValue("see this");
   expect(sw("ask", "list")).toContain(`${id}-1`);
 });

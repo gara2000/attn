@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
 import { MessageBox } from "./MessageBox.js";
@@ -152,18 +152,18 @@ describe("the message box", () => {
 
 describe("attaching files", () => {
   const picker = () => screen.getByLabelText("Attach files") as HTMLInputElement;
-  const pick = (...files: File[]) => fireEvent.change(picker(), { target: { files } });
-  const listed = () => [...box().queryAllByRole("listitem")].map((li) => li.getAttribute("data-attachment"));
-  const png = () => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "shot.png", { type: "image/png" });
+  const pick = (...files: File[]) => act(async () => void fireEvent.change(picker(), { target: { files } }));
+  const listed = () => [...box().queryAllByRole("listitem")].map((li) => li.getAttribute("data-attachment")).filter((n) => n !== null);
+  const png = () => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "shot.png", { type: "image/png" });
   const pdf = () => new File(["%PDF-1.4"], "spec.pdf", { type: "application/pdf" });
 
-  it("offers to pick pictures and PDFs, lists the files picked by name, each removable, and is not one of the box's buttons", () => {
+  it("offers to pick pictures and PDFs, lists the files picked by name, each removable, and is not one of the box's buttons", async () => {
     renderBox({ situation: "working", where: "below" });
     expect(picker().type).toBe("file");
     expect(picker().multiple).toBe(true);
     expect(picker().accept).toBe("image/png,image/jpeg,image/gif,image/webp,application/pdf");
     expect(listed()).toEqual([]);
-    pick(png(), pdf());
+    await pick(png(), pdf());
     expect(listed()).toEqual(["shot.png", "spec.pdf"]);
     expect(buttons()).toEqual(["×", "×", "Send", "Send now", "Pause"]);
     fireEvent.click(button("Remove shot.png"));
@@ -172,7 +172,7 @@ describe("attaching files", () => {
 
   it("sends the files in base64 with the text, then forgets them with it", async () => {
     renderBox({ situation: "working", where: "below" });
-    pick(png(), pdf());
+    await pick(png(), pdf());
     type("see these");
     fireEvent.click(button("Send"));
     await waitFor(() => expect(text().value).toBe(""));
@@ -182,7 +182,7 @@ describe("attaching files", () => {
         body: {
           text: "see these",
           attachments: [
-            { name: "shot.png", data: btoa("\x89PNG") },
+            { name: "shot.png", data: btoa("\x89PNG\r\n\x1a\n") },
             { name: "spec.pdf", data: btoa("%PDF-1.4") },
           ],
         },
@@ -193,18 +193,18 @@ describe("attaching files", () => {
 
   it("sends them with Send now, and with the choices of an ask's decisions", async () => {
     renderBox({ situation: "working", where: "below" });
-    pick(png());
+    await pick(png());
     type("now");
     fireEvent.click(button("Send now"));
     await waitFor(() => expect(posts).toHaveLength(1));
-    expect(posts[0]!.body).toEqual({ text: "now", now: true, attachments: [{ name: "shot.png", data: btoa("\x89PNG") }] });
+    expect(posts[0]!.body).toEqual({ text: "now", now: true, attachments: [{ name: "shot.png", data: btoa("\x89PNG\r\n\x1a\n") }] });
     cleanup();
     renderBox({
       situation: "question",
       where: "above",
       question: { label: "4-1", decisions: [{ title: "Which", options: [{ label: "A" }, { label: "B" }], recommended: 1 }] },
     });
-    pick(pdf());
+    await pick(pdf());
     fireEvent.click(button("Accept all recommended"));
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1]!.body).toEqual({ picks: "recommended", ask: "4-1", attachments: [{ name: "spec.pdf", data: btoa("%PDF-1.4") }] });
@@ -212,7 +212,7 @@ describe("attaching files", () => {
 
   it("shows a refusal as said, keeping the text and the files; Approve sends its answer without them", async () => {
     renderBox({ situation: "question", where: "above", question: { label: "4-1", decisions: [] } });
-    pick(png());
+    await pick(png());
     type("look");
     refuseNext = { status: 400, error: "shot.png is not a PNG, JPEG, GIF or WebP picture or a PDF, judged by its content. Nothing was sent." };
     fireEvent.click(button("Send"));
@@ -223,5 +223,56 @@ describe("attaching files", () => {
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1]!.body).toEqual({ text: "Approved." });
     expect(listed()).toEqual(["shot.png"]);
+  });
+  describe("pasted and dropped", () => {
+    const flush = () => act(async () => {});
+    const clipboard = (files: File[], plain = "") => ({ files, types: files.length ? ["Files"] : ["text/plain"], getData: (t: string) => (t === "text/plain" ? plain : "") });
+    const paste = async (files: File[], plain = "") => {
+      const event = createEvent.paste(text(), { clipboardData: clipboard(files, plain) });
+      await act(async () => void fireEvent(text(), event));
+      return event;
+    };
+    const drop = async (files: File[]) => {
+      const dataTransfer = { files, types: ["Files"] };
+      const over = createEvent.dragOver(box().getByRole("textbox"), { dataTransfer });
+      fireEvent(box().getByRole("textbox"), over);
+      const event = createEvent.drop(box().getByRole("textbox"), { dataTransfer });
+      await act(async () => void fireEvent(box().getByRole("textbox"), event));
+      return { over, event };
+    };
+    const refusals = () => [...document.querySelectorAll("[data-field=attachment-refusals] li")].map((li) => li.textContent);
+
+    it("adds a pasted picture under a name of the page's own, and leaves a paste of text alone", async () => {
+      renderBox({ situation: "working", where: "below" });
+      const event = await paste([new File([png()], "image.png", { type: "image/png" })]);
+      expect(event.defaultPrevented).toBe(true);
+      await paste([new File([png()], "image.png", { type: "image/png" })]);
+      expect(listed()).toEqual(["Pasted picture 1.png", "Pasted picture 2.png"]);
+      const plain = await paste([], "just words");
+      expect(plain.defaultPrevented).toBe(false);
+      expect(listed()).toHaveLength(2);
+      await flush();
+    });
+
+    it("adds dropped files, and lets a drop of anything but files go", async () => {
+      renderBox({ situation: "working", where: "below" });
+      const { over, event } = await drop([pdf(), png()]);
+      expect(over.defaultPrevented).toBe(true);
+      expect(event.defaultPrevented).toBe(true);
+      expect(listed()).toEqual(["spec.pdf", "shot.png"]);
+    });
+
+    it("refuses in the box, in the daemon's words, a wrong kind, a picture over 5 MB and a sixth file", async () => {
+      renderBox({ situation: "working", where: "below" });
+      await drop([new File(["plain"], "notes.png", { type: "image/png" })]);
+      expect(refusals()).toEqual(["notes.png is not a PNG, JPEG, GIF or WebP picture or a PDF, judged by its content."]);
+      expect(listed()).toEqual([]);
+      const big = new File([png(), new Uint8Array(5_000_000)], "big.png", { type: "image/png" });
+      await drop([big]);
+      expect(refusals()[0]).toMatch(/^big\.png is over 5 MB, the limit for a picture \(it is 5\.0 MB\)\.$/);
+      await drop([png(), png(), png(), png(), png(), pdf()]);
+      expect(listed()).toHaveLength(5);
+      expect(refusals()).toEqual(["A message carries at most 5 attachments; this one has 6."]);
+    });
   });
 });

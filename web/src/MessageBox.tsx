@@ -1,5 +1,6 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ATTACHMENT_KINDS, attachmentRefusal, sizeText, tooManyAttachments } from "../../src/core/attachments.js";
 import { closeTask, pauseTask, pickAnswer, tellTask, type AskKind, type Decision, type Situation } from "./api.js";
 
 /** The colours of each ask kind's badge: a question, a plan to approve, finished work to check. */
@@ -30,14 +31,32 @@ export function AskKindBadge({ kind }: { kind: AskKind }) {
 export const APPROVED = "Approved.";
 
 /** What the file picker offers: the kinds an entry can carry (the daemon judges each file by its content all the same). */
-const PICKABLE = "image/png,image/jpeg,image/gif,image/webp,application/pdf";
+const PICKABLE = ATTACHMENT_KINDS.join(",");
 
-/** A size as the page says it, in decimal units as the limits are given. */
-export function sizeText(bytes: number): string {
-  if (bytes < 1000) return `${bytes} bytes`;
-  if (bytes < 1_000_000) return `${Math.round(bytes / 1000)} kB`;
-  const mb = bytes / 1_000_000;
-  return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
+export { sizeText };
+
+/** The extension a pasted picture is named with, by its type. */
+const EXTENSION: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "application/pdf": "pdf" };
+
+/**
+ * Files offered to the box, judged as the daemon will (`attachmentRefusal`, its own words):
+ * those fit to add, in order, and the reasons for the others. The daemon stays the judge.
+ */
+async function judge(offered: readonly File[], already: number): Promise<{ accepted: File[]; refused: string[] }> {
+  const accepted: File[] = [];
+  const refused: string[] = [];
+  for (const file of offered) {
+    const many = tooManyAttachments(already + accepted.length + 1);
+    if (many !== undefined) {
+      refused.push(many);
+      continue;
+    }
+    const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+    const reason = attachmentRefusal(file.name, head, file.size);
+    if (reason === undefined) accepted.push(file);
+    else refused.push(reason);
+  }
+  return { accepted, refused };
 }
 
 /** The files picked to go with the message, each named and removable before it is sent. */
@@ -217,6 +236,10 @@ export function MessageBox({
   const [text, setText] = draft ?? own;
   // The files picked to go with the message: kept until it is sent, like what is typed.
   const [files, setFiles] = useState<File[]>([]);
+  // Why the last files offered to the box were refused, until the next ones are offered or a send.
+  const [refusals, setRefusals] = useState<string[]>([]);
+  // How many pasted pictures were named so far, for their names.
+  const [pastes, setPastes] = useState(0);
   // Choices are for one question, and a confirmation for one wait: neither carries over to the next.
   const [chosenFor, setChosenFor] = useState<{ label: string; picks: (number | null)[] }>();
   const picks = decisions.map((_, i) => (chosenFor?.label === label ? (chosenFor?.picks[i] ?? null) : null));
@@ -232,12 +255,41 @@ export function MessageBox({
     mutationFn: ({ run }: { run: () => Promise<unknown>; sendsText?: boolean; sendsFiles?: boolean }) => run(),
     onSuccess: (_, { sendsText, sendsFiles }) => {
       if (sendsText) setText("");
-      if (sendsFiles) setFiles([]);
+      if (sendsFiles) {
+        setFiles([]);
+        setRefusals([]);
+      }
       // What changed shows once the queries are read again; no waiting for the daemon's event.
       return queryClient.invalidateQueries();
     },
   });
   const busy = action.isPending;
+  // Files offered by the picker, a paste or a drop: each kept when it would be accepted, the rest refused with the reason.
+  const filesRef = useRef(files);
+  filesRef.current = files;
+  const offer = async (offered: File[]) => {
+    const { accepted, refused } = await judge(offered, filesRef.current.length);
+    setRefusals(refused);
+    if (accepted.length > 0) {
+      filesRef.current = [...filesRef.current, ...accepted];
+      setFiles(filesRef.current);
+    }
+  };
+  const onPaste = (e: ClipboardEvent) => {
+    const clipboard = e.clipboardData;
+    const pasted = [...(clipboard?.files ?? [])];
+    // A paste with text in it stays a paste of text.
+    if (pasted.length === 0 || busy || clipboard?.getData("text/plain")) return;
+    e.preventDefault();
+    let n = pastes;
+    const named = pasted.map((file) => {
+      const ext = EXTENSION[file.type];
+      return ext === undefined ? file : new File([file], `Pasted ${ext === "pdf" ? "PDF" : "picture"} ${++n}.${ext}`, { type: file.type });
+    });
+    setPastes(n);
+    void offer(named);
+  };
+  const carriesFiles = (e: DragEvent) => [...e.dataTransfer.types].includes("Files");
   const name = `${task.project}#${task.id}`;
   const working = situation === "working";
   const closable = situation === "question" || situation === "paused";
@@ -259,6 +311,14 @@ export function MessageBox({
       aria-label={`Message to ${name}`}
       data-situation={situation}
       className="flex flex-col gap-2"
+      onDragOver={(e) => {
+        if (!busy && carriesFiles(e)) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (busy || !carriesFiles(e)) return;
+        e.preventDefault();
+        void offer([...e.dataTransfer.files]);
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         if (!sendable || busy) return;
@@ -293,6 +353,7 @@ export function MessageBox({
         value={text}
         disabled={busy}
         onChange={(e) => setText(e.target.value)}
+        onPaste={onPaste}
         onKeyDown={(e) => {
           // Cmd+Enter (Ctrl+Enter off a Mac) sends, through the form's own rules; Enter alone is a new line.
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -301,6 +362,13 @@ export function MessageBox({
           }
         }}
       />
+      {refusals.length > 0 && (
+        <ul data-field="attachment-refusals" role="alert" className="text-sm text-red-800">
+          {refusals.map((reason, i) => (
+            <li key={i}>{reason}</li>
+          ))}
+        </ul>
+      )}
       <PickedFiles files={files} disabled={busy} onRemove={(i) => setFiles(files.filter((_, j) => j !== i))} />
       {closable && confirmingFor !== undefined ? (
         <div role="group" aria-label={`Close ${name}`} className="flex flex-wrap items-center gap-2">
@@ -346,7 +414,7 @@ export function MessageBox({
                 const picked = [...(e.currentTarget.files ?? [])];
                 // Emptied, so that picking the same file again after removing it is seen.
                 e.currentTarget.value = "";
-                setFiles([...files, ...picked]);
+                void offer(picked);
               }}
             />
           </label>
