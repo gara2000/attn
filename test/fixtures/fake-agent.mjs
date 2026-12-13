@@ -2,6 +2,7 @@
 // A stand-in for `claude` in tests. It speaks the open channel's protocol (src/daemon/channel.ts):
 // it reads one JSON user line per line of standard input, echoes each line (marked isReplay) when
 // it "takes" it, writes a result line when its turn ends, and exits when its input is closed.
+// It accepts any argument and records them all (`--system-prompt-snapshot off` on a resume included).
 // One run: record how it was called, take the first line (the prompt), optionally call the
 // `note` tool, then the `pull_request` tool, then any other tool by name ("calls": a lead's
 // `answer_task` and `pass_to_developer`), then the `ask` tool (kind `waiting` included), optionally sleep, take the lines that came meanwhile
@@ -26,8 +27,11 @@
 //   FAKE_AGENT_HOLD_FILE  when set, each action also lasts until this file exists (polled every 20 ms),
 //                         so a test ends the runs when it has seen what it checks, not after a fixed time
 //   FAKE_AGENT_EXIT       exit code
+//   FAKE_AGENT_SIZE       the size of its conversation, in tokens, that it reports at the end of its turn: a reply
+//                         on the main thread whose usage adds up to it (input, cache read, cache written), followed
+//                         by a sub-agent's reply and a `<synthetic>` one, which a reader must pass over (default: none)
 //   FAKE_AGENT_RUNS       JSON array, one entry per run in order (counted from the record file):
-//                         {"ask": "q", "askTimes": n, "askKind": "plan", "decisions": [...], "sleepMs": n, "exit": n,
+//                         {"ask": "q", "askTimes": n, "askKind": "plan", "decisions": [...], "sleepMs": n, "exit": n, "size": n,
 //                          "pullRequests": ["url", ...], "notes": ["text", ...],
 //                          "calls": [{"name": "answer_task", "arguments": {"task": 2, "text": "…"}}, ...]}; when set it
 //                         replaces the variables above, so {} asks nothing and exits 0
@@ -46,6 +50,7 @@
 //                                                killed with the last process, with a result line of no turn
 //                         "noPrompt": true       it never takes its prompt, nor anything else (it hangs)
 //                         "askOnInterrupt": "q"  it calls `ask` as an interrupt lands, before acknowledging it
+//                         "askOnInterruptAfterMs": n  with "askOnInterrupt", how long it waits before that ask
 //                         "askAfter": "q"        it calls `ask` in the turn that follows an interrupt
 //                         "sleepAfterMs": n      how long its action lasts in a turn that follows an interrupt
 //                         "lingers": true        it does not exit when its input is closed, only on SIGTERM,
@@ -89,6 +94,7 @@ const plan = runs
       decisions: process.env.FAKE_AGENT_ASK_DECISIONS ? JSON.parse(process.env.FAKE_AGENT_ASK_DECISIONS) : undefined,
       sleepMs: process.env.FAKE_AGENT_SLEEP_MS,
       exit: process.env.FAKE_AGENT_EXIT,
+      size: process.env.FAKE_AGENT_SIZE,
     };
 
 const note = (event, extra = {}) => {
@@ -116,6 +122,7 @@ note("start", {
   settings,
   ghToken: process.env.GH_TOKEN ?? null,
   // The package tools' cache variables as the run got them, each or null (decision 30).
+  nodeEnvProxy: process.env.NODE_USE_ENV_PROXY ?? null,
   caches: Object.fromEntries(
     ["npm_config_cache", "UV_CACHE_DIR", "PIP_CACHE_DIR", "GOPATH", "GOMODCACHE", "GOCACHE", "GEM_SPEC_CACHE", "XDG_CACHE_HOME"].map((k) => [k, process.env[k] ?? null]),
   ),
@@ -153,7 +160,10 @@ let cutShort = () => undefined;
 async function interrupted(id) {
   note("interrupt");
   if (plan.noAck || plan.noPrompt) return;
-  if (plan.askOnInterrupt !== undefined) await callAsk(plan.askOnInterrupt);
+  if (plan.askOnInterrupt !== undefined) {
+    if (plan.askOnInterruptAfterMs) await new Promise((resolve) => setTimeout(resolve, Number(plan.askOnInterruptAfterMs)));
+    await callAsk(plan.askOnInterrupt);
+  }
   const response = { subtype: "success", request_id: id, response: { still_queued: inbox.map((l) => l.uuid) } };
   emit({ type: "control_response", response });
   if (turnOver) return; // acknowledged, and nothing to cancel
@@ -272,6 +282,16 @@ if (plan.lateTurn) process.on("SIGTERM", () => process.exit(143));
 turnOver = true;
 process.stdout.write(`fake agent output (run ${runIndex + 1})\n`);
 if (!plan.lateTurn) take("message");
+// The size of its conversation, as Claude Code gives it: on its last reply of the main thread.
+if (plan.size !== undefined) {
+  const total = Number(plan.size);
+  const read = Math.floor(total * 0.9);
+  const reply = (parent, model, usage) =>
+    emit({ type: "assistant", parent_tool_use_id: parent, message: { model, role: "assistant", content: [{ type: "text", text: "fake reply" }], usage } });
+  reply(null, "fake-model", { input_tokens: 3, cache_read_input_tokens: read, cache_creation_input_tokens: total - read - 3, output_tokens: 20 });
+  reply("toolu_fake_subagent", "fake-model", { input_tokens: 5, cache_read_input_tokens: 27_000, cache_creation_input_tokens: 500, output_tokens: 10 });
+  reply(null, "<synthetic>", { input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0 });
+}
 if (plan.noResult) {
   note("end");
   process.exit(Number(plan.exit ?? 0));

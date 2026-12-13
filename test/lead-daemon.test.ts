@@ -14,13 +14,15 @@ import {
   listOpenAsks,
   openDatabase,
   requestPause,
+  setSetting,
   waitsForLead,
 } from "../src/core/index.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
-import { AUTOMATIC_ANSWER_START, leadAnswerPrompt, resumePrompt } from "../src/daemon/messages.js";
+import { AUTOMATIC_ANSWER_START, conversationLimitLine, conversationLimitParagraph, leadAnswerPrompt, resumePrompt } from "../src/daemon/messages.js";
 import { askTitle } from "../src/daemon/notify.js";
 import { RUN_HOME } from "./run-home.js";
 import { removeHome } from "./remove-home.js";
+import { jsonLines } from "./json-lines.js";
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
@@ -71,8 +73,9 @@ const inDb = <T>(use: (db: ReturnType<typeof openDatabase>) => T): T => {
     db.close();
   }
 };
-async function until(check: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 15_000;
+/** Waits for `check`, 15 s for each of the `runs` agent runs it waits for: each run is a process whose time follows the machine's load. */
+async function until(check: () => boolean, what: string, runs = 1): Promise<void> {
+  const deadline = Date.now() + 15_000 * runs;
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}\n${lines.join("\n")}`);
     await new Promise((r) => setTimeout(r, 20));
@@ -85,6 +88,7 @@ interface Recorded {
   text?: string;
   name?: string;
   result?: { isError?: boolean; content: { text: string }[] };
+  args?: string[];
 }
 const records = (): Recorded[] =>
   existsSync(record)
@@ -99,8 +103,7 @@ const records = (): Recorded[] =>
 /** The prompt run `n` took. */
 const promptOf = (n: number) => records().find((r) => r.event === "prompt" && r.run === n)?.text;
 const ended = (n: number) => () => records().some((r) => r.event === "end" && r.run === n);
-const notifications = (): string[][] =>
-  existsSync(notified) ? readFileSync(notified, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+const notifications = (): string[][] => jsonLines<string[]>(notified);
 const said = (text: string) => () => lines.some((l) => l.includes(text));
 
 // One agent at a time, so the runs come in a known order. Task 1 is the lead, task 2 its slice.
@@ -242,6 +245,51 @@ describe("a lead and its slice, with the daemon", () => {
 });
 
 // M3 (task 138): the lead follows a merge, releases the next slice, and hands back at the end.
+describe("a lead at its conversation's limit, with the daemon (task 223)", () => {
+  it("keeps the lead's size from its stream, tells it once at a wake over the limit, and resumes the same session", async () => {
+    inDb((db) => setSetting(db, "lead.conversation-limit", "50000", { level: "user" }));
+    const answers = (text: string) => ({
+      calls: [{ name: "answer_task", arguments: { task: 2, text } }],
+      ask: "waiting for #2",
+      askKind: "waiting",
+    });
+    await start([
+      { ...SCOPED, size: 60_000 },
+      { ask: "Tabs or spaces?", size: 90_000 },
+      { ...answers("Spaces."), size: 65_000 },
+      { ask: "And the width?" },
+      { ...answers("80 columns."), size: 66_000 },
+      { sleepMs: 60_000 }, // the slice, resumed, at work
+    ]);
+    const kept = () => inDb((db) => db.prepare("SELECT id, conversation_tokens AS tokens FROM tasks ORDER BY id").all());
+    await until(ended(3), "the lead to be woken");
+    const limit = { tokens: 60_000, limit: 50_000 };
+    // The paragraph comes last, after the events; the conversation says the same.
+    const woken = promptOf(3)!;
+    expect(woken).toContain("default#2 (Add a tag) asked, kind `question` (ask 2-1):\n\nTabs or spaces?");
+    expect(woken).toContain(`\n\n${conversationLimitParagraph(limit)}\n\nContinue the task with this answer.`);
+    expect(inDb((db) => listAsksForTask(db, 1)[0]!.answer!.endsWith(`again.\n\n${conversationLimitParagraph(limit)}`))).toBe(true);
+    expect(inDb((db) => listConversation(db, 1).filter((m) => m.kind === "system").map((m) => m.body))).toContain(conversationLimitLine(limit));
+    expect(lines.some((l) => l.includes("Task 1: its conversation, 60000 tokens, is over its limit of 50000: told so"))).toBe(true);
+    // The slice's size is not kept; the lead's is its last run's.
+    await until(() => JSON.stringify(kept()) === JSON.stringify([{ id: 1, tokens: 65_000 }, { id: 2, tokens: null }]), "the lead's size after run 3");
+    // Told once: the next wake, still over the limit, does not repeat it, and resumes the same session.
+    await until(ended(5), "the lead to be woken again");
+    const again = promptOf(5)!;
+    expect(again).toContain("And the width?");
+    expect(again).not.toContain("lead.conversation-limit");
+    expect(inDb((db) => listConversation(db, 1).filter((m) => m.body.includes("lead.conversation-limit")).length)).toBe(2); // the line, and the answer of run 3
+    const session = (run: number) => {
+      const args = records().find((r) => r.event === "start" && r.run === run)!.args!;
+      const at = args.indexOf("--resume");
+      return at < 0 ? undefined : args[at + 1];
+    };
+    expect(session(3)).toBeDefined();
+    expect(session(5)).toBe(session(3));
+    await until(() => JSON.stringify(kept()) === JSON.stringify([{ id: 1, tokens: 66_000 }, { id: 2, tokens: null }]), "the lead's size after run 5");
+  });
+});
+
 describe("a lead through a merge, with the daemon", () => {
   const ONE = "https://github.com/acme/widgets/pull/1";
   let states: string;
@@ -295,7 +343,7 @@ describe("a lead through a merge, with the daemon", () => {
       ],
       50,
     );
-    await until(ended(3), "the lead to pass the first hand-back on");
+    await until(ended(3), "the lead to pass the first hand-back on", 3);
     expect(inDb((db) => listOpenAsks(db).map((a) => a.taskId))).toEqual([2]);
     expect(stateOf(3)).toBe("backlog");
     // The developer merges it on GitHub: the daemon closes the slice, which wakes the lead.
@@ -311,7 +359,7 @@ describe("a lead through a merge, with the daemon", () => {
       "Merge read: default#2 (acme/widgets#1); the contract of default#3 needs no change.",
       "Released default#3.",
     ]);
-    await until(ended(6), "the lead to pass the second hand-back on");
+    await until(ended(6), "the lead to pass the second hand-back on", 2);
     expect(inDb((db) => listOpenAsks(db).map((a) => a.taskId))).toEqual([3]);
     // The developer accepts it and closes it: the lead is woken, and hands back.
     inDb((db) => closeTask(db, 3, "done"));
@@ -325,5 +373,7 @@ describe("a lead through a merge, with the daemon", () => {
     const handBack = [askTitle(1, "1-5"), "Built: First and Second, both Done. Reached when: met."];
     await until(() => notifications().some((n) => n[0] === handBack[0]), "the hand-back's notification");
     expect(notifications().at(-1)).toEqual(handBack);
-  });
+    // Seven agent runs, each a process: under load (task 208, about 5 s a run at a load average of 450)
+    // they outlast the 30 s that suits the other tests.
+  }, 120_000);
 });

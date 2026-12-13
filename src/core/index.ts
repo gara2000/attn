@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { ciNudgeLimit } from "./settings.js";
+import { ciNudgeLimit, settingValue } from "./settings.js";
 import { env, newOrOld } from "./env.js";
 import { isDaemonProcess } from "./processes.js";
 import { versionString } from "../version.js";
@@ -485,6 +485,12 @@ const MIGRATIONS: string[] = [
   // daemon at the task's first start, and used by every later run. NULL until then, and
   // for a task that started before this step, which keeps full permissions.
   `ALTER TABLE tasks ADD COLUMN permissions TEXT CHECK (permissions IS NULL OR permissions IN ('confined','full'))`,
+  // A lead's conversation and its limit (D2 of lead-optimization#195, task 223): the size
+  // of its conversation in tokens at the end of its last run that gave one, and when it
+  // was told, at a wake for its slices, that the size is over `lead.conversation-limit`
+  // and it will be renewed. Both NULL until then, and always for the other types.
+  `ALTER TABLE tasks ADD COLUMN conversation_tokens INTEGER CHECK (conversation_tokens IS NULL OR conversation_tokens >= 0);
+   ALTER TABLE tasks ADD COLUMN limit_told_at TEXT`,
 ];
 
 /**
@@ -812,6 +818,18 @@ export class TaskTypeRequiredError extends Error {
   }
 }
 
+/** Whether a task's directory may still change: no agent has worked on it, in the Backlog or Ready and never started. */
+export function dirChangeable(task: Pick<Task, "state" | "started" | "worktree">): boolean {
+  return (task.state === "backlog" || task.state === "ready") && !task.started && task.worktree === null;
+}
+
+export class TaskDirFixedError extends Error {
+  constructor(taskId: number) {
+    super(`Task ${taskId} has started or left the Backlog and Ready, so its directory can no longer change: its agent works there.`);
+    this.name = "TaskDirFixedError";
+  }
+}
+
 export class TaskTypeFixedError extends Error {
   constructor(taskId: number) {
     super(`Task ${taskId} has started, so its type can no longer change: its agent follows the routine the type chose.`);
@@ -865,6 +883,16 @@ interface NewTask {
   triage: boolean;
 }
 
+// A task's directory made absolute against `base` (default the working directory);
+// refused unless it is an existing directory.
+function checkDirectory(dir: string, base?: string): string {
+  const absolute = base === undefined ? resolve(dir) : resolve(base, dir);
+  const stat = statSync(absolute, { throwIfNoEntry: false });
+  if (stat === undefined) throw new WorkingDirectoryError(absolute, "does not exist");
+  if (!stat.isDirectory()) throw new WorkingDirectoryError(absolute, "is not a directory");
+  return absolute;
+}
+
 // Check a new task's fields: the description and model are trimmed (a blank one is
 // refused; undefined model means no choice), the directory is made absolute against
 // `base` and must be an existing directory.
@@ -881,10 +909,7 @@ function checkNewTask(
   const named = checkTaskTitle(title);
   const chosen = model === undefined ? null : model.trim();
   if (chosen === "") throw new EmptyModelError();
-  const absolute = base === undefined ? resolve(dir) : resolve(base, dir);
-  const stat = statSync(absolute, { throwIfNoEntry: false });
-  if (stat === undefined) throw new WorkingDirectoryError(absolute, "does not exist");
-  if (!stat.isDirectory()) throw new WorkingDirectoryError(absolute, "is not a directory");
+  const absolute = checkDirectory(dir, base);
   return { title: named, description: trimmed, dir: absolute, model: chosen, type: checkType(type, absolute) };
 }
 
@@ -1362,7 +1387,7 @@ export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome, o
 export function editTask(
   db: DatabaseSync,
   id: number,
-  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string },
+  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string; dir?: string },
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   return inTransaction(db, () => {
     const current = db.prepare(`SELECT ${COLUMNS} FROM tasks WHERE id = ?`).get(id) as
@@ -1377,7 +1402,7 @@ export function editTask(
 function changeTask(
   db: DatabaseSync,
   current: TaskRow,
-  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string },
+  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string; dir?: string },
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   const model = typeof changes.model === "string" ? changes.model.trim() : changes.model;
   if (model === "") throw new EmptyModelError();
@@ -1387,24 +1412,31 @@ function changeTask(
   if (current.state === "done" || current.state === "dropped") {
     throw new TaskAlreadyClosedError(current.id, current.state);
   }
+  let dir = current.dir;
+  if (changes.dir !== undefined) {
+    if (!dirChangeable(toTask(current))) throw new TaskDirFixedError(current.id);
+    dir = checkDirectory(changes.dir);
+  }
   let type = current.type;
   if (changes.type !== undefined) {
     const { started_at } = db.prepare("SELECT started_at FROM tasks WHERE id = ?").get(current.id) as {
       started_at: string | null;
     };
     if (started_at !== null) throw new TaskTypeFixedError(current.id);
-    type = checkType(changes.type, current.dir);
+    type = checkType(changes.type, dir);
+  } else if (changes.dir !== undefined) {
+    type = checkType(current.type, dir);
   }
   const previous = { previousModel: current.model, previousDescription: current.description };
   if (changes.dependsOn !== undefined) setDependencies(db, current.id, changes.dependsOn);
-  if (model === undefined && description === undefined && changes.type === undefined && changes.title === undefined) {
+  if (model === undefined && description === undefined && changes.type === undefined && changes.title === undefined && changes.dir === undefined) {
     return { task: toTask(current), ...previous };
   }
   const row = db
     .prepare(
-      `UPDATE tasks SET model = ?, title = ?, description = ?, type = ? WHERE id = ? RETURNING ${COLUMNS}`,
+      `UPDATE tasks SET model = ?, title = ?, description = ?, type = ?, dir = ? WHERE id = ? RETURNING ${COLUMNS}`,
     )
-    .get(model === undefined ? current.model : model, title, description ?? current.description, type, current.id) as unknown as TaskRow;
+    .get(model === undefined ? current.model : model, title, description ?? current.description, type, dir, current.id) as unknown as TaskRow;
   return { task: toTask(row), ...previous };
 }
 
@@ -1851,9 +1883,17 @@ export function recordWorktree(db: DatabaseSync, id: number, worktree: string, b
 
 // Record the GitHub repository the daemon found the task's directory in (`owner/repo`,
 // in lower case: `repositoryName` in settings.ts).
-/** Record the permission level a task's first start runs at; never changed after. */
-export function recordPermissions(db: DatabaseSync, id: number, level: "confined" | "full"): void {
-  db.prepare("UPDATE tasks SET permissions = ? WHERE id = ? AND permissions IS NULL").run(level, id);
+/**
+ * Record the permission level a task's first start runs at; never changed after, except
+ * by that first start itself (`firstStart`), once it has learnt the task's repository.
+ */
+export function recordPermissions(
+  db: DatabaseSync,
+  id: number,
+  level: "confined" | "full",
+  { firstStart = false }: { firstStart?: boolean } = {},
+): void {
+  db.prepare(`UPDATE tasks SET permissions = ? WHERE id = ?${firstStart ? "" : " AND permissions IS NULL"}`).run(level, id);
 }
 
 export function recordRepository(db: DatabaseSync, id: number, repository: string): void {
@@ -3144,10 +3184,24 @@ export function listSlices(db: DatabaseSync, leadId: number): Slice[] {
  */
 export type LeadEventKind = "asked" | "answered" | "merged" | "failed" | "closed" | "dropped";
 
-// The kinds that wake a waiting lead by themselves: all but the developer's own answer,
-// which is told with the next wake.
-const WAKING_KINDS_SQL = "('asked', 'merged', 'failed', 'closed', 'dropped')";
-const WAKING_KINDS: readonly LeadEventKind[] = ["asked", "merged", "failed", "closed", "dropped"];
+// Whether the untold event `e` (a row of lead_events) wakes its waiting lead, judged from
+// how things are now (D5 of business#195): only what the lead must act on. An ask still
+// open and with it; a failure still Failed; a merge or close that leaves a Backlog task
+// the lead created with every dependency Done, a drop that such a task depends on; or a
+// merge, close or drop that leaves every task the lead created Done or Dropped. The rest
+// (an ask answered meanwhile or waiting to merge, a failure retried, a merge or drop that
+// unblocks nothing while other slices are open, the developer's own answer) is told with
+// the next wake.
+const WAKES = `(
+  (e.kind = 'asked' AND NOT EXISTS (SELECT 1 FROM messages d WHERE d.answers = e.message_id)
+     AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.slice_id AND ${WAITS_FOR_LEAD}))
+  OR (e.kind = 'failed' AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.slice_id AND t.state = 'failed'))
+  OR (e.kind IN ('merged', 'closed', 'dropped') AND (
+       EXISTS (SELECT 1 FROM tasks s JOIN task_dependencies x ON x.task_id = s.id AND x.depends_on = e.slice_id
+               WHERE s.created_by = e.lead_id AND s.triage = 0 AND s.state = 'backlog'
+                 AND (e.kind = 'dropped' OR NOT EXISTS (SELECT 1 FROM task_dependencies y JOIN tasks b ON b.id = y.depends_on
+                                                        WHERE y.task_id = s.id AND b.state <> 'done')))
+       OR NOT EXISTS (SELECT 1 FROM tasks s WHERE s.created_by = e.lead_id AND s.triage = 0 AND s.state NOT IN ('done', 'dropped')))))`;
 
 // Record, for the lead of task `sliceId`, that something happened to it: nothing when
 // the task was not created by a lead, was filed as triage, or its lead is closed.
@@ -3285,15 +3339,14 @@ function untoldEvents(db: DatabaseSync, leadId: number): LeadEvent[] {
 }
 
 /**
- * The leads to wake: each waits for its slices (`leadWaits`) and something happened to
- * one of its tasks since it was last told (asked, merged, failed, closed or dropped; the
- * developer's own answer to one does not wake it).
+ * The leads to wake: each waits for its slices (`leadWaits`) and something it must act
+ * on happened to one of its tasks since it was last told (`WAKES`, judged on each poll).
  */
 export function leadsToWake(db: DatabaseSync): number[] {
   const rows = db
     .prepare(
       `SELECT t.id FROM tasks t WHERE ${LEAD_WAITS("t")}
-         AND EXISTS (SELECT 1 FROM lead_events e WHERE e.lead_id = t.id AND e.told_at IS NULL AND e.kind IN ${WAKING_KINDS_SQL})
+         AND EXISTS (SELECT 1 FROM lead_events e WHERE e.lead_id = t.id AND e.told_at IS NULL AND ${WAKES})
        ORDER BY t.id ASC`,
     )
     .all() as { id: number }[];
@@ -3304,13 +3357,14 @@ export function leadsToWake(db: DatabaseSync): number[] {
 // `waiting` ask with `answer(events)`, the events being everything it has not been told,
 // oldest first, the task going to Ready as for any answer, and stamp those events told,
 // together or not at all. Nothing is done, and undefined returned, when the lead no
-// longer waits or nothing that wakes it happened: the developer's own answer to a slice
-// is told with the next event, and does not wake it.
+// longer waits or nothing that wakes it happened (`WAKES`): the rest is told with the
+// next event that does.
 export function wakeLead(
   db: DatabaseSync,
   leadId: number,
-  answer: (events: LeadEvent[]) => string,
-): { label: string; events: LeadEvent[] } | undefined {
+  answer: (events: LeadEvent[], limit?: ConversationLimit) => string,
+  limitLine: (limit: ConversationLimit) => string = () => "",
+): { label: string; events: LeadEvent[]; limit?: ConversationLimit } | undefined {
   return inTransaction(db, () => {
     const ask = db
       .prepare(
@@ -3319,17 +3373,58 @@ export function wakeLead(
       )
       .get(leadId) as { id: number; task_id: number; seq: number } | undefined;
     if (ask === undefined) return undefined;
+    const wakes = db.prepare(`SELECT 1 FROM lead_events e WHERE e.lead_id = ? AND e.told_at IS NULL AND ${WAKES}`).get(leadId);
+    if (wakes === undefined) return undefined;
     const events = untoldEvents(db, leadId);
-    if (!events.some((e) => WAKING_KINDS.includes(e.kind))) return undefined;
-    const text = answer(events).trim();
+    const limit = limitToTell(db, leadId);
+    const text = answer(events, limit).trim();
     if (text === "") throw new EmptyAnswerError();
     storeAnswer(db, ask, text);
     db.prepare(`UPDATE lead_events SET told_at = ${NOW} WHERE lead_id = ? AND told_at IS NULL AND id <= ?`).run(
       leadId,
       events[events.length - 1]!.id,
     );
-    return { label: `${ask.task_id}-${ask.seq}`, events };
+    if (limit === undefined) return { label: `${ask.task_id}-${ask.seq}`, events };
+    db.prepare(`UPDATE tasks SET limit_told_at = ${NOW} WHERE id = ?`).run(leadId);
+    const line = limitLine(limit).trim();
+    if (line !== "") db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(leadId, line);
+    return { label: `${ask.task_id}-${ask.seq}`, events, limit };
   });
+}
+
+/** A lead's conversation over its limit: its size at the end of its last run, and the limit, in tokens. */
+export interface ConversationLimit {
+  tokens: number;
+  limit: number;
+}
+
+/** The setting that says at what size, in tokens, a lead's conversation is to be renewed. */
+export const CONVERSATION_LIMIT_KEY = "lead.conversation-limit";
+
+/**
+ * Keep the size of a lead's conversation at the end of a run, in tokens (read from the
+ * stream by src/daemon/channel.ts). Nothing is kept for a task that is not a lead.
+ */
+export function recordConversationSize(db: DatabaseSync, taskId: number, tokens: number): void {
+  const row = db.prepare("SELECT type FROM tasks WHERE id = ?").get(taskId) as { type: string | null } | undefined;
+  if (row === undefined || !isLead(row.type)) return;
+  db.prepare("UPDATE tasks SET conversation_tokens = ? WHERE id = ?").run(Math.max(0, Math.round(tokens)), taskId);
+}
+
+// The size to tell lead `leadId` of at this wake: its last size, when it is over its
+// limit and it has not been told yet (it is told once, until it is renewed).
+function limitToTell(db: DatabaseSync, leadId: number): ConversationLimit | undefined {
+  const row = db
+    .prepare(
+      `SELECT t.type, t.model, t.repository, t.conversation_tokens, t.limit_told_at, p.name AS project
+       FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?`,
+    )
+    .get(leadId) as
+    | { type: string; model: string | null; repository: string | null; conversation_tokens: number | null; limit_told_at: string | null; project: string }
+    | undefined;
+  if (row === undefined || !isLead(row.type) || row.conversation_tokens === null || row.limit_told_at !== null) return undefined;
+  const limit = Number(settingValue(db, CONVERSATION_LIMIT_KEY, { task: { type: row.type, model: row.model, repository: row.repository, project: row.project } }).value);
+  return row.conversation_tokens > limit ? { tokens: row.conversation_tokens, limit } : undefined;
 }
 
 /** The two tools only a lead may call, as their refusals name them. */
@@ -4576,6 +4671,13 @@ export class DocBodyError extends Error {
   }
 }
 
+export class DocEditError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DocEditError";
+  }
+}
+
 export class DocTitleTakenError extends Error {
   constructor(title: string, place: string, existing: number) {
     super(`${place} already has a doc titled "${title}" (doc ${existing}).`);
@@ -4760,6 +4862,53 @@ export function writeAgentDoc(
     const existing = docIdTitled(db, place, t);
     if (existing !== undefined) return { doc: replaceBody(db, existing, b, "agent", f), replaced: true };
     return { doc: insertDoc(db, place, t, b, "agent", f ?? null), replaced: false };
+  });
+}
+
+// An agent replaces one exact text of a doc of its own task (`scope` task) or of its
+// project's own docs (`scope` project), as Claude Code's Edit tool does in a file.
+// Nothing changes, and DocEditError says why, when the doc is not there, `oldText` is
+// not found exactly once, the texts are the same, or the result is not a valid body.
+export function editAgentDoc(
+  db: DatabaseSync,
+  taskId: number,
+  scope: "task" | "project",
+  title: string,
+  oldText: string,
+  newText: string,
+): Doc {
+  const t = checkTitle(title);
+  if (oldText === "") throw new DocEditError("old_text is empty. Give the exact text to replace.");
+  if (oldText === newText) throw new DocEditError("old_text and new_text are the same: nothing to change.");
+  return inTransaction(db, () => {
+    const place = placeFor(db, { task: taskId });
+    if (scope === "project") place.taskId = null;
+    const id = docIdTitled(db, place, t);
+    if (id === undefined) {
+      const other = db
+        .prepare(
+          "SELECT id FROM docs WHERE project_id = ? AND title = ? AND task_id IS NOT NULL AND task_id IS NOT ?",
+        )
+        .get(place.projectId, t, taskId) as { id: number } | undefined;
+      const where = scope === "project" ? "among the project's docs" : "on this task";
+      throw new DocEditError(
+        other !== undefined && scope === "task"
+          ? `Doc ${other.id}, "${t}", belongs to another task and cannot be changed; no doc of that title is on this task.`
+          : `There is no doc titled "${t}" ${where}. Use doc_list to see the docs, or doc_write to write it.`,
+      );
+    }
+    const doc = getDoc(db, id);
+    const parts = doc.body.split(oldText);
+    if (parts.length === 1) {
+      throw new DocEditError(`old_text is not in doc ${id}, "${t}". Read it with doc_read and give the exact text.`);
+    }
+    if (parts.length > 2) {
+      throw new DocEditError(
+        `old_text is found ${parts.length - 1} times in doc ${id}, "${t}". Give more of the text around it so that it is found once.`,
+      );
+    }
+    const body = checkBody(parts[0]! + newText + parts[1]!);
+    return replaceBody(db, id, body, "agent");
   });
 }
 

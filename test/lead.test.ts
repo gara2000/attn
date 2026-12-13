@@ -19,6 +19,7 @@ import {
   countOpenTasks,
   createTask,
   createTaskForAgent,
+  editTask,
   EmptyRecommendationError,
   failTask,
   fileTriageTask,
@@ -45,6 +46,8 @@ import {
   pauseTask,
   readyTask,
   readyTaskForAgent,
+  recordConversationSize,
+  setSetting,
   recordPullRequestStatus,
   registerPullRequest,
   requestPause,
@@ -65,9 +68,9 @@ import {
   type AskKind,
   type LeadEvent,
 } from "../src/core/index.js";
-import { AUTOMATIC_ANSWER_START, isAutomaticAnswer, leadAnswerPrompt, leadWakeAnswer } from "../src/daemon/messages.js";
+import { AUTOMATIC_ANSWER_START, conversationLimitLine, conversationLimitParagraph, isAutomaticAnswer, leadAnswerPrompt, leadWakeAnswer } from "../src/daemon/messages.js";
 import { RUN_HOME } from "./run-home.js";
-import { BEFORE_LEAD } from "./asks.js";
+import { BEFORE_CONVERSATION_SIZE, BEFORE_LEAD } from "./asks.js";
 
 let home: string;
 let work: string;
@@ -289,6 +292,7 @@ describe("answer_task", () => {
 
   it("is refused once the developer approved the slice's pull request: it waits to merge, and the approval stays", () => {
     const { lead, slice } = leadWithSlice("builder");
+    const other = createTaskForAgent(db, lead, { title: "Other", description: "another", type: "investigator" }).id;
     askDeveloper(db, lead, "waiting", "waiting");
     readyTask(db, slice);
     doing(slice);
@@ -298,7 +302,14 @@ describe("answer_task", () => {
     recordPullRequestStatus(db, pr.id, { state: "open", head: "a".repeat(40), base: "main" });
     approvePullRequest(db, slice);
     expect(waitsForLead(db, slice)).toBeUndefined();
-    const [event] = wake(lead);
+    // D5 of business#195: an ask whose task waits to merge does not wake the lead; it is told with the next event.
+    expect(leadsToWake(db)).toEqual([]);
+    readyTask(db, other);
+    doing(other);
+    askDeveloper(db, other, "Tabs or spaces?");
+    const [event, asked] = wake(lead);
+    expect(asked!.slice.id).toBe(other);
+    passToDeveloper(db, lead, other, "yours");
     expect(leadWakeAnswer([event!])).toContain("The developer approved its pull request meanwhile, and it waits to merge: there is nothing to answer.");
     expect(() => answerTaskForLead(db, lead, slice, "criterion 2 is unproved")).toThrow(SliceApprovedError);
     expect(() => passToDeveloper(db, lead, slice, "approve")).toThrow(SliceApprovedError);
@@ -418,7 +429,7 @@ describe("the developer's own answer to a slice with its lead", () => {
     expect(text).toContain("The developer's answer:\nTabs.");
   });
 
-  it("before the lead was told of the ask is told with it: there is nothing to answer", () => {
+  it("before the lead was told of the ask does not wake it, and is told with the next ask: there is nothing to answer", () => {
     const { lead, slice } = leadWithSlice();
     readyTask(db, slice);
     doing(slice);
@@ -426,10 +437,15 @@ describe("the developer's own answer to a slice with its lead", () => {
     tellTask(db, slice, "Tabs.");
     doing(slice);
     askDeveloper(db, lead, "waiting", "waiting");
+    // D5 of business#195: an ask answered meanwhile needs nothing from the lead.
+    expect(leadsToWake(db)).toEqual([]);
+    expect(wakeLead(db, lead, leadWakeAnswer)).toBeUndefined();
+    askDeveloper(db, slice, "And the width?");
     const events = wake(lead);
-    expect(events.map((e) => [e.kind, e.answer])).toEqual([["asked", "Tabs."], ["answered", "Tabs."]]);
+    expect(events.map((e) => [e.kind, e.answer])).toEqual([["asked", "Tabs."], ["answered", "Tabs."], ["asked", null]]);
     expect(listAsksForTask(db, lead)[0]!.answer).toContain("It was answered meanwhile by the developer, so there is nothing to answer");
-    // Nothing is left unanswered: the lead may wait again.
+    // Only the new ask is left to answer: once passed on, the lead may wait again.
+    passToDeveloper(db, lead, slice, "yours");
     expect(askDeveloper(db, lead, "waiting", "waiting").kind).toBe("waiting");
   });
 
@@ -450,7 +466,7 @@ describe("the developer's own answer to a slice with its lead", () => {
 });
 
 describe("Switch's own answer to a slice with its lead (the CI nudge)", () => {
-  it("answers it whoever it waits for; the lead is told it was answered meanwhile, and its tool is refused", () => {
+  it("answers it whoever it waits for; the lead, not woken by it, is told it was answered meanwhile at its next wake, and its tool is refused", () => {
     const { lead, slice } = leadWithSlice("builder");
     readyTask(db, slice);
     doing(slice);
@@ -462,8 +478,14 @@ describe("Switch's own answer to a slice with its lead (the CI nudge)", () => {
     expect(getTask(db, slice).state).toBe("ready");
     doing(slice);
     askDeveloper(db, lead, "waiting", "waiting");
-    wake(lead);
+    // D5 of business#195: answered by attn, it needs nothing from the lead and does not wake it.
+    expect(leadsToWake(db)).toEqual([]);
+    expect(wakeLead(db, lead, leadWakeAnswer)).toBeUndefined();
+    handsBack(slice);
+    askDeveloper(db, slice, "fixed", "handback");
+    expect(wake(lead).map((e) => [e.kind, e.ask!.question])).toEqual([["asked", "done"], ["asked", "fixed"]]);
     expect(listAsksForTask(db, lead)[0]!.answer).toContain("It was answered meanwhile by attn itself, so there is nothing to answer");
+    tellTask(db, slice, "Fine.");
     expect(() => answerTaskForLead(db, lead, slice, "x")).toThrow(NoSliceAskError);
   });
 });
@@ -550,7 +572,7 @@ describe("the schema step", () => {
     db.close();
 
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 38 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 39 });
     expect(readdirSync(join(home, "backups")).length).toBe(1);
     expect(db.prepare(`SELECT ${columns} FROM messages ORDER BY id`).all()).toEqual(before);
     expect(db.prepare("SELECT count(*) AS n FROM messages WHERE passed_at IS NOT NULL OR recommendation IS NOT NULL OR answered_by IS NOT NULL").get()).toEqual({ n: 0 });
@@ -753,5 +775,299 @@ describe("a lead follows its slices to the end", () => {
     writeAgentDoc(db, lead, "task", "Brief", "the brief");
     expect(askDeveloper(db, lead, "Built: both slices.", "handback").kind).toBe("handback");
     expect(queue()).toEqual([lead]);
+  });
+});
+
+// D5 of business#195 (task 220): only events a lead must act on wake it, judged on each poll.
+describe("what wakes a lead", () => {
+  /** A waiting lead with three slices in the Backlog: A, B, and C depending on A. */
+  function leadWithThree(): { lead: number; a: number; b: number; c: number } {
+    const lead = createTask(db, "lead the tags", work, "lead").id;
+    doing(lead);
+    const a = createTaskForAgent(db, lead, { title: "A", description: "contract A", type: "builder" }).id;
+    const b = createTaskForAgent(db, lead, { title: "B", description: "contract B", type: "builder" }).id;
+    const c = createTaskForAgent(db, lead, { title: "C", description: "contract C", type: "investigator", dependsOn: [a] }).id;
+    askDeveloper(db, lead, "waiting", "waiting");
+    return { lead, a, b, c };
+  }
+  /** Task `id`, still in the Backlog or Ready, is made Ready and claimed: the one Ready task there is. */
+  function start(id: number): void {
+    if (getTask(db, id).state === "backlog") readyTask(db, id);
+    doing(id);
+  }
+  /** Task `id` is claimed, opens a pull request, and it is approved and merged: the daemon closes it Done. */
+  function merged(id: number, n: number): void {
+    start(id);
+    const pr = registerPullRequest(db, id, `https://github.com/o/r/pull/${n}`).pullRequest;
+    recordPullRequestStatus(db, pr.id, { state: "open", head: "a".repeat(40), base: "main" });
+    askDeveloper(db, id, "done", "handback");
+    approvePullRequest(db, id);
+    recordPullRequestStatus(db, pr.id, { state: "merged", head: "a".repeat(40), base: "main" });
+    for (const { taskId } of tasksClosableByMerge(db)) closeTask(db, taskId, "done", { merged: true });
+    expect(getTask(db, id).state).toBe("done");
+  }
+  const kinds = (events: LeadEvent[]) => events.map((e) => [e.kind, e.slice.id]);
+
+  describe("wakes it", () => {
+    it("for a slice's ask open and with it", () => {
+      const { lead, b } = leadWithThree();
+      start(b);
+      askDeveloper(db, b, "Tabs or spaces?");
+      expect(leadsToWake(db)).toEqual([lead]);
+      expect(kinds(wake(lead))).toEqual([["asked", b]]);
+    });
+
+    it("for a merge that leaves a Backlog slice with every dependency Done", () => {
+      const { lead, a, c } = leadWithThree();
+      merged(a, 1);
+      expect(getTask(db, c).state).toBe("backlog");
+      expect(leadsToWake(db)).toEqual([lead]);
+      // The hand-back, approved before the poll, did not wake it: it is told first.
+      expect(kinds(wake(lead))).toEqual([["asked", a], ["merged", a]]);
+    });
+
+    it("for a close as Done that leaves a Backlog slice with every dependency Done", () => {
+      const { lead, a } = leadWithThree();
+      closeTask(db, a, "done");
+      expect(leadsToWake(db)).toEqual([lead]);
+      expect(kinds(wake(lead))).toEqual([["closed", a]]);
+    });
+
+    it("for a merge, a close or a drop of its last open slice", () => {
+      for (const end of ["merged", "closed", "dropped"] as const) {
+        const lead = createTask(db, `lead ${end}`, work, "lead").id;
+        doing(lead);
+        const only = createTaskForAgent(db, lead, { title: "Only", description: "contract", type: "builder" }).id;
+        askDeveloper(db, lead, "waiting", "waiting");
+        if (end === "merged") merged(only, 9);
+        else closeTask(db, only, end === "closed" ? "done" : "dropped");
+        expect(leadsToWake(db)).toEqual([lead]);
+        expect(kinds(wake(lead))).toEqual(end === "merged" ? [["asked", only], [end, only]] : [[end, only]]);
+        askDeveloper(db, lead, "waiting", "waiting");
+        closeTask(db, lead, "done");
+      }
+    });
+
+    it("for a failure still Failed", () => {
+      const { lead, b } = leadWithThree();
+      start(b);
+      failTask(db, b, "crashed");
+      expect(leadsToWake(db)).toEqual([lead]);
+      expect(kinds(wake(lead))).toEqual([["failed", b]]);
+    });
+
+    it("for a drop a Backlog slice depends on", () => {
+      const { lead, a } = leadWithThree();
+      closeTask(db, a, "dropped");
+      expect(leadsToWake(db)).toEqual([lead]);
+      expect(kinds(wake(lead))).toEqual([["dropped", a]]);
+    });
+  });
+
+  describe("does not wake it", () => {
+    it("for an ask the developer answered before the poll", () => {
+      const { lead, b } = leadWithThree();
+      start(b);
+      askDeveloper(db, b, "Tabs or spaces?");
+      tellTask(db, b, "Tabs.");
+      expect(leadsToWake(db)).toEqual([]);
+      expect(wakeLead(db, lead, leadWakeAnswer)).toBeUndefined();
+    });
+
+    it("for an ask attn answered itself (the CI nudge)", () => {
+      const { lead, a } = leadWithThree();
+      start(a);
+      const pr = registerPullRequest(db, a, "https://github.com/o/r/pull/1").pullRequest;
+      askDeveloper(db, a, "done", "handback");
+      nudgeForFailedChecks(db, pr.id, "a".repeat(40), () => `${AUTOMATIC_ANSWER_START} CI failed.`);
+      expect(leadsToWake(db)).toEqual([]);
+      expect(wakeLead(db, lead, leadWakeAnswer)).toBeUndefined();
+    });
+
+    it("for an ask whose task waits to merge", () => {
+      const { lead, a } = leadWithThree();
+      start(a);
+      const pr = registerPullRequest(db, a, "https://github.com/o/r/pull/1").pullRequest;
+      recordPullRequestStatus(db, pr.id, { state: "open", head: "a".repeat(40), base: "main" });
+      askDeveloper(db, a, "done", "handback");
+      approvePullRequest(db, a);
+      expect(leadsToWake(db)).toEqual([]);
+      expect(wakeLead(db, lead, leadWakeAnswer)).toBeUndefined();
+    });
+
+    it("for a failure retried before the poll", () => {
+      const { lead, b } = leadWithThree();
+      start(b);
+      failTask(db, b, "crashed");
+      retryTask(db, b);
+      expect(leadsToWake(db)).toEqual([]);
+      expect(wakeLead(db, lead, leadWakeAnswer)).toBeUndefined();
+    });
+
+    it("for a merge or a close that unblocks nothing while other slices are open", () => {
+      const { lead, b } = leadWithThree();
+      merged(b, 2);
+      expect(leadsToWake(db)).toEqual([]);
+      const { lead: other, b: otherB } = leadWithThree();
+      closeTask(db, otherB, "done");
+      expect(leadsToWake(db)).toEqual([]);
+      expect(wakeLead(db, lead, leadWakeAnswer)).toBeUndefined();
+      expect(wakeLead(db, other, leadWakeAnswer)).toBeUndefined();
+    });
+
+    it("for a drop nothing depends on while other slices are open", () => {
+      const { lead, b } = leadWithThree();
+      closeTask(db, b, "dropped");
+      expect(leadsToWake(db)).toEqual([]);
+      expect(wakeLead(db, lead, leadWakeAnswer)).toBeUndefined();
+    });
+  });
+
+  it("judges on each poll: a merge that unblocked nothing wakes it once a Backlog slice is made to depend on it", () => {
+    const { lead, b, c } = leadWithThree();
+    merged(b, 2);
+    expect(leadsToWake(db)).toEqual([]);
+    editTask(db, c, { dependsOn: [b] });
+    expect(leadsToWake(db)).toEqual([lead]);
+    expect(kinds(wake(lead))).toEqual([["asked", b], ["merged", b]]);
+  });
+
+  it("tells what did not wake it with the next event that does, in the order it happened, and once", () => {
+    const { lead, a, b, c } = leadWithThree();
+    const d = createTaskForAgent(db, lead, { title: "D", description: "contract D", type: "investigator" }).id;
+    start(b);
+    failTask(db, b, "crashed");
+    retryTask(db, b);
+    closeTask(db, d, "dropped");
+    start(b);
+    askDeveloper(db, b, "Tabs or spaces?");
+    tellTask(db, b, "Tabs.");
+    doing(b);
+    expect(leadsToWake(db)).toEqual([]);
+    // A's merge leaves C releasable: the lead is woken with everything, in order.
+    merged(a, 1);
+    expect(leadsToWake(db)).toEqual([lead]);
+    const events = wake(lead);
+    expect(kinds(events)).toEqual([["failed", b], ["dropped", d], ["asked", b], ["answered", b], ["asked", a], ["merged", a]]);
+    const text = listAsksForTask(db, lead).at(-1)!.answer!;
+    expect(text).toContain("Event 1 of 6.");
+    expect(text.indexOf(`default#${b} (B) failed`)).toBeLessThan(text.indexOf(`default#${a} (A) was merged`));
+    // Told once: nothing is left untold, and the lead (at work) is not woken again.
+    expect(db.prepare("SELECT count(*) AS n FROM lead_events WHERE lead_id = ? AND told_at IS NULL").get(lead)).toEqual({ n: 0 });
+    readyTaskForAgent(db, lead, c);
+    askDeveloper(db, lead, "waiting", "waiting");
+    expect(leadsToWake(db)).toEqual([]);
+  });
+
+  it("leaves the refusal of a waiting ask, and the developer's answer to it, as before", () => {
+    const { lead, b } = leadWithThree();
+    start(b);
+    failTask(db, b, "crashed");
+    wake(lead);
+    expect(() => askDeveloper(db, lead, "waiting", "waiting")).toThrow("failed and is still Failed");
+    askDeveloper(db, lead, "B failed: retry it?");
+    tellTask(db, lead, "Leave it.");
+    doing(lead);
+    expect(askDeveloper(db, lead, "waiting", "waiting").kind).toBe("waiting");
+    tellTask(db, lead, "Look at B again.");
+    expect(getTask(db, lead).state).toBe("ready");
+    expect(listAsksForTask(db, lead).at(-1)!.answer).toBe("Look at B again.");
+  });
+});
+
+describe("a lead's conversation at its limit (task 223)", () => {
+  const sizeOf = (id: number) =>
+    db.prepare("SELECT conversation_tokens AS tokens, limit_told_at AS told FROM tasks WHERE id = ?").get(id) as { tokens: number | null; told: string | null };
+  /** The lead's last automatic answer, and the system lines of its conversation. */
+  const lastAnswer = (lead: number) => listAsksForTask(db, lead).at(-1)!.answer!;
+  const systemLines = (lead: number) => listConversation(db, lead).filter((m) => m.kind === "system").map((m) => m.body);
+  /** The lead waits and a slice asks; it is woken: what it was told. */
+  function wokenWith(lead: number, slice: number, question = "Tabs or spaces?"): ReturnType<typeof wakeLead> {
+    sliceAsks(lead, slice, "question", question);
+    const woken = wakeLead(db, lead, leadWakeAnswer, conversationLimitLine);
+    expect(woken).toBeDefined();
+    doing(lead);
+    answerTaskForLead(db, lead, slice, "Tabs.");
+    return woken;
+  }
+
+  it("keeps the size of a lead only, the last one given", () => {
+    const { lead, slice } = leadWithSlice();
+    recordConversationSize(db, lead, 120_000);
+    recordConversationSize(db, lead, 130_500);
+    recordConversationSize(db, slice, 99_000);
+    expect(sizeOf(lead)).toEqual({ tokens: 130_500, told: null });
+    expect(sizeOf(slice)).toEqual({ tokens: null, told: null });
+  });
+
+  it("under the limit, or with no size, the answer is the same as before, and nothing is stamped", () => {
+    const { lead, slice } = leadWithSlice();
+    const first = wokenWith(lead, slice);
+    expect(first!.limit).toBeUndefined();
+    expect(lastAnswer(lead)).toBe(leadWakeAnswer(first!.events).trim());
+    recordConversationSize(db, lead, 300_000); // the default limit, not over it
+    const second = wokenWith(lead, slice, "Again?");
+    expect(second!.limit).toBeUndefined();
+    expect(lastAnswer(lead)).toBe(leadWakeAnswer(second!.events).trim());
+    expect(sizeOf(lead).told).toBeNull();
+    expect(systemLines(lead).some((l) => l.includes("lead.conversation-limit"))).toBe(false);
+  });
+
+  it("over the limit, the wake carries the paragraph after the events and a line says it, once", () => {
+    const { lead, slice } = leadWithSlice();
+    setSetting(db, "lead.conversation-limit", "50000", { level: "user" });
+    recordConversationSize(db, lead, 60_000);
+    const woken = wokenWith(lead, slice);
+    const limit = { tokens: 60_000, limit: 50_000 };
+    expect(woken!.limit).toEqual(limit);
+    const text = lastAnswer(lead);
+    expect(text).toBe(`${leadWakeAnswer(woken!.events)}\n\n${conversationLimitParagraph(limit)}`);
+    expect(text.indexOf(conversationLimitParagraph(limit))).toBeGreaterThan(text.indexOf("Event 1 of 1."));
+    expect(text).toContain("Your conversation has reached 60000 tokens, over the limit of 50000");
+    expect(systemLines(lead)).toContain(conversationLimitLine(limit));
+    expect(sizeOf(lead).told).not.toBeNull();
+    // Told once: the next wake, still over the limit, is as before.
+    recordConversationSize(db, lead, 70_000);
+    const next = wokenWith(lead, slice, "Again?");
+    expect(next!.limit).toBeUndefined();
+    expect(lastAnswer(lead)).toBe(leadWakeAnswer(next!.events).trim());
+    expect(systemLines(lead).filter((l) => l.includes("lead.conversation-limit"))).toHaveLength(1);
+  });
+
+  it("reads the limit of the lead's project before the user's", () => {
+    const { lead, slice } = leadWithSlice();
+    setSetting(db, "lead.conversation-limit", "50000", { level: "user" });
+    setSetting(db, "lead.conversation-limit", "100000", { level: "project", project: "default" });
+    recordConversationSize(db, lead, 60_000);
+    expect(wokenWith(lead, slice)!.limit).toBeUndefined();
+  });
+
+  it("stamps the lead told only together with the answer that tells it", () => {
+    const { lead, slice } = leadWithSlice();
+    setSetting(db, "lead.conversation-limit", "50000", { level: "user" });
+    recordConversationSize(db, lead, 60_000);
+    sliceAsks(lead, slice);
+    // An answer that cannot be stored: nothing is stamped, no line written, the events stay untold.
+    expect(() => wakeLead(db, lead, () => "   ", conversationLimitLine)).toThrow();
+    expect(sizeOf(lead).told).toBeNull();
+    expect(systemLines(lead).some((l) => l.includes("lead.conversation-limit"))).toBe(false);
+    expect(leadsToWake(db)).toEqual([lead]);
+    expect(wakeLead(db, lead, leadWakeAnswer, conversationLimitLine)!.limit).toEqual({ tokens: 60_000, limit: 50_000 });
+    expect(sizeOf(lead).told).not.toBeNull();
+  });
+});
+
+describe("the schema step of a lead's conversation size", () => {
+  it("adds the two columns, empty, to every task kept", () => {
+    const { lead, slice } = leadWithSlice();
+    db.exec(BEFORE_CONVERSATION_SIZE);
+    db.close();
+    db = openDatabase();
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 39 });
+    expect(db.prepare("SELECT id, conversation_tokens, limit_told_at FROM tasks ORDER BY id").all()).toEqual([
+      { id: lead, conversation_tokens: null, limit_told_at: null },
+      { id: slice, conversation_tokens: null, limit_told_at: null },
+    ]);
+    expect(() => db.prepare("UPDATE tasks SET conversation_tokens = -1 WHERE id = ?").run(lead)).toThrow();
   });
 });

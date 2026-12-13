@@ -89,6 +89,7 @@ const detail = (taskId: number): TaskDetail => {
     givenTitle: null,
     description: `Task ${taskId}`,
     dir: null,
+    dirChangeable: false,
     worktree: null,
     branch: null,
     model: null, modelUsed: null, modelFrom: null,

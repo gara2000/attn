@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import {
@@ -32,11 +32,12 @@ import {
   getTask,
   type SettingPlace,
 } from "../src/core/index.js";
+import { permissionsText, taskPermissions } from "../src/core/settings.js";
 import { NO_ASK_RETRIES, SANDBOX_UNAVAILABLE_REASON, startDaemon, type Daemon } from "../src/daemon/index.js";
 import { BUILT_IN_HOSTS, cacheVariables } from "../src/daemon/confinement.js";
 import { daemonsDir, readEntry } from "../src/daemon/registry.js";
 import { ASK_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
-import { CHANNEL_ARGS } from "../src/daemon/channel.js";
+import { CHANNEL_ARGS, RESUME_ARGS } from "../src/daemon/channel.js";
 import { firstLine } from "../src/daemon/notify.js";
 import { answerQuestion, askRows, TWO_DECISIONS } from "./asks.js";
 import { removeHome } from "./remove-home.js";
@@ -183,6 +184,7 @@ interface AgentRecord {
   ghToken?: string | null;
   /** On "start": the package tools' cache variables, each or null. */
   caches?: Record<string, string | null>;
+  nodeEnvProxy?: string | null;
 }
 const records = (): AgentRecord[] => {
   if (!existsSync(record)) return [];
@@ -587,6 +589,9 @@ describe("daemon resume", () => {
     expect(first!.args).not.toContain("--resume");
     expect(arg(second!, "--resume")).toBe(session);
     expect(second!.args).not.toContain("--session-id");
+    // A resumed run reads the current routine, not its first run's (doc Findings of task 225).
+    expect(first!.args).not.toContain("--system-prompt-snapshot");
+    expect(arg(second!, "--system-prompt-snapshot")).toBe("off");
     expect(second!.prompt).toBe(resumePrompt("apples or pears?", "pears"));
     expect(second!.prompt).toContain("apples or pears?");
     expect(second!.prompt).toContain("pears");
@@ -1113,6 +1118,7 @@ describe("daemon and git worktrees", () => {
         addProject(db, "demo");
         setSetting(db, "model", "sonnet", { level: "project", project: "demo" });
         setSetting(db, "model", "opus", { level: "repository", repository: "acme/demo" });
+        setSetting(db, "permissions", "full", { level: "repository", repository: "acme/demo" }, { confirmed: true });
         createTask(db, "one", repo, "investigator", undefined, "ready", "demo");
         createTask(db, "two", plain, "investigator", undefined, "ready", "demo");
       });
@@ -1127,6 +1133,9 @@ describe("daemon and git worktrees", () => {
     expect(lines.some((l) => l.endsWith("Task 1: repository acme/demo"))).toBe(true);
     expect(lines.some((l) => l.includes("Task 1: doing") && l.endsWith(" on model opus"))).toBe(true);
     expect(lines.some((l) => l.includes("Task 2: doing") && l.endsWith(" on model sonnet"))).toBe(true);
+    // Its permission level too: recorded at its first start, the repository's.
+    expect(withDb((db) => getTask(db, 1).permissions)).toBe("full");
+    expect(withDb((db) => getTask(db, 2).permissions)).toBe("confined");
   });
 
   describe("worktree.base: the branch a repository's tasks start from", () => {
@@ -2127,9 +2136,19 @@ describe("daemon and pull requests", () => {
     });
     const green = (headRefOid: string, more: object = {}) => open(headRefOid, { statusCheckRollup: PASSED, ...more });
     let notified: string;
+    // A line the notifier is still writing is not there yet: the next read has it.
     const notifications = (): string[][] =>
       existsSync(notified)
-        ? readFileSync(notified, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))
+        ? readFileSync(notified, "utf8")
+            .split("\n")
+            .filter(Boolean)
+            .flatMap((l) => {
+              try {
+                return [JSON.parse(l) as string[]];
+              } catch {
+                return [];
+              }
+            })
         : [];
     const inDb = <T>(use: (db: ReturnType<typeof openDatabase>) => T): T => {
       const db = openDatabase();
@@ -2148,6 +2167,11 @@ describe("daemon and pull requests", () => {
       delete process.env.ATTN_NOTIFY;
       process.env.ATTN_NOTIFY_CMD = FAKE_NOTIFIER;
       process.env.FAKE_NOTIFIER_RECORD = notified;
+    });
+
+    it("reads the notifications it has, not a line the notifier is still writing", () => {
+      writeFileSync(notified, `${JSON.stringify(["a", "b"])}\n["c","d`);
+      expect(notifications()).toEqual([["a", "b"]]);
     });
 
     // Task 1 handed back with its pull request at HEAD, seen by the check, then approved.
@@ -3407,9 +3431,19 @@ describe("several agents at once", () => {
 describe("notifications", () => {
   const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
   let notified: string;
+  // A line the notifier is still writing is not there yet: the next read has it.
   const notifications = (): string[][] =>
     existsSync(notified)
-      ? readFileSync(notified, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))
+      ? readFileSync(notified, "utf8")
+          .split("\n")
+          .filter(Boolean)
+          .flatMap((l) => {
+            try {
+              return [JSON.parse(l) as string[]];
+            } catch {
+              return [];
+            }
+          })
       : [];
   // Agents run side by side, so the order notifications arrive in is a race: compare them sorted.
   const sorted = (list: string[][]): string[][] => [...list].sort((a, b) => a.join("\n").localeCompare(b.join("\n")));
@@ -3424,6 +3458,11 @@ describe("notifications", () => {
     delete process.env.ATTN_NOTIFY;
     process.env.ATTN_NOTIFY_CMD = FAKE_NOTIFIER;
     process.env.FAKE_NOTIFIER_RECORD = notified;
+  });
+
+  it("reads the notifications it has, not a line the notifier is still writing", () => {
+    writeFileSync(notified, `${JSON.stringify(["a", "b"])}\n["c","d`);
+    expect(notifications()).toEqual([["a", "b"]]);
   });
 
   it("is off for the test suite unless a test turns it on", async () => {
@@ -3887,9 +3926,10 @@ describe("daemon cutting in", () => {
   const handedOver = () => context().length > 0 && context().every((m) => m.deliveredAt !== null);
   const asked = (n: number) => () => lines.some((l) => l.includes(`(ask 1-${n})`));
   const neverFailed = () => expect(lines.filter((l) => /failed|interrupted, will resume/.test(l))).toEqual([]);
-  const begin = async () => {
+  // An agent that asks before acknowledging an interrupt needs longer than 300 ms on a loaded machine.
+  const begin = async (interruptMs = 300) => {
     addTask("x");
-    const started = await startDaemon({ pollMs: 20, print: (l) => lines.push(l), maxAgents: 1, interruptMs: 300 });
+    const started = await startDaemon({ pollMs: 20, print: (l) => lines.push(l), maxAgents: 1, interruptMs });
     if ("alreadyRunning" in started) throw new Error("daemon already running");
     daemons.push(started.daemon);
     await until(() => starts()[0]?.prompt !== undefined, "the agent to take its prompt");
@@ -4018,8 +4058,9 @@ describe("daemon cutting in", () => {
   });
 
   it("leaves a task that asked as the interrupt landed in Attention, and gives the message to its next run", async () => {
-    runs({ sleepMs: 30_000, askOnInterrupt: "which one?" }, { ask: "done" });
-    await begin();
+    // A slow ask, as on a loaded machine: longer than the 300 ms the other tests give an interrupt, shorter than 5 s.
+    runs({ sleepMs: 30_000, askOnInterrupt: "which one?", askOnInterruptAfterMs: 500 }, { ask: "done" });
+    await begin(5000);
     now("cut");
     await until(asked(1), "the ask");
     await until(() => !lines.some((l) => l.includes("handed")) && stateOf(1).state === "attention", "attention");
@@ -4075,14 +4116,15 @@ describe("daemon pausing", () => {
       return true;
     }
   };
-  const launch = async () => {
-    const started = await startDaemon({ pollMs: 20, print: (l) => lines.push(l), maxAgents: 1, interruptMs: 300 });
+  const launch = async (interruptMs = 300) => {
+    const started = await startDaemon({ pollMs: 20, print: (l) => lines.push(l), maxAgents: 1, interruptMs });
     if ("alreadyRunning" in started) throw new Error("daemon already running");
     daemons.push(started.daemon);
   };
-  const begin = async () => {
+  // An agent that asks before acknowledging an interrupt needs longer than 300 ms on a loaded machine.
+  const begin = async (interruptMs = 300) => {
     addTask("x");
-    await launch();
+    await launch(interruptMs);
     await until(() => starts()[0]?.prompt !== undefined, "the agent to take its prompt");
   };
 
@@ -4137,8 +4179,9 @@ describe("daemon pausing", () => {
   });
 
   it("lets a question asked as the pause landed win", async () => {
-    runs({ sleepMs: 30_000, askOnInterrupt: "which one?" }, { ask: "done" });
-    await begin();
+    // A slow ask, as on a loaded machine: longer than the 300 ms the other tests give an interrupt, shorter than 5 s.
+    runs({ sleepMs: 30_000, askOnInterrupt: "which one?", askOnInterruptAfterMs: 500 }, { ask: "done" });
+    await begin(5000);
     pause();
     await until(asked(1), "the ask");
     await until(() => gone(starts()[0]!.pid as number), "the run to end");
@@ -4630,6 +4673,7 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     join(home, "runs", "task-1.mcp.json"),
     r.args.includes("--resume") ? "--resume" : "--session-id",
     withDb((db) => getTask(db, 1).sessionId),
+    ...(r.args.includes("--resume") ? RESUME_ARGS : []),
   ];
   const saved: Record<string, string | undefined> = {};
   beforeEach(() => {
@@ -4667,11 +4711,16 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
           allowLocalBinding: true,
           allowUnixSockets: ["/tmp/attn-test-agent.sock"],
           allowedDomains: [...BUILT_IN_HOSTS],
+          allowMachLookup: ["com.apple.TrustEvaluationAgent"],
         },
-        filesystem: { allowWrite: expect.any(Array), allowRead: expect.any(Array) },
+        filesystem: { allowWrite: expect.any(Array), allowRead: expect.any(Array), denyRead: expect.any(Array) },
       },
       permissions: { blockWritesOutsideWorkingDirectories: true, blockReadsOutsideWorkingDirectories: true },
     });
+    // The page's key is hidden by name: the read block alone hides it only in a store under the home (task 215).
+    const { denyRead } = (first!.settings as { sandbox: { filesystem: { denyRead: string[] } } }).sandbox.filesystem;
+    expect(existsSync(join(home, "page.key"))).toBe(true);
+    expect(denyRead.map((p) => p.replace(/^~/, homedir()))).toContain(join(home, "page.key"));
     const { allowRead, allowWrite } = (first!.settings as { sandbox: { filesystem: { allowRead: string[]; allowWrite: string[] } } }).sandbox.filesystem;
     // The agent's own home (R7), writable and readable; every writable path readable; no private key, no keychain.
     const agentHome = join(home, "runs", "task-1.home");
@@ -4686,6 +4735,8 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     const agentCache = join(home, "agent-cache");
     expect(allowWrite).toEqual([agentCache, agentHome]);
     expect(existsSync(agentCache)).toBe(true);
+    // Node's fetch uses the sandbox's proxy: its DNS is denied.
+    expect(first!.nodeEnvProxy).toBe("1");
     expect(first!.caches).toEqual({ ...cacheVariables(agentCache), XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? null });
     expect(prompts()[0]).toMatchObject({ text: "fix the login bug", confinedLine: true });
     expect(permissionsOf(1)).toBe("confined");
@@ -4854,6 +4905,7 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
       expect(r.args).toEqual(fullArgs(r));
       expect(r.settings).toBeUndefined();
       expect(r.ghToken).toBeNull();
+      expect(r.nodeEnvProxy).toBe(process.env.NODE_USE_ENV_PROXY ?? null);
       // No cache variable set: each is what the daemon's own environment has.
       expect(r.caches).toBeDefined();
       for (const [k, v] of Object.entries(r.caches!)) expect(v).toBe(process.env[k] ?? null);
@@ -4889,6 +4941,32 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     const [one, two] = starts();
     expect(one!.args).not.toContain("--settings");
     expect(two!.args).toContain("--settings");
+  });
+
+  it("says a task being started is at the level it starts with, never started before confinement, while git answers", async () => {
+    // The level is recorded once the task's repository is known, which waits on git: slowed
+    // here until released, as on a machine under load, the claimed task is Doing meanwhile.
+    const bin = join(home, "bin");
+    const release = join(home, "release-git");
+    mkdirSync(bin);
+    const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nwhile [ ! -e '${release}' ]; do sleep 0.02; done\nexec '${realGit}' "$@"\n`, { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      runs({ ask: "q" });
+      addTask("x");
+      await start();
+      await until(() => stateOf(1).state === "doing", "task 1 to be claimed");
+      const shown = withDb((db) => permissionsText(taskPermissions(db, getTask(db, 1))));
+      writeFileSync(release, "");
+      expect(shown).toBe("confined");
+      await until(waitingOn(1, 1), "task 1 to ask");
+      expect(permissionsOf(1)).toBe("confined");
+    } finally {
+      writeFileSync(release, "");
+      process.env.PATH = path;
+    }
   });
 
   it("runs a task that started before confinement, with no level recorded, at full permissions", async () => {

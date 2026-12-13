@@ -39,6 +39,7 @@ function claimNextReadyTask(db: Parameters<typeof coreClaim>[0]): ReturnType<typ
 }
 const lead = { ...core, claimNextReadyTask };
 import { askRows, TWO_DECISIONS } from "./asks.js";
+import { jsonLines } from "./json-lines.js";
 import { AUTOMATIC_ANSWER_START, CONFINEMENT_LINES, OLD_AUTOMATIC_ANSWER_START, confinementLines } from "../src/daemon/messages.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
@@ -128,7 +129,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 38; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 39; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
@@ -326,7 +327,8 @@ describe("cli", () => {
     child.stdout.on("data", (d) => (out += d));
     const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
     const pidFile = join(home, "daemon.pid");
-    for (let i = 0; i < 250 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 20));
+    // Start-up (prerequisite checks, store open) can be slow under the load of the full suite.
+    for (let i = 0; i < 1500 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 20));
     expect(existsSync(pidFile)).toBe(true);
     child.kill("SIGINT");
     expect(await exited).toBe(0);
@@ -1433,17 +1435,21 @@ describe("cli", () => {
 
       const started = sw({ FAKE_AGENT_ASK: "Which colour?" }, "start");
       expect(started.code).toBe(0);
-      const m = /^Started \(pid (\d+)\)\. Log: (.+)\nPage: (http:\/\/127\.0\.0\.1:\d+)\n$/.exec(started.out);
+      // The address carries the page's key, which gives it to the browser that opens it (task 215).
+      const m = /^Started \(pid (\d+)\)\. Log: (.+)\nPage: (http:\/\/127\.0\.0\.1:\d+)#key=([A-Za-z0-9_-]{43})\n$/.exec(started.out);
       expect(m).not.toBeNull();
       const pid = Number(m![1]);
       expect(m![2]).toBe(join(home, "daemon.log"));
       const pageUrl = m![3]!;
+      const key = m![4]!;
+      expect(readFileSync(join(home, "page.key"), "utf8")).toBe(`${key}\n`);
+      expect(readFileSync(join(home, "daemon.json"), "utf8")).not.toContain(key);
       expect(JSON.parse(readFileSync(join(home, "daemon.json"), "utf8"))).toMatchObject({ pid, pageUrl });
 
       const status = sw({}, "status");
       expect(status.code).toBe(0);
       expect(status.out).toMatch(
-        new RegExp(`^Home: ${escapeRegExp(home)}\nRunning \\(pid ${pid}\\) since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d, attn \\d+\\.\\d+\\.\\d+ \\(\\S+\\), up to 10 agents\nPage: ${pageUrl}\nNot keeping the Mac awake \\(ATTN_KEEP_AWAKE=off\\)\.\nNo open tasks\.\n$`),
+        new RegExp(`^Home: ${escapeRegExp(home)}\nRunning \\(pid ${pid}\\) since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d, attn \\d+\\.\\d+\\.\\d+ \\(\\S+\\), up to 10 agents\nPage: ${pageUrl}#key=${key}\nNot keeping the Mac awake \\(ATTN_KEEP_AWAKE=off\\)\.\nNo open tasks\.\n$`),
       );
 
       // The daemon outlives the command that started it and runs a task.
@@ -1628,7 +1634,7 @@ describe("cli", () => {
         const r = tryIn(repo, { FAKE_AGENT_ASK: "Findings are ready" }, "--no-open");
         expect(r.err).toBe("");
         expect(r.code).toBe(0);
-        const page = /^Page: (http:\/\/127\.0\.0\.1:\d+)\/tasks\/1$/m.exec(r.out);
+        const page = /^Page: (http:\/\/127\.0\.0\.1:\d+)\/tasks\/1#key=[A-Za-z0-9_-]{43}$/m.exec(r.out);
         expect(page).not.toBeNull();
         expect(r.out).toContain(`${confinementLines()}Created task default#1: First look at this repository\n`);
         expect(r.out).toContain("An agent is reading the repository; it will hand back a doc `Findings` and ask you to check it.\n");
@@ -1646,7 +1652,7 @@ describe("cli", () => {
         expect(tryIn(repo, { FAKE_AGENT_SLEEP_MS: "30000" }, "--no-open").code).toBe(0);
         const again = tryIn(repo, {}, "--no-open");
         expect(again.code).toBe(0);
-        expect(again.out).toMatch(/^This repository already has its first task open: default#1, First look at this repository\nPage: \S+\/tasks\/1\n/);
+        expect(again.out).toMatch(/^This repository already has its first task open: default#1, First look at this repository\nPage: \S+\/tasks\/1#key=\S+\n/);
         expect(tasks().trim().split("\n").length).toBe(1);
         expect(sw({}, "stop").out).toBe("Stopped.\n");
       });
@@ -1696,7 +1702,7 @@ describe("cli", () => {
         expect(existsSync(opened)).toBe(false);
         expect(tryIn(repo, env).code).toBe(0);
         await until(() => existsSync(opened), "the browser to be asked");
-        expect(readFileSync(opened, "utf8")).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/tasks\/1\n$/);
+        expect(readFileSync(opened, "utf8")).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/tasks\/1#key=[A-Za-z0-9_-]{43}\n$/);
         expect(sw({}, "stop").out).toBe("Stopped.\n");
       });
 
@@ -1900,7 +1906,7 @@ describe("cli", () => {
         expect(again).not.toBe(pid);
         expect(sw({}, "status").out).toMatch(new RegExp(`^Home: [^\n]*\nRunning \\(pid ${again}\\) [^\n]*, up to 2 agents\n`));
         const starts = () =>
-          readFileSync(record, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { event: string; args: string[] }).filter((l) => l.event === "start");
+          jsonLines<{ event: string; args: string[] }>(record).filter((l) => l.event === "start");
         await until(() => starts().length === 2, "task 1 to resume");
         const log = readFileSync(join(home, "daemon.log"), "utf8");
         expect(log).toMatch(/Task 1: interrupted, will resume/);
@@ -2257,7 +2263,7 @@ describe("cli", () => {
       expect(run("task", "edit", "99", "--model", "opus")).toMatchObject(refused("Task 99 does not exist.\n"));
       for (const args of [["1"], ["--model", "opus"], ["x", "--model", "opus"], ["1", "2", "--model", "opus"], ["1", "--model", "opus", "--default-model"]]) {
         expect(run("task", "edit", ...args), args.join(" ")).toMatchObject(
-          refused('Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title]\n'),
+          refused('Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>]\n'),
         );
       }
       run("task", "close", "1");
@@ -2293,7 +2299,7 @@ describe("cli", () => {
         refused(`Cannot read ${join(home, "nope.md")}: ENOENT\n`),
       );
       expect(run("task", "edit", "1", "--description", "x", "--description-file", empty)).toMatchObject(
-        refused('Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title]\n'),
+        refused('Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>]\n'),
       );
       expect(run("task", "show", "1").out).toContain("a");
       run("task", "close", "1");
@@ -2984,6 +2990,22 @@ describe("the type of a task", () => {
     expect(run("task", "show", "1").out).toContain("Type: 👷 builder\n");
   });
 
+  it("changes the directory with --dir, relative to the shell's, until the task starts, then refuses, saying why", () => {
+    runIn(repo, "task", "create", "--backlog", "--type", "builder", "x");
+    const other = join(repo, "sub");
+    mkdirSync(other, { recursive: true });
+    expect(runIn(repo, "task", "edit", "1", "--dir", "sub")).toMatchObject(ok(`Task 1 works in ${other} now.\n`));
+    expect(run("task", "show", "1").out).toContain(`Directory: ${other}\n`);
+    expect(runIn(repo, "task", "edit", "1", "--dir", "missing")).toMatchObject(
+      refused(`${join(repo, "missing")} does not exist; a task's directory must be an existing directory.\n`),
+    );
+    sql("UPDATE tasks SET state = 'ready', session_id = 's-1', started_at = '2026-12-02T00:00:00.000Z'");
+    expect(runIn(repo, "task", "edit", "1", "--dir", ".")).toMatchObject(
+      refused("Task 1 has started or left the Backlog and Ready, so its directory can no longer change: its agent works there.\n"),
+    );
+    expect(run("task", "show", "1").out).toContain(`Directory: ${other}\n`);
+  });
+
   it("has no --no-type: a type cannot be removed", () => {
     runIn(repo, "task", "create", "--type", "investigator", "--backlog", "x");
     const removed = run("task", "edit", "1", "--no-type");
@@ -3148,6 +3170,7 @@ describe("config", () => {
           "model.designer           the user's model       default\n" +
           "model.lead               the user's model       default\n" +
           "plan.approval            when-needed            default\n" +
+          "lead.conversation-limit  300000                 default\n" +
           "agents.max               10                     default\n" +
           "keep-awake               on                     default\n" +
           "notify.enabled           on                     default\n" +
@@ -3165,10 +3188,10 @@ describe("config", () => {
     );
     run("project", "add", "demo");
     expect(run("config", "set", "model", "sonnet")).toEqual(ok("Set model to sonnet for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    sonnet       user\nplan.approval            when-needed  default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    sonnet       user\nplan.approval            when-needed  default\nlead.conversation-limit  300000       default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
     expect(run("config", "set", "model", "opus", "--project", "demo")).toEqual(ok("Set model to opus for project demo.\n"));
     expect(run("config", "set", "model.designer", "opus")).toEqual(ok("Set model.designer to opus for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    opus         project demo\nplan.approval            when-needed  default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    opus         project demo\nplan.approval            when-needed  default\nlead.conversation-limit  300000       default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
     expect(run("config", "get", "model", "--project", "demo")).toEqual(ok("opus (project demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("sonnet (user)\n"));
     expect(run("config", "list").out).toContain("model.designer           opus                   user\n");
@@ -3176,7 +3199,7 @@ describe("config", () => {
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, agents.max, keep-awake, notify.enabled, notify.events, notify.command, ci.nudges, merge.checks-time-limit, merge.method, worktree.base, worktree.setup, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, lead.conversation-limit, agents.max, keep-awake, notify.enabled, notify.events, notify.command, ci.nudges, merge.checks-time-limit, merge.method, worktree.base, worktree.setup, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(

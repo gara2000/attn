@@ -70,6 +70,7 @@ import {
   DOC_LIST_DESCRIPTION,
   DOC_READ_DESCRIPTION,
   DOC_WRITE_DESCRIPTION,
+  DOC_EDIT_DESCRIPTION,
   NOTE_DESCRIPTION,
   NOTE_RECORDED,
   ANSWER_TASK_DESCRIPTION,
@@ -91,6 +92,7 @@ import {
 } from "../src/daemon/endpoint.js";
 import { RUN_HOME } from "./run-home.js";
 import { TWO_DECISIONS } from "./asks.js";
+import { jsonLines } from "./json-lines.js";
 
 let home: string;
 let db: ReturnType<typeof openDatabase>;
@@ -180,15 +182,18 @@ describe("tool endpoint", () => {
     }
   });
 
-  it("offers nineteen tools, none taking the calling task's id", async () => {
+  it("offers twenty tools, none taking the calling task's id", async () => {
     const id = doingTask("x");
     const client = await connect(endpoint.issueToken(id));
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual([
       "ask", "pull_request", "doc_write", "doc_read", "doc_list", "create_task",
       "file_triage", "triage_list", "triage_read", "triage_seen", "task_list", "task_read", "edit_task",
-      "ready_task", "close_task", "note", "answer_task", "pass_to_developer", "check_log",
+      "ready_task", "close_task", "note", "answer_task", "pass_to_developer", "check_log", "doc_edit",
     ]);
+    expect(tools[19]!.description).toBe(DOC_EDIT_DESCRIPTION);
+    expect(Object.keys(tools[19]!.inputSchema.properties ?? {})).toEqual(["title", "old_text", "new_text", "scope"]);
+    expect(tools[19]!.inputSchema.required).toEqual(["title", "old_text", "new_text"]);
     // check_log reads the calling task's pull requests; its one argument picks one of them.
     expect(tools[18]!.description).toBe(CHECK_LOG_DESCRIPTION);
     expect(Object.keys(tools[18]!.inputSchema.properties ?? {})).toEqual(["url"]);
@@ -223,7 +228,7 @@ describe("tool endpoint", () => {
     expect(tools[12]!.inputSchema.properties!.depends_on).toMatchObject({ type: "array", items: { type: "integer" } });
     // task_read's task is the task to read; task_list takes no task at all.
     expect(tools[11]!.description).toBe(TASK_READ_DESCRIPTION);
-    expect(Object.keys(tools[11]!.inputSchema.properties ?? {})).toEqual(["task"]);
+    expect(Object.keys(tools[11]!.inputSchema.properties ?? {})).toEqual(["task", "part", "after"]);
     expect(tools[11]!.inputSchema.additionalProperties).toBe(false);
     expect(tools[10]!.description).toBe(TASK_LIST_DESCRIPTION);
     expect(Object.keys(tools[10]!.inputSchema.properties ?? {})).toEqual(["closed"]);
@@ -462,6 +467,56 @@ describe("tool endpoint", () => {
       for (const r of [first, again]) expect(text(r)).not.toMatch(/end your turn|stop/i);
       expect(listTasks(db)[0]!.state).toBe("doing");
       await client.close();
+    });
+
+    describe("doc_edit", () => {
+      const edit = (client: Client, args: Record<string, unknown>) => client.callTool({ name: "doc_edit", arguments: args });
+
+      it("changes one place of a task doc, says so without the body, and bumps the time", async () => {
+        const client = await setUp();
+        await client.callTool({ name: "doc_write", arguments: { title: "Note", body: "one\ntwo\nthree" } });
+        const before = getDoc(db, 1).updatedAt;
+        const r = await edit(client, { title: "Note", old_text: "two", new_text: "2" });
+        expect(r.isError).toBeFalsy();
+        expect(text(r)).toMatch(/^Edited doc 1, "Note", on this task\./);
+        expect(text(r)).not.toContain("three");
+        expect(getDoc(db, 1)).toMatchObject({ body: "one\n2\nthree", writtenBy: "agent" });
+        expect(getDoc(db, 1).updatedAt > before).toBe(true);
+        await client.close();
+      });
+
+      it("reaches the project's docs with scope project, and not the task's without it", async () => {
+        const client = await setUp();
+        await client.callTool({ name: "doc_write", arguments: { title: "Rules", body: "a b", scope: "project" } });
+        const missing = await edit(client, { title: "Rules", old_text: "a", new_text: "c" });
+        expect(missing.isError).toBe(true);
+        expect(text(missing)).toMatch(/no doc titled "Rules" on this task/);
+        const r = await edit(client, { title: "Rules", old_text: "a", new_text: "c", scope: "project" });
+        expect(text(r)).toMatch(/^Edited doc 1, "Rules", on the project's docs\./);
+        expect(getDoc(db, 1).body).toBe("c b");
+        await client.close();
+      });
+
+      it("changes nothing and says why: absent, repeated, same, too long, empty, another task's", async () => {
+        const client = await setUp();
+        await client.callTool({ name: "doc_write", arguments: { title: "Note", body: "x y x" } });
+        addDoc(db, { task: 2 }, "Theirs", "secret");
+        const refuse = async (args: Record<string, unknown>, re: RegExp) => {
+          const r = await edit(client, args);
+          expect(r.isError).toBe(true);
+          expect(text(r)).toMatch(re);
+        };
+        await refuse({ title: "Nope", old_text: "x", new_text: "z" }, /no doc titled "Nope"/);
+        await refuse({ title: "Note", old_text: "q", new_text: "z" }, /not in doc 1/);
+        await refuse({ title: "Note", old_text: "x", new_text: "z" }, /found 2 times/);
+        await refuse({ title: "Note", old_text: "x", new_text: "x" }, /are the same/);
+        await refuse({ title: "Note", old_text: "y", new_text: "y".repeat(MAX_DOC_BODY) }, /at most 200000 characters/);
+        await refuse({ title: "Note", old_text: "x y x", new_text: "  " }, /empty/);
+        await refuse({ title: "Theirs", old_text: "secret", new_text: "z" }, /belongs to another task/);
+        expect(getDoc(db, 1).body).toBe("x y x");
+        expect(getDoc(db, 2).body).toBe("secret");
+        await client.close();
+      });
     });
 
     it("writes a project doc with scope project", async () => {
@@ -1314,11 +1369,39 @@ describe("tool endpoint", () => {
       expect(t).toMatch(/\nDepends on: demo#1 \(doing\)\n/);
       expect(t).toMatch(/\nDirectory: /);
       expect(t).toMatch(/\nDocs:\n  \d+\. Findings\n/);
-      expect(t).toMatch(/\nDescription:\n# Sibling\n\nThe longer text\.$/);
+      expect(t).toMatch(/\nDescription:\n# Sibling\n\nThe longer text\.\n\nThe conversation has no entry yet\.$/);
       // Its own task: Needed by, and the conversation with a note.
       const own = text(await client.callTool({ name: "task_read", arguments: { task: 1 } }));
       expect(own).toMatch(/\nNeeded by: demo#2 \(backlog\)\n/);
-      expect(own).toMatch(/\n--- Note from the agent, [^\n]+\nworking on it$/);
+      expect(own).toMatch(/\n--- #\d+ Note from the agent, [^\n]+\nworking on it\n\nThe last entry is #\d+\.$/);
+      await client.close();
+    });
+
+    it("reads less on request: the open ask alone, or the entries after a number, storing nothing", async () => {
+      const client = await setUp();
+      const read = async (args: Record<string, unknown>) => client.callTool({ name: "task_read", arguments: { task: 1, ...args } });
+      addNote(db, 1, "first note");
+      const full = text(await read({}));
+      const last = Number(/The last entry is #(\d+)\.$/.exec(full)![1]);
+      expect(full).toMatch(new RegExp(`--- #${last} Note from the agent`));
+      // No open ask: heading and a line saying so, no description, no conversation.
+      const none = text(await read({ part: "ask" }));
+      expect(none).toMatch(/^Task demo#1: caller\nState: doing /);
+      expect(none).toMatch(/\nType: investigator\n/);
+      expect(none).toMatch(/\n\nOpen ask: none\.$/);
+      expect(none).not.toMatch(/Description:|first note/);
+      // After the last entry: nothing new; after an earlier one: only what follows.
+      expect(text(await read({ after: last }))).toMatch(new RegExp(`\\n\\nNo entry after #${last}\\. The last entry is #${last}\\.$`));
+      addNote(db, 1, "second note");
+      const fresh = text(await read({ after: last }));
+      expect(fresh).toMatch(/second note\n\nThe last entry is #\d+\.$/);
+      expect(fresh).not.toMatch(/first note|Description:/);
+      // part wins over after.
+      expect(text(await read({ part: "ask", after: 1 }))).toMatch(/Open ask: none\.$/);
+      // Unknown values are refused, naming the accepted one.
+      const bad = await read({ part: "description" });
+      expect(bad.isError).toBe(true);
+      expect(text(bad)).toMatch(/"ask"/);
       await client.close();
     });
 
@@ -1384,7 +1467,7 @@ describe("tool endpoint", () => {
       expect(getTask(db, slice).state).toBe("ready");
       expect(text(await client.callTool({ name: "ask", arguments: { question: "waiting", kind: "waiting" } }))).toBe(WAITING_RECORDED);
       // task_read says whose answer it is.
-      expect(taskText(db, getTask(db, slice))).toContain(`--- Answered by lead default#${lead}, `);
+      expect(taskText(db, getTask(db, slice))).toMatch(new RegExp(`--- #\\d+ Answered by lead default#${lead}, `));
     });
 
     it("passes an ask on with pass_to_developer: it is in the queue with the recommendation, and the daemon is told", async () => {
@@ -1395,6 +1478,9 @@ describe("tool endpoint", () => {
       expect(passed).toMatchObject([{ taskId: slice, question: "The plan adds a table.", recommendation: "Approve; not foreseen by the contract.", passedBy: { id: lead } }]);
       expect(listOpenAsks(db).map((a) => [a.taskId, a.recommendation])).toEqual([[slice, "Approve; not foreseen by the contract."]]);
       expect(taskText(db, getTask(db, slice))).toContain("with this recommendation\nApprove; not foreseen by the contract.");
+      const openAsk = taskText(db, getTask(db, slice), { part: "ask" });
+      expect(openAsk).toMatch(/\nOpen ask #\d+ \d+-1 \(plan\), [^\n]+\nThe plan adds a table\.$/);
+      expect(openAsk).not.toMatch(/Description:/);
       const again = await client.callTool({ name: "answer_task", arguments: { task: slice, text: "after all" } });
       expect(again.isError).toBe(true);
       expect(text(again)).toContain("you already passed ask");
@@ -1473,7 +1559,7 @@ describe("tool endpoint", () => {
           "ci\tTest\t2026-12-10T10:00:00Z FAIL test/sum.test.ts > adds\nci\tTest\t2026-12-10T10:00:01Z expected 3, got 4",
       );
       // One gh call for the checks, one for the failed job's log, in its repository: nothing else.
-      const args = readFileSync(calls, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[]);
+      const args = jsonLines<string[]>(calls);
       expect(args.slice(1)).toEqual([["run", "view", "--job", "11", "--log-failed", "-R", "acme/widgets"]]);
       // With the pull request named, the same; one not registered for the task is refused.
       expect(text(await client.callTool({ name: "check_log", arguments: { url: PR } }))).toBe(text(result));

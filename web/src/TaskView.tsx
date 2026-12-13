@@ -8,7 +8,7 @@ import { AskKindBadge, BUTTON, Dismissal, MessageBox, PLAIN } from "./MessageBox
 import { DocLink, DocViewer } from "./DocViewer.js";
 import { Markdown } from "./Markdown.js";
 import { StatePill, stateBar, stateCallout } from "./stateColour.js";
-import { actionsFor, ModelForm, MoveForm, RailActions, TypeForm, useOtherProjects } from "./TaskActions.js";
+import { actionsFor, DirForm, ModelForm, MoveForm, RailActions, TypeForm, useOtherProjects } from "./TaskActions.js";
 import { usePageSetting } from "./pageSetting.js";
 import { PermissionsMark } from "./PermissionsMark.js";
 import { TriageBadge } from "./TriageBadge.js";
@@ -87,10 +87,11 @@ function FactList({ facts }: { facts: Fact[] }) {
  * Sorted by use: project, model, type, permissions, branch and creation time show; directory and worktree are folded.
  * A ✎ beside Project moves the task (when there is another active project), beside Model changes
  * its model (while the task is open), beside Type changes its type (while it is in the Backlog),
+ * beside Directory changes its directory (in the Backlog, or Ready and never started),
  * each opening its form under the value.
  */
 function Details({ task }: { task: TaskDetail }) {
-  const [editing, setEditing] = useState<"move" | "model" | "type" | undefined>(undefined);
+  const [editing, setEditing] = useState<"move" | "model" | "type" | "dir" | undefined>(undefined);
   const icon = iconOf(useQuery(typesQuery).data, task.type);
   const others = useOtherProjects(task.project);
   const offered = actionsFor(task.state);
@@ -129,7 +130,18 @@ function Details({ task }: { task: TaskDetail }) {
     { name: "Created", value: <time dateTime={task.createdAt}>{local(task.createdAt)}</time> },
   ];
   const folded: Fact[] = [
-    ...(task.dir !== null ? [{ name: "Directory", value: task.dir, mono: true, copy: task.dir }] : []),
+    ...(task.dir !== null || task.dirChangeable
+      ? [
+          {
+            name: "Directory",
+            value: task.dir ?? <span className="text-slate-500">none</span>,
+            mono: true,
+            ...(task.dir !== null ? { copy: task.dir } : {}),
+            ...(task.dirChangeable ? { edit: () => setEditing("dir") } : {}),
+            ...(editing === "dir" ? { editor: <DirForm task={task} className={editForm} onDone={stop} onCancel={stop} /> } : {}),
+          },
+        ]
+      : []),
     ...(task.worktree !== null ? [{ name: "Worktree", value: task.worktree, mono: true, copy: task.worktree }] : []),
   ];
   return (

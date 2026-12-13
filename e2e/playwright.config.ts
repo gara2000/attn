@@ -1,5 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 import { SETTING_VARIABLES } from "../src/core/settings.js";
+import { PAGE_KEY_HEADER } from "../src/daemon/control.js";
+import { E2E_PAGE_KEY } from "./attn.js";
 
 // Real-browser flows against a daemon run from dist/ (`npm run build` first).
 // A variable of the shell that replaces a stored setting would reach those daemons: none does.
@@ -12,5 +14,7 @@ export default defineConfig({
   expect: { timeout: 30_000 },
   forbidOnly: !!process.env.CI,
   reporter: process.env.CI ? "github" : "list",
+  // Every flow is a browser that was given the page's key; `key.spec.ts` alone goes without.
+  use: { extraHTTPHeaders: { [PAGE_KEY_HEADER]: E2E_PAGE_KEY } },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 });

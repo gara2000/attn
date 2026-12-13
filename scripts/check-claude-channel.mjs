@@ -8,13 +8,13 @@
 // changing that module. Prints each fact with `holds`, `does not hold` or `skipped`,
 // and exits 1 if one does not hold.
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, rmSync, writeSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, realpathSync, rmSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { CHANNEL_ARGS, interruptLine, openChannel, readOutputLine, userLine } from "../dist/daemon/channel.js";
+import { CHANNEL_ARGS, RESUME_ARGS, interruptLine, openChannel, readOutputLine, userLine } from "../dist/daemon/channel.js";
 import { env } from "../dist/core/env.js";
-import { checkConfinement } from "./check-claude-confinement.mjs";
+import { checkConfinement, removeSessions } from "./check-claude-confinement.mjs";
 
 const bin = env("CLAUDE_BIN") || "claude";
 const model = env("CHECK_MODEL") || "haiku";
@@ -22,7 +22,8 @@ const SLEEP_S = 8;
 const LONG_S = 60;
 const LIMIT_MS = 120_000;
 
-const dir = mkdtempSync(join(tmpdir(), "attn-check-claude-"));
+// The real path: Claude Code names its sessions after it (/private/var/…, not /var/…).
+const dir = realpathSync(mkdtempSync(join(tmpdir(), "attn-check-claude-")));
 const logFd = openSync(join(dir, "claude.log"), "a");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -56,6 +57,16 @@ function onLines(child, each) {
     }
   });
 }
+// What the size of a conversation is read from (readOutputLine, `size`): each assistant line of the main
+// thread says `parent_tool_use_id: null` and gives the three counts of `message.usage` as numbers.
+const shape = { replies: 0, wellFormed: 0 };
+const countReply = (m) => {
+  if (m.type !== "assistant" || m.message?.model === "<synthetic>") return;
+  if (!("parent_tool_use_id" in m) || m.parent_tool_use_id !== null) return;
+  shape.replies++;
+  const u = m.message?.usage ?? {};
+  if (["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].every((k) => typeof u[k] === "number")) shape.wellFormed++;
+};
 const has = (m, type) => Array.isArray(m.message?.content) && m.message.content.some((b) => b.type === type);
 
 // Run 1, through the channel module itself: a prompt that starts an action, a
@@ -211,6 +222,7 @@ async function pausedAndResumed() {
     () => false,
   );
   onLines(first.child, (m) => {
+    countReply(m);
     if (m.type === "system" && m.subtype === "task_started" && t.interrupt === undefined) {
       t.interrupt = 0;
       setTimeout(() => {
@@ -224,19 +236,48 @@ async function pausedAndResumed() {
   );
   await Promise.race([over, first.exited]);
   t.exited = await first.exited;
+  t.firstSize = channel.size();
   channel.release();
 
   const second = start("--resume", session);
   let reply = "";
   const again = openChannel({ input: second.child.stdin, output: second.child.stdout }, logFd, () => undefined);
   onLines(second.child, (m) => {
+    countReply(m);
     if (m.type === "result" && t.taken === undefined) t.orphans = true;
     if (m.type === "result" && typeof m.result === "string") reply ||= m.result;
   });
   again.send("Do not run the command again. Reply with the code word only.", () => (t.taken = Date.now()));
   await second.exited;
+  t.secondSize = again.size();
   again.release();
   return { t, reply };
+}
+
+// Run 6, through the channel module: one turn with an appended text, then the session
+// resumed with another, with RESUME_ARGS or without (the control). What the resumed
+// agent answers says which text it read.
+async function oneTurn(args, prompt) {
+  const { child, exited } = start(...args);
+  let reply = "";
+  const channel = openChannel({ input: child.stdin, output: child.stdout }, logFd, () => undefined);
+  onLines(child, (m) => {
+    if (m.type === "result" && typeof m.result === "string") reply ||= m.result;
+  });
+  channel.send(prompt);
+  await exited;
+  channel.release();
+  return reply;
+}
+async function resumedWithNewText(withFlag) {
+  const session = randomUUID();
+  const ask = "Reply with the codeword from your instructions, and nothing else.";
+  const first = await oneTurn(["--session-id", session, "--append-system-prompt", "The codeword is ZEBRA-17."], ask);
+  const resumed = await oneTurn(
+    ["--resume", session, ...(withFlag ? RESUME_ARGS : []), "--append-system-prompt", "The codeword is ZEBRA-99."],
+    ask,
+  );
+  return { first, resumed };
 }
 
 let version = "unknown version";
@@ -264,6 +305,7 @@ const two = await afterTheTurn();
 const three = await interrupted();
 const four = await interruptAfterTheTurn();
 const five = await pausedAndResumed();
+const [six, control] = await Promise.all([resumedWithNewText(true), resumedWithNewText(false)]);
 const confined = await checkConfinement({ bin, model, log: (chunk) => writeSync(logFd, chunk) });
 closeSync(logFd);
 
@@ -331,6 +373,24 @@ const facts = [
     `turn ended ${s(five.t.interrupt || undefined, five.t.ended)} after the interrupt, exit ${s(five.t.ended, five.t.exited)} later, killed command reported before the prompt: ${five.t.orphans === true}, resumed reply: ${JSON.stringify(five.reply.slice(0, 40))}`,
   ],
   [
+    "Each reply of the main thread is an assistant line with `parent_tool_use_id` null and `message.usage` giving `input_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens`, whose sum, the conversation's size, grows when the session is resumed (what a lead's size is read from)",
+    shape.replies > 0 &&
+      shape.wellFormed === shape.replies &&
+      five.t.firstSize > 0 &&
+      five.t.secondSize > five.t.firstSize,
+    `main-thread replies: ${shape.replies}, with the three counts: ${shape.wellFormed}, size at the end of the first process: ${five.t.firstSize ?? "none"}, of the resumed one: ${five.t.secondSize ?? "none"}`,
+  ],
+  [
+    "A session resumed with RESUME_ARGS reads the appended text given to the resume, not its first run's (why a resumed agent reads the current routine)",
+    /ZEBRA-17/i.test(six.first) && /ZEBRA-99/i.test(six.resumed) && !/ZEBRA-17/i.test(six.resumed),
+    `first reply: ${JSON.stringify(six.first.slice(0, 40))}, resumed reply: ${JSON.stringify(six.resumed.slice(0, 40))}`,
+  ],
+  [
+    "Without RESUME_ARGS, a resumed session keeps its first run's appended text (why RESUME_ARGS is passed; if this stops holding, the flag may no longer be needed)",
+    /ZEBRA-17/i.test(control.first) && /ZEBRA-17/i.test(control.resumed) && !/ZEBRA-99/i.test(control.resumed),
+    `first reply: ${JSON.stringify(control.first.slice(0, 40))}, resumed reply: ${JSON.stringify(control.resumed.slice(0, 40))}`,
+  ],
+  [
     "`claude auth status` prints JSON with a boolean `loggedIn` and `claude --version` starts with the version (what `attn doctor` reads)",
     loginFact,
     `${authStatus}, version: ${JSON.stringify(version)}`,
@@ -352,7 +412,9 @@ if (failing.length > 0) {
   console.log(`\n${failing.length} fact(s) do not hold, which attn relies on:`);
   for (const fact of failing) console.log(`- ${fact}`);
   console.log(`Claude Code's output is in ${join(dir, "claude.log")}.`);
+  removeSessions(dir);
   process.exit(1);
 }
+removeSessions(dir);
 rmSync(dir, { recursive: true, force: true });
 console.log("\nEvery fact holds.");

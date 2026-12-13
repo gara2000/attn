@@ -17,6 +17,7 @@ import {
   AGENT_HOME_MARKER,
   claimNextReadyTask,
   leadsToWake,
+  recordConversationSize,
   wakeLead,
   waitsForLead,
   closeTask,
@@ -78,7 +79,7 @@ import {
   type PermissionLevel,
 } from "../core/index.js";
 import { env } from "../core/env.js";
-import { type DaemonInfo, isAlive, pagePortFrom, removeDaemonInfo, writeDaemonInfo } from "./control.js";
+import { type DaemonInfo, ensurePageKey, pageKeyPath, isAlive, pagePortFrom, removeDaemonInfo, writeDaemonInfo } from "./control.js";
 import type { PageListener } from "./page.js";
 import { isDaemonProcess, processInfo } from "../core/processes.js";
 import { removeEntry, writeEntry } from "./registry.js";
@@ -100,10 +101,10 @@ import {
 } from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatus } from "./github.js";
-import { cacheVariables, confinedSettings, readMachine, settingsText } from "./confinement.js";
-import { CHANNEL_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
+import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, settingsText } from "./confinement.js";
+import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
-import { CONFINED_LINE, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
+import { CONFINED_LINE, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import { askTitle, createNotifier, notifySettings, dismissalTitle, failureTitle } from "./notify.js";
@@ -356,7 +357,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // Loaded here, not at the top: importing @hono/node-server's serve-static makes
     // standard input non-blocking, which breaks the CLI's `--file -` in every other command.
     const { startPageListener } = await import("./page.js");
-    page = await startPageListener(db, { port: pagePort, home, build: version, startedAt, maxAgents: () => maxAgents, variables, watch: openDatabase(), awake: () => keepAwake.state() });
+    page = await startPageListener(db, { port: pagePort, home, key: ensurePageKey(home), build: version, startedAt, maxAgents: () => maxAgents, variables, watch: openDatabase(), awake: () => keepAwake.state() });
   } catch (err) {
     pageError = (err as Error).message;
   }
@@ -604,6 +605,17 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             ? "resumed after a pause"
             : "retry, session resumed"
           : `session ${task.sessionId}`;
+    // The permission level (ADR 0013, m4, m6): the one recorded at the task's first start;
+    // full for a run that continues a session started before levels were recorded; else,
+    // this being its first start, the setting's, recorded now for every later run.
+    // Recorded before the first wait, in the claim's tick: a task Doing with no level reads
+    // as started before confinement. Recorded again below if its repository is learnt.
+    const first = task.permissions === null && !continues;
+    const firstLevel = () => settingValue(db, "permissions", { task }, settingVariables(process.env)).value as PermissionLevel;
+    if (first) {
+      task.permissions = firstLevel();
+      recordPermissions(db, task.id, task.permissions);
+    }
     // The task's GitHub repository, learnt from origin's address at each run's start,
     // before its settings are read, so a repository's values act from its first start.
     // Recorded when found; a directory with no GitHub remote keeps what was recorded.
@@ -617,22 +629,16 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         recordRepository(db, task.id, name);
         task.repository = name;
         say(`Task ${task.id}: repository ${name}`);
+        if (first) {
+          task.permissions = firstLevel();
+          recordPermissions(db, task.id, task.permissions, { firstStart: true });
+        }
       }
     }
     // Worked out at each run's start from the store (settingValue's order), ATTN_MODEL
     // replacing the user's stored model: a value set since acts with no restart.
     const model = settingValue(db, "model", { task }, settingVariables(process.env)).value as string | null;
-    // The permission level (ADR 0013, m4, m6): the one recorded at the task's first start;
-    // full for a run that continues a session started before levels were recorded; else,
-    // this being its first start, the setting's, recorded now for every later run.
-    let level: PermissionLevel;
-    if (task.permissions !== null) level = task.permissions;
-    else if (continues) level = "full";
-    else {
-      level = settingValue(db, "permissions", { task }, settingVariables(process.env)).value as PermissionLevel;
-      recordPermissions(db, task.id, level);
-      task.permissions = level;
-    }
+    const level: PermissionLevel = task.permissions ?? "full";
     const messages = kept.length > 0 ? `, with ${kept.length} message(s)` : "";
     say(`Task ${task.id}: doing (${how}${messages}) in ${dir}${model ? ` on model ${model}` : ""}`);
     if (!isDirectory(dir)) {
@@ -673,7 +679,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           // The agents' own package cache, shared between confined tasks (decision 30).
           const agentCache = join(home, "agent-cache");
           mkdirSync(agentCache, { recursive: true, mode: 0o700 });
-          const machine = await readMachine({ agentHome: agentHomeOf(task.id), agentCache, remote });
+          const machine = await readMachine({ agentHome: agentHomeOf(task.id), agentCache, remote, hidden: [pageKeyPath(home)] });
           // What the person added to the built-in lists, read at each run (m4): a host allowed
           // while the task waited on its ask acts when it resumes.
           const added = addedPermissions(db, task);
@@ -842,9 +848,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // Confined (ADR 0013): the sandbox's settings, on every run, resumed ones included, and only attn's tools.
     if (confinement !== undefined) args.push("--settings", confinement.settings, "--strict-mcp-config");
     if (model) args.push("--model", model);
-    // The same text on every run of the task: its type's routine.
+    // Its type's routine as it is at this run.
     args.push("--append-system-prompt", agentInstructions(task.type, place.branch, place.worktree), "--mcp-config", mcpConfig);
     args.push(continues ? "--resume" : "--session-id", sessionId);
+    // A resumed agent reads its routine as it is now, not as its first run had it.
+    if (continues) args.push(...RESUME_ARGS);
 
     // The agent never gets the live data: its home is a directory of its own, which the
     // CLI refuses, and nothing it inherits reaches this daemon (its list of daemons, its port).
@@ -868,6 +876,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         ...(confinement?.ghToken !== undefined ? { GH_TOKEN: confinement.ghToken } : {}),
         // Each package tool attn knows pointed at the agents' cache, the developer's being out of reach (decision 30).
         ...(confinement?.caches ?? {}),
+        // Node's fetch told to use the sandbox's proxy, its DNS being denied.
+        ...(confinement !== undefined ? NODE_PROXY_VARIABLES : {}),
       },
       // A confined run's standard error is read as well as logged, for a sandbox that cannot start.
       stdio: ["pipe", "pipe", confinement !== undefined ? "pipe" : logFd],
@@ -994,6 +1004,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         rmSync(runPidFile, { force: true });
         rmSync(agentHome, { recursive: true, force: true });
         closeSync(logFd);
+        // A lead's size, as its last reply read it; a run that gave none keeps the last one known.
+        const size = channel.size();
+        if (size !== undefined) recordConversationSize(db, task.id, size);
         if (pause(task.id, { forgetSession: !promptTaken && !continues })) {
           // An answer it never took is handed over again.
           if (resume !== undefined && promptTaken) markDelivered(db, resume.askId);
@@ -1509,8 +1522,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // 10): its `waiting` ask is answered with the events, and the claim below resumes it.
   function wakeLeads(): void {
     for (const id of leadsToWake(db)) {
-      const woken = wakeLead(db, id, leadWakeAnswer);
+      const woken = wakeLead(db, id, leadWakeAnswer, conversationLimitLine);
       if (woken !== undefined) say(`Task ${id}: woken with ${woken.events.length} event(s) of its slices (ask ${woken.label})`);
+      if (woken?.limit !== undefined) say(`Task ${id}: its conversation, ${woken.limit.tokens} tokens, is over its limit of ${woken.limit.limit}: told so`);
     }
   }
 

@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -11,6 +12,7 @@ import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { AwakeState } from "./awake.js";
+import { PAGE_KEY_HEADER } from "./control.js";
 import { isAutomaticAnswer } from "./messages.js";
 import { versionString } from "../version.js";
 import {
@@ -114,6 +116,8 @@ import {
   TASK_TYPES,
   deliverableName,
   TaskTypeFixedError,
+  TaskDirFixedError,
+  dirChangeable,
   TaskTypeRequiredError,
   TypeNeedsRepositoryError,
   TaskTitleError,
@@ -494,6 +498,8 @@ export interface TaskDetail {
   description: string;
   /** The directory given to `create`, the agent's worktree and its branch; each null when not recorded. */
   dir: string | null;
+  /** Whether `dir` may still change (`dirChangeable`): in the Backlog, or Ready and never started. */
+  dirChangeable: boolean;
   worktree: string | null;
   branch: string | null;
   model: string | null;
@@ -745,8 +751,10 @@ export const EditTaskRequest = z
     title: z.string().nullable().optional(),
     description: z.string().optional(),
     type: z.string().optional(),
+    /** The directory its agent will work in, absolute or from `~/`; only while `dirChangeable`. */
+    dir: z.string().optional(),
   })
-  .refine((r) => r.model !== undefined || r.title !== undefined || r.description !== undefined || r.type !== undefined);
+  .refine((r) => r.model !== undefined || r.title !== undefined || r.description !== undefined || r.type !== undefined || r.dir !== undefined);
 export type EditTaskRequest = z.infer<typeof EditTaskRequest>;
 
 /**
@@ -804,6 +812,8 @@ export interface PageListenerOptions {
   watchMs?: number;
   /** The built page's files. Default: dist/web of this package. */
   webRoot?: string;
+  /** The page's key (`ensurePageKey`): what every request to `/api` but the event stream must carry. */
+  key: string;
 }
 
 export interface PageListener {
@@ -843,14 +853,26 @@ export function watchDatabase(db: DatabaseSync, onChange: () => void, ms = 1000)
   return () => clearInterval(timer);
 }
 
-const refuse = (status: 403 | 415, error: string): Response =>
+/** What a request without the page's key is told; the page shows it. */
+export const NO_KEY = "This browser does not have the page's key. Run attn status and open the address it prints.";
+
+const digest = (text: string) => createHash("sha256").update(text).digest();
+/** Whether `given` is the key, in a time that does not depend on where they differ. */
+const sameKey = (given: string | undefined, key: string): boolean => given !== undefined && timingSafeEqual(digest(given), digest(key));
+
+/** What the key guards: everything under `/api`, but the event stream, which says only "changed" and the build, and which a browser's EventSource cannot send a header to. */
+const guarded = (path: string): boolean => (path === "/api" || path.startsWith("/api/")) && path !== "/api/events";
+
+const refuse = (status: 401 | 403 | 415, error: string): Response =>
   Response.json({ error } satisfies ErrorResponse, { status });
 
 /**
  * The checks every request goes through, before any route. `port` is read per
- * request: with port 0 it is known only once the listener is up.
+ * request: with port 0 it is known only once the listener is up. The first ones are
+ * about other web sites, through the developer's browser; the last one, the key, is
+ * about other programs of this machine.
  */
-function protection(port: () => number): MiddlewareHandler {
+function protection(port: () => number, key: string): MiddlewareHandler {
   return async (c, next) => {
     const host = c.req.header("Host");
     const response = (() => {
@@ -858,7 +880,10 @@ function protection(port: () => number): MiddlewareHandler {
       if (host !== `127.0.0.1:${port()}` && host !== `localhost:${port()}`) {
         return refuse(403, "This address is not served here.");
       }
-      if (c.req.method === "GET") return undefined;
+      // Another program of this machine (a confined agent's command reaches 127.0.0.1) writes any
+      // header a browser would: only the key, which it cannot read, says the request is the developer's.
+      const keyed = () => (guarded(c.req.path) && !sameKey(c.req.header(PAGE_KEY_HEADER), key) ? refuse(401, NO_KEY) : undefined);
+      if (c.req.method === "GET") return keyed();
       // Cross-site requests: a browser says where a request comes from.
       const site = c.req.header("Sec-Fetch-Site");
       const origin = c.req.header("Origin");
@@ -868,7 +893,7 @@ function protection(port: () => number): MiddlewareHandler {
       if (!/^application\/json\s*(;|$)/i.test(c.req.header("Content-Type") ?? "")) {
         return refuse(415, "The body must be JSON (Content-Type: application/json).");
       }
-      return undefined;
+      return keyed();
     })();
     if (response !== undefined) c.res = response;
     else await next();
@@ -912,7 +937,8 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof ProjectHasTasksError ||
     err instanceof ProjectHasDocsError ||
     err instanceof DependencyCircleError ||
-    err instanceof TaskTypeFixedError
+    err instanceof TaskTypeFixedError ||
+    err instanceof TaskDirFixedError
   ) {
     return 409;
   }
@@ -922,6 +948,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof EmptyDescriptionError ||
     err instanceof EmptyModelError ||
     err instanceof WorkingDirectoryError ||
+    err instanceof RelativeDirectoryError ||
     err instanceof DocTitleError ||
     err instanceof DocBodyError ||
     err instanceof ProjectNameError ||
@@ -984,6 +1011,14 @@ function namedTask(db: DatabaseSync, typed: string): number {
 }
 
 /** A directory typed in the page as an absolute path: `~` and `~/…` are the developer's home. Undefined when it is relative. */
+/** A directory typed on the page that is neither absolute nor from `~/`. */
+class RelativeDirectoryError extends Error {
+  constructor(dir: string) {
+    super(`${dir.trim() || "The directory"}: give the directory as an absolute path, starting with / or ~/.`);
+    this.name = "RelativeDirectoryError";
+  }
+}
+
 function absoluteDir(text: string): string | undefined {
   const typed = text.trim();
   const expanded = typed === "~" ? homedir() : typed.startsWith("~/") ? join(homedir(), typed.slice(2)) : typed;
@@ -1000,7 +1035,7 @@ export function pageApp(
 ): Hono {
   const webRoot = options.webRoot ?? DEFAULT_WEB_ROOT;
   const app = new Hono();
-  app.use(protection(options.port));
+  app.use(protection(options.port, options.key));
 
   app.get("/api/status", (c) =>
     c.json({
@@ -1127,6 +1162,7 @@ export function pageApp(
         givenTitle: t.title,
         description: t.description,
         dir: t.dir,
+        dirChangeable: dirChangeable(t),
         worktree: t.worktree,
         branch: t.branch,
         model: t.model,
@@ -1339,7 +1375,11 @@ export function pageApp(
   // Move a task to another active project, as `attn task move` does.
   taskAction("move", MoveRequest, (id, { project }) => moveTask(db, id, project).task);
   // Change an open task's model, title, description or type, as `attn task edit` does.
-  taskAction("edit", EditTaskRequest, (id, { model, title, description, type }) => editTask(db, id, { model, title, description, type }).task);
+  taskAction("edit", EditTaskRequest, (id, { model, title, description, type, dir }) => {
+    const absolute = dir === undefined ? undefined : absoluteDir(dir);
+    if (dir !== undefined && absolute === undefined) throw new RelativeDirectoryError(dir);
+    return editTask(db, id, { model, title, description, type, ...(absolute === undefined ? {} : { dir: absolute }) }).task;
+  });
   // Add to and remove from the tasks an open task depends on: the list as it is now, so one set meanwhile elsewhere stays.
   taskAction("dependencies", DependenciesRequest, (id, { add = [], remove = [] }) => {
     const kept = listDependencies(db, id)

@@ -45,6 +45,22 @@ const machine = (over: Partial<Machine> = {}): Machine => ({
 });
 
 describe("the confined settings (doc 158, section 3)", () => {
+  // Task 215: the read block hides the home and the common mount points, not a store kept elsewhere.
+  it("hide the page's key from commands by name, wherever the store lies, and no listed path opens it again", () => {
+    const key = "/opt/attn/page.key";
+    const m = machine({ agentCache: "/opt/attn/agent-cache", agentHome: "/opt/attn/runs/task-7.home", hidden: [key], resolve: (p) => p.replace(/^\/opt\//, "/private/opt/") });
+    const s = confinedSettings(m, { hosts: [], read: [key, "/opt/attn"], write: ["/private/opt/attn/page.key"] });
+    expect(s.sandbox.filesystem.denyRead).toEqual([key, "/private/opt/attn/page.key"]);
+    for (const list of [s.sandbox.filesystem.allowRead, s.sandbox.filesystem.allowWrite]) {
+      expect(list.filter((p) => p.endsWith("page.key"))).toEqual([]);
+    }
+    expect(s.sandbox.filesystem.allowRead).toContain("/opt/attn"); // a broader path stays; the exact entry wins inside it
+    expect(JSON.parse(settingsText(s))).toEqual(s);
+    // Under the home it is written as the settings write the home's paths.
+    expect(confinedSettings(machine({ hidden: [`${HOME}/.attn/page.key`] })).sandbox.filesystem.denyRead).toEqual(["~/.attn/page.key"]);
+    expect(confinedSettings(machine()).sandbox.filesystem.denyRead).toEqual([]);
+  });
+
   it("hold every key of the template, the hosts, the socket, and the paths worked out by the rules", () => {
     expect(confinedSettings(machine())).toEqual({
       sandbox: {
@@ -58,6 +74,7 @@ describe("the confined settings (doc 158, section 3)", () => {
           allowLocalBinding: true,
           allowUnixSockets: ["/private/tmp/com.apple.launchd.x/Listeners"],
           allowedDomains: [...BUILT_IN_HOSTS],
+          allowMachLookup: ["com.apple.TrustEvaluationAgent"],
         },
         filesystem: {
           allowWrite: ["~/.attn/agent-cache", "~/.attn/runs/task-7.home"],
@@ -78,6 +95,7 @@ describe("the confined settings (doc 158, section 3)", () => {
             "~/.attn/agent-cache",
             "~/.attn/runs/task-7.home",
           ],
+          denyRead: [],
         },
       },
       permissions: { blockWritesOutsideWorkingDirectories: true, blockReadsOutsideWorkingDirectories: true },
@@ -214,6 +232,11 @@ describe("what the person adds (permissions.hosts, .read, .write)", () => {
     expect(s.sandbox.filesystem).toEqual(confinedSettings(machine()).sandbox.filesystem);
   });
 
+  it("adds no Mach service: the trust service alone, whatever the person listed (business#190)", () => {
+    const s = confinedSettings(machine(), { hosts: ["com.apple.sysmond"], read: ["com.apple.sysmond"], write: [] });
+    expect(s.sandbox.network.allowMachLookup).toEqual(["com.apple.TrustEvaluationAgent"]);
+  });
+
   it("still lets the person share a cache of their own by typing it (permissions.write ~/.npm)", () => {
     const s = confinedSettings(machine(), { hosts: [], read: [], write: ["~/.npm"] });
     expect(s.sandbox.filesystem.allowWrite).toContain("~/.npm");
@@ -253,6 +276,13 @@ describe("the settings string (m9)", () => {
     for (const bad of ["", "  ", "settings.json", "null", "{}", '{"sandbox":{"enabled":true}}', JSON.stringify({ ...s, permissions: {} })]) {
       expect(() => settingsText(bad), bad).toThrow(ConfinementError);
     }
+  });
+
+  it("does not require the trust service's Mach lookup, which only widens what TLS trusts", () => {
+    const s = confinedSettings(machine());
+    const { allowMachLookup: _, ...network } = s.sandbox.network;
+    const without = { ...s, sandbox: { ...s.sandbox, network } };
+    expect(JSON.parse(settingsText(without))).toEqual(without);
   });
 });
 

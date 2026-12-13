@@ -50,6 +50,7 @@ import {
 } from "../src/core/index.js";
 import { startPageListener } from "../src/daemon/page.js";
 import { RUN_HOME } from "./run-home.js";
+import { keyedFetch, pageKey } from "./page-key.js";
 import { BEFORE_APPROVAL } from "./asks.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
@@ -99,7 +100,7 @@ describe("the schema step", () => {
     const before = db.prepare("SELECT * FROM pull_requests").all();
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 38 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 39 });
     expect(db.prepare("SELECT * FROM pull_requests").all()).toEqual(
       before.map((row) => ({
         ...row,
@@ -561,6 +562,7 @@ describe("the page's API", () => {
   async function serve(): Promise<string> {
     const own = openDatabase();
     const page = await startPageListener(own, {
+      key: pageKey(),
       port: 0,
       home,
       build: "attn 9.9.9 (test)",
@@ -573,6 +575,7 @@ describe("the page's API", () => {
     closers.push(() => own.close(), () => page.close());
     return page.url;
   }
+  const fetch = keyedFetch; // the developer's browser, with the page's key
   const get = async (url: string) => (await fetch(url)).json();
   const post = async (url: string, body: unknown) => {
     const response = await fetch(url, {

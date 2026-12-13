@@ -1,12 +1,19 @@
 import { expect } from "@playwright/test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { stopProcesses } from "../test/daemons.js";
 
 const ROOT = join(import.meta.dirname, "..");
 export const CLI = join(ROOT, "dist", "cli.js");
+
+/**
+ * The page's key of every daemon started here, written into its home before it starts (a
+ * daemon keeps the key it finds). The configuration sends it with every request, as a browser
+ * that was given the key does; `key.spec.ts` goes without, the way a browser gets it.
+ */
+export const E2E_PAGE_KEY = "e2e-page-key-0123456789abcdefghijklmnopqrstuv";
 
 async function freePort(): Promise<number> {
   const server = createServer();
@@ -37,6 +44,7 @@ export async function startAttn(
   const home = realpathSync(mkdtempSync(join(process.env.ATTN_RUN_HOME!, "attn-e2e-")));
   const work = join(home, "work");
   mkdirSync(work);
+  writeFileSync(join(home, "page.key"), E2E_PAGE_KEY + "\n", { mode: 0o600 });
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ATTN_HOME: home,

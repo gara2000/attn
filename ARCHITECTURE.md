@@ -38,8 +38,10 @@ Core owns:
   Every list and count of what waits for the developer leaves it out, and a lead's own `waiting` ask too.
 - A lead's answer to a task it created and the passing on of its ask (`answerTaskForLead`, `passToDeveloper`): the answer's row records the lead's task, the question's row when it was passed on and the lead's recommendation.
 - What a lead is told at its next wake (the table `lead_events`, written where each thing happens: a task it created asked, the developer answered one themselves), and the wake itself (`leadsToWake`, `wakeLead`), which answers the lead's `waiting` ask with them.
-  The other things written there: a task it created was merged (`closeTask` called by the daemon for a merge), failed (`failTask`), or was closed or dropped (`closeTask` otherwise); each wakes the lead, the developer's own answer does not.
+  The other things written there: a task it created was merged (`closeTask` called by the daemon for a merge), failed (`failTask`), or was closed or dropped (`closeTask` otherwise).
+  Only what the lead must act on wakes it (`WAKES`, judged on each poll from the tasks' states then): an ask still open and with it, a failure still Failed, a merge or close that leaves a Backlog task it created with every dependency Done, a drop such a task depends on, or the end of its last open slice; the rest, the developer's own answer included, is told with the next wake, in order.
   A lead's `waiting` ask is refused while one of those it was told of still needs it and it has not asked the developer since.
+- A lead's conversation size and its limit (task 223): the size at the end of its last run, kept by `recordConversationSize` for a lead only (`tasks.conversation_tokens`), and, at a wake over `lead.conversation-limit`, the paragraph in its answer, its `system` line and the stamp that it was told once (`tasks.limit_told_at`), written in `wakeLead`'s transaction.
 - The merge queues, worked out from the approvals on each read, and the first refusal of a merge, remembered on the pull request's row.
   The place of each approved pull request in its queue and, at the head, what it waits for (`pull_requests.merge_wait`, written by the daemon), in the words the page, the card and `task show` all use (`mergeQueuePlaces`, `queuePlaceWords`).
 - The approval of a pull request (ADR 0009): on the pull request's row, the head commit and base branch last seen and the commit approved, with what refuses, withdraws and dismisses it, each a `system` line in the task's conversation.
@@ -93,10 +95,13 @@ The daemon owns:
 - The polling loop.
 - The agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`.
 - The open channel to each (`src/daemon/channel.ts`, the one module that speaks Claude Code's input protocol: the run's prompt and the developer's context messages written as lines, each stamped handed over when Claude Code echoes it, the interrupt behind which an urgent message is written, or with nothing behind it to pause the task, and the end of the run read from the result line).
-- The agent tool endpoint (MCP over HTTP, eighteen tools):
+  It also reads the size of the conversation from the last reply of the main thread (`readOutputLine`'s `size`, `Channel.size`), which the daemon keeps on a lead's task at the end of each run.
+  It also owns the arguments of a resumed run (`RESUME_ARGS`, `--system-prompt-snapshot off`), so that a resumed agent reads its routine as it is now, not as its first run had it.
+- The agent tool endpoint (MCP over HTTP, twenty tools):
   - `ask`
   - `pull_request`
   - the docs tools `doc_write`, `doc_read`, `doc_list`
+  - `doc_edit` (replaces one exact text of a doc of the calling task or of its project, as `doc_write` reaches)
   - `create_task` (with the dependencies of the task it creates)
   - `file_triage` (which files nothing when the description is close to an open triage task, until the agent confirms)
   - the triage tools `triage_list`, `triage_read` and `triage_seen` (the open triage tasks of every project, and a sighting added to one)
@@ -122,6 +127,9 @@ The daemon owns:
 - The time limit on a head of queue's checks (task 104): the time it first waited for its checks alone is kept on the pull request's row (`startChecksWait` in the core), and checks still running the repository's `merge.checks-time-limit` minutes (default 30) after it dismiss the approval.
 - The system notifications (an ask recorded, a task failed, an approval dismissed).
 - The page listener (`src/daemon/page.ts`: Hono on 127.0.0.1, port 4747 or `ATTN_PORT`), serving:
+  Every route under `/api` but `/api/events` answers only a request that carries the page's key in `X-Attn-Key` (`protection` there; task 215): a random key per home, made by the daemon and kept in `page.key` (`ensurePageKey` in `src/daemon/control.ts`), which the CLI prints after `#key=` in the page's address and the page keeps in `localStorage` (`web/src/key.ts`).
+  It is what tells the developer's browser from another program of the machine, such as a confined agent's command, which reaches 127.0.0.1 but reads nothing of the home.
+  The confined settings name `page.key` in the sandbox's `denyRead` (`src/daemon/confinement.ts`), so it is hidden from commands in a store outside the home too.
   - the page's files
   - the JSON API under `/api`, reading:
     - `status`
@@ -202,7 +210,7 @@ Its screens:
 - `CLI → Core → SQLite file`
 - `Daemon → Core`
 - `Daemon → claude process` (started by the daemon, then talked to through `src/daemon/channel.ts`: lines on its standard input, its output read)
-- `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, task_list, task_read, edit_task, ready_task, close_task, note, answer_task, pass_to_developer and check_log tools, MCP over HTTP) → Core`
+- `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, task_list, task_read, edit_task, ready_task, close_task, note, answer_task, pass_to_developer, check_log and doc_edit tools, MCP over HTTP) → Core`
 - `Daemon → git` (worktrees, `origin`'s address, and the fetch and reading of a resolution's merge commit and its comparison with `git merge-tree`, through `src/daemon/git.ts`)
 - `Daemon → gh` (pull request state, head, base branch and checks, read, and one call that writes, the merge of an approved pull request at the approved commit, all through `src/daemon/github.ts`)
 - `Daemon → notifier program` (through `src/daemon/notify.ts`)

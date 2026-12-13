@@ -136,6 +136,7 @@ attn stop --others              # stop those of other stores
 ```
 
 `start` and `status` also print the page's address (below): `Page: http://127.0.0.1:4747`.
+The address printed ends in `#key=…`, the page's key (see [The page](#the-page)).
 The `Home:` line of `status` is the data directory of the shell you run it in (`ATTN_HOME`, else `~/.attn`): where `attn task create` there would put a task, and whose daemon the next line is about.
 
 `start` passes your environment (`ATTN_HOME`, `ATTN_MODEL`, …) to the daemon and appends its output to `daemon.log` in the data directory.
@@ -306,6 +307,17 @@ A lead's is refused too.
 An agent that cannot deliver says why (the `ask` tool's `impossible`), and its reason is shown with the hand-back, `Handed back without a pull request: <why>`.
 Questions and plans are never refused.
 
+A task's directory can be changed while no agent has worked on it, in the Backlog or Ready and never started:
+
+```bash
+attn task edit 5 --dir ../other-app                    # Task 5 works in /work/other-app now.
+```
+
+A relative path is taken from the shell's directory, as with `task create --dir`.
+The directory must exist, and be in a git repository for a `builder` or `fixer` task.
+Once the task has started, `task edit --dir` is refused (`Task 5 has started or left the Backlog and Ready, so its directory can no longer change: …`).
+On the web page, the ✎ beside Directory, in a task's details, does the same.
+
 A task can depend on other tasks: released, it waits until each of them is Done, then starts by itself, so a chain released in one go runs in order.
 A Ready task waiting this way is **held**: still Ready, not started.
 Only Done counts (a merged pull request makes a task Done, or `task close`); a Failed task holds until it is retried and ends Done, and a Dropped one holds for good, until you remove the dependency or drop the held task.
@@ -475,7 +487,13 @@ After an upgrade an open page reloads itself.
 - `ATTN_PORT=<port>` (set where you run `attn start`) serves the page on another port.
 - If the port is taken, the daemon still starts and runs agents without the page, and says why: `Page not available: port 4747 is in use`, in `attn start`, `attn status` and its log.
 - The page is reachable only as `127.0.0.1` or `localhost` on this machine, and refuses requests made by other sites.
-  Other users of the same machine can reach it.
+- The page answers only a browser that has its key: open, once per browser, the address `attn status` prints, which ends in `#key=…`.
+  The page keeps the key in that browser and takes it out of the address, so every other address of the page then works as written, across restarts and upgrades.
+  A browser without the key sees one screen saying to run `attn status`, and nothing of your tasks.
+  The key is what keeps another program of this machine out, a confined agent's command included: it reaches `127.0.0.1` but cannot read the key, kept in `page.key` in the data directory.
+  A confined agent's commands are refused that file by name, so the key stays hidden where the data directory is not under your home (`ATTN_HOME=/opt/attn`), a place confinement does not otherwise hide.
+  The rest of such a data directory is readable by confined agents' commands: keep it under your home.
+  Removing that file and running `attn restart` makes a new key, and every browser then needs the new address.
 
 ### The board
 
@@ -489,6 +507,7 @@ The card of a task at full permissions carries the mark **full permissions**; a 
 
 - **Project** chooses between all projects (the default) and one of them.
   Archived projects are not offered, and their tasks are not shown.
+  A project with asks or paused tasks waiting for you shows how many beside its name (`main (2)`), the count the header gives beside Attention, split by project.
 - **Type** chooses between all types (the default) and one type.
 - **Show closed** adds two columns, Done and Dropped.
 - The choices are part of the address (`http://127.0.0.1:4747/?project=demo&type=builder&closed=1`), so a view can be bookmarked.
@@ -752,6 +771,7 @@ attn doc edit 3 --no-folder                                         # take it ou
   A project that has docs cannot be removed.
 
 Agents use docs too, through three tools: `doc_list` and `doc_read` reach every doc of the task's project (other tasks' docs are read only), and `doc_write` writes on the agent's own task or among the project's own docs, replacing a doc of the same title there.
+`doc_edit` replaces one exact text of such a doc (`title`, `old_text`, `new_text`, and `scope` as `doc_write`) without sending the rest, and is refused when the text is not found exactly once.
 `doc_list` gives each doc's folder and can list one folder only (for example a project's decisions), and `doc_write` can put a project doc in a folder (when it replaces a doc and names no folder, the doc keeps its own).
 Agents are told to put long material in a doc and keep their asks short, and to look at the project's docs before starting, so a project doc is the place for context every task should know.
 
@@ -839,6 +859,7 @@ Attn never retries by itself.
 What stays readable outside the worktree is worked out by the daemon at each launch: the toolchains on your `PATH`, what SSH needs for the remote (`known_hosts`, your keys' `.pub` files, `~/.ssh/config`), your signing key's `.pub`, `gh`'s configuration, and the agents' own package cache (below).
 Never readable: your private keys, the keychain, `~/.attn`, `~/.claude`, your other projects.
 The hosts reached are `github.com` and GitHub's other hosts, `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`, `proxy.golang.org` and `sum.golang.org`, `rubygems.org` and `index.rubygems.org`, and crates.io's three; anything else is refused.
+Over TLS, a confined command trusts the certificates your own shell trusts: on macOS it may ask the system's trust service (and only that one), so `/usr/bin/curl` and `/usr/bin/python3` reach a host you added as they do outside the sandbox.
 Only attn's own tools are given to the agent, not your MCP servers.
 Neither a repository's `.mcp.json` nor your other servers are loaded for a confined agent (`--strict-mcp-config`), so an agent cannot add a server for itself by writing a file.
 To give confined agents one of your own servers, name it in `permissions.mcp-servers` ([settings](#settings)): only those you name are passed, beside attn's.
@@ -946,6 +967,9 @@ The options:
   When a task first starts, `always` adds "The plan needs approval." after its description in its first prompt, `never` adds "The plan is approved in advance.", and `when-needed` adds nothing.
   The repository's value wins, then the project's, then yours; a description that already says either sentence gets nothing added.
   It is read once, at the task's first start (and again by `task retry --fresh`).
+- `lead.conversation-limit` (for you or a project, the project's wins): the size in tokens, a whole number from 50000 to 1000000, default 300000, past which a lead's conversation is to be renewed.
+  At the end of each run of a lead, attn keeps the size of its conversation; when it is over the limit at a wake for its slices, the lead is told once, after the events, to bring its Brief and its `In flight` up to date before the renewal, and a line in its conversation says so.
+  The renewal itself comes with a later change: until then nothing is renewed.
 - `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.
 - `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
 - `ci.nudges` (for you or a repository, the repository's wins): how many times attn sends an agent back for failed CI on one pull request, a whole number from 0 to 10, default 3; 0 never sends it back.
@@ -1121,6 +1145,7 @@ It adds a note to the task at each step it reaches and for each slice it release
     Then it asks you to approve the Brief (a plan).
 11. Once you approve, it creates the slices, each description being its contract and naming the doc `Brief`, and makes Ready those that depend on nothing.
 12. It waits for its slices, on an ask of kind `waiting` that is never in your queue, and attn wakes it when a slice's agent asks, or a slice is merged, fails, or is closed or dropped by you.
+    Only what it must act on wakes it: an ask still with it, a failure not yet retried, a merge, close or drop that leaves a slice to release or to rethink, or its last slice ending; the rest is told at its next wake.
 13. It answers each ask, or passes it on to you, with one note per answer saying what it rests on, then waits again.
 14. After a merge it reads what was merged, revises the contracts of the slices that depend on it, and releases those whose dependencies are all Done.
     A revision that changes what was agreed comes to you first, as a plan.

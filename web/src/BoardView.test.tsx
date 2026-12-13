@@ -321,6 +321,7 @@ function renderView(address: string, answer: (url: URL) => unknown) {
 /** The API over the fixed data: the tasks of the project asked for, closed ones only when asked. */
 const api = (url: URL) => {
   if (url.pathname === "/api/projects") return projects;
+  if (url.pathname === "/api/asks") return [];
   const project = url.searchParams.get("project");
   const closed = url.searchParams.get("closed") === "1";
   return tasks.filter(
@@ -340,6 +341,18 @@ describe("BoardView", () => {
     );
     expect(select.value).toBe("");
     expect((screen.getByRole("checkbox", { name: "Show closed" }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("says beside each project how many of its tasks wait for the developer, and keeps its name as the choice (task 237)", async () => {
+    const waiting = [{ project: "demo", taskId: 4 }, { project: "demo", taskId: 7 }, { project: "gone", taskId: 9 }];
+    const view = renderView("/", (url) => (url.pathname === "/api/asks" ? waiting : api(url)));
+    const select = screen.getByRole("combobox", { name: "Project" }) as HTMLSelectElement;
+    await waitFor(() =>
+      expect([...select.options].map((o) => o.textContent)).toEqual(["All projects", "default", "demo (2)"]),
+    );
+    expect([...select.options].map((o) => o.value)).toEqual(["", "default", "demo"]);
+    fireEvent.change(select, { target: { value: "demo" } });
+    await waitFor(() => expect(view.address()).toBe("/?project=demo"));
   });
 
   it("filters by type beside the other filters: all, or one type, with no 'No type' choice, kept in the address", async () => {

@@ -43,6 +43,15 @@ export const BUILT_IN_HOSTS: readonly string[] = [
   "static.crates.io",
 ];
 
+/**
+ * The Mach services a confined command may look up (business#190, decided 12 Dec 2026):
+ * macOS's trust service, which Apple's LibreSSL (/usr/bin/curl, /usr/bin/python3) asks
+ * when a chain's root is not in /etc/ssl/cert.pem, so that confined TLS trusts what the
+ * developer's shell trusts. It answers trust questions only and lists nothing; no
+ * keychain file is opened (decision 17). Built in only: the person's lists add none.
+ */
+export const MACH_SERVICES: readonly string[] = ["com.apple.TrustEvaluationAgent"];
+
 /** The roots the read block hides from commands, besides the home (doc 158, section 4). */
 const HIDDEN_ROOTS: readonly string[] = ["/Users", "/home", "/root", "/Volumes", "/mnt", "/media", "/run/media", "/srv"];
 
@@ -66,6 +75,12 @@ export interface Machine {
   agentCache: string;
   /** The agent's throwaway home (R7). */
   agentHome: string;
+  /**
+   * Files of attn's own that no confined command reads, wherever the store lies: the page's
+   * key (task 215). The read block hides the home and the common mount points only, so a
+   * store elsewhere (`/opt`, `/tmp`, `/data`) is readable but for what is named here.
+   */
+  hidden?: readonly string[];
 }
 
 /** The settings, as passed to Claude Code. */
@@ -81,8 +96,9 @@ export interface ConfinedSettings {
       allowLocalBinding: true;
       allowUnixSockets: string[];
       allowedDomains: string[];
+      allowMachLookup: string[];
     };
-    filesystem: { allowWrite: string[]; allowRead: string[] };
+    filesystem: { allowWrite: string[]; allowRead: string[]; denyRead: string[] };
   };
   permissions: {
     blockWritesOutsideWorkingDirectories: true;
@@ -179,6 +195,13 @@ export function cacheVariables(agentCache: string): Record<string, string> {
   };
 }
 
+/**
+ * Node's built-in fetch ignores HTTPS_PROXY unless this is set, and a confined agent's DNS
+ * is denied, so `fetch('https://api.github.com')` fails with ENOTFOUND although the host is allowed.
+ * Set in a confined agent's environment only, so that Node clients reach the sandbox's proxy.
+ */
+export const NODE_PROXY_VARIABLES: Record<string, string> = { NODE_USE_ENV_PROXY: "1" };
+
 function unique(paths: string[]): string[] {
   return [...new Set(paths)];
 }
@@ -203,6 +226,9 @@ export function confinedSettings(m: Machine, added: Added = NOTHING_ADDED): Conf
   const expand = (paths: readonly string[]) =>
     paths.map((p) => (p === "~" ? m.home : p.startsWith("~/") ? join(m.home, p.slice(2)) : p)).filter(allowed);
   const write = expand(added.write);
+  // Each hidden file as written and as resolved (`/tmp` is `/private/tmp` on macOS); a listed path never opens one again.
+  const hidden = unique((m.hidden ?? []).flatMap((p) => [p, (m.resolve ?? ((x: string) => x))(p)]));
+  const open = (paths: string[]) => paths.filter((p) => !hidden.includes(p));
   return {
     sandbox: {
       enabled: true,
@@ -215,10 +241,12 @@ export function confinedSettings(m: Machine, added: Added = NOTHING_ADDED): Conf
         allowLocalBinding: true,
         allowUnixSockets: m.sshAuthSock ? [m.sshAuthSock] : [],
         allowedDomains: unique([...BUILT_IN_HOSTS, ...added.hosts]),
+        allowMachLookup: [...MACH_SERVICES],
       },
       filesystem: {
-        allowWrite: shown([...writablePaths(m), ...write]),
-        allowRead: shown([...readablePaths(m), ...write, ...expand(added.read)]),
+        allowWrite: shown(open([...writablePaths(m), ...write])),
+        allowRead: shown(open([...readablePaths(m), ...write, ...expand(added.read)])),
+        denyRead: shown(hidden),
       },
     },
     permissions: {
@@ -260,6 +288,7 @@ export function settingsText(settings: unknown): string {
     Array.isArray(s.network.allowedDomains) &&
     Array.isArray(s.filesystem?.allowRead) &&
     Array.isArray(s.filesystem?.allowWrite) &&
+    Array.isArray(s.filesystem?.denyRead) &&
     p?.blockWritesOutsideWorkingDirectories === true &&
     p.blockReadsOutsideWorkingDirectories === true;
   if (!ok) throw new ConfinementError("the confined settings do not turn the sandbox on");
@@ -346,6 +375,8 @@ export async function readMachine(options: {
   agentCache: string;
   /** The address of the task's remote `origin`, when it has one. */
   remote?: string;
+  /** Files no confined command reads (`Machine.hidden`): the page's key. */
+  hidden?: readonly string[];
   vars?: NodeJS.ProcessEnv;
   home?: string;
 }): Promise<Machine> {
@@ -374,5 +405,6 @@ export async function readMachine(options: {
     ghConfigDir,
     agentCache: options.agentCache,
     agentHome: options.agentHome,
+    hidden: options.hidden ?? [],
   };
 }
