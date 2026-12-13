@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import {
   setSetting,
   addProject,
@@ -4721,7 +4721,12 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     const { denyRead } = (first!.settings as { sandbox: { filesystem: { denyRead: string[] } } }).sandbox.filesystem;
     expect(existsSync(join(home, "page.key"))).toBe(true);
     expect(denyRead.map((p) => p.replace(/^~/, homedir()))).toContain(join(home, "page.key"));
+    // The whole store is denied, and the directory the agent starts in opened again when it lies there (task 239).
+    expect(denyRead.map((p) => p.replace(/^~/, homedir()))).toContain(home);
     const { allowRead, allowWrite } = (first!.settings as { sandbox: { filesystem: { allowRead: string[]; allowWrite: string[] } } }).sandbox.filesystem;
+    // Here the task's directory (`work`) lies in the store.
+    expect(first!.cwd.startsWith(realpathSync(home) + sep)).toBe(true);
+    expect(allowRead.map((p) => p.replace(/^~/, homedir()))).toContain(first!.cwd);
     // The agent's own home (R7), writable and readable; every writable path readable; no private key, no keychain.
     const agentHome = join(home, "runs", "task-1.home");
     expect(allowWrite).toContain(agentHome);

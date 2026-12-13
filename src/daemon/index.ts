@@ -671,6 +671,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // The rest of the launch, in the place the agent works.
     async function start(at: Place): Promise<void> {
       let place = at;
+      const worktreeRoot = () => task.worktree ?? join(home, "worktrees", `task-${task.id}`);
       // A confined run's settings, read from the machine at each launch, and gh's token.
       // A task that is confined never runs unconfined: a settings string that cannot be
       // built or checked fails it, and no agent starts (m9).
@@ -682,7 +683,15 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           // The agents' own package cache, shared between confined tasks (decision 30).
           const agentCache = join(home, "agent-cache");
           mkdirSync(agentCache, { recursive: true, mode: 0o700 });
-          const machine = await readMachine({ agentHome: agentHomeOf(task.id), agentCache, remote, hidden: [pageKeyPath(home)] });
+          // The whole store denied, the directory the agent starts in opened again (task 239).
+          const machine = await readMachine({
+            agentHome: agentHomeOf(task.id),
+            agentCache,
+            remote,
+            hidden: [pageKeyPath(home)],
+            store: home,
+            workingDirectory: place.worktree ? worktreeRoot() : place.cwd,
+          });
           // What the person added to the built-in lists, read at each run (m4): a host allowed
           // while the task waited on its ask acts when it resumes.
           const added = addedPermissions(db, task);
@@ -701,7 +710,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         // worktree's root: Claude Code opens a linked worktree's shared `.git` only for an
         // agent started there, so git fails anywhere below it. Its first prompt names the subdirectory.
         if (place.worktree) {
-          const root = task.worktree ?? join(home, "worktrees", `task-${task.id}`);
+          const root = worktreeRoot();
           const below = relative(root, place.cwd);
           if (below !== "") {
             confinement.subdirectory = below.split(sep).join("/");

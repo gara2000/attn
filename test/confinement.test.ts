@@ -61,6 +61,88 @@ describe("the confined settings (doc 158, section 3)", () => {
     expect(confinedSettings(machine()).sandbox.filesystem.denyRead).toEqual([]);
   });
 
+  // Task 239: the whole store is denied wherever it lies, and only the run's working directory, the agents' cache and its own home are opened again.
+  describe("hide the whole store from commands", () => {
+    const opt = (p: string) => p.replace(/^\/opt\//, "/private/opt/");
+    const outside = (over: Partial<Machine> = {}) =>
+      machine({
+        store: "/opt/attn",
+        workingDirectory: "/opt/attn/worktrees/task-7",
+        agentCache: "/opt/attn/agent-cache",
+        agentHome: "/opt/attn/runs/task-7.home",
+        hidden: ["/opt/attn/page.key"],
+        resolve: opt,
+        ...over,
+      });
+    const inStore = (p: string) => /^(\/private)?\/opt\/attn(\/|$)/.test(p);
+
+    it("outside the home: the store and the key denied, as written and as resolved", () => {
+      const s = confinedSettings(outside());
+      expect(s.sandbox.filesystem.denyRead).toEqual(["/opt/attn", "/private/opt/attn", "/opt/attn/page.key", "/private/opt/attn/page.key"]);
+      expect(s.sandbox.filesystem.allowRead.filter(inStore).sort()).toEqual(
+        [
+          "/opt/attn/worktrees/task-7",
+          "/private/opt/attn/worktrees/task-7",
+          "/opt/attn/agent-cache",
+          "/private/opt/attn/agent-cache",
+          "/opt/attn/runs/task-7.home",
+          "/private/opt/attn/runs/task-7.home",
+        ].sort(),
+      );
+      expect(JSON.parse(settingsText(s))).toEqual(s);
+    });
+
+    it("gives a path in the store in both forms even when it is not there yet to be resolved", () => {
+      // The resolver knows only the store (the agent's home is made after the settings are read).
+      const s = confinedSettings(outside({ resolve: (p) => (p === "/opt/attn" ? "/private/opt/attn" : p) }));
+      expect(s.sandbox.filesystem.allowRead).toContain("/private/opt/attn/runs/task-7.home");
+      expect(s.sandbox.filesystem.allowRead).toContain("/private/opt/attn/worktrees/task-7");
+      expect(s.sandbox.filesystem.denyRead).toContain("/private/opt/attn/page.key");
+    });
+
+    it("under the home: the store denied as the settings write the home's paths, its three paths opened", () => {
+      const s = confinedSettings(
+        machine({ store: `${HOME}/.attn`, workingDirectory: `${HOME}/.attn/worktrees/task-7`, hidden: [`${HOME}/.attn/page.key`] }),
+      );
+      expect(s.sandbox.filesystem.denyRead).toEqual(["~/.attn", "~/.attn/page.key"]);
+      expect(s.sandbox.filesystem.allowRead.filter((p) => p.startsWith("~/.attn"))).toEqual([
+        "~/.attn/agent-cache",
+        "~/.attn/runs/task-7.home",
+        "~/.attn/worktrees/task-7",
+      ]);
+      expect(s.sandbox.filesystem.allowWrite).toEqual(["~/.attn/agent-cache", "~/.attn/runs/task-7.home"]);
+    });
+
+    it("does not open a working directory that lies outside the store", () => {
+      const s = confinedSettings(outside({ workingDirectory: "/opt/code/repo" }));
+      expect(s.sandbox.filesystem.allowRead.some((p) => p.includes("/opt/code"))).toBe(false);
+      expect(s.sandbox.filesystem.denyRead).toContain("/opt/attn");
+    });
+
+    it("opens nothing else of the store from the rules, a gh directory or PATH's directories kept there", () => {
+      const s = confinedSettings(
+        outside({ ghConfigDir: "/opt/attn/gh", path: [{ written: "/opt/attn/tools/node/bin", resolved: "/opt/attn/tools/node/bin" }] }),
+      );
+      expect(s.sandbox.filesystem.allowRead.filter(inStore)).toHaveLength(6);
+    });
+
+    it("lets no listed path open the store itself or the key; a path inside it listed is opened as today", () => {
+      const s = confinedSettings(outside(), {
+        hosts: [],
+        read: ["/opt/attn", "/private/opt/attn", "/opt/attn/page.key", "/opt/attn/logs"],
+        write: ["/opt/attn", "/private/opt/attn/page.key", "/opt/attn/backups"],
+      });
+      for (const list of [s.sandbox.filesystem.allowRead, s.sandbox.filesystem.allowWrite]) {
+        expect(list).not.toContain("/opt/attn");
+        expect(list).not.toContain("/private/opt/attn");
+        expect(list.filter((p) => p.endsWith("page.key"))).toEqual([]);
+      }
+      expect(s.sandbox.filesystem.allowRead).toContain("/opt/attn/logs");
+      expect(s.sandbox.filesystem.allowRead).toContain("/opt/attn/backups");
+      expect(s.sandbox.filesystem.allowWrite).toContain("/opt/attn/backups");
+    });
+  });
+
   it("hold every key of the template, the hosts, the socket, and the paths worked out by the rules", () => {
     expect(confinedSettings(machine())).toEqual({
       sandbox: {
