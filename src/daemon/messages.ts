@@ -198,6 +198,27 @@ export function conversationLimitLine({ tokens, limit }: ConversationLimit): str
   return `Its conversation has reached ${tokens} tokens, over the limit of ${limit} (\`lead.conversation-limit\`): told with this wake-up to write down what is only in its conversation, as it will be renewed at its next wake-up.`;
 }
 
+// What the summary of a lead's conversation is asked to keep when attn renews it (D1 of
+// lead-optimization#195): written after `/compact ` as the renewed run's first line.
+export const RENEWAL_INSTRUCTIONS = `This summary replaces the conversation of a lead task of attn, which carries on from it and from its doc \`Brief\`. Copy word for word, each under a heading of its own: every ask the lead has open, and every ask it passed on to the developer that is not yet answered, each with its task and ask number; what the lead last wrote in the Brief's last section, \`In flight\`, as far as the conversation shows it; everything the developer said to the lead that the Brief does not hold yet; and every task (as project#number), pull request (with its link) and doc (with its number) named in the conversation, each with a few words on what it is. Then summarise the rest briefly.`;
+
+// The first paragraph of a renewed lead's wake text, before its resumed prompt: `brief`
+// is the number of its task doc `Brief`, null when it has none.
+export function renewedParagraph(brief: number | null): string {
+  const doc = brief === null ? "your doc `Brief` (`doc_list` names it)" : `your doc \`Brief\` (doc ${brief})`;
+  return `Your conversation was renewed just before this message, as attn told you it would be: it is now a summary of itself, which may have dropped what only the conversation held. Before you answer anything, read ${doc} with \`doc_read\`, its last section \`In flight\` above all, then handle the events below as usual.`;
+}
+
+// The line in a lead's conversation saying it was renewed, from what size to what size.
+export function renewedLine({ pre, post }: { pre: number; post: number }): string {
+  return `Its conversation was renewed at this wake-up, replaced by a summary of itself (\`/compact\`): from ${pre} tokens to ${post}.`;
+}
+
+// The line in a lead's conversation saying its renewal failed.
+export function renewalFailedLine(reason: string): string {
+  return `Its conversation could not be renewed at this wake-up (\`/compact\`: ${reason}): it was woken with its events as usual, and attn tries again at its next wake-up.`;
+}
+
 // The fixed line over each message the developer sent as context (not an answer),
 // whether it was kept from before the run or arrives while the agent works.
 export const CONTEXT_MESSAGE_HEADING =

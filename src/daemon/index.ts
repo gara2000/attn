@@ -18,6 +18,9 @@ import {
   claimNextReadyTask,
   leadsToWake,
   recordConversationSize,
+  leadRenewal,
+  recordRenewal,
+  recordRenewalFailure,
   wakeLead,
   waitsForLead,
   closeTask,
@@ -104,7 +107,7 @@ import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatu
 import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
-import { CONFINED_LINE, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
+import { CONFINED_LINE, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import { askTitle, createNotifier, notifySettings, dismissalTitle, failureTitle } from "./notify.js";
@@ -748,6 +751,13 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           ? (settingValue(db, "worktree.base", { task }).value as string | null)
           : null;
       if (baseBranch !== null) first.push(baseBranchLine(baseBranch));
+      // A lead woken by attn for its slices after the run in which it was told its
+      // conversation is over its limit: this run renews it first (D1 of lead-optimization#195).
+      // Never at the developer's own answer, a retry or a first start: only attn's wake.
+      const renewal =
+        resume !== undefined && resume.answeredBy === null && isAutomaticAnswer(resume.answer)
+          ? leadRenewal(db, task.id, resume.askId)
+          : undefined;
       if (stopping) {
         // No agent ran: a first start begins again from the description.
         interrupt(task.id, { forgetSession: !continues });
@@ -781,6 +791,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         inPrompt: afterPause ? kept.map((m) => ({ ...m, urgent: false, resumes: m.resumes && continues })) : [],
         kept: afterPause ? [] : kept,
         confinement,
+        renewal,
       });
     }
   }
@@ -817,6 +828,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     kept: readonly KeptMessage[];
     /** Present when the run is confined; absent, it runs with full permissions, as before confinement. */
     confinement?: Confinement;
+    /** Present when the run renews a lead's conversation before its prompt: the number of its doc `Brief`, if it has one. */
+    renewal?: { brief: number | null };
   }
 
   // A message as the agent gets it when its action is stopped for one that is urgent,
@@ -824,7 +837,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const cutInText = (m: KeptMessage) =>
     m.resumes ? pauseMessage(m.body) : m.urgent ? urgentMessage(m.body) : contextMessage(m.body);
 
-  function run({ task, dir, place, model, sessionId, continues, opening, inPrompt, kept, confinement }: Run): void {
+  function run({ task, dir, place, model, sessionId, continues, opening, inPrompt, kept, confinement, renewal }: Run): void {
     const { cwd } = place;
     const { resume } = task;
     const prompt = [opening, ...inPrompt.map(cutInText)].filter((t) => t !== "").join("\n\n");
@@ -948,10 +961,31 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       for (const _ of messages) say(`Task ${task.id}: message handed to its agent`);
     };
     let promptTaken = false;
-    channel.send(prompt, () => {
-      if (!abandoned) promptTaken = true;
-      handedOver(inPrompt);
-    });
+    const sendPrompt = (text: string) =>
+      channel.send(text, () => {
+        if (!abandoned) promptTaken = true;
+        handedOver(inPrompt);
+      });
+    // A renewal: `/compact` first, and the prompt written once its result is read, saying
+    // it was renewed only when it was. Lines given meanwhile are held behind it by the channel.
+    // Still true at the run's end: the prompt was never written.
+    let compacting = false;
+    if (renewal !== undefined) {
+      compacting = channel.compact(RENEWAL_INSTRUCTIONS, (outcome) => {
+        compacting = false;
+        if ("error" in outcome) {
+          recordRenewalFailure(db, task.id, renewalFailedLine(outcome.error));
+          say(`Task ${task.id}: its conversation could not be renewed (${outcome.error})`);
+          sendPrompt(prompt);
+        } else {
+          recordRenewal(db, task.id, outcome.post, renewedLine(outcome));
+          say(`Task ${task.id}: its conversation was renewed, from ${outcome.pre} tokens to ${outcome.post}`);
+          sendPrompt(`${renewedParagraph(renewal.brief)}\n\n${prompt}`);
+        }
+        announce();
+      });
+    }
+    if (!compacting) sendPrompt(prompt);
     const told = new Set<number>(inPrompt.map((m) => m.id));
     const tell = (message: KeptMessage) => {
       if (abandoned) return;
@@ -1024,9 +1058,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             fail(task.id, `could not start: ${(err as Error).message}`);
           }
         } else {
-          // The run ended by itself, so the agent had the answer.
-          if (resume !== undefined) markDelivered(db, resume.askId);
+          // The run ended by itself, so the agent had the answer; unless it ended during
+          // its renewal, before its prompt was written (`compacting`): then the answer is
+          // carried by the next run, which does not renew (`again`) or tries again (a retry).
           const why = reason();
+          if (resume !== undefined && !compacting) markDelivered(db, resume.askId);
           const retry = (resumedWithoutAsk.get(task.id) ?? 0) + 1;
           // An agent that only forgot to ask is resumed on its session, the task staying
           // Doing in its place and directory, a few times in a row. Not while stopping,
@@ -1042,7 +1078,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             resumedWithoutAsk.set(task.id, retry);
             say(`Task ${task.id}: ${NO_ASK}, retried automatically (${retry} of ${noAskRetries})`);
             try {
-              again(NO_ASK_PROMPT);
+              again(compacting ? undefined : NO_ASK_PROMPT);
               resolve();
               return;
             } catch (err) {

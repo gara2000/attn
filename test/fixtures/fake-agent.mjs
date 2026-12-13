@@ -10,7 +10,7 @@
 // and exit with the code in FAKE_AGENT_EXIT (default 0).
 // An interrupt during the sleep is answered as Claude Code does: acknowledged, the sleep cut short,
 // a result line of subtype error_during_execution, then a new turn taking every line there is.
-//   FAKE_AGENT_VERSION    what `--version` says (default 2.1.323)
+//   FAKE_AGENT_VERSION    what `--version` says (default 2.1.332)
 //   FAKE_AGENT_LOGGED_OUT when set, `auth status` says loggedIn false and exits 1
 //   FAKE_AGENT_AUTH_GARBAGE  when set, `auth status` prints this instead of JSON
 //   FAKE_AGENT_AUTH_HANG  when set, `auth status` never answers
@@ -60,6 +60,14 @@
 //                                                on stderr, a result line of no turn, exit 1, its prompt never taken
 //                         "exitAfterMs": n       with "sandboxUnavailable", how long it waits after its result line
 //                                                before exiting, so that the daemon stops it first
+//                         "compact": {"pre": n, "post": n}  the sizes a compaction reports (default 60000 and 9000)
+//                         "compactFails": "text" a compaction fails as Claude Code's does with nothing to compact:
+//                                                a `<synthetic>` reply with that text, no compact_boundary
+//                         "compactExit": n       it exits with that code in the middle of a compaction, no result line
+// A first line `/compact <instructions>` is answered as Claude Code 2.1.332 does (doc `Plan` of #224): the
+// status lines, compact_boundary (or, failing, the `<synthetic>` reply), the summary line, the line's echo,
+// then a result line of no turn (`num_turns` 0, `local_command` "compact"); the next line is then its prompt.
+// Recorded as "compact", with the line's text.
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -69,7 +77,7 @@ const args = process.argv.slice(2);
 // The prerequisite checks (src/daemon/prerequisites.ts): `--version`, and `auth status`, which says what
 // `claude auth status` does on Claude Code 2.1.323 (JSON with `loggedIn`). Neither starts a run.
 if (args[0] === "--version") {
-  process.stdout.write(`${process.env.FAKE_AGENT_VERSION ?? "2.1.323"} (Claude Code)\n`);
+  process.stdout.write(`${process.env.FAKE_AGENT_VERSION ?? "2.1.332"} (Claude Code)\n`);
   process.exit(0);
 }
 if (args[0] === "auth" && args[1] === "status") {
@@ -214,6 +222,25 @@ const result = () =>
 if (plan.orphans) {
   emit({ type: "result", subtype: "success", is_error: false, num_turns: 0, result: "", origin: { kind: "task-notification" } });
   await new Promise((resolve) => setTimeout(resolve, 100)); // a reader that took it for the end closes the input now
+}
+// A compaction asked for as the first line, before the prompt.
+while (inbox.length === 0 && !plan.noPrompt && !inputClosed) await arrival();
+if (inbox.length > 0 && !plan.noPrompt && inbox[0].message.content[0].text.startsWith("/compact ")) {
+  const line = inbox.shift();
+  note("compact", { text: line.message.content[0].text });
+  const session = { session_id: "fake-session" };
+  emit({ type: "system", subtype: "status", status: "compacting", ...session });
+  if (plan.compactExit !== undefined) process.exit(Number(plan.compactExit));
+  if (plan.compactFails !== undefined) {
+    emit({ type: "assistant", parent_tool_use_id: null, message: { model: "<synthetic>", role: "assistant", content: [{ type: "text", text: plan.compactFails }], usage: { input_tokens: 0, output_tokens: 0 } } });
+  } else {
+    const { pre = 60000, post = 9000 } = plan.compact ?? {};
+    emit({ type: "system", subtype: "status", status: null, compact_result: "success", ...session });
+    emit({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: pre, post_tokens: post, duration_ms: 5 }, ...session });
+    emit({ type: "user", isSynthetic: true, message: { role: "user", content: "This session is being continued from a previous conversation. Summary: (fake)" }, ...session });
+  }
+  emit({ ...line, isReplay: true });
+  emit({ type: "result", subtype: "success", is_error: false, num_turns: 0, result: "", local_command: "compact", ...session });
 }
 // The prompt is the first line; the lines already behind it wait for the end of the action.
 while ((inbox.length === 0 || plan.noPrompt) && !inputClosed) await arrival();

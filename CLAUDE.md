@@ -91,6 +91,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The rule that says which asks are with a lead and not the developer's is `WAITS_FOR_LEAD` in `src/core/index.ts`, and nowhere else.
   What only a lead may do reads `leads` on its type's entry (`isLead` in `src/core/task-types.ts`), never the type's name or its routine's key.
 - A lead's conversation size is read from the stream only in `src/daemon/channel.ts` (`size`), kept at a run's end on the lead's task (`conversation_tokens`) and compared with `lead.conversation-limit` at a wake for its slices in `wakeLead` (`src/core/index.ts`), which tells it once (`limit_told_at`); the texts are `conversationLimitParagraph` and `conversationLimitLine` in `src/daemon/messages.ts`.
+  The lead is renewed at the next wake attn answers after that (`leadRenewal` there): the daemon's `run` writes `/compact` and `RENEWAL_INSTRUCTIONS` through `Channel.compact`, then the wake text with `renewedParagraph` first when it worked; the lines are `renewedLine` and `renewalFailedLine` in `src/daemon/messages.ts`.
 - Settings are options listed as data in `src/core/settings.ts` (`SETTING_OPTIONS`) and values in the store's `settings` table, set with `config set <key> <value> [--project <name>]`.
   What acts for a task or at a level, and where it comes from, is `settingValue` there, and nowhere else.
   What notifies is read at each notification by `notifySettings` in `src/daemon/notify.ts`: `notify.enabled`, `notify.events`, `notify.command`.

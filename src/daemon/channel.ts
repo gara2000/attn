@@ -36,7 +36,17 @@
 //   Claude Code writes itself (`/context`'s output) has the model `<synthetic>` and no
 //   real usage (doc `Findings` of lead-optimization#218, section 4);
 // - an interrupt that arrives once the turn is over is acknowledged too, with no
-//   interrupted result: only an acknowledged one explains such a result.
+//   interrupted result: only an acknowledged one explains such a result;
+// - a line `/compact <instructions>` compacts the conversation, the summary following the
+//   instructions, on the same session (Claude Code 2.1.332, doc `Findings` of
+//   lead-optimization#218, and the doc `Plan` of #224): `system` lines (`status`
+//   compacting, then `compact_boundary` with `compact_metadata.pre_tokens` and
+//   `post_tokens`), a synthetic user line holding the summary, the line's echo, then a
+//   result line of no turn (`num_turns` 0, `local_command` "compact"), which is not the end
+//   of anything; the process then waits for input, and a line written after it takes a
+//   normal turn, with the instruction text given at this start. A compaction that fails
+//   (nothing to compact) writes an assistant line of the model `<synthetic>` with its
+//   error, no `compact_boundary`, and the same result line;
 // - a resumed session keeps the system prompt of its first run, ignoring a changed
 //   `--append-system-prompt`, unless started with RESUME_ARGS, which works on sessions
 //   created without it (Claude Code 2.1.332, doc `Findings` of task 225).
@@ -45,7 +55,7 @@ import { writeSync } from "node:fs";
 import type { Readable, Writable } from "node:stream";
 
 /** The Claude Code this module was last checked against (`npm run check:claude`); an older one makes `attn doctor` warn. */
-export const CHECKED_CLAUDE_VERSION = "2.1.323";
+export const CHECKED_CLAUDE_VERSION = "2.1.332";
 
 /** The arguments that make `claude -p` speak the protocol. No prompt argument goes with them. */
 export const CHANNEL_ARGS: readonly string[] = [
@@ -79,7 +89,18 @@ export type OutputEvent =
   | { kind: "result"; error?: string; cancelled?: true }
   | { kind: "acknowledged"; requestId: string }
   | { kind: "size"; tokens: number }
+  | { kind: "compacted"; pre: number; post: number }
+  | { kind: "compactEnd"; error?: string }
+  | { kind: "synthetic"; text: string }
   | undefined;
+
+/** How a compaction asked for with `Channel.compact` ended: the sizes before and after it, or why it failed. */
+export type Compaction = { pre: number; post: number } | { error: string };
+
+/** The line that asks Claude Code to compact the conversation, the summary following `instructions`. */
+export function compactLine(instructions: string, uuid: string): string {
+  return userLine(`/compact ${instructions}`, uuid);
+}
 
 /**
  * Read one line of the agent's output. A reply of the model on the main thread
@@ -95,19 +116,37 @@ export function readOutputLine(line: string): OutputEvent {
     return undefined; // not ours: the log still has it
   }
   if (typeof parsed !== "object" || parsed === null) return undefined;
-  const m = parsed as { type?: unknown; isReplay?: unknown; uuid?: unknown; is_error?: unknown; result?: unknown; subtype?: unknown; response?: unknown; num_turns?: unknown; origin?: { kind?: unknown } | null };
+  const m = parsed as { type?: unknown; isReplay?: unknown; uuid?: unknown; is_error?: unknown; result?: unknown; subtype?: unknown; response?: unknown; num_turns?: unknown; local_command?: unknown; compact_metadata?: unknown; origin?: { kind?: unknown } | null };
   if (m.type === "user" && m.isReplay === true && typeof m.uuid === "string") return { kind: "echo", uuid: m.uuid };
-  if (m.type === "assistant") return sizeOf(parsed as { parent_tool_use_id?: unknown; message?: unknown });
+  if (m.type === "assistant") return syntheticText(parsed as { message?: unknown }) ?? sizeOf(parsed as { parent_tool_use_id?: unknown; message?: unknown });
+  if (m.type === "system" && m.subtype === "compact_boundary") {
+    const meta = m.compact_metadata as { pre_tokens?: unknown; post_tokens?: unknown } | null | undefined;
+    const count = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n >= 0 ? Math.round(n) : 0);
+    return { kind: "compacted", pre: count(meta?.pre_tokens), post: count(meta?.post_tokens) };
+  }
   if (m.type === "control_response") {
     const r = m.response as { subtype?: unknown; request_id?: unknown } | null | undefined;
     return r?.subtype === "success" && typeof r.request_id === "string" ? { kind: "acknowledged", requestId: r.request_id } : undefined;
   }
   if (m.type === "result") {
+    if (m.local_command === "compact") return { kind: "compactEnd", ...errorOf(m) };
     if (m.num_turns === 0 && m.is_error !== true && m.origin?.kind === "task-notification") return undefined;
     if (m.subtype === "error_during_execution") return { kind: "result", cancelled: true, ...errorOf(m) };
     return { kind: "result", ...errorOf(m) };
   }
   return undefined;
+}
+
+// The text of a line Claude Code writes itself as a reply (`<synthetic>`): a failed compaction's error.
+function syntheticText(m: { message?: unknown }): OutputEvent {
+  const message = m.message as { model?: unknown; content?: unknown } | null | undefined;
+  if (typeof message !== "object" || message === null || message.model !== "<synthetic>" || !Array.isArray(message.content)) return undefined;
+  const text = (message.content as ({ type?: unknown; text?: unknown } | null)[])
+    .map((b) => (b?.type === "text" && typeof b.text === "string" ? b.text : ""))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text === "" ? undefined : { kind: "synthetic", text };
 }
 
 // The size of the conversation a main-thread reply was given: what it read, from the
@@ -159,6 +198,14 @@ export interface Channel {
   release(): void;
   /** The size of the conversation, in tokens, at the last reply of the model on the main thread read so far; undefined before any. */
   size(): number | undefined;
+  /**
+   * Ask Claude Code to compact the conversation, the summary following `instructions`.
+   * Until the compaction's result line is read, what `send` and `cutIn` are given is held,
+   * in order; at that line `done` is called with how it ended, then what was held is
+   * written. The compaction's result does not end the turn. False, and nothing written,
+   * as for `send`.
+   */
+  compact(instructions: string, done: (outcome: Compaction) => void): boolean;
 }
 
 /**
@@ -184,6 +231,8 @@ export function openChannel(
   let interrupt: { id: string; acknowledged: boolean } | undefined;
   // The size at the last main-thread reply, read even after the turn is over.
   let size: number | undefined;
+  // The compaction asked for and not yet ended: what it said so far, and what waits for its end.
+  let compaction: { done: (outcome: Compaction) => void; sizes?: { pre: number; post: number }; synthetic?: string; held: (() => void)[] } | undefined;
 
   // A process that died leaves a broken pipe: the exit says what happened.
   input?.on("error", () => undefined);
@@ -205,6 +254,23 @@ export function openChannel(
     }
     if (event.kind === "acknowledged") {
       if (interrupt?.id === event.requestId) interrupt.acknowledged = true;
+      return;
+    }
+    // Claude Code's own compaction, asked for or not, is not the end of anything.
+    if (event.kind === "compacted") {
+      if (compaction !== undefined) compaction.sizes = { pre: event.pre, post: event.post };
+      return;
+    }
+    if (event.kind === "synthetic") {
+      if (compaction !== undefined) compaction.synthetic = event.text;
+      return;
+    }
+    if (event.kind === "compactEnd") {
+      const ended = compaction;
+      if (ended === undefined) return;
+      compaction = undefined;
+      ended.done(ended.sizes ?? { error: event.error ?? ended.synthetic ?? "no compact_boundary line before its result" });
+      for (const write of ended.held) write();
       return;
     }
     const ours = event.cancelled === true && interrupt?.acknowledged === true;
@@ -231,19 +297,34 @@ export function openChannel(
     to.write(userLine(text, uuid));
   };
 
+  const writable = () => open && input !== null && input.writable;
+  // Written now, or once the compaction in progress has ended.
+  const whenFree = (act: () => void) => {
+    if (compaction !== undefined) compaction.held.push(() => writable() && act());
+    else act();
+  };
+
   return {
     send(text, taken) {
-      if (!open || input === null || !input.writable) return false;
-      write(input, text, taken);
+      if (!writable()) return false;
+      whenFree(() => write(input!, text, taken));
       return true;
     },
     cutIn(texts) {
-      if (!open || input === null || !input.writable) return false;
-      if (interrupt === undefined) {
-        interrupt = { id: randomUUID(), acknowledged: false };
-        input.write(interruptLine(interrupt.id));
-      }
-      for (const { text, taken } of texts) write(input, text, taken);
+      if (!writable()) return false;
+      whenFree(() => {
+        if (interrupt === undefined) {
+          interrupt = { id: randomUUID(), acknowledged: false };
+          input!.write(interruptLine(interrupt.id));
+        }
+        for (const { text, taken } of texts) write(input!, text, taken);
+      });
+      return true;
+    },
+    compact(instructions, done) {
+      if (!writable() || compaction !== undefined) return false;
+      compaction = { done, held: [] };
+      input!.write(compactLine(instructions, randomUUID()));
       return true;
     },
     release() {
