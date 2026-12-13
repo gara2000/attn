@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ATTACHMENT_KINDS, attachmentRefusal, sizeText, tooManyAttachments } from "../../src/core/attachments.js";
+import { ATTACHMENT_KINDS, MAX_ATTACHMENTS, attachmentRefusal, sizeText, tooManyAttachments } from "../../src/core/attachments.js";
 import { closeTask, pauseTask, pickAnswer, tellTask, type AskKind, type Decision, type Situation } from "./api.js";
 
 /** The colours of each ask kind's badge: a question, a plan to approve, finished work to check. */
@@ -40,23 +40,28 @@ const EXTENSION: Record<string, string> = { "image/png": "png", "image/jpeg": "j
 
 /**
  * Files offered to the box, judged as the daemon will (`attachmentRefusal`, its own words):
- * those fit to add, in order, and the reasons for the others. The daemon stays the judge.
+ * those fit to add, in order, and the reasons for the others, one line for a count too high
+ * as the daemon says it. A file that cannot be read (a folder) is refused, the others kept.
+ * The daemon stays the judge.
  */
 async function judge(offered: readonly File[], already: number): Promise<{ accepted: File[]; refused: string[] }> {
-  const accepted: File[] = [];
+  const fit: File[] = [];
   const refused: string[] = [];
   for (const file of offered) {
-    const many = tooManyAttachments(already + accepted.length + 1);
-    if (many !== undefined) {
-      refused.push(many);
+    let head: Uint8Array;
+    try {
+      head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+    } catch {
+      refused.push(`${file.name} could not be read.`);
       continue;
     }
-    const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
     const reason = attachmentRefusal(file.name, head, file.size);
-    if (reason === undefined) accepted.push(file);
+    if (reason === undefined) fit.push(file);
     else refused.push(reason);
   }
-  return { accepted, refused };
+  const many = tooManyAttachments(already + fit.length);
+  if (many !== undefined) refused.push(many);
+  return { accepted: fit.slice(0, Math.max(0, MAX_ATTACHMENTS - already)), refused };
 }
 
 /** The files picked to go with the message, each named and removable before it is sent. */
@@ -238,8 +243,8 @@ export function MessageBox({
   const [files, setFiles] = useState<File[]>([]);
   // Why the last files offered to the box were refused, until the next ones are offered or a send.
   const [refusals, setRefusals] = useState<string[]>([]);
-  // How many pasted pictures were named so far, for their names.
-  const [pastes, setPastes] = useState(0);
+  // How many pasted files were named by the page so far in this message.
+  const pastes = useRef(0);
   // Choices are for one question, and a confirmation for one wait: neither carries over to the next.
   const [chosenFor, setChosenFor] = useState<{ label: string; picks: (number | null)[] }>();
   const picks = decisions.map((_, i) => (chosenFor?.label === label ? (chosenFor?.picks[i] ?? null) : null));
@@ -255,10 +260,10 @@ export function MessageBox({
     mutationFn: ({ run }: { run: () => Promise<unknown>; sendsText?: boolean; sendsFiles?: boolean }) => run(),
     onSuccess: (_, { sendsText, sendsFiles }) => {
       if (sendsText) setText("");
-      if (sendsFiles) {
-        setFiles([]);
-        setRefusals([]);
-      }
+      if (sendsFiles) setFiles([]);
+      // What was refused belongs to the message being made, which is over.
+      setRefusals([]);
+      pastes.current = 0;
       // What changed shows once the queries are read again; no waiting for the daemon's event.
       return queryClient.invalidateQueries();
     },
@@ -267,26 +272,31 @@ export function MessageBox({
   // Files offered by the picker, a paste or a drop: each kept when it would be accepted, the rest refused with the reason.
   const filesRef = useRef(files);
   filesRef.current = files;
-  const offer = async (offered: File[]) => {
-    const { accepted, refused } = await judge(offered, filesRef.current.length);
-    setRefusals(refused);
-    if (accepted.length > 0) {
-      filesRef.current = [...filesRef.current, ...accepted];
-      setFiles(filesRef.current);
-    }
+  // Offers are judged one after the other, each against the list as the one before left it.
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const offer = (offered: File[]) => {
+    queue.current = queue.current.then(async () => {
+      const { accepted, refused } = await judge(offered, filesRef.current.length);
+      setRefusals(refused);
+      if (accepted.length > 0) {
+        filesRef.current = [...filesRef.current, ...accepted];
+        setFiles(filesRef.current);
+      }
+    });
+    return queue.current;
   };
   const onPaste = (e: ClipboardEvent) => {
     const clipboard = e.clipboardData;
     const pasted = [...(clipboard?.files ?? [])];
-    // A paste with text in it stays a paste of text.
+    // A paste with text in it stays a paste of text, a picture beside it left out.
     if (pasted.length === 0 || busy || clipboard?.getData("text/plain")) return;
     e.preventDefault();
-    let n = pastes;
+    // A file keeps the name it came with; a picture with none, or the browser's own "image.png", gets the page's.
     const named = pasted.map((file) => {
       const ext = EXTENSION[file.type];
-      return ext === undefined ? file : new File([file], `Pasted ${ext === "pdf" ? "PDF" : "picture"} ${++n}.${ext}`, { type: file.type });
+      if (ext === undefined || !(file.name === "" || /^image\.[a-z]+$/i.test(file.name))) return file;
+      return new File([file], `Pasted ${ext === "pdf" ? "PDF" : "picture"} ${++pastes.current}.${ext}`, { type: file.type });
     });
-    setPastes(n);
     void offer(named);
   };
   const carriesFiles = (e: DragEvent) => [...e.dataTransfer.types].includes("Files");
@@ -312,12 +322,13 @@ export function MessageBox({
       data-situation={situation}
       className="flex flex-col gap-2"
       onDragOver={(e) => {
-        if (!busy && carriesFiles(e)) e.preventDefault();
+        // Always, for files: left alone, the browser would open the dropped file in place of the page.
+        if (carriesFiles(e)) e.preventDefault();
       }}
       onDrop={(e) => {
-        if (busy || !carriesFiles(e)) return;
+        if (!carriesFiles(e)) return;
         e.preventDefault();
-        void offer([...e.dataTransfer.files]);
+        if (!busy) void offer([...e.dataTransfer.files]);
       }}
       onSubmit={(e) => {
         e.preventDefault();
