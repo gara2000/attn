@@ -42,6 +42,7 @@ Core owns:
   Only what the lead must act on wakes it (`WAKES`, judged on each poll from the tasks' states then): an ask still open and with it, a failure still Failed, a merge or close that leaves a Backlog task it created with every dependency Done, a drop such a task depends on, or the end of its last open slice; the rest, the developer's own answer included, is told with the next wake, in order.
   A lead's `waiting` ask is refused while one of those it was told of still needs it and it has not asked the developer since.
 - A lead's conversation size and its limit (task 223): the size at the end of its last run, kept by `recordConversationSize` for a lead only (`tasks.conversation_tokens`), and, at a wake over `lead.conversation-limit`, the paragraph in its answer, its `system` line and the stamp that it was told once (`tasks.limit_told_at`), written in `wakeLead`'s transaction.
+- The limits of the Claude subscription (task 216): one row each in `claude_usage`, as the agents' output last gave them (`recordClaudeUsage`), read by `claudeUsage`, which names them (`CLAUDE_LIMITS`) and shows one whose reset time has passed as reset.
 - The merge queues, worked out from the approvals on each read, and the first refusal of a merge, remembered on the pull request's row.
   The place of each approved pull request in its queue and, at the head, what it waits for (`pull_requests.merge_wait`, written by the daemon), in the words the page, the card and `task show` all use (`mergeQueuePlaces`, `queuePlaceWords`).
 - The approval of a pull request (ADR 0009): on the pull request's row, the head commit and base branch last seen and the commit approved, with what refuses, withdraws and dismisses it, each a `system` line in the task's conversation.
@@ -69,6 +70,7 @@ The CLI owns:
 - Argument parsing and output.
 - `task watch`, which follows a task's log file and prints its blocks.
 - `stats`, which prints where closed tasks' time went.
+- `usage`, which prints the limits of the Claude subscription as the agents last reported them.
 
 ### Daemon
 
@@ -96,6 +98,7 @@ The daemon owns:
 - The agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`.
 - The open channel to each (`src/daemon/channel.ts`, the one module that speaks Claude Code's input protocol: the run's prompt and the developer's context messages written as lines, each stamped handed over when Claude Code echoes it, the interrupt behind which an urgent message is written, or with nothing behind it to pause the task, and the end of the run read from the result line).
   It also reads the size of the conversation from the last reply of the main thread (`readOutputLine`'s `size`, `Channel.size`), which the daemon keeps on a lead's task at the end of each run.
+  It also reads the limits of the Claude subscription from each `rate_limit_event` line (`readOutputLine`'s `limits`), which the daemon hands to the core as they come.
   It also owns the arguments of a resumed run (`RESUME_ARGS`, `--system-prompt-snapshot off`), so that a resumed agent reads its routine as it is now, not as its first run had it.
 - The agent tool endpoint (MCP over HTTP, twenty tools):
   - `ask`
@@ -133,6 +136,7 @@ The daemon owns:
   - the page's files
   - the JSON API under `/api`, reading:
     - `status`
+    - `usage` (the limits of the Claude subscription, as `attn usage` prints them)
     - `types`
     - `projects` (`?all=1`: archived ones too)
     - `tasks`

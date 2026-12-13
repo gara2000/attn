@@ -27,6 +27,7 @@ import type {
   ReadyRequest,
   RetryRequest,
   StatusResponse,
+  UsageResponse,
   TaskCard,
   TaskChanged,
   TaskDetail,
@@ -55,6 +56,7 @@ export type {
   ProjectDetail,
   ProjectSummary,
   StatusResponse,
+  UsageResponse,
   TaskCard,
   TaskChanged,
   TaskDetail,
@@ -114,6 +116,12 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
 export const statusQuery = {
   queryKey: ["status"],
   queryFn: () => getJson<StatusResponse>("/api/status"),
+};
+
+/** The limits of the Claude subscription, as the agents last reported them. */
+export const usageQuery = {
+  queryKey: ["usage"],
+  queryFn: () => getJson<UsageResponse>("/api/usage"),
 };
 
 /** The projects the board offers: active ones, in the order they were created. */

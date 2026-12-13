@@ -16,8 +16,10 @@ export const ASKS_TABLE = `CREATE TABLE asks (
     delivered_at TEXT
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
+/** Takes a database at the current version back to before step 40, which added the limits of the Claude subscription. */
+export const BEFORE_CLAUDE_USAGE = `DROP TABLE claude_usage; PRAGMA user_version = 39;`;
 /** Takes a database at the current version back to before step 39, which added a lead's conversation size and when it was told of its limit. */
-export const BEFORE_CONVERSATION_SIZE = `ALTER TABLE tasks DROP COLUMN limit_told_at; ALTER TABLE tasks DROP COLUMN conversation_tokens; PRAGMA user_version = 38;`;
+export const BEFORE_CONVERSATION_SIZE = `${BEFORE_CLAUDE_USAGE} ALTER TABLE tasks DROP COLUMN limit_told_at; ALTER TABLE tasks DROP COLUMN conversation_tokens; PRAGMA user_version = 38;`;
 /** Takes a database at the current version back to before step 38, which added the permission level a task started with. */
 export const BEFORE_PERMISSIONS = `${BEFORE_CONVERSATION_SIZE} ALTER TABLE tasks DROP COLUMN permissions; PRAGMA user_version = 37;`;
 /** Takes a database at the current version back to before step 37, which added the repository of a task. */

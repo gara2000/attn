@@ -37,6 +37,8 @@ import {
   PicksError,
   closeTask,
   countOpenTasks,
+  claudeUsage,
+  type ClaudeLimit,
   approvePullRequest,
   withdrawApproval,
   ApprovalRefusedError,
@@ -169,6 +171,9 @@ export interface StatusResponse {
   /** Whether the daemon is keeping the Mac awake right now. */
   awake: AwakeState;
 }
+
+/** `GET /api/usage`: what `attn usage` shows, the limits of the Claude subscription as the agents last reported them. */
+export type UsageResponse = ClaudeLimit[];
 
 /**
  * One option of `GET /api/settings` (the user's level, or the repository or project the
@@ -1048,6 +1053,8 @@ export function pageApp(
       awake: options.awake(),
     } satisfies StatusResponse),
   );
+
+  app.get("/api/usage", (c) => c.json(claudeUsage(db) satisfies UsageResponse));
 
   const variables = options.variables ?? (() => settingVariables(process.env));
   /** The model a task runs on and where it comes from, as `task show` says it. */

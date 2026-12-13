@@ -478,6 +478,7 @@ It has six screens named in its header:
 - Docs (below), where you read and write a project's docs
 - Projects (below), where you add, rename, archive and delete projects
 - Status, which shows what `attn status` shows: the daemon's data directory, the build it runs, since when, and how many open tasks are in each state
+  It also shows your Claude usage, as `attn usage` does.
 - Settings (see [Settings in the page](#settings-in-the-page)), where you read and change every setting, yours, a repository's or a project's
 
 It keeps itself up to date: a task created or changed from the command line, or by an agent, shows within a few seconds without reloading.
@@ -1413,6 +1414,38 @@ Waiting on you includes time paused and time Failed before a retry.
 - **Answered by attn:** an ask attn answered itself (CI failed, a resolution of conflicts) was not waiting on you: it is in no count, and its time is in the agent's.
 - **Answered by a lead:** an ask a slice's lead answered was not waiting on you either: it is in no count, its time is in the agent's, and the line says how many there were.
   An ask the lead passed on waits on you from the moment it was passed, and a lead's own `waiting` asks are in no count.
+
+### Your Claude usage
+
+`attn usage` shows how much of each limit of your Claude subscription is used, so you can see how far your agents can still go.
+It only reads, and works with the daemon stopped.
+
+```sh
+attn usage
+```
+
+```
+Your Claude usage, as your agents last reported it:
+
+Limit         Used  Resets        Last seen
+5-hour        36%   in 2 h 5 min  3 min ago
+Weekly        8%    in 4 d 3 h    3 min ago
+Fable weekly  7%    in 4 d 3 h    1 h 12 min ago
+
+attn reads these from its agents' output: they move only while an agent works.
+```
+
+- **Where the numbers come from:** Claude Code reports them in each agent's output, several times in a run, and the daemon keeps the last ones.
+  Attn asks Anthropic nothing and reads no login.
+- **How fresh they are:** as fresh as the last agent message, which `Last seen` says.
+  What you use outside attn counts, as the limits are your account's, and is seen at the next agent message.
+- **Fable weekly:** reported by runs on Fable alone, so it is as old as the last of them.
+  Claude Code calls it `seven_day_overage_included` and documents none of these names: attn reads it as Fable's weekly limit because only Fable runs give it.
+- **`reset since last seen`:** the limit's reset time has passed, so it shows 0% until an agent reports it again.
+- **`not seen yet`:** no agent has reported that limit.
+- A limit attn has no name for is shown under Claude Code's own name for it.
+
+The Status screen of the page shows the same, with a bar per limit, and follows without a reload.
 
 ## Licence
 

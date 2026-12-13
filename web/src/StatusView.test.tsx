@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Status, StatusView } from "./StatusView.js";
-import type { StatusResponse } from "./api.js";
+import { Status, StatusView, Usage } from "./StatusView.js";
+import type { StatusResponse, UsageResponse } from "./api.js";
 
 afterEach(() => {
   cleanup();
@@ -58,9 +58,39 @@ describe("Status", () => {
   });
 });
 
+const NEVER = { used: null, resetsAt: null, seenAt: null, reset: false };
+const usage: UsageResponse = [
+  { key: "five_hour", name: "5-hour", used: 0.36, resetsAt: "2026-12-13T14:30:00.000Z", seenAt: "2026-12-13T12:00:00.000Z", reset: false },
+  { key: "seven_day", name: "Weekly", used: 0, resetsAt: "2026-12-11T10:00:00.000Z", seenAt: "2026-12-10T12:00:00.000Z", reset: true },
+  { key: "seven_day_overage_included", name: "Fable weekly", ...NEVER },
+];
+
+describe("Usage", () => {
+  it("shows each limit's share used, when it resets and when it was last seen", () => {
+    render(<Usage usage={usage} />);
+    const items = within(screen.getByRole("list", { name: "Claude usage" })).getAllByRole("listitem");
+    expect(items).toHaveLength(3);
+    expect(items[0]!.textContent).toMatch(/^5-hour36%Resets .+, last seen .+$/);
+    expect(within(items[0]!).getByRole("progressbar", { name: "5-hour used" }).getAttribute("aria-valuenow")).toBe("36");
+    expect([...items[0]!.querySelectorAll("time")].map((t) => t.getAttribute("datetime"))).toEqual(["2026-12-13T14:30:00.000Z", "2026-12-13T12:00:00.000Z"]);
+    expect(items[1]!.textContent).toMatch(/^Weekly0%Reset since last seen, last seen .+$/);
+    expect(items[2]!.textContent).toBe("Fable weeklynot seen yet");
+    expect(within(items[2]!).queryByRole("progressbar")).toBeNull();
+  });
+
+  it("says so when no agent has reported any, and never fills the bar past its end", () => {
+    const { rerender } = render(<Usage usage={usage.map((l) => ({ ...l, ...NEVER }))} />);
+    expect(screen.getByText(/No agent has reported your Claude usage yet/)).toBeTruthy();
+    expect(screen.queryByRole("list")).toBeNull();
+    rerender(<Usage usage={[{ ...usage[0]!, used: 1.04 }]} />);
+    expect(screen.getByText("104%")).toBeTruthy();
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("100");
+  });
+});
+
 describe("StatusView", () => {
-  it("fetches /api/status and shows it", async () => {
-    const fetch = vi.fn(async () => Response.json(status));
+  it("fetches /api/status and /api/usage and shows them", async () => {
+    const fetch = vi.fn(async (url: string) => Response.json(url === "/api/usage" ? usage : status));
     vi.stubGlobal("fetch", fetch);
     render(
       <QueryClientProvider client={new QueryClient()}>
@@ -69,5 +99,8 @@ describe("StatusView", () => {
     );
     expect(await screen.findByText("attn 0.1.0 (abc1234)")).toBeTruthy();
     expect(fetch).toHaveBeenCalledWith("/api/status", expect.anything());
+    expect(await screen.findByRole("heading", { name: "Claude usage" })).toBeTruthy();
+    expect(fetch).toHaveBeenCalledWith("/api/usage", expect.anything());
+    expect(screen.getByText("36%")).toBeTruthy();
   });
 });
