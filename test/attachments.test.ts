@@ -2,7 +2,7 @@
 // slice S2 of media-support#128): what the core keeps and refuses, and the routes that
 // take them and serve them back.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -218,6 +218,32 @@ describe("keeping an entry's attachments", () => {
     expect(rows()).toEqual([]);
     expect(messages()).toEqual([]);
     expect(files()).toEqual(["2"]);
+  });
+
+  it("overwrites a file left at the next id with no row, and goes on taking attachments", () => {
+    // Left by a write that never committed: a full disk, a daemon that died, a database restored beside newer files.
+    mkdirSync(dir());
+    writeFileSync(join(dir(), "1"), "stale, half written");
+    writeFileSync(join(dir(), "2"), "stale too");
+    const id = working();
+    tellTask(db, id, "first", { attachments: [{ name: "a.png", content: PNG }] });
+    tellTask(db, id, "second", { attachments: [{ name: "b.pdf", content: PDF }] });
+    expect(rows()).toHaveLength(2);
+    expect(readFileSync(join(dir(), "1")).equals(PNG)).toBe(true);
+    expect(readFileSync(join(dir(), "2")).equals(PDF)).toBe(true);
+  });
+
+  it("removes a file left by a write that failed part-way, so the same id is free next time", () => {
+    const id = working();
+    mkdirSync(dir());
+    // The second file cannot be written (a directory stands at its name): the first, written, is removed with the rows.
+    mkdirSync(join(dir(), "2"));
+    expect(() => tellTask(db, id, "see", { attachments: [{ name: "a.png", content: PNG }, { name: "b.png", content: PNG }] })).toThrow();
+    expect(files()).toEqual(["2"]);
+    rmSync(join(dir(), "2"), { recursive: true });
+    tellTask(db, id, "again", { attachments: [{ name: "a.png", content: PNG }, { name: "b.png", content: PNG }] });
+    expect(files()).toEqual(["1", "2"]);
+    expect(rows()).toHaveLength(2);
   });
 
   it("leaves the text the agent is given as it is: a message with attachments is its text alone", () => {

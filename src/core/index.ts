@@ -2846,7 +2846,13 @@ export function tellTask(
   } catch (err) {
     db.exec("ROLLBACK");
     // The rows are gone with the transaction: so are the files written for them.
-    for (const path of written) rmSync(path, { force: true });
+    for (const path of written) {
+      try {
+        rmSync(path, { force: true });
+      } catch {
+        // not a file we can remove (a directory in its place): left as it is, the refusal stands
+      }
+    }
     throw err;
   }
 }
@@ -2887,8 +2893,8 @@ export function attachmentsDir(db: DatabaseSync): string {
 /**
  * Write the rows and the files of an entry's attachments, inside the caller's
  * transaction; each file is named by its row's id, never by the name its sender gave
- * (m4). The paths written are added to `written`, for the caller to remove if the
- * transaction does not commit.
+ * (m4), and replaces any file left at that name. Each path is added to `written`
+ * before its write, for the caller to remove if the transaction does not commit.
  */
 function storeAttachments(db: DatabaseSync, messageId: number, files: readonly CheckedAttachment[], written: string[]): void {
   if (files.length === 0) return;
@@ -2899,8 +2905,12 @@ function storeAttachments(db: DatabaseSync, messageId: number, files: readonly C
       .prepare("INSERT INTO attachments (message_id, name, kind, size) VALUES (?, ?, ?, ?) RETURNING id")
       .get(messageId, file.name, file.kind, file.content.length) as { id: number };
     const path = join(dir, String(id));
-    writeFileSync(path, file.content, { flag: "wx", mode: 0o600 });
+    // Recorded before writing, so that a write failing part-way is removed too. Overwritten, never refused:
+    // an id just allocated in this transaction owns no file, and one found there was left by a write that never
+    // committed (a full disk, a daemon that died, a database restored beside a newer attachments/), which would
+    // otherwise refuse every later attachment as SQLite hands the same id out again.
     written.push(path);
+    writeFileSync(path, file.content, { mode: 0o600 });
   }
 }
 
