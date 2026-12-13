@@ -299,6 +299,21 @@ describe("page listener", () => {
     expect(body.installed).toBe("attn 9.9.9 (newer00)");
   });
 
+  it("answers GET /api/usage with the limits of the Claude subscription as last reported", async () => {
+    const daemon = await start();
+    const never = { used: null, resetsAt: null, seenAt: null, reset: false };
+    expect(await (await fetch(`${daemon.pageUrl}/api/usage`)).json()).toEqual([
+      { key: "five_hour", name: "5-hour", ...never },
+      { key: "seven_day", name: "Weekly", ...never },
+      { key: "seven_day_overage_included", name: "Fable weekly", ...never },
+    ]);
+    const resetsAt = Math.floor(Date.now() / 1000) + 7200;
+    withDb((db) => core.recordClaudeUsage(db, [{ key: "five_hour", used: 0.36, resetsAt, status: "allowed" }]));
+    const body = await (await fetch(`${daemon.pageUrl}/api/usage`)).json();
+    expect(body[0]).toEqual({ key: "five_hour", name: "5-hour", used: 0.36, resetsAt: new Date(resetsAt * 1000).toISOString(), seenAt: expect.any(String), reset: false });
+    expect(body[1]).toEqual({ key: "seven_day", name: "Weekly", ...never });
+  });
+
   it("answers GET /api/status with what attn status shows", async () => {
     const daemon = await start();
     expect(daemon.pageUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);

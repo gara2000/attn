@@ -30,6 +30,9 @@
 //   FAKE_AGENT_SIZE       the size of its conversation, in tokens, that it reports at the end of its turn: a reply
 //                         on the main thread whose usage adds up to it (input, cache read, cache written), followed
 //                         by a sub-agent's reply and a `<synthetic>` one, which a reader must pass over (default: none)
+//   FAKE_AGENT_LIMITS     the limits of the subscription it reports at the end of its turn, as JSON: the
+//                         `unifiedWindows` of a `rate_limit_event` line, e.g.
+//                         {"five_hour":{"utilization":0.36,"resetsAt":1797042600,"status":"allowed"}} (default: none)
 //   FAKE_AGENT_RUNS       JSON array, one entry per run in order (counted from the record file):
 //                         {"ask": "q", "askTimes": n, "askKind": "plan", "decisions": [...], "sleepMs": n, "exit": n, "size": n,
 //                          "pullRequests": ["url", ...], "notes": ["text", ...],
@@ -103,6 +106,7 @@ const plan = runs
       sleepMs: process.env.FAKE_AGENT_SLEEP_MS,
       exit: process.env.FAKE_AGENT_EXIT,
       size: process.env.FAKE_AGENT_SIZE,
+      limits: process.env.FAKE_AGENT_LIMITS ? JSON.parse(process.env.FAKE_AGENT_LIMITS) : undefined,
     };
 
 const note = (event, extra = {}) => {
@@ -318,6 +322,14 @@ if (plan.size !== undefined) {
   reply(null, "fake-model", { input_tokens: 3, cache_read_input_tokens: read, cache_creation_input_tokens: total - read - 3, output_tokens: 20 });
   reply("toolu_fake_subagent", "fake-model", { input_tokens: 5, cache_read_input_tokens: 27_000, cache_creation_input_tokens: 500, output_tokens: 10 });
   reply(null, "<synthetic>", { input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0 });
+}
+// The limits of the subscription, as Claude Code gives them several times in a run.
+if (plan.limits !== undefined) {
+  const first = Object.entries(plan.limits)[0];
+  emit({
+    type: "rate_limit_event",
+    rate_limit_info: { status: "allowed", resetsAt: first?.[1]?.resetsAt, rateLimitType: first?.[0], isUsingOverage: false, unifiedWindows: plan.limits },
+  });
 }
 if (plan.noResult) {
   note("end");

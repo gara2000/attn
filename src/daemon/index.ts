@@ -17,6 +17,7 @@ import {
   AGENT_HOME_MARKER,
   claimNextReadyTask,
   leadsToWake,
+  recordClaudeUsage,
   recordConversationSize,
   leadRenewal,
   recordRenewal,
@@ -961,6 +962,14 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         // its run ends here, and the message goes first in the next one.
         // So does the run of a task being paused.
         return !abandoned && !agent.asked && !pausing;
+      },
+      // The subscription's limits, kept as they come: what `attn usage` and the Status screen show.
+      (limits) => {
+        try {
+          recordClaudeUsage(db, limits);
+        } catch (err) {
+          say(`Task ${task.id}: could not record the Claude usage: ${(err as Error).message}`);
+        }
       },
     );
     // Stamped handed over when Claude Code echoes it, which is when the agent gets it.

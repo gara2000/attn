@@ -60,7 +60,18 @@ function onLines(child, each) {
 // What the size of a conversation is read from (readOutputLine, `size`): each assistant line of the main
 // thread says `parent_tool_use_id: null` and gives the three counts of `message.usage` as numbers.
 const shape = { replies: 0, wellFormed: 0 };
-const countReply = (m) => {
+// What the subscription's limits are read from (readOutputLine, `limits`): the `rate_limit_event` lines.
+const limitLines = { seen: 0, read: 0, keys: new Set() };
+const countReply = (m, line) => {
+  if (m.type === "rate_limit_event") {
+    limitLines.seen++;
+    const event = readOutputLine(line);
+    if (event?.kind === "limits") {
+      limitLines.read++;
+      for (const l of event.limits) limitLines.keys.add(l.key);
+    }
+    return;
+  }
   if (m.type !== "assistant" || m.message?.model === "<synthetic>") return;
   if (!("parent_tool_use_id" in m) || m.parent_tool_use_id !== null) return;
   shape.replies++;
@@ -221,8 +232,8 @@ async function pausedAndResumed() {
     },
     () => false,
   );
-  onLines(first.child, (m) => {
-    countReply(m);
+  onLines(first.child, (m, line) => {
+    countReply(m, line);
     if (m.type === "system" && m.subtype === "task_started" && t.interrupt === undefined) {
       t.interrupt = 0;
       setTimeout(() => {
@@ -242,8 +253,8 @@ async function pausedAndResumed() {
   const second = start("--resume", session);
   let reply = "";
   const again = openChannel({ input: second.child.stdin, output: second.child.stdout }, logFd, () => undefined);
-  onLines(second.child, (m) => {
-    countReply(m);
+  onLines(second.child, (m, line) => {
+    countReply(m, line);
     if (m.type === "result" && t.taken === undefined) t.orphans = true;
     if (m.type === "result" && typeof m.result === "string") reply ||= m.result;
   });
@@ -452,6 +463,11 @@ const facts = [
       five.t.firstSize > 0 &&
       five.t.secondSize > five.t.firstSize,
     `main-thread replies: ${shape.replies}, with the three counts: ${shape.wellFormed}, size at the end of the first process: ${five.t.firstSize ?? "none"}, of the resumed one: ${five.t.secondSize ?? "none"}`,
+  ],
+  [
+    "A run gives `rate_limit_event` lines whose `rate_limit_info.unifiedWindows` holds each limit of the subscription with its `utilization`, `resetsAt` and `status`, `five_hour` and `seven_day` among them (what `attn usage` shows; a login with no subscription gives none, and this fails)",
+    limitLines.seen > 0 && limitLines.read === limitLines.seen && limitLines.keys.has("five_hour") && limitLines.keys.has("seven_day"),
+    `rate_limit_event lines: ${limitLines.seen}, read: ${limitLines.read}, limits: ${[...limitLines.keys].join(", ") || "none"}`,
   ],
   [
     "A session resumed with RESUME_ARGS reads the appended text given to the resume, not its first run's (why a resumed agent reads the current routine)",

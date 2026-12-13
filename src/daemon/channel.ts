@@ -35,6 +35,11 @@
 //   its tool use's id in `parent_tool_use_id` (null on the main thread's), and a line
 //   Claude Code writes itself (`/context`'s output) has the model `<synthetic>` and no
 //   real usage (doc `Findings` of lead-optimization#218, section 4);
+// - several times in a run, a `rate_limit_event` line gives the limits of the Claude
+//   subscription the run counts against: its `rate_limit_info.unifiedWindows` holds one
+//   entry per limit (`five_hour`, `seven_day`, and on a Fable run a third,
+//   `seven_day_overage_included`), each with its `utilization` (the share used, 0 to 1),
+//   its `resetsAt` (seconds since 1970) and its `status` (seen in 25 task logs, task 216);
 // - an interrupt that arrives once the turn is over is acknowledged too, with no
 //   interrupted result: only an acknowledged one explains such a result;
 // - a line `/compact <instructions>` compacts the conversation, the summary following the
@@ -89,10 +94,23 @@ export type OutputEvent =
   | { kind: "result"; error?: string; cancelled?: true }
   | { kind: "acknowledged"; requestId: string }
   | { kind: "size"; tokens: number }
+  | { kind: "limits"; limits: LimitSeen[] }
   | { kind: "compacted"; pre: number; post: number }
   | { kind: "compactEnd"; error?: string }
   | { kind: "synthetic"; text: string }
   | undefined;
+
+/** One limit of the Claude subscription, as a `rate_limit_event` line gives it. */
+export interface LimitSeen {
+  /** Claude Code's own name for it: `five_hour`, `seven_day`, … */
+  key: string;
+  /** The share of it used, 0 to 1. */
+  used: number;
+  /** When it starts again, in seconds since 1970. */
+  resetsAt: number;
+  /** Claude Code's word for it, `allowed` while it is not reached. */
+  status: string;
+}
 
 /** How a compaction asked for with `Channel.compact` ended: the sizes before and after it, or why it failed. */
 export type Compaction = { pre: number; post: number } | { error: string };
@@ -106,7 +124,8 @@ export function compactLine(instructions: string, uuid: string): string {
  * Read one line of the agent's output. A reply of the model on the main thread
  * gives the size of the conversation, in tokens; a sub-agent's, or one of Claude
  * Code's own (`<synthetic>`), gives none. A result marked as an error carries Claude
- * Code's own account of it (a model it rejects, for one), on one line.
+ * Code's own account of it (a model it rejects, for one), on one line. A
+ * `rate_limit_event` gives the subscription's limits it names, the unreadable ones left out.
  */
 export function readOutputLine(line: string): OutputEvent {
   let parsed: unknown;
@@ -119,6 +138,7 @@ export function readOutputLine(line: string): OutputEvent {
   const m = parsed as { type?: unknown; isReplay?: unknown; uuid?: unknown; is_error?: unknown; result?: unknown; subtype?: unknown; response?: unknown; num_turns?: unknown; local_command?: unknown; compact_metadata?: unknown; origin?: { kind?: unknown } | null };
   if (m.type === "user" && m.isReplay === true && typeof m.uuid === "string") return { kind: "echo", uuid: m.uuid };
   if (m.type === "assistant") return syntheticText(parsed as { message?: unknown }) ?? sizeOf(parsed as { parent_tool_use_id?: unknown; message?: unknown });
+  if (m.type === "rate_limit_event") return limitsOf(parsed as { rate_limit_info?: unknown });
   if (m.type === "system" && m.subtype === "compact_boundary") {
     const meta = m.compact_metadata as { pre_tokens?: unknown; post_tokens?: unknown } | null | undefined;
     const count = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n >= 0 ? Math.round(n) : 0);
@@ -161,6 +181,23 @@ function sizeOf(m: { parent_tool_use_id?: unknown; message?: unknown }): OutputE
   if (!parts.every((p) => p === undefined || (typeof p === "number" && Number.isFinite(p) && p >= 0))) return undefined;
   const tokens = parts.reduce<number>((sum, p) => sum + ((p as number | undefined) ?? 0), 0);
   return tokens > 0 ? { kind: "size", tokens: Math.round(tokens) } : undefined;
+}
+
+// The limits a `rate_limit_event` names, each read alone: one that is not a share and a
+// time is left out, and a line with none says nothing.
+function limitsOf(m: { rate_limit_info?: unknown }): OutputEvent {
+  const windows = (m.rate_limit_info as { unifiedWindows?: unknown } | null | undefined)?.unifiedWindows;
+  if (typeof windows !== "object" || windows === null) return undefined;
+  const limits: LimitSeen[] = [];
+  for (const [key, value] of Object.entries(windows as Record<string, unknown>)) {
+    const w = value as { utilization?: unknown; resetsAt?: unknown; status?: unknown } | null;
+    if (typeof w !== "object" || w === null || key === "") continue;
+    const { utilization: used, resetsAt } = w;
+    if (typeof used !== "number" || !Number.isFinite(used) || used < 0) continue;
+    if (typeof resetsAt !== "number" || !Number.isFinite(resetsAt) || resetsAt <= 0) continue;
+    limits.push({ key, used, resetsAt, status: typeof w.status === "string" ? w.status : "" });
+  }
+  return limits.length > 0 ? { kind: "limits", limits } : undefined;
 }
 
 // Claude Code's own account of a failure, on one line; nothing when there is none.
@@ -215,12 +252,14 @@ export interface Channel {
  * the turn is over, the input has been closed, and later echoes are ignored. The
  * result of our own interrupt is not that one: `onInterrupted` is called instead, and
  * says whether the agent carries on with what was written; false ends the run there.
+ * `onLimits` is called at each line that gives the subscription's limits, until released.
  */
 export function openChannel(
   io: { input: Writable | null; output: Readable | null },
   logFd: number,
   onResult: (result: TurnResult) => void,
   onInterrupted: () => boolean = () => true,
+  onLimits: (limits: LimitSeen[]) => void = () => undefined,
 ): Channel {
   const { input, output } = io;
   const waiting = new Map<string, (() => void) | undefined>();
@@ -241,6 +280,10 @@ export function openChannel(
     const event = readOutputLine(line);
     if (event?.kind === "size") {
       size = event.tokens;
+      return;
+    }
+    if (event?.kind === "limits") {
+      onLimits(event.limits);
       return;
     }
     if (!open) return;

@@ -65,6 +65,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `doc add|list|show|edit|remove`
   - `config list|get|set|unset`, each with `--repo <owner/repo>` or `--project <name>` for that level
   - `stats`
+  - `usage`
   - `doctor`
   - `try`
   - `start`
@@ -106,6 +107,9 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   A Ready task never started is held, not started, until each is Done.
 - `attn try [--no-open] [--model <name>] [--skip-checks]` is `tryAttn` in `src/cli.ts`: in a git repository, the checks, the daemon if none runs, and one Ready `investigator` task whose title and text are `TRY_TASK_TITLE` and `TRY_TASK_DESCRIPTION` in `src/daemon/messages.ts`.
   `attn` alone with no database prints `WELCOME`, and opens no store.
+- `attn usage` prints the limits of the Claude subscription (`claudeUsage` in `src/core/index.ts`), which the daemon records from the `rate_limit_event` lines of its agents' output (read in `src/daemon/channel.ts`, kept by `recordClaudeUsage`).
+  The names of the limits are `CLAUDE_LIMITS` there, and nowhere else; a key it does not name is shown as it is.
+  The fake agent emits such a line when `FAKE_AGENT_LIMITS` is set.
 - `attn doctor` and the checks `start` and `daemon` run first are in `src/daemon/prerequisites.ts`; `start --skip-checks` and `daemon --skip-checks` skip them.
   `restart` runs them before it stops anything, and refuses without stopping on a blocking one; `restart --skip-checks` skips them.
   The program `attn` runs is `dist/bin.js` (`src/bin.ts`), which checks the Node version (`src/node-check.ts`) before loading `dist/cli.js`; tests run either.

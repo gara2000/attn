@@ -66,6 +66,8 @@ import {
   typeLabel,
   type TaskRef,
   flowStats,
+  claudeUsage,
+  type ClaudeLimit,
   type AskKind,
   type FlowStats,
   EmptyDescriptionError,
@@ -363,6 +365,10 @@ const USAGE = `Usage:
                                   last <n> days (default 7) went: not started,
                                   the agent, waiting on you (by kind of ask),
                                   for every project or one. It only reads
+  attn usage                    How much of your Claude subscription's limits is
+                                  used (5-hour, weekly, Fable weekly) and when
+                                  each resets, as your agents last reported it.
+                                  It only reads
   attn daemon [--max-agents <n>] [--skip-checks]
                                   Run the daemon in the foreground (until Ctrl-C)
   attn --version                Print the version and the commit it was built from
@@ -465,6 +471,26 @@ function table(rows: string[][]): string {
 }
 
 const KIND_NAMES = { plan: "plan approval", handback: "hand-back", question: "question", waiting: "waiting" } as const;
+
+const USAGE_USAGE = `Usage: attn usage\n`;
+
+/** What `attn usage` prints. */
+function usageText(limits: readonly ClaudeLimit[], now: Date = new Date()): string {
+  if (limits.every((l) => l.seenAt === null)) {
+    return "No agent has reported your Claude usage yet.\nattn reads it from its agents' output: it shows once one has run.\n";
+  }
+  const until = (iso: string) => duration(Math.max(0, new Date(iso).getTime() - now.getTime()));
+  const rows = limits.map((l) =>
+    l.used === null || l.resetsAt === null || l.seenAt === null
+      ? [l.name, "not seen yet", "", ""]
+      : [l.name, `${Math.round(l.used * 100)}%`, l.reset ? "reset since last seen" : `in ${until(l.resetsAt)}`, `${duration(Math.max(0, now.getTime() - new Date(l.seenAt).getTime()))} ago`],
+  );
+  return (
+    "Your Claude usage, as your agents last reported it:\n\n" +
+    table([["Limit", "Used", "Resets", "Last seen"], ...rows]) +
+    "\nattn reads these from its agents' output: they move only while an agent works.\n"
+  );
+}
 
 /** What `attn stats` prints. */
 function statsText(stats: FlowStats): string {
@@ -1894,6 +1920,20 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "doc") {
     return docCommand(rest, { title, file, project, task: taskOption, folder, noFolder });
+  }
+
+  if (command === "usage") {
+    if (rest.length > 0) {
+      process.stderr.write(USAGE_USAGE);
+      return 1;
+    }
+    const db = openDatabase();
+    try {
+      process.stdout.write(usageText(claudeUsage(db)));
+      return 0;
+    } finally {
+      db.close();
+    }
   }
 
   if (command === "stats") {

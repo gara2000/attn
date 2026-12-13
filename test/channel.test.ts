@@ -98,6 +98,49 @@ describe("channel", () => {
     expect(readOutputLine(JSON.stringify({ type: "assistant", message: { model: "m", usage } }))).toBeUndefined();
   });
 
+  it("reads the limits of the subscription from a rate_limit_event line, each alone, and nothing from one without any", () => {
+    // A line of task 216's own log, its ids left out.
+    const line =
+      '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1797042600,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"out_of_credits","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.36,"resetsAt":1797042600,"status":"allowed"},"seven_day":{"utilization":0.08,"resetsAt":1797530400,"status":"allowed"},"seven_day_overage_included":{"utilization":0.07,"resetsAt":1797530400,"status":"allowed"}}},"uuid":"u","session_id":"s"}';
+    expect(readOutputLine(line)).toEqual({
+      kind: "limits",
+      limits: [
+        { key: "five_hour", used: 0.36, resetsAt: 1797042600, status: "allowed" },
+        { key: "seven_day", used: 0.08, resetsAt: 1797530400, status: "allowed" },
+        { key: "seven_day_overage_included", used: 0.07, resetsAt: 1797530400, status: "allowed" },
+      ],
+    });
+    const event = (unifiedWindows: unknown) => JSON.stringify({ type: "rate_limit_event", rate_limit_info: { unifiedWindows } });
+    // One that cannot be read is left out, the others kept.
+    expect(readOutputLine(event({ five_hour: { utilization: "0.3", resetsAt: 1 }, seven_day: { utilization: 1.2, resetsAt: 1797530400 }, other: null, late: { utilization: 0.1 } }))).toEqual({
+      kind: "limits",
+      limits: [{ key: "seven_day", used: 1.2, resetsAt: 1797530400, status: "" }],
+    });
+    expect(readOutputLine(event({}))).toBeUndefined();
+    expect(readOutputLine(event(undefined))).toBeUndefined();
+    expect(readOutputLine('{"type":"rate_limit_event"}')).toBeUndefined();
+    expect(readOutputLine('{"type":"rate_limit_event","rate_limit_info":null}')).toBeUndefined();
+  });
+
+  it("gives the limits at each line that has them, after the result too, and none once released", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const seen: number[] = [];
+    const channel = openChannel({ input, output }, logFd, () => undefined, undefined, (limits) => seen.push(...limits.map((l) => l.used)));
+    const event = (used: number) =>
+      JSON.stringify({ type: "rate_limit_event", rate_limit_info: { unifiedWindows: { five_hour: { utilization: used, resetsAt: 1797042600, status: "allowed" } } } }) + "\n";
+    const says = async (text: string) => {
+      output.write(text);
+      await new Promise((r) => setTimeout(r, 5));
+    };
+    await says(event(0.1) + event(0.2));
+    await says('{"type":"result","subtype":"success","is_error":false,"result":"done"}\n' + event(0.3));
+    expect(seen).toEqual([0.1, 0.2, 0.3]);
+    channel.release();
+    await says(event(0.4));
+    expect(seen).toEqual([0.1, 0.2, 0.3]);
+  });
+
   it("keeps the size at the last reply of the main thread, even read after the result", async () => {
     const { channel, says } = open();
     const reply = (parent: string | null, model: string, tokens: number) =>

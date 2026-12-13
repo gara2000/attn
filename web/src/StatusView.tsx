@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { statusQuery, type StatusResponse } from "./api.js";
+import { statusQuery, usageQuery, type StatusResponse, type UsageResponse } from "./api.js";
 
 const since = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -55,9 +55,64 @@ export function Status({ status }: { status: StatusResponse }) {
   );
 }
 
+/** What `attn usage` shows, from the data given: each limit of the Claude subscription, its share used, when it resets, when it was last seen. */
+export function Usage({ usage }: { usage: UsageResponse }) {
+  if (usage.every((l) => l.seenAt === null)) {
+    return <p className="text-slate-500">No agent has reported your Claude usage yet. It shows once one has run.</p>;
+  }
+  return (
+    <>
+      <ul aria-label="Claude usage" className="max-w-xl space-y-3">
+        {usage.map((l) => {
+          const percent = l.used === null ? null : Math.round(l.used * 100);
+          return (
+            <li key={l.key} data-limit={l.key}>
+              <div className="flex justify-between gap-4">
+                <span>{l.name}</span>
+                <span className={percent === null ? "text-slate-500" : "font-mono"}>{percent === null ? "not seen yet" : `${percent}%`}</span>
+              </div>
+              {percent !== null && l.resetsAt !== null && l.seenAt !== null ? (
+                <>
+                  <div
+                    role="progressbar"
+                    aria-label={`${l.name} used`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.min(100, percent)}
+                    className="mt-1 h-2 overflow-hidden rounded bg-slate-200"
+                  >
+                    <div
+                      className={`h-full ${percent >= 90 ? "bg-red-600" : percent >= 70 ? "bg-amber-500" : "bg-slate-600"}`}
+                      style={{ width: `${Math.min(100, percent)}%` }}
+                    />
+                  </div>
+                  <p className="mt-1 text-sm text-slate-500">
+                    {l.reset ? (
+                      "Reset since last seen"
+                    ) : (
+                      <>
+                        Resets <time dateTime={l.resetsAt}>{since(l.resetsAt)}</time>
+                      </>
+                    )}
+                    , last seen <time dateTime={l.seenAt}>{since(l.seenAt)}</time>
+                  </p>
+                </>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="mt-3 max-w-xl text-sm text-slate-500">
+        Read from your agents' output: the numbers move only while an agent works.
+      </p>
+    </>
+  );
+}
+
 /** The Status screen: fetches the status and shows it. */
 export function StatusView() {
   const { data, error } = useQuery(statusQuery);
+  const usage = useQuery(usageQuery);
   return (
     <section>
       <h1 className="mb-4 text-xl font-semibold">Status</h1>
@@ -68,6 +123,12 @@ export function StatusView() {
       ) : (
         <p className="text-slate-500">Loading…</p>
       )}
+      {usage.data !== undefined ? (
+        <>
+          <h2 className="mt-8 mb-3 text-lg font-semibold">Claude usage</h2>
+          <Usage usage={usage.data} />
+        </>
+      ) : null}
     </section>
   );
 }

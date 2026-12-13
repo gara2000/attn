@@ -491,6 +491,16 @@ const MIGRATIONS: string[] = [
   // and it will be renewed. Both NULL until then, and always for the other types.
   `ALTER TABLE tasks ADD COLUMN conversation_tokens INTEGER CHECK (conversation_tokens IS NULL OR conversation_tokens >= 0);
    ALTER TABLE tasks ADD COLUMN limit_told_at TEXT`,
+  // The limits of the Claude subscription (task 216), one row each, as the agents'
+  // output last gave them (src/daemon/channel.ts): Claude Code's own key for the limit,
+  // the share of it used (0 to 1), when it starts again and when it was last seen.
+  `CREATE TABLE claude_usage (
+     key       TEXT PRIMARY KEY CHECK (length(key) > 0),
+     used      REAL NOT NULL CHECK (used >= 0),
+     resets_at TEXT NOT NULL,
+     status    TEXT NOT NULL,
+     seen_at   TEXT NOT NULL
+   )`,
 ];
 
 /**
@@ -5070,5 +5080,75 @@ export function removeDoc(db: DatabaseSync, id: number): Doc {
     const doc = getDoc(db, id);
     db.prepare("DELETE FROM docs WHERE id = ?").run(id);
     return doc;
+  });
+}
+
+/**
+ * The limits of the Claude subscription attn knows by name, in the order they are
+ * shown, by Claude Code's key for each. `seven_day_overage_included` is given by Fable
+ * runs alone, which is why it is read as Fable's weekly limit (task 216): Claude Code
+ * documents none of these keys. A limit with another key is shown under that key.
+ */
+export const CLAUDE_LIMITS: readonly { key: string; name: string }[] = [
+  { key: "five_hour", name: "5-hour" },
+  { key: "seven_day", name: "Weekly" },
+  { key: "seven_day_overage_included", name: "Fable weekly" },
+];
+
+/** One limit of the Claude subscription, as it is shown. */
+export interface ClaudeLimit {
+  /** Claude Code's key for it. */
+  key: string;
+  /** Its name: one of `CLAUDE_LIMITS`, else the key. */
+  name: string;
+  /** The share of it used, 0 to 1 (more when over); 0 once `reset`; null when no agent ever reported it. */
+  used: number | null;
+  /** When it starts again, as an ISO timestamp, as last seen; null when never seen. */
+  resetsAt: string | null;
+  /** When an agent last reported it, as an ISO timestamp; null when never. */
+  seenAt: string | null;
+  /** True when `resetsAt` has passed: it started again since it was last seen, and nothing is known of it since. */
+  reset: boolean;
+}
+
+/**
+ * Keep the limits one line of an agent's output gave (read by src/daemon/channel.ts):
+ * each replaces what was known of that limit, the others are left as they are.
+ */
+export function recordClaudeUsage(
+  db: DatabaseSync,
+  limits: readonly { key: string; used: number; resetsAt: number; status: string }[],
+  now: Date = new Date(),
+): void {
+  const write = db.prepare(
+    `INSERT INTO claude_usage (key, used, resets_at, status, seen_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (key) DO UPDATE SET used = excluded.used, resets_at = excluded.resets_at, status = excluded.status, seen_at = excluded.seen_at`,
+  );
+  for (const l of limits) {
+    const resets = new Date(l.resetsAt * 1000);
+    if (l.key === "" || !Number.isFinite(l.used) || l.used < 0 || Number.isNaN(resets.getTime())) continue;
+    write.run(l.key, l.used, resets.toISOString(), l.status, now.toISOString());
+  }
+}
+
+/**
+ * The limits of the Claude subscription as the agents last reported them: the named
+ * ones first, seen or not, then any other seen, by key. It only reads.
+ */
+export function claudeUsage(db: DatabaseSync, now: Date = new Date()): ClaudeLimit[] {
+  const rows = db.prepare("SELECT key, used, resets_at, seen_at FROM claude_usage ORDER BY key").all() as unknown as {
+    key: string;
+    used: number;
+    resets_at: string;
+    seen_at: string;
+  }[];
+  const seen = new Map(rows.map((r) => [r.key, r]));
+  const named = new Set(CLAUDE_LIMITS.map((l) => l.key));
+  const all = [...CLAUDE_LIMITS, ...rows.filter((r) => !named.has(r.key)).map((r) => ({ key: r.key, name: r.key }))];
+  return all.map(({ key, name }) => {
+    const row = seen.get(key);
+    if (row === undefined) return { key, name, used: null, resetsAt: null, seenAt: null, reset: false };
+    const reset = new Date(row.resets_at).getTime() <= now.getTime();
+    return { key, name, used: reset ? 0 : row.used, resetsAt: row.resets_at, seenAt: row.seen_at, reset };
   });
 }

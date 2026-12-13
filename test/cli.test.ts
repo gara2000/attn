@@ -129,7 +129,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 39; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 40; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
@@ -2769,6 +2769,39 @@ describe("task watch", () => {
     expect(await exited).toBe(0);
     expect(out).toContain("last words");
     expect(out).toContain(`Task ${id} is failed.`);
+  });
+});
+
+describe("usage", () => {
+  const t = (minutes: number) => `strftime('%Y-%m-%dT%H:%M:%fZ','now','${minutes} minutes')`;
+
+  it("says that no agent has reported the usage yet, on a store with none", () => {
+    expect(run("usage")).toEqual({
+      code: 0,
+      err: "",
+      out: "No agent has reported your Claude usage yet.\nattn reads it from its agents' output: it shows once one has run.\n",
+    });
+  });
+
+  it("prints each limit's share used, when it resets and when it was last seen, with no daemon running", () => {
+    sql(
+      `INSERT INTO claude_usage (key, used, resets_at, status, seen_at) VALUES
+         ('five_hour', 0.36, ${t(125)}, 'allowed', ${t(-3)}),
+         ('seven_day', 0.084, ${t(-10)}, 'allowed', ${t(-2 * 1440 - 60)})`,
+    );
+    const r = run("usage");
+    expect(r).toMatchObject({ code: 0, err: "" });
+    const lines = r.out.split("\n");
+    expect(lines[0]).toBe("Your Claude usage, as your agents last reported it:");
+    expect(lines[2]).toMatch(/^Limit {9}Used {10}Resets {17}Last seen$/);
+    expect(lines[3]).toMatch(/^5-hour {8}36% {11}in 2 h [45] min {11}3 min ago$/);
+    expect(lines[4]).toMatch(/^Weekly {8}0% {12}reset since last seen {2}2 d 1 h ago$/);
+    expect(lines[5]).toBe("Fable weekly  not seen yet");
+    expect(lines[7]).toBe("attn reads these from its agents' output: they move only while an agent works.");
+  });
+
+  it("takes no argument", () => {
+    expect(run("usage", "now")).toEqual({ code: 1, out: "", err: "Usage: attn usage\n" });
   });
 });
 
