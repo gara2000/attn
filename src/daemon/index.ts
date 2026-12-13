@@ -1556,8 +1556,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
 
   // Wake each lead that waits for its slices and has one that asked (ADR 0010, decision
   // 10): its `waiting` ask is answered with the events, and the claim below resumes it.
+  // Not while its agent has not exited: its size is kept at its run's end, and the wake
+  // compares it with its limit (task 238); the claim would wait for that exit anyway.
   function wakeLeads(): void {
     for (const id of leadsToWake(db)) {
+      if (agents.has(id)) continue;
       const woken = wakeLead(db, id, leadWakeAnswer, conversationLimitLine);
       if (woken !== undefined) say(`Task ${id}: woken with ${woken.events.length} event(s) of its slices (ask ${woken.label})`);
       if (woken?.limit !== undefined) say(`Task ${id}: its conversation, ${woken.limit.tokens} tokens, is over its limit of ${woken.limit.limit}: told so`);
