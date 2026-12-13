@@ -1418,6 +1418,7 @@ Waiting on you includes time paused and time Failed before a retry.
 
 attn is under the MIT licence: you may use, copy, change, merge, publish, distribute, sublicense and sell it, provided the copyright and licence notice are kept with it.
 The full text is in [LICENSE](LICENSE).
+To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md): open an issue first, and sign off each commit (`git commit -s`).
 
 ## More
 
