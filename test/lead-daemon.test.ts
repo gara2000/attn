@@ -109,10 +109,10 @@ const notifications = (): string[][] => jsonLines<string[]>(notified);
 const said = (text: string) => () => lines.some((l) => l.includes(text));
 
 // One agent at a time, so the runs come in a known order. Task 1 is the lead, task 2 its slice.
-async function start(runs: object[], pullRequestCheckMs = 60_000): Promise<void> {
+async function start(runs: object[], pullRequestCheckMs = 60_000, maxAgents = 1): Promise<void> {
   process.env.FAKE_AGENT_RUNS = JSON.stringify(runs);
   inDb((db) => createTask(db, "lead the tags", work, "lead"));
-  const started = await startDaemon({ pollMs: 20, pullRequestCheckMs, print: (l) => lines.push(l), maxAgents: 1, noAskRetries: 0 });
+  const started = await startDaemon({ pollMs: 20, pullRequestCheckMs, print: (l) => lines.push(l), maxAgents, noAskRetries: 0 });
   if ("alreadyRunning" in started) throw new Error("daemon already running");
   daemon = started.daemon;
 }
@@ -289,6 +289,32 @@ describe("a lead at its conversation's limit, with the daemon (task 223)", () =>
     expect(session(3)).toBeDefined();
     expect(session(5)).toBe(session(3));
     await until(() => JSON.stringify(kept()) === JSON.stringify([{ id: 1, tokens: 66_000 }, { id: 2, tokens: null }]), "the lead's size after run 5");
+  });
+});
+
+describe("a lead woken while its last run has not ended (task 238)", () => {
+  it("is woken only once that run has ended, so it is told the size that run reached", async () => {
+    inDb((db) => setSetting(db, "lead.conversation-limit", "50000", { level: "user" }));
+    // The lead closes its first slice, which frees the second: an event that wakes it,
+    // there before its `waiting` ask, made while its process has not exited yet.
+    await start([
+      {
+        calls: [
+          { name: "create_task", arguments: { title: "First", description: "one", type: "investigator" } },
+          { name: "create_task", arguments: { title: "Second", description: "two", type: "investigator", depends_on: [2] } },
+          { name: "close_task", arguments: { task: 2 } },
+        ],
+        ask: "waiting for #2",
+        askKind: "waiting",
+        sleepMs: 1000,
+        size: 60_000,
+      },
+      { calls: [{ name: "ready_task", arguments: { task: 3 } }], ask: "waiting for #3", askKind: "waiting" },
+      { sleepMs: 60_000 }, // the second slice, at work
+    ]);
+    await until(ended(2), "the lead to be woken", 2);
+    expect(promptOf(2)).toContain(conversationLimitParagraph({ tokens: 60_000, limit: 50_000 }));
+    expect(lines.some((l) => l.includes("Task 1: its conversation, 60000 tokens, is over its limit of 50000: told so"))).toBe(true);
   });
 });
 
