@@ -10,8 +10,8 @@ export type AttachmentKind = (typeof ATTACHMENT_KINDS)[number];
 
 /** The largest picture, in bytes: 5 MB, decimal (decision 5, m9). */
 export const MAX_PICTURE_BYTES = 5_000_000;
-/** The largest PDF, in bytes: 20 MB, decimal. */
-export const MAX_PDF_BYTES = 20_000_000;
+/** The largest PDF, in bytes: 10 MB, decimal (decision 5 as amended after S1: the Read tool refuses about 18.9 MB). */
+export const MAX_PDF_BYTES = 10_000_000;
 /** How many attachments one entry carries at most. */
 export const MAX_ATTACHMENTS = 5;
 /** The longest name kept for an attachment, in characters. */

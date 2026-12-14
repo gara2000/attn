@@ -1,6 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import {
   closeSync,
+  constants as fsConstants,
+  copyFileSync,
+  existsSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -71,6 +74,8 @@ import {
   type ClaimedTask,
   type PullRequest,
   type KeptMessage,
+  attachmentPath,
+  listAttachments,
   type Task,
   taskType,
   settingValue,
@@ -106,9 +111,9 @@ import {
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatus } from "./github.js";
 import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, settingsText } from "./confinement.js";
-import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
+import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type MessageContent, type Picture, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
-import { CONFINED_LINE, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
+import { CONFINED_LINE, attachedPdfLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import { askTitle, createNotifier, notifySettings, dismissalTitle, failureTitle } from "./notify.js";
@@ -788,7 +793,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           resume !== undefined
             ? resume.answeredBy !== null
               ? leadAnswerPrompt(resume.question, resume.answer, resume.answeredBy)
-              : resumePrompt(resume.question, resume.answer)
+              : withAttachments(task.id, resume.answerId, resume.answer, (answer) => resumePrompt(resume.question, answer))
             : !retry
               ? confinement !== undefined
                 ? [...first, CONFINED_LINE, ...(confinement.subdirectory !== undefined ? [subdirectoryLine(confinement.subdirectory)] : [])].join("\n\n")
@@ -808,6 +813,67 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
 
   // The agent's own home, a throwaway directory (see run).
   const agentHomeOf = (id: number) => join(home, "runs", `task-${id}.home`);
+  // Where the PDFs the developer attached are copied for the agent's Read tool, in its own
+  // home: the one directory of it a confined run's file tools are opened on (--add-dir).
+  const attachmentsHomeOf = (id: number) => join(agentHomeOf(id), "attachments");
+  const pdfCopyOf = (taskId: number, attachmentId: number) => join(attachmentsHomeOf(taskId), `${attachmentId}.pdf`);
+
+  // Copy every PDF of the task's conversation not yet in the agent's home there, so that a
+  // path named in any run opens in this one. A file that cannot be copied is passed over:
+  // the line of the entry that carries it says so (withAttachments).
+  function copyPdfs(taskId: number): void {
+    for (const attachments of listAttachments(db, taskId).values()) {
+      for (const a of attachments) {
+        if (a.kind !== "application/pdf") continue;
+        const copy = pdfCopyOf(taskId, a.id);
+        if (existsSync(copy)) continue;
+        try {
+          mkdirSync(attachmentsHomeOf(taskId), { recursive: true });
+          copyFileSync(attachmentPath(db, a.id), copy, fsConstants.COPYFILE_FICLONE);
+        } catch {
+          // Missing behind its row, or the disk refused: the entry's line says it could not be read.
+        }
+      }
+    }
+  }
+
+  /**
+   * What an entry gives its agent (decision 2 of media-support#128 as applied): its text,
+   * framed by `frame`, with a line after the body for each PDF (its copy's path) and each
+   * file that cannot be read, then its pictures, in order, in the message itself. An entry
+   * without attachments gives exactly `frame(body)`.
+   */
+  function withAttachments(taskId: number, entryId: number, body: string, frame: (body: string) => string): MessageContent {
+    const attachments = listAttachments(db, taskId).get(entryId) ?? [];
+    if (attachments.length === 0) return frame(body);
+    const lines: string[] = [];
+    const pictures: Picture[] = [];
+    for (const a of attachments) {
+      if (a.kind === "application/pdf") {
+        const copy = pdfCopyOf(taskId, a.id);
+        lines.push(existsSync(copy) || existsSync(attachmentPath(db, a.id)) ? attachedPdfLine(a.name, copy) : unreadableAttachmentLine(a.name));
+        continue;
+      }
+      try {
+        pictures.push({ kind: a.kind, data: readFileSync(attachmentPath(db, a.id)) });
+      } catch {
+        lines.push(unreadableAttachmentLine(a.name));
+      }
+    }
+    return [frame(lines.length > 0 ? `${body}\n\n${lines.join("\n")}` : body), ...pictures];
+  }
+
+  // Message contents joined into one, as texts are joined with a blank line between them:
+  // the blank line goes only between two texts, never after a picture.
+  function joinContents(contents: readonly MessageContent[]): MessageContent {
+    const parts: (string | Picture)[] = [];
+    for (const content of contents) {
+      if (content === "") continue;
+      if (typeof parts.at(-1) === "string") parts.push("\n\n");
+      parts.push(...(typeof content === "string" ? [content] : content));
+    }
+    return parts.every((p) => typeof p === "string") ? parts.join("") : parts;
+  }
 
   /** A confined run's `--settings` string, checked, and the token gh gets in it, when gh is logged in. */
   interface Confinement {
@@ -831,7 +897,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     /** It continues an existing session, rather than starting one. */
     continues: boolean;
     /** What its first line, the prompt, starts with; empty when it is only messages. */
-    opening: string;
+    opening: MessageContent;
     /** The developer's messages in that same line, handed over when it is taken. */
     inPrompt: readonly KeptMessage[];
     /** The developer's messages written after the prompt. */
@@ -844,13 +910,12 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
 
   // A message as the agent gets it when its action is stopped for one that is urgent,
   // or when its run starts with it.
-  const cutInText = (m: KeptMessage) =>
-    m.resumes ? pauseMessage(m.body) : m.urgent ? urgentMessage(m.body) : contextMessage(m.body);
+  const cutInText = (task: number, m: KeptMessage) =>
+    withAttachments(task, m.id, m.body, m.resumes ? pauseMessage : m.urgent ? urgentMessage : contextMessage);
 
   function run({ task, dir, place, model, sessionId, continues, opening, inPrompt, kept, confinement, renewal }: Run): void {
     const { cwd } = place;
     const { resume } = task;
-    const prompt = [opening, ...inPrompt.map(cutInText)].filter((t) => t !== "").join("\n\n");
     const logPath = join(home, "logs", `task-${task.id}.log`);
     const logFd = openSync(logPath, "a");
     const token = endpoint.issueToken(task.id);
@@ -869,7 +934,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     );
     const args = ["-p", ...CHANNEL_ARGS, "--dangerously-skip-permissions"];
     // Confined (ADR 0013): the sandbox's settings, on every run, resumed ones included, and only attn's tools.
-    if (confinement !== undefined) args.push("--settings", confinement.settings, "--strict-mcp-config");
+    // The file tools are opened on the attachments' directory of its own home alone, where the
+    // PDFs the developer attached are copied (decision 2 of media-support#128 as applied).
+    if (confinement !== undefined) args.push("--settings", confinement.settings, "--strict-mcp-config", "--add-dir", attachmentsHomeOf(task.id));
     if (model) args.push("--model", model);
     // Its type's routine as it is at this run.
     args.push("--append-system-prompt", agentInstructions(task.type, place.branch, place.worktree), "--mcp-config", mcpConfig);
@@ -883,6 +950,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     rmSync(agentHome, { recursive: true, force: true });
     mkdirSync(join(agentHome, "daemons"), { recursive: true });
     writeFileSync(join(agentHome, AGENT_HOME_MARKER), "An agent's home: use the MCP tools, not the attn command.\n");
+    mkdirSync(attachmentsHomeOf(task.id), { recursive: true });
+    copyPdfs(task.id);
+    const prompt = joinContents([opening, ...inPrompt.map((m) => cutInText(task.id, m))]);
     const agentEnv: Record<string, string> = {
       HOME: agentHome,
       DAEMONS_DIR: join(agentHome, "daemons"),
@@ -979,7 +1049,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       for (const _ of messages) say(`Task ${task.id}: message handed to its agent`);
     };
     let promptTaken = false;
-    const sendPrompt = (text: string) =>
+    const sendPrompt = (text: MessageContent) =>
       channel.send(text, () => {
         if (!abandoned) promptTaken = true;
         handedOver(inPrompt);
@@ -998,7 +1068,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         } else {
           recordRenewal(db, task.id, outcome.post, renewedLine(outcome));
           say(`Task ${task.id}: its conversation was renewed, from ${outcome.pre} tokens to ${outcome.post}`);
-          sendPrompt(`${renewedParagraph(renewal.brief)}\n\n${prompt}`);
+          sendPrompt(joinContents([renewedParagraph(renewal.brief), prompt]));
         }
         announce();
       });
@@ -1007,11 +1077,13 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     const told = new Set<number>(inPrompt.map((m) => m.id));
     const tell = (message: KeptMessage) => {
       if (abandoned) return;
-      if (channel.send(contextMessage(message.body), () => handedOver([message]))) told.add(message.id);
+      copyPdfs(task.id);
+      if (channel.send(withAttachments(task.id, message.id, message.body, contextMessage), () => handedOver([message]))) told.add(message.id);
     };
     const cutIn = (messages: readonly KeptMessage[]) => {
       if (abandoned) return;
-      if (!channel.cutIn(messages.map((m) => ({ text: cutInText(m), taken: () => handedOver([m]) })))) return;
+      copyPdfs(task.id);
+      if (!channel.cutIn(messages.map((m) => ({ text: cutInText(task.id, m), taken: () => handedOver([m]) })))) return;
       for (const m of messages) told.add(m.id);
       say(`Task ${task.id}: its action is being stopped for an urgent message`);
       awaitInterrupt();

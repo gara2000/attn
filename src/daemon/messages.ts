@@ -348,3 +348,16 @@ export function setupFailed(
   const out = result.lastLines === "" ? ", with no output" : `: ${result.lastLines.split("\n").map((l) => l.trim()).filter((l) => l !== "").join(" | ")}`;
   return `set-up command ${how} (${command})${out}`;
 }
+
+// The line after an entry's text naming a PDF the developer attached, copied into the agent's
+// own home, where its Read tool opens it (decision 2 of media-support#128 as applied): a PDF
+// travels as a file, never in the message.
+export function attachedPdfLine(name: string, path: string): string {
+  return `Attached PDF "${name}": open it with your Read tool at ${path}`;
+}
+
+// The line after an entry's text naming an attachment whose file could not be read: the text
+// is delivered without it.
+export function unreadableAttachmentLine(name: string): string {
+  return `Attached "${name}" could not be read: its file is missing, so it is not given to you.`;
+}

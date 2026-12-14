@@ -31,6 +31,7 @@ import {
   recordWorktree,
   getTask,
   type SettingPlace,
+  attachmentsDir,
 } from "../src/core/index.js";
 import { permissionsText, taskPermissions } from "../src/core/settings.js";
 import { NO_ASK_RETRIES, SANDBOX_UNAVAILABLE_REASON, startDaemon, type Daemon } from "../src/daemon/index.js";
@@ -65,6 +66,8 @@ import {
   PLAN_NEEDS_APPROVAL,
   subdirectoryLine,
   baseBranchLine,
+  attachedPdfLine,
+  unreadableAttachmentLine,
 } from "../src/daemon/messages.js";
 
 const LIMIT_MS = 30 * 60_000;
@@ -182,12 +185,21 @@ interface AgentRecord {
   settings?: unknown;
   /** On "start": its GH_TOKEN, or null. */
   ghToken?: string | null;
+  /** On "prompt", "message" and "late", when the line carried pictures: the blocks' types in order, and each picture's type and size. */
+  blocks?: string[];
+  pictures?: { mediaType: string; bytes: number }[];
+  /** On "prompt", "message" and "late": the PDFs copied into the agent's home when it took the line, if any. */
+  attachments?: string[];
   /** On "start": the package tools' cache variables, each or null. */
   caches?: Record<string, string | null>;
   nodeEnvProxy?: string | null;
 }
-// A picture attached to a message: until slice S4 the agent is given the message's text alone.
+// A picture attached to a message, given to the agent in the line itself (S4 of media-support#128), and a PDF, copied into its home.
 const ATTACHED = [{ name: "shot.png", content: Buffer.from("89504e470d0a1a0a0000000d49484452", "hex") }];
+const PDF = { name: "spec.pdf", content: Buffer.from("%PDF-1.4\n% a fake PDF\n") };
+const PICTURE_SEEN = { blocks: ["text", "image"], pictures: [{ mediaType: "image/png", bytes: 16 }] };
+// Where the daemon copies attachment `id`, a PDF, for task `task`'s agent.
+const pdfCopy = (task: number, id: number) => join(home, "runs", `task-${task}.home`, "attachments", `${id}.pdf`);
 const records = (): AgentRecord[] => {
   if (!existsSync(record)) return [];
   // A line the agent is still writing is not there yet: the next read has it.
@@ -470,7 +482,7 @@ describe("daemon", () => {
     const { env, home: held } = records()[0]!;
     const agentHome = join(home, "runs", "task-1.home");
     expect(env!.ATTN_HOME).toBe(agentHome);
-    expect(held).toEqual([".attn-agent-home", "daemons"]);
+    expect(held).toEqual([".attn-agent-home", "attachments", "daemons"]);
     expect(env!.ATTN_DAEMONS_DIR).toBe(join(agentHome, "daemons"));
     expect(env!.ATTN_PORT).toBe("0");
     expect(env!.ATTN_NOTIFY).toBe("off");
@@ -578,16 +590,36 @@ describe("daemon resume", () => {
     );
   });
 
-  it("resumes with the answer's text alone when it carries attachments: the agent is not given them yet (S4)", async () => {
-    runs({ ask: "apples or pears?" }, { ask: "done" });
+  it("resumes with the answer's picture in the line and its PDF copied into the agent's home, named in the text, and copied again at a later run", async () => {
+    runs({ ask: "apples or pears?" }, { ask: "and now?" }, { ask: "done" });
     addTask("ask about fruit");
     await start();
     await until(waitingOn(1, 1), "task 1 to wait on ask 1");
     const db = openDatabase();
-    tellTask(db, 1, "pears", { attachments: ATTACHED });
+    tellTask(db, 1, "pears", { attachments: [...ATTACHED, PDF] });
     db.close();
     await until(waitingOn(1, 2), "task 1 to wait on ask 2");
-    expect(starts()[1]!.prompt).toBe(resumePrompt("apples or pears?", "pears"));
+    const prompts = () => records().filter((r) => r.event === "prompt");
+    expect(prompts()[1]).toMatchObject({
+      text: resumePrompt("apples or pears?", `pears\n\n${attachedPdfLine("spec.pdf", pdfCopy(1, 2))}`),
+      ...PICTURE_SEEN,
+      attachments: ["2.pdf"],
+    });
+    // The answer is stamped delivered as an answer without attachments is.
+    const answerOf = () => {
+      const db = openDatabase();
+      const found = listConversation(db, 1).find((m) => m.answers !== null)!;
+      db.close();
+      return found;
+    };
+    expect(answerOf().deliveredAt).not.toBeNull();
+    const later = openDatabase();
+    tellTask(later, 1, "later");
+    later.close();
+    await until(waitingOn(1, 3), "task 1 to wait on ask 3");
+    // The run home was emptied and made again: the path named in the earlier run opens in this one.
+    expect(prompts()[2]).toMatchObject({ text: resumePrompt("and now?", "later"), attachments: ["2.pdf"] });
+    expect(prompts()[2]!.pictures).toBeUndefined();
   });
 
   it("resumes the same session with the question and answer as the prompt", async () => {
@@ -3755,15 +3787,49 @@ describe("daemon open channel", () => {
     expect(first!.messages).toEqual([]);
   });
 
-  it("hands a message with attachments to the agent as its text alone, byte for byte as without them", async () => {
+  it("hands a message with a picture and a PDF to the working agent: the picture in the line, the PDF copied and named, marked on the echo", async () => {
     runs({ awaitLine: true, sleepMs: 600, ask: "q" });
     addTask("x");
     await start();
     await until(() => starts().length === 1, "the agent to start");
-    withDb((db) => tellTask(db, 1, "also this", { attachments: ATTACHED }));
+    withDb((db) => tellTask(db, 1, "also this", { attachments: [...ATTACHED, PDF] }));
     await until(waitingOn(1, 1), "the ask");
     await until(handedOver(1), "the message to be marked");
-    expect(starts()[0]!.messages).toEqual([contextMessage("also this")]);
+    expect(records().filter((r) => r.event === "message")).toMatchObject([
+      { text: contextMessage(`also this\n\n${attachedPdfLine("spec.pdf", pdfCopy(1, 2))}`), ...PICTURE_SEEN, attachments: ["2.pdf"] },
+    ]);
+  });
+
+  it("gives a message without attachments exactly as before: one text block, nothing copied", async () => {
+    runs({ awaitLine: true, sleepMs: 600, ask: "q" });
+    addTask("x");
+    await start();
+    await until(() => starts().length === 1, "the agent to start");
+    withDb((db) => tellTask(db, 1, "also this"));
+    await until(waitingOn(1, 1), "the ask");
+    await until(handedOver(1), "the message to be marked");
+    const [taken] = records().filter((r) => r.event === "message");
+    expect(taken).toMatchObject({ text: contextMessage("also this") });
+    expect(taken!.blocks).toBeUndefined();
+    expect(taken!.attachments).toBeUndefined();
+  });
+
+  it("delivers the text of a message whose files are missing, with a line for each, and the run goes on", async () => {
+    runs({ ask: "q" });
+    addTask("x");
+    withDb((db) => {
+      tellTask(db, 1, "look at these", { attachments: [...ATTACHED, PDF] });
+      rmSync(attachmentsDir(db), { recursive: true, force: true });
+    });
+    await start();
+    await until(waitingOn(1, 1), "the ask");
+    await until(handedOver(1), "the message to be marked");
+    const [taken] = records().filter((r) => r.event === "message");
+    expect(taken).toMatchObject({
+      text: contextMessage(`look at these\n\n${unreadableAttachmentLine("shot.png")}\n${unreadableAttachmentLine("spec.pdf")}`),
+    });
+    expect(taken!.pictures).toBeUndefined();
+    expect(stateOf(1)).toMatchObject({ state: "attention", failureReason: null });
   });
 
   it("hands a message told during a run to that run's agent, and marks it on the echo", async () => {
@@ -3960,12 +4026,14 @@ describe("daemon cutting in", () => {
     await until(() => starts()[0]?.prompt !== undefined, "the agent to take its prompt");
   };
 
-  it("hands an urgent message with attachments as its text alone", async () => {
+  it("hands an urgent message with its picture in the line and its PDF copied and named", async () => {
     runs({ sleepMs: 30_000, sleepAfterMs: 300, askAfter: "done" });
     await begin();
-    withDb((db) => tellTask(db, 1, "do this instead", { now: true, attachments: ATTACHED }));
+    withDb((db) => tellTask(db, 1, "do this instead", { now: true, attachments: [...ATTACHED, PDF] }));
     await until(handedOver, "the message to be handed over");
-    expect(told().map((r) => r.text)).toEqual([urgentMessage("do this instead")]);
+    expect(told()).toMatchObject([
+      { text: urgentMessage(`do this instead\n\n${attachedPdfLine("spec.pdf", pdfCopy(1, 2))}`), ...PICTURE_SEEN, attachments: ["2.pdf"] },
+    ]);
     await until(asked(1), "the ask");
     await until(runsOver, "the run to end");
   });
@@ -4268,6 +4336,29 @@ describe("daemon pausing", () => {
     tell("go on");
     await until(asked(1), "the ask");
     expect(starts()[1]!.prompt).toBe(`${contextMessage("hurry")}\n\n${pauseMessage("go on")}`);
+    neverFailed();
+  });
+
+  it("gives several messages in the line that resumes it each with its own pictures, in the entries' order", async () => {
+    runs({ sleepMs: 30_000 }, { ask: "done" });
+    await begin();
+    // The pause first, so that the daemon never hands the first message to the agent it stops.
+    withDb((db) => {
+      db.exec("UPDATE tasks SET pause_requested_at = '2026-12-01T00:00:00.000Z' WHERE id = 1");
+      tellTask(db, 1, "hurry", { attachments: ATTACHED });
+    });
+    await until(paused, "the pause");
+    withDb((db) => tellTask(db, 1, "go on", { attachments: [{ name: "two.gif", content: Buffer.from("GIF89a-two") }] }));
+    await until(asked(1), "the ask");
+    expect(records().filter((r) => r.event === "prompt")[1]).toMatchObject({
+      // Each entry's text, then its own picture: no blank line after a picture.
+      text: `${contextMessage("hurry")}${pauseMessage("go on")}`,
+      blocks: ["text", "image", "text", "image"],
+      pictures: [
+        { mediaType: "image/png", bytes: 16 },
+        { mediaType: "image/gif", bytes: 10 },
+      ],
+    });
     neverFailed();
   });
 
@@ -4730,10 +4821,18 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     await until(waitingOn(1, 1), "task 1 to ask");
     const [first] = starts();
     const args = first!.args;
-    // Today's arguments plus two, right after the permission flag, and nothing else changed.
+    // Today's arguments plus three, right after the permission flag, and nothing else changed:
+    // the file tools opened on the attachments' directory of its own home alone (S4 of media-support#128).
     const at = args.indexOf("--settings");
-    expect(args.slice(at - 1, at + 3)).toEqual(["--dangerously-skip-permissions", "--settings", args[at + 1], "--strict-mcp-config"]);
-    expect([...args.slice(0, at), ...args.slice(at + 3)]).toEqual(fullArgs(first!));
+    expect(args.slice(at - 1, at + 5)).toEqual([
+      "--dangerously-skip-permissions",
+      "--settings",
+      args[at + 1],
+      "--strict-mcp-config",
+      "--add-dir",
+      join(home, "runs", "task-1.home", "attachments"),
+    ]);
+    expect([...args.slice(0, at), ...args.slice(at + 5)]).toEqual(fullArgs(first!));
     expect(first!.settings).toEqual({
       sandbox: {
         enabled: true,

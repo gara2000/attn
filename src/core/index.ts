@@ -1732,6 +1732,8 @@ export function readyTask(db: DatabaseSync, id: number): Task {
 /** What a resumed run needs: the answered ask it carries to the agent. */
 export interface Resume {
   askId: number;
+  /** The answer's own entry, which carries its attachments. */
+  answerId: number;
   /** The ask's label for the developer, e.g. `3-1`. */
   label: string;
   question: string;
@@ -1805,14 +1807,14 @@ export function claimNextReadyTask(
     let claimed: ClaimedTask | undefined;
     const answered = db
       .prepare(
-        `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, d.body AS answer, d.answered_by
+        `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, d.id AS answer_id, d.body AS answer, d.answered_by
          FROM messages d JOIN messages q ON q.id = d.answers JOIN tasks t ON t.id = d.task_id
          WHERE t.state = 'ready' AND d.delivered_at IS NULL
            AND ${free}
          ORDER BY ${RESOLVING} DESC, d.created_at ASC, d.id ASC LIMIT 1`,
       )
       .get(...busyArgs) as
-      | { id: number; task_id: number; seq: number; question: string; answer: string; answered_by: number | null }
+      | { id: number; task_id: number; seq: number; question: string; answer_id: number; answer: string; answered_by: number | null }
       | undefined;
     if (answered !== undefined) {
       const row = db
@@ -1822,6 +1824,7 @@ export function claimNextReadyTask(
         ...toTask(row),
         resume: {
           askId: answered.id,
+          answerId: answered.answer_id,
           label: `${answered.task_id}-${answered.seq}`,
           question: answered.question,
           answer: answered.answer,

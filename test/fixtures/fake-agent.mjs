@@ -15,7 +15,8 @@
 //   FAKE_AGENT_AUTH_GARBAGE  when set, `auth status` prints this instead of JSON
 //   FAKE_AGENT_AUTH_HANG  when set, `auth status` never answers
 //   FAKE_AGENT_RECORD     file to append one JSON line to: "start" (at launch, with the --mcp-config
-//                         file's contents, the ATTN_* and SWITCH_* variables it was given and what its ATTN_HOME holds), "prompt" (the first line taken, with its text),
+//                         file's contents, the ATTN_* and SWITCH_* variables it was given and what its ATTN_HOME holds), "prompt" (the first line taken, with its text,
+//                         and, when it carried pictures, `pictures` and `blocks`; `addDirs` on "start"),
 //                         "pull_request", "note", "call" (with the tool's name) and "ask" (with the tool's result), "message" (each later
 //                         line taken during the turn, with its text), "interrupt" (one asked for), "late" (a line taken after
 //                         the result line, with its text), "end"
@@ -73,6 +74,7 @@
 // Recorded as "compact", with the line's text.
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
@@ -129,6 +131,8 @@ try {
 }
 note("start", {
   mcpConfig,
+  // The directories given with --add-dir, in order.
+  addDirs: process.argv.flatMap((a, i) => (a === "--add-dir" ? [process.argv[i + 1]] : [])),
   env,
   home: existsSync(env.ATTN_HOME ?? "") ? readdirSync(env.ATTN_HOME) : null,
   settings,
@@ -205,12 +209,30 @@ async function action(ms) {
 const arrival = () => new Promise((resolve) => (wake = resolve));
 
 const emit = (line) => process.stdout.write(JSON.stringify(line) + "\n");
+// What a line gave the model: its text blocks, joined, and, when it carries any, its pictures
+// (each image block's media type and decoded size, in order) and the blocks' types in order.
+const received = (line) => {
+  const blocks = line.message.content;
+  const text = blocks.filter((b) => b.type === "text").map((b) => b.text).join("");
+  const images = blocks.filter((b) => b.type === "image");
+  // The PDFs copied for it into its home, when there are any: what its Read tool would open.
+  const dir = join(process.env.ATTN_HOME ?? "", "attachments");
+  const copied = existsSync(dir) ? readdirSync(dir).sort() : [];
+  const files = copied.length > 0 ? { attachments: copied } : {};
+  if (images.length === 0) return { text, ...files };
+  return {
+    text,
+    ...files,
+    blocks: blocks.map((b) => b.type),
+    pictures: images.map((b) => ({ mediaType: b.source.media_type, bytes: Buffer.from(b.source.data, "base64").length })),
+  };
+};
 // Take every line that has arrived: echo it, as Claude Code does when it gives it to the model.
 const take = (event) => {
   while (inbox.length > 0) {
     const line = inbox.shift();
     // Recorded before it is echoed: the daemon acts on the echo, and a test on what the daemon did.
-    note(event, { text: line.message.content[0].text });
+    note(event, received(line));
     if (!plan.noEcho) emit({ ...line, isReplay: true });
     if (event === "prompt") event = "message";
   }
