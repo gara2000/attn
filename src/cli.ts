@@ -75,6 +75,7 @@ import {
   getTask,
   listAsksForTask,
   listConversation,
+  listAttachments,
   triageSeenCounts,
   listPullRequests,
   listOpenAsks,
@@ -159,7 +160,7 @@ import {
 import type { AwakeState } from "./daemon/awake.js";
 import { type DaemonEntry, listEntries, readEntry, sameStore } from "./daemon/registry.js";
 import { startDaemon } from "./daemon/index.js";
-import { confinementLines, isAutomaticAnswer, TRY_TASK_DESCRIPTION, TRY_TASK_TITLE } from "./daemon/messages.js";
+import { attachedLine, confinementLines, isAutomaticAnswer, TRY_TASK_DESCRIPTION, TRY_TASK_TITLE } from "./daemon/messages.js";
 import { hasCommit, repositoryOf } from "./daemon/git.js";
 import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
 import { versionString } from "./version.js";
@@ -1411,6 +1412,7 @@ async function main(argv: string[]): Promise<number> {
     const db = openDatabase();
     let task;
     let conversation;
+    let attachments: ReturnType<typeof listAttachments> = new Map();
     let pullRequests;
     let approved;
     let itsLead;
@@ -1437,6 +1439,7 @@ async function main(argv: string[]): Promise<number> {
       holders = heldBy(db, task.id);
       creator = task.createdBy === null ? undefined : getTask(db, task.createdBy);
       conversation = listConversation(db, task.id);
+      attachments = listAttachments(db, task.id);
       pullRequests = listPullRequests(db, task.id);
       approved = waitsToMerge(db, task.id);
       itsLead = waitsForLead(db, task.id);
@@ -1511,6 +1514,10 @@ async function main(argv: string[]): Promise<number> {
     }
     lines.push("", task.description);
     const answered = new Set(conversation.map((m) => m.answers).filter((id) => id !== null));
+    const attached = (m: { id: number }): string[] => {
+      const list = attachments.get(m.id);
+      return list === undefined ? [] : [attachedLine(list)];
+    };
     for (const m of conversation) {
       if (m.kind === "question") {
         const open = !answered.has(m.id) && task.state === "attention";
@@ -1523,26 +1530,26 @@ async function main(argv: string[]): Promise<number> {
               : itsLead !== undefined
                 ? ` (with its lead ${label(itsLead)})`
                 : " (waiting for your answer)";
-        lines.push("", rule(`Ask ${m.label} · ${m.askKind}${status}`), ...recommendationLines(m.recommendation, creator), m.body, ...decisionLines(m.decisions));
+        lines.push("", rule(`Ask ${m.label} · ${m.askKind}${status}`), ...recommendationLines(m.recommendation, creator), m.body, ...attached(m), ...decisionLines(m.decisions));
       } else if (m.answeredBy !== null) {
         // An answer a lead's agent wrote in your place (answer_task).
         const waiting = m.deliveredAt === null && task.state !== "doing" ? " (not handed over yet)" : "";
-        lines.push("", `Answered by lead ${label(m.answeredBy)}${waiting}:`, m.body);
+        lines.push("", `Answered by lead ${label(m.answeredBy)}${waiting}:`, m.body, ...attached(m));
       } else if (m.kind === "developer" && m.answers !== null) {
         // An answer is stamped when the run carrying it asks again or ends: during that run it is with the agent.
         const waiting = m.deliveredAt === null && task.state !== "doing" ? " (not handed over yet)" : "";
-        lines.push("", `${isAutomaticAnswer(m.body) ? "Attn's automatic answer" : "Your answer"}${waiting}:`, m.body);
+        lines.push("", `${isAutomaticAnswer(m.body) ? "Attn's automatic answer" : "Your answer"}${waiting}:`, m.body, ...attached(m));
       } else if (m.kind === "developer") {
         // Context you sent, stamped when Claude Code gave it to the agent: when its current
         // action ended if it was at work, else at the start of its next run.
         const handed = m.deliveredAt === null ? "not handed over yet" : `handed over at ${localMinute(m.deliveredAt)}`;
-        lines.push("", rule(`Your ${m.urgent ? "urgent " : ""}message (${handed})`), m.body);
+        lines.push("", rule(`Your ${m.urgent ? "urgent " : ""}message (${handed})`), m.body, ...attached(m));
       } else if (m.seenBy !== null) {
         // A sighting: the agent of another task saw this triage task's problem again.
-        lines.push("", rule(`Seen again by ${m.seenBy.project}#${m.seenBy.id} (${localMinute(m.createdAt)})`), m.body);
+        lines.push("", rule(`Seen again by ${m.seenBy.project}#${m.seenBy.id} (${localMinute(m.createdAt)})`), m.body, ...attached(m));
       } else {
         // The agent's notes, and attn's lines (a pause).
-        lines.push("", rule(m.kind === "note" ? "Note from the agent" : "Attn"), m.body);
+        lines.push("", rule(m.kind === "note" ? "Note from the agent" : "Attn"), m.body, ...attached(m));
       }
     }
     process.stdout.write(lines.join("\n") + "\n");
