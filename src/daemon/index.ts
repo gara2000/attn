@@ -32,6 +32,7 @@ import {
   dismissApproval,
   mergeQueues,
   getTask,
+  attachmentsOfEntries,
   listPullRequests,
   recordMerged,
   recordMergeRefusal,
@@ -112,7 +113,7 @@ import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatu
 import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
-import { CONFINED_LINE, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage } from "./messages.js";
+import { CONFINED_LINE, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import { askTitle, createNotifier, notifySettings, dismissalTitle, failureTitle } from "./notify.js";
@@ -308,6 +309,15 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     ...settingVariables(process.env),
     ...(options.maxAgents !== undefined ? { "--max-agents": String(options.maxAgents) } : {}),
   });
+  // The notification's text; a failure to read the attachments must not stop the ask being recorded or its lead woken.
+  const askText = (ask: { id: number; question: string }): string => {
+    try {
+      return askNotification(ask.question, attachmentsOfEntries(db, [ask.id]).get(ask.id));
+    } catch (err) {
+      say(`Notifications: could not read the attachments of an ask — ${(err as Error).message}`);
+      return ask.question;
+    }
+  };
   const notify = createNotifier(say, () => notifySettings(db, variables()));
   // Both read from the store when used, so a change acts with no restart.
   const readLimit = () => settingValue(db, "agents.max", { level: "user" }, variables()).value as number;
@@ -341,12 +351,12 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           return;
         }
         say(`Task ${ask.taskId}: waiting for the developer (ask ${askLabel(ask)})`);
-        notify("ask", askTitle(ask.taskId, askLabel(ask)), ask.question);
+        notify("ask", askTitle(ask.taskId, askLabel(ask)), askText(ask));
       },
       onAnswered: ({ lead, task, label }) => say(`Task ${task}: answered by its lead, task ${lead} (ask ${label})`),
       onPassed: (ask) => {
         say(`Task ${ask.taskId}: passed on to the developer by its lead (ask ${askLabel(ask)})`);
-        notify("ask", askTitle(ask.taskId, askLabel(ask)), ask.question);
+        notify("ask", askTitle(ask.taskId, askLabel(ask)), askText(ask));
       },
       onPullRequest: (pr) => say(`Task ${pr.taskId}: pull request registered (${pr.url})`),
     });

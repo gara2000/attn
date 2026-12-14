@@ -2979,6 +2979,22 @@ export function listAttachments(db: DatabaseSync, taskId: number): Map<number, A
   return byEntry;
 }
 
+/** The attachments of the entries with these ids, by entry; an entry without any is absent. */
+export function attachmentsOfEntries(db: DatabaseSync, ids: readonly number[]): Map<number, Attachment[]> {
+  const byEntry = new Map<number, Attachment[]>();
+  if (ids.length === 0) return byEntry;
+  const rows = db
+    .prepare(
+      `SELECT id, message_id, name, kind, size, created_at FROM attachments WHERE message_id IN (${ids.map(() => "?").join(",")}) ORDER BY message_id, id`,
+    )
+    .all(...ids) as Parameters<typeof toAttachment>[0][];
+  for (const row of rows) {
+    const attachment = toAttachment(row);
+    byEntry.set(attachment.messageId, [...(byEntry.get(attachment.messageId) ?? []), attachment]);
+  }
+  return byEntry;
+}
+
 /** An attachment by its id; undefined when there is none. */
 export function getAttachment(db: DatabaseSync, id: number): Attachment | undefined {
   const row = db.prepare("SELECT id, message_id, name, kind, size, created_at FROM attachments WHERE id = ?").get(id);
@@ -3427,12 +3443,14 @@ export interface LeadEvent {
   /** The task it happened to, as it is now; `waitsToMerge`: its pull request is approved and it waits to merge. */
   slice: { id: number; project: string; title: string; state: TaskState; failureReason: string | null; waitsToMerge: boolean };
   /** For `asked` and `answered`, the ask: the one asked, or the one the developer answered; null for the other kinds. */
-  ask: { label: string; kind: AskKind; question: string; passedAt: string | null } | null;
+  ask: { label: string; kind: AskKind; question: string; passedAt: string | null; attachments: Attachment[] } | null;
   /**
    * The ask's answer: for `answered`, the developer's; for `asked`, the one it got
    * before the lead was told (the developer's, or attn's own), null while it is open.
    */
   answer: string | null;
+  /** The answer's attachments; empty when it has none or there is no answer. */
+  answerAttachments: Attachment[];
   /** The task's merged pull requests, by link, oldest first. */
   merged: string[];
 }
@@ -3445,6 +3463,7 @@ function untoldEvents(db: DatabaseSync, leadId: number): LeadEvent[] {
               ${WAITS_TO_MERGE} AS waits_to_merge,
               q.id AS ask_id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.passed_at,
               (SELECT d.body FROM messages d WHERE d.answers = q.id) AS answer,
+              (SELECT d.id FROM messages d WHERE d.answers = q.id) AS answer_id,
               (SELECT json_group_array(url) FROM (SELECT url FROM pull_requests r WHERE r.task_id = t.id AND r.state = 'merged' ORDER BY r.id)) AS merged
        FROM lead_events e JOIN tasks t ON t.id = e.slice_id JOIN projects p ON p.id = t.project_id
        LEFT JOIN messages m ON m.id = e.message_id LEFT JOIN messages q ON q.id = COALESCE(m.answers, m.id)
@@ -3468,8 +3487,10 @@ function untoldEvents(db: DatabaseSync, leadId: number): LeadEvent[] {
     ask_kind: AskKind;
     passed_at: string | null;
     answer: string | null;
+    answer_id: number | null;
     merged: string;
   }[];
+  const attached = attachmentsOfEntries(db, rows.flatMap((r) => [r.ask_id, r.answer_id].filter((id): id is number => id !== null)));
   return rows.map((r) => ({
     id: r.id,
     kind: r.kind,
@@ -3482,8 +3503,9 @@ function untoldEvents(db: DatabaseSync, leadId: number): LeadEvent[] {
       failureReason: r.failure_reason,
       waitsToMerge: r.waits_to_merge === 1,
     },
-    ask: r.ask_id === null ? null : { label: `${r.task_id}-${r.seq}`, kind: r.ask_kind, question: r.question, passedAt: r.passed_at },
+    ask: r.ask_id === null ? null : { label: `${r.task_id}-${r.seq}`, kind: r.ask_kind, question: r.question, passedAt: r.passed_at, attachments: attached.get(r.ask_id) ?? [] },
     answer: r.answer,
+    answerAttachments: r.answer_id === null ? [] : (attached.get(r.answer_id) ?? []),
     merged: JSON.parse(r.merged) as string[],
   }));
 }

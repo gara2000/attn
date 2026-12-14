@@ -1,7 +1,27 @@
 // Every text attn writes to an agent besides its instructions (instructions.ts):
 // the prompts of resumed and retried runs, the answers attn gives itself, and the
 // lines over the developer's messages; and the reason of a dismissal too long to write inline.
+import { firstLine } from "./notify.js";
+import { attachmentKindName, sizeText, type Attachment } from "../core/index.js";
 import { commitLink, pullRequestName, type ConversationLimit, type LeadEvent, type ToldThread } from "../core/index.js";
+
+/** The line that names an entry's attachments where the entry is given as text: after its body, never showing them. */
+export function attachedLine(attachments: readonly Pick<Attachment, "name" | "kind" | "size">[]): string {
+  // A name is the sender's: control characters become spaces and it is quoted (JSON), so it can neither break the line nor pass for another attachment.
+  const named = (name: string) => JSON.stringify(name.replace(/[\p{Cc}\u2028\u2029]/gu, " "));
+  return `Attached: ${attachments.map((a) => `${named(a.name)} (${attachmentKindName(a.kind)}, ${sizeText(a.size)})`).join("; ")}`;
+}
+
+/** An entry's body followed by the line naming its attachments, when it has any; the body alone otherwise. */
+export function withAttached(body: string, attachments: readonly Pick<Attachment, "name" | "kind" | "size">[] | undefined): string {
+  return attachments === undefined || attachments.length === 0 ? body : `${body}\n${attachedLine(attachments)}`;
+}
+
+/** The text of an ask's notification, which shows only its first line, cut: with attachments, the mention (a count) comes first so the cut never takes it. */
+export function askNotification(question: string, attachments: readonly Pick<Attachment, "name" | "kind" | "size">[] | undefined): string {
+  if (attachments === undefined || attachments.length === 0) return question;
+  return `(${attachments.length} attached) ${firstLine(question)}`;
+}
 
 /** The prompt of a task's first run: its description, under its title when it has one, which may say what the description does not repeat. */
 export function firstPrompt(task: { title: string | null; description: string }): string {
@@ -179,14 +199,14 @@ function leadEventText(event: LeadEvent): string {
     return `The developer answered ask ${ask.label} (${ask.kind}) of ${task} themselves${ask.passedAt === null ? "" : ", which you had passed on"}. Nothing to answer: take it into account, and correct the Brief if it changes what was agreed.
 
 The ask:
-${ask.question}
+${withAttached(ask.question, ask.attachments)}
 
 The developer's answer:
-${answer ?? ""}`;
+${withAttached(answer ?? "", event.answerAttachments)}`;
   }
   const asked = `${task} asked, kind \`${ask.kind}\` (ask ${ask.label}):
 
-${ask.question}`;
+${withAttached(ask.question, ask.attachments)}`;
   if (answer !== null) {
     const who = isAutomaticAnswer(answer) ? "attn itself" : "the developer";
     return `${asked}
@@ -194,7 +214,7 @@ ${ask.question}`;
 It was answered meanwhile by ${who}, so there is nothing to answer: take it into account.
 
 The answer:
-${answer}`;
+${withAttached(answer, event.answerAttachments)}`;
   }
   if (ask.passedAt !== null) return `${asked}\n\nYou already passed it on to the developer: there is nothing to answer.`;
   if (slice.waitsToMerge) return `${asked}\n\nThe developer approved its pull request meanwhile, and it waits to merge: there is nothing to answer.`;
