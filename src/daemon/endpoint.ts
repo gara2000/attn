@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, real
 import { basename, isAbsolute, resolve, sep } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
-import { isAutomaticAnswer } from "./messages.js";
+import { isAutomaticAnswer, withAttached } from "./messages.js";
 import { failedCheckLog, GhError, pullRequestStatus } from "./github.js";
 import type { DatabaseSync } from "node:sqlite";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -52,6 +52,8 @@ import {
   TaskTypeRequiredError,
   getTask,
   listConversation,
+  listAttachments,
+  type Attachment,
   listDependents,
   heldBy,
   listHeld,
@@ -374,9 +376,9 @@ export function taskText(db: DatabaseSync, task: Task, form: { part?: "ask"; aft
       const answeredIds = new Set(conversation.map((m) => m.answers).filter((id) => id !== null));
       const open = conversation.filter((m) => m.kind === "question" && !answeredIds.has(m.id) && task.state === "attention").at(-1);
       if (open === undefined) return [...lines, "", "Open ask: none."].join("\n");
-      return [...lines, "", `Open ask #${open.id} ${open.label} (${open.askKind}), ${open.createdAt}`, open.body].join("\n");
+      return [...lines, "", `Open ask #${open.id} ${open.label} (${open.askKind}), ${open.createdAt}`, withAttached(open.body, listAttachments(db, task.id).get(open.id))].join("\n");
     }
-    return entriesText(task, conversation, lines, form.after!);
+    return entriesText(task, conversation, lines, form.after!, listAttachments(db, task.id));
   }
   if (task.failureReason) lines.push(`Failed: ${task.failureReason}`);
   if (dependsOn.length > 0) lines.push(`Depends on: ${dependsOn.map(refWithState).join(", ")}`);
@@ -395,11 +397,11 @@ export function taskText(db: DatabaseSync, task: Task, form: { part?: "ask"; aft
   const docs = listDocs(db, { task: task.id });
   if (docs.length > 0) lines.push("Docs:", ...docs.map((d) => `  ${d.id}. ${d.title}`));
   lines.push("", "Description:", task.description);
-  return entriesText(task, conversation, lines, 0);
+  return entriesText(task, conversation, lines, 0, listAttachments(db, task.id));
 }
 
 /** The entries of the conversation after number `after`, each numbered by its id (stable as the conversation grows), appended to `lines`, ending with a line naming the last entry. */
-function entriesText(task: Task, conversation: ReturnType<typeof listConversation>, lines: string[], after: number): string {
+function entriesText(task: Task, conversation: ReturnType<typeof listConversation>, lines: string[], after: number, attachments: Map<number, Attachment[]>): string {
   const last = conversation.at(-1)?.id;
   const shown = conversation.filter((m) => m.id > after);
   if (after > 0 && shown.length === 0) return [...lines, "", `No entry after #${after}.${last === undefined ? "" : ` The last entry is #${last}.`}`].join("\n");
@@ -427,7 +429,7 @@ function entriesText(task: Task, conversation: ReturnType<typeof listConversatio
       `${i + 1}. ${d.title}`,
       ...d.options.map((o, j) => `   ${j + 1}) ${o.label}${d.recommended === j + 1 ? " (recommended)" : ""}`),
     ]);
-    lines.push("", `--- #${m.id} ${heading}`, m.body, ...decisions);
+    lines.push("", `--- #${m.id} ${heading}`, withAttached(m.body, attachments.get(m.id)), ...decisions);
   }
   lines.push("", last === undefined ? "The conversation has no entry yet." : `The last entry is #${last}.`);
   return lines.join("\n");

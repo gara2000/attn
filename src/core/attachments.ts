@@ -55,6 +55,11 @@ export function sizeText(bytes: number): string {
   return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
 }
 
+/** A kind as people name it: PNG, JPEG, GIF, WebP, PDF. */
+export function attachmentKindName(kind: AttachmentKind): string {
+  return { "image/png": "PNG", "image/jpeg": "JPEG", "image/gif": "GIF", "image/webp": "WebP", "application/pdf": "PDF" }[kind];
+}
+
 /** A file checked: its name as kept, its kind and its size. */
 export interface CheckedAttachment {
   name: string;
