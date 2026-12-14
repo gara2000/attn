@@ -105,6 +105,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   A repository is its GitHub name in lower case (`repositoryName` there); a task's is recorded by the daemon at each run's start from `origin`'s address, a pull request's read from its link, and an option is read for a repository by name alone with `settingValue(db, key, { level: "repository", repository })`.
 - A conversation entry can carry attachments, pictures and PDFs: what a file may be (its kind by its first bytes, the limits) is `src/core/attachments.ts`, and nowhere else.
   Their rows are the table `attachments`, their files `attachments/<id>` beside the database (`attachmentsDir` in `src/core/index.ts`), and the page reads each from `GET /api/attachments/<id>` under the key and shows it from a `blob:` address (`web/src/Attachments.tsx`).
+  An agent attaches through `ask` and `note`: each token keeps its run's place (`RunPlace`, the directory it starts in and the worktree's root or the task's directory), and a file is read only by its real path inside that root, never by the path given.
 - A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
   A Ready task never started is held, not started, until each is Done.
 - `attn try [--no-open] [--model <name>] [--skip-checks]` is `tryAttn` in `src/cli.ts`: in a git repository, the checks, the daemon if none runs, and one Ready `investigator` task whose title and text are `TRY_TASK_TITLE` and `TRY_TASK_DESCRIPTION` in `src/daemon/messages.ts`.
@@ -139,6 +140,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `ATTN_NOTIFY_CMD` (replaces the stored `notify.command`: program the daemon runs instead of the system notifier, with two arguments: the title and the message; tests point it at `test/fixtures/fake-notifier.mjs`)
 - Agent tools, served by the daemon:
   - `ask` (`mcp__attn__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires; its kind `waiting` is a lead's, which attn answers itself when a slice asks)
+    Its `attachments`, as `note`'s, is a list of paths to pictures and PDFs inside the run's working directory, copied into the store with the entry (`readAttachments` in `src/daemon/endpoint.ts`, then the core's `checkAttachments`); one refused refuses the whole call, and a `waiting` ask takes none.
   - `pull_request` (`mcp__attn__pull_request`, registers a pull request link on the calling task)
   - the docs tools `doc_write`, `doc_read`, `doc_list` (`mcp__attn__doc_*`, reaching the calling task's project)
   - `doc_edit` (`mcp__attn__doc_edit`, replaces one exact text of a doc of the calling task, or of the project with `scope: project`; refused when the text is absent, found more than once, unchanged by it, or the result is over `doc_write`'s limit)
@@ -149,6 +151,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `edit_task` (`mcp__attn__edit_task`, changes an open task of the calling task's project: its description, title, model, type and dependencies, under the rules of `task edit`; `null` clears a field, `depends_on: []` the list)
   - `ready_task` and `close_task` (`mcp__attn__ready_task`, `mcp__attn__close_task`: a Backlog task of the calling task's project made Ready, and a task of it closed as Done or, with `drop`, Dropped, under the rules of `task ready` and `task close`, never the calling task itself; each description says to use it only when the developer asked)
   - `note` (`mcp__attn__note`, adds a line to the calling task's conversation without stopping the agent)
+    It takes `attachments` as `ask` does.
   - `check_log` (`mcp__attn__check_log`: the failed checks of the calling task's open pull requests, or of the one `url` names, each with its log fetched by the daemon, `failedCheckLog` in `src/daemon/github.ts`, and cut by `cutLog` in `src/daemon/endpoint.ts`; told of by the CI nudge and the green step)
   - `answer_task` and `pass_to_developer` (`mcp__attn__answer_task`, `mcp__attn__pass_to_developer`: a lead answers the open ask of a task it created, so that its agent resumes, or passes it on to the developer with a recommendation; both refused unless the calling task is a `lead` and the task named was created by it)
 
