@@ -1,6 +1,6 @@
 // The priority of a task: five levels, the one place that lists them, their order and
 // the default. The store keeps the rank (1 to 5, 5 the highest, in the CHECK of schema
-// step 41); everything outside the store speaks the names.
+// step 42); everything outside the store speaks the names.
 
 /** The levels, lowest first: a level's rank in the store is its position here plus one. */
 export const PRIORITIES = ["lowest", "low", "medium", "high", "highest"] as const;
