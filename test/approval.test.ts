@@ -100,7 +100,7 @@ describe("the schema step", () => {
     const before = db.prepare("SELECT * FROM pull_requests").all();
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 41 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 42 });
     expect(db.prepare("SELECT * FROM pull_requests").all()).toEqual(
       before.map((row) => ({
         ...row,

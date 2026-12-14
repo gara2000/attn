@@ -1,3 +1,4 @@
+import { DEFAULT_PRIORITY, checkPriority, priorityOfRank, priorityRank, type Priority } from "./priority.js";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -16,6 +17,7 @@ export * from "./decisions.js";
 export * from "./task-types.js";
 export * from "./settings.js";
 export * from "./attachments.js";
+export * from "./priority.js";
 
 export type TaskState = "backlog" | "ready" | "doing" | "attention" | "done" | "failed" | "dropped";
 
@@ -55,6 +57,8 @@ export interface Task {
   permissions: "confined" | "full" | null;
   /** Whether its agent has ever been started. */
   started: boolean;
+  /** Its priority, a level's name (src/core/priority.ts); the store keeps its rank. */
+  priority: Priority;
 }
 
 // Ordered schema steps. PRAGMA user_version records how many have been applied.
@@ -518,6 +522,9 @@ const MIGRATIONS: string[] = [
    CREATE INDEX attachments_message ON attachments(message_id, id);
    CREATE TRIGGER attachments_fixed BEFORE UPDATE ON attachments
    BEGIN SELECT RAISE(ABORT, 'an attachment is fixed once written'); END`,
+  // The priority of a task (Brief of prioritization#114): its rank, 1 Lowest to 5
+  // Highest, 3 Medium for every existing task. The names are in src/core/priority.ts.
+  `ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 3 CHECK (priority BETWEEN 1 AND 5)`,
 ];
 
 /**
@@ -705,6 +712,7 @@ interface TaskRow {
   repository: string | null;
   permissions: "confined" | "full" | null;
   started_at: string | null;
+  priority: number;
 }
 
 // The current time as SQL, in the form every timestamp column uses.
@@ -723,7 +731,7 @@ const CLAIM = `${setState("'doing'")}, started_at = COALESCE(started_at, ${NOW})
 // RETURNING. `project_id` is unqualified: projects has no such column, so it
 // names the outer task's.
 const COLUMNS =
-  "id, title, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, created_by, triage, type, state_since, repository, permissions, started_at, " +
+  "id, title, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, created_by, triage, type, state_since, repository, permissions, started_at, priority, " +
   "(SELECT p.name FROM projects p WHERE p.id = project_id) AS project";
 
 function toTask(r: TaskRow): Task {
@@ -748,6 +756,7 @@ function toTask(r: TaskRow): Task {
     permissions: r.permissions,
     // started_at is NULL for tasks started before it was recorded; those have a session.
     started: r.started_at !== null || r.session_id !== null,
+    priority: priorityOfRank(r.priority),
   };
 }
 
@@ -908,6 +917,7 @@ interface NewTask {
   project: string | undefined;
   createdBy: number | null;
   triage: boolean;
+  priority?: Priority;
 }
 
 // A task's directory made absolute against `base` (default the working directory);
@@ -946,11 +956,11 @@ function insertTask(db: DatabaseSync, t: NewTask): Task {
   if (target.archived_at !== null) throw new ProjectArchivedError(target.name);
   const row = db
     .prepare(
-      `INSERT INTO tasks (title, description, dir, model, type, state, project_id, created_by, triage, state_since)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${NOW})
+      `INSERT INTO tasks (title, description, dir, model, type, state, project_id, created_by, triage, priority, state_since)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${NOW})
        RETURNING ${COLUMNS}`,
     )
-    .get(t.title, t.description, t.dir, t.model, t.type, t.state, target.id, t.createdBy, t.triage ? 1 : 0) as unknown as TaskRow;
+    .get(t.title, t.description, t.dir, t.model, t.type, t.state, target.id, t.createdBy, t.triage ? 1 : 0, priorityRank(t.priority ?? DEFAULT_PRIORITY)) as unknown as TaskRow;
   return toTask(row);
 }
 
@@ -966,6 +976,7 @@ function insertTask(db: DatabaseSync, t: NewTask): Task {
 // given) and an unknown name are refused, and so is a type that works on a branch when
 // `dir` is not in a git repository.
 // `title` is its short name (checkTaskTitle); undefined: none.
+// `priority` is its level (priority.ts); undefined: the default, Medium.
 export function createTask(
   db: DatabaseSync,
   description: string,
@@ -976,10 +987,12 @@ export function createTask(
   project?: string,
   dependsOn: readonly number[] = [],
   title?: string,
+  priority?: Priority,
 ): Task {
   const checked = checkNewTask(description, dir, model, undefined, type, title);
+  if (priority !== undefined) checkPriority(priority);
   return inTransaction(db, () => {
-    const task = insertTask(db, { ...checked, state, project, createdBy: null, triage: false });
+    const task = insertTask(db, { ...checked, state, project, createdBy: null, triage: false, priority });
     if (dependsOn.length > 0) setDependencies(db, task.id, dependsOn);
     return task;
   });
@@ -1414,7 +1427,7 @@ export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome, o
 export function editTask(
   db: DatabaseSync,
   id: number,
-  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string; dir?: string },
+  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string; dir?: string; priority?: Priority },
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   return inTransaction(db, () => {
     const current = db.prepare(`SELECT ${COLUMNS} FROM tasks WHERE id = ?`).get(id) as
@@ -1429,7 +1442,7 @@ export function editTask(
 function changeTask(
   db: DatabaseSync,
   current: TaskRow,
-  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string; dir?: string },
+  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string; dir?: string; priority?: Priority },
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   const model = typeof changes.model === "string" ? changes.model.trim() : changes.model;
   if (model === "") throw new EmptyModelError();
@@ -1454,16 +1467,17 @@ function changeTask(
   } else if (changes.dir !== undefined) {
     type = checkType(current.type, dir);
   }
+  const priority = changes.priority === undefined ? current.priority : priorityRank(checkPriority(changes.priority));
   const previous = { previousModel: current.model, previousDescription: current.description };
   if (changes.dependsOn !== undefined) setDependencies(db, current.id, changes.dependsOn);
-  if (model === undefined && description === undefined && changes.type === undefined && changes.title === undefined && changes.dir === undefined) {
+  if (model === undefined && description === undefined && changes.type === undefined && changes.title === undefined && changes.dir === undefined && changes.priority === undefined) {
     return { task: toTask(current), ...previous };
   }
   const row = db
     .prepare(
-      `UPDATE tasks SET model = ?, title = ?, description = ?, type = ?, dir = ? WHERE id = ? RETURNING ${COLUMNS}`,
+      `UPDATE tasks SET model = ?, title = ?, description = ?, type = ?, dir = ?, priority = ? WHERE id = ? RETURNING ${COLUMNS}`,
     )
-    .get(model === undefined ? current.model : model, title, description ?? current.description, type, dir, current.id) as unknown as TaskRow;
+    .get(model === undefined ? current.model : model, title, description ?? current.description, type, dir, priority, current.id) as unknown as TaskRow;
   return { task: toTask(row), ...previous };
 }
 
@@ -2953,6 +2967,22 @@ export function listAttachments(db: DatabaseSync, taskId: number): Map<number, A
   return byEntry;
 }
 
+/** The attachments of the entries with these ids, by entry; an entry without any is absent. */
+export function attachmentsOfEntries(db: DatabaseSync, ids: readonly number[]): Map<number, Attachment[]> {
+  const byEntry = new Map<number, Attachment[]>();
+  if (ids.length === 0) return byEntry;
+  const rows = db
+    .prepare(
+      `SELECT id, message_id, name, kind, size, created_at FROM attachments WHERE message_id IN (${ids.map(() => "?").join(",")}) ORDER BY message_id, id`,
+    )
+    .all(...ids) as Parameters<typeof toAttachment>[0][];
+  for (const row of rows) {
+    const attachment = toAttachment(row);
+    byEntry.set(attachment.messageId, [...(byEntry.get(attachment.messageId) ?? []), attachment]);
+  }
+  return byEntry;
+}
+
 /** An attachment by its id; undefined when there is none. */
 export function getAttachment(db: DatabaseSync, id: number): Attachment | undefined {
   const row = db.prepare("SELECT id, message_id, name, kind, size, created_at FROM attachments WHERE id = ?").get(id);
@@ -3401,12 +3431,14 @@ export interface LeadEvent {
   /** The task it happened to, as it is now; `waitsToMerge`: its pull request is approved and it waits to merge. */
   slice: { id: number; project: string; title: string; state: TaskState; failureReason: string | null; waitsToMerge: boolean };
   /** For `asked` and `answered`, the ask: the one asked, or the one the developer answered; null for the other kinds. */
-  ask: { label: string; kind: AskKind; question: string; passedAt: string | null } | null;
+  ask: { label: string; kind: AskKind; question: string; passedAt: string | null; attachments: Attachment[] } | null;
   /**
    * The ask's answer: for `answered`, the developer's; for `asked`, the one it got
    * before the lead was told (the developer's, or attn's own), null while it is open.
    */
   answer: string | null;
+  /** The answer's attachments; empty when it has none or there is no answer. */
+  answerAttachments: Attachment[];
   /** The task's merged pull requests, by link, oldest first. */
   merged: string[];
 }
@@ -3419,6 +3451,7 @@ function untoldEvents(db: DatabaseSync, leadId: number): LeadEvent[] {
               ${WAITS_TO_MERGE} AS waits_to_merge,
               q.id AS ask_id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.passed_at,
               (SELECT d.body FROM messages d WHERE d.answers = q.id) AS answer,
+              (SELECT d.id FROM messages d WHERE d.answers = q.id) AS answer_id,
               (SELECT json_group_array(url) FROM (SELECT url FROM pull_requests r WHERE r.task_id = t.id AND r.state = 'merged' ORDER BY r.id)) AS merged
        FROM lead_events e JOIN tasks t ON t.id = e.slice_id JOIN projects p ON p.id = t.project_id
        LEFT JOIN messages m ON m.id = e.message_id LEFT JOIN messages q ON q.id = COALESCE(m.answers, m.id)
@@ -3442,8 +3475,10 @@ function untoldEvents(db: DatabaseSync, leadId: number): LeadEvent[] {
     ask_kind: AskKind;
     passed_at: string | null;
     answer: string | null;
+    answer_id: number | null;
     merged: string;
   }[];
+  const attached = attachmentsOfEntries(db, rows.flatMap((r) => [r.ask_id, r.answer_id].filter((id): id is number => id !== null)));
   return rows.map((r) => ({
     id: r.id,
     kind: r.kind,
@@ -3456,8 +3491,9 @@ function untoldEvents(db: DatabaseSync, leadId: number): LeadEvent[] {
       failureReason: r.failure_reason,
       waitsToMerge: r.waits_to_merge === 1,
     },
-    ask: r.ask_id === null ? null : { label: `${r.task_id}-${r.seq}`, kind: r.ask_kind, question: r.question, passedAt: r.passed_at },
+    ask: r.ask_id === null ? null : { label: `${r.task_id}-${r.seq}`, kind: r.ask_kind, question: r.question, passedAt: r.passed_at, attachments: attached.get(r.ask_id) ?? [] },
     answer: r.answer,
+    answerAttachments: r.answer_id === null ? [] : (attached.get(r.answer_id) ?? []),
     merged: JSON.parse(r.merged) as string[],
   }));
 }
