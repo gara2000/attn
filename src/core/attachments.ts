@@ -59,29 +59,42 @@ export interface CheckedAttachment {
   content: Uint8Array;
 }
 
+/** The reason a message may not carry `count` attachments, or undefined when it may. */
+export function tooManyAttachments(count: number): string | undefined {
+  return count > MAX_ATTACHMENTS ? `A message carries at most ${MAX_ATTACHMENTS} attachments; this one has ${count}.` : undefined;
+}
+
+/**
+ * The reason one file is refused, or undefined: its name empty or too long, a kind other
+ * than the five, a picture or a PDF over its limit. `head` holds its first bytes (at
+ * least 12, or all of it when shorter), `size` its size in bytes. The page asks it too.
+ */
+export function attachmentRefusal(given: string, head: Uint8Array, size: number): string | undefined {
+  const name = given.trim();
+  if (name === "") return "An attachment has no name.";
+  if (name.length > MAX_ATTACHMENT_NAME) return `An attachment's name is at most ${MAX_ATTACHMENT_NAME} characters.`;
+  const kind = attachmentKind(head);
+  if (kind === undefined) return `${name} is not a PNG, JPEG, GIF or WebP picture or a PDF, judged by its content.`;
+  const limit = kind === "application/pdf" ? MAX_PDF_BYTES : MAX_PICTURE_BYTES;
+  if (size > limit) {
+    const what = kind === "application/pdf" ? "a PDF" : "a picture";
+    return `${name} is over ${limit / 1_000_000} MB, the limit for ${what} (it is ${sizeText(size)}).`;
+  }
+  return undefined;
+}
+
 /**
  * The files of one entry checked, in order, or AttachmentError naming the first reason
  * to refuse them: too many, a name empty or too long, a kind other than the five, a
- * picture over 5 MB or a PDF over 20 MB.
+ * picture or a PDF over its limit.
  */
 export function checkAttachments(files: readonly AttachmentInput[]): CheckedAttachment[] {
-  if (files.length > MAX_ATTACHMENTS) {
-    throw new AttachmentError(`A message carries at most ${MAX_ATTACHMENTS} attachments; this one has ${files.length}.`);
-  }
+  const many = tooManyAttachments(files.length);
+  if (many !== undefined) throw new AttachmentError(many);
   return files.map(({ name: given, content }) => {
-    const name = given.trim();
-    if (name === "") throw new AttachmentError("An attachment has no name.");
-    if (name.length > MAX_ATTACHMENT_NAME) throw new AttachmentError(`An attachment's name is at most ${MAX_ATTACHMENT_NAME} characters.`);
-    const kind = attachmentKind(content);
-    if (kind === undefined) {
-      throw new AttachmentError(`${name} is not a PNG, JPEG, GIF or WebP picture or a PDF, judged by its content.`);
-    }
-    const limit = kind === "application/pdf" ? MAX_PDF_BYTES : MAX_PICTURE_BYTES;
-    if (content.length > limit) {
-      const what = kind === "application/pdf" ? "a PDF" : "a picture";
-      throw new AttachmentError(`${name} is over ${limit / 1_000_000} MB, the limit for ${what} (it is ${sizeText(content.length)}).`);
-    }
-    return { name, kind, content };
+    const reason = attachmentRefusal(given, content, content.length);
+    if (reason !== undefined) throw new AttachmentError(reason);
+    return { name: given.trim(), kind: attachmentKind(content)!, content };
   });
 }
 

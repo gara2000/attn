@@ -637,6 +637,11 @@ A Done or Dropped task shows its conversation and no box.
 
 **Attach files**, beside Send, picks pictures (PNG, JPEG, GIF, WebP) and PDFs to go with what you type, in the message box of the task page and of the Attention screen.
 The files picked are listed by name under the text, each with × to remove it, until you send.
+You can also paste a picture from the clipboard into the box (a screenshot, then Cmd+V; it is named `Pasted picture 1.png` and so on) or drop files on it; pasting text still pastes text.
+A paste that holds text pastes the text only, a picture beside it left out.
+A pasted file keeps its own name; a picture with none (or the browser's `image.png`) is named `Pasted picture 1.png`, counting again from 1 for each message.
+A dropped folder, or a file that cannot be read, is refused by name and the other files are still added.
+The box refuses a file of a wrong kind, over its limit, or a sixth, with the reason the daemon gives, before anything is sent; the daemon still judges what is sent.
 They go with Send, Send now, and an answer by choices (Accept all recommended included); Approve sends its answer alone.
 A file is judged by its content, not its name: anything else (an SVG, a text file named `.png`) is refused, as is a picture over 5 MB, a PDF over 20 MB, a sixth file, or files with no text, each with the reason and nothing sent.
 In the conversation, a picture shows under its message's text and a PDF is a link, named by its file, that opens it in a new tab; a file gone from the disk is said to be missing.
