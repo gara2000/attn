@@ -1,7 +1,7 @@
 // Every text attn writes to an agent besides its instructions (instructions.ts):
 // the prompts of resumed and retried runs, the answers attn gives itself, and the
 // lines over the developer's messages; and the reason of a dismissal too long to write inline.
-import { commitLink, pullRequestName, type ConversationLimit, type LeadEvent } from "../core/index.js";
+import { commitLink, pullRequestName, type ConversationLimit, type LeadEvent, type ToldThread } from "../core/index.js";
 
 /** The prompt of a task's first run: its description, under its title when it has one, which may say what the description does not repeat. */
 export function firstPrompt(task: { title: string | null; description: string }): string {
@@ -110,6 +110,40 @@ Failed checks:
 ${list}
 
 Read the failed checks' logs with the tool \`check_log\`, which fetches them for you (\`gh run view --log-failed\` cannot reach the logs' host when you run confined), fix the cause on the same branch and push. Other checks may still have been running when this was sent, and you will not be told again about this commit, so wait for all of them to finish and fix every failure. Then report again with \`ask\`. This is automatic nudge ${nudge} of ${max} for this pull request${nudge >= max ? ": there will be no other, so if CI still fails, say so in your ask" : ""}.`;
+}
+
+// A text quoted line by line, under a numbered item.
+const quoted = (text: string): string =>
+  text
+    .split("\n")
+    .map((line) => `   > ${line}`.trimEnd())
+    .join("\n");
+
+// Where a thread is: its file and line, or its file alone.
+function threadPlace(thread: ToldThread): string {
+  if (thread.line === null) return `${thread.path}, on the whole file (no line)`;
+  return `${thread.path}, line ${thread.line}${thread.outdated ? " (since changed, outdated)" : ""}`;
+}
+
+// The answer attn itself gives to a task's open ask when comments were left on the lines
+// and files of its pull request on GitHub (slice 2 of main#248): each thread with a new
+// comment, its earlier comments too. Its first line says the developer did not write it.
+// Interim: slice 3 rewrites it to have the agent reply in each thread.
+export function reviewCommentsAnswer(url: string, threads: ToldThread[]): string {
+  const count = threads.reduce((n, t) => n + t.comments.filter((c) => c.isNew).length, 0);
+  const list = threads
+    .map(
+      (thread, i) =>
+        `${i + 1}. ${threadPlace(thread)}:\n${thread.comments
+          .map((c) => `   ${c.author}${c.isNew ? " (new)" : " (earlier in the thread)"}:\n${quoted(c.body)}`)
+          .join("\n")}`,
+    )
+    .join("\n\n");
+  return `${AUTOMATIC_ANSWER_START} ${count === 1 ? "a new comment was" : `${count} new comments were`} left on ${url} on GitHub, on its lines and files.
+
+Handle the new comments as the developer's requests: make the changes they ask for on the same branch and push, or answer what they ask, then report again with \`ask\`.
+
+${list}`;
 }
 
 // The answer attn itself gives to the task's open ask when its approved pull request

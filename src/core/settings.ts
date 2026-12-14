@@ -199,6 +199,15 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     group: "Pull requests",
   },
   {
+    key: "review.comments",
+    kind: "onoff",
+    default: false,
+    defaultText: "off",
+    levels: ["user", "repository"],
+    about: "Send new in-line and file comments on a task's pull request to its agent",
+    group: "Pull requests",
+  },
+  {
     key: "merge.checks-time-limit",
     kind: "number",
     range: { min: 5, max: 240 },
@@ -964,6 +973,13 @@ export function ciNudgeLimit(db: DatabaseSync, pullRequestUrl: string): number {
   const repository = repositoryOfPullRequest(pullRequestUrl);
   const at: SettingPlace = repository === undefined ? { level: "user" } : { level: "repository", repository };
   return settingValue(db, "ci.nudges", at).value as number;
+}
+
+/** Whether new comments on the lines and files of a pull request are sent to its task's agent: its repository's `review.comments`, else the user's. */
+export function reviewCommentsOn(db: DatabaseSync, pullRequestUrl: string): boolean {
+  const repository = repositoryOfPullRequest(pullRequestUrl);
+  const at: SettingPlace = repository === undefined ? { level: "user" } : { level: "repository", repository };
+  return settingValue(db, "review.comments", at).value as boolean;
 }
 
 /** The minutes checks may run at the head of a pull request's queue: its repository's `merge.checks-time-limit`, else the default. */
