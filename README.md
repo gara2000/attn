@@ -250,6 +250,15 @@ attn task edit 3 --title "task list --json"          # Task 3 is titled "task li
 attn task edit 3 --no-title                          # Task 3 has no title now: it is named by the first line of its description.
 ```
 
+Every task has a priority: highest, high, medium (the default), low or lowest.
+Give it with `--priority` when you create a task, and change it on an open task in any state (a running agent is not told).
+`task show` always names it, and `task list` marks the tasks that are not Medium.
+
+```bash
+attn task create --type builder --priority high "Fix the login redirect"
+attn task edit 3 --priority low                      # Task 3 has priority Low now.
+```
+
 A task can have a **type**, which says what kind of work it is: it chooses the routine its agent follows and what the agent must hand back.
 Types are built into attn, the same for every project.
 There are five:
