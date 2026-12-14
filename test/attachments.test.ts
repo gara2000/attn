@@ -314,6 +314,19 @@ describe("the routes", () => {
     });
   });
 
+  it("shows what an agent attached to its hand-back and note, in the conversation and in the Attention queue (task 246)", async () => {
+    const id = working();
+    addNote(db, id, "a milestone", [{ name: "plot.png", content: PNG }]);
+    askDeveloper(db, id, "Done: see the page", "handback", [], "nothing to deliver in a test", [{ name: "page.png", content: PNG }]);
+    const said = await conversation(id);
+    expect(said.map((m: { kind: string; attachments: { name: string }[] }) => [m.kind, m.attachments.map((a) => a.name)])).toEqual([
+      ["note", ["plot.png"]],
+      ["question", ["page.png"]],
+    ]);
+    const asks = await (await keyedFetch(`${url}/api/asks`)).json();
+    expect(asks).toMatchObject([{ kind: "handback", attachments: [{ id: 2, name: "page.png", kind: "image/png", size: PNG.length, missing: false }] }]);
+  });
+
   it("takes files with picks, the recommended ones too, and with an urgent message", async () => {
     const id = asking(TWO_DECISIONS);
     expect(await post(`/api/tasks/${id}/messages`, { picks: "recommended", ask: `${id}-1`, attachments: [upload("a.png", PNG)] })).toMatchObject({
