@@ -89,17 +89,52 @@ test("answer an ask with a picture and a PDF picked in the box, see them after a
   expect(problems).toEqual([]);
 });
 
-test("refuses a file that is not a picture or a PDF by its content, saying why, and keeps what was typed", async ({ page }) => {
+test("paste a picture and drop a PDF on the box, send, and see both after a reload", async ({ page }) => {
+  const problems = watch(page);
+  const id = create("Look at my pasted screen");
+  await expect.poll(() => sw("ask", "list"), { timeout: 30_000 }).toContain(`${id}-1`);
+  await page.goto(`${daemon.url}/tasks/${id}`);
+  const box = page.getByRole("form", { name: `Message to default#${id}` });
+  const textbox = box.getByRole("textbox");
+
+  // Events built in the page with a real DataTransfer holding a real File, as the browser makes them.
+  const fire = (kind: "paste" | "drop", name: string, type: string, bytes: number[]) =>
+    textbox.evaluate(
+      (el, { kind, name, type, bytes }) => {
+        const data = new DataTransfer();
+        data.items.add(new File([new Uint8Array(bytes)], name, { type }));
+        const event =
+          kind === "paste"
+            ? new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })
+            : new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true });
+        el.dispatchEvent(event);
+        return event.defaultPrevented;
+      },
+      { kind, name, type, bytes },
+    );
+  expect(await fire("paste", "image.png", "image/png", [...PNG])).toBe(true);
+  expect(await fire("drop", "spec.pdf", "application/pdf", [...PDF])).toBe(true);
+  await expect(box.getByRole("list", { name: "Attachments" }).getByRole("listitem")).toHaveText([/Pasted picture 1\.png/, /spec\.pdf/]);
+
+  await textbox.fill("The pasted screenshot and the dropped spec.");
+  await box.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.locator(`[data-answer="${id}-1"]`)).toContainText("dropped spec");
+  await page.reload();
+  const answer = page.locator(`[data-answer="${id}-1"]`);
+  await expect(answer.getByRole("img", { name: "Pasted picture 1.png" })).toHaveAttribute("src", /^blob:/);
+  await expect(answer.getByRole("link", { name: "spec.pdf" })).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test("the box refuses a file that is not a picture or a PDF by its content, saying why, and keeps what was typed", async ({ page }) => {
   const id = create("Refuse a fake picture");
   await expect.poll(() => sw("ask", "list"), { timeout: 30_000 }).toContain(`${id}-1`);
   await page.goto(`${daemon.url}/tasks/${id}`);
   const box = page.getByRole("form", { name: `Message to default#${id}` });
   await box.getByLabel("Attach files").setInputFiles([{ name: "notes.png", mimeType: "image/png", buffer: Buffer.from("plain text") }]);
   await box.getByRole("textbox").fill("see this");
-  await box.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(box.getByRole("alert")).toHaveText(
-    "notes.png is not a PNG, JPEG, GIF or WebP picture or a PDF, judged by its content. Nothing was sent.",
-  );
+  await expect(box.getByRole("alert")).toHaveText("notes.png is not a PNG, JPEG, GIF or WebP picture or a PDF, judged by its content.");
+  await expect(box.getByLabel("Attachments")).toHaveCount(0);
   await expect(box.getByRole("textbox")).toHaveValue("see this");
   expect(sw("ask", "list")).toContain(`${id}-1`);
 });
