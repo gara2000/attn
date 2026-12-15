@@ -109,6 +109,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The levels, their order and the default are `PRIORITIES` and `DEFAULT_PRIORITY` in `src/core/priority.ts`, and nowhere else.
   The store keeps the rank, 1 (Lowest) to 5 (Highest); everything outside the store speaks the names, typed in lower case and shown capitalised.
   `task show` names it always, `task list` only when it is not Medium.
+  `task list --min-priority <level>` keeps a level and above and `task list --sort priority` puts the highest first, then the lowest id, both in the `task list` branch of `main` in `src/cli.ts`; any other `--sort` value is refused.
 - A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
   A Ready task never started is held, not started, until each is Done.
 - `attn try [--no-open] [--model <name>] [--skip-checks]` is `tryAttn` in `src/cli.ts`: in a git repository, the checks, the daemon if none runs, and one Ready `investigator` task whose title and text are `TRY_TASK_TITLE` and `TRY_TASK_DESCRIPTION` in `src/daemon/messages.ts`.
