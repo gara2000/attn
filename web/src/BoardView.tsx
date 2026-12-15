@@ -16,8 +16,10 @@ import { NewTaskDialog } from "./NewTaskForm.js";
 import { StateDot, stateEdge } from "./stateColour.js";
 import { TaskActions, useDismiss } from "./TaskActions.js";
 import { PermissionsMark } from "./PermissionsMark.js";
+import { PRIORITY_CHOICES, PriorityMark } from "./PriorityMark.js";
 import { TriageBadge } from "./TriageBadge.js";
 import { iconOf, TypeBadge } from "./TypeBadge.js";
+import { PRIORITIES, priorityRank, type Priority } from "../../src/core/priority.js";
 
 // `merging` and `withLead` are conditions drawn as columns, not states: the tasks that wait to merge, which the API
 // marks `approved` (ADR 0009, decision 2, as reversed), and the tasks whose ask is with their lead (`withLead`, ADR 0010,
@@ -115,6 +117,7 @@ function Card({ task, now, types }: { task: TaskCard; now: number; types?: TaskT
         </p>
       )}
       <div className="mt-2 flex flex-wrap gap-1 text-xs text-slate-600">
+        {task.priority !== "medium" && <PriorityMark priority={task.priority} />}
         <TypeBadge type={task.type} icon={iconOf(types, task.type)} className="px-1.5 py-0.5" />
         <TriageBadge filedBy={task.filedBy} seen={task.seen} className="px-1.5 py-0.5" />
         <PermissionsMark permissions={task.permissions} className="px-1.5 py-0.5" />
@@ -180,6 +183,15 @@ function cardsOf(tasks: TaskCard[], column: Column["state"]): TaskCard[] {
   if (column === "merging") {
     return tasks.filter((t) => t.approved).sort((a, b) => (a.mergePlace ?? Infinity) - (b.mergePlace ?? Infinity) || a.id - b.id);
   }
+  return inPriorityOrder(plainCardsOf(tasks, column));
+}
+
+/** Highest priority first, then the oldest task (the lowest id). */
+function inPriorityOrder(tasks: TaskCard[]): TaskCard[] {
+  return tasks.sort((a, b) => priorityRank(b.priority) - priorityRank(a.priority) || a.id - b.id);
+}
+
+function plainCardsOf(tasks: TaskCard[], column: Column["state"]): TaskCard[] {
   if (column === "withLead") return tasks.filter((t) => t.withLead !== null && !t.approved);
   if (column === "doing") return tasks.filter((t) => (t.state === "doing" || t.leadWaiting) && !t.approved);
   return tasks.filter((t) => t.state === column && !t.approved && t.withLead === null && !t.leadWaiting);
@@ -237,6 +249,18 @@ export function byType(tasks: TaskCard[], type: string | undefined): TaskCard[] 
   return tasks.filter((t) => t.type === type);
 }
 
+/** The board's priority filter: only the tasks whose level is pressed. */
+export function byPriority(tasks: TaskCard[], shown: readonly Priority[]): TaskCard[] {
+  return shown.length === PRIORITIES.length ? tasks : tasks.filter((t) => shown.includes(t.priority));
+}
+
+/** The levels pressed, from the address: all when it names none, else the levels it names (`priority=` is none). */
+export function shownPriorities(param: string | null): Priority[] {
+  if (param === null) return [...PRIORITIES];
+  const named = param.split(",");
+  return PRIORITIES.filter((p) => named.includes(p));
+}
+
 /** How many asks and paused tasks wait for the developer in each project: the Attention screen's queue, counted per project. */
 function waitingByProject(asks: { project: string }[]): Map<string, number> {
   const counts = new Map<string, number>();
@@ -251,6 +275,8 @@ function Controls(props: {
   types: TaskTypeSummary[];
   type: string | undefined;
   showClosed: boolean;
+  priorities: Priority[];
+  onPriorities: (levels: Priority[]) => void;
   onProject: (name: string | undefined) => void;
   onType: (name: string | undefined) => void;
   onShowClosed: (on: boolean) => void;
@@ -293,6 +319,26 @@ function Controls(props: {
           ))}
         </select>
       </label>
+      <div role="group" aria-label="Priority" className="flex items-center gap-2">
+        Priority
+        {PRIORITY_CHOICES.map(({ value, label }) => {
+          const pressed = props.priorities.includes(value);
+          return (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={pressed}
+              data-priority={value}
+              className={`rounded border px-2 py-1 ${
+                pressed ? "border-sky-700 bg-sky-700 font-medium text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+              onClick={() => props.onPriorities(PRIORITIES.filter((p) => (p === value ? !pressed : props.priorities.includes(p))))}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={props.showClosed} onChange={(e) => props.onShowClosed(e.target.checked)} />
         Show closed
@@ -304,13 +350,14 @@ function Controls(props: {
 /**
  * The Board screen: every task as a card in the column of its state. The project
  * shown, the type shown and whether closed tasks show are kept in the address
- * (`?project=demo&type=builder&closed=1`).
+ * (`?project=demo&type=builder&closed=1&priority=highest,high`).
  */
 export function BoardView() {
   const [params, setParams] = useSearchParams();
   const project = params.get("project") ?? undefined;
   const showClosed = params.get("closed") === "1";
   const type = params.get("type") ?? undefined;
+  const priorities = shownPriorities(params.get("priority"));
   const types = useQuery(typesQuery);
   const set = (name: string, value: string | undefined) =>
     setParams((current) => {
@@ -356,6 +403,8 @@ export function BoardView() {
         types={types.data ?? []}
         type={type}
         showClosed={showClosed}
+        priorities={priorities}
+        onPriorities={(levels) => set("priority", levels.length === PRIORITIES.length ? undefined : levels.join(","))}
         onProject={(name) => set("project", name)}
         onType={(name) => set("type", name)}
         onShowClosed={(on) => set("closed", on ? "1" : undefined)}
@@ -370,7 +419,7 @@ export function BoardView() {
           {type !== undefined ? `${type} ` : ""}tasks{project !== undefined ? ` in ${project}` : ""}.
         </p>
       ) : (
-        <Board tasks={byType(tasks.data, type)} showClosed={showClosed} now={now} types={types.data} />
+        <Board tasks={byPriority(byType(tasks.data, type), priorities)} showClosed={showClosed} now={now} types={types.data} />
       )}
     </section>
   );

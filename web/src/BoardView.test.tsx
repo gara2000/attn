@@ -329,6 +329,84 @@ const api = (url: URL) => {
   );
 };
 
+describe("Board priority", () => {
+  it("lists each column highest first, then oldest first, and marks every card but a Medium one", () => {
+    renderBoard(
+      [
+        card(1, "ready", { priority: "low" }),
+        card(2, "ready"),
+        card(3, "ready", { priority: "highest" }),
+        card(4, "ready", { priority: "medium" }),
+        card(5, "done", { priority: "lowest" }),
+        card(6, "done", { priority: "high" }),
+      ],
+      true,
+    );
+    expect(columns().Ready).toEqual([3, 2, 4, 1]);
+    expect(columns().Done).toEqual([6, 5]);
+    const marks = (id: number) =>
+      [...document.querySelectorAll(`[data-task="${id}"] [data-field=priority]`)].map((m) => m.textContent);
+    expect(marks(3)).toEqual(["Highest"]);
+    expect(marks(1)).toEqual(["Low"]);
+    expect(marks(2)).toEqual([]);
+  });
+
+  it("keeps the merge queue's order in Merging whatever the priorities", () => {
+    renderBoard(
+      [
+        card(1, "ready", { approved: true, mergePlace: 1, priority: "lowest" }),
+        card(2, "ready", { approved: true, mergePlace: 2, priority: "highest" }),
+      ],
+      false,
+    );
+    expect(columns().Merging).toEqual([1, 2]);
+  });
+});
+
+describe("BoardView priority toggles", () => {
+  const mixed = [
+    card(1, "ready", { priority: "low" }),
+    card(2, "ready", { priority: "medium" }),
+    card(3, "ready", { priority: "highest" }),
+  ];
+  const toggle = (name: string) => screen.getByRole("button", { name });
+
+  it("presses all five at first and shows every card in priority order", async () => {
+    renderView("/", () => mixed);
+    await screen.findByText("Task 3");
+    const group = screen.getByRole("group", { name: "Priority" });
+    const buttons = within(group).getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual(["Highest", "High", "Medium", "Low", "Lowest"]);
+    expect(buttons.every((b) => b.getAttribute("aria-pressed") === "true")).toBe(true);
+    expect(columns().Ready).toEqual([3, 2, 1]);
+  });
+
+  it("hides the levels left unpressed, keeps them in the address and reads them from it", async () => {
+    const view = renderView("/?type=builder", () => mixed);
+    await screen.findByText("Task 3");
+    fireEvent.click(toggle("Medium"));
+    fireEvent.click(toggle("Low"));
+    await waitFor(() => expect(columns().Ready).toEqual([3]));
+    expect(view.address()).toBe("/?type=builder&priority=lowest%2Chigh%2Chighest");
+    fireEvent.click(toggle("Low"));
+    fireEvent.click(toggle("Medium"));
+    await waitFor(() => expect(columns().Ready).toEqual([3, 2, 1]));
+    expect(view.address()).toBe("/?type=builder");
+    cleanup();
+    renderView("/?priority=low,medium", () => mixed);
+    await screen.findByText("Task 1");
+    expect(columns().Ready).toEqual([2, 1]);
+    expect(toggle("Highest").getAttribute("aria-pressed")).toBe("false");
+    expect(toggle("Low").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("shows no card when no toggle is pressed", async () => {
+    renderView("/?priority=", () => mixed);
+    await waitFor(() => expect(screen.getAllByRole("region").length).toBeGreaterThan(0));
+    expect(columns().Ready).toEqual([]);
+  });
+});
+
 describe("BoardView", () => {
   it("shows every active project's open tasks by default, and offers the projects", async () => {
     const view = renderView("/", api);
