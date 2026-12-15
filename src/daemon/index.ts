@@ -76,6 +76,8 @@ import {
   type KeptMessage,
   attachmentPath,
   attachmentsOfEntries,
+  listConversation,
+  type Attachment,
   listAttachments,
   type Task,
   taskType,
@@ -114,7 +116,7 @@ import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatu
 import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type MessageContent, type Picture, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
-import { CONFINED_LINE, attachedPdfLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage, askNotification } from "./messages.js";
+import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage, askNotification } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import { askTitle, createNotifier, notifySettings, dismissalTitle, failureTitle } from "./notify.js";
@@ -799,7 +801,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         model,
         sessionId: task.sessionId!,
         continues,
-        opening:
+        // Built once the run's home is made and the PDFs copied into it (run).
+        opening: () =>
           resume !== undefined
             ? resume.answeredBy !== null
               ? leadAnswerPrompt(resume.question, resume.answer, resume.answeredBy)
@@ -828,11 +831,20 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const attachmentsHomeOf = (id: number) => join(agentHomeOf(id), "attachments");
   const pdfCopyOf = (taskId: number, attachmentId: number) => join(attachmentsHomeOf(taskId), `${attachmentId}.pdf`);
 
-  // Copy every PDF of the task's conversation not yet in the agent's home there, so that a
-  // path named in any run opens in this one. A file that cannot be copied is passed over:
-  // the line of the entry that carries it says so (withAttachments).
-  function copyPdfs(taskId: number): void {
-    for (const attachments of listAttachments(db, taskId).values()) {
+  // Copy every PDF of the developer's entries of the task's conversation not yet in the
+  // agent's home there, so that a path named in any run opens in this one (an agent's own
+  // PDFs are files it has). Gives the PDFs of entries already handed over that could not be
+  // copied: the agent holds paths of them that no longer open, and is told so (`run`). Those
+  // of an entry still to hand over are said by that entry's own line (withAttachments).
+  function copyPdfs(taskId: number): Attachment[] {
+    const delivered = new Map(
+      listConversation(db, taskId)
+        .filter((m) => m.kind === "developer")
+        .map((m) => [m.id, m.deliveredAt !== null] as const),
+    );
+    const lost: Attachment[] = [];
+    for (const [entry, attachments] of listAttachments(db, taskId)) {
+      if (!delivered.has(entry)) continue;
       for (const a of attachments) {
         if (a.kind !== "application/pdf") continue;
         const copy = pdfCopyOf(taskId, a.id);
@@ -840,18 +852,24 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         try {
           mkdirSync(attachmentsHomeOf(taskId), { recursive: true });
           copyFileSync(attachmentPath(db, a.id), copy, fsConstants.COPYFILE_FICLONE);
-        } catch {
-          // Missing behind its row, or the disk refused: the entry's line says it could not be read.
+        } catch (err) {
+          say(`Task ${taskId}: could not copy the PDF ${JSON.stringify(a.name)} (attachment ${a.id}) for its agent: ${(err as Error).message}`);
+          if (delivered.get(entry) === true) lost.push(a);
         }
       }
     }
+    return lost;
   }
+
+  // Whether the file of an attachment is absent (rather than there and unreadable).
+  const absent = (err: unknown) => (err as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
 
   /**
    * What an entry gives its agent (decision 2 of media-support#128 as applied): its text,
-   * framed by `frame`, with a line after the body for each PDF (its copy's path) and each
-   * file that cannot be read, then its pictures, in order, in the message itself. An entry
-   * without attachments gives exactly `frame(body)`.
+   * framed by `frame`, with a line after the body for each PDF (its copy's path, given only
+   * when the copy is there) and each file that cannot be read, then its pictures, in order,
+   * in the message itself. An entry without attachments gives exactly `frame(body)`. Its PDFs
+   * are copied first (copyPdfs).
    */
   function withAttachments(taskId: number, entryId: number, body: string, frame: (body: string) => string): MessageContent {
     const attachments = attachmentsOfEntries(db, [entryId]).get(entryId) ?? [];
@@ -861,13 +879,13 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     for (const a of attachments) {
       if (a.kind === "application/pdf") {
         const copy = pdfCopyOf(taskId, a.id);
-        lines.push(existsSync(copy) || existsSync(attachmentPath(db, a.id)) ? attachedPdfLine(a.name, copy) : unreadableAttachmentLine(a.name));
+        lines.push(existsSync(copy) ? attachedPdfLine(a.name, copy) : unreadableAttachmentLine(a.name, !existsSync(attachmentPath(db, a.id))));
         continue;
       }
       try {
         pictures.push({ kind: a.kind, data: readFileSync(attachmentPath(db, a.id)) });
-      } catch {
-        lines.push(unreadableAttachmentLine(a.name));
+      } catch (err) {
+        lines.push(unreadableAttachmentLine(a.name, absent(err)));
       }
     }
     return [frame(lines.length > 0 ? `${body}\n\n${lines.join("\n")}` : body), ...pictures];
@@ -906,8 +924,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     sessionId: string;
     /** It continues an existing session, rather than starting one. */
     continues: boolean;
-    /** What its first line, the prompt, starts with; empty when it is only messages. */
-    opening: MessageContent;
+    /** What its first line, the prompt, starts with; empty when it is only messages. Built once the run's home is made. */
+    opening: () => MessageContent;
     /** The developer's messages in that same line, handed over when it is taken. */
     inPrompt: readonly KeptMessage[];
     /** The developer's messages written after the prompt. */
@@ -961,8 +979,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     mkdirSync(join(agentHome, "daemons"), { recursive: true });
     writeFileSync(join(agentHome, AGENT_HOME_MARKER), "An agent's home: use the MCP tools, not the attn command.\n");
     mkdirSync(attachmentsHomeOf(task.id), { recursive: true });
-    copyPdfs(task.id);
-    const prompt = joinContents([opening, ...inPrompt.map((m) => cutInText(task.id, m))]);
+    const lost = copyPdfs(task.id);
+    // PDFs named in an earlier run whose copy could not be made again: the agent is told their paths no longer open.
+    const prompt = joinContents([opening(), ...inPrompt.map((m) => cutInText(task.id, m)), lost.length > 0 ? lostPdfsLine(lost.map((a) => a.name)) : ""]);
     const agentEnv: Record<string, string> = {
       HOME: agentHome,
       DAEMONS_DIR: join(agentHome, "daemons"),
@@ -1058,6 +1077,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       markHandedOver(db, messages.map((m) => m.id));
       for (const _ of messages) say(`Task ${task.id}: message handed to its agent`);
     };
+    // Set when the run has ended: nothing more is copied into its home, which is removed.
+    let runOver = false;
     let promptTaken = false;
     const sendPrompt = (text: MessageContent) =>
       channel.send(text, () => {
@@ -1087,11 +1108,13 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     const told = new Set<number>(inPrompt.map((m) => m.id));
     const tell = (message: KeptMessage) => {
       if (abandoned) return;
+      if (runOver) return;
       copyPdfs(task.id);
       if (channel.send(withAttachments(task.id, message.id, message.body, contextMessage), () => handedOver([message]))) told.add(message.id);
     };
     const cutIn = (messages: readonly KeptMessage[]) => {
       if (abandoned) return;
+      if (runOver) return;
       copyPdfs(task.id);
       if (!channel.cutIn(messages.map((m) => ({ text: cutInText(task.id, m), taken: () => handedOver([m]) })))) return;
       for (const m of messages) told.add(m.id);
@@ -1130,6 +1153,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       const end = (reason: () => string) => {
         if (settled) return;
         settled = true;
+        runOver = true;
         for (const timer of timers) clearTimeout(timer);
         clearTimeout(interruptTimer);
         channel.release();
@@ -1220,7 +1244,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         model,
         sessionId: knows ? sessionId : renewSession(db, task.id),
         continues: knows,
-        opening: !promptTaken ? opening : (unasked ?? (messages.length > 0 ? "" : RETRY_PROMPT)),
+        opening: !promptTaken ? opening : () => unasked ?? (messages.length > 0 ? "" : RETRY_PROMPT),
         inPrompt: messages,
         kept: [],
         confinement,

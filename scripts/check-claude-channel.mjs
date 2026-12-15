@@ -420,6 +420,31 @@ async function picturesFirstLine(session) {
   return { t, reply };
 }
 
+// Picture run 1b: two entries in one line, as the daemon writes the messages kept for a run's
+// first line: each entry's text followed by its own picture (text, image, text, image).
+async function twoEntriesInOneLine() {
+  const { child, exited } = start();
+  const t = {};
+  let reply = "";
+  const channel = openChannel({ input: child.stdin, output: child.stdout }, logFd, () => (t.result = Date.now()));
+  onLines(child, (m) => {
+    if (m.type === "user" && m.isReplay === true) t.blocks = (m.message?.content ?? []).map((b) => b.type).join(",");
+    if (m.type === "result" && typeof m.result === "string") reply ||= m.result;
+  });
+  channel.send(
+    [
+      "First message: the picture after this text is the FIRST one.",
+      picture(PICTURES.png),
+      "Second message: the picture after this text is the SECOND one. Without tools, reply with two lines: FIRST, then the word the first picture shows; SECOND, then the word the second picture shows.",
+      picture(PICTURES.gif),
+    ],
+    () => (t.taken = Date.now()),
+  );
+  await exited;
+  channel.release();
+  return { t, reply };
+}
+
 // Picture run 2: the first line of a run resumed with RESUME_ARGS carries a picture.
 async function pictureOnResume(session) {
   const { child, exited } = start("--resume", session, ...RESUME_ARGS);
@@ -536,6 +561,7 @@ const seven = await compacted();
 const eight = await compactionFails();
 const pictureSession = randomUUID();
 const p1 = await picturesFirstLine(pictureSession);
+const p1b = await twoEntriesInOneLine();
 const p2 = await pictureOnResume(pictureSession);
 const p3 = await pictureDuringAnAction();
 const p4 = await picturesBehindAnInterrupt();
@@ -661,6 +687,11 @@ const facts = [
       return p1.t.taken !== undefined && p1.t.images === 4 && at.every((i) => i >= 0) && at.every((i, n) => n === 0 || i > at[n - 1]);
     })(),
     `taken: ${p1.t.taken !== undefined}, image blocks in its echo: ${p1.t.images ?? "none"}, reply: ${JSON.stringify(p1.reply.slice(0, 60))}`,
+  ],
+  [
+    "Two entries in one line, each text followed by its own picture (text, image, text, image), are taken in order: the model ties each picture to its text",
+    p1b.t.taken !== undefined && p1b.t.blocks === "text,image,text,image" && /FIRST\W+OCELOT/i.test(p1b.reply) && /SECOND\W+TULIP/i.test(p1b.reply),
+    `taken: ${p1b.t.taken !== undefined}, blocks of its echo: ${p1b.t.blocks ?? "none"}, reply: ${JSON.stringify(p1b.reply.slice(0, 60))}`,
   ],
   [
     "A picture in the first line of a run resumed with RESUME_ARGS reaches the model",

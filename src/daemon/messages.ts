@@ -7,9 +7,12 @@ import { commitLink, pullRequestName, type ConversationLimit, type LeadEvent } f
 
 /** The line that names an entry's attachments where the entry is given as text: after its body, never showing them. */
 export function attachedLine(attachments: readonly Pick<Attachment, "name" | "kind" | "size">[]): string {
-  // A name is the sender's: control characters become spaces and it is quoted (JSON), so it can neither break the line nor pass for another attachment.
-  const named = (name: string) => JSON.stringify(name.replace(/[\p{Cc}\u2028\u2029]/gu, " "));
-  return `Attached: ${attachments.map((a) => `${named(a.name)} (${attachmentKindName(a.kind)}, ${sizeText(a.size)})`).join("; ")}`;
+  return `Attached: ${attachments.map((a) => `${quotedName(a.name)} (${attachmentKindName(a.kind)}, ${sizeText(a.size)})`).join("; ")}`;
+}
+
+/** An attachment's name as any text attn writes quotes it: a name is the sender's, so control characters become spaces and it is quoted (JSON), so it can neither break the line nor pass for another attachment or for attn's own text. */
+export function quotedName(name: string): string {
+  return JSON.stringify(name.replace(/[\p{Cc}\u2028\u2029]/gu, " "));
 }
 
 /** An entry's body followed by the line naming its attachments, when it has any; the body alone otherwise. */
@@ -373,11 +376,18 @@ export function setupFailed(
 // own home, where its Read tool opens it (decision 2 of media-support#128 as applied): a PDF
 // travels as a file, never in the message.
 export function attachedPdfLine(name: string, path: string): string {
-  return `Attached PDF "${name}": open it with your Read tool at ${path}`;
+  return `Attached PDF ${quotedName(name)}: open it with your Read tool at ${path}`;
 }
 
-// The line after an entry's text naming an attachment whose file could not be read: the text
-// is delivered without it.
-export function unreadableAttachmentLine(name: string): string {
-  return `Attached "${name}" could not be read: its file is missing, so it is not given to you.`;
+// The line after an entry's text naming an attachment that is not given: its file is absent
+// (`missing`), or there and could not be read or copied. The text is delivered without it.
+export function unreadableAttachmentLine(name: string, missing: boolean): string {
+  return `Attached ${quotedName(name)} could not be read${missing ? ": its file is missing" : ""}, so it is not given to you.`;
+}
+
+// The line at the end of a run's first message naming the PDFs of earlier messages whose
+// copies could not be made again in the agent's home for this run: the paths given for them
+// in an earlier run no longer open.
+export function lostPdfsLine(names: readonly string[]): string {
+  return `The ${names.length === 1 ? "PDF" : "PDFs"} ${names.map(quotedName).join(", ")} you were given earlier could not be copied again for this run: the ${names.length === 1 ? "path" : "paths"} given for ${names.length === 1 ? "it" : "them"} no longer ${names.length === 1 ? "opens" : "open"}.`;
 }
