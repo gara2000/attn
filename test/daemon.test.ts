@@ -3505,6 +3505,22 @@ describe("daemon and pull requests", () => {
       threads();
       await until(says("Comments on pull requests are being read again"), "the reads to come back");
     });
+
+    it("says a pull request's failure once while another's comments are read, and its recovery once", async () => {
+      on();
+      github({ [ONE]: "OPEN", [TWO]: "OPEN" });
+      writeFileSync(commentsFile, JSON.stringify({ [KEY]: { fails: "HTTP 502: Bad Gateway" }, "acme/widgets#2": [] }));
+      await handedBack(ONE, TWO);
+      await until(says("not being read: HTTP 502: Bad Gateway"), "the failure to be said");
+      await rounds(10);
+      expect(said("not being read")).toHaveLength(1);
+      expect(said("being read again")).toHaveLength(0);
+      writeFileSync(commentsFile, JSON.stringify({ [KEY]: [], "acme/widgets#2": [] }));
+      await until(says("being read again"), "the reads to come back");
+      await rounds(10);
+      expect(said("not being read")).toHaveLength(1);
+      expect(said("being read again")).toHaveLength(1);
+    });
   });
 });
 
