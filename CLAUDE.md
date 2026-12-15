@@ -107,6 +107,10 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   A repository is its GitHub name in lower case (`repositoryName` there); a task's is recorded by the daemon at each run's start from `origin`'s address, a pull request's read from its link, and an option is read for a repository by name alone with `settingValue(db, key, { level: "repository", repository })`.
 - A conversation entry can carry attachments, pictures and PDFs: what a file may be (its kind by its first bytes, the limits) is `src/core/attachments.ts`, and nowhere else.
   Their rows are the table `attachments`, their files `attachments/<id>` beside the database (`attachmentsDir` in `src/core/index.ts`), and the page reads each from `GET /api/attachments/<id>` under the key and shows it from a `blob:` address (`web/src/Attachments.tsx`).
+- Every task has a priority, Highest, High, Medium (the default), Low or Lowest: `task create --priority <level>`, `task edit <task-id> --priority <level>` (any open state, there is no `--no-priority`; `--priority medium` puts it back).
+  The levels, their order and the default are `PRIORITIES` and `DEFAULT_PRIORITY` in `src/core/priority.ts`, and nowhere else.
+  The store keeps the rank, 1 (Lowest) to 5 (Highest); everything outside the store speaks the names, typed in lower case and shown capitalised.
+  `task show` names it always, `task list` only when it is not Medium.
 - A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
   A Ready task never started is held, not started, until each is Done.
 - `attn try [--no-open] [--model <name>] [--skip-checks]` is `tryAttn` in `src/cli.ts`: in a git repository, the checks, the daemon if none runs, and one Ready `investigator` task whose title and text are `TRY_TASK_TITLE` and `TRY_TASK_DESCRIPTION` in `src/daemon/messages.ts`.

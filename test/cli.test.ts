@@ -129,7 +129,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 42; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 43; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
@@ -932,6 +932,7 @@ describe("cli", () => {
           "Task default#1 · ready · created 2026-11-25 14:02\n" +
           "Project: default\n" +
           "Type: 🕵️ investigator\n" +
+          "Priority: Medium\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
           "Permissions: confined\n" +
@@ -962,6 +963,7 @@ describe("cli", () => {
           "Task default#1 · attention · created 2026-11-25 14:02\n" +
           "Project: default\n" +
           "Type: 🕵️ investigator\n" +
+          "Priority: Medium\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
           "Permissions: confined\n" +
@@ -990,6 +992,7 @@ describe("cli", () => {
         "Task default#1 · attention · created 2026-11-25 14:02\n" +
           "Project: default\n" +
           "Type: 🕵️ investigator\n" +
+          "Priority: Medium\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
           "Permissions: confined\n" +
@@ -1058,6 +1061,7 @@ describe("cli", () => {
         "Task default#1 · failed · created 2026-11-25 14:02\n" +
           "Project: default\n" +
           "Type: 🕵️ investigator\n" +
+          "Priority: Medium\n" +
           "Failed: daemon stopped\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
@@ -1080,6 +1084,7 @@ describe("cli", () => {
         "Task default#1 · ready · created 2026-11-25 14:02\n" +
           "Project: default\n" +
           "Type: 🕵️ investigator\n" +
+          "Priority: Medium\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
           "Permissions: confined\n" +
@@ -1102,6 +1107,7 @@ describe("cli", () => {
         "Task default#1 · dropped · created 2026-11-25 14:02\n" +
           "Project: default\n" +
           "Type: 🕵️ investigator\n" +
+          "Priority: Medium\n" +
           `Directory: ${home}\n` +
           "Model: default\n" +
           "Permissions: confined\n" +
@@ -1329,6 +1335,28 @@ describe("cli", () => {
       const tasks = run("task", "list").out.split("\n");
       expect(tasks[0]).toMatch(/^default#1  backlog  \[🕵️ investigator\] First idea$/);
       expect(tasks[1]).toMatch(/^default#2  ready    \[🕵️ investigator\] Starts now$/);
+    });
+
+    it("gives a task a priority, Medium unless given, and changes it while the task is open", () => {
+      const dir = join(home, "p");
+      mkdirSync(dir);
+      const make = (...args: string[]) => runIn(dir, "task", "create", "--backlog", "--type", "investigator", ...args);
+      expect(make("--priority", "highest", "--title", "Urgent", "x").code).toBe(0);
+      expect(make("--title", "Plain", "y").code).toBe(0);
+      const list = run("task", "list").out.trimEnd().split("\n");
+      expect(list[0]).toMatch(/^default#1  backlog  Highest  \[🕵️ investigator\] Urgent$/);
+      expect(list[1]).toMatch(/^default#2  backlog  \[🕵️ investigator\] Plain$/);
+      expect(run("task", "show", "1").out).toContain("\nPriority: Highest\n");
+      expect(run("task", "show", "2").out).toContain("\nPriority: Medium\n");
+      expect(run("task", "edit", "2", "--priority", "low")).toMatchObject({ out: "Task 2 has priority Low now.\n", code: 0 });
+      expect(run("task", "list").out).toContain("backlog  Low  [🕵️ investigator] Plain");
+      expect(run("task", "edit", "2", "--priority", "medium").code).toBe(0);
+      expect(run("task", "list").out).not.toContain("Medium");
+      const five = "is not a priority: it is one of highest, high, medium, low, lowest.\n";
+      expect(make("--priority", "urgent", "z")).toMatchObject({ out: "", err: `"urgent" ${five}`, code: 1 });
+      expect(run("task", "edit", "2", "--priority", "High")).toMatchObject({ err: `"High" ${five}`, code: 1 });
+      expect(run("task", "close", "2", "--drop").code).toBe(0);
+      expect(run("task", "edit", "2", "--priority", "high")).toMatchObject({ err: "Task 2 is already closed (dropped).\n", code: 1 });
     });
 
     it("starts a task where task.start says, unless --backlog or --ready says otherwise, and refuses both", () => {
@@ -2112,7 +2140,7 @@ describe("cli", () => {
     it("says who created one in switch show, and nothing for the developer's", () => {
       setUp();
       expect(run("task", "show", "2").out).toMatch(
-        new RegExp(`^Task demo#2 · backlog · created .*\nProject: demo\nType: 🕵️ investigator\nCreated by: demo#1\nDirectory: ${home}\n`),
+        new RegExp(`^Task demo#2 · backlog · created .*\nProject: demo\nType: 🕵️ investigator\nPriority: Medium\nCreated by: demo#1\nDirectory: ${home}\n`),
       );
       expect(run("task", "show", "1").out).not.toContain("Created by:");
     });
@@ -2130,7 +2158,7 @@ describe("cli", () => {
           "demo#5  backlog  [🕵️ investigator] README has a typo  (triage from demo#1)\n",
       );
       const shown = run("task", "show", "5").out;
-      expect(shown).toMatch(/^Task demo#5 · backlog · created .*\nProject: demo\nType: 🕵️ investigator\nTriage: filed by demo#1\n/);
+      expect(shown).toMatch(/^Task demo#5 · backlog · created .*\nProject: demo\nType: 🕵️ investigator\nPriority: Medium\nTriage: filed by demo#1\n/);
       expect(shown).not.toContain("Created by:");
       expect(run("task", "show", "2").out).not.toContain("Triage:");
     });
@@ -2263,7 +2291,7 @@ describe("cli", () => {
       expect(run("task", "edit", "99", "--model", "opus")).toMatchObject(refused("Task 99 does not exist.\n"));
       for (const args of [["1"], ["--model", "opus"], ["x", "--model", "opus"], ["1", "2", "--model", "opus"], ["1", "--model", "opus", "--default-model"]]) {
         expect(run("task", "edit", ...args), args.join(" ")).toMatchObject(
-          refused('Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>]\n'),
+          refused('Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>] [--priority <level>]\n'),
         );
       }
       run("task", "close", "1");
@@ -2299,7 +2327,7 @@ describe("cli", () => {
         refused(`Cannot read ${join(home, "nope.md")}: ENOENT\n`),
       );
       expect(run("task", "edit", "1", "--description", "x", "--description-file", empty)).toMatchObject(
-        refused('Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>]\n'),
+        refused('Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>] [--priority <level>]\n'),
       );
       expect(run("task", "show", "1").out).toContain("a");
       run("task", "close", "1");
@@ -2537,9 +2565,10 @@ describe("dependencies", () => {
     create("--backlog", "--project", "demo", "one");
     create("--depends-on", "1", "two");
     const held = run("task", "show", "2").out.split("\n");
-    expect(held.slice(1, 5)).toEqual([
+    expect(held.slice(1, 6)).toEqual([
       "Project: default",
       "Type: 🕵️ investigator",
+      "Priority: Medium",
       "Depends on: demo#1 (backlog)",
       "Held: waiting for demo#1 to be Done.",
     ]);

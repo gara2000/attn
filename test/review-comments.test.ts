@@ -148,7 +148,7 @@ describe("recording the comments read", () => {
     db.exec(BEFORE_REVIEW_COMMENTS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 42 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 43 });
     expect(listPullRequests(db, 1)).toHaveLength(1);
     expect(recordReviewComments(db, pr, [])).toEqual({ first: true, added: 0 });
     expect(readdirSync(join(home, "backups"))).toHaveLength(1);

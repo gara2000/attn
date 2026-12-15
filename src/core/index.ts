@@ -1,3 +1,4 @@
+import { DEFAULT_PRIORITY, checkPriority, priorityOfRank, priorityRank, type Priority } from "./priority.js";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -16,6 +17,7 @@ export * from "./decisions.js";
 export * from "./task-types.js";
 export * from "./settings.js";
 export * from "./attachments.js";
+export * from "./priority.js";
 
 export type TaskState = "backlog" | "ready" | "doing" | "attention" | "done" | "failed" | "dropped";
 
@@ -55,6 +57,8 @@ export interface Task {
   permissions: "confined" | "full" | null;
   /** Whether its agent has ever been started. */
   started: boolean;
+  /** Its priority, a level's name (src/core/priority.ts); the store keeps its rank. */
+  priority: Priority;
 }
 
 // Ordered schema steps. PRAGMA user_version records how many have been applied.
@@ -518,6 +522,9 @@ const MIGRATIONS: string[] = [
    CREATE INDEX attachments_message ON attachments(message_id, id);
    CREATE TRIGGER attachments_fixed BEFORE UPDATE ON attachments
    BEGIN SELECT RAISE(ABORT, 'an attachment is fixed once written'); END`,
+  // The priority of a task (Brief of prioritization#114): its rank, 1 Lowest to 5
+  // Highest, 3 Medium for every existing task. The names are in src/core/priority.ts.
+  `ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 3 CHECK (priority BETWEEN 1 AND 5)`,
   // The comments on the lines and files of a pull request (task 250, slice 2 of main#248),
   // one row each as the daemon read it from GitHub's review threads, comments of a review
   // not yet submitted never recorded: its GitHub id (`databaseId`, what a reply names), its
@@ -734,6 +741,7 @@ interface TaskRow {
   repository: string | null;
   permissions: "confined" | "full" | null;
   started_at: string | null;
+  priority: number;
 }
 
 // The current time as SQL, in the form every timestamp column uses.
@@ -752,7 +760,7 @@ const CLAIM = `${setState("'doing'")}, started_at = COALESCE(started_at, ${NOW})
 // RETURNING. `project_id` is unqualified: projects has no such column, so it
 // names the outer task's.
 const COLUMNS =
-  "id, title, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, created_by, triage, type, state_since, repository, permissions, started_at, " +
+  "id, title, description, state, created_at, session_id, failure_reason, dir, worktree, branch, model, created_by, triage, type, state_since, repository, permissions, started_at, priority, " +
   "(SELECT p.name FROM projects p WHERE p.id = project_id) AS project";
 
 function toTask(r: TaskRow): Task {
@@ -777,6 +785,7 @@ function toTask(r: TaskRow): Task {
     permissions: r.permissions,
     // started_at is NULL for tasks started before it was recorded; those have a session.
     started: r.started_at !== null || r.session_id !== null,
+    priority: priorityOfRank(r.priority),
   };
 }
 
@@ -937,6 +946,7 @@ interface NewTask {
   project: string | undefined;
   createdBy: number | null;
   triage: boolean;
+  priority?: Priority;
 }
 
 // A task's directory made absolute against `base` (default the working directory);
@@ -975,11 +985,11 @@ function insertTask(db: DatabaseSync, t: NewTask): Task {
   if (target.archived_at !== null) throw new ProjectArchivedError(target.name);
   const row = db
     .prepare(
-      `INSERT INTO tasks (title, description, dir, model, type, state, project_id, created_by, triage, state_since)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${NOW})
+      `INSERT INTO tasks (title, description, dir, model, type, state, project_id, created_by, triage, priority, state_since)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${NOW})
        RETURNING ${COLUMNS}`,
     )
-    .get(t.title, t.description, t.dir, t.model, t.type, t.state, target.id, t.createdBy, t.triage ? 1 : 0) as unknown as TaskRow;
+    .get(t.title, t.description, t.dir, t.model, t.type, t.state, target.id, t.createdBy, t.triage ? 1 : 0, priorityRank(t.priority ?? DEFAULT_PRIORITY)) as unknown as TaskRow;
   return toTask(row);
 }
 
@@ -995,6 +1005,7 @@ function insertTask(db: DatabaseSync, t: NewTask): Task {
 // given) and an unknown name are refused, and so is a type that works on a branch when
 // `dir` is not in a git repository.
 // `title` is its short name (checkTaskTitle); undefined: none.
+// `priority` is its level (priority.ts); undefined: the default, Medium.
 export function createTask(
   db: DatabaseSync,
   description: string,
@@ -1005,10 +1016,12 @@ export function createTask(
   project?: string,
   dependsOn: readonly number[] = [],
   title?: string,
+  priority?: Priority,
 ): Task {
   const checked = checkNewTask(description, dir, model, undefined, type, title);
+  if (priority !== undefined) checkPriority(priority);
   return inTransaction(db, () => {
-    const task = insertTask(db, { ...checked, state, project, createdBy: null, triage: false });
+    const task = insertTask(db, { ...checked, state, project, createdBy: null, triage: false, priority });
     if (dependsOn.length > 0) setDependencies(db, task.id, dependsOn);
     return task;
   });
@@ -1443,7 +1456,7 @@ export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome, o
 export function editTask(
   db: DatabaseSync,
   id: number,
-  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string; dir?: string },
+  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string; dir?: string; priority?: Priority },
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   return inTransaction(db, () => {
     const current = db.prepare(`SELECT ${COLUMNS} FROM tasks WHERE id = ?`).get(id) as
@@ -1458,7 +1471,7 @@ export function editTask(
 function changeTask(
   db: DatabaseSync,
   current: TaskRow,
-  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string; dir?: string },
+  changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string; dir?: string; priority?: Priority },
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   const model = typeof changes.model === "string" ? changes.model.trim() : changes.model;
   if (model === "") throw new EmptyModelError();
@@ -1483,16 +1496,17 @@ function changeTask(
   } else if (changes.dir !== undefined) {
     type = checkType(current.type, dir);
   }
+  const priority = changes.priority === undefined ? current.priority : priorityRank(checkPriority(changes.priority));
   const previous = { previousModel: current.model, previousDescription: current.description };
   if (changes.dependsOn !== undefined) setDependencies(db, current.id, changes.dependsOn);
-  if (model === undefined && description === undefined && changes.type === undefined && changes.title === undefined && changes.dir === undefined) {
+  if (model === undefined && description === undefined && changes.type === undefined && changes.title === undefined && changes.dir === undefined && changes.priority === undefined) {
     return { task: toTask(current), ...previous };
   }
   const row = db
     .prepare(
-      `UPDATE tasks SET model = ?, title = ?, description = ?, type = ?, dir = ? WHERE id = ? RETURNING ${COLUMNS}`,
+      `UPDATE tasks SET model = ?, title = ?, description = ?, type = ?, dir = ?, priority = ? WHERE id = ? RETURNING ${COLUMNS}`,
     )
-    .get(model === undefined ? current.model : model, title, description ?? current.description, type, dir, current.id) as unknown as TaskRow;
+    .get(model === undefined ? current.model : model, title, description ?? current.description, type, dir, priority, current.id) as unknown as TaskRow;
   return { task: toTask(row), ...previous };
 }
 
