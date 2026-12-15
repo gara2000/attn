@@ -921,8 +921,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           err instanceof TaskNotInProjectError ||
           err instanceof OwnTaskError ||
           err instanceof TaskDoingError ||
-          err instanceof TaskAlreadyClosedError ||
-          err instanceof UnknownPriorityError;
+          err instanceof TaskAlreadyClosedError;
         if (!refused) throw err;
         return { content: [{ type: "text", text: err.message }], isError: true };
       }

@@ -737,6 +737,7 @@ describe("tool endpoint", () => {
       expect(getTask(db, 5).priority).toBe("highest");
       const badTriage = await client.callTool({ name: "file_triage", arguments: { type: "fixer", title: "b", description: "other www", priority: "x", confirm: true } });
       expect(badTriage.isError).toBe(true);
+      expect(text(badTriage)).toContain("highest, high, medium, low, lowest");
       await client.close();
     });
 
@@ -746,6 +747,9 @@ describe("tool endpoint", () => {
       const client = await connect(endpoint.issueToken(id));
       await client.callTool({ name: "create_task", arguments: { type: "investigator", title: "t", description: "d" } });
       expect(getTask(db, 2).priority).toBe("medium");
+      // A priority given by a non-lead creator wins.
+      await client.callTool({ name: "create_task", arguments: { type: "investigator", title: "t", description: "d", priority: "lowest" } });
+      expect(getTask(db, 3).priority).toBe("lowest");
       await client.close();
     });
 
@@ -756,11 +760,18 @@ describe("tool endpoint", () => {
       expect(bad.isError).toBe(true);
       expect(text(bad)).toContain("highest, high, medium, low, lowest");
       expect(text(await client.callTool({ name: "task_read", arguments: { task: id } }))).not.toContain("Priority:");
+      expect(text(await client.callTool({ name: "task_list", arguments: {} }))).not.toMatch(/\[(Highest|High|Low|Lowest|Medium)\]/);
       const ok = await client.callTool({ name: "edit_task", arguments: { task: id, priority: "highest" } });
       expect(text(ok)).toContain("Its priority is Highest now.");
       expect(getTask(db, id).priority).toBe("highest");
       expect(text(await client.callTool({ name: "task_read", arguments: { task: id } }))).toContain("Priority: Highest");
       expect(text(await client.callTool({ name: "task_list", arguments: {} }))).toContain("[Highest]");
+      // A closed task's priority is not changed.
+      createTask(db, "other", join(home, "code"), "builder", undefined, "backlog");
+      closeTask(db, 2, "dropped");
+      const closed = await client.callTool({ name: "edit_task", arguments: { task: 2, priority: "low" } });
+      expect(closed.isError).toBe(true);
+      expect(getTask(db, 2).priority).toBe("medium");
       await client.close();
     });
 
