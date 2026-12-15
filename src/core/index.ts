@@ -1064,6 +1064,7 @@ export function createTaskForAgent(
     model?: string;
     dependsOn?: readonly number[];
     type?: string;
+    priority?: string;
   },
 ): Task {
   return inTransaction(db, () => {
@@ -1071,8 +1072,12 @@ export function createTaskForAgent(
     if (countTasksCreatedBy(db, callerId) >= MAX_TASKS_CREATED_BY_TASK) throw new TaskLimitError(callerId);
     const base = caller.dir ?? process.cwd();
     const checked = checkNewTask(request.description, request.dir ?? base, request.model, base, request.type, request.title);
+    // A priority given wins; else a lead's slice has its lead's priority now, any other task is Medium.
+    const priority =
+      request.priority !== undefined ? checkPriority(request.priority) : isLead(caller.type) ? caller.priority : DEFAULT_PRIORITY;
     const task = insertTask(db, {
       ...checked,
+      priority,
       state: "backlog",
       project: request.project ?? caller.project,
       createdBy: callerId,
@@ -1091,6 +1096,7 @@ export function createTaskForAgent(
 // no choice, a blank one is refused). A blank description and an archived project
 // are refused, and the tasks count towards MAX_TASKS_CREATED_BY_TASK with those of
 // createTaskForAgent. `type` and `title` as for createTask, with their refusals.
+// `priority` is its level when the agent gave one (refused when unknown); else Medium.
 export function fileTriageTask(
   db: DatabaseSync,
   callerId: number,
@@ -1098,6 +1104,7 @@ export function fileTriageTask(
   type: string | undefined,
   model?: string,
   title?: string,
+  priority?: string,
 ): Task {
   return inTransaction(db, () => {
     const caller = getTask(db, callerId);
@@ -1105,6 +1112,7 @@ export function fileTriageTask(
     const checked = checkNewTask(description, caller.dir ?? process.cwd(), model, undefined, type, title);
     return insertTask(db, {
       ...checked,
+      priority: priority === undefined ? DEFAULT_PRIORITY : checkPriority(priority),
       state: "backlog",
       project: caller.project,
       createdBy: callerId,
@@ -1519,7 +1527,7 @@ export class TaskNotInProjectError extends Error {
 
 export class NothingToEditError extends Error {
   constructor() {
-    super("Nothing to change: give at least one of description, title, model, type and depends_on.");
+    super("Nothing to change: give at least one of description, title, model, type, priority and depends_on.");
     this.name = "NothingToEditError";
   }
 }
@@ -1531,6 +1539,7 @@ export interface TaskChanges {
   description?: string;
   dependsOn?: readonly number[];
   type?: string;
+  priority?: Priority;
 }
 
 /** What an agent does to a task of its project through its tools. */
@@ -1567,7 +1576,7 @@ export function editTaskForAgent(
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   return inTransaction(db, () => {
     const current = taskForAgent(db, callerId, id, "edit");
-    const given = (["model", "title", "description", "dependsOn", "type"] as const).some((k) => changes[k] !== undefined);
+    const given = (["model", "title", "description", "dependsOn", "type", "priority"] as const).some((k) => changes[k] !== undefined);
     if (!given) throw new NothingToEditError();
     return changeTask(db, current, changes);
   });
@@ -1819,7 +1828,10 @@ const RESOLVING = `EXISTS (SELECT 1 FROM pull_requests r WHERE r.task_id = t.id 
 
 // Take the next Ready task and set it Doing. Tasks with an answered, undelivered
 // ask go first (a resolution's first, then oldest answer first), then retried tasks (oldest first), then
-// tasks never started (oldest first). A resumed task keeps its session id. Its
+// tasks never started (oldest first). Inside each of these three groups a higher
+// priority goes first (the resolution still before all), and the order above settles
+// equal priorities: the groups themselves keep their order whatever the priorities
+// (decisions/2026-12-15-priority-in-the-pick.md). A resumed task keeps its session id. Its
 // answer is not stamped delivered here: that waits until the run ends by itself or
 // asks again (`markDelivered`, `askDeveloper`), so a run interrupted before the
 // agent read it carries the same answer next time. A Ready task with a session id
@@ -1852,7 +1864,7 @@ export function claimNextReadyTask(
          FROM messages d JOIN messages q ON q.id = d.answers JOIN tasks t ON t.id = d.task_id
          WHERE t.state = 'ready' AND d.delivered_at IS NULL
            AND ${free}
-         ORDER BY ${RESOLVING} DESC, d.created_at ASC, d.id ASC LIMIT 1`,
+         ORDER BY ${RESOLVING} DESC, t.priority DESC, d.created_at ASC, d.id ASC LIMIT 1`,
       )
       .get(...busyArgs) as
       | { id: number; task_id: number; seq: number; question: string; answer: string; answered_by: number | null }
@@ -1881,7 +1893,7 @@ export function claimNextReadyTask(
                        AND NOT EXISTS (SELECT 1 FROM messages d WHERE d.task_id = t.id
                                        AND d.answers IS NOT NULL AND d.delivered_at IS NULL)
                        AND ${free}
-                       ORDER BY id ASC LIMIT 1)
+                       ORDER BY priority DESC, id ASC LIMIT 1)
            RETURNING ${COLUMNS}`,
         )
         .get(...busyArgs) as unknown as TaskRow | undefined;
@@ -1893,7 +1905,7 @@ export function claimNextReadyTask(
           `UPDATE tasks SET ${CLAIM}, session_id = ?
            WHERE id = (SELECT id FROM tasks t WHERE state = 'ready' AND session_id IS NULL
                        AND ${free} AND NOT ${HELD}
-                       ORDER BY id ASC LIMIT 1)
+                       ORDER BY priority DESC, id ASC LIMIT 1)
            RETURNING ${COLUMNS}`,
         )
         .get(randomUUID(), ...busyArgs) as unknown as TaskRow | undefined;
@@ -4289,11 +4301,12 @@ export function recordReviewComments(db: DatabaseSync, pullRequestId: number, th
       }
       if (thread.resolved) {
         db.prepare(
-          "UPDATE review_comments SET not_sent = 'resolved' WHERE pull_request_id = ? AND thread = ? AND told_at IS NULL AND not_sent IS NULL",
+          "UPDATE review_comments SET not_sent = 'resolved' WHERE pull_request_id = ? AND thread = ? AND told_at IS NULL AND not_sent IS NULL AND posted = 0",
         ).run(pullRequestId, thread.id);
       }
     }
-    const untold = "pull_request_id = ? AND told_at IS NULL AND not_sent IS NULL";
+    // attn's own replies (`posted`, slice 3) are never to be told, nor marked.
+    const untold = "pull_request_id = ? AND told_at IS NULL AND not_sent IS NULL AND posted = 0";
     if (first) {
       db.prepare(`UPDATE review_comments SET not_sent = 'existing' WHERE ${untold}`).run(pullRequestId);
       db.prepare(`UPDATE pull_requests SET comments_read_at = ${NOW} WHERE id = ?`).run(pullRequestId);
@@ -4318,7 +4331,8 @@ export interface ToldThread {
   /** Null for a comment on the whole file. */
   line: number | null;
   outdated: boolean;
-  comments: { author: string; body: string; isNew: boolean }[];
+  /** `githubId` is what `reply_comment` takes; `posted` marks a reply attn posted (slice 3). */
+  comments: { githubId: number; author: string; body: string; isNew: boolean; posted: boolean }[];
 }
 
 export type ReviewCommentsSending =
@@ -4350,7 +4364,7 @@ export function sendReviewComments(
     const untold = db
       .prepare(
         `SELECT id, thread, seen_at FROM review_comments
-         WHERE pull_request_id = ? AND told_at IS NULL AND not_sent IS NULL ORDER BY created_at, id`,
+         WHERE pull_request_id = ? AND told_at IS NULL AND not_sent IS NULL AND posted = 0 ORDER BY created_at, id`,
       )
       .all(pullRequestId) as { id: number; thread: string; seen_at: string }[];
     if (untold.length === 0) return { sent: false, reason: "none" };
@@ -4367,16 +4381,25 @@ export function sendReviewComments(
     const threads = [...new Set(untold.map((c) => c.thread))].map((thread): ToldThread => {
       const rows = db
         .prepare(
-          `SELECT id, path, line, outdated, author, body FROM review_comments
+          `SELECT id, github_id, path, line, outdated, author, body, posted FROM review_comments
            WHERE pull_request_id = ? AND thread = ? AND (not_sent IS NULL OR not_sent <> 'deleted') ORDER BY created_at, id`,
         )
-        .all(pullRequestId, thread) as { id: number; path: string; line: number | null; outdated: number; author: string; body: string }[];
+        .all(pullRequestId, thread) as {
+        id: number;
+        github_id: number;
+        path: string;
+        line: number | null;
+        outdated: number;
+        author: string;
+        body: string;
+        posted: number;
+      }[];
       const last = rows[rows.length - 1]!;
       return {
         path: last.path,
         line: last.line,
         outdated: last.outdated === 1,
-        comments: rows.map((r) => ({ author: r.author, body: r.body, isNew: fresh.has(r.id) })),
+        comments: rows.map((r) => ({ githubId: r.github_id, author: r.author, body: r.body, isNew: fresh.has(r.id), posted: r.posted === 1 })),
       };
     });
     const text = answer(threads).trim();
@@ -4386,6 +4409,108 @@ export function sendReviewComments(
     const withdrawn = withdrawApprovals(db, pr.task_id, undefined, `: comments left on ${pullRequestName(pr.url)} were sent to its agent`);
     return { sent: true, taskId: pr.task_id, label: `${ask.task_id}-${ask.seq}`, comments: fresh.size, withdrawn };
   });
+}
+
+/** The longest reply `reply_comment` posts, the footer apart (decision 6 of main#248's Brief; a constant). */
+export const MAX_REPLY = 500;
+/** The line attn adds under every reply it posts, after a blank line (slice 3 of main#248; a constant). */
+export const REPLY_FOOTER = "🤖 AI generated";
+
+/** A reply `reply_comment` refuses for its text: empty, or over MAX_REPLY characters. */
+export class ReplyTextError extends Error {
+  constructor(length: number) {
+    super(
+      length === 0
+        ? "The reply is empty: write what you did about the comment, or why you did not, in one or two sentences."
+        : `The reply is ${length} characters long; a reply is at most ${MAX_REPLY} characters, the line ${REPLY_FOOTER} apart. Shorten it to one or two sentences.`,
+    );
+    this.name = "ReplyTextError";
+  }
+}
+
+/** A comment `reply_comment` refuses: not one attn sent to the calling task, on one of its pull requests. */
+export class NotYourCommentError extends Error {
+  constructor(comment: number) {
+    super(`Comment ${comment} was not sent to this task: reply only to a comment whose number an automatic answer of attn gave you.`);
+    this.name = "NotYourCommentError";
+  }
+}
+
+/**
+ * The body `reply_comment` posts for `text`: trimmed, a footer the agent wrote itself taken off
+ * so that it is never doubled, then a blank line and REPLY_FOOTER. Throws ReplyTextError for an
+ * empty text or one over MAX_REPLY characters.
+ */
+export function replyBody(text: string): string {
+  let own = text.trim();
+  if (own.endsWith(REPLY_FOOTER)) own = own.slice(0, -REPLY_FOOTER.length).trim();
+  if (own === "" || own.length > MAX_REPLY) throw new ReplyTextError(own.length);
+  return `${own}\n\n${REPLY_FOOTER}`;
+}
+
+/** A comment `reply_comment` may answer: its pull request, its GitHub id and its thread's place. */
+export interface ReplyTarget {
+  pullRequestId: number;
+  url: string;
+  githubId: number;
+  thread: string;
+  path: string;
+  line: number | null;
+  outdated: boolean;
+}
+
+/**
+ * The comment of GitHub id `comment` that attn sent to task `taskId` (told to its agent, on a pull
+ * request registered on it), else NotYourCommentError (m8 of main#248's Brief).
+ */
+export function replyTarget(db: DatabaseSync, taskId: number, comment: number): ReplyTarget {
+  const row = db
+    .prepare(
+      `SELECT c.pull_request_id, p.url, c.github_id, c.thread, c.path, c.line, c.outdated
+       FROM review_comments c JOIN pull_requests p ON p.id = c.pull_request_id
+       WHERE p.task_id = ? AND c.github_id = ? AND c.told_at IS NOT NULL AND c.posted = 0
+       ORDER BY c.id LIMIT 1`,
+    )
+    .get(taskId, comment) as
+    | { pull_request_id: number; url: string; github_id: number; thread: string; path: string; line: number | null; outdated: number }
+    | undefined;
+  if (row === undefined) throw new NotYourCommentError(comment);
+  return {
+    pullRequestId: row.pull_request_id,
+    url: row.url,
+    githubId: row.github_id,
+    thread: row.thread,
+    path: row.path,
+    line: row.line,
+    outdated: row.outdated === 1,
+  };
+}
+
+/**
+ * Record a reply attn posted in the thread of `target` as attn's own (`posted`): it is never told
+ * to an agent, and is shown as attn's in the thread of a later comment. When the pull request check
+ * read it from GitHub first, its row is marked instead.
+ */
+export function recordPostedReply(
+  db: DatabaseSync,
+  target: ReplyTarget,
+  reply: { githubId: number; author: string; body: string; createdAt: string },
+): void {
+  db.prepare(
+    `INSERT INTO review_comments (pull_request_id, github_id, thread, path, line, outdated, author, body, created_at, posted)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+     ON CONFLICT (pull_request_id, github_id) DO UPDATE SET posted = 1, told_at = NULL, not_sent = NULL`,
+  ).run(
+    target.pullRequestId,
+    reply.githubId,
+    target.thread,
+    target.path,
+    target.line,
+    target.outdated ? 1 : 0,
+    reply.author,
+    reply.body,
+    reply.createdAt,
+  );
 }
 
 // Open tasks a merge can close now: no agent is running on them (not Doing), at

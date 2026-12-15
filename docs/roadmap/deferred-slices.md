@@ -38,7 +38,7 @@ Last checked against `main`: 28 Nov 2026.
 ## Tasks
 
 - [x] **Backlog**: `attn task create --backlog`, and `attn task ready` to release the task. (B1)
-- [ ] **Priority**: a priority on tasks, used to choose which Ready task goes first.
+- [x] **Priority**: a priority on tasks, used to choose which Ready task goes first.
 - [ ] **Title and description**: a short title separate from the full description; edit either.
 - [x] **Long descriptions**: `attn task create --file <path>`, or `--file -` for standard input. (A5)
 - [x] **Task detail**: `attn task show <task-id>` with the description, every ask and answer, and the failure reason. (A6)

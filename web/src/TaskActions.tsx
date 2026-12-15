@@ -1,6 +1,7 @@
 import { useEffect, useState, type RefObject } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BUTTON, PLAIN } from "./MessageBox.js";
+import { PRIORITY_CHOICES } from "./PriorityMark.js";
 import { closeTask, dirsQuery, editTask, moveTask, projectsQuery, readyTask, retryTask, typesQuery, type TaskState } from "./api.js";
 
 /** What can be done to a task from the page, each the same as a CLI command. */
@@ -41,7 +42,7 @@ export function actionsFor(state: TaskState): Action[] {
 }
 
 type Request = { action: "ready" | "done" | "drop" | "retry" | "fresh" } | { action: "move"; project: string }
-  | { action: "model"; model: string | null } | { action: "type"; type: string } | { action: "dir"; dir: string };
+  | { action: "model"; model: string | null } | { action: "type"; type: string } | { action: "dir"; dir: string } | { action: "priority"; priority: string };
 
 function perform(id: number, request: Request) {
   switch (request.action) {
@@ -63,6 +64,8 @@ function perform(id: number, request: Request) {
       return editTask(id, { type: request.type });
     case "dir":
       return editTask(id, { dir: request.dir });
+    case "priority":
+      return editTask(id, { priority: request.priority });
   }
 }
 
@@ -75,7 +78,7 @@ const FIELD = "rounded border border-slate-300 bg-white px-2 py-1 text-sm";
 type Task = { id: number; project: string; state: TaskState; model: string | null; type: string };
 
 /** One request to the daemon about `task`; the board and the page read again once it succeeded. */
-function useAction(task: Task, onSuccess?: () => void) {
+function useAction(task: { id: number }, onSuccess?: () => void) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (request: Request) => perform(task.id, request),
@@ -85,6 +88,46 @@ function useAction(task: Task, onSuccess?: () => void) {
       return queryClient.invalidateQueries();
     },
   });
+}
+
+/** Whether a task's priority may change: while it is open, in any state (the core refuses it once Done or Dropped). */
+export function priorityChangeable(state: TaskState): boolean {
+  return state !== "done" && state !== "dropped";
+}
+
+/** Chooses one of the five levels for the task. */
+export function PriorityForm(props: { task: { id: number; project: string; state: TaskState; priority: string }; className: string; onDone?: () => void; onCancel: () => void }) {
+  const { task, className, onDone, onCancel } = props;
+  const [priority, setPriority] = useState(task.priority);
+  const action = useAction(task, onDone);
+  const busy = action.isPending;
+  return (
+    <div className="flex flex-col gap-2">
+      <form
+        aria-label={`Change the priority of ${task.project}#${task.id}`}
+        className={className}
+        onSubmit={(e) => {
+          e.preventDefault();
+          action.mutate({ action: "priority", priority });
+        }}
+      >
+        <select aria-label="Priority" className={FIELD} value={priority} disabled={busy} autoFocus onChange={(e) => setPriority(e.target.value)}>
+          {PRIORITY_CHOICES.map((p) => (
+            <option key={p.value} value={p.value}>
+              {p.label}
+            </option>
+          ))}
+        </select>
+        <button type="submit" className={SAVE} disabled={busy}>
+          Save
+        </button>
+        <button type="button" className={PLAIN} disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </form>
+      <Refusal error={action.error} />
+    </div>
+  );
 }
 
 /** The other active projects, those a task of `project` can move to. */

@@ -9,7 +9,8 @@ import { DocLink, DocViewer } from "./DocViewer.js";
 import { Markdown } from "./Markdown.js";
 import { Attachments } from "./Attachments.js";
 import { StatePill, stateBar, stateCallout } from "./stateColour.js";
-import { actionsFor, DirForm, ModelForm, MoveForm, RailActions, TypeForm, useOtherProjects } from "./TaskActions.js";
+import { PriorityMark } from "./PriorityMark.js";
+import { actionsFor, DirForm, ModelForm, MoveForm, priorityChangeable, PriorityForm, RailActions, TypeForm, useOtherProjects } from "./TaskActions.js";
 import { usePageSetting } from "./pageSetting.js";
 import { PermissionsMark } from "./PermissionsMark.js";
 import { TriageBadge } from "./TriageBadge.js";
@@ -92,7 +93,7 @@ function FactList({ facts }: { facts: Fact[] }) {
  * each opening its form under the value.
  */
 function Details({ task }: { task: TaskDetail }) {
-  const [editing, setEditing] = useState<"move" | "model" | "type" | "dir" | undefined>(undefined);
+  const [editing, setEditing] = useState<"move" | "model" | "priority" | "type" | "dir" | undefined>(undefined);
   const icon = iconOf(useQuery(typesQuery).data, task.type);
   const others = useOtherProjects(task.project);
   const offered = actionsFor(task.state);
@@ -118,6 +119,12 @@ function Details({ task }: { task: TaskDetail }) {
         ),
       ...(offered.includes("model") ? { edit: () => setEditing("model") } : {}),
       ...(editing === "model" ? { editor: <ModelForm task={task} className={editForm} onDone={stop} onCancel={stop} /> } : {}),
+    },
+    {
+      name: "Priority",
+      value: <PriorityMark priority={task.priority} />,
+      ...(priorityChangeable(task.state) ? { edit: () => setEditing("priority") } : {}),
+      ...(editing === "priority" ? { editor: <PriorityForm task={task} className={editForm} onDone={stop} onCancel={stop} /> } : {}),
     },
     {
       name: "Type",
