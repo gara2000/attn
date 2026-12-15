@@ -32,7 +32,7 @@ test("a column lists Highest, Medium, Low, and the toggles hide levels, kept ove
   const group = page.getByRole("group", { name: "Priority" });
   for (const level of ["Medium", "Low", "Lowest"]) await group.getByRole("button", { name: level, exact: true }).click();
   await expect(titles).toHaveText(["Highest one"]);
-  await expect(page).toHaveURL(/priority=high%2Chighest/);
+  await expect(page).toHaveURL(/priority=highest%2Chigh/);
   await page.reload();
   await expect(titles).toHaveText(["Highest one"]);
   await expect(group.getByRole("button", { name: "Medium" })).toHaveAttribute("aria-pressed", "false");

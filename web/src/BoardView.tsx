@@ -332,7 +332,9 @@ function Controls(props: {
               className={`rounded border px-2 py-1 ${
                 pressed ? "border-sky-700 bg-sky-700 font-medium text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
               }`}
-              onClick={() => props.onPriorities(PRIORITIES.filter((p) => (p === value ? !pressed : props.priorities.includes(p))))}
+              onClick={() =>
+                props.onPriorities(PRIORITY_CHOICES.map((c) => c.value).filter((p) => (p === value ? !pressed : props.priorities.includes(p))))
+              }
             >
               {label}
             </button>

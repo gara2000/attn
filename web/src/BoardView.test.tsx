@@ -363,6 +363,13 @@ describe("Board priority", () => {
   });
 });
 
+/** The tasks API over `data`: the project asked for, closed ones only when asked. */
+const api2 = (data: TaskCard[], url: URL) => {
+  const project = url.searchParams.get("project");
+  const closed = url.searchParams.get("closed") === "1";
+  return data.filter((t) => (project === null || t.project === project) && (closed || (t.state !== "done" && t.state !== "dropped")));
+};
+
 describe("BoardView priority toggles", () => {
   const mixed = [
     card(1, "ready", { priority: "low" }),
@@ -387,7 +394,7 @@ describe("BoardView priority toggles", () => {
     fireEvent.click(toggle("Medium"));
     fireEvent.click(toggle("Low"));
     await waitFor(() => expect(columns().Ready).toEqual([3]));
-    expect(view.address()).toBe("/?type=builder&priority=lowest%2Chigh%2Chighest");
+    expect(view.address()).toBe("/?type=builder&priority=highest%2Chigh%2Clowest");
     fireEvent.click(toggle("Low"));
     fireEvent.click(toggle("Medium"));
     await waitFor(() => expect(columns().Ready).toEqual([3, 2, 1]));
@@ -398,6 +405,44 @@ describe("BoardView priority toggles", () => {
     expect(columns().Ready).toEqual([2, 1]);
     expect(toggle("Highest").getAttribute("aria-pressed")).toBe("false");
     expect(toggle("Low").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("combines with the type, the project and Show closed", async () => {
+    const data = [
+      card(1, "ready", { type: "builder", priority: "highest" }),
+      card(2, "ready", { type: "investigator", priority: "highest" }),
+      card(3, "ready", { type: "builder", priority: "low" }),
+      card(4, "ready", { project: "demo", type: "investigator", priority: "high" }),
+      card(5, "ready", { project: "demo", type: "investigator", priority: "low" }),
+      card(6, "ready", { project: "demo", type: "investigator", priority: "medium" }),
+      card(7, "done", { priority: "low" }),
+      card(8, "done", { priority: "high" }),
+    ];
+    const open = (url: URL) =>
+      url.pathname === "/api/projects" ? projects : api2(data, url);
+    renderView("/?type=builder&priority=highest,high", open);
+    await screen.findByText("Task 1");
+    expect(columns().Ready).toEqual([1]);
+    cleanup();
+    renderView("/?project=demo&priority=low", open);
+    await screen.findByText("Task 5");
+    expect(columns().Ready).toEqual([5]);
+    cleanup();
+    renderView("/?closed=1&priority=high,highest", open);
+    await screen.findByText("Task 8");
+    expect(columns().Done).toEqual([8]);
+  });
+
+  it("lists a chosen project's tasks highest first", async () => {
+    const data = [
+      card(4, "ready", { project: "demo", type: "investigator", priority: "low" }),
+      card(5, "ready", { project: "demo", type: "investigator", priority: "highest" }),
+      card(6, "ready", { project: "demo", type: "investigator", priority: "medium" }),
+      card(7, "ready", { project: "default", priority: "highest" }),
+    ];
+    renderView("/?project=demo", (url) => (url.pathname === "/api/projects" ? projects : api2(data, url)));
+    await screen.findByText("Task 5");
+    expect(columns().Ready).toEqual([5, 6, 4]);
   });
 
   it("shows no card when no toggle is pressed", async () => {

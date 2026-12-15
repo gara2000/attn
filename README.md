@@ -528,7 +528,8 @@ Every column lists its cards highest priority first, then the oldest first, Merg
 - **Type** chooses between all types (the default) and one type.
 - **Priority** is a row of five toggles, one per level, all pressed to begin with: a card shows only while its level's toggle is pressed, and with none pressed no card shows.
 - **Show closed** adds two columns, Done and Dropped.
-- The choices are part of the address (`http://127.0.0.1:4747/?project=demo&type=builder&closed=1&priority=highest,high`, the parameter absent when all five levels are pressed), so a view can be bookmarked.
+- The choices are part of the address (`http://127.0.0.1:4747/?project=demo&type=builder&closed=1`), so a view can be bookmarked.
+  The priority toggles are part of it as `priority=highest,high`, the levels pressed, highest first, the parameter absent when all five are pressed.
 
 **New task** opens a form in a pop-up over the board (the board dimmed behind, not moved; ✕, Esc or Cancel close it, a click outside does not), what `attn task create` takes:
 
