@@ -1304,7 +1304,6 @@ async function main(argv: string[]): Promise<number> {
       process.stderr.write(`"${sortOption}" is not a way to sort tasks: it is priority.\n`);
       return 1;
     }
-    const narrowed = minPriority !== undefined || sortOption !== undefined;
     const db = openDatabase();
     let tasks;
     let anyClosed;
@@ -1320,17 +1319,15 @@ async function main(argv: string[]): Promise<number> {
       withLead = tasksWithLead(db);
       leading = leadsWaiting(db);
       tasks = listTasks(db, { all, project });
-      if (minPriority !== undefined) {
-        const floor = priorityRank(minPriority);
-        tasks = tasks.filter((t) => priorityRank(t.priority) >= floor);
-      }
+      const floor = minPriority === undefined ? 0 : priorityRank(minPriority);
+      tasks = tasks.filter((t) => priorityRank(t.priority) >= floor);
       // Highest first; the sort is stable and the list comes in id order, so ties keep the lowest id first.
       if (sortOption === "priority") tasks = [...tasks].sort((a, b) => priorityRank(b.priority) - priorityRank(a.priority) || a.id - b.id);
       seen = triageSeenCounts(db);
       held = listHeld(db);
       const variables = daemonVariables();
       for (const t of tasks) if (taskPermissions(db, t, variables).level === "full") full.add(t.id);
-      anyClosed = !narrowed && !all && tasks.length === 0 && listTasks(db, { all: true, project }).length > 0;
+      anyClosed = !all && tasks.length === 0 && listTasks(db, { all: true, project }).some((t) => priorityRank(t.priority) >= floor);
       for (const t of tasks) {
         if (t.createdBy !== null && !creators.has(t.createdBy)) creators.set(t.createdBy, label(getTask(db, t.createdBy)));
       }
@@ -1341,12 +1338,8 @@ async function main(argv: string[]): Promise<number> {
     } finally {
       db.close();
     }
-    if (tasks.length === 0 && narrowed) {
-      process.stdout.write("No task matches.\n");
-      return 0;
-    }
     if (tasks.length === 0) {
-      process.stdout.write(all ? "No tasks.\n" : "No open tasks.\n");
+      process.stdout.write(minPriority !== undefined ? "No task matches.\n" : all ? "No tasks.\n" : "No open tasks.\n");
       if (anyClosed) process.stdout.write('Use "attn task list --all" to see closed tasks.\n');
       return 0;
     }
