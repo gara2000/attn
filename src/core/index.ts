@@ -1064,6 +1064,7 @@ export function createTaskForAgent(
     model?: string;
     dependsOn?: readonly number[];
     type?: string;
+    priority?: string;
   },
 ): Task {
   return inTransaction(db, () => {
@@ -1071,8 +1072,12 @@ export function createTaskForAgent(
     if (countTasksCreatedBy(db, callerId) >= MAX_TASKS_CREATED_BY_TASK) throw new TaskLimitError(callerId);
     const base = caller.dir ?? process.cwd();
     const checked = checkNewTask(request.description, request.dir ?? base, request.model, base, request.type, request.title);
+    // A priority given wins; else a lead's slice has its lead's priority now, any other task is Medium.
+    const priority =
+      request.priority !== undefined ? checkPriority(request.priority) : isLead(caller.type) ? caller.priority : DEFAULT_PRIORITY;
     const task = insertTask(db, {
       ...checked,
+      priority,
       state: "backlog",
       project: request.project ?? caller.project,
       createdBy: callerId,
@@ -1091,6 +1096,7 @@ export function createTaskForAgent(
 // no choice, a blank one is refused). A blank description and an archived project
 // are refused, and the tasks count towards MAX_TASKS_CREATED_BY_TASK with those of
 // createTaskForAgent. `type` and `title` as for createTask, with their refusals.
+// `priority` is its level when the agent gave one (refused when unknown); else Medium.
 export function fileTriageTask(
   db: DatabaseSync,
   callerId: number,
@@ -1098,6 +1104,7 @@ export function fileTriageTask(
   type: string | undefined,
   model?: string,
   title?: string,
+  priority?: string,
 ): Task {
   return inTransaction(db, () => {
     const caller = getTask(db, callerId);
@@ -1105,6 +1112,7 @@ export function fileTriageTask(
     const checked = checkNewTask(description, caller.dir ?? process.cwd(), model, undefined, type, title);
     return insertTask(db, {
       ...checked,
+      priority: priority === undefined ? DEFAULT_PRIORITY : checkPriority(priority),
       state: "backlog",
       project: caller.project,
       createdBy: callerId,
@@ -1519,7 +1527,7 @@ export class TaskNotInProjectError extends Error {
 
 export class NothingToEditError extends Error {
   constructor() {
-    super("Nothing to change: give at least one of description, title, model, type and depends_on.");
+    super("Nothing to change: give at least one of description, title, model, type, priority and depends_on.");
     this.name = "NothingToEditError";
   }
 }
@@ -1531,6 +1539,7 @@ export interface TaskChanges {
   description?: string;
   dependsOn?: readonly number[];
   type?: string;
+  priority?: Priority;
 }
 
 /** What an agent does to a task of its project through its tools. */
@@ -1567,7 +1576,7 @@ export function editTaskForAgent(
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   return inTransaction(db, () => {
     const current = taskForAgent(db, callerId, id, "edit");
-    const given = (["model", "title", "description", "dependsOn", "type"] as const).some((k) => changes[k] !== undefined);
+    const given = (["model", "title", "description", "dependsOn", "type", "priority"] as const).some((k) => changes[k] !== undefined);
     if (!given) throw new NothingToEditError();
     return changeTask(db, current, changes);
   });
@@ -1819,7 +1828,10 @@ const RESOLVING = `EXISTS (SELECT 1 FROM pull_requests r WHERE r.task_id = t.id 
 
 // Take the next Ready task and set it Doing. Tasks with an answered, undelivered
 // ask go first (a resolution's first, then oldest answer first), then retried tasks (oldest first), then
-// tasks never started (oldest first). A resumed task keeps its session id. Its
+// tasks never started (oldest first). Inside each of these three groups a higher
+// priority goes first (the resolution still before all), and the order above settles
+// equal priorities: the groups themselves keep their order whatever the priorities
+// (decisions/2026-12-15-priority-in-the-pick.md). A resumed task keeps its session id. Its
 // answer is not stamped delivered here: that waits until the run ends by itself or
 // asks again (`markDelivered`, `askDeveloper`), so a run interrupted before the
 // agent read it carries the same answer next time. A Ready task with a session id
@@ -1852,7 +1864,7 @@ export function claimNextReadyTask(
          FROM messages d JOIN messages q ON q.id = d.answers JOIN tasks t ON t.id = d.task_id
          WHERE t.state = 'ready' AND d.delivered_at IS NULL
            AND ${free}
-         ORDER BY ${RESOLVING} DESC, d.created_at ASC, d.id ASC LIMIT 1`,
+         ORDER BY ${RESOLVING} DESC, t.priority DESC, d.created_at ASC, d.id ASC LIMIT 1`,
       )
       .get(...busyArgs) as
       | { id: number; task_id: number; seq: number; question: string; answer: string; answered_by: number | null }
@@ -1881,7 +1893,7 @@ export function claimNextReadyTask(
                        AND NOT EXISTS (SELECT 1 FROM messages d WHERE d.task_id = t.id
                                        AND d.answers IS NOT NULL AND d.delivered_at IS NULL)
                        AND ${free}
-                       ORDER BY id ASC LIMIT 1)
+                       ORDER BY priority DESC, id ASC LIMIT 1)
            RETURNING ${COLUMNS}`,
         )
         .get(...busyArgs) as unknown as TaskRow | undefined;
@@ -1893,7 +1905,7 @@ export function claimNextReadyTask(
           `UPDATE tasks SET ${CLAIM}, session_id = ?
            WHERE id = (SELECT id FROM tasks t WHERE state = 'ready' AND session_id IS NULL
                        AND ${free} AND NOT ${HELD}
-                       ORDER BY id ASC LIMIT 1)
+                       ORDER BY priority DESC, id ASC LIMIT 1)
            RETURNING ${COLUMNS}`,
         )
         .get(randomUUID(), ...busyArgs) as unknown as TaskRow | undefined;

@@ -253,6 +253,10 @@ attn task edit 3 --no-title                          # Task 3 has no title now: 
 Every task has a priority: highest, high, medium (the default), low or lowest.
 Give it with `--priority` when you create a task, and change it on an open task in any state (a running agent is not told).
 `task show` always names it, and `task list` marks the tasks that are not Medium.
+`task list --min-priority <level>` keeps that level and above, so `--min-priority high` shows High and Highest.
+`task list --sort priority` puts the highest first, then the oldest; without it the list stays in the order the tasks were created.
+The two options combine with each other, `--all` and `--project`, and when they leave no task the message says `No task matches.`
+When more tasks wait than agents may run, the daemon takes the higher priority first: among answered tasks, among retried ones and among tasks never started, in that order of groups as before.
 
 ```bash
 attn task create --type builder --priority high "Fix the login redirect"
@@ -1069,8 +1073,15 @@ A `config set` in a terminal shows on an open screen within a few seconds.
 ### Notifications
 
 You do not have to watch `attn ask list`.
-The daemon shows a system notification when an agent asks, `attn — task 4 needs you (ask 7)` (the label `attn ask show` takes), and when a task fails, `attn — task 4 failed`, with the first line of the question or the failure reason (cut at 120 characters).
-It shows one too when an approval is dismissed, `attn — task 4: approval dismissed`, with the reason.
+The daemon shows a system notification when an agent asks, when a task fails, and when an approval is dismissed.
+Its title names the task, `notifications#241 Improving notifications` (the task's project, number and name).
+Its message says what happened, then the first line of the question or the reason (cut at 120 characters):
+
+- `Question — <first line>`, `Plan to approve — <first line>` or `Hand-back to check — <first line>` for an ask.
+- `Passed on by its lead: plan to approve — <first line>` for an ask its lead passed on to you.
+- `Failed — <reason>` for a task that failed.
+- `Approval dismissed — <reason>` for an approval that was dismissed.
+
 On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default.
 Set these where you run `attn start`:
 
@@ -1079,6 +1090,27 @@ Set these where you run `attn start`:
 - `attn config set notify.command <program>` runs your program instead, with two arguments: the title and the message.
 - Each acts at the next notification, with no restart.
 - `ATTN_NOTIFY=off` and `ATTN_NOTIFY_CMD=<program>` replace the stored `notify.enabled` and `notify.command` for the daemon that has them, and `attn config list` says so; an `ATTN_NOTIFY` that is neither `on` nor `off` does nothing.
+
+A `notify.command` also finds these variables in its environment:
+
+- `ATTN_NOTIFY_EVENT`: `ask`, `failure` or `dismissal`.
+- `ATTN_NOTIFY_TASK`: the task, `project#number`.
+- `ATTN_NOTIFY_TASK_NAME`: the task's name.
+- `ATTN_NOTIFY_KIND`: `question`, `plan` or `handback` for an ask (an ask passed on by its lead keeps its kind), empty for any other event.
+- `ATTN_NOTIFY_URL`: the task's page, `<page address>/tasks/<id>`, empty when the daemon serves no page.
+
+The link carries no key: the page keeps its key in the browser once you have opened it with the address `attn status` prints.
+
+To get them on a phone, install the [ntfy](https://ntfy.sh) app, subscribe to a topic only you know, and set a script as `notify.command`:
+
+```sh
+#!/bin/sh
+# $1 is the title, $2 the message; the link comes in the environment.
+curl -s -H "Title: $1" -H "Click: $ATTN_NOTIFY_URL" -d "$2" https://ntfy.sh/your-secret-topic >/dev/null
+```
+
+Make it executable and run `attn config set notify.command /path/to/ntfy-notify.sh`.
+The link is the address the daemon serves the page on, so a tap on the phone reaches the page only where that address is reachable from it.
 
 A notifier that fails never affects a task; the daemon's log says so once.
 
@@ -1306,7 +1338,7 @@ With `review.comments` on (the default; `attn config set review.comments off`, o
 - Sending comments withdraws the task's approval, as a message does.
   When a check failed too at the same round, the comments go first and the CI nudge comes at the agent's next ask.
 - The daemon logs `Task 4: 2 comments on <url> sent to its agent (ask 4-3)`.
-  If `gh` fails, it says `Comments on pull requests are not being read: …` once, and keeps checking the pull request.
+  If `gh` fails for a pull request, it says `Comments on <owner>/<repo>#<n> are not being read: …` once for that pull request, and keeps checking it.
 - The answer asks the agent to assess each new comment first, change the code and push where a comment is relevant and asks for a change, reply to every comment, addressed or not, and then hand back naming, comment by comment, what it did.
 - The agent replies with its tool `reply_comment` (the comment's number, which the answer gives, and one or two sentences).
   The daemon posts the reply in the comment's thread on GitHub, under your login, with a blank line and the line `🤖 AI generated` under it.
