@@ -101,14 +101,14 @@ describe("the kind of a file", () => {
 describe("the checks", () => {
   const one = (name: string, content: Buffer): AttachmentInput[] => [{ name, content }];
 
-  it("takes a picture of exactly 5 MB and a PDF of exactly 20 MB, the limits being decimal", () => {
+  it("takes a picture of exactly 5 MB and a PDF of exactly 10 MB, the limits being decimal", () => {
     expect(MAX_PICTURE_BYTES).toBe(5_000_000);
-    expect(MAX_PDF_BYTES).toBe(20_000_000);
+    expect(MAX_PDF_BYTES).toBe(10_000_000);
     expect(checkAttachments(one("big.png", sized(PNG, 5_000_000)))).toMatchObject([{ name: "big.png", kind: "image/png" }]);
-    expect(checkAttachments(one("big.pdf", sized(PDF, 20_000_000)))).toMatchObject([{ name: "big.pdf", kind: "application/pdf" }]);
+    expect(checkAttachments(one("big.pdf", sized(PDF, 10_000_000)))).toMatchObject([{ name: "big.pdf", kind: "application/pdf" }]);
   });
 
-  it("refuses, naming the reason: a wrong kind, a picture over 5 MB, a PDF over 20 MB, a sixth file", () => {
+  it("refuses, naming the reason: a wrong kind, a picture over 5 MB, a PDF over 10 MB, a sixth file", () => {
     expect(() => checkAttachments(one("drawing.svg", SVG))).toThrow(
       "drawing.svg is not a PNG, JPEG, GIF or WebP picture or a PDF, judged by its content. Nothing was sent.",
     );
@@ -116,7 +116,7 @@ describe("the checks", () => {
     expect(() => checkAttachments(one("huge.jpg", sized(JPEG, 5_000_001)))).toThrow(
       "huge.jpg is over 5 MB, the limit for a picture (it is 5.0 MB). Nothing was sent.",
     );
-    expect(() => checkAttachments(one("huge.pdf", sized(PDF, 20_000_001)))).toThrow("huge.pdf is over 20 MB, the limit for a PDF (it is 20 MB).");
+    expect(() => checkAttachments(one("huge.pdf", sized(PDF, 10_000_001)))).toThrow("huge.pdf is over 10 MB, the limit for a PDF (it is 10 MB).");
     // A PDF's limit is not a picture's: a picture of 6 MB is refused, a PDF of 6 MB taken.
     expect(() => checkAttachments(one("six.gif", sized(GIF, 6_000_000)))).toThrow(AttachmentError);
     expect(checkAttachments(one("six.pdf", sized(PDF, 6_000_000)))).toHaveLength(1);
@@ -261,7 +261,7 @@ describe("keeping an entry's attachments", () => {
     db.exec(BEFORE_ATTACHMENTS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 42 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 43 });
     expect(messages()).toEqual(before);
     expect(rows()).toEqual([]);
     expect(readdirSync(join(home, "backups"))).toHaveLength(1);

@@ -53,7 +53,7 @@ function Picture({ attachment }: { attachment: AttachmentSummary }) {
 }
 
 /**
- * A PDF, as a link named by its file: fetched only when clicked (up to 20 MB each), then
+ * A PDF, as a link named by its file: fetched only when clicked (up to 10 MB each), then
  * opened in a new tab from memory. The tab is opened at the click, before the fetch, so
  * that the browser does not take it for a pop-up.
  */

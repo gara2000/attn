@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BUTTON, PLAIN } from "./MessageBox.js";
 import { createTask, dirsQuery, levelSettingsQuery, settingsQuery, typesQuery, type ProjectSummary, type TaskChanged } from "./api.js";
+import { DEFAULT_PRIORITY } from "../../src/core/priority.js";
+import { PRIORITY_CHOICES } from "./PriorityMark.js";
 import { taskNames, TaskNamesField } from "./TaskNamesField.js";
 
 const FIELD = "rounded border border-slate-300 bg-white px-2 py-1 text-sm";
@@ -30,6 +32,7 @@ export function NewTaskForm(props: {
   const [project, setProject] = useState(props.project);
   const [dir, setDir] = useState("");
   const [model, setModel] = useState("");
+  const [priority, setPriority] = useState<string>(DEFAULT_PRIORITY);
   const [type, setType] = useState("");
   const types = useQuery(typesQuery).data ?? [];
   const [dependsOn, setDependsOn] = useState("");
@@ -59,6 +62,7 @@ export function NewTaskForm(props: {
         project,
         ...(model.trim() !== "" && { model: model.trim() }),
         type,
+        priority,
         state,
         ...(taskNames(dependsOn).length > 0 && { dependsOn: taskNames(dependsOn) }),
       }),
@@ -130,6 +134,16 @@ export function NewTaskForm(props: {
         <label className="flex flex-col gap-1 text-sm">
           Model (optional)
           <input className={FIELD} placeholder="default" value={model} disabled={busy} onChange={(e) => setModel(e.target.value)} />
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          Priority
+          <select className={FIELD} value={priority} disabled={busy} onChange={(e) => setPriority(e.target.value)}>
+            {PRIORITY_CHOICES.map((p) => (
+              <option key={p.value} value={p.value}>
+                {p.label}
+              </option>
+            ))}
+          </select>
         </label>
         <label className="flex flex-col gap-1 text-sm">
           Type

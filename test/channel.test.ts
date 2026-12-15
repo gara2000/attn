@@ -3,7 +3,7 @@ import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { CHANNEL_ARGS, compactLine, interruptLine, openChannel, readOutputLine, userLine, type Compaction, type TurnResult } from "../src/daemon/channel.js";
+import { CHANNEL_ARGS, compactLine, interruptLine, openChannel, readOutputLine, userLine, type Compaction, type Picture, type TurnResult } from "../src/daemon/channel.js";
 
 let dir: string;
 let logPath: string;
@@ -24,13 +24,15 @@ function open(onInterrupted?: () => boolean) {
   const input = new PassThrough();
   const output = new PassThrough();
   const written: { text: string; uuid: string }[] = [];
+  const raw: { type: string; uuid: string; message?: { content: { type: string }[] } }[] = [];
   let pending = "";
   input.on("data", (chunk: Buffer) => {
     pending += chunk.toString();
     const lines = pending.split("\n");
     pending = lines.pop()!;
     for (const line of lines) {
-      const m = JSON.parse(line) as { type: string; request_id: string; message: { content: { text: string }[] }; uuid: string };
+      const m = JSON.parse(line) as { type: string; request_id: string; message: { content: { type: string; text: string }[] }; uuid: string };
+      raw.push(m);
       if (m.type === "control_request") written.push({ text: "INTERRUPT", uuid: m.request_id });
       else written.push({ text: m.message.content[0]!.text, uuid: m.uuid });
     }
@@ -44,7 +46,7 @@ function open(onInterrupted?: () => boolean) {
   };
   const echo = (uuid: string) =>
     `${JSON.stringify({ type: "user", message: { role: "user", content: [] }, uuid, isReplay: true })}\n`;
-  return { input, channel, written, results, says, echo, tick };
+  return { input, channel, written, raw, results, says, echo, tick };
 }
 
 describe("channel", () => {
@@ -68,6 +70,37 @@ describe("channel", () => {
       message: { role: "user", content: [{ type: "text", text: 'two\nlines and a "quote"' }] },
       uuid: "u-1",
     });
+  });
+
+  it("builds a message of parts with no picture byte for byte as its text alone", () => {
+    expect(userLine(["one", "\n\n", "two"], "u-1")).toBe(userLine("one\n\ntwo", "u-1"));
+    expect(userLine("plain", "u-1")).toBe(`${JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text: "plain" }] }, uuid: "u-1" })}\n`);
+  });
+
+  it("puts each picture as an image block after the text before it, in order, its bytes in base64", () => {
+    const png: Picture = { kind: "image/png", data: Buffer.from("png bytes") };
+    const gif: Picture = { kind: "image/gif", data: Buffer.from("gif bytes") };
+    const line = userLine(["first", png, gif, "second", "\nmore", png], "u-2");
+    expect(line.slice(0, -1)).not.toContain("\n");
+    const image = (p: Picture) => ({ type: "image", source: { type: "base64", media_type: p.kind, data: Buffer.from(p.data).toString("base64") } });
+    expect(JSON.parse(line)).toEqual({
+      type: "user",
+      message: { role: "user", content: [{ type: "text", text: "first" }, image(png), image(gif), { type: "text", text: "second\nmore" }, image(png)] },
+      uuid: "u-2",
+    });
+  });
+
+  it("sends and cuts in with pictures, the echo matched by uuid as for text", async () => {
+    const { channel, raw, echo, says, tick } = open();
+    const taken: string[] = [];
+    const png: Picture = { kind: "image/png", data: Buffer.from("x") };
+    channel.send(["look", png], () => taken.push("sent"));
+    channel.cutIn([{ text: ["urgent", png], taken: () => taken.push("cut") }]);
+    await tick();
+    const lines = raw.filter((m) => m.type === "user");
+    expect(lines.map((m) => m.message!.content.map((b) => b.type))).toEqual([["text", "image"], ["text", "image"]]);
+    await says(echo(lines[0]!.uuid) + echo(lines[1]!.uuid));
+    expect(taken).toEqual(["sent", "cut"]);
   });
 
   it("reads an echo, a result and a result with an error, and nothing else", () => {

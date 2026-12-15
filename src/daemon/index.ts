@@ -1,6 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import {
   closeSync,
+  constants as fsConstants,
+  copyFileSync,
+  existsSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -32,7 +35,6 @@ import {
   dismissApproval,
   mergeQueues,
   getTask,
-  attachmentsOfEntries,
   listPullRequests,
   recordMerged,
   recordMergeRefusal,
@@ -42,6 +44,7 @@ import {
   carryApproval,
   checksTimeLimitMinutes,
   ciNudgeLimit,
+  reviewCommentsOn,
   startChecksWait,
   openAskFor,
   pullRequestName,
@@ -63,6 +66,9 @@ import {
   markHandedOver,
   undeliveredContext,
   nudgeForFailedChecks,
+  recordReviewComments,
+  sendReviewComments,
+  stopReadingReviewComments,
   openDatabase,
   renewSession,
   recordRepository,
@@ -72,6 +78,11 @@ import {
   type ClaimedTask,
   type PullRequest,
   type KeptMessage,
+  attachmentPath,
+  attachmentsOfEntries,
+  listConversation,
+  type Attachment,
+  listAttachments,
   type Task,
   taskType,
   settingValue,
@@ -95,6 +106,7 @@ import {
   branchBaseRef,
   deleteBranch,
   isClean,
+  hasCommit,
   originUrl,
   removeWorktree,
   deleteNewBranch,
@@ -105,14 +117,15 @@ import {
   type ResolutionDifference,
 } from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
-import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatus } from "./github.js";
+import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatus, reviewThreads } from "./github.js";
 import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, settingsText } from "./confinement.js";
-import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
+import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type MessageContent, type Picture, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
-import { CONFINED_LINE, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage, askNotification } from "./messages.js";
+import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
-import { askTitle, createNotifier, notifySettings, dismissalTitle, failureTitle } from "./notify.js";
+import type { NotifyKind } from "./notify.js";
+import { askNotice, createNotifier, notifySettings, taskNotification } from "./notify.js";
 
 /** Where an agent runs: its directory, and whether that is a worktree, on which branch. */
 interface Place {
@@ -128,6 +141,8 @@ export interface DaemonOptions {
   pullRequestCheckMs?: number;
   /** How long a worktree's set-up command may run (`worktree.setup`); default 10 minutes. */
   setupTimeLimitMs?: number;
+  /** How long no new comment must appear on a pull request before its new comments are sent (`REVIEW_QUIET_MS`); tests shorten it. */
+  reviewQuietMs?: number;
   /** Where event lines go. Default: standard output. */
   print?: (line: string) => void;
   /** The version line to print when starting, e.g. "attn 0.1.0 (0d2c00e)". Default "attn". */
@@ -166,6 +181,9 @@ export interface Daemon {
 export type StartResult = { daemon: Daemon } | { alreadyRunning: number };
 
 const KILL_GRACE_MS = 5000;
+
+/** How long no new comment must have appeared on a pull request before its new comments are sent to its task's agent (decision 4 of main#248's Brief; m1: a constant). */
+export const REVIEW_QUIET_MS = 2 * 60_000;
 
 // Write daemon.pid; return the pid of a live daemon instead if there is one.
 function claimPidFile(path: string): number | undefined {
@@ -342,12 +360,14 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           return;
         }
         say(`Task ${ask.taskId}: waiting for the developer (ask ${askLabel(ask)})`);
-        notify("ask", askTitle(ask.taskId, askLabel(ask)), askText(ask));
+        // The cast holds because a `waiting` ask returned above.
+        notify(askNotice(getTask(db, ask.taskId), ask.kind as NotifyKind, askText(ask), false, page?.url));
       },
       onAnswered: ({ lead, task, label }) => say(`Task ${task}: answered by its lead, task ${lead} (ask ${label})`),
       onPassed: (ask) => {
         say(`Task ${ask.taskId}: passed on to the developer by its lead (ask ${askLabel(ask)})`);
-        notify("ask", askTitle(ask.taskId, askLabel(ask)), askText(ask));
+        // A lead passes on only a slice's own ask, never a `waiting` one: the cast holds.
+        notify(askNotice(getTask(db, ask.taskId), ask.kind as NotifyKind, askText(ask), true, page?.url));
       },
       onPullRequest: (pr) => say(`Task ${pr.taskId}: pull request registered (${pr.url})`),
     });
@@ -472,7 +492,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const fail = (id: number, reason: string, options?: { forgetSession?: boolean }) => {
     if (!failTask(db, id, reason, options)) return;
     say(`Task ${id}: failed — ${reason}`);
-    notify("failure", failureTitle(id), reason);
+    notify(taskNotification(getTask(db, id), { event: "failure", lead: "Failed", text: reason, pageUrl: page?.url }));
   };
   // Pause a task whose agent is gone, if the developer asked for it. Not a failure, and
   // not notified: the developer did it.
@@ -504,6 +524,13 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       if (repo === undefined) {
         if (type?.worktree !== "branch") return { place: { cwd: dir, worktree: false, branch: null } };
         fail(task.id, `a ${type.name} task needs a git repository: ${dir} is not in one`);
+        return undefined;
+      }
+      if (!(await hasCommit(repo.root))) {
+        fail(
+          task.id,
+          `the repository has no commit yet: make a first commit in ${repo.root} (git commit --allow-empty -m init) and retry the task`,
+        );
         return undefined;
       }
       worktree = join(home, "worktrees", `task-${task.id}`);
@@ -794,11 +821,12 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         model,
         sessionId: task.sessionId!,
         continues,
-        opening:
+        // Built once the run's home is made and the PDFs copied into it (run).
+        opening: () =>
           resume !== undefined
             ? resume.answeredBy !== null
               ? leadAnswerPrompt(resume.question, resume.answer, resume.answeredBy)
-              : resumePrompt(resume.question, resume.answer)
+              : withAttachments(task.id, resume.answerId, resume.answer, (answer) => resumePrompt(resume.question, answer))
             : !retry
               ? confinement !== undefined
                 ? [...first, CONFINED_LINE, ...(confinement.subdirectory !== undefined ? [subdirectoryLine(confinement.subdirectory)] : [])].join("\n\n")
@@ -818,6 +846,82 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
 
   // The agent's own home, a throwaway directory (see run).
   const agentHomeOf = (id: number) => join(home, "runs", `task-${id}.home`);
+  // Where the PDFs the developer attached are copied for the agent's Read tool, in its own
+  // home: the one directory of it a confined run's file tools are opened on (--add-dir).
+  const attachmentsHomeOf = (id: number) => join(agentHomeOf(id), "attachments");
+  const pdfCopyOf = (taskId: number, attachmentId: number) => join(attachmentsHomeOf(taskId), `${attachmentId}.pdf`);
+
+  // Copy every PDF of the developer's entries of the task's conversation not yet in the
+  // agent's home there, so that a path named in any run opens in this one (an agent's own
+  // PDFs are files it has). Gives the PDFs of entries already handed over that could not be
+  // copied: the agent holds paths of them that no longer open, and is told so (`run`). Those
+  // of an entry still to hand over are said by that entry's own line (withAttachments).
+  function copyPdfs(taskId: number): Attachment[] {
+    const delivered = new Map(
+      listConversation(db, taskId)
+        .filter((m) => m.kind === "developer")
+        .map((m) => [m.id, m.deliveredAt !== null] as const),
+    );
+    const lost: Attachment[] = [];
+    for (const [entry, attachments] of listAttachments(db, taskId)) {
+      if (!delivered.has(entry)) continue;
+      for (const a of attachments) {
+        if (a.kind !== "application/pdf") continue;
+        const copy = pdfCopyOf(taskId, a.id);
+        if (existsSync(copy)) continue;
+        try {
+          mkdirSync(attachmentsHomeOf(taskId), { recursive: true });
+          copyFileSync(attachmentPath(db, a.id), copy, fsConstants.COPYFILE_FICLONE);
+        } catch (err) {
+          say(`Task ${taskId}: could not copy the PDF ${JSON.stringify(a.name)} (attachment ${a.id}) for its agent: ${(err as Error).message}`);
+          if (delivered.get(entry) === true) lost.push(a);
+        }
+      }
+    }
+    return lost;
+  }
+
+  // Whether the file of an attachment is absent (rather than there and unreadable).
+  const absent = (err: unknown) => (err as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+
+  /**
+   * What an entry gives its agent (decision 2 of media-support#128 as applied): its text,
+   * framed by `frame`, with a line after the body for each PDF (its copy's path, given only
+   * when the copy is there) and each file that cannot be read, then its pictures, in order,
+   * in the message itself. An entry without attachments gives exactly `frame(body)`. Its PDFs
+   * are copied first (copyPdfs).
+   */
+  function withAttachments(taskId: number, entryId: number, body: string, frame: (body: string) => string): MessageContent {
+    const attachments = attachmentsOfEntries(db, [entryId]).get(entryId) ?? [];
+    if (attachments.length === 0) return frame(body);
+    const lines: string[] = [];
+    const pictures: Picture[] = [];
+    for (const a of attachments) {
+      if (a.kind === "application/pdf") {
+        const copy = pdfCopyOf(taskId, a.id);
+        lines.push(existsSync(copy) ? attachedPdfLine(a.name, copy) : unreadableAttachmentLine(a.name, !existsSync(attachmentPath(db, a.id))));
+        continue;
+      }
+      try {
+        pictures.push({ kind: a.kind, data: readFileSync(attachmentPath(db, a.id)) });
+      } catch (err) {
+        lines.push(unreadableAttachmentLine(a.name, absent(err)));
+      }
+    }
+    return [frame(lines.length > 0 ? `${body}\n\n${lines.join("\n")}` : body), ...pictures];
+  }
+
+  // Message contents joined into one, as texts are joined with a blank line between them:
+  // the blank line goes only between two texts, never after a picture.
+  function joinContents(contents: readonly MessageContent[]): MessageContent {
+    const parts: (string | Picture)[] = [];
+    for (const content of contents) {
+      if (content === "") continue;
+      if (typeof parts.at(-1) === "string") parts.push("\n\n");
+      parts.push(...(typeof content === "string" ? [content] : content));
+    }
+    return parts.every((p) => typeof p === "string") ? parts.join("") : parts;
+  }
 
   /** A confined run's `--settings` string, checked, and the token gh gets in it, when gh is logged in. */
   interface Confinement {
@@ -840,8 +944,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     sessionId: string;
     /** It continues an existing session, rather than starting one. */
     continues: boolean;
-    /** What its first line, the prompt, starts with; empty when it is only messages. */
-    opening: string;
+    /** What its first line, the prompt, starts with; empty when it is only messages. Built once the run's home is made. */
+    opening: () => MessageContent;
     /** The developer's messages in that same line, handed over when it is taken. */
     inPrompt: readonly KeptMessage[];
     /** The developer's messages written after the prompt. */
@@ -854,13 +958,12 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
 
   // A message as the agent gets it when its action is stopped for one that is urgent,
   // or when its run starts with it.
-  const cutInText = (m: KeptMessage) =>
-    m.resumes ? pauseMessage(m.body) : m.urgent ? urgentMessage(m.body) : contextMessage(m.body);
+  const cutInText = (task: number, m: KeptMessage) =>
+    withAttachments(task, m.id, m.body, m.resumes ? pauseMessage : m.urgent ? urgentMessage : contextMessage);
 
   function run({ task, dir, place, model, sessionId, continues, opening, inPrompt, kept, confinement, renewal }: Run): void {
     const { cwd } = place;
     const { resume } = task;
-    const prompt = [opening, ...inPrompt.map(cutInText)].filter((t) => t !== "").join("\n\n");
     const logPath = join(home, "logs", `task-${task.id}.log`);
     const logFd = openSync(logPath, "a");
     // Where the agent's attachments are read from: inside its worktree, else its directory, never attn's home but its own worktree.
@@ -881,7 +984,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     );
     const args = ["-p", ...CHANNEL_ARGS, "--dangerously-skip-permissions"];
     // Confined (ADR 0013): the sandbox's settings, on every run, resumed ones included, and only attn's tools.
-    if (confinement !== undefined) args.push("--settings", confinement.settings, "--strict-mcp-config");
+    // The file tools are opened on the attachments' directory of its own home alone, where the
+    // PDFs the developer attached are copied (decision 2 of media-support#128 as applied).
+    if (confinement !== undefined) args.push("--settings", confinement.settings, "--strict-mcp-config", "--add-dir", attachmentsHomeOf(task.id));
     if (model) args.push("--model", model);
     // Its type's routine as it is at this run.
     args.push("--append-system-prompt", agentInstructions(task.type, place.branch, place.worktree), "--mcp-config", mcpConfig);
@@ -895,6 +1000,10 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     rmSync(agentHome, { recursive: true, force: true });
     mkdirSync(join(agentHome, "daemons"), { recursive: true });
     writeFileSync(join(agentHome, AGENT_HOME_MARKER), "An agent's home: use the MCP tools, not the attn command.\n");
+    mkdirSync(attachmentsHomeOf(task.id), { recursive: true });
+    const lost = copyPdfs(task.id);
+    // PDFs named in an earlier run whose copy could not be made again: the agent is told their paths no longer open.
+    const prompt = joinContents([opening(), ...inPrompt.map((m) => cutInText(task.id, m)), lost.length > 0 ? lostPdfsLine(lost.map((a) => a.name)) : ""]);
     const agentEnv: Record<string, string> = {
       HOME: agentHome,
       DAEMONS_DIR: join(agentHome, "daemons"),
@@ -990,8 +1099,10 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       markHandedOver(db, messages.map((m) => m.id));
       for (const _ of messages) say(`Task ${task.id}: message handed to its agent`);
     };
+    // Set when the run has ended: nothing more is copied into its home, which is removed.
+    let runOver = false;
     let promptTaken = false;
-    const sendPrompt = (text: string) =>
+    const sendPrompt = (text: MessageContent) =>
       channel.send(text, () => {
         if (!abandoned) promptTaken = true;
         handedOver(inPrompt);
@@ -1010,7 +1121,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         } else {
           recordRenewal(db, task.id, outcome.post, renewedLine(outcome));
           say(`Task ${task.id}: its conversation was renewed, from ${outcome.pre} tokens to ${outcome.post}`);
-          sendPrompt(`${renewedParagraph(renewal.brief)}\n\n${prompt}`);
+          sendPrompt(joinContents([renewedParagraph(renewal.brief), prompt]));
         }
         announce();
       });
@@ -1019,11 +1130,15 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     const told = new Set<number>(inPrompt.map((m) => m.id));
     const tell = (message: KeptMessage) => {
       if (abandoned) return;
-      if (channel.send(contextMessage(message.body), () => handedOver([message]))) told.add(message.id);
+      if (runOver) return;
+      copyPdfs(task.id);
+      if (channel.send(withAttachments(task.id, message.id, message.body, contextMessage), () => handedOver([message]))) told.add(message.id);
     };
     const cutIn = (messages: readonly KeptMessage[]) => {
       if (abandoned) return;
-      if (!channel.cutIn(messages.map((m) => ({ text: cutInText(m), taken: () => handedOver([m]) })))) return;
+      if (runOver) return;
+      copyPdfs(task.id);
+      if (!channel.cutIn(messages.map((m) => ({ text: cutInText(task.id, m), taken: () => handedOver([m]) })))) return;
       for (const m of messages) told.add(m.id);
       say(`Task ${task.id}: its action is being stopped for an urgent message`);
       awaitInterrupt();
@@ -1060,6 +1175,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       const end = (reason: () => string) => {
         if (settled) return;
         settled = true;
+        runOver = true;
         for (const timer of timers) clearTimeout(timer);
         clearTimeout(interruptTimer);
         channel.release();
@@ -1150,7 +1266,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         model,
         sessionId: knows ? sessionId : renewSession(db, task.id),
         continues: knows,
-        opening: !promptTaken ? opening : (unasked ?? (messages.length > 0 ? "" : RETRY_PROMPT)),
+        opening: !promptTaken ? opening : () => unasked ?? (messages.length > 0 ? "" : RETRY_PROMPT),
         inPrompt: messages,
         kept: [],
         confinement,
@@ -1256,7 +1372,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   function dismiss(pr: PullRequest, approvedHead: string | null, reason: string): void {
     if (dismissApproval(db, pr.id, approvedHead, reason) === undefined) return;
     say(`Task ${pr.taskId}: approval dismissed: ${reason}`);
-    notify("dismissal", dismissalTitle(pr.taskId), reason);
+    notify(taskNotification(getTask(db, pr.taskId), { event: "dismissal", lead: "Approval dismissed", text: reason, pageUrl: page?.url }));
   }
 
   // Ask GitHub about every pull request still to watch and record what changed: its
@@ -1466,6 +1582,44 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     return true;
   }
 
+  // Read the comments on the lines and files of an open pull request when `review.comments`
+  // is on for its repository, record them, and send the new ones to its task's agent once none
+  // has appeared for `REVIEW_QUIET_MS`, as the CI nudge answers its open ask (a running agent
+  // or a task with no open ask is passed over; they wait for a later round). With the setting
+  // off, nothing is read, and the next read is a first one. A gh failure is said like the
+  // pull request check's. Returns true when the comments were sent.
+  // The pull requests whose last read of the comments failed, each said once when it fails
+  // and once when it is read again.
+  const commentsFailing = new Set<number>();
+  async function reviewComments(pr: PullRequest): Promise<boolean> {
+    if (!reviewCommentsOn(db, pr.url)) {
+      commentsFailing.delete(pr.id);
+      stopReadingReviewComments(db, pr.id);
+      return false;
+    }
+    let threads;
+    try {
+      threads = await reviewThreads(pr.url, ghCalls.signal);
+    } catch (err) {
+      if (stopping) return false;
+      if (!commentsFailing.has(pr.id)) {
+        commentsFailing.add(pr.id);
+        say(`Comments on ${pullRequestName(pr.url)} are not being read: ${(err as Error).message}`);
+      }
+      return false;
+    }
+    if (stopping) return false;
+    if (commentsFailing.delete(pr.id)) say(`Comments on ${pullRequestName(pr.url)} are being read again`);
+    const { first } = recordReviewComments(db, pr.id, threads);
+    if (first) return false;
+    if (agents.has(pr.taskId)) return false;
+    const result = sendReviewComments(db, pr.id, options.reviewQuietMs ?? REVIEW_QUIET_MS, (told) => reviewCommentsAnswer(pr.url, told));
+    if (!result.sent) return false;
+    say(`Task ${pr.taskId}: ${result.comments} comment${result.comments === 1 ? "" : "s"} on ${pr.url} sent to its agent (ask ${result.label})`);
+    for (const name of result.withdrawn) say(`Task ${pr.taskId}: approval of ${name} withdrawn: comments were sent to its agent`);
+    return true;
+  }
+
   const ghCalls = new AbortController();
   async function checkPullRequests(): Promise<void> {
     let failure: string | undefined;
@@ -1493,6 +1647,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         if (state === "closed") dismiss(pr, null, `${pullRequestName(pr.url)} was closed without merging`);
         continue;
       }
+      // Comments on its lines and files (slice 2 of main#248), before anything else: when they
+      // are sent, the approval is withdrawn (no merge this round), and a CI nudge due too goes
+      // out at the agent's next ask.
+      if (await reviewComments(pr)) continue;
+      if (stopping) return;
       if (pr.approvedHead !== null && head !== undefined && head !== pr.approvedHead) {
         if (pr.resolutionFrom === pr.approvedHead) {
           // Pushed by the agent sent to resolve its conflicts: checked, not a move.

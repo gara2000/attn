@@ -253,6 +253,10 @@ attn task edit 3 --no-title                          # Task 3 has no title now: 
 Every task has a priority: highest, high, medium (the default), low or lowest.
 Give it with `--priority` when you create a task, and change it on an open task in any state (a running agent is not told).
 `task show` always names it, and `task list` marks the tasks that are not Medium.
+`task list --min-priority <level>` keeps that level and above, so `--min-priority high` shows High and Highest.
+`task list --sort priority` puts the highest first, then the oldest; without it the list stays in the order the tasks were created.
+The two options combine with each other, `--all` and `--project`, and when they leave no task the message says `No task matches.`
+When more tasks wait than agents may run, the daemon takes the higher priority first: among answered tasks, among retried ones and among tasks never started, in that order of groups as before.
 
 ```bash
 attn task create --type builder --priority high "Fix the login redirect"
@@ -533,6 +537,7 @@ The card of a task at full permissions carries the mark **full permissions**; a 
   When the project chosen (the board's, at opening) has a `project.dir`, the field is filled with it; a project without one leaves the field as it is.
   A directory that does not exist is refused with the reason, and nothing is created.
 - **Model**, optional.
+- **Priority**: Highest, High, Medium, Low or Lowest, Medium to begin with.
 - **Type**, required: one of the types, each with what it hands back (`builder (hands back a pull request)`); none is chosen to begin with, and the form cannot be sent until one is.
 - **Depends on**, optional: the tasks it depends on, by number or as `project#number` (`25, default#30`), separated by commas or spaces.
   Typing suggests the open tasks whose number (`2`) or `project#number` (`def`, `default#2`) starts that way, each with its state and title; a click, or the arrow keys and Enter, fills it in the way it was being typed (`25` or `default#25`).
@@ -581,6 +586,7 @@ The details show:
 
 - the project, a ✎ beside it opening, under it, the list of the other active projects
 - the model (`default` when none was given), a ✎ beside it opening, under it, the model's text field
+- the priority, always (`Medium` too), a ✎ beside it while the task is open opening, under it, the five levels
 - the type, with its emoji, a ✎ beside it while the task is in the Backlog opening, under it, the list of the types
 - the permissions its agent runs with, or would start with: `confined` or `full`, as `attn task show` says them
 - the branch
@@ -653,10 +659,14 @@ A pasted file keeps its own name; a picture with none (or the browser's `image.p
 A dropped folder, or a file that cannot be read, is refused by name and the other files are still added.
 The box refuses a file of a wrong kind, over its limit, or a sixth, with the reason the daemon gives, before anything is sent; the daemon still judges what is sent.
 They go with Send, Send now, and an answer by choices (Accept all recommended included); Approve sends its answer alone.
-A file is judged by its content, not its name: anything else (an SVG, a text file named `.png`) is refused, as is a picture over 5 MB, a PDF over 20 MB, a sixth file, or files with no text, each with the reason and nothing sent.
+A file is judged by its content, not its name: anything else (an SVG, a text file named `.png`) is refused, as is a picture over 5 MB, a PDF over 10 MB, a sixth file, or files with no text, each with the reason and nothing sent.
 In the conversation, a picture shows under its message's text and a PDF is a link, named by its file, that opens it in a new tab; a file gone from the disk is said to be missing.
 The files are kept in `$ATTN_HOME/attachments/` (`~/.attn/attachments`), one per attachment, named by its number; they are never removed, and `attn move-store` carries them with the home.
-Until a later change, the agent is given your text only, not the files.
+The agent sees what you attach: a picture goes to it in the message itself, after your text, so it sees it at once.
+A PDF is copied into the agent's own home (`runs/task-<n>.home/attachments/`), and your text, as the agent gets it, ends with a line naming it and the path its Read tool opens it at; a confined agent's file tools are opened on that directory alone.
+A path named in an earlier run still opens in a later run of the task, as every PDF you attached in its conversation is copied again at each run's start; if one can no longer be copied, the run's first message tells the agent its path no longer opens.
+A file gone from the disk, or one that cannot be read, is not given: the agent gets your text with a line saying that attachment could not be read.
+A picture is given once, with its message: after the agent's conversation is compacted, only what its summary says of it remains.
 A message's hand-over, a note, a pause and a resume show within a few seconds, without reloading.
 
 An agent can attach pictures and PDFs too, to its ask (a hand-back included) or to a note: a screenshot of what it built, a diagram, a PDF.
@@ -1001,6 +1011,7 @@ The options:
 - `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.
 - `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
 - `ci.nudges` (for you or a repository, the repository's wins): how many times attn sends an agent back for failed CI on one pull request, a whole number from 0 to 10, default 3; 0 never sends it back.
+- `review.comments` (for you or a repository, the repository's wins): `on` or `off`, default `on`; whether new comments on the lines and files of a task's pull request are sent to its agent, which answers each in its thread (see **Comments on a pull request** under the CI nudge below).
 - `merge.checks-time-limit` (for a repository): the minutes checks may run on a pull request at the head of its queue before its approval is dismissed, a whole number from 5 to 240, default 30.
 - `merge.method` (for a repository; `merge`, `squash` or `rebase`, default `merge`): how an approved pull request of the repository is merged (see The merge queue, below).
 - `worktree.base` (for a repository): the name of a branch of `origin`, such as `develop`, that the repository's new tasks start from, after a fetch, instead of the remote's default branch (`origin/HEAD`, else `origin/main`, else `HEAD`).
@@ -1067,8 +1078,15 @@ A `config set` in a terminal shows on an open screen within a few seconds.
 ### Notifications
 
 You do not have to watch `attn ask list`.
-The daemon shows a system notification when an agent asks, `attn — task 4 needs you (ask 7)` (the label `attn ask show` takes), and when a task fails, `attn — task 4 failed`, with the first line of the question or the failure reason (cut at 120 characters).
-It shows one too when an approval is dismissed, `attn — task 4: approval dismissed`, with the reason.
+The daemon shows a system notification when an agent asks, when a task fails, and when an approval is dismissed.
+Its title names the task, `notifications#241 Improving notifications` (the task's project, number and name).
+Its message says what happened, then the first line of the question or the reason (cut at 120 characters):
+
+- `Question — <first line>`, `Plan to approve — <first line>` or `Hand-back to check — <first line>` for an ask.
+- `Passed on by its lead: plan to approve — <first line>` for an ask its lead passed on to you.
+- `Failed — <reason>` for a task that failed.
+- `Approval dismissed — <reason>` for an approval that was dismissed.
+
 On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default.
 Set these where you run `attn start`:
 
@@ -1077,6 +1095,27 @@ Set these where you run `attn start`:
 - `attn config set notify.command <program>` runs your program instead, with two arguments: the title and the message.
 - Each acts at the next notification, with no restart.
 - `ATTN_NOTIFY=off` and `ATTN_NOTIFY_CMD=<program>` replace the stored `notify.enabled` and `notify.command` for the daemon that has them, and `attn config list` says so; an `ATTN_NOTIFY` that is neither `on` nor `off` does nothing.
+
+A `notify.command` also finds these variables in its environment:
+
+- `ATTN_NOTIFY_EVENT`: `ask`, `failure` or `dismissal`.
+- `ATTN_NOTIFY_TASK`: the task, `project#number`.
+- `ATTN_NOTIFY_TASK_NAME`: the task's name.
+- `ATTN_NOTIFY_KIND`: `question`, `plan` or `handback` for an ask (an ask passed on by its lead keeps its kind), empty for any other event.
+- `ATTN_NOTIFY_URL`: the task's page, `<page address>/tasks/<id>`, empty when the daemon serves no page.
+
+The link carries no key: the page keeps its key in the browser once you have opened it with the address `attn status` prints.
+
+To get them on a phone, install the [ntfy](https://ntfy.sh) app, subscribe to a topic only you know, and set a script as `notify.command`:
+
+```sh
+#!/bin/sh
+# $1 is the title, $2 the message; the link comes in the environment.
+curl -s -H "Title: $1" -H "Click: $ATTN_NOTIFY_URL" -d "$2" https://ntfy.sh/your-secret-topic >/dev/null
+```
+
+Make it executable and run `attn config set notify.command /path/to/ntfy-notify.sh`.
+The link is the address the daemon serves the page on, so a tap on the phone reaches the page only where that address is reachable from it.
 
 A notifier that fails never affects a task; the daemon's log says so once.
 
@@ -1291,9 +1330,31 @@ Nothing is written to the repository or the worktree: the log is only in the too
 A pull request that has merge conflicts with its base is not sent back for them, unless it is approved and at the head of its merge queue (The merge queue, below).
 If a check also failed on it, the CI nudge goes out as above, about the failed checks alone.
 
+### Comments on a pull request
+
+With `review.comments` on (the default; `attn config set review.comments off`, or with `--repo <owner/repo>` for one repository, to review by hand), the comments you leave on GitHub on the lines of a task's pull request, or on a whole file, reach its agent without you copying them.
+- At each round of the check, the daemon reads the pull request's review threads with `gh api graphql` and records each comment in the store.
+- Once no new comment has appeared on the pull request for 2 minutes, it answers the task's open ask itself with all the new ones, as the CI nudge does, and the agent resumes.
+  The answer starts with `Automatic (attn), not written by the developer:` and gives, for each thread with a new comment, its file and line (or that it is on the whole file), and each comment's author and text, the thread's earlier ones too.
+- A comment is sent once: neither later rounds nor a restart send it again, and editing it sends nothing.
+- Comments that come while the agent works, or while the task is paused, wait for its next ask.
+- The comments already there the first time the daemon reads a pull request's comments are never sent: nor those of a review made while the setting was off.
+- Not sent: a comment in a thread resolved on GitHub, a review you have started and not submitted (sent once you submit it), a comment in the pull request's conversation, and a review's summary.
+- Sending comments withdraws the task's approval, as a message does.
+  When a check failed too at the same round, the comments go first and the CI nudge comes at the agent's next ask.
+- The daemon logs `Task 4: 2 comments on <url> sent to its agent (ask 4-3)`.
+  If `gh` fails for a pull request, it says `Comments on <owner>/<repo>#<n> are not being read: …` once for that pull request, and keeps checking it.
+- The answer asks the agent to assess each new comment first, change the code and push where a comment is relevant and asks for a change, reply to every comment, addressed or not, and then hand back naming, comment by comment, what it did.
+- The agent replies with its tool `reply_comment` (the comment's number, which the answer gives, and one or two sentences).
+  The daemon posts the reply in the comment's thread on GitHub, under your login, with a blank line and the line `🤖 AI generated` under it.
+  It refuses an empty reply, one over 500 characters (the footer apart), and a comment it did not send to that task; when GitHub refuses the post, the agent is told GitHub's message.
+- A reply posted that way is never sent back to the agent; a comment you add later in the thread is, with the thread's earlier comments, attn's reply shown as `attn, your reply`.
+
 Attn reads the pull request's state, head commit, base branch, checks and mergeability.
+Attn also reads its comments on lines and files when `review.comments` is on.
 The one thing it writes to GitHub is the merge of a pull request you approved, at the commit you approved (The merge queue, below).
-It never pushes, opens, closes, comments or re-runs anything, and deletes no branch.
+It also posts the replies its agents write with `reply_comment` in the threads of comments on lines and files (above).
+It never pushes, opens, closes, resolves a thread, comments otherwise or re-runs anything, and deletes no branch.
 
 ### Approving a pull request
 

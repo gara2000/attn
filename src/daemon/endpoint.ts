@@ -4,7 +4,7 @@ import { basename, isAbsolute, resolve, sep } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { isAutomaticAnswer, withAttached } from "./messages.js";
-import { failedCheckLog, GhError, pullRequestStatus } from "./github.js";
+import { failedCheckLog, GhError, pullRequestStatus, replyToComment } from "./github.js";
 import type { DatabaseSync } from "node:sqlite";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -35,6 +35,10 @@ import {
   MAX_OPTIONS,
   MIN_OPTIONS,
   createTaskForAgent,
+  DEFAULT_PRIORITY,
+  checkPriority,
+  priorityLabel,
+  UnknownPriorityError,
   DependencyCircleError,
   listDependencies,
   SelfDependencyError,
@@ -125,6 +129,14 @@ import {
   MAX_PDF_BYTES,
   MAX_PICTURE_BYTES,
   type AttachmentInput,
+  MAX_REPLY,
+  NotYourCommentError,
+  recordPostedReply,
+  REPLY_FOOTER,
+  replyBody,
+  ReplyTextError,
+  replyTarget,
+  type ReplyTarget,
 } from "../core/index.js";
 
 export const ASK_DESCRIPTION =
@@ -208,6 +220,18 @@ async function checkLogText(url: string): Promise<string> {
   return parts.join("\n\n");
 }
 
+export const REPLY_COMMENT_DESCRIPTION = `Reply in the thread of a comment left on a line or a file of this task's pull request on GitHub, one attn sent you in an automatic answer: comment is its number as that answer gives it, text your reply, one or two sentences, at most ${MAX_REPLY} characters. Attn posts it under the developer's GitHub login, adds a blank line and the line \`${REPLY_FOOTER}\` under it, and returns the reply's link. Use it for every comment you were sent, addressed or not; never post on GitHub with gh yourself.`;
+
+/** The reply of `reply_comment` once GitHub took the reply. */
+export function replyPostedText(link: string): string {
+  return `Posted: ${link}. Carry on: name it in your report with ask.`;
+}
+
+/** The reply of `reply_comment` when GitHub refused the post: nothing was recorded. */
+export function replyRefusedText(message: string): string {
+  return `GitHub refused the reply, so nothing was posted: ${message}. Name it in your report with ask.`;
+}
+
 export const PULL_REQUEST_RECORDED =
   "Recorded: this pull request is now watched, and merging it will close the task. Carry on: the developer has not been told, so report with ask as usual.";
 
@@ -240,7 +264,7 @@ const TYPE_GUIDE =
 export const TYPE_ARGUMENT_DESCRIPTION = `The new task's type, required: one of ${TASK_TYPES.map((t) => t.name).join(", ")} (${TYPE_GUIDE}).`;
 
 /** create_task's description for the agent of task `taskId`, which it names so that a new task can depend on it. */
-export const createTaskDescription = (taskId: number): string => `Create a new task for attn: the title names it in a few words, and the description says what its agent is to do. It is created in the developer's backlog and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. project and dir are optional: by default the new task is in this task's project and works in this task's directory; a relative dir is taken from this task's directory. Choose its model: ${MODEL_CHOICE} depends_on (optional) lists the numbers of existing tasks, this one (number ${taskId}) included, that must be Done before the new task starts: use it when the new task needs an earlier one merged. type (required) is one of ${TASK_TYPES.map((t) => t.name).join(", ")}; it chooses the new task's routine and what it hands back (${TYPE_GUIDE}). To order several tasks, create them in order, naming in each call the numbers earlier replies gave you. At most ${MAX_TASKS_CREATED_BY_TASK} tasks per task. It does not reach the developer: report with ask as usual.`;
+export const createTaskDescription = (taskId: number): string => `Create a new task for attn: the title names it in a few words, and the description says what its agent is to do. It is created in the developer's backlog and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. project and dir are optional: by default the new task is in this task's project and works in this task's directory; a relative dir is taken from this task's directory. Choose its model: ${MODEL_CHOICE} depends_on (optional) lists the numbers of existing tasks, this one (number ${taskId}) included, that must be Done before the new task starts: use it when the new task needs an earlier one merged. type (required) is one of ${TASK_TYPES.map((t) => t.name).join(", ")}; it chooses the new task's routine and what it hands back (${TYPE_GUIDE}). priority (optional) is one of highest, high, medium, low, lowest; left out, a task created by a lead gets the lead's priority as it is now, and any other task is medium. To order several tasks, create them in order, naming in each call the numbers earlier replies gave you. At most ${MAX_TASKS_CREATED_BY_TASK} tasks per task. It does not reach the developer: report with ask as usual.`;
 
 /** The reply to a task created by `create_task`; `label` is `<project>#<number>`, `dependsOn` the tasks it depends on. */
 export function taskCreatedReply(label: string, dependsOn: readonly TaskRef[] = []): string {
@@ -251,7 +275,7 @@ export function taskCreatedReply(label: string, dependsOn: readonly TaskRef[] = 
   return `Created task ${label}.${depends} It waits in the backlog until it is made ready (by the developer, or with ready_task when the developer asked for it); the developer has not been told, so mention it in your ask when it matters.`;
 }
 
-export const FILE_TRIAGE_DESCRIPTION = `File a problem you noticed that is outside your task (a bug, a wrong doc, something worth a look), for the developer to triage, instead of fixing it yourself. Look first: list the open triage tasks with triage_list, and when the problem is already there (the same cause, or the same symptom in the same place, not merely the same file), add what you saw to it with triage_seen instead of filing it again. Give the title, the problem in a few words, and the description: what is wrong, where, and how you saw it, written for someone without your context. Give its type, the kind of work it calls for: fixer for a bug, builder for something to build, investigator when the cause or the answer is still to be found, designer for a choice to weigh. Choose its model: ${MODEL_CHOICE} Attn does the rest: the task is created in the developer's backlog, marked as triage filed by this task, in this task's project and directory, and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. When the description is close to an open triage task, nothing is filed and the reply names that task: add a sighting with triage_seen if it is the same problem, or call file_triage again with confirm true if it is not. Counts towards the ${MAX_TASKS_CREATED_BY_TASK} tasks one task may create. It does not reach the developer: report with ask as usual.`;
+export const FILE_TRIAGE_DESCRIPTION = `File a problem you noticed that is outside your task (a bug, a wrong doc, something worth a look), for the developer to triage, instead of fixing it yourself. Look first: list the open triage tasks with triage_list, and when the problem is already there (the same cause, or the same symptom in the same place, not merely the same file), add what you saw to it with triage_seen instead of filing it again. Give the title, the problem in a few words, and the description: what is wrong, where, and how you saw it, written for someone without your context. Give its type, the kind of work it calls for: fixer for a bug, builder for something to build, investigator when the cause or the answer is still to be found, designer for a choice to weigh. Choose its model: ${MODEL_CHOICE} priority (optional) is one of highest, high, medium, low, lowest; left out, it is medium. Attn does the rest: the task is created in the developer's backlog, marked as triage filed by this task, in this task's project and directory, and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. When the description is close to an open triage task, nothing is filed and the reply names that task: add a sighting with triage_seen if it is the same problem, or call file_triage again with confirm true if it is not. Counts towards the ${MAX_TASKS_CREATED_BY_TASK} tasks one task may create. It does not reach the developer: report with ask as usual.`;
 
 /** What the agent is told about the `confirm` argument of `file_triage`. */
 export const FILE_TRIAGE_CONFIRM_DESCRIPTION =
@@ -293,7 +317,7 @@ export function triageText(t: TriageDetail): string {
   return [head, t.description, ...sightings].join("\n\n");
 }
 
-export const EDIT_TASK_DESCRIPTION = `Change a task of this task's project, this one included, by its number: give at least one of description, title, model, type and depends_on; what you leave out is kept. Only an open task (not Done or Dropped). description replaces the old one whole; its agent reads it when the task first starts, so a task that has started keeps the one it started with. title is its short name (one line, at most ${MAX_TASK_TITLE} characters), null to remove it. model is the model its agent runs on (an alias or a full id), null for the default; a working agent keeps its model until its next run. type is one of ${TASK_TYPES.map((t) => t.name).join(", ")} (a task always has one), and can change only until the task first starts. depends_on replaces the list of the tasks it depends on (their numbers; [] clears it); a task never started waits until each is Done, and a list that would close a circle is refused. A refused call changes nothing. It does not reach the developer: report with ask as usual.`;
+export const EDIT_TASK_DESCRIPTION = `Change a task of this task's project, this one included, by its number: give at least one of description, title, model, type, priority and depends_on; what you leave out is kept. Only an open task (not Done or Dropped). description replaces the old one whole; its agent reads it when the task first starts, so a task that has started keeps the one it started with. title is its short name (one line, at most ${MAX_TASK_TITLE} characters), null to remove it. model is the model its agent runs on (an alias or a full id), null for the default; a working agent keeps its model until its next run. type is one of ${TASK_TYPES.map((t) => t.name).join(", ")} (a task always has one), and can change only until the task first starts. priority is one of highest, high, medium, low, lowest. depends_on replaces the list of the tasks it depends on (their numbers; [] clears it); a task never started waits until each is Done, and a list that would close a circle is refused. A refused call changes nothing. It does not reach the developer: report with ask as usual.`;
 
 /** What the agent is told about the arguments of `edit_task`. */
 export const EDIT_TASK_ARGUMENTS = {
@@ -301,7 +325,11 @@ export const EDIT_TASK_ARGUMENTS = {
   model: "The model its agent runs on, or null for the default.",
   type: "Its new type; only until it first starts.",
   depends_on: "The numbers of the tasks it is to depend on, replacing the list; [] clears it.",
+  priority: "Its new priority: highest, high, medium, low or lowest.",
 };
+
+/** What the agent is told about the `priority` argument of `create_task` and `file_triage`. */
+export const PRIORITY_ARGUMENT_DESCRIPTION = "highest, high, medium, low or lowest; see the tool's description for what it is when left out.";
 
 /** The condition every tool that starts or discards work states, in its description. */
 export const ONLY_WHEN_ASKED =
@@ -343,7 +371,8 @@ export function taskListLine(t: Task, creator?: string, holders: readonly TaskRe
   const reason = t.state === "failed" && t.failureReason ? `  (${t.failureReason})` : "";
   const from = creator === undefined ? "" : `  (${t.triage ? "triage from" : "from"} ${creator})`;
   const depends = holders.length > 0 ? `  (depends on ${holders.map(label).join(", ")})` : "";
-  return `${label(t)}  ${t.state}  ${type}${taskName(t)}${from}${depends}${reason}`;
+  const level = t.priority === DEFAULT_PRIORITY ? "" : `[${priorityLabel(t.priority)}] `;
+  return `${label(t)}  ${t.state}  ${type}${level}${taskName(t)}${from}${depends}${reason}`;
 }
 
 /** The reply of `task_list` when the project has no task to list. */
@@ -361,6 +390,7 @@ export function taskText(db: DatabaseSync, task: Task, form: { part?: "ask"; aft
   if (task.title !== null) lines.push(`Title: ${task.title}`);
   lines.push(`Type: ${task.type}`);
   lines.push(`Model: ${task.model ?? "default"}`);
+  if (task.priority !== DEFAULT_PRIORITY) lines.push(`Priority: ${priorityLabel(task.priority)}`);
   if (task.createdBy !== null) {
     const creator = label(getTask(db, task.createdBy));
     const sightings = conversation.filter((m) => m.seenBy !== null).length;
@@ -460,8 +490,8 @@ export const NOTE_RECORDED =
 
 /** The reply to a task changed by `edit_task`; `changed` names the fields given, `dependsOn` its list now. */
 export function taskEditedReply(
-  task: Pick<Task, "id" | "project" | "state" | "title" | "model" | "type">,
-  changed: readonly ("description" | "title" | "model" | "type" | "depends_on")[],
+  task: Pick<Task, "id" | "project" | "state" | "title" | "model" | "type" | "priority">,
+  changed: readonly ("description" | "title" | "model" | "type" | "priority" | "depends_on")[],
   dependsOn: readonly TaskRef[] = [],
 ): string {
   const started = task.state !== "backlog" && task.state !== "ready";
@@ -477,6 +507,8 @@ export function taskEditedReply(
       );
     } else if (field === "type") {
       parts.push(`It is ${article(task.type)} ${task.type} task now.`);
+    } else if (field === "priority") {
+      parts.push(`Its priority is ${priorityLabel(task.priority)} now.`);
     } else {
       parts.push(dependsOn.length === 0 ? "It depends on nothing now." : `It depends on ${dependsOn.map(refWithState).join(", ")} now.`);
     }
@@ -764,13 +796,14 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           model: z.string().optional().describe(MODEL_ARGUMENT_DESCRIPTION),
           depends_on: z.array(z.number().int()).optional(),
           type: z.string().describe(TYPE_ARGUMENT_DESCRIPTION),
+          priority: z.string().optional().describe(PRIORITY_ARGUMENT_DESCRIPTION),
         })
         .strict(),
     },
-    async ({ title, description, project, dir, model, depends_on, type }) => {
+    async ({ title, description, project, dir, model, depends_on, type, priority }) => {
       let task: ReturnType<typeof createTaskForAgent>;
       try {
-        task = createTaskForAgent(db, taskId, { title, description, project, dir, model, dependsOn: depends_on, type });
+        task = createTaskForAgent(db, taskId, { title, description, project, dir, model, dependsOn: depends_on, type, priority });
       } catch (err) {
         const refused =
           err instanceof EmptyDescriptionError ||
@@ -785,7 +818,8 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           err instanceof UnknownTaskTypeError ||
           err instanceof TaskTypeRequiredError ||
           err instanceof TypeNeedsRepositoryError ||
-          err instanceof TaskTitleError;
+          err instanceof TaskTitleError ||
+          err instanceof UnknownPriorityError;
         if (!refused) throw err;
         return { content: [{ type: "text", text: refusalText(err) }], isError: true };
       }
@@ -804,11 +838,12 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           description: z.string(),
           type: z.string().describe(TYPE_ARGUMENT_DESCRIPTION),
           model: z.string().optional().describe(MODEL_ARGUMENT_DESCRIPTION),
+          priority: z.string().optional().describe(PRIORITY_ARGUMENT_DESCRIPTION),
           confirm: z.boolean().optional().describe(FILE_TRIAGE_CONFIRM_DESCRIPTION),
         })
         .strict(),
     },
-    async ({ title, description, type, model, confirm }) => {
+    async ({ title, description, type, model, priority, confirm }) => {
       // The safety net: a description close to an open triage task files nothing
       // until the agent confirms it is a different problem.
       if (confirm !== true && description.trim() !== "") {
@@ -817,7 +852,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
       }
       let task: ReturnType<typeof fileTriageTask>;
       try {
-        task = fileTriageTask(db, taskId, description, type, model, title);
+        task = fileTriageTask(db, taskId, description, type, model, title, priority);
       } catch (err) {
         const refused =
           err instanceof EmptyDescriptionError ||
@@ -828,7 +863,8 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           err instanceof WorkingDirectoryError ||
           err instanceof ProjectArchivedError ||
           err instanceof TaskLimitError ||
-          err instanceof TaskTitleError;
+          err instanceof TaskTitleError ||
+          err instanceof UnknownPriorityError;
         if (!refused) throw err;
         return { content: [{ type: "text", text: refusalText(err) }], isError: true };
       }
@@ -924,13 +960,21 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           model: z.string().nullable().optional().describe(EDIT_TASK_ARGUMENTS.model),
           type: z.string().optional().describe(EDIT_TASK_ARGUMENTS.type),
           depends_on: z.array(z.number().int()).optional().describe(EDIT_TASK_ARGUMENTS.depends_on),
+          priority: z.string().optional().describe(EDIT_TASK_ARGUMENTS.priority),
         })
         .strict(),
     },
-    async ({ task: id, description, title, model, type, depends_on }) => {
+    async ({ task: id, description, title, model, type, depends_on, priority }) => {
       let task: Task;
       try {
-        task = editTaskForAgent(db, taskId, id, { description, title, model, type, dependsOn: depends_on }).task;
+        task = editTaskForAgent(db, taskId, id, {
+          description,
+          title,
+          model,
+          type,
+          dependsOn: depends_on,
+          priority: priority === undefined ? undefined : checkPriority(priority),
+        }).task;
       } catch (err) {
         const refused =
           err instanceof NothingToEditError ||
@@ -945,7 +989,8 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           err instanceof DependencyCircleError ||
           err instanceof UnknownTaskError ||
           err instanceof TaskNotInProjectError ||
-          err instanceof TaskAlreadyClosedError;
+          err instanceof TaskAlreadyClosedError ||
+          err instanceof UnknownPriorityError;
         if (!refused) throw err;
         return { content: [{ type: "text", text: refusalText(err) }], isError: true };
       }
@@ -956,6 +1001,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           ["model", model],
           ["type", type],
           ["depends_on", depends_on],
+          ["priority", priority],
         ] as const
       ).flatMap(([field, value]) => (value === undefined ? [] : [field]));
       return { content: [{ type: "text", text: taskEditedReply(task, changed, listDependencies(db, task.id)) }] };
@@ -1121,6 +1167,33 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
       };
     },
   );
+  server.registerTool(
+    "reply_comment",
+    {
+      description: REPLY_COMMENT_DESCRIPTION,
+      inputSchema: z.object({ comment: z.number().int(), text: z.string() }).strict(),
+    },
+    async ({ comment, text }) => {
+      let body: string;
+      let target: ReplyTarget;
+      try {
+        body = replyBody(text);
+        target = replyTarget(db, taskId, comment);
+      } catch (err) {
+        if (!(err instanceof ReplyTextError || err instanceof NotYourCommentError)) throw err;
+        return { content: [{ type: "text", text: err.message }], isError: true };
+      }
+      let posted: Awaited<ReturnType<typeof replyToComment>>;
+      try {
+        posted = await replyToComment(target.url, target.githubId, body);
+      } catch (err) {
+        if (!(err instanceof GhError)) throw err;
+        return { content: [{ type: "text", text: replyRefusedText(err.message) }], isError: true };
+      }
+      recordPostedReply(db, target, { githubId: posted.githubId, author: posted.author, body, createdAt: posted.createdAt });
+      return { content: [{ type: "text", text: replyPostedText(posted.link) }] };
+    },
+  );
   return server;
 }
 
@@ -1128,7 +1201,7 @@ function reply(res: ServerResponse, status: number, message: string, headers = {
   res.writeHead(status, { "Content-Type": "text/plain", ...headers }).end(`${message}\n`);
 }
 
-// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`, `triage_list`, `triage_read`, `triage_seen`, `task_list`, `task_read`, `edit_task`, `ready_task`, `close_task`, `note`, `answer_task`, `pass_to_developer`, `check_log`, `doc_edit`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
+// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`, `triage_list`, `triage_read`, `triage_seen`, `task_list`, `task_read`, `edit_task`, `ready_task`, `close_task`, `note`, `answer_task`, `pass_to_developer`, `check_log`, `doc_edit`, `reply_comment`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
 export async function startToolEndpoint(
   db: DatabaseSync,
   options: ToolEndpointOptions = {},

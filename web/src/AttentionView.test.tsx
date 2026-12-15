@@ -81,7 +81,7 @@ const detail = (taskId: number): TaskDetail => {
     id: taskId,
     project: "demo",
     state: waiting !== undefined ? "attention" : "ready",
-    stateSince: new Date().toISOString(),
+    priority: "medium", stateSince: new Date().toISOString(),
     triage: false,
     type: "builder",
     filedBy: null, seen: 0,

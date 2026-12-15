@@ -61,6 +61,8 @@ import {
   EmptyDescriptionError,
   editTask,
   EmptyModelError,
+  UnknownPriorityError,
+  type Priority,
   getDoc,
   getTask,
   listConversation,
@@ -332,6 +334,8 @@ export interface TaskCard {
   modelFrom: string | null;
   /** The task's type (`GET /api/types`). */
   type: string;
+  /** Its priority, a level's name in lower case (`PRIORITIES` in the core). */
+  priority: Priority;
   /** When the task entered its state, as an ISO timestamp (UTC). */
   stateSince: string;
   /** Filed by an agent with `file_triage`. */
@@ -513,6 +517,8 @@ export interface TaskDetail {
   stateSince: string;
   /** The task's type. */
   type: string;
+  /** Its priority, a level's name in lower case. */
+  priority: Priority;
   /** Filed by an agent with `file_triage`. */
   triage: boolean;
   /** The task whose agent filed this triage task; null for a task that is not triage. */
@@ -761,6 +767,8 @@ export const CreateRequest = z.object({
   dir: z.string(),
   project: z.string().optional(),
   model: z.string().optional(),
+  /** A level's name in lower case (`PRIORITIES`); left out, Medium. */
+  priority: z.string().optional(),
   type: z.string().optional(),
   state: z.enum(["backlog", "ready"]).optional(),
   dependsOn: z.array(z.string()).optional(),
@@ -798,10 +806,12 @@ export const EditTaskRequest = z
     title: z.string().nullable().optional(),
     description: z.string().optional(),
     type: z.string().optional(),
+    /** A level's name in lower case; any open state. */
+    priority: z.string().optional(),
     /** The directory its agent will work in, absolute or from `~/`; only while `dirChangeable`. */
     dir: z.string().optional(),
   })
-  .refine((r) => r.model !== undefined || r.title !== undefined || r.description !== undefined || r.type !== undefined || r.dir !== undefined);
+  .refine((r) => r.model !== undefined || r.title !== undefined || r.description !== undefined || r.type !== undefined || r.dir !== undefined || r.priority !== undefined);
 export type EditTaskRequest = z.infer<typeof EditTaskRequest>;
 
 /**
@@ -1017,6 +1027,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof TaskTypeRequiredError ||
     err instanceof TypeNeedsRepositoryError ||
     err instanceof TaskTitleError ||
+    err instanceof UnknownPriorityError ||
     err instanceof UnknownSettingError ||
     err instanceof SettingLevelError ||
     err instanceof SettingValueError ||
@@ -1182,6 +1193,7 @@ export function pageApp(
           model: t.model,
           ...modelShown(t),
           type: t.type,
+          priority: t.priority,
           stateSince: t.stateSince,
           triage: t.triage,
           filedBy: filedBy(db, t),
@@ -1222,6 +1234,7 @@ export function pageApp(
         state: t.state,
         stateSince: t.stateSince,
         type: t.type,
+        priority: t.priority,
         triage: t.triage,
         filedBy: filedBy(db, t),
         seen: triageSeenCount(db, id),
@@ -1427,13 +1440,13 @@ export function pageApp(
   app.post("/api/tasks", async (c) => {
     const parsed = CreateRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
-    const { title, description, dir, project, model, type, state = "backlog", dependsOn = [] } = parsed.data;
+    const { title, description, dir, project, model, type, priority, state = "backlog", dependsOn = [] } = parsed.data;
     const absolute = absoluteDir(dir);
     if (absolute === undefined) {
       return c.json({ error: `${dir.trim() || "The directory"}: give the directory as an absolute path, starting with / or ~/.` } satisfies ErrorResponse, 400);
     }
     try {
-      return changed(createTask(db, description, absolute, type, model, state, project, dependsOn.map((d) => namedTask(db, d)), title));
+      return changed(createTask(db, description, absolute, type, model, state, project, dependsOn.map((d) => namedTask(db, d)), title, priority as Priority | undefined));
     } catch (err) {
       return refused(err);
     }
@@ -1472,10 +1485,10 @@ export function pageApp(
   // Move a task to another active project, as `attn task move` does.
   taskAction("move", MoveRequest, (id, { project }) => moveTask(db, id, project).task);
   // Change an open task's model, title, description or type, as `attn task edit` does.
-  taskAction("edit", EditTaskRequest, (id, { model, title, description, type, dir }) => {
+  taskAction("edit", EditTaskRequest, (id, { model, title, description, type, dir, priority }) => {
     const absolute = dir === undefined ? undefined : absoluteDir(dir);
     if (dir !== undefined && absolute === undefined) throw new RelativeDirectoryError(dir);
-    return editTask(db, id, { model, title, description, type, ...(absolute === undefined ? {} : { dir: absolute }) }).task;
+    return editTask(db, id, { model, title, description, type, priority: priority as Priority | undefined, ...(absolute === undefined ? {} : { dir: absolute }) }).task;
   });
   // Add to and remove from the tasks an open task depends on: the list as it is now, so one set meanwhile elsewhere stays.
   taskAction("dependencies", DependenciesRequest, (id, { add = [], remove = [] }) => {
