@@ -107,6 +107,11 @@ import {
   attnHome,
   databasePath,
   TaskAlreadyClosedError,
+  DEFAULT_PRIORITY,
+  UnknownPriorityError,
+  checkPriority,
+  priorityLabel,
+  type Priority,
   TaskAlreadyInProjectError,
   TaskDoingError,
   TaskNotFailedError,
@@ -183,8 +188,8 @@ const USAGE = `Usage:
                                   task asking an agent what the repository is, how
                                   to build and test it, and what to do next; open
                                   the page on it (--no-open: do not)
-  attn task create [--backlog | --ready] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] "<description>"
-  attn task create [--backlog | --ready] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] --file <path>
+  attn task create [--backlog | --ready] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] [--priority <level>] "<description>"
+  attn task create [--backlog | --ready] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] [--priority <level>] --file <path>
                                   Create a task in the project <name> (default:
                                   the default project); its agent works in <path>
                                   (default: the current directory) on the model
@@ -194,6 +199,8 @@ const USAGE = `Usage:
                                   from standard input) instead of the command line.
                                   --backlog creates it waiting, --ready Ready;
                                   default: attn config's task.start, else Ready.
+                                  --priority gives it its priority: highest,
+                                  high, medium, low or lowest (default: medium).
                                   --depends-on names the tasks it depends on:
                                   Ready, it is held (not started) until each of
                                   them is Done, then starts by itself.
@@ -247,7 +254,7 @@ const USAGE = `Usage:
                                   Move a task, in any state, to another project
   attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]
                        [--depends-on <id>,<id> | --no-depends-on] [--type <name>]
-                       [--title "<title>" | --no-title] [--dir <path>]
+                       [--title "<title>" | --no-title] [--dir <path>] [--priority <level>]
                                   Change the model of an open task (--default-model:
                                   back to attn config's, else Claude Code's own);
                                   it is used from the task's next run, a running
@@ -386,7 +393,7 @@ const READY_USAGE = `Usage: attn task ready <task-id>\n`;
 const WATCH_USAGE = `Usage: attn task watch <task-id> [--all] [--follow]\n`;
 const RETRY_USAGE = `Usage: attn task retry <task-id> [--fresh]\n`;
 const MOVE_USAGE = `Usage: attn task move <task-id> <project>\n`;
-const EDIT_USAGE = `Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>]\n`;
+const EDIT_USAGE = `Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>] [--priority <level>]\n`;
 const DOC_USAGE = `Usage:
   attn doc add --title "<title>" [--project <name> [--folder <name>] | --task <task-id>] --file <path>
   attn doc list [--project <name> | --task <task-id>] [--folder <name>]
@@ -395,7 +402,7 @@ const DOC_USAGE = `Usage:
   attn doc remove <doc-id>
 `;
 const TASK_USAGE = `Usage:
-  attn task create [--backlog | --ready] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] "<description>" | --file <path>
+  attn task create [--backlog | --ready] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] [--priority <level>] "<description>" | --file <path>
   attn task list [--all] [--project <name>]
   attn task show <task-id>
   attn task tell <task-id> [--now] "<text>" | --file <path>
@@ -405,7 +412,7 @@ const TASK_USAGE = `Usage:
   attn task unapprove <task-id> [--pr <number>]
   attn task ready <task-id>
   attn task move <task-id> <project>
-  attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>]
+  attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>] [--priority <level>]
   attn task close <task-id> [--drop]
   attn task retry <task-id> [--fresh]
   attn task watch <task-id> [--all] [--follow]
@@ -1060,6 +1067,7 @@ async function main(argv: string[]): Promise<number> {
   let dependsOnOption: string | undefined;
   let noDependsOn: boolean;
   let typeOption: string | undefined;
+  let priorityOption: string | undefined;
   let noTitle: boolean;
   let now: boolean;
   let skipChecks: boolean;
@@ -1101,6 +1109,7 @@ async function main(argv: string[]): Promise<number> {
         "depends-on": { type: "string" },
         "no-depends-on": { type: "boolean" },
         type: { type: "string" },
+        priority: { type: "string" },
         "no-title": { type: "boolean" },
         pr: { type: "string" },
         "skip-checks": { type: "boolean" },
@@ -1140,6 +1149,7 @@ async function main(argv: string[]): Promise<number> {
     dependsOnOption = parsed.values["depends-on"];
     noDependsOn = parsed.values["no-depends-on"] === true;
     typeOption = parsed.values.type;
+    priorityOption = parsed.values.priority;
     noTitle = parsed.values["no-title"] === true;
     now = parsed.values.now === true;
     prOption = parsed.values.pr;
@@ -1229,9 +1239,19 @@ async function main(argv: string[]): Promise<number> {
       process.stderr.write(DEPENDS_ON_FORM);
       return 1;
     }
+    let priority: Priority | undefined;
+    if (priorityOption !== undefined) {
+      try {
+        priority = checkPriority(priorityOption);
+      } catch (err) {
+        if (!(err instanceof UnknownPriorityError)) throw err;
+        process.stderr.write(`${err.message}\n`);
+        return 1;
+      }
+    }
     const db = openDatabase();
     try {
-      const task = createTask(db, description, dir ?? process.cwd(), typeOption, model, backlog ? "backlog" : ready ? "ready" : newTaskState(db), project, dependsOn, title);
+      const task = createTask(db, description, dir ?? process.cwd(), typeOption, model, backlog ? "backlog" : ready ? "ready" : newTaskState(db), project, dependsOn, title, priority);
       process.stdout.write(`Created task ${label(task)} (${task.state}, ${task.type}) in ${task.dir}\n`);
       if (dependsOn.length > 0) {
         process.stdout.write(`Depends on: ${listDependencies(db, task.id).map(refWithState).join(", ")}\n`);
@@ -1312,8 +1332,9 @@ async function main(argv: string[]): Promise<number> {
       const its = withLead.get(t.id);
       const lead = its !== undefined ? `  (with its lead ${label(its)})` : leading.has(t.id) ? "  (waiting for its slices)" : "";
       const mark = full.has(t.id) ? "  full permissions" : "";
+      const level = t.priority === DEFAULT_PRIORITY ? "" : `${priorityLabel(t.priority)}  `;
       process.stdout.write(
-        `${label(t).padEnd(labelWidth)}  ${t.state.padEnd(stateWidth)}  ${type}${oneLine(taskName(t))}${from}${depends}${reason}${lead}${mark}\n`,
+        `${label(t).padEnd(labelWidth)}  ${t.state.padEnd(stateWidth)}  ${level}${type}${oneLine(taskName(t))}${from}${depends}${reason}${lead}${mark}\n`,
       );
     }
     return 0;
@@ -1457,6 +1478,7 @@ async function main(argv: string[]): Promise<number> {
     lines.push(`Project: ${task.project}`);
     if (task.title !== null) lines.push(`Title: ${task.title}`);
     lines.push(`Type: ${typeLabel(task.type)}`);
+    lines.push(`Priority: ${priorityLabel(task.priority)}`);
     const sightings = conversation.filter((m) => m.seenBy !== null).length;
     const seenTimes = sightings > 0 ? `, seen ${sightings + 1} times` : "";
     if (creator) lines.push(task.triage ? `Triage: filed by ${label(creator)}${seenTimes}` : `Created by: ${label(creator)}`);
@@ -1798,6 +1820,7 @@ async function main(argv: string[]): Promise<number> {
     const changesType = typeOption !== undefined;
     const changesTitle = title !== undefined || noTitle;
     const changesDir = dir !== undefined;
+    const changesPriority = priorityOption !== undefined;
     // At most one of --model and --default-model, at most one of --description and
     // --description-file, at most one of --depends-on and --no-depends-on, and at
     // least one change.
@@ -1809,7 +1832,7 @@ async function main(argv: string[]): Promise<number> {
       (descriptionOption !== undefined && descriptionFile !== undefined) ||
       (dependsOnOption !== undefined && noDependsOn) ||
       (title !== undefined && noTitle) ||
-      (!changesModel && !changesDescription && !changesDependencies && !changesType && !changesTitle && !changesDir)
+      (!changesModel && !changesDescription && !changesDependencies && !changesType && !changesTitle && !changesDir && !changesPriority)
     ) {
       process.stderr.write(EDIT_USAGE);
       return 1;
@@ -1818,6 +1841,16 @@ async function main(argv: string[]): Promise<number> {
     if (dependsOn === undefined) {
       process.stderr.write(DEPENDS_ON_FORM);
       return 1;
+    }
+    let priority: Priority | undefined;
+    if (priorityOption !== undefined) {
+      try {
+        priority = checkPriority(priorityOption);
+      } catch (err) {
+        if (!(err instanceof UnknownPriorityError)) throw err;
+        process.stderr.write(`${err.message}\n`);
+        return 1;
+      }
     }
     let description = descriptionOption;
     if (descriptionFile !== undefined) {
@@ -1843,6 +1876,7 @@ async function main(argv: string[]): Promise<number> {
         ...(changesType ? { type: typeOption } : {}),
         ...(changesTitle ? { title: noTitle ? null : title } : {}),
         ...(dir !== undefined ? { dir } : {}),
+        ...(priority !== undefined ? { priority } : {}),
       });
       const shown = (m: string | null) => m ?? "the default";
       if (changesModel) {
@@ -1869,6 +1903,9 @@ async function main(argv: string[]): Promise<number> {
       }
       if (changesDir) {
         process.stdout.write(`Task ${task.id} works in ${task.dir} now.\n`);
+      }
+      if (changesPriority) {
+        process.stdout.write(`Task ${task.id} has priority ${priorityLabel(task.priority)} now.\n`);
       }
       if (changesType) {
         process.stdout.write(`Task ${task.id} is ${article(task.type)} ${task.type} task now.\n`);
