@@ -39,6 +39,7 @@ import { daemonsDir, readEntry } from "../src/daemon/registry.js";
 import { ASK_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
 import { CHANNEL_ARGS, RESUME_ARGS } from "../src/daemon/channel.js";
 import { firstLine } from "../src/daemon/notify.js";
+import { pageKey } from "./page-key.js";
 import { answerQuestion, askRows, TWO_DECISIONS } from "./asks.js";
 import { removeHome } from "./remove-home.js";
 import { agentInstructions } from "../src/daemon/instructions.js";
@@ -3767,25 +3768,30 @@ describe("notifications", () => {
     expect(firstLine("\n\n")).toBe("");
   });
 
-  it("gives a notify.command the facts in its environment, with no key", async () => {
+  it("gives a notify.command the facts in its environment, and never the page's key", async () => {
     const envRecord = join(home, "notified-env.jsonl");
     process.env.FAKE_NOTIFIER_ENV_RECORD = envRecord;
     try {
-      runs({ ask: "Which one?\nmore" });
+      runs({ ask: "Which one?\nmore" }, {});
       addTask("Fix it");
+      addTask("Fails");
       await start();
       await until(waiting(1), "the ask");
-      await until(() => existsSync(envRecord) && readFileSync(envRecord, "utf8").endsWith("\n"), "the notifier's variables");
-      const [given] = readFileSync(envRecord, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, string>);
-      expect(given).toMatchObject({
-        ATTN_NOTIFY_EVENT: "ask",
-        ATTN_NOTIFY_TASK: "default#1",
-        ATTN_NOTIFY_TASK_NAME: "Fix it",
-        ATTN_NOTIFY_KIND: "question",
-      });
-      expect(given!.ATTN_NOTIFY_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/tasks\/1$/);
-      expect(notifications()).toEqual([["default#1 Fix it", "Question — Which one?"]]);
-      expect(JSON.stringify([given, notifications()])).not.toMatch(/key/i);
+      const given = () =>
+        existsSync(envRecord)
+          ? readFileSync(envRecord, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, string>)
+          : [];
+      await until(() => given().length === 2 && notifications().length === 2, "both notifiers' variables");
+      const ask = given().find((g) => g.ATTN_NOTIFY_EVENT === "ask")!;
+      const failure = given().find((g) => g.ATTN_NOTIFY_EVENT === "failure")!;
+      expect(ask).toMatchObject({ ATTN_NOTIFY_TASK: "default#1", ATTN_NOTIFY_TASK_NAME: "Fix it", ATTN_NOTIFY_KIND: "question" });
+      expect(ask.ATTN_NOTIFY_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/tasks\/1$/);
+      expect(failure).toMatchObject({ ATTN_NOTIFY_TASK: "default#2", ATTN_NOTIFY_TASK_NAME: "Fails", ATTN_NOTIFY_KIND: "" });
+      expect(failure.ATTN_NOTIFY_URL).toMatch(/\/tasks\/2$/);
+      expect(notifications().find(([t]) => t === "default#1 Fix it")).toEqual(["default#1 Fix it", "Question — Which one?"]);
+      // The page's key is in no argument and no variable the notifier was given.
+      expect(pageKey().length).toBeGreaterThan(8);
+      expect(JSON.stringify([given(), notifications()])).not.toContain(pageKey());
     } finally {
       delete process.env.FAKE_NOTIFIER_ENV_RECORD;
     }

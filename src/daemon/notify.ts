@@ -87,7 +87,7 @@ function notifier(command: string | undefined): { program: string; args: string[
 
 /**
  * A function that shows a system notification: its title and message, and the facts in the
- * environment of a `notify.command` (never set by anything else). It never throws and never waits for the notifier; the first failure of a notifier
+ * environment of the notifier, whichever it is (only `notify.command` is meant to read them). It never throws and never waits for the notifier; the first failure of a notifier
  * is said once through `say`, later ones are silent.
  */
 export function createNotifier(

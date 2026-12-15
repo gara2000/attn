@@ -352,11 +352,13 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           return;
         }
         say(`Task ${ask.taskId}: waiting for the developer (ask ${askLabel(ask)})`);
+        // The cast holds because a `waiting` ask returned above.
         notify(askNotice(getTask(db, ask.taskId), ask.kind as NotifyKind, askText(ask), false, page?.url));
       },
       onAnswered: ({ lead, task, label }) => say(`Task ${task}: answered by its lead, task ${lead} (ask ${label})`),
       onPassed: (ask) => {
         say(`Task ${ask.taskId}: passed on to the developer by its lead (ask ${askLabel(ask)})`);
+        // A lead passes on only a slice's own ask, never a `waiting` one: the cast holds.
         notify(askNotice(getTask(db, ask.taskId), ask.kind as NotifyKind, askText(ask), true, page?.url));
       },
       onPullRequest: (pr) => say(`Task ${pr.taskId}: pull request registered (${pr.url})`),
