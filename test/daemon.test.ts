@@ -1555,6 +1555,17 @@ describe("daemon and git worktrees", () => {
     expect(starts()).toEqual([]);
   });
 
+  it("fails a worktree task in a repository with no commit, saying so plainly", async () => {
+    git(home, "init", "-q", "-b", "main", repo);
+    withDb((db) => createTask(db, "x", repo, "investigator", undefined, "ready"));
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1).failureReason).toBe(
+      `the repository has no commit yet: make a first commit in ${repo} (git commit --allow-empty -m init) and retry the task`,
+    );
+    expect(starts()).toEqual([]);
+  });
+
   it("gives an investigator that is not in a repository its routine in its directory", async () => {
     addTask("x");
     await start();

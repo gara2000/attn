@@ -106,6 +106,7 @@ import {
   branchBaseRef,
   deleteBranch,
   isClean,
+  hasCommit,
   originUrl,
   removeWorktree,
   deleteNewBranch,
@@ -523,6 +524,13 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       if (repo === undefined) {
         if (type?.worktree !== "branch") return { place: { cwd: dir, worktree: false, branch: null } };
         fail(task.id, `a ${type.name} task needs a git repository: ${dir} is not in one`);
+        return undefined;
+      }
+      if (!(await hasCommit(repo.root))) {
+        fail(
+          task.id,
+          `the repository has no commit yet: make a first commit in ${repo.root} (git commit --allow-empty -m init) and retry the task`,
+        );
         return undefined;
       }
       worktree = join(home, "worktrees", `task-${task.id}`);
