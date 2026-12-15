@@ -42,6 +42,7 @@ import {
   carryApproval,
   checksTimeLimitMinutes,
   ciNudgeLimit,
+  reviewCommentsOn,
   startChecksWait,
   openAskFor,
   pullRequestName,
@@ -63,6 +64,9 @@ import {
   markHandedOver,
   undeliveredContext,
   nudgeForFailedChecks,
+  recordReviewComments,
+  sendReviewComments,
+  stopReadingReviewComments,
   openDatabase,
   renewSession,
   recordRepository,
@@ -105,11 +109,11 @@ import {
   type ResolutionDifference,
 } from "./git.js";
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
-import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatus } from "./github.js";
+import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatus, reviewThreads } from "./github.js";
 import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
-import { CONFINED_LINE, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage, askNotification } from "./messages.js";
+import { CONFINED_LINE, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import type { NotifyKind } from "./notify.js";
@@ -129,6 +133,8 @@ export interface DaemonOptions {
   pullRequestCheckMs?: number;
   /** How long a worktree's set-up command may run (`worktree.setup`); default 10 minutes. */
   setupTimeLimitMs?: number;
+  /** How long no new comment must appear on a pull request before its new comments are sent (`REVIEW_QUIET_MS`); tests shorten it. */
+  reviewQuietMs?: number;
   /** Where event lines go. Default: standard output. */
   print?: (line: string) => void;
   /** The version line to print when starting, e.g. "attn 0.1.0 (0d2c00e)". Default "attn". */
@@ -167,6 +173,9 @@ export interface Daemon {
 export type StartResult = { daemon: Daemon } | { alreadyRunning: number };
 
 const KILL_GRACE_MS = 5000;
+
+/** How long no new comment must have appeared on a pull request before its new comments are sent to its task's agent (decision 4 of main#248's Brief; m1: a constant). */
+export const REVIEW_QUIET_MS = 2 * 60_000;
 
 // Write daemon.pid; return the pid of a live daemon instead if there is one.
 function claimPidFile(path: string): number | undefined {
@@ -1465,6 +1474,44 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     return true;
   }
 
+  // Read the comments on the lines and files of an open pull request when `review.comments`
+  // is on for its repository, record them, and send the new ones to its task's agent once none
+  // has appeared for `REVIEW_QUIET_MS`, as the CI nudge answers its open ask (a running agent
+  // or a task with no open ask is passed over; they wait for a later round). With the setting
+  // off, nothing is read, and the next read is a first one. A gh failure is said like the
+  // pull request check's. Returns true when the comments were sent.
+  let commentsFailing = false;
+  async function reviewComments(pr: PullRequest): Promise<boolean> {
+    if (!reviewCommentsOn(db, pr.url)) {
+      stopReadingReviewComments(db, pr.id);
+      return false;
+    }
+    let threads;
+    try {
+      threads = await reviewThreads(pr.url, ghCalls.signal);
+    } catch (err) {
+      if (stopping) return false;
+      if (!commentsFailing) {
+        commentsFailing = true;
+        say(`Comments on pull requests are not being read: ${(err as Error).message}`);
+      }
+      return false;
+    }
+    if (stopping) return false;
+    if (commentsFailing) {
+      commentsFailing = false;
+      say("Comments on pull requests are being read again");
+    }
+    const { first } = recordReviewComments(db, pr.id, threads);
+    if (first) return false;
+    if (agents.has(pr.taskId)) return false;
+    const result = sendReviewComments(db, pr.id, options.reviewQuietMs ?? REVIEW_QUIET_MS, (told) => reviewCommentsAnswer(pr.url, told));
+    if (!result.sent) return false;
+    say(`Task ${pr.taskId}: ${result.comments} comment${result.comments === 1 ? "" : "s"} on ${pr.url} sent to its agent (ask ${result.label})`);
+    for (const name of result.withdrawn) say(`Task ${pr.taskId}: approval of ${name} withdrawn: comments were sent to its agent`);
+    return true;
+  }
+
   const ghCalls = new AbortController();
   async function checkPullRequests(): Promise<void> {
     let failure: string | undefined;
@@ -1492,6 +1539,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         if (state === "closed") dismiss(pr, null, `${pullRequestName(pr.url)} was closed without merging`);
         continue;
       }
+      // Comments on its lines and files (slice 2 of main#248), before anything else: when they
+      // are sent, the approval is withdrawn (no merge this round), and a CI nudge due too goes
+      // out at the agent's next ask.
+      if (await reviewComments(pr)) continue;
+      if (stopping) return;
       if (pr.approvedHead !== null && head !== undefined && head !== pr.approvedHead) {
         if (pr.resolutionFrom === pr.approvedHead) {
           // Pushed by the agent sent to resolve its conflicts: checked, not a move.

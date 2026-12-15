@@ -70,6 +70,67 @@ if (args[0] === "run" && args[1] === "view") {
   process.exit(0);
 }
 
+// The review threads of a pull request (src/daemon/github.ts, reviewThreads):
+// `api graphql -f owner=… -f name=… -F number=… [-f after=<cursor>] -f query=<reviewThreads query>`,
+// and the rest of one thread's comments, `api graphql -f id=<thread> [-f after=…] -f query=<node query>`,
+// answered from the JSON file named by FAKE_GH_COMMENTS:
+//   {"pageSize": <n, default 100>, "<owner>/<repo>#<number>": [thread, …] | {"fails": "<line>"}}
+// each thread as GitHub's GraphQL gives it, its comments a plain array:
+//   {"id": "PRRT_1", "isResolved": false, "isOutdated": false, "path": "a.ts", "line": 3, "originalLine": 3,
+//    "subjectType": "LINE" | "FILE", "comments": [{"databaseId": 1, "author": {"login": "alice"}, "body": "…",
+//    "createdAt": "…", "state": "SUBMITTED" | "PENDING"}]}
+// paged by pageSize, threads and a thread's comments alike, the cursor being the next index.
+// An absent key or file answers no thread. Any other `gh api` call fails: the daemon writes nothing to GitHub.
+if (args[0] === "api") {
+  const vars = {};
+  for (let i = 1; i < args.length - 1; i++) {
+    if (args[i] === "-f" || args[i] === "-F") {
+      const at = args[i + 1].indexOf("=");
+      vars[args[i + 1].slice(0, at)] = args[i + 1].slice(at + 1);
+      i++;
+    }
+  }
+  if (args[1] !== "graphql" || vars.query === undefined || /mutation/.test(vars.query)) {
+    process.stderr.write("fake gh: unexpected api call\nsecond line\n");
+    process.exit(1);
+  }
+  let file = {};
+  try {
+    file = JSON.parse(readFileSync(process.env.FAKE_GH_COMMENTS, "utf8"));
+  } catch {
+    // No file: no thread.
+  }
+  const size = file.pageSize ?? 100;
+  const page = (items, after) => {
+    const from = after === undefined ? 0 : Number(after);
+    const next = from + size;
+    return { pageInfo: { hasNextPage: next < items.length, endCursor: next < items.length ? String(next) : null }, nodes: items.slice(from, next) };
+  };
+  const out = (data) => {
+    process.stdout.write(JSON.stringify({ data }) + "\n");
+    process.exit(0);
+  };
+  if (/reviewThreads/.test(vars.query)) {
+    const threads = file[`${vars.owner}/${vars.name}#${vars.number}`] ?? [];
+    if (!Array.isArray(threads)) {
+      process.stderr.write(`${threads.fails}\nsecond line\n`);
+      process.exit(1);
+    }
+    const { pageInfo, nodes } = page(threads, vars.after);
+    out({
+      repository: {
+        pullRequest: { reviewThreads: { pageInfo, nodes: nodes.map((t) => ({ ...t, comments: page(t.comments ?? []) })) } },
+      },
+    });
+  }
+  const thread = Object.values(file)
+    .filter(Array.isArray)
+    .flat()
+    .find((t) => t.id === vars.id);
+  if (thread === undefined) out({ node: null });
+  out({ node: { comments: page(thread.comments ?? [], vars.after) } });
+}
+
 const [pr, view, url, json, fields] = args;
 let state;
 let states = {};

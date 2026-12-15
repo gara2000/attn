@@ -525,6 +525,35 @@ const MIGRATIONS: string[] = [
   // The priority of a task (Brief of prioritization#114): its rank, 1 Lowest to 5
   // Highest, 3 Medium for every existing task. The names are in src/core/priority.ts.
   `ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 3 CHECK (priority BETWEEN 1 AND 5)`,
+  // The comments on the lines and files of a pull request (task 250, slice 2 of main#248),
+  // one row each as the daemon read it from GitHub's review threads, comments of a review
+  // not yet submitted never recorded: its GitHub id (`databaseId`, what a reply names), its
+  // thread, file, line (null for a comment on the whole file; an outdated one's original
+  // line), author and text as last read, when GitHub says it was written and when attn
+  // first saw it (the quiet moment is measured on that), when it was told to the task's
+  // agent, or why it never will be (there at attn's first read; its thread resolved, or the
+  // comment gone, before it was told), and whether attn posted it (slice 3).
+  // `comments_read_at` on the pull request says when attn first read its comments: null
+  // means the next read is a first one, whose comments are recorded and not told.
+  `CREATE TABLE review_comments (
+     id              INTEGER PRIMARY KEY AUTOINCREMENT,
+     pull_request_id INTEGER NOT NULL REFERENCES pull_requests(id),
+     github_id       INTEGER NOT NULL,
+     thread          TEXT NOT NULL,
+     path            TEXT NOT NULL,
+     line            INTEGER,
+     outdated        INTEGER NOT NULL DEFAULT 0 CHECK (outdated IN (0,1)),
+     author          TEXT NOT NULL,
+     body            TEXT NOT NULL,
+     created_at      TEXT NOT NULL,
+     seen_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+     told_at         TEXT,
+     not_sent        TEXT CHECK (not_sent IN ('existing','resolved','deleted')),
+     posted          INTEGER NOT NULL DEFAULT 0 CHECK (posted IN (0,1)),
+     UNIQUE (pull_request_id, github_id)
+   );
+   CREATE INDEX review_comments_thread ON review_comments(pull_request_id, thread, created_at);
+   ALTER TABLE pull_requests ADD COLUMN comments_read_at TEXT`,
 ];
 
 /**
@@ -4208,6 +4237,155 @@ export function nudgeForFailedChecks(
     db.exec("ROLLBACK");
     throw err;
   }
+}
+
+/** A review thread of a pull request as GitHub has it now (read by `reviewThreads` in src/daemon/github.ts). */
+export interface ReviewThread {
+  /** GitHub's id of the thread (`PRRT_…`). */
+  id: string;
+  resolved: boolean;
+  /** Its line has changed since the comment was written. */
+  outdated: boolean;
+  path: string;
+  /** Null for a comment on the whole file; an outdated thread's original line. */
+  line: number | null;
+  /** Its submitted comments, oldest first: a review's not yet submitted are never here. */
+  comments: { githubId: number; author: string; body: string; createdAt: string }[];
+}
+
+/**
+ * Record what GitHub says of a pull request's review threads (slice 2 of main#248). At the
+ * first read (`comments_read_at` null), every comment is recorded as there before and never
+ * told, and so is any recorded one not yet told (m5). Later, a new comment is recorded to be
+ * told, unless its thread is resolved (m3); one not yet told whose thread is now resolved, or
+ * which is gone, will never be. An edit changes the text kept, never what is told (m6).
+ * Returns whether it was the first read and how many comments are new to be told.
+ */
+export function recordReviewComments(db: DatabaseSync, pullRequestId: number, threads: readonly ReviewThread[]): { first: boolean; added: number } {
+  return inTransaction(db, () => {
+    const row = db.prepare("SELECT comments_read_at FROM pull_requests WHERE id = ?").get(pullRequestId) as
+      | { comments_read_at: string | null }
+      | undefined;
+    if (row === undefined) return { first: false, added: 0 };
+    const first = row.comments_read_at === null;
+    const exists = db.prepare("SELECT 1 FROM review_comments WHERE pull_request_id = ? AND github_id = ?");
+    const add = db.prepare(
+      `INSERT INTO review_comments (pull_request_id, github_id, thread, path, line, outdated, author, body, created_at, not_sent)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const update = db.prepare("UPDATE review_comments SET line = ?, outdated = ?, body = ? WHERE pull_request_id = ? AND github_id = ?");
+    const seen: number[] = [];
+    let added = 0;
+    for (const thread of threads) {
+      for (const c of thread.comments) {
+        seen.push(c.githubId);
+        if (exists.get(pullRequestId, c.githubId) !== undefined) {
+          update.run(thread.line, thread.outdated ? 1 : 0, c.body, pullRequestId, c.githubId);
+          continue;
+        }
+        const notSent = first ? "existing" : thread.resolved ? "resolved" : null;
+        add.run(pullRequestId, c.githubId, thread.id, thread.path, thread.line, thread.outdated ? 1 : 0, c.author, c.body, c.createdAt, notSent);
+        if (notSent === null) added += 1;
+      }
+      if (thread.resolved) {
+        db.prepare(
+          "UPDATE review_comments SET not_sent = 'resolved' WHERE pull_request_id = ? AND thread = ? AND told_at IS NULL AND not_sent IS NULL",
+        ).run(pullRequestId, thread.id);
+      }
+    }
+    const untold = "pull_request_id = ? AND told_at IS NULL AND not_sent IS NULL";
+    if (first) {
+      db.prepare(`UPDATE review_comments SET not_sent = 'existing' WHERE ${untold}`).run(pullRequestId);
+      db.prepare(`UPDATE pull_requests SET comments_read_at = ${NOW} WHERE id = ?`).run(pullRequestId);
+    } else {
+      db.prepare(`UPDATE review_comments SET not_sent = 'deleted' WHERE ${untold} AND github_id NOT IN (SELECT value FROM json_each(?))`).run(
+        pullRequestId,
+        JSON.stringify(seen),
+      );
+    }
+    return { first, added };
+  });
+}
+
+/** Forget that a pull request's comments were read, when `review.comments` is off for it: the next read is a first one (m5). */
+export function stopReadingReviewComments(db: DatabaseSync, pullRequestId: number): void {
+  db.prepare("UPDATE pull_requests SET comments_read_at = NULL WHERE id = ? AND comments_read_at IS NOT NULL").run(pullRequestId);
+}
+
+/** A thread as an automatic answer tells it: its place and its comments, oldest first, each new one marked. */
+export interface ToldThread {
+  path: string;
+  /** Null for a comment on the whole file. */
+  line: number | null;
+  outdated: boolean;
+  comments: { author: string; body: string; isNew: boolean }[];
+}
+
+export type ReviewCommentsSending =
+  | { sent: true; taskId: number; label: string; comments: number; withdrawn: string[] }
+  | { sent: false; reason: "none" | "quiet" | "not-waiting" };
+
+/**
+ * Send the comments of a pull request not yet told to its task's agent (slice 2 of main#248):
+ * once the newest of them was first seen `quietMs` ago or more, answer the task's open ask with
+ * `answer(threads)` and set the task to Ready, under the CI nudge's rules (`nudgeForFailedChecks`:
+ * the task in Attention with an open ask, else nothing and the caller tries again later). Each
+ * thread comes with its earlier comments. The task's approvals are withdrawn, as a message
+ * withdraws them. Together or not at all.
+ */
+export function sendReviewComments(
+  db: DatabaseSync,
+  pullRequestId: number,
+  quietMs: number,
+  answer: (threads: ToldThread[]) => string,
+): ReviewCommentsSending {
+  return inTransaction(db, (): ReviewCommentsSending => {
+    const pr = db
+      .prepare(
+        `SELECT p.task_id, p.url, t.state AS task_state
+         FROM pull_requests p JOIN tasks t ON t.id = p.task_id WHERE p.id = ? AND p.state = 'open'`,
+      )
+      .get(pullRequestId) as { task_id: number; url: string; task_state: TaskState } | undefined;
+    if (pr === undefined) return { sent: false, reason: "not-waiting" };
+    const untold = db
+      .prepare(
+        `SELECT id, thread, seen_at FROM review_comments
+         WHERE pull_request_id = ? AND told_at IS NULL AND not_sent IS NULL ORDER BY created_at, id`,
+      )
+      .all(pullRequestId) as { id: number; thread: string; seen_at: string }[];
+    if (untold.length === 0) return { sent: false, reason: "none" };
+    const newest = Math.max(...untold.map((c) => Date.parse(c.seen_at)));
+    if (Date.now() - newest < quietMs) return { sent: false, reason: "quiet" };
+    const ask =
+      pr.task_state === "attention"
+        ? (db
+            .prepare(`SELECT q.id, q.task_id, ${SEQ_Q} FROM messages q WHERE q.task_id = ? AND ${OPEN_Q}`)
+            .get(pr.task_id) as { id: number; task_id: number; seq: number } | undefined)
+        : undefined;
+    if (ask === undefined) return { sent: false, reason: "not-waiting" };
+    const fresh = new Set(untold.map((c) => c.id));
+    const threads = [...new Set(untold.map((c) => c.thread))].map((thread): ToldThread => {
+      const rows = db
+        .prepare(
+          `SELECT id, path, line, outdated, author, body FROM review_comments
+           WHERE pull_request_id = ? AND thread = ? AND (not_sent IS NULL OR not_sent <> 'deleted') ORDER BY created_at, id`,
+        )
+        .all(pullRequestId, thread) as { id: number; path: string; line: number | null; outdated: number; author: string; body: string }[];
+      const last = rows[rows.length - 1]!;
+      return {
+        path: last.path,
+        line: last.line,
+        outdated: last.outdated === 1,
+        comments: rows.map((r) => ({ author: r.author, body: r.body, isNew: fresh.has(r.id) })),
+      };
+    });
+    const text = answer(threads).trim();
+    if (text === "") throw new EmptyAnswerError();
+    storeAnswer(db, ask, text);
+    db.prepare(`UPDATE review_comments SET told_at = ${NOW} WHERE id IN (SELECT value FROM json_each(?))`).run(JSON.stringify([...fresh]));
+    const withdrawn = withdrawApprovals(db, pr.task_id, undefined, `: comments left on ${pullRequestName(pr.url)} were sent to its agent`);
+    return { sent: true, taskId: pr.task_id, label: `${ask.task_id}-${ask.seq}`, comments: fresh.size, withdrawn };
+  });
 }
 
 // Open tasks a merge can close now: no agent is running on them (not Doing), at

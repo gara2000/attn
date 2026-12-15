@@ -88,6 +88,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A task's directory changes with `task edit <task-id> --dir <path>` (and the ✎ beside Directory on its page) while no agent has worked on it: in the Backlog, or Ready and never started (`TaskDirFixedError` in `src/core/index.ts`).
 - A task's open pull request is approved with `task approve <task-id> [--pr <number>]` and the approval withdrawn with `task unapprove` (ADR 0009).
   The rule that says which tasks then no longer wait for the developer is `WAITS_TO_MERGE` in `src/core/index.ts`, and nowhere else.
+- With `review.comments` on for its repository, the comments on the lines and files of a task's open pull request are read at the pull request check (`reviewThreads` in `src/daemon/github.ts`), recorded in the table `review_comments` (`recordReviewComments` in `src/core/index.ts`) and the new ones sent to its agent by an automatic answer (`sendReviewComments` there, the text `reviewCommentsAnswer` in `src/daemon/messages.ts`) once none has appeared for `REVIEW_QUIET_MS` in `src/daemon/index.ts`.
+  What is recorded, what is never sent and when the rest is sent are those two functions of the core, and nowhere else; `test/fixtures/fake-gh.mjs` answers the read from `FAKE_GH_COMMENTS`.
 - A task created by a `lead` task is its slice: its ask is with its lead first (ADR 0010), which `task list` and `task show` say (`with its lead <project>#<n>`, `Waiting for its slices`).
   The rule that says which asks are with a lead and not the developer's is `WAITS_FOR_LEAD` in `src/core/index.ts`, and nowhere else.
   What only a lead may do reads `leads` on its type's entry (`isLead` in `src/core/task-types.ts`), never the type's name or its routine's key.
