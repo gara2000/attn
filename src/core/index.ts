@@ -1819,7 +1819,10 @@ const RESOLVING = `EXISTS (SELECT 1 FROM pull_requests r WHERE r.task_id = t.id 
 
 // Take the next Ready task and set it Doing. Tasks with an answered, undelivered
 // ask go first (a resolution's first, then oldest answer first), then retried tasks (oldest first), then
-// tasks never started (oldest first). A resumed task keeps its session id. Its
+// tasks never started (oldest first). Inside each of these three groups a higher
+// priority goes first (the resolution still before all), and the order above settles
+// equal priorities: the groups themselves keep their order whatever the priorities
+// (decisions/2026-12-15-priority-in-the-pick.md). A resumed task keeps its session id. Its
 // answer is not stamped delivered here: that waits until the run ends by itself or
 // asks again (`markDelivered`, `askDeveloper`), so a run interrupted before the
 // agent read it carries the same answer next time. A Ready task with a session id
@@ -1852,7 +1855,7 @@ export function claimNextReadyTask(
          FROM messages d JOIN messages q ON q.id = d.answers JOIN tasks t ON t.id = d.task_id
          WHERE t.state = 'ready' AND d.delivered_at IS NULL
            AND ${free}
-         ORDER BY ${RESOLVING} DESC, d.created_at ASC, d.id ASC LIMIT 1`,
+         ORDER BY ${RESOLVING} DESC, t.priority DESC, d.created_at ASC, d.id ASC LIMIT 1`,
       )
       .get(...busyArgs) as
       | { id: number; task_id: number; seq: number; question: string; answer: string; answered_by: number | null }
@@ -1881,7 +1884,7 @@ export function claimNextReadyTask(
                        AND NOT EXISTS (SELECT 1 FROM messages d WHERE d.task_id = t.id
                                        AND d.answers IS NOT NULL AND d.delivered_at IS NULL)
                        AND ${free}
-                       ORDER BY id ASC LIMIT 1)
+                       ORDER BY priority DESC, id ASC LIMIT 1)
            RETURNING ${COLUMNS}`,
         )
         .get(...busyArgs) as unknown as TaskRow | undefined;
@@ -1893,7 +1896,7 @@ export function claimNextReadyTask(
           `UPDATE tasks SET ${CLAIM}, session_id = ?
            WHERE id = (SELECT id FROM tasks t WHERE state = 'ready' AND session_id IS NULL
                        AND ${free} AND NOT ${HELD}
-                       ORDER BY id ASC LIMIT 1)
+                       ORDER BY priority DESC, id ASC LIMIT 1)
            RETURNING ${COLUMNS}`,
         )
         .get(randomUUID(), ...busyArgs) as unknown as TaskRow | undefined;
