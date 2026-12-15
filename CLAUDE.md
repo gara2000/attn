@@ -44,6 +44,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Run it after every Claude Code upgrade, and before changing that module.
   It then checks the confinement's facts (`scripts/check-claude-confinement.mjs`): it starts `claude` with the settings `src/daemon/confinement.ts` builds, at the root of a linked worktree in a scratch area under the home, removed when it ends, and judges each fact by its effect.
   Run it also before changing `src/daemon/confinement.ts`.
+  It also checks pictures in the message (an image block after the text, with the picture fixtures in `scripts/fixtures/`) and `--add-dir` on the run home's `attachments/` (the Read tool opens a PDF there, nothing else of the run home, and no settings or CLAUDE.md are taken from it).
 - Check the DCO sign-off of a branch's commits: `npm run check:signoff -- <base> [<head>]` (`scripts/check-signoff.mjs`, merge commits left out); the `dco` workflow runs it on pull requests from forks only, so agents' commits need no sign-off.
 - Before review: `npm run verify` (build, typecheck, `npm test`, `npm run test:e2e`, stopping at the first failure; run `npx playwright install chromium` once).
 - Typecheck: `npm run typecheck` (both tsconfigs: `tsconfig.json` for `src/`, `web/tsconfig.json` for `web/` and `e2e/`)
@@ -127,6 +128,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Run the daemon: `node dist/cli.js start [--max-agents <n>]` (background, output in `$ATTN_HOME/daemon.log`), `node dist/cli.js status`, `node dist/cli.js stop`, `node dist/cli.js restart [--max-agents <n>] [--skip-checks]` (the checks, then stop and start); or `node dist/cli.js daemon` in the foreground, where Ctrl-C stops it.
   Each agent runs confined to its task's worktree or directory (`task create --dir <path>`, default the directory `task create` is run in), or with full permissions where `permissions` is set to `full`, so create test tasks in an empty scratch directory.
   The confined settings are built by `src/daemon/confinement.ts` (ADR 0013, the profile of the doc `Findings` of business#172); a path, a host or a sandbox key wider than that profile is the developer's decision.
+  A confined agent is also started with `--add-dir` on `runs/task-<id>.home/attachments/` alone, where the daemon copies the developer's PDFs for its Read tool; a wider path is the developer's decision.
   A confined agent is started with `--strict-mcp-config` and gets attn's server and, next to it, the MCP servers named in `permissions.mcp-servers`, read from the user scope of `~/.claude.json` by `src/core/claude-servers.ts`, and nothing else.
 - Environment variables:
   - Each is read through `env` in `src/core/env.ts`, and nowhere else: `ATTN_X` only; each old `SWITCH_X` set is named on stderr as ignored (`ignoredOldVariables`).

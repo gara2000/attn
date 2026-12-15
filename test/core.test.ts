@@ -1062,8 +1062,10 @@ describe("answers", () => {
     expect(deliveredAt(db)).toBeNull();
     expect(claimNextReadyTask(db)).toBeUndefined(); // Doing: not claimed twice
     interruptTask(db, taskId);
+    const answerId = (db.prepare("SELECT id FROM messages WHERE answers = ?").get(askId) as { id: number }).id;
     expect(claimNextReadyTask(db)!.resume).toEqual({
       askId,
+      answerId,
       label: `${taskId}-1`,
       question: "apples or pears?",
       answer: "pears",

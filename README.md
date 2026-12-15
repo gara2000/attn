@@ -659,10 +659,14 @@ A pasted file keeps its own name; a picture with none (or the browser's `image.p
 A dropped folder, or a file that cannot be read, is refused by name and the other files are still added.
 The box refuses a file of a wrong kind, over its limit, or a sixth, with the reason the daemon gives, before anything is sent; the daemon still judges what is sent.
 They go with Send, Send now, and an answer by choices (Accept all recommended included); Approve sends its answer alone.
-A file is judged by its content, not its name: anything else (an SVG, a text file named `.png`) is refused, as is a picture over 5 MB, a PDF over 20 MB, a sixth file, or files with no text, each with the reason and nothing sent.
+A file is judged by its content, not its name: anything else (an SVG, a text file named `.png`) is refused, as is a picture over 5 MB, a PDF over 10 MB, a sixth file, or files with no text, each with the reason and nothing sent.
 In the conversation, a picture shows under its message's text and a PDF is a link, named by its file, that opens it in a new tab; a file gone from the disk is said to be missing.
 The files are kept in `$ATTN_HOME/attachments/` (`~/.attn/attachments`), one per attachment, named by its number; they are never removed, and `attn move-store` carries them with the home.
-Until a later change, the agent is given your text only, not the files.
+The agent sees what you attach: a picture goes to it in the message itself, after your text, so it sees it at once.
+A PDF is copied into the agent's own home (`runs/task-<n>.home/attachments/`), and your text, as the agent gets it, ends with a line naming it and the path its Read tool opens it at; a confined agent's file tools are opened on that directory alone.
+A path named in an earlier run still opens in a later run of the task, as every PDF you attached in its conversation is copied again at each run's start; if one can no longer be copied, the run's first message tells the agent its path no longer opens.
+A file gone from the disk, or one that cannot be read, is not given: the agent gets your text with a line saying that attachment could not be read.
+A picture is given once, with its message: after the agent's conversation is compacted, only what its summary says of it remains.
 A message's hand-over, a note, a pause and a resume show within a few seconds, without reloading.
 
 ### Answering from the page
