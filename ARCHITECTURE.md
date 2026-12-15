@@ -225,7 +225,7 @@ Its screens:
 - `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, task_list, task_read, edit_task, ready_task, close_task, note, answer_task, pass_to_developer, check_log and doc_edit tools, MCP over HTTP) → Core`
 - `Daemon → git` (worktrees, `origin`'s address, and the fetch and reading of a resolution's merge commit and its comparison with `git merge-tree`, through `src/daemon/git.ts`)
 - `Daemon → gh` (pull request state, head, base branch and checks, read, and one call that writes, the merge of an approved pull request at the approved commit, all through `src/daemon/github.ts`)
-- `Daemon → notifier program` (through `src/daemon/notify.ts`)
+- `Daemon → notifier program` (through `src/daemon/notify.ts`, given a title and a message as arguments and, to a `notify.command`, the event, the task, its name, the kind of ask and the task page's link as `ATTN_NOTIFY_*` variables, never the page's key)
 - `Daemon → sh` (a repository's worktree set-up command, the developer's text from the settings, run unconfined with the developer's permissions in each new worktree, through `src/daemon/setup.ts`)
 - `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`)
 - `Daemon → ssh, npm, uv, go` (read at a confined launch for the settings, through `src/daemon/confinement.ts`)

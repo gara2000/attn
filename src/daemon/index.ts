@@ -112,7 +112,8 @@ import { agentInstructions, hasPlanStep } from "./instructions.js";
 import { CONFINED_LINE, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, urgentMessage, askNotification } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
-import { askTitle, createNotifier, notifySettings, dismissalTitle, failureTitle } from "./notify.js";
+import type { NotifyKind } from "./notify.js";
+import { askNotice, createNotifier, notifySettings, taskNotification } from "./notify.js";
 
 /** Where an agent runs: its directory, and whether that is a worktree, on which branch. */
 interface Place {
@@ -342,12 +343,12 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           return;
         }
         say(`Task ${ask.taskId}: waiting for the developer (ask ${askLabel(ask)})`);
-        notify("ask", askTitle(ask.taskId, askLabel(ask)), askText(ask));
+        notify(askNotice(getTask(db, ask.taskId), ask.kind as NotifyKind, askText(ask), false, page?.url));
       },
       onAnswered: ({ lead, task, label }) => say(`Task ${task}: answered by its lead, task ${lead} (ask ${label})`),
       onPassed: (ask) => {
         say(`Task ${ask.taskId}: passed on to the developer by its lead (ask ${askLabel(ask)})`);
-        notify("ask", askTitle(ask.taskId, askLabel(ask)), askText(ask));
+        notify(askNotice(getTask(db, ask.taskId), ask.kind as NotifyKind, askText(ask), true, page?.url));
       },
       onPullRequest: (pr) => say(`Task ${pr.taskId}: pull request registered (${pr.url})`),
     });
@@ -472,7 +473,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const fail = (id: number, reason: string, options?: { forgetSession?: boolean }) => {
     if (!failTask(db, id, reason, options)) return;
     say(`Task ${id}: failed — ${reason}`);
-    notify("failure", failureTitle(id), reason);
+    notify(taskNotification(getTask(db, id), { event: "failure", lead: "Failed", text: reason, pageUrl: page?.url }));
   };
   // Pause a task whose agent is gone, if the developer asked for it. Not a failure, and
   // not notified: the developer did it.
@@ -1254,7 +1255,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   function dismiss(pr: PullRequest, approvedHead: string | null, reason: string): void {
     if (dismissApproval(db, pr.id, approvedHead, reason) === undefined) return;
     say(`Task ${pr.taskId}: approval dismissed: ${reason}`);
-    notify("dismissal", dismissalTitle(pr.taskId), reason);
+    notify(taskNotification(getTask(db, pr.taskId), { event: "dismissal", lead: "Approval dismissed", text: reason, pageUrl: page?.url }));
   }
 
   // Ask GitHub about every pull request still to watch and record what changed: its
