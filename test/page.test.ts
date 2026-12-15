@@ -894,6 +894,7 @@ describe("the board's API", () => {
         modelFrom: null,
         stateSince: since,
         type: "builder",
+        priority: "medium",
         triage: false,
         filedBy: null,
         seen: 0,
@@ -916,6 +917,7 @@ describe("the board's API", () => {
         modelFrom: null,
         stateSince: expect.any(String),
         type: "investigator",
+        priority: "medium",
         triage: false,
         filedBy: null,
         seen: 0,
@@ -1027,6 +1029,7 @@ describe("the task's API", () => {
       state: "attention",
       stateSince: expect.any(String),
       type: "builder",
+      priority: "medium",
       triage: false,
       filedBy: null,
       seen: 0,
@@ -1652,6 +1655,19 @@ describe("the actions' API", () => {
       });
       expect((await post(`${url}/api/tasks/1/edit`, { title: null })).status).toBe(200);
       expect((await get(`${url}/api/tasks/1`)).body).toMatchObject({ title: "First line", givenTitle: null });
+    });
+
+    it("takes a priority, by its name: Medium unless given, named on the card and the page, changed by edit; another level is refused", async () => {
+      const url = await serve();
+      await post(`${url}/api/tasks`, { type: "investigator", description: "Plain", dir: work });
+      expect((await post(`${url}/api/tasks`, { type: "investigator", description: "Urgent", dir: work, priority: "high" })).status).toBe(200);
+      const refused = { status: 400, body: { error: '"urgent" is not a priority: it is one of highest, high, medium, low, lowest.' } };
+      expect(await post(`${url}/api/tasks`, { type: "investigator", description: "Bad", dir: work, priority: "urgent" })).toEqual(refused);
+      expect(((await get(`${url}/api/tasks`)).body as { priority: string }[]).map((c) => c.priority)).toEqual(["medium", "high"]);
+      expect((await get(`${url}/api/tasks/2`)).body).toMatchObject({ priority: "high" });
+      expect((await post(`${url}/api/tasks/2/edit`, { priority: "low" })).status).toBe(200);
+      expect((await get(`${url}/api/tasks/2`)).body).toMatchObject({ priority: "low" });
+      expect(await post(`${url}/api/tasks/2/edit`, { priority: "urgent" })).toEqual(refused);
     });
 
     it("takes ~/ as the developer's home", async () => {
