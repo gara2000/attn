@@ -253,6 +253,7 @@ attn task edit 3 --no-title                          # Task 3 has no title now: 
 Every task has a priority: highest, high, medium (the default), low or lowest.
 Give it with `--priority` when you create a task, and change it on an open task in any state (a running agent is not told).
 `task show` always names it, and `task list` marks the tasks that are not Medium.
+What waits for you, on the Attention screen and in `attn ask list`, is ordered by its task's priority, highest first, then oldest first; the Attention screen marks the rows whose task is not Medium.
 
 ```bash
 attn task create --type builder --priority high "Fix the login redirect"

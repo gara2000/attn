@@ -475,6 +475,20 @@ describe("cli", () => {
     );
   });
 
+  it("lists the asks by their task's priority, highest first, then oldest first, a kind keeping that order", () => {
+    run("task", "create", "--type", "investigator", "--priority", "low", "low one");
+    run("task", "create", "--type", "investigator", "medium one");
+    run("task", "create", "--type", "investigator", "--priority", "highest", "highest one");
+    run("task", "create", "--type", "investigator", "--priority", "highest", "highest two");
+    ask("a?");
+    ask("b?");
+    ask("c?");
+    ask("d?");
+    const heads = (args: string[]) => run("ask", "list", ...args).out.split("\n").filter((l) => l.startsWith("Ask")).map((l) => l.split(" · ")[2]);
+    expect(heads([])).toEqual(["task default#3", "task default#4", "task default#2", "task default#1"]);
+    expect(heads(["--kind", "question"])).toEqual(["task default#3", "task default#4", "task default#2", "task default#1"]);
+  });
+
   it("shows each ask's kind in ask list, ask show and task show", () => {
     run("task", "create", "--type", "investigator", "one");
     run("task", "create", "--type", "investigator", "two");

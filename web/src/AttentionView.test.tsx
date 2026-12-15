@@ -34,6 +34,7 @@ const ask = (taskId: number, more: Partial<OpenAskSummary> = {}): OpenAskSummary
   question: `Question of task ${taskId}?`,
   decisions: [],
   createdAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+  priority: "medium",
   dismissal: null,
   pullRequests: [],
   docs: [],
@@ -47,6 +48,7 @@ const paused = (taskId: number, more: Partial<PausedSummary> = {}): PausedSummar
   title: `Task ${taskId}`,
   line: "Paused by you",
   createdAt: new Date(Date.now() - 3 * 60_000).toISOString(),
+  priority: "medium",
   dismissal: null,
   docs: [],
   ...more,
@@ -289,6 +291,15 @@ describe("the Attention screen", () => {
     for (const li of [first, second]) {
       expect(within(li).getAllByRole("button").map((b) => b.textContent)).toEqual(["Send", "Approve", "Close task"]);
     }
+  });
+
+  it("marks the rows whose task is not Medium with its level, and leaves Medium ones bare", async () => {
+    asks = [ask(3, { priority: "highest" }), ask(4), paused(5, { priority: "low" })];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1", "4-1"]));
+    expect(within(item("3-1")).getByText("Highest")).toBeTruthy();
+    expect(item("4-1").querySelector("[data-field=priority]")).toBeNull();
+    expect(document.querySelector("[data-paused='5'] [data-field=priority]")?.textContent).toBe("Low");
   });
 
   it("shows a paused task among the asks, with its line and a box that resumes it, under no kind", async () => {

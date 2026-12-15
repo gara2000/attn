@@ -2142,6 +2142,16 @@ export interface PausedTask {
   createdAt: string;
   /** Why its approval was dismissed, when that is the last thing that happened to it (`dismissalReason`); null otherwise. */
   dismissal: string | null;
+  /** The task's priority. */
+  priority: Priority;
+}
+
+/**
+ * The order of what waits for the developer, for the page and `attn ask list` alike:
+ * the task's priority, highest first, then the oldest ask (or the oldest pause) first.
+ */
+export function compareWaiting(a: { priority: Priority; createdAt: string }, b: { priority: Priority; createdAt: string }): number {
+  return priorityRank(b.priority) - priorityRank(a.priority) || a.createdAt.localeCompare(b.createdAt);
 }
 
 // Every paused task, oldest pause first. Paused is not stored: it is being in
@@ -2150,13 +2160,13 @@ export interface PausedTask {
 export function listPaused(db: DatabaseSync): PausedTask[] {
   const rows = db
     .prepare(
-      `SELECT t.id, t.title, t.description, t.state_since, p.name AS project
+      `SELECT t.id, t.title, t.description, t.state_since, t.priority, p.name AS project
        FROM tasks t JOIN projects p ON p.id = t.project_id
        WHERE t.state = 'attention' AND NOT EXISTS (SELECT 1 FROM messages q WHERE q.task_id = t.id AND ${OPEN_Q})
          AND NOT (${WAITS_TO_MERGE})
        ORDER BY t.state_since ASC, t.id ASC`,
     )
-    .all() as { id: number; title: string | null; description: string; state_since: string; project: string }[];
+    .all() as { id: number; title: string | null; description: string; state_since: string; priority: number; project: string }[];
   return rows.map((r) => ({
     taskId: r.id,
     taskName: taskName(r),
@@ -2165,6 +2175,7 @@ export function listPaused(db: DatabaseSync): PausedTask[] {
     line: PAUSED_LINE,
     createdAt: r.state_since,
     dismissal: dismissalReason(db, r.id),
+    priority: priorityOfRank(r.priority),
   }));
 }
 
@@ -2253,6 +2264,8 @@ export interface OpenAsk extends Ask {
   taskProject: string;
   /** Why the task's approval was dismissed, when that happened after this ask (`dismissalReason`); null otherwise. */
   dismissal: string | null;
+  /** The task's priority. */
+  priority: Priority;
 }
 
 export class EmptyQuestionError extends Error {
@@ -2575,7 +2588,7 @@ export function listOpenAsks(db: DatabaseSync, kind?: AskKind): OpenAsk[] {
   if (kind !== undefined && !DEVELOPER_ASK_KINDS.includes(kind)) throw new UnknownAskKindError(kind);
   const rows = db
     .prepare(
-      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, ${PASSED_Q}, t.title, t.description, t.created_by, p.name AS project
+      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, ${PASSED_Q}, t.title, t.description, t.created_by, t.priority, p.name AS project
        FROM messages q JOIN tasks t ON t.id = q.task_id JOIN projects p ON p.id = t.project_id
        WHERE ${OPEN_Q} AND t.state = 'attention' AND NOT (${WAITS_TO_MERGE}) AND NOT (${WAITS_FOR_LEAD})
          AND COALESCE(q.ask_kind, 'question') <> 'waiting'
@@ -2586,6 +2599,7 @@ export function listOpenAsks(db: DatabaseSync, kind?: AskKind): OpenAsk[] {
     description: string;
     project: string;
     created_by: number | null;
+    priority: number;
   })[];
   return rows.map((r) => ({
     ...toAsk(r),
@@ -2594,6 +2608,7 @@ export function listOpenAsks(db: DatabaseSync, kind?: AskKind): OpenAsk[] {
     taskDescription: r.description,
     taskProject: r.project,
     dismissal: dismissalReason(db, r.task_id),
+    priority: priorityOfRank(r.priority),
   }));
 }
 
@@ -3771,6 +3786,7 @@ export function passToDeveloper(db: DatabaseSync, leadId: number, taskId: number
       taskDescription: task.description,
       taskProject: task.project,
       dismissal: dismissalReason(db, taskId),
+      priority: task.priority,
     };
   });
 }

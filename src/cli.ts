@@ -78,6 +78,7 @@ import {
   listAttachments,
   triageSeenCounts,
   listPullRequests,
+  compareWaiting,
   listOpenAsks,
   listPaused,
   NoAgentWorkingError,
@@ -1366,14 +1367,14 @@ async function main(argv: string[]): Promise<number> {
       const dismissed = dismissalLine(a.dismissal, label({ id: a.taskId, project: a.taskProject }));
       const passed = recommendationLines(a.recommendation, a.passedBy ?? undefined).map((l) => l.replace(/^(?=.)/gm, "    ") + "\n").join("");
       const text = `Ask ${askLabel(a)} · ${a.kind} · task ${label({ id: a.taskId, project: a.taskProject })} · ${oneLine(a.taskName)}\n${dismissed}${passed}${question}\n${more}`;
-      return { createdAt: a.createdAt, text };
+      return { createdAt: a.createdAt, priority: a.priority, text };
     });
     for (const p of paused) {
       const dismissed = dismissalLine(p.dismissal, label({ id: p.taskId, project: p.taskProject }));
       const text = `${label({ id: p.taskId, project: p.taskProject })}: ${p.line} · ${oneLine(p.taskName)}\n${dismissed}`;
-      entries.push({ createdAt: p.createdAt, text });
+      entries.push({ createdAt: p.createdAt, priority: p.priority, text });
     }
-    entries.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    entries.sort(compareWaiting);
     process.stdout.write(entries.map((e) => e.text).join("\n"));
     return 0;
   }

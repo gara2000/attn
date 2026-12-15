@@ -13,9 +13,11 @@ import { pullRequestLabel, Recommendation } from "./TaskView.js";
 import { age, useNow } from "./BoardView.js";
 import { Markdown } from "./Markdown.js";
 import { writer } from "./DocsView.js";
+import { DEFAULT_PRIORITY } from "../../src/core/priority.js";
+import { PriorityMark } from "./PriorityMark.js";
 import { DocLink, DocViewer } from "./DocViewer.js";
 
-/** The queue: every ask waiting and every paused task, oldest first, each with its task, its question (or the pause's line) and the message box. */
+/** The queue: every ask waiting and every paused task, highest priority first, then oldest first, each with its task, its question (or the pause's line) and the message box. */
 export function Attention({ asks, now }: { asks: WaitingSummary[]; now: number }) {
   if (asks.length === 0) return <p className="text-slate-500">Nothing is waiting for you.</p>;
   return (
@@ -31,6 +33,7 @@ export function Attention({ asks, now }: { asks: WaitingSummary[]; now: number }
               {ask.project}#{ask.taskId}
             </Link>
             {ask.label !== null && <AskKindBadge kind={ask.kind} />}
+            {ask.priority !== DEFAULT_PRIORITY && <PriorityMark priority={ask.priority} />}
             <span data-field="title" className="min-w-0 flex-1 break-words">
               {ask.title}
             </span>

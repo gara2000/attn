@@ -67,6 +67,7 @@ import {
   getTask,
   listConversation,
   listDocs,
+  compareWaiting,
   listOpenAsks,
   listPaused,
   listProjects,
@@ -631,6 +632,8 @@ export interface PausedSummary {
   line: string;
   /** When it was paused. */
   createdAt: string;
+  /** Its task's priority. */
+  priority: Priority;
   /** Why its approval was dismissed, shown above it; null when none was, or something happened since. */
   dismissal: string | null;
   /** Its task's docs, in the order they were made: what the developer may read before resuming it. */
@@ -655,6 +658,8 @@ export interface OpenAskSummary {
   /** The decisions attached to it, in order; empty when it has none. */
   decisions: Decision[];
   createdAt: string;
+  /** Its task's priority. */
+  priority: Priority;
   /** Why the task's approval was dismissed, shown above the ask; null when none was, or something happened since. */
   dismissal: string | null;
   /** Its task's registered pull requests, as the task page gives them: what a hand-back can be approved by from the queue. */
@@ -1301,6 +1306,7 @@ export function pageApp(
         question: a.question,
         decisions: a.decisions,
         createdAt: a.createdAt,
+        priority: a.priority,
         dismissal: a.dismissal,
         pullRequests: listPullRequests(db, a.taskId).map((pr) => pullRequestSummary(pr, places)),
         docs: taskDocs(db, a.taskId),
@@ -1312,10 +1318,11 @@ export function pageApp(
         title: p.taskName,
         line: p.line,
         createdAt: p.createdAt,
+        priority: p.priority,
         dismissal: p.dismissal,
         docs: taskDocs(db, p.taskId),
       }));
-      waiting = [...asks, ...paused].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      waiting = [...asks, ...paused].sort(compareWaiting);
     } finally {
       db.exec("COMMIT");
     }
