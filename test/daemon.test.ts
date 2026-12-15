@@ -39,6 +39,7 @@ import { daemonsDir, readEntry } from "../src/daemon/registry.js";
 import { ASK_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
 import { CHANNEL_ARGS, RESUME_ARGS } from "../src/daemon/channel.js";
 import { firstLine } from "../src/daemon/notify.js";
+import { pageKey } from "./page-key.js";
 import { answerQuestion, askRows, TWO_DECISIONS } from "./asks.js";
 import { removeHome } from "./remove-home.js";
 import { agentInstructions } from "../src/daemon/instructions.js";
@@ -91,6 +92,7 @@ const ENV_KEYS = [
   "ATTN_NOTIFY_CMD",
   "FAKE_NOTIFIER_RECORD",
   "FAKE_NOTIFIER_EXIT",
+  "FAKE_NOTIFIER_ENV_RECORD",
   "ATTN_KEEP_AWAKE",
   "ATTN_KEEP_AWAKE_CMD",
   "FAKE_KEEP_AWAKE_RECORD",
@@ -2214,7 +2216,7 @@ describe("daemon and pull requests", () => {
       expect(waitingForYou()).toEqual([]);
       expect(stateOf(1).state).toBe("attention");
       expect(said("approval dismissed")).toEqual([]);
-      expect(notifications().filter(([title]) => title!.includes("approval dismissed"))).toEqual([]);
+      expect(notifications().filter(([, m]) => m!.startsWith("Approval dismissed"))).toEqual([]);
     });
 
     it("is dismissed when the head moves: a line in the conversation, a notification, the task back in the queue with the reason, no agent run", async () => {
@@ -2225,9 +2227,9 @@ describe("daemon and pull requests", () => {
       expect(pr()).toMatchObject({ head: NEXT, approvedAt: null });
       expect(systemLines()).toEqual(["Approved acme/widgets#1 at abc1234", `Approval dismissed: ${reason}`]);
       expect(waitingForYou()).toEqual([[1, reason]]);
-      await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
-      expect(notifications().filter(([title]) => title === "Attn — task 1: approval dismissed")).toEqual([
-        ["Attn — task 1: approval dismissed", reason],
+      await until(() => notifications().some(([, m]) => m.startsWith("Approval dismissed")), "the notification");
+      expect(notifications().filter(([, m]) => m.startsWith("Approval dismissed"))).toEqual([
+        ["default#1 x", `Approval dismissed — ${firstLine(reason)}`],
       ]);
       await rounds(5);
       expect(said(`Task 1: approval dismissed: ${reason}`)).toHaveLength(1);
@@ -2249,7 +2251,7 @@ describe("daemon and pull requests", () => {
       const reason = "acme/widgets#1 was closed without merging";
       expect(systemLines().at(-1)).toBe(`Approval dismissed: ${reason}`);
       expect(waitingForYou()).toEqual([[1, reason]]);
-      await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
+      await until(() => notifications().some(([, m]) => m.startsWith("Approval dismissed")), "the notification");
       expect(pr().state).toBe("closed");
     });
 
@@ -2403,7 +2405,7 @@ describe("daemon and pull requests", () => {
         await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
         const reason = "acme/widgets#1 conflicts with its base at abc1234, and its agent cannot be sent to resolve it: the task failed";
         expect(linesOf(1).at(-1)).toBe(`Approval dismissed: ${reason}`);
-        await until(() => notifications().some(([, body]) => body === reason), "the notification");
+        await until(() => notifications().some(([, body]) => body === `Approval dismissed — ${firstLine(reason)}`), "the notification");
         expect(records().filter((r) => r.event === "start")).toHaveLength(1);
       });
 
@@ -2485,7 +2487,7 @@ describe("daemon and pull requests", () => {
         const reason = "CI failed on acme/widgets#2 at abc1234, the commit approved (test)";
         await until(() => prOf(2).approvedHead === null, "the approval to be dismissed");
         expect(linesOf(2)).toEqual(["Approved acme/widgets#2 at abc1234", `Approval dismissed: ${reason}`]);
-        await until(() => notifications().some(([, body]) => body === reason), "the notification");
+        await until(() => notifications().some(([, body]) => body === `Approval dismissed — ${firstLine(reason)}`), "the notification");
         await until(says("Task 2: CI failed on https://github.com/acme/widgets/pull/2 (test), agent nudged (1 of 3"), "the nudge");
         expect(prOf(1)).toMatchObject({ state: "open", approvedHead: HEAD });
         expect(merges()).toEqual([]);
@@ -2499,7 +2501,7 @@ describe("daemon and pull requests", () => {
         const reason = "GitHub refused twice to merge acme/widgets#1 at abc1234: At least 1 approving review is required.";
         expect(linesOf(1)).toEqual(["Approved acme/widgets#1 at abc1234", `Approval dismissed: ${reason}`]);
         expect(said("Task 1: GitHub refused to merge acme/widgets#1 at abc1234 (At least 1 approving review is required.); tried again on the next round")).toHaveLength(1);
-        await until(() => notifications().some(([, body]) => body === reason), "the notification");
+        await until(() => notifications().some(([, body]) => body === `Approval dismissed — ${firstLine(reason)}`), "the notification");
         await rounds(5);
         expect(merges()).toHaveLength(2);
         expect(stateOf(1).state).toBe("attention");
@@ -2556,7 +2558,7 @@ describe("daemon and pull requests", () => {
         const reason =
           "acme/widgets#1 conflicts with its base at abc1234, and its repository merges by rebase, which attn cannot resolve: have the branch rebased, then approve again";
         expect(linesOf(1)).toEqual(["Approved acme/widgets#1 at abc1234", `Approval dismissed: ${reason}`]);
-        await until(() => notifications().some(([, body]) => body === reason.slice(0, 120)), "the notification"); // Cut as every notification is.
+        await until(() => notifications().some(([, body]) => body === `Approval dismissed — ${reason.slice(0, 120)}`), "the notification"); // Cut as every notification is.
         await rounds(5);
         expect(prOf(1)).toMatchObject({ state: "open", resolutionFrom: null });
         expect(records().filter((r) => r.event === "start")).toHaveLength(1);
@@ -2586,7 +2588,7 @@ describe("daemon and pull requests", () => {
         await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
         expect(linesOf(1).at(-1)).toBe(`Approval dismissed: ${reason}`);
         expect(prOf(1).checksWaitFrom).toBeNull();
-        await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
+        await until(() => notifications().some(([, m]) => m.startsWith("Approval dismissed")), "the notification");
         expect(waitingForYou()).toEqual([[1, reason]]);
         await until(() => stateOf(2).state === "done", "task 2, next in the queue, to be merged");
         expect(merges()).toEqual([["pr", "merge", TWO, "--merge", "--match-head-commit", HEAD]]);
@@ -2604,7 +2606,7 @@ describe("daemon and pull requests", () => {
         const reason = "checks on acme/widgets#1 have not finished 5 minutes after it reached the head of its queue, at abc1234 (ci)";
         await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
         expect(linesOf(1).at(-1)).toBe(`Approval dismissed: ${reason}`);
-        await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
+        await until(() => notifications().some(([, m]) => m.startsWith("Approval dismissed")), "the notification");
       });
 
       it("dismisses nothing when gh itself fails to merge: said once, and merged once gh works", async () => {
@@ -2773,7 +2775,7 @@ describe("daemon and pull requests", () => {
       const dismissedWith = async (reason: string) => {
         await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
         expect(linesOf(1).at(-1)).toBe(`Approval dismissed: ${reason}`);
-        await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
+        await until(() => notifications().some(([, m]) => m.startsWith("Approval dismissed")), "the notification");
         expect(waitingForYou()).toEqual([[1, reason]]);
         expect(merges()).toEqual([]);
       };
@@ -2850,7 +2852,7 @@ describe("daemon and pull requests", () => {
         const dismissedThenNext = async (reason: string, h2: string) => {
           await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
           expect(linesOf(1).filter((l) => l.startsWith("Approval dismissed"))).toEqual([`Approval dismissed: ${reason}`]);
-          await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
+          await until(() => notifications().some(([, m]) => m.startsWith("Approval dismissed")), "the notification");
           await until(() => stateOf(2).state === "done", "task 2, next in the queue, to be merged");
           expect(merges().map((c) => [c[2], c[5]])).toEqual([[TWO, h2]]);
           expect(prOf(1).state).toBe("open");
@@ -2886,7 +2888,7 @@ describe("daemon and pull requests", () => {
           expect(waitingForYou()).toEqual([[1, reason]]);
           await dismissedThenNext(reason, h2);
           // The notification says the first line: the files.
-          expect(notifications().find(([title]) => title === "Attn — task 1: approval dismissed")![1]).toBe(firstLine(reason));
+          expect(notifications().find(([, m]) => m.startsWith("Approval dismissed"))![1]).toBe(`Approval dismissed — ${firstLine(reason)}`);
         });
 
         it("dismisses when the agent asks a question instead of handing back, the question left open", async () => {
@@ -3777,8 +3779,8 @@ describe("notifications", () => {
     await pause();
     expect(sorted(notifications())).toEqual(
       sorted([
-        ["Attn — task 1 needs you (ask 1-1)", "Done?"],
-        ["Attn — task 2 failed", "exited without asking"],
+        ["default#1 x", "Question — Done?"],
+        ["default#2 y", "Failed — exited without asking"],
       ]),
     );
     expect(stateOf(2)).toMatchObject({ state: "failed", failureReason: "exited without asking" });
@@ -3806,8 +3808,8 @@ describe("notifications", () => {
     await pause();
     expect(sorted(notifications())).toEqual(
       sorted([
-        ["Attn — task 1 failed", "exited without asking"],
-        ["Attn — task 2 needs you (ask 2-1)", "Tea or coffee?"],
+        ["default#1 x", "Failed — exited without asking"],
+        ["default#2 y", "Question — Tea or coffee?"],
       ]),
     );
     expect(stateOf(2).state).toBe("attention");
@@ -3818,8 +3820,37 @@ describe("notifications", () => {
     addTask("x");
     await start();
     await until(() => notifications().length > 0, "the notification");
-    expect(notifications()[0]![1]).toBe("q".repeat(120));
+    expect(notifications()[0]![1]).toBe(`Question — ${"q".repeat(120)}`);
     expect(firstLine("\n\n")).toBe("");
+  });
+
+  it("gives a notify.command the facts in its environment, and never the page's key", async () => {
+    const envRecord = join(home, "notified-env.jsonl");
+    process.env.FAKE_NOTIFIER_ENV_RECORD = envRecord;
+    try {
+      runs({ ask: "Which one?\nmore" }, {});
+      addTask("Fix it");
+      addTask("Fails");
+      await start();
+      await until(waiting(1), "the ask");
+      const given = () =>
+        existsSync(envRecord)
+          ? readFileSync(envRecord, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, string>)
+          : [];
+      await until(() => given().length === 2 && notifications().length === 2, "both notifiers' variables");
+      const ask = given().find((g) => g.ATTN_NOTIFY_EVENT === "ask")!;
+      const failure = given().find((g) => g.ATTN_NOTIFY_EVENT === "failure")!;
+      expect(ask).toMatchObject({ ATTN_NOTIFY_TASK: "default#1", ATTN_NOTIFY_TASK_NAME: "Fix it", ATTN_NOTIFY_KIND: "question" });
+      expect(ask.ATTN_NOTIFY_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/tasks\/1$/);
+      expect(failure).toMatchObject({ ATTN_NOTIFY_TASK: "default#2", ATTN_NOTIFY_TASK_NAME: "Fails", ATTN_NOTIFY_KIND: "" });
+      expect(failure.ATTN_NOTIFY_URL).toMatch(/\/tasks\/2$/);
+      expect(notifications().find(([t]) => t === "default#1 Fix it")).toEqual(["default#1 Fix it", "Question — Which one?"]);
+      // The page's key is in no argument and no variable the notifier was given.
+      expect(pageKey().length).toBeGreaterThan(8);
+      expect(JSON.stringify([given(), notifications()])).not.toContain(pageKey());
+    } finally {
+      delete process.env.FAKE_NOTIFIER_ENV_RECORD;
+    }
   });
 
   it("notifies once per failure, with the reason", async () => {
@@ -3831,8 +3862,8 @@ describe("notifications", () => {
     await pause();
     expect(sorted(notifications())).toEqual(
       sorted([
-        ["Attn — task 1 failed", "exited without asking"],
-        ["Attn — task 2 failed", "exited without asking"],
+        ["default#1 x", "Failed — exited without asking"],
+        ["default#2 y", "Failed — exited without asking"],
       ]),
     );
   });
@@ -3878,7 +3909,7 @@ describe("notifications", () => {
     await until(waiting(1), "the ask");
     addTask("b"); // fails: a line
     await until(() => notifications().length === 1, "the failure line");
-    expect(notifications()).toEqual([["Attn — task 2 failed", "exited without asking"]]);
+    expect(notifications()).toEqual([["default#2 b", "Failed — exited without asking"]]);
     set("notify.enabled", "off");
     addTask("c");
     await until(settled(3), "task 3 to fail");
@@ -3889,7 +3920,7 @@ describe("notifications", () => {
     addTask("d");
     await until(settled(4), "task 4 to fail");
     await until(() => notifications().length === 2, "the line");
-    expect(notifications()[1]![0]).toBe("Attn — task 4 failed");
+    expect(notifications()[1]![0]).toBe("default#4 d");
   });
 
   for (const [what, setUp, why] of [

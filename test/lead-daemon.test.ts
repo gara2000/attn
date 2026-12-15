@@ -21,7 +21,6 @@ import {
 } from "../src/core/index.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { AUTOMATIC_ANSWER_START, RENEWAL_INSTRUCTIONS, conversationLimitLine, conversationLimitParagraph, leadAnswerPrompt, renewalFailedLine, renewedLine, renewedParagraph, resumePrompt } from "../src/daemon/messages.js";
-import { askTitle } from "../src/daemon/notify.js";
 import { RUN_HOME } from "./run-home.js";
 import { removeHome } from "./remove-home.js";
 import { jsonLines } from "./json-lines.js";
@@ -192,7 +191,7 @@ describe("a lead and its slice, with the daemon", () => {
     expect(notifications()).toEqual([]);
     await until(said("Task 2: passed on to the developer by its lead (ask 2-1)"), "the lead to pass it on");
     await until(() => notifications().length === 1, "the notification");
-    expect(notifications()).toEqual([[askTitle(2, "2-1"), "The plan adds a table."]]);
+    expect(notifications()).toEqual([["default#2 Add a tag", "Passed on by its lead: plan to approve — The plan adds a table."]]);
     expect(inDb((db) => listOpenAsks(db))).toMatchObject([
       { taskId: 2, kind: "plan", recommendation: "Approve; the contract did not foresee a schema step.", passedBy: { id: 1, project: "default" } },
     ]);
@@ -501,7 +500,7 @@ describe("a lead through a merge, with the daemon", () => {
     expect(records().find((r) => r.event === "ask" && r.run === 7)?.result?.isError ?? false).toBe(false);
     // The hand-back is the developer's, so notified: waited for, or the notifier would
     // still be writing into the home as it is removed.
-    const handBack = [askTitle(1, "1-5"), "Built: First and Second, both Done. Reached when: met."];
+    const handBack = ["default#1 lead the tags", "Hand-back to check — Built: First and Second, both Done. Reached when: met."];
     await until(() => notifications().some((n) => n[0] === handBack[0]), "the hand-back's notification");
     expect(notifications().at(-1)).toEqual(handBack);
     // Seven agent runs, each a process: under load (task 208, about 5 s a run at a load average of 450)
