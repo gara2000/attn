@@ -58,6 +58,7 @@ import {
   pauseMessage,
   contextMessage,
   resumePrompt,
+  reviewCommentsAnswer,
   outsideConflictReason,
   OUTSIDE_DIFF_MAX,
   CONFINED_LINE,
@@ -86,6 +87,7 @@ const ENV_KEYS = [
   "ATTN_GH_BIN",
   "FAKE_GH_STATES",
   "FAKE_GH_RECORD",
+  "FAKE_GH_COMMENTS",
   "ATTN_NOTIFY_CMD",
   "FAKE_NOTIFIER_RECORD",
   "FAKE_NOTIFIER_EXIT",
@@ -3240,6 +3242,228 @@ describe("daemon and pull requests", () => {
         await rounds(8);
         expect(starts()).toHaveLength(2);
       });
+    });
+  });
+
+  describe("comments on lines and files (slice 2 of main#248)", () => {
+    const KEY = "acme/widgets#1";
+    const HEAD = "abc1234" + "0".repeat(33);
+    const RUNNING = [{ __typename: "CheckRun", name: "ci", status: "IN_PROGRESS", conclusion: "" }];
+    const FAILED = [
+      { __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://github.com/acme/widgets/actions/runs/1/job/ci" },
+    ];
+    let commentsFile: string;
+    beforeEach(() => {
+      commentsFile = join(home, "gh-comments.json");
+      process.env.FAKE_GH_COMMENTS = commentsFile;
+    });
+    // GitHub's review threads of pull request 1, paged one at a time so that every read pages.
+    const threads = (...all: object[]) => writeFileSync(commentsFile, JSON.stringify({ pageSize: 1, [KEY]: all }));
+    const comment = (id: number, body: string, more: object = {}) => ({
+      databaseId: id,
+      author: { login: "alice" },
+      body,
+      createdAt: `2026-12-15T10:00:${String(id).padStart(2, "0")}Z`,
+      state: "SUBMITTED",
+      ...more,
+    });
+    const thread = (id: string, path: string, line: number | null, comments: object[], more: object = {}) => ({
+      id,
+      isResolved: false,
+      isOutdated: false,
+      path,
+      line,
+      originalLine: line,
+      subjectType: line === null ? "FILE" : "LINE",
+      comments,
+      ...more,
+    });
+    const inDb = <T>(use: (db: ReturnType<typeof openDatabase>) => T): T => {
+      const db = openDatabase();
+      try {
+        return use(db);
+      } finally {
+        db.close();
+      }
+    };
+    const on = () => inDb((db) => setSetting(db, "review.comments", "on", { level: "user" }));
+    const read = () =>
+      inDb((db) => (db.prepare("SELECT comments_read_at FROM pull_requests WHERE id = 1").get() as { comments_read_at: string | null } | undefined)?.comments_read_at ?? null) !== null;
+    const apiCalls = () => ghCalls().filter((a) => a[0] === "api");
+    const sent = () => said("sent to its agent");
+    const starts = () => records().filter((r) => r.event === "start");
+    const answers = () => inDb((db) => askRows(db, "q.task_id = 1").map((r) => r.answer));
+    const waitingOn = (ask: string) => () => lines.some((l) => l.includes(`Task 1: waiting for the developer (ask ${ask})`)) && runsOver();
+    async function startQuiet(quietMs = 300): Promise<void> {
+      const started = await startDaemon({ pollMs: 20, pullRequestCheckMs: 20, print: (l) => lines.push(l), maxAgents: 5, noAskRetries: 0, reviewQuietMs: quietMs });
+      if ("alreadyRunning" in started) throw new Error("daemon already running");
+      daemons.push(started.daemon);
+    }
+    const alice = (body: string, isNew: boolean) => ({ author: "alice", body, isNew });
+
+    it("sends the new ones in one answer after the quiet moment, once, and the agent resumes; those there first are not sent", async () => {
+      on();
+      github({ [ONE]: "OPEN" });
+      threads(thread("T0", "src/a.ts", 1, [comment(1, "There before.")]));
+      runs({ pullRequests: [ONE], ask: "ready to check" }, { ask: "handled" }, { ask: "handled again" });
+      addTask("x");
+      await startQuiet();
+      await until(waiting(1), "task 1 to wait");
+      await until(read, "the first read");
+      // A follow-up in the old thread, a new thread of two comments written 100 ms apart, a comment on a
+      // whole file, one in a resolved thread and one of a review not yet submitted.
+      const resolved = thread("T3", "src/c.ts", 9, [comment(6, "In a resolved thread.")], { isResolved: true });
+      const pending = thread("T4", "src/d.ts", 4, [comment(7, "Not submitted yet.", { state: "PENDING" })]);
+      threads(
+        thread("T0", "src/a.ts", 1, [comment(1, "There before."), comment(2, "Still not right.")]),
+        thread("T1", "src/b.ts", 5, [comment(3, "Rename this.\nAnd that.")]),
+        thread("T2", "README.md", null, [comment(5, "Add a section.")]),
+        resolved,
+        pending,
+      );
+      await rounds(5);
+      threads(
+        thread("T0", "src/a.ts", 1, [comment(1, "There before."), comment(2, "Still not right.")]),
+        thread("T1", "src/b.ts", 5, [comment(3, "Rename this.\nAnd that."), comment(4, "Here too.")]),
+        thread("T2", "README.md", null, [comment(5, "Add a section.")]),
+        resolved,
+        pending,
+      );
+      await until(waitingOn("1-2"), "the agent to ask again");
+      const expected = reviewCommentsAnswer(ONE, [
+        { path: "src/a.ts", line: 1, outdated: false, comments: [alice("There before.", false), alice("Still not right.", true)] },
+        { path: "src/b.ts", line: 5, outdated: false, comments: [alice("Rename this.\nAnd that.", true), alice("Here too.", true)] },
+        { path: "README.md", line: null, outdated: false, comments: [alice("Add a section.", true)] },
+      ]);
+      expect(answers()).toEqual([expected, null]);
+      expect(expected).toMatch(/^Automatic \(attn\), not written by the developer: 4 new comments were left on https:\/\/github.com\/acme\/widgets\/pull\/1 on GitHub/);
+      expect(expected).toContain("1. src/a.ts, line 1:\n   alice (earlier in the thread):\n   > There before.\n   alice (new):\n   > Still not right.");
+      expect(expected).toContain("2. src/b.ts, line 5:\n   alice (new):\n   > Rename this.\n   > And that.\n");
+      expect(expected).toContain("3. README.md, on the whole file (no line):\n   alice (new):\n   > Add a section.");
+      expect(expected).not.toMatch(/resolved thread|Not submitted|reply/i);
+      expect(said(`Task 1: 4 comments on ${ONE} sent to its agent (ask 1-1)`)).toHaveLength(1);
+      expect(starts()[1]!.prompt).toBe(resumePrompt("ready to check", expected));
+      // Sent once: later rounds, and a restart, send nothing more.
+      await rounds(20);
+      await daemons.pop()!.stop();
+      await startQuiet();
+      await rounds(30);
+      expect(sent()).toHaveLength(1);
+      // The review is submitted, and an edit made to a comment already told: the submitted one alone is sent.
+      threads(
+        thread("T0", "src/a.ts", 1, [comment(1, "There before."), comment(2, "Still not right, really.")]),
+        thread("T1", "src/b.ts", 5, [comment(3, "Rename this.\nAnd that."), comment(4, "Here too.")]),
+        thread("T2", "README.md", null, [comment(5, "Add a section.")]),
+        resolved,
+        thread("T4", "src/d.ts", 4, [comment(7, "Not submitted yet.")], { isOutdated: true, line: null, originalLine: 4 }),
+      );
+      await until(waitingOn("1-3"), "the agent to ask a third time");
+      expect(answers()[1]).toBe(reviewCommentsAnswer(ONE, [{ path: "src/d.ts", line: 4, outdated: true, comments: [alice("Not submitted yet.", true)] }]));
+      expect(answers()[1]).toContain("src/d.ts, line 4 (since changed, outdated):");
+      await rounds(20);
+      expect(sent()).toHaveLength(2);
+      // Nothing was written to GitHub: every api call is a read of the threads.
+      expect(apiCalls().every((a) => a[1] === "graphql" && !a.join(" ").includes("mutation"))).toBe(true);
+    });
+
+    it("reads nothing and sends nothing with the setting off for the repository", async () => {
+      on();
+      inDb((db) => setSetting(db, "review.comments", "off", { level: "repository", repository: "acme/widgets" }));
+      github({ [ONE]: "OPEN" });
+      threads();
+      await handedBack(ONE);
+      threads(thread("T1", "src/b.ts", 5, [comment(3, "Rename this.")]));
+      await until(() => ghCalls().length > 5, "a few rounds of the check");
+      await rounds(10);
+      expect(apiCalls()).toEqual([]);
+      expect(answers()).toEqual([null]);
+      // Switched on: the first read records what is there, and sends none of it.
+      inDb((db) => setSetting(db, "review.comments", "on", { level: "repository", repository: "acme/widgets" }));
+      await until(read, "the first read");
+      await rounds(30);
+      expect(sent()).toEqual([]);
+      expect(answers()).toEqual([null]);
+    });
+
+    it("reads nothing of a merged pull request, nor of a closed task's", async () => {
+      on();
+      github({ [ONE]: "OPEN", [TWO]: "MERGED" });
+      threads();
+      runs({ pullRequests: [ONE, TWO], ask: "ready to check" });
+      addTask("x");
+      await startQuiet();
+      await until(waiting(1), "task 1 to wait");
+      await until(read, "the first read");
+      inDb((db) => closeTask(db, 1, "dropped"));
+      await rounds(10);
+      const before = apiCalls().length;
+      await rounds(15);
+      expect(apiCalls()).toHaveLength(before);
+      expect(apiCalls().every((a) => a.includes("number=1"))).toBe(true);
+    });
+
+    it("holds comments that come while the agent runs, and sends them once it has asked and gone", async () => {
+      on();
+      github({ [ONE]: "OPEN" });
+      threads();
+      runs({ pullRequests: [ONE], ask: "ready to check", sleepMs: 1500 }, { ask: "handled" });
+      addTask("x");
+      await startQuiet(100);
+      await until(read, "the first read");
+      threads(thread("T1", "src/b.ts", 5, [comment(3, "Rename this.")]));
+      await rounds(30);
+      expect(sent()).toEqual([]);
+      expect(starts()).toHaveLength(1);
+      await until(waitingOn("1-2"), "the agent to ask again");
+      expect(answers()[0]).toBe(reviewCommentsAnswer(ONE, [{ path: "src/b.ts", line: 5, outdated: false, comments: [alice("Rename this.", true)] }]));
+    });
+
+    it("sends the comments first and the CI nudge at the next ask when both apply at one check", async () => {
+      on();
+      github({ [ONE]: { state: "OPEN", headRefOid: HEAD, statusCheckRollup: FAILED } });
+      threads();
+      runs({ pullRequests: [ONE], ask: "ready to check", sleepMs: 1500 }, { ask: "handled" }, { ask: "fixed" });
+      addTask("x");
+      await startQuiet(100);
+      await until(read, "the first read");
+      threads(thread("T1", "src/b.ts", 5, [comment(3, "Rename this.")]));
+      await until(waitingOn("1-3"), "the agent to ask a third time");
+      expect(answers()).toEqual([
+        reviewCommentsAnswer(ONE, [{ path: "src/b.ts", line: 5, outdated: false, comments: [alice("Rename this.", true)] }]),
+        ciFailureAnswer(ONE, HEAD, [{ name: "ci", link: "https://github.com/acme/widgets/actions/runs/1/job/ci" }], 1, 3),
+        null,
+      ]);
+    });
+
+    it("withdraws the approval of the task's pull request, which is then not merged", async () => {
+      on();
+      github({ [ONE]: { state: "OPEN", headRefOid: HEAD, baseRefName: "main", statusCheckRollup: RUNNING, mergeable: "MERGEABLE" } });
+      threads();
+      runs({ pullRequests: [ONE], ask: "ready to check", askKind: "handback" }, { ask: "handled", askKind: "handback" });
+      addTask("x");
+      await startQuiet(100);
+      await until(waiting(1), "task 1 to wait");
+      await until(() => inDb((db) => listPullRequests(db, 1)[0]!.head === HEAD) && read(), "the head and the first read");
+      inDb((db) => approvePullRequest(db, 1));
+      threads(thread("T1", "src/b.ts", 5, [comment(3, "Rename this.")]));
+      await until(waitingOn("1-2"), "the agent to ask again");
+      expect(inDb((db) => listPullRequests(db, 1)[0]!.approvedHead)).toBeNull();
+      expect(inDb((db) => listConversation(db, 1).filter((m) => m.kind === "system").map((m) => m.body))).toContain(
+        "Approval of acme/widgets#1 withdrawn: comments left on acme/widgets#1 were sent to its agent",
+      );
+      expect(ghCalls().some((a) => a[0] === "pr" && a[1] === "merge")).toBe(false);
+    });
+
+    it("says once that the comments cannot be read, and goes on checking the pull request", async () => {
+      on();
+      github({ [ONE]: "OPEN" });
+      writeFileSync(commentsFile, JSON.stringify({ [KEY]: { fails: "HTTP 502: Bad Gateway" } }));
+      await handedBack(ONE);
+      await until(says("Comments on pull requests are not being read: HTTP 502: Bad Gateway"), "the failure to be said");
+      await rounds(10);
+      expect(said("are not being read")).toHaveLength(1);
+      threads();
+      await until(says("Comments on pull requests are being read again"), "the reads to come back");
     });
   });
 });

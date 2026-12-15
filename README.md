@@ -997,6 +997,7 @@ The options:
 - `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.
 - `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
 - `ci.nudges` (for you or a repository, the repository's wins): how many times attn sends an agent back for failed CI on one pull request, a whole number from 0 to 10, default 3; 0 never sends it back.
+- `review.comments` (for you or a repository, the repository's wins): `on` or `off`, default `off`; whether new comments on the lines and files of a task's pull request are sent to its agent (see **Comments on a pull request** under the CI nudge below).
 - `merge.checks-time-limit` (for a repository): the minutes checks may run on a pull request at the head of its queue before its approval is dismissed, a whole number from 5 to 240, default 30.
 - `merge.method` (for a repository; `merge`, `squash` or `rebase`, default `merge`): how an approved pull request of the repository is merged (see The merge queue, below).
 - `worktree.base` (for a repository): the name of a branch of `origin`, such as `develop`, that the repository's new tasks start from, after a fetch, instead of the remote's default branch (`origin/HEAD`, else `origin/main`, else `HEAD`).
@@ -1287,7 +1288,24 @@ Nothing is written to the repository or the worktree: the log is only in the too
 A pull request that has merge conflicts with its base is not sent back for them, unless it is approved and at the head of its merge queue (The merge queue, below).
 If a check also failed on it, the CI nudge goes out as above, about the failed checks alone.
 
+### Comments on a pull request
+
+With `review.comments` on (`attn config set review.comments on`, or `--repo <owner/repo>` for one repository), the comments you leave on GitHub on the lines of a task's pull request, or on a whole file, reach its agent without you copying them.
+- At each round of the check, the daemon reads the pull request's review threads with `gh api graphql` and records each comment in the store.
+- Once no new comment has appeared on the pull request for 2 minutes, it answers the task's open ask itself with all the new ones, as the CI nudge does, and the agent resumes.
+  The answer starts with `Automatic (attn), not written by the developer:` and gives, for each thread with a new comment, its file and line (or that it is on the whole file), and each comment's author and text, the thread's earlier ones too.
+- A comment is sent once: neither later rounds nor a restart send it again, and editing it sends nothing.
+- Comments that come while the agent works, or while the task is paused, wait for its next ask.
+- The comments already there the first time the daemon reads a pull request's comments are never sent: nor those of a review made while the setting was off.
+- Not sent: a comment in a thread resolved on GitHub, a review you have started and not submitted (sent once you submit it), a comment in the pull request's conversation, and a review's summary.
+- Sending comments withdraws the task's approval, as a message does.
+  When a check failed too at the same round, the comments go first and the CI nudge comes at the agent's next ask.
+- The daemon logs `Task 4: 2 comments on <url> sent to its agent (ask 4-3)`.
+  If `gh` fails, it says `Comments on pull requests are not being read: …` once, and keeps checking the pull request.
+- Nothing is posted on GitHub: the agent does not reply in the threads yet.
+
 Attn reads the pull request's state, head commit, base branch, checks and mergeability.
+Attn also reads its comments on lines and files when `review.comments` is on.
 The one thing it writes to GitHub is the merge of a pull request you approved, at the commit you approved (The merge queue, below).
 It never pushes, opens, closes, comments or re-runs anything, and deletes no branch.
 
