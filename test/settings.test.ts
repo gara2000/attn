@@ -388,7 +388,7 @@ describe("repositories", () => {
       ["model", "opus"],
       ["plan.approval", "when-needed"],
       ["ci.nudges", 3],
-      ["review.comments", false],
+      ["review.comments", true],
       ["merge.checks-time-limit", 30],
       ["merge.method", "merge"],
       ["worktree.base", null],

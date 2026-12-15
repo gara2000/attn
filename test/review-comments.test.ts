@@ -26,6 +26,13 @@ import {
   stopReadingReviewComments,
   type ReviewThread,
   type ToldThread,
+  MAX_REPLY,
+  NotYourCommentError,
+  recordPostedReply,
+  REPLY_FOOTER,
+  replyBody,
+  ReplyTextError,
+  replyTarget,
 } from "../src/core/index.js";
 import { reviewCommentsOn, SETTING_OPTIONS, setSetting } from "../src/core/settings.js";
 import { RUN_HOME } from "./run-home.js";
@@ -83,19 +90,20 @@ beforeEach(() => {
 });
 
 describe("the setting review.comments", () => {
-  it("is an on/off option under Pull requests, at user and repository level, off by default", () => {
+  it("is an on/off option under Pull requests, at user and repository level, on by default (slice 3)", () => {
     expect(SETTING_OPTIONS.find((o) => o.key === "review.comments")).toMatchObject({
       kind: "onoff",
-      default: false,
+      default: true,
+      defaultText: "on",
       levels: ["user", "repository"],
       group: "Pull requests",
     });
-    expect(reviewCommentsOn(db, ONE)).toBe(false);
-    setSetting(db, "review.comments", "on", { level: "user" });
     expect(reviewCommentsOn(db, ONE)).toBe(true);
-    setSetting(db, "review.comments", "off", { level: "repository", repository: "acme/widgets" });
+    setSetting(db, "review.comments", "off", { level: "user" });
     expect(reviewCommentsOn(db, ONE)).toBe(false);
-    expect(reviewCommentsOn(db, "https://github.com/acme/other/pull/1")).toBe(true);
+    setSetting(db, "review.comments", "on", { level: "repository", repository: "acme/widgets" });
+    expect(reviewCommentsOn(db, ONE)).toBe(true);
+    expect(reviewCommentsOn(db, "https://github.com/acme/other/pull/1")).toBe(false);
   });
 });
 
@@ -174,14 +182,14 @@ describe("sending the new comments", () => {
     expect(sendReviewComments(db, pr, 0, answer)).toEqual({ sent: true, taskId: task, label: `${task}-1`, comments: 2, withdrawn: [] });
     expect(told).toEqual([
       [
-        { path: "README.md", line: null, outdated: false, comments: [{ author: "alice", body: "file", isNew: true }] },
+        { path: "README.md", line: null, outdated: false, comments: [{ githubId: 2, author: "alice", body: "file", isNew: true, posted: false }] },
         {
           path: "src/a.ts",
           line: 3,
           outdated: false,
           comments: [
-            { author: "alice", body: "before", isNew: false },
-            { author: "alice", body: "after", isNew: true },
+            { githubId: 1, author: "alice", body: "before", isNew: false, posted: false },
+            { githubId: 3, author: "alice", body: "after", isNew: true, posted: false },
           ],
         },
       ],
@@ -221,5 +229,80 @@ describe("sending the new comments", () => {
     expect(listConversation(db, task).filter((m) => m.kind === "system").at(-1)!.body).toBe(
       "Approval of acme/widgets#1 withdrawn: comments left on acme/widgets#1 were sent to its agent",
     );
+  });
+});
+
+describe("replies attn posted (slice 3 of main#248)", () => {
+  /** A task whose comment 2 in thread T1 (after comment 1, there before) was sent to its agent. */
+  function sent(): { task: number; pr: number } {
+    const ids = handedBack();
+    recordReviewComments(db, ids.pr, [thread("T1", [comment(1, "before")])]);
+    recordReviewComments(db, ids.pr, [thread("T1", [comment(1, "before"), comment(2, "why?")])]);
+    expect(sendReviewComments(db, ids.pr, 0, answer)).toMatchObject({ sent: true, comments: 1 });
+    return ids;
+  }
+  const reply = (githubId: number, body = `Because.\n\n${REPLY_FOOTER}`) => ({ githubId, author: "alice", body, createdAt: `2026-12-15T10:00:${String(githubId).padStart(2, "0")}Z` });
+
+  it("reply_comment's body: trimmed, the footer added once after a blank line, the limit counted without it", () => {
+    expect(replyBody("  Done.  ")).toBe(`Done.\n\n${REPLY_FOOTER}`);
+    expect(replyBody(`Done.\n\n${REPLY_FOOTER}`)).toBe(`Done.\n\n${REPLY_FOOTER}`);
+    expect(replyBody("x".repeat(MAX_REPLY))).toBe(`${"x".repeat(MAX_REPLY)}\n\n${REPLY_FOOTER}`);
+    expect(() => replyBody("x".repeat(MAX_REPLY + 1))).toThrow(ReplyTextError);
+    expect(() => replyBody("x".repeat(MAX_REPLY + 1))).toThrow(`The reply is 501 characters long; a reply is at most 500 characters`);
+    expect(() => replyBody("   ")).toThrow("The reply is empty");
+    expect(() => replyBody(REPLY_FOOTER)).toThrow("The reply is empty");
+  });
+
+  it("names as a target only a comment sent to the calling task", () => {
+    const { task, pr } = sent();
+    expect(replyTarget(db, task, 2)).toEqual({ pullRequestId: pr, url: ONE, githubId: 2, thread: "T1", path: "src/a.ts", line: 3, outdated: false });
+    // There before, never sent; unknown; another task's.
+    expect(() => replyTarget(db, task, 1)).toThrow(NotYourCommentError);
+    expect(() => replyTarget(db, task, 99)).toThrow("Comment 99 was not sent to this task");
+    const other = createTask(db, "Other", work, "builder").id;
+    expect(() => replyTarget(db, other, 2)).toThrow(NotYourCommentError);
+  });
+
+  it("records a reply as attn's own: never told, never marked gone, shown as attn's with a reviewer's later comment", () => {
+    const { task, pr } = sent();
+    recordPostedReply(db, replyTarget(db, task, 2), reply(3));
+    expect(rows(pr)).toMatchObject([{ github_id: 1 }, { github_id: 2, told: 1 }, { github_id: 3, thread: "T1", told: 0, not_sent: null, posted: 1 }]);
+    // The next read sees it on GitHub: nothing new; a read that misses it marks nothing.
+    db.prepare("UPDATE tasks SET state = 'doing' WHERE id = ?").run(task);
+    askDeveloper(db, task, "Answered.", "handback");
+    const all = [comment(1, "before"), comment(2, "why?"), reply(3)];
+    expect(recordReviewComments(db, pr, [thread("T1", all)])).toEqual({ first: false, added: 0 });
+    expect(sendReviewComments(db, pr, 0, answer)).toEqual({ sent: false, reason: "none" });
+    recordReviewComments(db, pr, [thread("T1", all.slice(0, 2))]);
+    expect(rows(pr)).toMatchObject([{}, {}, { not_sent: null, posted: 1 }]);
+    // A reviewer's follow-up is sent with the thread, the reply among it as attn's.
+    recordReviewComments(db, pr, [thread("T1", [...all, comment(4, "no, do it anyway")])]);
+    expect(sendReviewComments(db, pr, 0, answer)).toMatchObject({ sent: true, comments: 1 });
+    expect(told.at(-1)![0]!.comments).toEqual([
+      { githubId: 1, author: "alice", body: "before", isNew: false, posted: false },
+      { githubId: 2, author: "alice", body: "why?", isNew: false, posted: false },
+      { githubId: 3, author: "alice", body: `Because.\n\n${REPLY_FOOTER}`, isNew: false, posted: true },
+      { githubId: 4, author: "alice", body: "no, do it anyway", isNew: true, posted: false },
+    ]);
+  });
+
+  it("marks a reply the check read first as attn's own", () => {
+    const { task, pr } = sent();
+    recordReviewComments(db, pr, [thread("T1", [comment(1, "before"), comment(2, "why?"), reply(3)])]);
+    expect(rows(pr)).toMatchObject([{}, {}, { github_id: 3, posted: 0, not_sent: null }]);
+    recordPostedReply(db, replyTarget(db, task, 2), reply(3));
+    expect(rows(pr)).toMatchObject([{}, {}, { github_id: 3, posted: 1, told: 0, not_sent: null }]);
+    expect(rows(pr)).toHaveLength(3);
+  });
+
+  it("replies in a file comment's thread as in a line's", () => {
+    const { task, pr } = handedBack();
+    recordReviewComments(db, pr, []);
+    recordReviewComments(db, pr, [thread("F1", [comment(5, "mention it")], { path: "README.md", line: null })]);
+    sendReviewComments(db, pr, 0, answer);
+    const target = replyTarget(db, task, 5);
+    expect(target).toMatchObject({ thread: "F1", path: "README.md", line: null });
+    recordPostedReply(db, target, reply(6));
+    expect(rows(pr)).toMatchObject([{ github_id: 5 }, { github_id: 6, thread: "F1", posted: 1 }]);
   });
 });

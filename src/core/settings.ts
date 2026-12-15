@@ -201,8 +201,8 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
   {
     key: "review.comments",
     kind: "onoff",
-    default: false,
-    defaultText: "off",
+    default: true,
+    defaultText: "on",
     levels: ["user", "repository"],
     about: "Send new in-line and file comments on a task's pull request to its agent",
     group: "Pull requests",
