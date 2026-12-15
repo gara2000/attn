@@ -69,7 +69,9 @@ export interface SettingOption {
 }
 
 /** The events that can notify, in the order they are stored and shown. */
-export const NOTIFY_EVENTS = ["ask", "failure", "dismissal"] as const;
+export const NOTIFY_EVENTS = ["ask", "failure", "dismissal", "merged", "quiet"] as const;
+/** The events that notify unless the developer chooses: `merged` and `quiet` are off. */
+export const DEFAULT_NOTIFY_EVENTS = ["ask", "failure", "dismissal"] as const;
 export type NotifyEvent = (typeof NOTIFY_EVENTS)[number];
 
 const MODEL_DEFAULT = "Claude Code's default";
@@ -173,10 +175,10 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     group: "Notifications",
     kind: "multichoice",
     choices: NOTIFY_EVENTS,
-    default: [...NOTIFY_EVENTS],
-    defaultText: NOTIFY_EVENTS.join(","),
+    default: [...DEFAULT_NOTIFY_EVENTS],
+    defaultText: DEFAULT_NOTIFY_EVENTS.join(","),
     levels: ["user"],
-    about: "Which events notify: ask (a task asks), failure (a task fails), dismissal (an approval is dismissed)",
+    about: "Which events notify: ask (a task asks), failure (a task fails), dismissal (an approval is dismissed), merged (a pull request is merged), quiet (no agent runs and none can start)",
   },
   {
     key: "notify.command",

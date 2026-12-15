@@ -2987,6 +2987,23 @@ describe("daemon and pull requests", () => {
     expect(ghCalls()).toHaveLength(asked);
   });
 
+  it("notifies once for each pull request seen merged, when merged is chosen", async () => {
+    const notified = join(home, "merged.jsonl");
+    delete process.env.ATTN_NOTIFY;
+    process.env.ATTN_NOTIFY_CMD = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
+    process.env.FAKE_NOTIFIER_RECORD = notified;
+    const db = openDatabase();
+    setSetting(db, "notify.events", "merged", { level: "user" });
+    db.close();
+    const lines2 = () => (existsSync(notified) ? readFileSync(notified, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as string[]) : []);
+    github({ [ONE]: "OPEN" });
+    await handedBack(ONE);
+    github({ [ONE]: "MERGED" });
+    await until(() => lines2().length > 0, "the merged notification");
+    await rounds(10);
+    expect(lines2()).toEqual([["default#1 x", "Merged — acme/widgets#1"]]);
+  });
+
   it("does not close a task while its agent runs, and closes it once the agent stops", async () => {
     github({ [ONE]: "MERGED" });
     runs({ pullRequests: [ONE], sleepMs: 1500 });
@@ -3851,6 +3868,40 @@ describe("notifications", () => {
     } finally {
       delete process.env.FAKE_NOTIFIER_ENV_RECORD;
     }
+  });
+
+  it("sends quiet once when the last agent has stopped, and none when the daemon starts with nothing to run", async () => {
+    const db = openDatabase();
+    setSetting(db, "notify.events", "ask,quiet", { level: "user" });
+    db.close();
+    const envRecord = join(home, "quiet-env.jsonl");
+    process.env.FAKE_NOTIFIER_ENV_RECORD = envRecord;
+    try {
+      runs({ ask: "Which one?" });
+      await start();
+      await pause();
+      expect(notifications()).toEqual([]);
+      addTask("x");
+      await until(() => notifications().length === 2, "the ask and the quiet line");
+      await pause();
+      expect(notifications()).toHaveLength(2);
+      expect(notifications()[0]).toEqual(["default#1 x", "Question — Which one?"]);
+      expect(notifications()[1]).toEqual(["attn — all quiet", "1 task waits for you"]);
+      const given = readFileSync(envRecord, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, string>);
+      expect(given[1]).toMatchObject({ ATTN_NOTIFY_EVENT: "quiet", ATTN_NOTIFY_TASK: "", ATTN_NOTIFY_TASK_NAME: "", ATTN_NOTIFY_KIND: "" });
+      expect(given[1]!.ATTN_NOTIFY_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/attention$/);
+    } finally {
+      delete process.env.FAKE_NOTIFIER_ENV_RECORD;
+    }
+  });
+
+  it("sends no quiet when it is not chosen", async () => {
+    runs({ ask: "Which one?" });
+    addTask("x");
+    await start();
+    await until(() => notifications().length === 1, "the ask");
+    await pause();
+    expect(notifications()).toHaveLength(1);
   });
 
   it("notifies once per failure, with the reason", async () => {
