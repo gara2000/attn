@@ -1307,7 +1307,7 @@ With `review.comments` on (the default; `attn config set review.comments off`, o
 - Sending comments withdraws the task's approval, as a message does.
   When a check failed too at the same round, the comments go first and the CI nudge comes at the agent's next ask.
 - The daemon logs `Task 4: 2 comments on <url> sent to its agent (ask 4-3)`.
-  If `gh` fails, it says `Comments on pull requests are not being read: …` once, and keeps checking the pull request.
+  If `gh` fails for a pull request, it says `Comments on <owner>/<repo>#<n> are not being read: …` once for that pull request, and keeps checking it.
 - The answer asks the agent to assess each new comment first, change the code and push where a comment is relevant and asks for a change, reply to every comment, addressed or not, and then hand back naming, comment by comment, what it did.
 - The agent replies with its tool `reply_comment` (the comment's number, which the answer gives, and one or two sentences).
   The daemon posts the reply in the comment's thread on GitHub, under your login, with a blank line and the line `🤖 AI generated` under it.

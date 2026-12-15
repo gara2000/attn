@@ -1479,9 +1479,12 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // or a task with no open ask is passed over; they wait for a later round). With the setting
   // off, nothing is read, and the next read is a first one. A gh failure is said like the
   // pull request check's. Returns true when the comments were sent.
-  let commentsFailing = false;
+  // The pull requests whose last read of the comments failed, each said once when it fails
+  // and once when it is read again.
+  const commentsFailing = new Set<number>();
   async function reviewComments(pr: PullRequest): Promise<boolean> {
     if (!reviewCommentsOn(db, pr.url)) {
+      commentsFailing.delete(pr.id);
       stopReadingReviewComments(db, pr.id);
       return false;
     }
@@ -1490,17 +1493,14 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       threads = await reviewThreads(pr.url, ghCalls.signal);
     } catch (err) {
       if (stopping) return false;
-      if (!commentsFailing) {
-        commentsFailing = true;
-        say(`Comments on pull requests are not being read: ${(err as Error).message}`);
+      if (!commentsFailing.has(pr.id)) {
+        commentsFailing.add(pr.id);
+        say(`Comments on ${pullRequestName(pr.url)} are not being read: ${(err as Error).message}`);
       }
       return false;
     }
     if (stopping) return false;
-    if (commentsFailing) {
-      commentsFailing = false;
-      say("Comments on pull requests are being read again");
-    }
+    if (commentsFailing.delete(pr.id)) say(`Comments on ${pullRequestName(pr.url)} are being read again`);
     const { first } = recordReviewComments(db, pr.id, threads);
     if (first) return false;
     if (agents.has(pr.taskId)) return false;
