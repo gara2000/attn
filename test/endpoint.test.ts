@@ -86,6 +86,9 @@ import {
   CHECK_LOG_MAX_LINES,
   CUT_LOG_START,
   NO_PULL_REQUEST_FOR_LOG,
+  REPLY_COMMENT_DESCRIPTION,
+  replyPostedText,
+  replyRefusedText,
   cutLog,
   startToolEndpoint,
   type ToolEndpoint,
@@ -93,6 +96,7 @@ import {
 import { RUN_HOME } from "./run-home.js";
 import { TWO_DECISIONS } from "./asks.js";
 import { jsonLines } from "./json-lines.js";
+import { recordPullRequestStatus, recordReviewComments, registerPullRequest, sendReviewComments, REPLY_FOOTER } from "../src/core/index.js";
 
 let home: string;
 let db: ReturnType<typeof openDatabase>;
@@ -182,15 +186,20 @@ describe("tool endpoint", () => {
     }
   });
 
-  it("offers twenty tools, none taking the calling task's id", async () => {
+  it("offers twenty-one tools, none taking the calling task's id", async () => {
     const id = doingTask("x");
     const client = await connect(endpoint.issueToken(id));
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual([
       "ask", "pull_request", "doc_write", "doc_read", "doc_list", "create_task",
       "file_triage", "triage_list", "triage_read", "triage_seen", "task_list", "task_read", "edit_task",
-      "ready_task", "close_task", "note", "answer_task", "pass_to_developer", "check_log", "doc_edit",
+      "ready_task", "close_task", "note", "answer_task", "pass_to_developer", "check_log", "doc_edit", "reply_comment",
     ]);
+    // reply_comment names a comment attn sent, never the calling task.
+    expect(tools[20]!.description).toBe(REPLY_COMMENT_DESCRIPTION);
+    expect(Object.keys(tools[20]!.inputSchema.properties ?? {})).toEqual(["comment", "text"]);
+    expect(tools[20]!.inputSchema.required).toEqual(["comment", "text"]);
+    expect(tools[20]!.inputSchema.additionalProperties).toBe(false);
     expect(tools[19]!.description).toBe(DOC_EDIT_DESCRIPTION);
     expect(Object.keys(tools[19]!.inputSchema.properties ?? {})).toEqual(["title", "old_text", "new_text", "scope"]);
     expect(tools[19]!.inputSchema.required).toEqual(["title", "old_text", "new_text"]);
@@ -1509,6 +1518,131 @@ describe("tool endpoint", () => {
       expect(late.isError).toBe(true);
       expect(text(late)).toContain(`its ask ${slice}-1 was answered meanwhile, by the developer or by attn itself`);
       expect(listAsksForTask(db, slice)[0]).toMatchObject({ answer: "Tabs.", answeredBy: null });
+    });
+  });
+
+  describe("reply_comment (slice 3 of main#248)", () => {
+    const PR = "https://github.com/acme/widgets/pull/7";
+    const saved: Record<string, string | undefined> = {};
+    let calls: string;
+    let comments: string;
+    beforeEach(() => {
+      for (const k of ["FAKE_GH_COMMENTS", "FAKE_GH_RECORD"]) saved[k] = process.env[k];
+      comments = join(home, "comments.json");
+      process.env.FAKE_GH_COMMENTS = comments;
+      calls = join(home, "gh-calls");
+      process.env.FAKE_GH_RECORD = calls;
+    });
+    afterEach(() => {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    });
+    const ghComment = (databaseId: number, body: string) => ({
+      databaseId,
+      author: { login: "alice" },
+      body,
+      createdAt: `2026-12-15T10:00:0${databaseId}Z`,
+      state: "SUBMITTED",
+    });
+    const ghThreads = () => [
+      { id: "T1", isResolved: false, isOutdated: false, path: "src/a.ts", line: 3, subjectType: "LINE", comments: [ghComment(1, "Use a map.")] },
+      { id: "T2", isResolved: false, isOutdated: false, path: "README.md", line: null, subjectType: "FILE", comments: [ghComment(2, "Mention it.")] },
+    ];
+    const github = (more: object = {}) => writeFileSync(comments, JSON.stringify({ "acme/widgets#7": ghThreads(), ...more }));
+    const gh = () => JSON.parse(readFileSync(comments, "utf8")) as Record<string, { id: string; comments: { databaseId: number; body: string }[] }[]>;
+    const replyCalls = () => jsonLines<string[]>(calls).filter((a) => a[0] === "api");
+    const call = (client: Client, comment: number, text: string) => client.callTool({ name: "reply_comment", arguments: { comment, text } });
+    const postedRows = (pr: number) =>
+      db.prepare("SELECT github_id, thread, path, line, posted FROM review_comments WHERE pull_request_id = ? AND posted = 1").all(pr);
+
+    /** A Doing task whose pull request's comments 1 (line) and 2 (file) were sent to it. */
+    async function sent(): Promise<{ task: number; pr: number; client: Client }> {
+      github();
+      const task = doingTask("x");
+      const { pullRequest } = registerPullRequest(db, task, PR);
+      recordPullRequestStatus(db, pullRequest.id, { state: "open", head: "b".repeat(40), base: "main" });
+      recordReviewComments(db, pullRequest.id, []);
+      const threads = ghThreads().map((t) => ({
+        id: t.id,
+        resolved: false,
+        outdated: false,
+        path: t.path,
+        line: t.line,
+        comments: t.comments.map((c) => ({ githubId: c.databaseId, author: "alice", body: c.body, createdAt: c.createdAt })),
+      }));
+      recordReviewComments(db, pullRequest.id, threads);
+      db.exec(`INSERT INTO messages (task_id, kind, body) VALUES (${task}, 'question', 'Done.')`);
+      db.prepare("UPDATE tasks SET state = 'attention' WHERE id = ?").run(task);
+      expect(sendReviewComments(db, pullRequest.id, 0, () => "comments")).toMatchObject({ sent: true, comments: 2 });
+      db.prepare("UPDATE tasks SET state = 'doing' WHERE id = ?").run(task);
+      return { task, pr: pullRequest.id, client: await connect(endpoint.issueToken(task)) };
+    }
+
+    it("posts the reply in the comment's thread with the footer, returns its link and records it as attn's", async () => {
+      const { pr, client } = await sent();
+      const result = await call(client, 1, "Done: a map now, in abc1234.");
+      expect(result.isError).toBeFalsy();
+      expect(text(result)).toBe(replyPostedText("https://github.com/acme/widgets/pull/7#discussion_r3"));
+      expect(replyCalls()).toEqual([
+        ["api", "repos/acme/widgets/pulls/7/comments/1/replies", "-f", `body=Done: a map now, in abc1234.\n\n${REPLY_FOOTER}`],
+      ]);
+      expect(gh()["acme/widgets#7"]![0]!.comments.map((c) => c.body)).toEqual(["Use a map.", `Done: a map now, in abc1234.\n\n🤖 AI generated`]);
+      expect(postedRows(pr)).toEqual([{ github_id: 3, thread: "T1", path: "src/a.ts", line: 3, posted: 1 }]);
+      await client.close();
+    });
+
+    it("replies in a file comment's thread as in a line's", async () => {
+      const { pr, client } = await sent();
+      expect(text(await call(client, 2, "Mentioned under Options."))).toBe(replyPostedText("https://github.com/acme/widgets/pull/7#discussion_r3"));
+      expect(replyCalls()[0]!.slice(0, 2)).toEqual(["api", "repos/acme/widgets/pulls/7/comments/2/replies"]);
+      expect(gh()["acme/widgets#7"]![1]!.comments).toHaveLength(2);
+      expect(postedRows(pr)).toEqual([{ github_id: 3, thread: "T2", path: "README.md", line: null, posted: 1 }]);
+      await client.close();
+    });
+
+    it("does not double a footer the agent wrote", async () => {
+      const { client } = await sent();
+      await call(client, 1, `Done.\n\n${REPLY_FOOTER}`);
+      expect(replyCalls()[0]![3]).toBe(`body=Done.\n\n${REPLY_FOOTER}`);
+      await client.close();
+    });
+
+    it("refuses, posting nothing: an empty text, one over 500 characters, a comment not sent to the task", async () => {
+      const { pr, client } = await sent();
+      const empty = await call(client, 1, "  ");
+      expect(empty.isError).toBe(true);
+      expect(text(empty)).toContain("The reply is empty");
+      const long = await call(client, 1, "x".repeat(501));
+      expect(long.isError).toBe(true);
+      expect(text(long)).toBe(
+        `The reply is 501 characters long; a reply is at most 500 characters, the line ${REPLY_FOOTER} apart. Shorten it to one or two sentences.`,
+      );
+      const unknown = await call(client, 9, "Done.");
+      expect(unknown.isError).toBe(true);
+      expect(text(unknown)).toBe("Comment 9 was not sent to this task: reply only to a comment whose number an automatic answer of attn gave you.");
+      // Another task's comment.
+      const other = await connect(endpoint.issueToken(doingTask("y")));
+      expect((await call(other, 1, "Done.")).isError).toBe(true);
+      expect(replyCalls()).toEqual([]);
+      expect(postedRows(pr)).toEqual([]);
+      await client.close();
+      await other.close();
+    });
+
+    it("says GitHub's message when it refuses the post, and records nothing", async () => {
+      const { pr, client } = await sent();
+      github({ replyFails: "gh: Resource not accessible by integration (HTTP 403)" });
+      const refused = await call(client, 1, "Done.");
+      expect(refused.isError).toBe(true);
+      expect(text(refused)).toBe(replyRefusedText("gh: Resource not accessible by integration (HTTP 403)"));
+      // A comment gone from GitHub: its 404.
+      github();
+      writeFileSync(comments, JSON.stringify({ "acme/widgets#7": [] }));
+      expect(text(await call(client, 2, "Done."))).toBe(replyRefusedText("gh: Parent comment not found (HTTP 404)"));
+      expect(postedRows(pr)).toEqual([]);
+      await client.close();
     });
   });
 

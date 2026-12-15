@@ -238,6 +238,13 @@ function graphql(query: string, variables: Record<string, string | number>, sign
 
 const unexpected = (what: string) => new GhError(`unexpected answer from gh: no ${what}`);
 
+// The owner, repository and number of the pull request at `url`; GhError when it is not one.
+function pullRequestParts(url: string): [string, string, string] {
+  const m = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)$/.exec(url);
+  if (m === null) throw new GhError(`not a GitHub pull request: ${url}`);
+  return [m[1]!, m[2]!, m[3]!];
+}
+
 // The submitted comments of a page: those of a review not yet submitted (PENDING) are visible
 // to their author's token and left out (m11).
 function submitted(nodes: CommentNode[]): ReviewThread["comments"] {
@@ -254,9 +261,7 @@ function submitted(nodes: CommentNode[]): ReviewThread["comments"] {
  * rest of a thread over 100 comments by its own id. Throws GhError as `pullRequestStatus` does.
  */
 export async function reviewThreads(url: string, signal?: AbortSignal): Promise<ReviewThread[]> {
-  const m = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)$/.exec(url);
-  if (m === null) throw new GhError(`not a GitHub pull request: ${url}`);
-  const [, owner, name, number] = m as unknown as [string, string, string, string];
+  const [owner, name, number] = pullRequestParts(url);
   const threads: ReviewThread[] = [];
   let after: string | undefined;
   for (;;) {
@@ -370,5 +375,49 @@ export function failedCheckLog(link: string | undefined, signal?: AbortSignal): 
         reject(new GhError((stderr.trim() || err.message).split("\n")[0]!));
       },
     );
+  });
+}
+
+/** The reply GitHub made of `replyToComment`: its id, its link, its author and when it was written. */
+export interface PostedReply {
+  githubId: number;
+  link: string;
+  author: string;
+  createdAt: string;
+}
+
+/**
+ * Post `body` as a reply in the thread of the comment `commentId` (its `databaseId`, any comment
+ * of the thread) on the pull request at `url`, on a line or on a whole file alike (slice 3 of
+ * main#248, slice 1's Findings): `gh api repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies
+ * -f body=<body>`, `-f` so that the text is never read as a file. The only write to GitHub
+ * besides the merge. Throws GhError with GitHub's message when it refuses.
+ */
+export function replyToComment(url: string, commentId: number, body: string): Promise<PostedReply> {
+  const [owner, name, number] = pullRequestParts(url);
+  const program = env("GH_BIN") || "gh";
+  const args = ["api", `repos/${owner}/${name}/pulls/${number}/comments/${commentId}/replies`, "-f", `body=${body}`];
+  return new Promise((resolve, reject) => {
+    execFile(program, args, { env: { ...process.env, GH_PROMPT_DISABLED: "1" }, timeout: GH_TIMEOUT_MS }, (err, stdout, stderr) => {
+      if (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") return reject(new GhError(`${program} was not found`));
+        const message = stderr.trim() || err.message;
+        return reject(new GhError(message.split("\n")[0]!));
+      }
+      try {
+        const reply = JSON.parse(stdout) as { id?: unknown; html_url?: unknown; user?: { login?: unknown } | null; created_at?: unknown };
+        if (typeof reply.id === "number" && typeof reply.html_url === "string") {
+          return resolve({
+            githubId: reply.id,
+            link: reply.html_url,
+            author: typeof reply.user?.login === "string" ? reply.user.login : "ghost",
+            createdAt: typeof reply.created_at === "string" ? reply.created_at : new Date().toISOString(),
+          });
+        }
+      } catch {
+        // Reported below.
+      }
+      reject(new GhError(`unexpected answer from ${program}: ${stdout.trim().split("\n")[0] ?? ""}`));
+    });
   });
 }

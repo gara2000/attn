@@ -3,7 +3,7 @@
 // lines over the developer's messages; and the reason of a dismissal too long to write inline.
 import { firstLine } from "./notify.js";
 import { attachmentKindName, sizeText, type Attachment } from "../core/index.js";
-import { commitLink, pullRequestName, type ConversationLimit, type LeadEvent, type ToldThread } from "../core/index.js";
+import { commitLink, MAX_REPLY, pullRequestName, REPLY_FOOTER, type ConversationLimit, type LeadEvent, type ToldThread } from "../core/index.js";
 
 /** The line that names an entry's attachments where the entry is given as text: after its body, never showing them. */
 export function attachedLine(attachments: readonly Pick<Attachment, "name" | "kind" | "size">[]): string {
@@ -145,23 +145,33 @@ function threadPlace(thread: ToldThread): string {
   return `${thread.path}, line ${thread.line}${thread.outdated ? " (since changed, outdated)" : ""}`;
 }
 
+// How one comment of a thread is named in the answer: its author and number (what
+// `reply_comment` takes), or attn's own reply, and whether it is new.
+function commentHeading(c: ToldThread["comments"][number]): string {
+  if (c.posted) return "   attn, your reply (earlier in the thread):";
+  return `   ${c.author}, comment ${c.githubId} (${c.isNew ? "new" : "earlier in the thread"}):`;
+}
+
+/** How the agent is told to handle the comments of `reviewCommentsAnswer`, in order (slice 3 of main#248, criterion 5). */
+export const REVIEW_COMMENTS_STEPS = `Handle them in this order:
+1. Assess each new comment before acting: is it relevant to this pull request, and does it ask for a change, ask a question, or neither?
+2. Where a comment is relevant and asks for a change, make the change on the same branch, run the checks and push.
+3. Reply to every new comment with the tool \`reply_comment\`, giving the comment's number shown below, whether you addressed it or not: say what you changed, or answer the question, or say that the comment is irrelevant or that you intentionally do not address it, and why. Reply only with \`reply_comment\`: a reply attn did not post comes back to you as a new comment.
+4. Keep each reply to one or two sentences (at most ${MAX_REPLY} characters); attn adds the line \`${REPLY_FOOTER}\` under it.
+5. Then report again with \`ask\`, naming comment by comment what you did, and any reply GitHub refused.`;
+
 // The answer attn itself gives to a task's open ask when comments were left on the lines
-// and files of its pull request on GitHub (slice 2 of main#248): each thread with a new
-// comment, its earlier comments too. Its first line says the developer did not write it.
-// Interim: slice 3 rewrites it to have the agent reply in each thread.
+// and files of its pull request on GitHub (main#248): each thread with a new comment, its
+// earlier comments too, attn's own replies shown as such, and how to handle and answer them
+// (slice 3). Its first line says the developer did not write it.
 export function reviewCommentsAnswer(url: string, threads: ToldThread[]): string {
   const count = threads.reduce((n, t) => n + t.comments.filter((c) => c.isNew).length, 0);
   const list = threads
-    .map(
-      (thread, i) =>
-        `${i + 1}. ${threadPlace(thread)}:\n${thread.comments
-          .map((c) => `   ${c.author}${c.isNew ? " (new)" : " (earlier in the thread)"}:\n${quoted(c.body)}`)
-          .join("\n")}`,
-    )
+    .map((thread, i) => `${i + 1}. ${threadPlace(thread)}:\n${thread.comments.map((c) => `${commentHeading(c)}\n${quoted(c.body)}`).join("\n")}`)
     .join("\n\n");
   return `${AUTOMATIC_ANSWER_START} ${count === 1 ? "a new comment was" : `${count} new comments were`} left on ${url} on GitHub, on its lines and files.
 
-Handle the new comments as the developer's requests: make the changes they ask for on the same branch and push, or answer what they ask, then report again with \`ask\`.
+${REVIEW_COMMENTS_STEPS}
 
 ${list}`;
 }

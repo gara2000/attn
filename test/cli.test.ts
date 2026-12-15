@@ -3239,7 +3239,7 @@ describe("config", () => {
           "notify.events            ask,failure,dismissal  default\n" +
           "notify.command           the system's notifier  default\n" +
           "ci.nudges                3                      default\n" +
-          "review.comments          off                    default\n" +
+          "review.comments          on                     default\n" +
           "page.conversation-order  newest                 default\n" +
           "permissions              confined               default\n" +
           "permissions.hosts        none added             default\n" +
@@ -3445,7 +3445,7 @@ describe("config", () => {
 
   it("sets, reads, lists and unsets a value for a repository, named in lower case", () => {
     expect(run("config", "set", "model", "opus", "--repo", "Acme/Demo")).toEqual(ok("Set model to opus for repository acme/demo.\n"));
-    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model                    opus                         repository acme/demo\nplan.approval            when-needed                  default\nci.nudges                3                            default\nreview.comments          off                          default\nmerge.checks-time-limit  30                           default\nmerge.method             merge                        default\nworktree.base            the remote's default branch  default\nworktree.setup           none                         default\npermissions              confined                     default\npermissions.hosts        none added                   default\npermissions.read         none added                   default\npermissions.write        none added                   default\npermissions.mcp-servers  none                         default\n"));
+    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model                    opus                         repository acme/demo\nplan.approval            when-needed                  default\nci.nudges                3                            default\nreview.comments          on                           default\nmerge.checks-time-limit  30                           default\nmerge.method             merge                        default\nworktree.base            the remote's default branch  default\nworktree.setup           none                         default\npermissions              confined                     default\npermissions.hosts        none added                   default\npermissions.read         none added                   default\npermissions.write        none added                   default\npermissions.mcp-servers  none                         default\n"));
     expect(run("config", "set", "merge.method", "squash", "--repo", "acme/demo")).toEqual(ok("Set merge.method to squash for repository acme/demo.\n"));
     expect(run("config", "get", "merge.method", "--repo", "acme/demo")).toEqual(ok("squash (repository acme/demo)\n"));
     expect(run("config", "set", "merge.method", "fast", "--repo", "acme/demo")).toEqual(refused("merge.method takes one of: merge, squash, rebase.\n"));

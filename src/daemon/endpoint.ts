@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { isAutomaticAnswer, withAttached } from "./messages.js";
-import { failedCheckLog, GhError, pullRequestStatus } from "./github.js";
+import { failedCheckLog, GhError, pullRequestStatus, replyToComment } from "./github.js";
 import type { DatabaseSync } from "node:sqlite";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -115,6 +115,14 @@ import {
   MAX_TASK_TITLE,
   UnknownTaskTypeError,
   article,
+  MAX_REPLY,
+  NotYourCommentError,
+  recordPostedReply,
+  REPLY_FOOTER,
+  replyBody,
+  ReplyTextError,
+  replyTarget,
+  type ReplyTarget,
 } from "../core/index.js";
 
 export const ASK_DESCRIPTION =
@@ -193,6 +201,18 @@ async function checkLogText(url: string): Promise<string> {
     }
   }
   return parts.join("\n\n");
+}
+
+export const REPLY_COMMENT_DESCRIPTION = `Reply in the thread of a comment left on a line or a file of this task's pull request on GitHub, one attn sent you in an automatic answer: comment is its number as that answer gives it, text your reply, one or two sentences, at most ${MAX_REPLY} characters. Attn posts it under the developer's GitHub login, adds a blank line and the line \`${REPLY_FOOTER}\` under it, and returns the reply's link. Use it for every comment you were sent, addressed or not; never post on GitHub with gh yourself.`;
+
+/** The reply of `reply_comment` once GitHub took the reply. */
+export function replyPostedText(link: string): string {
+  return `Posted: ${link}. Carry on: name it in your report with ask.`;
+}
+
+/** The reply of `reply_comment` when GitHub refused the post: nothing was recorded. */
+export function replyRefusedText(message: string): string {
+  return `GitHub refused the reply, so nothing was posted: ${message}. Name it in your report with ask.`;
 }
 
 export const PULL_REQUEST_RECORDED =
@@ -1014,6 +1034,33 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
       };
     },
   );
+  server.registerTool(
+    "reply_comment",
+    {
+      description: REPLY_COMMENT_DESCRIPTION,
+      inputSchema: z.object({ comment: z.number().int(), text: z.string() }).strict(),
+    },
+    async ({ comment, text }) => {
+      let body: string;
+      let target: ReplyTarget;
+      try {
+        body = replyBody(text);
+        target = replyTarget(db, taskId, comment);
+      } catch (err) {
+        if (!(err instanceof ReplyTextError || err instanceof NotYourCommentError)) throw err;
+        return { content: [{ type: "text", text: err.message }], isError: true };
+      }
+      let posted: Awaited<ReturnType<typeof replyToComment>>;
+      try {
+        posted = await replyToComment(target.url, target.githubId, body);
+      } catch (err) {
+        if (!(err instanceof GhError)) throw err;
+        return { content: [{ type: "text", text: replyRefusedText(err.message) }], isError: true };
+      }
+      recordPostedReply(db, target, { githubId: posted.githubId, author: posted.author, body, createdAt: posted.createdAt });
+      return { content: [{ type: "text", text: replyPostedText(posted.link) }] };
+    },
+  );
   return server;
 }
 
@@ -1021,7 +1068,7 @@ function reply(res: ServerResponse, status: number, message: string, headers = {
   res.writeHead(status, { "Content-Type": "text/plain", ...headers }).end(`${message}\n`);
 }
 
-// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`, `triage_list`, `triage_read`, `triage_seen`, `task_list`, `task_read`, `edit_task`, `ready_task`, `close_task`, `note`, `answer_task`, `pass_to_developer`, `check_log`, `doc_edit`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
+// Serve the agent tools (`ask`, `pull_request`, `doc_write`, `doc_read`, `doc_list`, `create_task`, `file_triage`, `triage_list`, `triage_read`, `triage_seen`, `task_list`, `task_read`, `edit_task`, `ready_task`, `close_task`, `note`, `answer_task`, `pass_to_developer`, `check_log`, `doc_edit`, `reply_comment`) over MCP's streamable HTTP transport, stateless, at POST /mcp.
 export async function startToolEndpoint(
   db: DatabaseSync,
   options: ToolEndpointOptions = {},

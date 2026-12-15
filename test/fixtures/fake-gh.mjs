@@ -80,7 +80,70 @@ if (args[0] === "run" && args[1] === "view") {
 //    "subjectType": "LINE" | "FILE", "comments": [{"databaseId": 1, "author": {"login": "alice"}, "body": "…",
 //    "createdAt": "…", "state": "SUBMITTED" | "PENDING"}]}
 // paged by pageSize, threads and a thread's comments alike, the cursor being the next index.
-// An absent key or file answers no thread. Any other `gh api` call fails: the daemon writes nothing to GitHub.
+// An absent key or file answers no thread.
+//
+// A reply in a thread (src/daemon/github.ts, replyToComment, slice 3 of main#248):
+// `api repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -f body=<text>`, answered as GitHub
+// did when tried by slice 1 (task 249): the thread of `<owner>/<repo>#<n>` holding comment <id>
+// in FAKE_GH_COMMENTS gets the reply appended (written back to the file, so that the next read
+// sees it, under FAKE_GH_LOGIN, default alice: the developer's own login), and the reply is
+// printed: {id, in_reply_to_id: <the thread's first comment>, html_url, user: {login}, created_at},
+// its id one more than the file's highest. Refused as GitHub refuses (a line on stderr, exit 1):
+// an unknown <id> (404), an empty body (422), or every reply when the file has "replyFails": "<line>".
+// Any other `gh api` call fails: the daemon writes nothing else to GitHub.
+if (args[0] === "api" && /^repos\/[^/]+\/[^/]+\/pulls\/\d+\/comments\/\d+\/replies$/.test(args[1] ?? "")) {
+  const [, owner, repo, , number, , id] = args[1].split("/");
+  const body = args[2] === "-f" && args[3]?.startsWith("body=") && args.length === 4 ? args[3].slice("body=".length) : undefined;
+  if (body === undefined) {
+    process.stderr.write("fake gh: unexpected reply call\n");
+    process.exit(1);
+  }
+  let file = {};
+  try {
+    file = JSON.parse(readFileSync(process.env.FAKE_GH_COMMENTS, "utf8"));
+  } catch {
+    // No file: no comment to reply to.
+  }
+  if (typeof file.replyFails === "string") {
+    process.stderr.write(`${file.replyFails}\n`);
+    process.exit(1);
+  }
+  const threads = Array.isArray(file[`${owner}/${repo}#${number}`]) ? file[`${owner}/${repo}#${number}`] : [];
+  const thread = threads.find((t) => (t.comments ?? []).some((c) => c.databaseId === Number(id)));
+  if (thread === undefined) {
+    process.stderr.write("gh: Parent comment not found (HTTP 404)\n");
+    process.exit(1);
+  }
+  if (body === "") {
+    process.stderr.write("gh: Validation Failed (HTTP 422)\n");
+    process.exit(1);
+  }
+  const ids = Object.values(file)
+    .filter(Array.isArray)
+    .flat()
+    .flatMap((t) => (t.comments ?? []).map((c) => c.databaseId));
+  const reply = {
+    databaseId: Math.max(0, ...ids) + 1,
+    author: { login: process.env.FAKE_GH_LOGIN ?? "alice" },
+    body,
+    createdAt: new Date().toISOString(),
+    state: "SUBMITTED",
+  };
+  thread.comments.push(reply);
+  writeFileSync(process.env.FAKE_GH_COMMENTS, JSON.stringify(file));
+  process.stdout.write(
+    JSON.stringify({
+      id: reply.databaseId,
+      in_reply_to_id: thread.comments[0].databaseId,
+      html_url: `https://github.com/${owner}/${repo}/pull/${number}#discussion_r${reply.databaseId}`,
+      path: thread.path,
+      line: thread.line,
+      user: { login: reply.author.login },
+      created_at: reply.createdAt,
+    }) + "\n",
+  );
+  process.exit(0);
+}
 if (args[0] === "api") {
   const vars = {};
   for (let i = 1; i < args.length - 1; i++) {
