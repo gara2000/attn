@@ -112,6 +112,7 @@ import {
   UnknownPriorityError,
   checkPriority,
   priorityLabel,
+  priorityRank,
   type Priority,
   TaskAlreadyInProjectError,
   TaskDoingError,
@@ -212,11 +213,13 @@ const USAGE = `Usage:
                                   --title names it on the board and in lists
                                   (one line, at most ${MAX_TASK_TITLE} characters); default:
                                   the first line of its description, cut
-  attn task list [--all] [--project <name>]
+  attn task list [--all] [--project <name>] [--min-priority <level>] [--sort priority]
                                   List open tasks of every active project, shown
                                   as <project>#<number> (--all: closed tasks and
                                   archived projects too; --project: that
-                                  project's only)
+                                  project's only; --min-priority: that
+                                  priority and above only; --sort priority:
+                                  highest first, then oldest)
   attn task show <task-id>      Show a task: its details, full description, and
                                   its conversation: every ask with its answer,
                                   your messages, and the agent's notes
@@ -404,7 +407,7 @@ const DOC_USAGE = `Usage:
 `;
 const TASK_USAGE = `Usage:
   attn task create [--backlog | --ready] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] [--priority <level>] "<description>" | --file <path>
-  attn task list [--all] [--project <name>]
+  attn task list [--all] [--project <name>] [--min-priority <level>] [--sort priority]
   attn task show <task-id>
   attn task tell <task-id> [--now] "<text>" | --file <path>
   attn task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
@@ -1069,6 +1072,8 @@ async function main(argv: string[]): Promise<number> {
   let noDependsOn: boolean;
   let typeOption: string | undefined;
   let priorityOption: string | undefined;
+  let minPriorityOption: string | undefined;
+  let sortOption: string | undefined;
   let noTitle: boolean;
   let now: boolean;
   let skipChecks: boolean;
@@ -1111,6 +1116,8 @@ async function main(argv: string[]): Promise<number> {
         "no-depends-on": { type: "boolean" },
         type: { type: "string" },
         priority: { type: "string" },
+        "min-priority": { type: "string" },
+        sort: { type: "string" },
         "no-title": { type: "boolean" },
         pr: { type: "string" },
         "skip-checks": { type: "boolean" },
@@ -1151,6 +1158,8 @@ async function main(argv: string[]): Promise<number> {
     noDependsOn = parsed.values["no-depends-on"] === true;
     typeOption = parsed.values.type;
     priorityOption = parsed.values.priority;
+    minPriorityOption = parsed.values["min-priority"];
+    sortOption = parsed.values.sort;
     noTitle = parsed.values["no-title"] === true;
     now = parsed.values.now === true;
     prOption = parsed.values.pr;
@@ -1279,7 +1288,21 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "task list") {
     if (rest.length > 0) {
-      process.stderr.write("Usage: attn task list [--all] [--project <name>]\n");
+      process.stderr.write("Usage: attn task list [--all] [--project <name>] [--min-priority <level>] [--sort priority]\n");
+      return 1;
+    }
+    let minPriority: Priority | undefined;
+    if (minPriorityOption !== undefined) {
+      try {
+        minPriority = checkPriority(minPriorityOption);
+      } catch (err) {
+        if (!(err instanceof UnknownPriorityError)) throw err;
+        process.stderr.write(`${err.message}\n`);
+        return 1;
+      }
+    }
+    if (sortOption !== undefined && sortOption !== "priority") {
+      process.stderr.write(`"${sortOption}" is not a way to sort tasks: it is priority.\n`);
       return 1;
     }
     const db = openDatabase();
@@ -1297,11 +1320,15 @@ async function main(argv: string[]): Promise<number> {
       withLead = tasksWithLead(db);
       leading = leadsWaiting(db);
       tasks = listTasks(db, { all, project });
+      const floor = minPriority === undefined ? 0 : priorityRank(minPriority);
+      tasks = tasks.filter((t) => priorityRank(t.priority) >= floor);
+      // Highest first; the sort is stable and the list comes in id order, so ties keep the lowest id first.
+      if (sortOption === "priority") tasks = [...tasks].sort((a, b) => priorityRank(b.priority) - priorityRank(a.priority) || a.id - b.id);
       seen = triageSeenCounts(db);
       held = listHeld(db);
       const variables = daemonVariables();
       for (const t of tasks) if (taskPermissions(db, t, variables).level === "full") full.add(t.id);
-      anyClosed = !all && tasks.length === 0 && listTasks(db, { all: true, project }).length > 0;
+      anyClosed = !all && tasks.length === 0 && listTasks(db, { all: true, project }).some((t) => priorityRank(t.priority) >= floor);
       for (const t of tasks) {
         if (t.createdBy !== null && !creators.has(t.createdBy)) creators.set(t.createdBy, label(getTask(db, t.createdBy)));
       }
@@ -1313,7 +1340,7 @@ async function main(argv: string[]): Promise<number> {
       db.close();
     }
     if (tasks.length === 0) {
-      process.stdout.write(all ? "No tasks.\n" : "No open tasks.\n");
+      process.stdout.write(minPriority !== undefined ? "No task matches.\n" : all ? "No tasks.\n" : "No open tasks.\n");
       if (anyClosed) process.stdout.write('Use "attn task list --all" to see closed tasks.\n');
       return 0;
     }

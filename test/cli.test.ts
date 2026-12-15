@@ -1373,6 +1373,55 @@ describe("cli", () => {
       expect(run("task", "edit", "2", "--priority", "high")).toMatchObject({ err: "Task 2 is already closed (dropped).\n", code: 1 });
     });
 
+    it("narrows task list to a priority and above, and sorts it highest first", () => {
+      const dir = join(home, "pl");
+      mkdirSync(dir);
+      const make = (...args: string[]) => runIn(dir, "task", "create", "--backlog", "--type", "investigator", ...args);
+      for (const [level, title] of [["low", "Low"], ["medium", "Medium"], ["highest", "Highest"], ["high", "High"], ["high", "High2"]]) {
+        expect(make("--priority", level!, "--title", title!, "x").code).toBe(0);
+      }
+      const titles = (...args: string[]) => run("task", "list", ...args).out.trimEnd().split("\n").map((l) => l.replace(/^.*\] /, ""));
+      expect(titles()).toEqual(["Low", "Medium", "Highest", "High", "High2"]);
+      expect(titles("--sort", "priority")).toEqual(["Highest", "High", "High2", "Medium", "Low"]);
+      expect(titles("--min-priority", "high")).toEqual(["Highest", "High", "High2"]);
+      expect(titles("--min-priority", "medium", "--sort", "priority")).toEqual(["Highest", "High", "High2", "Medium"]);
+      expect(titles("--min-priority", "lowest", "--all", "--project", "default")).toEqual(["Low", "Medium", "Highest", "High", "High2"]);
+      const five = "is not a priority: it is one of highest, high, medium, low, lowest.\n";
+      expect(run("task", "list", "--min-priority", "urgent")).toMatchObject({ out: "", err: `"urgent" ${five}`, code: 1 });
+      expect(run("task", "list", "--sort", "created")).toMatchObject({ out: "", err: '"created" is not a way to sort tasks: it is priority.\n', code: 1 });
+      expect(run("task", "close", "3", "--drop").code).toBe(0);
+      expect(run("task", "close", "4", "--drop").code).toBe(0);
+      expect(run("task", "close", "5", "--drop").code).toBe(0);
+      // No open task is High or above, but closed ones are: the message and the hint to use --all.
+      expect(run("task", "list", "--min-priority", "high")).toMatchObject({ out: 'No task matches.\nUse "attn task list --all" to see closed tasks.\n', code: 0 });
+      expect(titles("--min-priority", "high", "--all")).toEqual(["Highest", "High", "High2"]);
+      // --sort alone leaves no task out: the plain messages stay.
+      expect(run("task", "list", "--sort", "priority").out.trim().split("\n")).toEqual(expect.arrayContaining([expect.stringContaining("Medium")]));
+      expect(run("task", "close", "1", "--drop").code).toBe(0);
+      expect(run("task", "close", "2", "--drop").code).toBe(0);
+      expect(run("task", "list", "--sort", "priority")).toMatchObject({ out: 'No open tasks.\nUse "attn task list --all" to see closed tasks.\n', code: 0 });
+      expect(run("task", "list", "--min-priority", "lowest")).toMatchObject({ out: 'No task matches.\nUse "attn task list --all" to see closed tasks.\n', code: 0 });
+    });
+
+    it("combines task list --min-priority and --sort with --project and --all", () => {
+      const dir = join(home, "pp");
+      mkdirSync(dir);
+      expect(run("project", "add", "other").code).toBe(0);
+      const make = (project: string, level: string, title: string) =>
+        runIn(dir, "task", "create", "--backlog", "--type", "investigator", "--project", project, "--priority", level, "--title", title, "x");
+      for (const [project, level, title] of [["default", "low", "dLow"], ["other", "high", "oHigh"], ["default", "highest", "dHighest"], ["other", "low", "oLow"], ["default", "high", "dHigh"], ["other", "highest", "oHighest"]]) {
+        expect(make(project!, level!, title!).code).toBe(0);
+      }
+      const titles = (...args: string[]) => run("task", "list", ...args).out.trimEnd().split("\n").map((l) => l.replace(/^.*\] /, ""));
+      expect(titles("--project", "other", "--min-priority", "high")).toEqual(["oHigh", "oHighest"]);
+      expect(titles("--project", "other", "--sort", "priority")).toEqual(["oHighest", "oHigh", "oLow"]);
+      expect(titles("--project", "default", "--min-priority", "high", "--sort", "priority")).toEqual(["dHighest", "dHigh"]);
+      expect(run("task", "close", "3", "--drop").code).toBe(0);
+      expect(titles("--project", "default", "--all", "--min-priority", "high", "--sort", "priority")).toEqual(["dHighest", "dHigh"]);
+      expect(titles("--project", "default", "--min-priority", "high", "--sort", "priority")).toEqual(["dHigh"]);
+      expect(titles("--all", "--sort", "priority")).toEqual(["dHighest", "oHighest", "oHigh", "dHigh", "dLow", "oLow"]);
+    });
+
     it("starts a task where task.start says, unless --backlog or --ready says otherwise, and refuses both", () => {
       const dir = join(home, "w");
       mkdirSync(dir);

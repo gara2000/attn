@@ -3499,11 +3499,27 @@ describe("daemon and pull requests", () => {
       github({ [ONE]: "OPEN" });
       writeFileSync(commentsFile, JSON.stringify({ [KEY]: { fails: "HTTP 502: Bad Gateway" } }));
       await handedBack(ONE);
-      await until(says("Comments on pull requests are not being read: HTTP 502: Bad Gateway"), "the failure to be said");
+      await until(says("Comments on acme/widgets#1 are not being read: HTTP 502: Bad Gateway"), "the failure to be said");
       await rounds(10);
       expect(said("are not being read")).toHaveLength(1);
       threads();
-      await until(says("Comments on pull requests are being read again"), "the reads to come back");
+      await until(says("Comments on acme/widgets#1 are being read again"), "the reads to come back");
+    });
+
+    it("says a pull request's failure once while another's comments are read, and its recovery once", async () => {
+      on();
+      github({ [ONE]: "OPEN", [TWO]: "OPEN" });
+      writeFileSync(commentsFile, JSON.stringify({ [KEY]: { fails: "HTTP 502: Bad Gateway" }, "acme/widgets#2": [] }));
+      await handedBack(ONE, TWO);
+      await until(says("Comments on acme/widgets#1 are not being read: HTTP 502: Bad Gateway"), "the failure to be said");
+      await rounds(10);
+      expect(said("not being read")).toHaveLength(1);
+      expect(said("being read again")).toHaveLength(0);
+      writeFileSync(commentsFile, JSON.stringify({ [KEY]: [], "acme/widgets#2": [] }));
+      await until(says("Comments on acme/widgets#1 are being read again"), "the reads to come back");
+      await rounds(10);
+      expect(said("not being read")).toHaveLength(1);
+      expect(said("being read again")).toHaveLength(1);
     });
   });
 });

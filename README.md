@@ -254,6 +254,10 @@ Every task has a priority: highest, high, medium (the default), low or lowest.
 Give it with `--priority` when you create a task, and change it on an open task in any state (a running agent is not told).
 `task show` always names it, and `task list` marks the tasks that are not Medium.
 What waits for you, on the Attention screen and in `attn ask list`, is ordered by its task's priority, highest first, then oldest first; the Attention screen marks the rows whose task is not Medium.
+`task list --min-priority <level>` keeps that level and above, so `--min-priority high` shows High and Highest.
+`task list --sort priority` puts the highest first, then the oldest; without it the list stays in the order the tasks were created.
+The two options combine with each other, `--all` and `--project`, and when they leave no task the message says `No task matches.`
+When more tasks wait than agents may run, the daemon takes the higher priority first: among answered tasks, among retried ones and among tasks never started, in that order of groups as before.
 
 ```bash
 attn task create --type builder --priority high "Fix the login redirect"
@@ -1304,7 +1308,7 @@ With `review.comments` on (the default; `attn config set review.comments off`, o
 - Sending comments withdraws the task's approval, as a message does.
   When a check failed too at the same round, the comments go first and the CI nudge comes at the agent's next ask.
 - The daemon logs `Task 4: 2 comments on <url> sent to its agent (ask 4-3)`.
-  If `gh` fails, it says `Comments on pull requests are not being read: …` once, and keeps checking the pull request.
+  If `gh` fails for a pull request, it says `Comments on <owner>/<repo>#<n> are not being read: …` once for that pull request, and keeps checking it.
 - The answer asks the agent to assess each new comment first, change the code and push where a comment is relevant and asks for a change, reply to every comment, addressed or not, and then hand back naming, comment by comment, what it did.
 - The agent replies with its tool `reply_comment` (the comment's number, which the answer gives, and one or two sentences).
   The daemon posts the reply in the comment's thread on GitHub, under your login, with a blank line and the line `🤖 AI generated` under it.
