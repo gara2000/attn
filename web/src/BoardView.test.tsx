@@ -20,7 +20,7 @@ const card = (id: number, state: TaskCard["state"], more: Partial<TaskCard> = {}
   title: `Task ${id}`,
   folder: "work",
   model: null, modelUsed: null, modelFrom: null,
-  stateSince: ago(5),
+  priority: "medium", stateSince: ago(5),
   triage: false, type: "builder",
   filedBy: null, seen: 0,
   heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",

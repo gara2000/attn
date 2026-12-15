@@ -41,7 +41,7 @@ beforeEach(() => {
         title: body.description,
         folder: null,
         model: null, modelUsed: null, modelFrom: null,
-        stateSince: new Date().toISOString(),
+        priority: "medium", stateSince: new Date().toISOString(),
         triage: false, type: "builder",
         filedBy: null, seen: 0,
         heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
@@ -132,11 +132,26 @@ describe("the New task form", () => {
     expect(posts).toEqual([
       {
         path: "/api/tasks",
-        body: { description: "# Ask me a colour\n\nThen tell me which I chose", dir: "/tmp/C6", project: "demo", type: "builder", state: "ready" },
+        body: { description: "# Ask me a colour\n\nThen tell me which I chose", dir: "/tmp/C6", project: "demo", type: "builder", priority: "medium", state: "ready" },
       },
     ]);
     const ready = await screen.findByRole("region", { name: "Ready" });
     expect(within(ready).getByText("demo#1")).toBeTruthy();
+  });
+
+  it("offers the five levels, Medium chosen, and sends the level chosen", async () => {
+    renderBoard("/?project=demo");
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    const priority = field("Priority") as unknown as HTMLSelectElement;
+    expect(priority.value).toBe("medium");
+    expect([...priority.options].map((o) => o.textContent)).toEqual(["Highest", "High", "Medium", "Low", "Lowest"]);
+    type("Description (Markdown)", "Go");
+    type("Directory", "/tmp/C6");
+    await chooseType();
+    type("Priority", "high");
+    fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect((posts[0]!.body as { priority: string }).priority).toBe("high");
   });
 
   it("sends the title when one is typed, trimmed", async () => {
@@ -155,6 +170,7 @@ describe("the New task form", () => {
       dir: "/tmp/C6",
       project: "demo",
       type: "builder",
+      priority: "medium",
       state: "ready",
     });
   });
@@ -169,7 +185,7 @@ describe("the New task form", () => {
     fireEvent.click(within(form()).getByLabelText("Backlog"));
     fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
     await waitFor(() => expect(posts).toHaveLength(1));
-    expect(posts[0]!.body).toEqual({ description: "Go", dir: "/tmp/C6", project: "demo", model: "haiku", type: "builder", state: "backlog" });
+    expect(posts[0]!.body).toEqual({ description: "Go", dir: "/tmp/C6", project: "demo", model: "haiku", type: "builder", priority: "medium", state: "backlog" });
   });
 
   it("starts in Backlog when the user's task.start says so, and sends what is chosen", async () => {
@@ -219,7 +235,7 @@ describe("the New task form", () => {
     type("Type", "builder");
     fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
     await waitFor(() => expect(posts).toHaveLength(1));
-    expect(posts[0]!.body).toEqual({ description: "Go", dir: "/tmp/C6", project: "demo", type: "builder", state: "ready" });
+    expect(posts[0]!.body).toEqual({ description: "Go", dir: "/tmp/C6", project: "demo", type: "builder", priority: "medium", state: "ready" });
   });
 
   it("sends the tasks it depends on, as typed, when there are any", async () => {
@@ -237,7 +253,7 @@ describe("the New task form", () => {
   it("suggests tasks of the form's project first for what it depends on, and sends the one taken", async () => {
     const card = (id: number, project: string): TaskCard => ({
       id, project, state: "doing", title: `Task ${id}`, folder: null, model: null, modelUsed: null, modelFrom: null,
-      stateSince: new Date().toISOString(), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
+      priority: "medium", stateSince: new Date().toISOString(), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
     });
     tasks = [card(1, "default"), card(10, "demo"), card(11, "default"), card(12, "demo")];
     renderBoard("/?project=demo");

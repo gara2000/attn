@@ -2,7 +2,7 @@
 // never through a shell, and asynchronously, so a slow answer does not hold up
 // the agent tool endpoint. ATTN_GH_BIN names a program to run instead of `gh`.
 import { execFile } from "node:child_process";
-import type { PullRequestState } from "../core/index.js";
+import type { PullRequestState, ReviewThread } from "../core/index.js";
 import { env } from "../core/env.js";
 import type { MergeMethod } from "../core/settings.js";
 
@@ -174,6 +174,130 @@ export function pullRequestStatus(url: string, signal?: AbortSignal): Promise<Pu
   });
 }
 
+// The comments on a pull request's lines and files: its review threads (slice 1's
+// Findings, task 249), read through GraphQL, which alone says whether a thread is resolved
+// and costs 1 point of 5000 an hour. Conversation comments and reviews' summaries are not in
+// them. Each page is one call, the cursor passed by the function itself.
+const THREAD_FIELDS = `id isResolved isOutdated path line originalLine subjectType`;
+const COMMENT_FIELDS = `databaseId author{login} body createdAt state`;
+const THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:String){
+  repository(owner:$owner,name:$name){pullRequest(number:$number){
+    reviewThreads(first:100,after:$after){
+      pageInfo{hasNextPage endCursor}
+      nodes{${THREAD_FIELDS}
+        comments(first:100){pageInfo{hasNextPage endCursor} nodes{${COMMENT_FIELDS}}}}}}}}`;
+const THREAD_COMMENTS_QUERY = `query($id:ID!,$after:String){
+  node(id:$id){...on PullRequestReviewThread{
+    comments(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{${COMMENT_FIELDS}}}}}}`;
+
+interface Page<T> {
+  pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+  nodes?: T[];
+}
+interface CommentNode {
+  databaseId?: number;
+  author?: { login?: string } | null;
+  body?: string;
+  createdAt?: string;
+  state?: string;
+}
+interface ThreadNode {
+  id?: string;
+  isResolved?: boolean;
+  isOutdated?: boolean;
+  path?: string;
+  line?: number | null;
+  originalLine?: number | null;
+  subjectType?: string;
+  comments?: Page<CommentNode>;
+}
+
+// Run `gh api graphql` with `variables` (-F: numbers typed, strings as they are) and give its `data`.
+function graphql(query: string, variables: Record<string, string | number>, signal?: AbortSignal): Promise<unknown> {
+  const program = env("GH_BIN") || "gh";
+  const args = ["api", "graphql"];
+  for (const [name, value] of Object.entries(variables)) args.push(typeof value === "number" ? "-F" : "-f", `${name}=${value}`);
+  args.push("-f", `query=${query}`);
+  return new Promise((resolve, reject) => {
+    execFile(program, args, { env: { ...process.env, GH_PROMPT_DISABLED: "1" }, timeout: GH_TIMEOUT_MS, signal, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") return reject(new GhError(`${program} was not found`));
+        const message = stderr.trim() || err.message;
+        return reject(new GhError(message.split("\n")[0]!));
+      }
+      try {
+        const parsed = JSON.parse(stdout) as { data?: unknown };
+        if (parsed.data !== undefined && parsed.data !== null) return resolve(parsed.data);
+      } catch {
+        // Reported below.
+      }
+      reject(new GhError(`unexpected answer from ${program}: ${stdout.trim().split("\n")[0] ?? ""}`));
+    });
+  });
+}
+
+const unexpected = (what: string) => new GhError(`unexpected answer from gh: no ${what}`);
+
+// The owner, repository and number of the pull request at `url`; GhError when it is not one.
+function pullRequestParts(url: string): [string, string, string] {
+  const m = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)$/.exec(url);
+  if (m === null) throw new GhError(`not a GitHub pull request: ${url}`);
+  return [m[1]!, m[2]!, m[3]!];
+}
+
+// The submitted comments of a page: those of a review not yet submitted (PENDING) are visible
+// to their author's token and left out (m11).
+function submitted(nodes: CommentNode[]): ReviewThread["comments"] {
+  return nodes.flatMap((c) =>
+    c.state === "PENDING" || typeof c.databaseId !== "number"
+      ? []
+      : [{ githubId: c.databaseId, author: c.author?.login ?? "ghost", body: c.body ?? "", createdAt: c.createdAt ?? "" }],
+  );
+}
+
+/**
+ * The review threads of the pull request at `url`, each with its submitted comments, oldest
+ * first; a thread holding none is left out. Every page is read: threads 100 at a time, and the
+ * rest of a thread over 100 comments by its own id. Throws GhError as `pullRequestStatus` does.
+ */
+export async function reviewThreads(url: string, signal?: AbortSignal): Promise<ReviewThread[]> {
+  const [owner, name, number] = pullRequestParts(url);
+  const threads: ReviewThread[] = [];
+  let after: string | undefined;
+  for (;;) {
+    const data = (await graphql(THREADS_QUERY, { owner, name, number: Number(number), ...(after === undefined ? {} : { after }) }, signal)) as {
+      repository?: { pullRequest?: { reviewThreads?: Page<ThreadNode> } | null } | null;
+    };
+    const page = data.repository?.pullRequest?.reviewThreads;
+    if (page?.nodes === undefined) throw unexpected("review threads");
+    for (const node of page.nodes) {
+      if (typeof node.id !== "string") throw unexpected("thread id");
+      const comments = submitted(node.comments?.nodes ?? []);
+      let more = node.comments?.pageInfo;
+      while (more?.hasNextPage === true && typeof more.endCursor === "string") {
+        const rest = (await graphql(THREAD_COMMENTS_QUERY, { id: node.id, after: more.endCursor }, signal)) as {
+          node?: { comments?: Page<CommentNode> } | null;
+        };
+        if (rest.node?.comments?.nodes === undefined) throw unexpected("thread comments");
+        comments.push(...submitted(rest.node.comments.nodes));
+        more = rest.node.comments.pageInfo;
+      }
+      if (comments.length === 0) continue;
+      const file = node.subjectType === "FILE";
+      threads.push({
+        id: node.id,
+        resolved: node.isResolved === true,
+        outdated: node.isOutdated === true,
+        path: node.path ?? "",
+        line: file ? null : (node.line ?? node.originalLine ?? null),
+        comments,
+      });
+    }
+    if (page.pageInfo?.hasNextPage !== true || typeof page.pageInfo.endCursor !== "string") return threads;
+    after = page.pageInfo.endCursor;
+  }
+}
+
 /**
  * Whether `gh` is there and logged in, by `gh auth status` (exit status non-zero when logged out):
  * "missing" when the program is not found, "logged-out", or "ok". Throws GhError when gh does not
@@ -251,5 +375,49 @@ export function failedCheckLog(link: string | undefined, signal?: AbortSignal): 
         reject(new GhError((stderr.trim() || err.message).split("\n")[0]!));
       },
     );
+  });
+}
+
+/** The reply GitHub made of `replyToComment`: its id, its link, its author and when it was written. */
+export interface PostedReply {
+  githubId: number;
+  link: string;
+  author: string;
+  createdAt: string;
+}
+
+/**
+ * Post `body` as a reply in the thread of the comment `commentId` (its `databaseId`, any comment
+ * of the thread) on the pull request at `url`, on a line or on a whole file alike (slice 3 of
+ * main#248, slice 1's Findings): `gh api repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies
+ * -f body=<body>`, `-f` so that the text is never read as a file. The only write to GitHub
+ * besides the merge. Throws GhError with GitHub's message when it refuses.
+ */
+export function replyToComment(url: string, commentId: number, body: string): Promise<PostedReply> {
+  const [owner, name, number] = pullRequestParts(url);
+  const program = env("GH_BIN") || "gh";
+  const args = ["api", `repos/${owner}/${name}/pulls/${number}/comments/${commentId}/replies`, "-f", `body=${body}`];
+  return new Promise((resolve, reject) => {
+    execFile(program, args, { env: { ...process.env, GH_PROMPT_DISABLED: "1" }, timeout: GH_TIMEOUT_MS }, (err, stdout, stderr) => {
+      if (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") return reject(new GhError(`${program} was not found`));
+        const message = stderr.trim() || err.message;
+        return reject(new GhError(message.split("\n")[0]!));
+      }
+      try {
+        const reply = JSON.parse(stdout) as { id?: unknown; html_url?: unknown; user?: { login?: unknown } | null; created_at?: unknown };
+        if (typeof reply.id === "number" && typeof reply.html_url === "string") {
+          return resolve({
+            githubId: reply.id,
+            link: reply.html_url,
+            author: typeof reply.user?.login === "string" ? reply.user.login : "ghost",
+            createdAt: typeof reply.created_at === "string" ? reply.created_at : new Date().toISOString(),
+          });
+        }
+      } catch {
+        // Reported below.
+      }
+      reject(new GhError(`unexpected answer from ${program}: ${stdout.trim().split("\n")[0] ?? ""}`));
+    });
   });
 }

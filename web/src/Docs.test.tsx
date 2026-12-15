@@ -64,7 +64,7 @@ const task = (): TaskDetail => ({
   id: 12,
   project: "demo",
   state: "ready",
-  stateSince: minutesAgo(5),
+  priority: "medium", stateSince: minutesAgo(5),
   triage: false, type: "builder",
   filedBy: null, seen: 0,
   dependsOn: [], neededBy: [], heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slices: [], situation: "notRunning", conversation: [],
