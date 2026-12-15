@@ -122,6 +122,7 @@ The daemon owns:
   - `check_log` (the failed checks of the calling task's open pull requests, each with its failed log, fetched by the daemon with `gh` through `src/daemon/github.ts` and cut to its end; a confined agent cannot reach the logs' host)
 - The per-run tokens.
   Each keeps where its run works (`RunPlace`: the directory the agent starts in, and the worktree's root or the task's directory), from which `ask` and `note` read the files an agent attaches (`readAttachments`), by their real paths, refusing one outside it: the daemon is not confined, so this check is what keeps an agent from having attn copy a file it may not read.
+  A file inside attn's home is refused unless the root is in it (the run's own worktree), so that a task whose directory holds the home sees none of the store; the file is opened without blocking and, after the open, proved by its device and inode to be the one a real path inside names.
 - The wake of a lead that waits for its slices, on each poll: its `waiting` ask is answered by the daemon itself with the events of its slices, as the CI nudge answers an ask.
   An ask that is with its lead, and a lead's `waiting` ask, send no notification; an ask passed on does.
 - Each task's git worktree (created, reused, removed), on its own branch (deleted after the worktree) or, for a type that hands back a doc, detached with no branch and removed with whatever is in it.

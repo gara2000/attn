@@ -2,9 +2,10 @@
 // media-support#128): what the core keeps and refuses for an agent, and the `ask` and
 // `note` tools reading files from inside the run's working directory, and nowhere else.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import type { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -28,6 +29,7 @@ import {
   ATTACHMENTS_DESCRIPTION,
   NO_PLACE_FOR_ATTACHMENTS,
   NOTE_RECORDED,
+  readAttachments,
   startToolEndpoint,
   type RunPlace,
   type ToolEndpoint,
@@ -203,7 +205,7 @@ describe("the ask and note tools", () => {
     const c = await connect(id, { cwd: app, root: work });
     expect((await call(c, "note", { text: "both", attachments: ["shot.png", "../../top.png"] })).isError).toBe(false);
     const refused = await call(c, "note", { text: "out", attachments: ["../../../outside.png"] });
-    expect(refused).toEqual({ text: `../../../outside.png is outside the working directory ${work}. Nothing was recorded.`, isError: true });
+    expect(refused).toEqual({ text: `../../../outside.png is not a file inside the working directory ${work}. Nothing was recorded.`, isError: true });
     expect(rows()).toHaveLength(2);
   });
 
@@ -228,22 +230,28 @@ describe("the ask and note tools", () => {
     mkdirSync(join(work, "folder"));
     symlinkSync(join(home, "outside.png"), join(work, "escape.png"));
     symlinkSync(home, join(work, "up"));
+    // A link inside to a file outside that does not exist: the same answer as one that does.
+    symlinkSync(join(home, "nothing-here.png"), join(work, "dangling.png"));
+    // A named pipe: opening it for reading would wait for a writer, and the daemon with it.
+    execFileSync("mkfifo", [join(work, "pipe.png")]);
     const c = await connect(id, { cwd: work, root: work });
     const cases: [string[], string][] = [
-      [["../outside.png"], `../outside.png is outside the working directory ${work}.`],
-      [[join(home, "outside.png")], `${join(home, "outside.png")} is outside the working directory ${work}.`],
-      [[join(sibling, "x.png")], `${join(sibling, "x.png")} is outside the working directory ${work}.`],
-      [["../task-246/x.png"], `../task-246/x.png is outside the working directory ${work}.`],
-      [["escape.png"], `escape.png is outside the working directory ${work}.`],
-      [["up/outside.png"], `up/outside.png is outside the working directory ${work}.`],
-      [["../nowhere.png"], `../nowhere.png is outside the working directory ${work}.`],
-      [["missing.png"], "missing.png was not found."],
+      [["../outside.png"], `../outside.png is not a file inside the working directory ${work}.`],
+      [[join(home, "outside.png")], `${join(home, "outside.png")} is not a file inside the working directory ${work}.`],
+      [[join(sibling, "x.png")], `${join(sibling, "x.png")} is not a file inside the working directory ${work}.`],
+      [["../task-246/x.png"], `../task-246/x.png is not a file inside the working directory ${work}.`],
+      [["escape.png"], `escape.png is not a file inside the working directory ${work}.`],
+      [["up/outside.png"], `up/outside.png is not a file inside the working directory ${work}.`],
+      [["../nowhere.png"], `../nowhere.png is not a file inside the working directory ${work}.`],
+      [["missing.png"], `missing.png is not a file inside the working directory ${work}.`],
+      [["dangling.png"], `dangling.png is not a file inside the working directory ${work}.`],
+      [["pipe.png"], "pipe.png is not a file."],
       [["folder"], "folder is not a file."],
       [["notes.png"], "notes.png is not a PNG, JPEG, GIF or WebP picture or a PDF, judged by its content."],
       [["big.png"], `big.png is over ${MAX_PICTURE_BYTES / 1_000_000} MB, the limit for a picture (it is 5.0 MB).`],
       [["big.pdf"], `big.pdf is over ${MAX_PDF_BYTES / 1_000_000} MB, the limit for a PDF`],
       [Array.from({ length: MAX_ATTACHMENTS + 1 }, () => "shot.png"), `An entry carries at most ${MAX_ATTACHMENTS} attachments; this call gives ${MAX_ATTACHMENTS + 1}.`],
-      [["shot.png", "missing.png"], "missing.png was not found."],
+      [["shot.png", "missing.png"], `missing.png is not a file inside the working directory ${work}.`],
     ];
     for (const [attachments, reason] of cases) {
       for (const [tool, args] of [["ask", { question: "see" }], ["note", { text: "see" }]] as const) {
@@ -257,6 +265,43 @@ describe("the ask and note tools", () => {
     expect(rows()).toEqual([]);
     expect(files()).toEqual([]);
     expect(getTask(db, id).state).toBe("doing");
+  });
+
+  it("refuses a file in attn's home when the task's directory holds the home, and takes one from the run's own worktree there", async () => {
+    // The task works in the directory that holds the home (a task in $HOME, say): the store is inside it.
+    const id = createTask(db, "In the home's parent", home, "investigator").id;
+    while (getTask(db, id).state !== "doing") expect(claimNextReadyTask(db)).toBeDefined();
+    const other = working();
+    addNote(db, other, "another task's picture", [{ name: "theirs.png", content: PNG }]);
+    const stored = join(dir(), "1");
+    const worktree = join(home, "worktrees", "task-9");
+    put(join(worktree, "shot.png"), PNG);
+    const c = await connect(id, { cwd: home, root: home, store: home });
+    for (const path of [stored, "attachments/1", "worktrees/task-9/shot.png"]) {
+      expect(await call(c, "note", { text: "theirs", attachments: [path] })).toEqual({
+        text: `${path} is not a file inside the working directory ${home}. Nothing was recorded.`,
+        isError: true,
+      });
+    }
+    // A worktree under the home is the run's own working directory: its files are taken.
+    expect(readAttachments(["shot.png"], { cwd: worktree, root: worktree, store: home })).toMatchObject([{ name: "shot.png" }]);
+    expect(rows()).toHaveLength(1);
+  });
+
+  it("refuses a file swapped out of the working directory between the check and the open", () => {
+    const outside = join(home, "outside");
+    put(join(work, "shots", "page.png"), PNG);
+    put(join(outside, "page.png"), PNG);
+    const place = { cwd: work, root: work };
+    expect(readAttachments(["shots/page.png"], place)).toHaveLength(1);
+    // Checked inside; then, before the open, its directory is swapped for a link to a directory outside.
+    const swap = () => {
+      renameSync(join(work, "shots"), join(work, "shots-was"));
+      symlinkSync(outside, join(work, "shots"));
+    };
+    expect(() => readAttachments(["shots/page.png"], place, { beforeOpen: swap })).toThrow(
+      `shots/page.png is not a file inside the working directory ${work}. Nothing was recorded.`,
+    );
   });
 
   it("refuses attachments on a run that knows no working directory", async () => {

@@ -37,7 +37,7 @@ import { permissionsText, taskPermissions } from "../src/core/settings.js";
 import { NO_ASK_RETRIES, SANDBOX_UNAVAILABLE_REASON, startDaemon, type Daemon } from "../src/daemon/index.js";
 import { BUILT_IN_HOSTS, cacheVariables } from "../src/daemon/confinement.js";
 import { daemonsDir, readEntry } from "../src/daemon/registry.js";
-import { ASK_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
+import { ASK_RECORDED, NOTE_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
 import { CHANNEL_ARGS, RESUME_ARGS } from "../src/daemon/channel.js";
 import { firstLine } from "../src/daemon/notify.js";
 import { answerQuestion, askRows, TWO_DECISIONS } from "./asks.js";
@@ -1466,7 +1466,7 @@ describe("daemon and git worktrees", () => {
       expect(starts()[0]!.cwd).toBe(work);
       expect(starts()[0]!.args).toContain("--settings"); // confined
       expect(calls().map((c) => c.result!.isError === true)).toEqual([false, true, false]);
-      expect(calls()[1]!.result!.content[0]!.text).toBe(`../record.jsonl is outside the working directory ${work}. Nothing was recorded.`);
+      expect(calls()[1]!.result!.content[0]!.text).toBe(`../record.jsonl is not a file inside the working directory ${work}. Nothing was recorded.`);
       expect(kinds(1)).toEqual(["note", "question"]);
       const [note, ask] = withDb((db) => listConversation(db, 1)).map((m) => m.id);
       expect(attached(1)).toEqual([
@@ -1474,6 +1474,29 @@ describe("daemon and git worktrees", () => {
         [ask, ["page.png"]],
       ]);
       expect(openAsks()[0]).toMatchObject({ kind: "handback", question: "Done: the page, attached" });
+    });
+
+    it("refuses a stored attachment's file to an agent whose task's directory holds attn's home", async () => {
+      runs({
+        write: { "shot.png": png },
+        calls: [
+          { name: "note", arguments: { text: "mine", attachments: ["shot.png"] } },
+          { name: "note", arguments: { text: "stored", attachments: [".attn/attachments/1"] } },
+        ],
+        ask: "done",
+      });
+      // attn's home is .attn in the task's directory, as ~/.attn is in a task created in $HOME.
+      process.env.ATTN_HOME = join(home, ".attn");
+      mkdirSync(process.env.ATTN_HOME);
+      addTask("x", home);
+      await start();
+      await until(waitingOn(1, 1), "task 1 to ask");
+      expect(calls().map((c) => c.result!.content[0]!.text)).toEqual([
+        NOTE_RECORDED,
+        `.attn/attachments/1 is not a file inside the working directory ${home}. Nothing was recorded.`,
+      ]);
+      expect(attached(1).map(([, names]) => names)).toEqual([["shot.png"]]);
+      expect(existsSync(join(home, ".attn", "attachments", "1"))).toBe(true); // there, and refused
     });
 
     it("keeps a file a confined agent attaches from its worktree, the task created in a subdirectory, and refuses one beside the worktree", async () => {
@@ -1492,7 +1515,7 @@ describe("daemon and git worktrees", () => {
       await until(waitingOn(1, 1), "task 1 to ask");
       expect(starts()[0]!.cwd).toBe(worktreeOf(1));
       expect(starts()[0]!.args).toContain("--settings"); // confined
-      expect(calls()[0]!.result!.content[0]!.text).toMatch(/^\.\.\/worktrees-secret\.png is outside the working directory .*task-1\. Nothing was recorded\.$/);
+      expect(calls()[0]!.result!.content[0]!.text).toMatch(/^\.\.\/worktrees-secret\.png is not a file inside the working directory .*task-1\. Nothing was recorded\.$/);
       expect(kinds(1)).toEqual(["question"]);
       expect(attached(1).map(([, names]) => names)).toEqual([["shot.png", "shot.png"]]);
     });

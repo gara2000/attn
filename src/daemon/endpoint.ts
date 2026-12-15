@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, resolve, sep } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
@@ -501,64 +501,85 @@ function agentPlace(doc: Doc, taskId: number): string {
   return `task ${doc.taskId} (read only)`;
 }
 
-/** Where a run's agent works: the directory it starts in, from which a relative path is read, and the directory no attached file may be outside of (the worktree's root, else the task's directory). */
+/**
+ * Where a run's agent works: the directory it starts in, from which a relative path is read,
+ * and the directory no attached file may be outside of (the worktree's root, else the task's
+ * directory). `store` is attn's home: no file inside it is attached unless `root` is inside it
+ * too (a worktree), so that the store stays hidden whole even from a task whose directory holds it.
+ */
 export interface RunPlace {
   cwd: string;
   root: string;
+  store?: string;
 }
 
 /** What refuses attachments on a call that knows no working directory (a token issued without a place). */
 export const NO_PLACE_FOR_ATTACHMENTS = "This run has no working directory to attach files from.";
 
+/** What a test may do between the check of a path and the open of the file: swap a directory for a link. */
+export interface ReadHooks {
+  beforeOpen?: (real: string) => void;
+}
+
+/** Whether `path` is strictly inside the directory `dir`, both real paths. */
+const within = (dir: string, path: string) => path.startsWith(dir.endsWith(sep) ? dir : dir + sep);
+
 /**
  * Read the files an agent attaches, from inside its working directory. The daemon is not
  * confined, so this check is what stops an agent making attn copy a file it may not read
  * itself (decision 4 of the Brief of media-support#128): each path, followed through its
- * links, must be a regular file inside `place.root`. The file is read from the real path
- * checked, never from the path given, so a link swapped in between changes nothing. Its
- * kind and size are judged from its first bytes before it is read whole, by the developer's
- * own check (`attachmentRefusal`), and the core judges all again (`checkAttachments`), the
- * count included. Each is named by its path's last part.
+ * links, must be a regular file inside `place.root`, and outside attn's home unless the
+ * root is in it. A path missing, outside, or in the store gets one answer, so that whether
+ * a file exists outside is not told. The file is opened by the real path checked, without
+ * blocking (a named pipe would wait for a writer), and the file held is then proved to be the
+ * one inside: its real path checked again and its device and inode compared with the
+ * descriptor's, so a directory swapped for a link in between changes nothing. Its kind and size
+ * are judged from its first bytes before it is read whole, by the developer's own check
+ * (`attachmentRefusal`), and the core judges all again (`checkAttachments`), the count
+ * included. Each is named by its path's last part.
  */
-export function readAttachments(paths: readonly string[], place: RunPlace | undefined): AttachmentInput[] {
+export function readAttachments(paths: readonly string[], place: RunPlace | undefined, hooks: ReadHooks = {}): AttachmentInput[] {
   if (paths.length === 0) return [];
   const refuse = (message: string) => new AttachmentError(message, "agent");
   const many = tooManyForAgent(paths.length);
   if (many !== undefined) throw refuse(many);
   if (place === undefined) throw refuse(NO_PLACE_FOR_ATTACHMENTS);
-  let root: string;
-  try {
-    root = realpathSync(place.root);
-  } catch {
-    throw refuse(NO_PLACE_FOR_ATTACHMENTS);
-  }
-  const inside = (path: string) => path.startsWith(root.endsWith(sep) ? root : root + sep);
+  const real = (path: string): string | undefined => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return undefined;
+    }
+  };
+  const root = real(place.root);
+  if (root === undefined) throw refuse(NO_PLACE_FOR_ATTACHMENTS);
+  const store = place.store === undefined ? undefined : real(place.store);
+  const allowed = (path: string | undefined): path is string =>
+    path !== undefined && within(root, path) && (store === undefined || !within(store, path) || within(store, root));
   return paths.map((given) => {
     const path = isAbsolute(given) ? given : resolve(place.cwd, given);
-    let real: string;
-    try {
-      real = realpathSync(path);
-    } catch {
-      // Outside first: whether a file exists outside the working directory is not told.
-      const lexical = resolve(path);
-      const givenRoot = resolve(place.root);
-      if (!inside(lexical) && !lexical.startsWith(givenRoot.endsWith(sep) ? givenRoot : givenRoot + sep)) throw refuse(`${given} is outside the working directory ${place.root}.`);
-      throw refuse(`${given} was not found.`);
-    }
-    if (!inside(real)) throw refuse(`${given} is outside the working directory ${place.root}.`);
+    const notInside = () => refuse(`${given} is not a file inside the working directory ${place.root}.`);
+    const checked = real(path);
+    if (!allowed(checked)) throw notInside();
+    hooks.beforeOpen?.(checked);
     let fd: number;
     try {
-      fd = openSync(real, constants.O_RDONLY | constants.O_NOFOLLOW);
+      fd = openSync(checked, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     } catch {
-      throw refuse(`${given} could not be read.`);
+      throw notInside();
     }
     try {
-      const stat = fstatSync(fd);
-      if (!stat.isFile()) throw refuse(`${given} is not a file.`);
+      const held = fstatSync(fd);
+      // The file held is the one a real path inside still names: nothing was swapped since the check.
+      const again = real(checked);
+      if (!allowed(again)) throw notInside();
+      const there = statSync(again);
+      if (there.dev !== held.dev || there.ino !== held.ino) throw notInside();
+      if (!held.isFile()) throw refuse(`${given} is not a file.`);
       const name = basename(path);
       // Its kind and size judged from its first bytes, before it is read whole.
       const head = Buffer.alloc(16);
-      const reason = attachmentRefusal(name, head.subarray(0, readSync(fd, head, 0, head.length, 0)), stat.size);
+      const reason = attachmentRefusal(name, head.subarray(0, readSync(fd, head, 0, head.length, 0)), held.size);
       if (reason !== undefined) throw refuse(reason);
       return { name, content: readFileSync(fd) };
     } finally {

@@ -863,9 +863,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     const prompt = [opening, ...inPrompt.map(cutInText)].filter((t) => t !== "").join("\n\n");
     const logPath = join(home, "logs", `task-${task.id}.log`);
     const logFd = openSync(logPath, "a");
-    // Where the agent's attachments are read from: inside its worktree, else its directory.
+    // Where the agent's attachments are read from: inside its worktree, else its directory, never attn's home but its own worktree.
     const root = place.worktree ? (task.worktree ?? join(home, "worktrees", `task-${task.id}`)) : cwd;
-    const token = endpoint.issueToken(task.id, { cwd, root });
+    const token = endpoint.issueToken(task.id, { cwd, root, store: home });
     const mcpConfig = join(home, "runs", `task-${task.id}.mcp.json`);
     const url = `http://127.0.0.1:${endpoint.port}/mcp`;
     writeFileSync(
