@@ -533,6 +533,7 @@ The card of a task at full permissions carries the mark **full permissions**; a 
   When the project chosen (the board's, at opening) has a `project.dir`, the field is filled with it; a project without one leaves the field as it is.
   A directory that does not exist is refused with the reason, and nothing is created.
 - **Model**, optional.
+- **Priority**: Highest, High, Medium, Low or Lowest, Medium to begin with.
 - **Type**, required: one of the types, each with what it hands back (`builder (hands back a pull request)`); none is chosen to begin with, and the form cannot be sent until one is.
 - **Depends on**, optional: the tasks it depends on, by number or as `project#number` (`25, default#30`), separated by commas or spaces.
   Typing suggests the open tasks whose number (`2`) or `project#number` (`def`, `default#2`) starts that way, each with its state and title; a click, or the arrow keys and Enter, fills it in the way it was being typed (`25` or `default#25`).
@@ -581,6 +582,7 @@ The details show:
 
 - the project, a ✎ beside it opening, under it, the list of the other active projects
 - the model (`default` when none was given), a ✎ beside it opening, under it, the model's text field
+- the priority, always (`Medium` too), a ✎ beside it while the task is open opening, under it, the five levels
 - the type, with its emoji, a ✎ beside it while the task is in the Backlog opening, under it, the list of the types
 - the permissions its agent runs with, or would start with: `confined` or `full`, as `attn task show` says them
 - the branch
