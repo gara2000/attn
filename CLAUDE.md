@@ -89,6 +89,9 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A task's directory changes with `task edit <task-id> --dir <path>` (and the ✎ beside Directory on its page) while no agent has worked on it: in the Backlog, or Ready and never started (`TaskDirFixedError` in `src/core/index.ts`).
 - A task's open pull request is approved with `task approve <task-id> [--pr <number>]` and the approval withdrawn with `task unapprove` (ADR 0009).
   The rule that says which tasks then no longer wait for the developer is `WAITS_TO_MERGE` in `src/core/index.ts`, and nowhere else.
+- With `review.comments` on for its repository, the comments on the lines and files of a task's open pull request are read at the pull request check (`reviewThreads` in `src/daemon/github.ts`), recorded in the table `review_comments` (`recordReviewComments` in `src/core/index.ts`) and the new ones sent to its agent by an automatic answer (`sendReviewComments` there, the text `reviewCommentsAnswer` in `src/daemon/messages.ts`) once none has appeared for `REVIEW_QUIET_MS` in `src/daemon/index.ts`.
+  What is recorded, what is never sent and when the rest is sent are those two functions of the core, and nowhere else; `test/fixtures/fake-gh.mjs` answers the read from `FAKE_GH_COMMENTS`.
+  A reply posted with `reply_comment` is recorded with `posted` set (`recordPostedReply` there) and is never sent; the footer and the limit are `REPLY_FOOTER` and `MAX_REPLY` there, and the fake answers the reply call from the same file, appending the reply to it.
 - A task created by a `lead` task is its slice: its ask is with its lead first (ADR 0010), which `task list` and `task show` say (`with its lead <project>#<n>`, `Waiting for its slices`).
   The rule that says which asks are with a lead and not the developer's is `WAITS_FOR_LEAD` in `src/core/index.ts`, and nowhere else.
   What only a lead may do reads `leads` on its type's entry (`isLead` in `src/core/task-types.ts`), never the type's name or its routine's key.
@@ -110,6 +113,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The levels, their order and the default are `PRIORITIES` and `DEFAULT_PRIORITY` in `src/core/priority.ts`, and nowhere else.
   The store keeps the rank, 1 (Lowest) to 5 (Highest); everything outside the store speaks the names, typed in lower case and shown capitalised.
   `task show` names it always, `task list` only when it is not Medium.
+  `task list --min-priority <level>` keeps a level and above and `task list --sort priority` puts the highest first, then the lowest id, both in the `task list` branch of `main` in `src/cli.ts`; any other `--sort` value is refused.
 - A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
   A Ready task never started is held, not started, until each is Done.
 - `attn try [--no-open] [--model <name>] [--skip-checks]` is `tryAttn` in `src/cli.ts`: in a git repository, the checks, the daemon if none runs, and one Ready `investigator` task whose title and text are `TRY_TASK_TITLE` and `TRY_TASK_DESCRIPTION` in `src/daemon/messages.ts`.
@@ -142,20 +146,24 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `ATTN_GH_BIN` (program to run instead of `gh`; tests point it at `test/fixtures/fake-gh.mjs`)
   - `ATTN_NOTIFY=off` (the daemon sends no notifications, replacing the stored `notify.enabled`; `on` replaces it the other way, any other value is ignored; `vitest.config.ts` sets it for every test run)
   - `ATTN_KEEP_AWAKE=off` (the daemon does not keep the Mac awake, replacing the stored `keep-awake`; `vitest.config.ts` sets it for every test run; `ATTN_KEEP_AWAKE_CMD` replaces `caffeinate`, tests point it at `test/fixtures/fake-keep-awake.mjs`)
-  - `ATTN_NOTIFY_CMD` (replaces the stored `notify.command`: program the daemon runs instead of the system notifier, with two arguments: the title and the message; tests point it at `test/fixtures/fake-notifier.mjs`)
+  - `ATTN_NOTIFY_CMD` (replaces the stored `notify.command`: program the daemon runs instead of the system notifier, with two arguments: the title and the message, and `ATTN_NOTIFY_EVENT`, `ATTN_NOTIFY_TASK`, `ATTN_NOTIFY_TASK_NAME`, `ATTN_NOTIFY_KIND` and `ATTN_NOTIFY_URL` in its environment, set for it only and not read by attn; tests point it at `test/fixtures/fake-notifier.mjs`)
 - Agent tools, served by the daemon:
   - `ask` (`mcp__attn__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires; its kind `waiting` is a lead's, which attn answers itself when a slice asks)
   - `pull_request` (`mcp__attn__pull_request`, registers a pull request link on the calling task)
   - the docs tools `doc_write`, `doc_read`, `doc_list` (`mcp__attn__doc_*`, reaching the calling task's project)
   - `doc_edit` (`mcp__attn__doc_edit`, replaces one exact text of a doc of the calling task, or of the project with `scope: project`; refused when the text is absent, found more than once, unchanged by it, or the result is over `doc_write`'s limit)
   - `create_task` (`mcp__attn__create_task`, creates a Backlog task recording the calling task as its creator; `title` names it, required; `depends_on` lists the numbers of the tasks it depends on, `type` its type, required)
+  - `priority` on `create_task`, `file_triage` and `edit_task` is a level's name in lower case (`PRIORITIES` in `src/core/priority.ts`), optional.
+    Left out, a task `create_task` makes from a task whose type leads (`isLead`) has its creator's priority at that moment, and any other task, a triage task included, is Medium.
+    A priority given wins, and a lead's later change does not reach its slices (`createTaskForAgent` in `src/core/index.ts`).
   - `file_triage` (`mcp__attn__file_triage`, files a Backlog task marked triage from a title, a description and a type, required; when the description is close to an open triage task it files nothing and names it, unless `confirm` is true)
   - `triage_list`, `triage_read` and `triage_seen` (`mcp__attn__triage_*`: the open triage tasks of every project, one in full, and a sighting added to one, a note in its conversation recording the calling task, from which the count of sightings is worked out)
   - `task_list` and `task_read` (`mcp__attn__task_*`: the tasks of the calling task's project, open ones or with `closed` all, and one in full, in any state, each conversation entry numbered; `task_read` with `part: "ask"` gives its heading and open ask alone, with `after: <entry number>` its heading and only the later entries; nothing is stored about what a caller read)
-  - `edit_task` (`mcp__attn__edit_task`, changes an open task of the calling task's project: its description, title, model, type and dependencies, under the rules of `task edit`; `null` clears a field, `depends_on: []` the list)
+  - `edit_task` (`mcp__attn__edit_task`, changes an open task of the calling task's project: its description, title, model, type, priority and dependencies, under the rules of `task edit`; `null` clears a field, `depends_on: []` the list)
   - `ready_task` and `close_task` (`mcp__attn__ready_task`, `mcp__attn__close_task`: a Backlog task of the calling task's project made Ready, and a task of it closed as Done or, with `drop`, Dropped, under the rules of `task ready` and `task close`, never the calling task itself; each description says to use it only when the developer asked)
   - `note` (`mcp__attn__note`, adds a line to the calling task's conversation without stopping the agent)
   - `check_log` (`mcp__attn__check_log`: the failed checks of the calling task's open pull requests, or of the one `url` names, each with its log fetched by the daemon, `failedCheckLog` in `src/daemon/github.ts`, and cut by `cutLog` in `src/daemon/endpoint.ts`; told of by the CI nudge and the green step)
+  - `reply_comment` (`mcp__attn__reply_comment`: a reply in the thread of a comment on a line or a file that attn sent to the calling task, posted by the daemon, `replyToComment` in `src/daemon/github.ts`, with the line `🤖 AI generated` added; refused for an empty text, one over `MAX_REPLY` characters, or a comment not sent to that task)
   - `answer_task` and `pass_to_developer` (`mcp__attn__answer_task`, `mcp__attn__pass_to_developer`: a lead answers the open ask of a task it created, so that its agent resumes, or passes it on to the developer with a recommendation; both refused unless the calling task is a `lead` and the task named was created by it)
 
 ## Conventions

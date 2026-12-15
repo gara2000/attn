@@ -90,10 +90,10 @@ describe("the list of options", () => {
   });
 
   it("has model and permissions at the user, repository and project levels, model with ATTN_MODEL, model.<type> for each type, agents.max, keep-awake and page.conversation-order at the user level", () => {
-    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "plan.approval", "lead.conversation-limit", "agents.max", "keep-awake", "notify.enabled", "notify.events", "notify.command", "ci.nudges", "merge.checks-time-limit", "merge.method", "worktree.base", "worktree.setup", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
+    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "plan.approval", "lead.conversation-limit", "agents.max", "keep-awake", "notify.enabled", "notify.events", "notify.command", "ci.nudges", "review.comments", "merge.checks-time-limit", "merge.method", "worktree.base", "worktree.setup", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
     expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "ATTN_MODEL", default: null });
     for (const o of SETTING_OPTIONS.slice(1, SETTING_OPTIONS.findIndex((o) => o.key === "permissions"))) {
-      if (o.key === "ci.nudges") expect(o.levels).toEqual(["user", "repository"]);
+      if (o.key === "ci.nudges" || o.key === "review.comments") expect(o.levels).toEqual(["user", "repository"]);
       else if (o.key === "merge.checks-time-limit" || o.key === "merge.method" || o.key === "worktree.base" || o.key === "worktree.setup") expect(o.levels).toEqual(["repository"]);
       else if (o.key === "lead.conversation-limit") expect(o.levels).toEqual(["user", "project"]);
       else if (o.key !== "plan.approval") expect(o.levels).toEqual(["user"]);
@@ -388,6 +388,7 @@ describe("repositories", () => {
       ["model", "opus"],
       ["plan.approval", "when-needed"],
       ["ci.nudges", 3],
+      ["review.comments", true],
       ["merge.checks-time-limit", 30],
       ["merge.method", "merge"],
       ["worktree.base", null],
@@ -466,7 +467,7 @@ describe("the schema step", () => {
     db.exec(BEFORE_REPOSITORY);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 42 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 43 });
     expect(db.prepare("SELECT repository FROM tasks").all().map((r) => ({ ...r }))).toEqual([{ repository: null }]);
   });
 
@@ -475,7 +476,7 @@ describe("the schema step", () => {
     db.exec(BEFORE_SETTINGS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 42 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 43 });
     expect(db.prepare("SELECT count(*) AS n FROM settings").get()).toEqual({ n: 0 });
     expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 1 });
   });
@@ -570,7 +571,7 @@ describe("permissions (ADR 0013, slice C)", () => {
     db.exec(BEFORE_PERMISSIONS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 42 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 43 });
     expect(db.prepare("SELECT permissions FROM tasks").all().map((r) => ({ ...r }))).toEqual([{ permissions: null }]);
   });
 });

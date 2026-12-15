@@ -41,6 +41,7 @@ import { daemonsDir, readEntry } from "../src/daemon/registry.js";
 import { ASK_RECORDED, PULL_REQUEST_RECORDED } from "../src/daemon/endpoint.js";
 import { CHANNEL_ARGS, RESUME_ARGS } from "../src/daemon/channel.js";
 import { firstLine } from "../src/daemon/notify.js";
+import { pageKey } from "./page-key.js";
 import { answerQuestion, askRows, TWO_DECISIONS } from "./asks.js";
 import { removeHome } from "./remove-home.js";
 import { agentInstructions } from "../src/daemon/instructions.js";
@@ -60,6 +61,7 @@ import {
   pauseMessage,
   contextMessage,
   resumePrompt,
+  reviewCommentsAnswer,
   outsideConflictReason,
   OUTSIDE_DIFF_MAX,
   CONFINED_LINE,
@@ -91,9 +93,11 @@ const ENV_KEYS = [
   "ATTN_GH_BIN",
   "FAKE_GH_STATES",
   "FAKE_GH_RECORD",
+  "FAKE_GH_COMMENTS",
   "ATTN_NOTIFY_CMD",
   "FAKE_NOTIFIER_RECORD",
   "FAKE_NOTIFIER_EXIT",
+  "FAKE_NOTIFIER_ENV_RECORD",
   "ATTN_KEEP_AWAKE",
   "ATTN_KEEP_AWAKE_CMD",
   "FAKE_KEEP_AWAKE_RECORD",
@@ -2279,7 +2283,7 @@ describe("daemon and pull requests", () => {
       expect(waitingForYou()).toEqual([]);
       expect(stateOf(1).state).toBe("attention");
       expect(said("approval dismissed")).toEqual([]);
-      expect(notifications().filter(([title]) => title!.includes("approval dismissed"))).toEqual([]);
+      expect(notifications().filter(([, m]) => m!.startsWith("Approval dismissed"))).toEqual([]);
     });
 
     it("is dismissed when the head moves: a line in the conversation, a notification, the task back in the queue with the reason, no agent run", async () => {
@@ -2290,9 +2294,9 @@ describe("daemon and pull requests", () => {
       expect(pr()).toMatchObject({ head: NEXT, approvedAt: null });
       expect(systemLines()).toEqual(["Approved acme/widgets#1 at abc1234", `Approval dismissed: ${reason}`]);
       expect(waitingForYou()).toEqual([[1, reason]]);
-      await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
-      expect(notifications().filter(([title]) => title === "Attn — task 1: approval dismissed")).toEqual([
-        ["Attn — task 1: approval dismissed", reason],
+      await until(() => notifications().some(([, m]) => m.startsWith("Approval dismissed")), "the notification");
+      expect(notifications().filter(([, m]) => m.startsWith("Approval dismissed"))).toEqual([
+        ["default#1 x", `Approval dismissed — ${firstLine(reason)}`],
       ]);
       await rounds(5);
       expect(said(`Task 1: approval dismissed: ${reason}`)).toHaveLength(1);
@@ -2314,7 +2318,7 @@ describe("daemon and pull requests", () => {
       const reason = "acme/widgets#1 was closed without merging";
       expect(systemLines().at(-1)).toBe(`Approval dismissed: ${reason}`);
       expect(waitingForYou()).toEqual([[1, reason]]);
-      await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
+      await until(() => notifications().some(([, m]) => m.startsWith("Approval dismissed")), "the notification");
       expect(pr().state).toBe("closed");
     });
 
@@ -2468,7 +2472,7 @@ describe("daemon and pull requests", () => {
         await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
         const reason = "acme/widgets#1 conflicts with its base at abc1234, and its agent cannot be sent to resolve it: the task failed";
         expect(linesOf(1).at(-1)).toBe(`Approval dismissed: ${reason}`);
-        await until(() => notifications().some(([, body]) => body === reason), "the notification");
+        await until(() => notifications().some(([, body]) => body === `Approval dismissed — ${firstLine(reason)}`), "the notification");
         expect(records().filter((r) => r.event === "start")).toHaveLength(1);
       });
 
@@ -2523,7 +2527,8 @@ describe("daemon and pull requests", () => {
         const before = ghCalls().length;
         await start();
         await until(() => stateOf(1).state === "done", "task 1 to be done");
-        expect(ghCalls().slice(before).map((c) => c[1])).toEqual(["view", "view", "merge"]);
+        // The comments read at each round (review.comments, on by default) are not counted.
+        expect(ghCalls().slice(before).map((c) => c[1]).filter((c) => c !== "graphql")).toEqual(["view", "view", "merge"]);
         expect(merges()).toEqual([["pr", "merge", ONE, "--merge", "--match-head-commit", NEXT]]);
       });
 
@@ -2549,7 +2554,7 @@ describe("daemon and pull requests", () => {
         const reason = "CI failed on acme/widgets#2 at abc1234, the commit approved (test)";
         await until(() => prOf(2).approvedHead === null, "the approval to be dismissed");
         expect(linesOf(2)).toEqual(["Approved acme/widgets#2 at abc1234", `Approval dismissed: ${reason}`]);
-        await until(() => notifications().some(([, body]) => body === reason), "the notification");
+        await until(() => notifications().some(([, body]) => body === `Approval dismissed — ${firstLine(reason)}`), "the notification");
         await until(says("Task 2: CI failed on https://github.com/acme/widgets/pull/2 (test), agent nudged (1 of 3"), "the nudge");
         expect(prOf(1)).toMatchObject({ state: "open", approvedHead: HEAD });
         expect(merges()).toEqual([]);
@@ -2563,7 +2568,7 @@ describe("daemon and pull requests", () => {
         const reason = "GitHub refused twice to merge acme/widgets#1 at abc1234: At least 1 approving review is required.";
         expect(linesOf(1)).toEqual(["Approved acme/widgets#1 at abc1234", `Approval dismissed: ${reason}`]);
         expect(said("Task 1: GitHub refused to merge acme/widgets#1 at abc1234 (At least 1 approving review is required.); tried again on the next round")).toHaveLength(1);
-        await until(() => notifications().some(([, body]) => body === reason), "the notification");
+        await until(() => notifications().some(([, body]) => body === `Approval dismissed — ${firstLine(reason)}`), "the notification");
         await rounds(5);
         expect(merges()).toHaveLength(2);
         expect(stateOf(1).state).toBe("attention");
@@ -2620,7 +2625,7 @@ describe("daemon and pull requests", () => {
         const reason =
           "acme/widgets#1 conflicts with its base at abc1234, and its repository merges by rebase, which attn cannot resolve: have the branch rebased, then approve again";
         expect(linesOf(1)).toEqual(["Approved acme/widgets#1 at abc1234", `Approval dismissed: ${reason}`]);
-        await until(() => notifications().some(([, body]) => body === reason.slice(0, 120)), "the notification"); // Cut as every notification is.
+        await until(() => notifications().some(([, body]) => body === `Approval dismissed — ${reason.slice(0, 120)}`), "the notification"); // Cut as every notification is.
         await rounds(5);
         expect(prOf(1)).toMatchObject({ state: "open", resolutionFrom: null });
         expect(records().filter((r) => r.event === "start")).toHaveLength(1);
@@ -2650,7 +2655,7 @@ describe("daemon and pull requests", () => {
         await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
         expect(linesOf(1).at(-1)).toBe(`Approval dismissed: ${reason}`);
         expect(prOf(1).checksWaitFrom).toBeNull();
-        await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
+        await until(() => notifications().some(([, m]) => m.startsWith("Approval dismissed")), "the notification");
         expect(waitingForYou()).toEqual([[1, reason]]);
         await until(() => stateOf(2).state === "done", "task 2, next in the queue, to be merged");
         expect(merges()).toEqual([["pr", "merge", TWO, "--merge", "--match-head-commit", HEAD]]);
@@ -2668,7 +2673,7 @@ describe("daemon and pull requests", () => {
         const reason = "checks on acme/widgets#1 have not finished 5 minutes after it reached the head of its queue, at abc1234 (ci)";
         await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
         expect(linesOf(1).at(-1)).toBe(`Approval dismissed: ${reason}`);
-        await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
+        await until(() => notifications().some(([, m]) => m.startsWith("Approval dismissed")), "the notification");
       });
 
       it("dismisses nothing when gh itself fails to merge: said once, and merged once gh works", async () => {
@@ -2837,7 +2842,7 @@ describe("daemon and pull requests", () => {
       const dismissedWith = async (reason: string) => {
         await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
         expect(linesOf(1).at(-1)).toBe(`Approval dismissed: ${reason}`);
-        await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
+        await until(() => notifications().some(([, m]) => m.startsWith("Approval dismissed")), "the notification");
         expect(waitingForYou()).toEqual([[1, reason]]);
         expect(merges()).toEqual([]);
       };
@@ -2914,7 +2919,7 @@ describe("daemon and pull requests", () => {
         const dismissedThenNext = async (reason: string, h2: string) => {
           await until(() => prOf(1).approvedHead === null, "the approval to be dismissed");
           expect(linesOf(1).filter((l) => l.startsWith("Approval dismissed"))).toEqual([`Approval dismissed: ${reason}`]);
-          await until(() => notifications().some(([title]) => title === "Attn — task 1: approval dismissed"), "the notification");
+          await until(() => notifications().some(([, m]) => m.startsWith("Approval dismissed")), "the notification");
           await until(() => stateOf(2).state === "done", "task 2, next in the queue, to be merged");
           expect(merges().map((c) => [c[2], c[5]])).toEqual([[TWO, h2]]);
           expect(prOf(1).state).toBe("open");
@@ -2950,7 +2955,7 @@ describe("daemon and pull requests", () => {
           expect(waitingForYou()).toEqual([[1, reason]]);
           await dismissedThenNext(reason, h2);
           // The notification says the first line: the files.
-          expect(notifications().find(([title]) => title === "Attn — task 1: approval dismissed")![1]).toBe(firstLine(reason));
+          expect(notifications().find(([, m]) => m.startsWith("Approval dismissed"))![1]).toBe(`Approval dismissed — ${firstLine(reason)}`);
         });
 
         it("dismisses when the agent asks a question instead of handing back, the question left open", async () => {
@@ -3309,6 +3314,283 @@ describe("daemon and pull requests", () => {
       });
     });
   });
+
+  describe("comments on lines and files (slice 2 of main#248)", () => {
+    const KEY = "acme/widgets#1";
+    const HEAD = "abc1234" + "0".repeat(33);
+    const RUNNING = [{ __typename: "CheckRun", name: "ci", status: "IN_PROGRESS", conclusion: "" }];
+    const FAILED = [
+      { __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://github.com/acme/widgets/actions/runs/1/job/ci" },
+    ];
+    let commentsFile: string;
+    beforeEach(() => {
+      commentsFile = join(home, "gh-comments.json");
+      process.env.FAKE_GH_COMMENTS = commentsFile;
+    });
+    // GitHub's review threads of pull request 1, paged one at a time so that every read pages.
+    const threads = (...all: object[]) => writeFileSync(commentsFile, JSON.stringify({ pageSize: 1, [KEY]: all }));
+    const comment = (id: number, body: string, more: object = {}) => ({
+      databaseId: id,
+      author: { login: "alice" },
+      body,
+      createdAt: `2026-12-15T10:00:${String(id).padStart(2, "0")}Z`,
+      state: "SUBMITTED",
+      ...more,
+    });
+    const thread = (id: string, path: string, line: number | null, comments: object[], more: object = {}) => ({
+      id,
+      isResolved: false,
+      isOutdated: false,
+      path,
+      line,
+      originalLine: line,
+      subjectType: line === null ? "FILE" : "LINE",
+      comments,
+      ...more,
+    });
+    const inDb = <T>(use: (db: ReturnType<typeof openDatabase>) => T): T => {
+      const db = openDatabase();
+      try {
+        return use(db);
+      } finally {
+        db.close();
+      }
+    };
+    const on = () => inDb((db) => setSetting(db, "review.comments", "on", { level: "user" }));
+    const read = () =>
+      inDb((db) => (db.prepare("SELECT comments_read_at FROM pull_requests WHERE id = 1").get() as { comments_read_at: string | null } | undefined)?.comments_read_at ?? null) !== null;
+    const apiCalls = () => ghCalls().filter((a) => a[0] === "api");
+    const sent = () => said("sent to its agent");
+    const starts = () => records().filter((r) => r.event === "start");
+    const answers = () => inDb((db) => askRows(db, "q.task_id = 1").map((r) => r.answer));
+    const waitingOn = (ask: string) => () => lines.some((l) => l.includes(`Task 1: waiting for the developer (ask ${ask})`)) && runsOver();
+    async function startQuiet(quietMs = 300): Promise<void> {
+      const started = await startDaemon({ pollMs: 20, pullRequestCheckMs: 20, print: (l) => lines.push(l), maxAgents: 5, noAskRetries: 0, reviewQuietMs: quietMs });
+      if ("alreadyRunning" in started) throw new Error("daemon already running");
+      daemons.push(started.daemon);
+    }
+    const alice = (githubId: number, body: string, isNew: boolean, posted = false) => ({ githubId, author: "alice", body, isNew, posted });
+
+    it("sends the new ones in one answer after the quiet moment, once, and the agent resumes; those there first are not sent", async () => {
+      on();
+      github({ [ONE]: "OPEN" });
+      threads(thread("T0", "src/a.ts", 1, [comment(1, "There before.")]));
+      runs({ pullRequests: [ONE], ask: "ready to check" }, { ask: "handled" }, { ask: "handled again" });
+      addTask("x");
+      await startQuiet();
+      await until(waiting(1), "task 1 to wait");
+      await until(read, "the first read");
+      // A follow-up in the old thread, a new thread of two comments written 100 ms apart, a comment on a
+      // whole file, one in a resolved thread and one of a review not yet submitted.
+      const resolved = thread("T3", "src/c.ts", 9, [comment(6, "In a resolved thread.")], { isResolved: true });
+      const pending = thread("T4", "src/d.ts", 4, [comment(7, "Not submitted yet.", { state: "PENDING" })]);
+      threads(
+        thread("T0", "src/a.ts", 1, [comment(1, "There before."), comment(2, "Still not right.")]),
+        thread("T1", "src/b.ts", 5, [comment(3, "Rename this.\nAnd that.")]),
+        thread("T2", "README.md", null, [comment(5, "Add a section.")]),
+        resolved,
+        pending,
+      );
+      await rounds(5);
+      threads(
+        thread("T0", "src/a.ts", 1, [comment(1, "There before."), comment(2, "Still not right.")]),
+        thread("T1", "src/b.ts", 5, [comment(3, "Rename this.\nAnd that."), comment(4, "Here too.")]),
+        thread("T2", "README.md", null, [comment(5, "Add a section.")]),
+        resolved,
+        pending,
+      );
+      await until(waitingOn("1-2"), "the agent to ask again");
+      const expected = reviewCommentsAnswer(ONE, [
+        { path: "src/a.ts", line: 1, outdated: false, comments: [alice(1, "There before.", false), alice(2, "Still not right.", true)] },
+        { path: "src/b.ts", line: 5, outdated: false, comments: [alice(3, "Rename this.\nAnd that.", true), alice(4, "Here too.", true)] },
+        { path: "README.md", line: null, outdated: false, comments: [alice(5, "Add a section.", true)] },
+      ]);
+      expect(answers()).toEqual([expected, null]);
+      expect(expected).toMatch(/^Automatic \(attn\), not written by the developer: 4 new comments were left on https:\/\/github.com\/acme\/widgets\/pull\/1 on GitHub/);
+      expect(expected).toContain("1. src/a.ts, line 1:\n   alice, comment 1 (earlier in the thread):\n   > There before.\n   alice, comment 2 (new):\n   > Still not right.");
+      expect(expected).toContain("2. src/b.ts, line 5:\n   alice, comment 3 (new):\n   > Rename this.\n   > And that.\n");
+      expect(expected).toContain("3. README.md, on the whole file (no line):\n   alice, comment 5 (new):\n   > Add a section.");
+      expect(expected).not.toMatch(/resolved thread|Not submitted/i);
+      expect(said(`Task 1: 4 comments on ${ONE} sent to its agent (ask 1-1)`)).toHaveLength(1);
+      expect(starts()[1]!.prompt).toBe(resumePrompt("ready to check", expected));
+      // Sent once: later rounds, and a restart, send nothing more.
+      await rounds(20);
+      await daemons.pop()!.stop();
+      await startQuiet();
+      await rounds(30);
+      expect(sent()).toHaveLength(1);
+      // The review is submitted, and an edit made to a comment already told: the submitted one alone is sent.
+      threads(
+        thread("T0", "src/a.ts", 1, [comment(1, "There before."), comment(2, "Still not right, really.")]),
+        thread("T1", "src/b.ts", 5, [comment(3, "Rename this.\nAnd that."), comment(4, "Here too.")]),
+        thread("T2", "README.md", null, [comment(5, "Add a section.")]),
+        resolved,
+        thread("T4", "src/d.ts", 4, [comment(7, "Not submitted yet.")], { isOutdated: true, line: null, originalLine: 4 }),
+      );
+      await until(waitingOn("1-3"), "the agent to ask a third time");
+      expect(answers()[1]).toBe(reviewCommentsAnswer(ONE, [{ path: "src/d.ts", line: 4, outdated: true, comments: [alice(7, "Not submitted yet.", true)] }]));
+      expect(answers()[1]).toContain("src/d.ts, line 4 (since changed, outdated):");
+      await rounds(20);
+      expect(sent()).toHaveLength(2);
+      // Nothing was written to GitHub: every api call is a read of the threads.
+      expect(apiCalls().every((a) => a[1] === "graphql" && !a.join(" ").includes("mutation"))).toBe(true);
+    });
+
+    it("reads nothing and sends nothing with the setting off for the repository", async () => {
+      on();
+      inDb((db) => setSetting(db, "review.comments", "off", { level: "repository", repository: "acme/widgets" }));
+      github({ [ONE]: "OPEN" });
+      threads();
+      await handedBack(ONE);
+      threads(thread("T1", "src/b.ts", 5, [comment(3, "Rename this.")]));
+      await until(() => ghCalls().length > 5, "a few rounds of the check");
+      await rounds(10);
+      expect(apiCalls()).toEqual([]);
+      expect(answers()).toEqual([null]);
+      // Switched on: the first read records what is there, and sends none of it.
+      inDb((db) => setSetting(db, "review.comments", "on", { level: "repository", repository: "acme/widgets" }));
+      await until(read, "the first read");
+      await rounds(30);
+      expect(sent()).toEqual([]);
+      expect(answers()).toEqual([null]);
+    });
+
+    it("reads nothing of a merged pull request, nor of a closed task's", async () => {
+      on();
+      github({ [ONE]: "OPEN", [TWO]: "MERGED" });
+      threads();
+      runs({ pullRequests: [ONE, TWO], ask: "ready to check" });
+      addTask("x");
+      await startQuiet();
+      await until(waiting(1), "task 1 to wait");
+      await until(read, "the first read");
+      inDb((db) => closeTask(db, 1, "dropped"));
+      await rounds(10);
+      const before = apiCalls().length;
+      await rounds(15);
+      expect(apiCalls()).toHaveLength(before);
+      expect(apiCalls().every((a) => a.includes("number=1"))).toBe(true);
+    });
+
+    it("holds comments that come while the agent runs, and sends them once it has asked and gone", async () => {
+      on();
+      github({ [ONE]: "OPEN" });
+      threads();
+      runs({ pullRequests: [ONE], ask: "ready to check", sleepMs: 1500 }, { ask: "handled" });
+      addTask("x");
+      await startQuiet(100);
+      await until(read, "the first read");
+      threads(thread("T1", "src/b.ts", 5, [comment(3, "Rename this.")]));
+      await rounds(30);
+      expect(sent()).toEqual([]);
+      expect(starts()).toHaveLength(1);
+      await until(waitingOn("1-2"), "the agent to ask again");
+      expect(answers()[0]).toBe(reviewCommentsAnswer(ONE, [{ path: "src/b.ts", line: 5, outdated: false, comments: [alice(3, "Rename this.", true)] }]));
+    });
+
+    it("the agent replies with reply_comment: the reply is posted with the footer, never sent back, and shown as attn's with a later comment (slice 3, the setting on by default)", async () => {
+      github({ [ONE]: "OPEN" });
+      threads();
+      runs(
+        { pullRequests: [ONE], ask: "ready to check" },
+        { calls: [{ name: "reply_comment", arguments: { comment: 3, text: "It reads better as it is." } }], ask: "answered" },
+        { ask: "answered again" },
+      );
+      addTask("x");
+      await startQuiet(100);
+      await until(read, "the first read, with no setting");
+      threads(thread("T1", "src/b.ts", 5, [comment(3, "Rename this.")]));
+      await until(waitingOn("1-2"), "the agent to reply and ask again");
+      const call = records().find((r) => r.event === "call" && r.name === "reply_comment")!;
+      expect(call.result?.isError ?? false).toBe(false);
+      const replyArgs = apiCalls().filter((a) => a[1] !== "graphql");
+      expect(replyArgs).toEqual([["api", "repos/acme/widgets/pulls/1/comments/3/replies", "-f", "body=It reads better as it is.\n\n🤖 AI generated"]]);
+      // GitHub now holds the reply (the fake appended it): later rounds send nothing.
+      await rounds(15);
+      expect(sent()).toHaveLength(1);
+      expect(inDb((db) => db.prepare("SELECT github_id, posted, told_at IS NULL AS untold FROM review_comments WHERE github_id = 4").get())).toEqual({ github_id: 4, posted: 1, untold: 1 });
+      // The reviewer pushes back in the thread: sent with the thread, the reply shown as attn's.
+      const now = JSON.parse(readFileSync(commentsFile, "utf8")) as Record<string, { comments: object[] }[]>;
+      const reply = now[KEY]![0]!.comments[1] as { body: string };
+      threads(thread("T1", "src/b.ts", 5, [comment(3, "Rename this."), now[KEY]![0]!.comments[1]!, comment(5, "No, do it anyway.", { createdAt: new Date(Date.now() + 60_000).toISOString() })]));
+      await until(waitingOn("1-3"), "the agent to ask a third time");
+      expect(answers()[1]).toBe(
+        reviewCommentsAnswer(ONE, [
+          {
+            path: "src/b.ts",
+            line: 5,
+            outdated: false,
+            comments: [alice(3, "Rename this.", false), alice(4, reply.body, false, true), alice(5, "No, do it anyway.", true)],
+          },
+        ]),
+      );
+      expect(answers()[1]).toContain("   attn, your reply (earlier in the thread):\n   > It reads better as it is.\n   >\n   > 🤖 AI generated\n   alice, comment 5 (new):");
+    });
+
+    it("sends the comments first and the CI nudge at the next ask when both apply at one check", async () => {
+      on();
+      github({ [ONE]: { state: "OPEN", headRefOid: HEAD, statusCheckRollup: FAILED } });
+      threads();
+      runs({ pullRequests: [ONE], ask: "ready to check", sleepMs: 1500 }, { ask: "handled" }, { ask: "fixed" });
+      addTask("x");
+      await startQuiet(100);
+      await until(read, "the first read");
+      threads(thread("T1", "src/b.ts", 5, [comment(3, "Rename this.")]));
+      await until(waitingOn("1-3"), "the agent to ask a third time");
+      expect(answers()).toEqual([
+        reviewCommentsAnswer(ONE, [{ path: "src/b.ts", line: 5, outdated: false, comments: [alice(3, "Rename this.", true)] }]),
+        ciFailureAnswer(ONE, HEAD, [{ name: "ci", link: "https://github.com/acme/widgets/actions/runs/1/job/ci" }], 1, 3),
+        null,
+      ]);
+    });
+
+    it("withdraws the approval of the task's pull request, which is then not merged", async () => {
+      on();
+      github({ [ONE]: { state: "OPEN", headRefOid: HEAD, baseRefName: "main", statusCheckRollup: RUNNING, mergeable: "MERGEABLE" } });
+      threads();
+      runs({ pullRequests: [ONE], ask: "ready to check", askKind: "handback" }, { ask: "handled", askKind: "handback" });
+      addTask("x");
+      await startQuiet(100);
+      await until(waiting(1), "task 1 to wait");
+      await until(() => inDb((db) => listPullRequests(db, 1)[0]!.head === HEAD) && read(), "the head and the first read");
+      inDb((db) => approvePullRequest(db, 1));
+      threads(thread("T1", "src/b.ts", 5, [comment(3, "Rename this.")]));
+      await until(waitingOn("1-2"), "the agent to ask again");
+      expect(inDb((db) => listPullRequests(db, 1)[0]!.approvedHead)).toBeNull();
+      expect(inDb((db) => listConversation(db, 1).filter((m) => m.kind === "system").map((m) => m.body))).toContain(
+        "Approval of acme/widgets#1 withdrawn: comments left on acme/widgets#1 were sent to its agent",
+      );
+      expect(ghCalls().some((a) => a[0] === "pr" && a[1] === "merge")).toBe(false);
+    });
+
+    it("says once that the comments cannot be read, and goes on checking the pull request", async () => {
+      on();
+      github({ [ONE]: "OPEN" });
+      writeFileSync(commentsFile, JSON.stringify({ [KEY]: { fails: "HTTP 502: Bad Gateway" } }));
+      await handedBack(ONE);
+      await until(says("Comments on acme/widgets#1 are not being read: HTTP 502: Bad Gateway"), "the failure to be said");
+      await rounds(10);
+      expect(said("are not being read")).toHaveLength(1);
+      threads();
+      await until(says("Comments on acme/widgets#1 are being read again"), "the reads to come back");
+    });
+
+    it("says a pull request's failure once while another's comments are read, and its recovery once", async () => {
+      on();
+      github({ [ONE]: "OPEN", [TWO]: "OPEN" });
+      writeFileSync(commentsFile, JSON.stringify({ [KEY]: { fails: "HTTP 502: Bad Gateway" }, "acme/widgets#2": [] }));
+      await handedBack(ONE, TWO);
+      await until(says("Comments on acme/widgets#1 are not being read: HTTP 502: Bad Gateway"), "the failure to be said");
+      await rounds(10);
+      expect(said("not being read")).toHaveLength(1);
+      expect(said("being read again")).toHaveLength(0);
+      writeFileSync(commentsFile, JSON.stringify({ [KEY]: [], "acme/widgets#2": [] }));
+      await until(says("Comments on acme/widgets#1 are being read again"), "the reads to come back");
+      await rounds(10);
+      expect(said("not being read")).toHaveLength(1);
+      expect(said("being read again")).toHaveLength(1);
+    });
+  });
 });
 
 describe("several agents at once", () => {
@@ -3564,8 +3846,8 @@ describe("notifications", () => {
     await pause();
     expect(sorted(notifications())).toEqual(
       sorted([
-        ["Attn — task 1 needs you (ask 1-1)", "Done?"],
-        ["Attn — task 2 failed", "exited without asking"],
+        ["default#1 x", "Question — Done?"],
+        ["default#2 y", "Failed — exited without asking"],
       ]),
     );
     expect(stateOf(2)).toMatchObject({ state: "failed", failureReason: "exited without asking" });
@@ -3593,8 +3875,8 @@ describe("notifications", () => {
     await pause();
     expect(sorted(notifications())).toEqual(
       sorted([
-        ["Attn — task 1 failed", "exited without asking"],
-        ["Attn — task 2 needs you (ask 2-1)", "Tea or coffee?"],
+        ["default#1 x", "Failed — exited without asking"],
+        ["default#2 y", "Question — Tea or coffee?"],
       ]),
     );
     expect(stateOf(2).state).toBe("attention");
@@ -3605,8 +3887,37 @@ describe("notifications", () => {
     addTask("x");
     await start();
     await until(() => notifications().length > 0, "the notification");
-    expect(notifications()[0]![1]).toBe("q".repeat(120));
+    expect(notifications()[0]![1]).toBe(`Question — ${"q".repeat(120)}`);
     expect(firstLine("\n\n")).toBe("");
+  });
+
+  it("gives a notify.command the facts in its environment, and never the page's key", async () => {
+    const envRecord = join(home, "notified-env.jsonl");
+    process.env.FAKE_NOTIFIER_ENV_RECORD = envRecord;
+    try {
+      runs({ ask: "Which one?\nmore" }, {});
+      addTask("Fix it");
+      addTask("Fails");
+      await start();
+      await until(waiting(1), "the ask");
+      const given = () =>
+        existsSync(envRecord)
+          ? readFileSync(envRecord, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, string>)
+          : [];
+      await until(() => given().length === 2 && notifications().length === 2, "both notifiers' variables");
+      const ask = given().find((g) => g.ATTN_NOTIFY_EVENT === "ask")!;
+      const failure = given().find((g) => g.ATTN_NOTIFY_EVENT === "failure")!;
+      expect(ask).toMatchObject({ ATTN_NOTIFY_TASK: "default#1", ATTN_NOTIFY_TASK_NAME: "Fix it", ATTN_NOTIFY_KIND: "question" });
+      expect(ask.ATTN_NOTIFY_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/tasks\/1$/);
+      expect(failure).toMatchObject({ ATTN_NOTIFY_TASK: "default#2", ATTN_NOTIFY_TASK_NAME: "Fails", ATTN_NOTIFY_KIND: "" });
+      expect(failure.ATTN_NOTIFY_URL).toMatch(/\/tasks\/2$/);
+      expect(notifications().find(([t]) => t === "default#1 Fix it")).toEqual(["default#1 Fix it", "Question — Which one?"]);
+      // The page's key is in no argument and no variable the notifier was given.
+      expect(pageKey().length).toBeGreaterThan(8);
+      expect(JSON.stringify([given(), notifications()])).not.toContain(pageKey());
+    } finally {
+      delete process.env.FAKE_NOTIFIER_ENV_RECORD;
+    }
   });
 
   it("notifies once per failure, with the reason", async () => {
@@ -3618,8 +3929,8 @@ describe("notifications", () => {
     await pause();
     expect(sorted(notifications())).toEqual(
       sorted([
-        ["Attn — task 1 failed", "exited without asking"],
-        ["Attn — task 2 failed", "exited without asking"],
+        ["default#1 x", "Failed — exited without asking"],
+        ["default#2 y", "Failed — exited without asking"],
       ]),
     );
   });
@@ -3665,7 +3976,7 @@ describe("notifications", () => {
     await until(waiting(1), "the ask");
     addTask("b"); // fails: a line
     await until(() => notifications().length === 1, "the failure line");
-    expect(notifications()).toEqual([["Attn — task 2 failed", "exited without asking"]]);
+    expect(notifications()).toEqual([["default#2 b", "Failed — exited without asking"]]);
     set("notify.enabled", "off");
     addTask("c");
     await until(settled(3), "task 3 to fail");
@@ -3676,7 +3987,7 @@ describe("notifications", () => {
     addTask("d");
     await until(settled(4), "task 4 to fail");
     await until(() => notifications().length === 2, "the line");
-    expect(notifications()[1]![0]).toBe("Attn — task 4 failed");
+    expect(notifications()[1]![0]).toBe("default#4 d");
   });
 
   for (const [what, setUp, why] of [

@@ -66,7 +66,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   id: 12,
   project: "demo",
   state: "attention",
-  stateSince: ago(5),
+  priority: "medium", stateSince: ago(5),
   triage: false, type: "builder",
   filedBy: null, seen: 0,
   dependsOn: [], neededBy: [], heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slices: [],
@@ -227,6 +227,7 @@ describe("Task", () => {
     expect(shown).toEqual({
       Project: "demo",
       Model: "haiku",
+      Priority: "Medium",
       Type: "builder",
       Permissions: "confined",
       Branch: "switch/task-12",
@@ -257,7 +258,7 @@ describe("Task", () => {
   it("leaves out the details not recorded", () => {
     renderTask(bare());
     expect(section("Details").querySelector("details")).toBeNull();
-    expect([...section("Details").querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["Project", "Model", "Type", "Permissions", "Created"]);
+    expect([...section("Details").querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["Project", "Model", "Priority", "Type", "Permissions", "Created"]);
     // No model given: the default, said so.
     expect(section("Details").querySelectorAll("dd")[1]?.textContent).toBe("default✎");
   });
@@ -1004,6 +1005,31 @@ describe("the rail's actions and the details' edits", () => {
     expect(screen.queryByRole("button", { name: "Change the model" })).toBeNull();
   });
 
+  it("names the priority always, Medium too, and changes it with the ✎ while the task is open", async () => {
+    const posts = renderWithPosts(bare({ state: "attention", priority: "medium" }));
+    const dd = () => [...section("Details").querySelectorAll("dt")].find((dt) => dt.textContent === "Priority")!.nextElementSibling!;
+    expect(dd().textContent).toContain("Medium");
+    fireEvent.click(screen.getByRole("button", { name: "Change the priority" }));
+    const field = within(section("Details")).getByRole("combobox", { name: "Priority" }) as HTMLSelectElement;
+    expect(field.value).toBe("medium");
+    fireEvent.change(field, { target: { value: "low" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/edit", body: { priority: "low" } }]));
+  });
+
+  it("has no ✎ for the priority of a closed task, and one in the Backlog and while doing", () => {
+    for (const state of ["done", "dropped"] as const) {
+      renderWithPosts(bare({ state }));
+      expect(screen.queryByRole("button", { name: "Change the priority" })).toBeNull();
+      cleanup();
+    }
+    for (const state of ["backlog", "doing", "failed"] as const) {
+      renderWithPosts(bare({ state }));
+      expect(screen.getByRole("button", { name: "Change the priority" })).toBeTruthy();
+      cleanup();
+    }
+  });
+
   it("changes the type of a Backlog task with the ✎ beside it; in any other state there is no ✎ for it", async () => {
     const posts = renderWithPosts(bare({ state: "backlog" }));
     fireEvent.click(screen.getByRole("button", { name: "Change the type" }));
@@ -1335,7 +1361,7 @@ describe("TaskView", () => {
 
   it("is reached by clicking a card, and goes back to the board with the project still chosen", async () => {
     const cards: TaskCard[] = [
-      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, modelUsed: null, modelFrom: null, stateSince: ago(5), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined" },
+      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, modelUsed: null, modelFrom: null, priority: "medium", stateSince: ago(5), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined" },
     ];
     const view = renderAt("/?project=demo&closed=1", (url) =>
       url.pathname === "/api/projects"

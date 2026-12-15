@@ -54,6 +54,7 @@ const KEYS: Record<string, string> = {
   doc_read: "doc",
   pull_request: "url",
   create_task: "description",
+  reply_comment: "text",
 };
 
 function shortName(name: string): string {
