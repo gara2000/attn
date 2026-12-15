@@ -1035,6 +1035,7 @@ export function createTaskForAgent(
     model?: string;
     dependsOn?: readonly number[];
     type?: string;
+    priority?: string;
   },
 ): Task {
   return inTransaction(db, () => {
@@ -1042,8 +1043,12 @@ export function createTaskForAgent(
     if (countTasksCreatedBy(db, callerId) >= MAX_TASKS_CREATED_BY_TASK) throw new TaskLimitError(callerId);
     const base = caller.dir ?? process.cwd();
     const checked = checkNewTask(request.description, request.dir ?? base, request.model, base, request.type, request.title);
+    // A priority given wins; else a lead's slice has its lead's priority now, any other task is Medium.
+    const priority =
+      request.priority !== undefined ? checkPriority(request.priority) : isLead(caller.type) ? caller.priority : DEFAULT_PRIORITY;
     const task = insertTask(db, {
       ...checked,
+      priority,
       state: "backlog",
       project: request.project ?? caller.project,
       createdBy: callerId,
@@ -1062,6 +1067,7 @@ export function createTaskForAgent(
 // no choice, a blank one is refused). A blank description and an archived project
 // are refused, and the tasks count towards MAX_TASKS_CREATED_BY_TASK with those of
 // createTaskForAgent. `type` and `title` as for createTask, with their refusals.
+// `priority` is its level when the agent gave one (refused when unknown); else Medium.
 export function fileTriageTask(
   db: DatabaseSync,
   callerId: number,
@@ -1069,6 +1075,7 @@ export function fileTriageTask(
   type: string | undefined,
   model?: string,
   title?: string,
+  priority?: string,
 ): Task {
   return inTransaction(db, () => {
     const caller = getTask(db, callerId);
@@ -1076,6 +1083,7 @@ export function fileTriageTask(
     const checked = checkNewTask(description, caller.dir ?? process.cwd(), model, undefined, type, title);
     return insertTask(db, {
       ...checked,
+      priority: priority === undefined ? DEFAULT_PRIORITY : checkPriority(priority),
       state: "backlog",
       project: caller.project,
       createdBy: callerId,
@@ -1490,7 +1498,7 @@ export class TaskNotInProjectError extends Error {
 
 export class NothingToEditError extends Error {
   constructor() {
-    super("Nothing to change: give at least one of description, title, model, type and depends_on.");
+    super("Nothing to change: give at least one of description, title, model, type, priority and depends_on.");
     this.name = "NothingToEditError";
   }
 }
@@ -1502,6 +1510,7 @@ export interface TaskChanges {
   description?: string;
   dependsOn?: readonly number[];
   type?: string;
+  priority?: Priority;
 }
 
 /** What an agent does to a task of its project through its tools. */
@@ -1538,7 +1547,7 @@ export function editTaskForAgent(
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   return inTransaction(db, () => {
     const current = taskForAgent(db, callerId, id, "edit");
-    const given = (["model", "title", "description", "dependsOn", "type"] as const).some((k) => changes[k] !== undefined);
+    const given = (["model", "title", "description", "dependsOn", "type", "priority"] as const).some((k) => changes[k] !== undefined);
     if (!given) throw new NothingToEditError();
     return changeTask(db, current, changes);
   });

@@ -222,7 +222,7 @@ describe("tool endpoint", () => {
     expect(tools[14]!.inputSchema.additionalProperties).toBe(false);
     // edit_task's task is the task to change, not the caller, which the token says.
     expect(tools[12]!.description).toBe(EDIT_TASK_DESCRIPTION);
-    expect(Object.keys(tools[12]!.inputSchema.properties ?? {})).toEqual(["task", "description", "title", "model", "type", "depends_on"]);
+    expect(Object.keys(tools[12]!.inputSchema.properties ?? {})).toEqual(["task", "description", "title", "model", "type", "depends_on", "priority"]);
     expect(tools[12]!.inputSchema.required).toEqual(["task"]);
     expect(tools[12]!.inputSchema.additionalProperties).toBe(false);
     expect(tools[12]!.inputSchema.properties!.depends_on).toMatchObject({ type: "array", items: { type: "integer" } });
@@ -245,7 +245,7 @@ describe("tool endpoint", () => {
     expect(Object.keys(tools[7]!.inputSchema.properties ?? {})).toEqual([]);
     expect(tools[7]!.inputSchema.additionalProperties).toBe(false);
     expect(tools[6]!.description).toBe(FILE_TRIAGE_DESCRIPTION);
-    expect(Object.keys(tools[6]!.inputSchema.properties ?? {})).toEqual(["title", "description", "type", "model", "confirm"]);
+    expect(Object.keys(tools[6]!.inputSchema.properties ?? {})).toEqual(["title", "description", "type", "model", "priority", "confirm"]);
     expect(tools[6]!.inputSchema.properties!.title).toMatchObject({ type: "string", description: TITLE_ARGUMENT_DESCRIPTION });
     expect(tools[6]!.inputSchema.properties!.model).toMatchObject({ type: "string", description: MODEL_ARGUMENT_DESCRIPTION });
     // Both tools ask the agent to choose the new task's model rather than keep the default.
@@ -260,7 +260,7 @@ describe("tool endpoint", () => {
     expect(tools[6]!.inputSchema.required).toEqual(["title", "description", "type"]);
     expect(tools[6]!.inputSchema.additionalProperties).toBe(false);
     expect(tools[5]!.description).toBe(createTaskDescription(id));
-    expect(Object.keys(tools[5]!.inputSchema.properties ?? {})).toEqual(["title", "description", "project", "dir", "model", "depends_on", "type"]);
+    expect(Object.keys(tools[5]!.inputSchema.properties ?? {})).toEqual(["title", "description", "project", "dir", "model", "depends_on", "type", "priority"]);
     expect(tools[5]!.inputSchema.properties!.title).toMatchObject({ type: "string", description: TITLE_ARGUMENT_DESCRIPTION });
     expect(tools[5]!.inputSchema.properties!.model).toMatchObject({ type: "string", description: MODEL_ARGUMENT_DESCRIPTION });
     expect(tools[5]!.inputSchema.properties!.depends_on).toMatchObject({ type: "array", items: { type: "integer" } });
@@ -707,6 +707,60 @@ describe("tool endpoint", () => {
       expect(none.isError).toBe(true);
       expect(text(none)).toContain("title");
       expect(listTasks(db)).toHaveLength(2);
+      await client.close();
+    });
+
+    it("gives a lead's slice its lead's priority at that moment, and every other task Medium, unless the agent gives one", async () => {
+      mkdirSync(join(home, "repo"));
+      execFileSync("git", ["init", "-q", join(home, "repo")]);
+      const create = (client: Client, args: Record<string, unknown> = {}) =>
+        client.callTool({ name: "create_task", arguments: { type: "investigator", title: "t", description: "d", ...args } });
+      // A lead at High: its slice is High, one given is kept, a bad one is refused naming the five.
+      createTask(db, "lead", join(home, "repo"), "lead", undefined, "ready", undefined, [], undefined, "high");
+      const lead = claimNextReadyTask(db)!.id;
+      const client = await connect(endpoint.issueToken(lead));
+      expect(text(await create(client))).toContain("Created");
+      expect(getTask(db, 2).priority).toBe("high");
+      await create(client, { priority: "low" });
+      expect(getTask(db, 3).priority).toBe("low");
+      const bad = await create(client, { priority: "urgent" });
+      expect(bad.isError).toBe(true);
+      expect(text(bad)).toContain("highest, high, medium, low, lowest");
+      expect(listTasks(db)).toHaveLength(3);
+      // The lead's later change does not touch its slices.
+      editTask(db, lead, { priority: "lowest" });
+      expect(getTask(db, 2).priority).toBe("high");
+      // A triage task filed by the lead is Medium, unless it gives one.
+      await client.callTool({ name: "file_triage", arguments: { type: "fixer", title: "bug", description: "a unique typo in the readme zzz" } });
+      expect(getTask(db, 4)).toMatchObject({ triage: true, priority: "medium" });
+      await client.callTool({ name: "file_triage", arguments: { type: "fixer", title: "bug", description: "something else entirely qqq", priority: "highest", confirm: true } });
+      expect(getTask(db, 5).priority).toBe("highest");
+      const badTriage = await client.callTool({ name: "file_triage", arguments: { type: "fixer", title: "b", description: "other www", priority: "x", confirm: true } });
+      expect(badTriage.isError).toBe(true);
+      await client.close();
+    });
+
+    it("makes a task created from a task that does not lead Medium, even from a High one", async () => {
+      const id = doingTask("x");
+      editTask(db, id, { priority: "high" });
+      const client = await connect(endpoint.issueToken(id));
+      await client.callTool({ name: "create_task", arguments: { type: "investigator", title: "t", description: "d" } });
+      expect(getTask(db, 2).priority).toBe("medium");
+      await client.close();
+    });
+
+    it("edits a priority with edit_task, refusing an unknown level, and names it in task_read and task_list when not Medium", async () => {
+      const id = doingTask("x");
+      const client = await connect(endpoint.issueToken(id));
+      const bad = await client.callTool({ name: "edit_task", arguments: { task: id, priority: "urgent" } });
+      expect(bad.isError).toBe(true);
+      expect(text(bad)).toContain("highest, high, medium, low, lowest");
+      expect(text(await client.callTool({ name: "task_read", arguments: { task: id } }))).not.toContain("Priority:");
+      const ok = await client.callTool({ name: "edit_task", arguments: { task: id, priority: "highest" } });
+      expect(text(ok)).toContain("Its priority is Highest now.");
+      expect(getTask(db, id).priority).toBe("highest");
+      expect(text(await client.callTool({ name: "task_read", arguments: { task: id } }))).toContain("Priority: Highest");
+      expect(text(await client.callTool({ name: "task_list", arguments: {} }))).toContain("[Highest]");
       await client.close();
     });
 
