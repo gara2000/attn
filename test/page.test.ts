@@ -1257,19 +1257,40 @@ describe("the attention queue's API", () => {
       const low = asking(db, "Low?", "Low task");
       const medium = asking(db, "Medium?", "Medium task");
       const highest = asking(db, "Highest?", "Highest task");
-      const task = createTask(db, "Paused highest", work, "investigator");
-      expect(claimNextReadyTask(db)?.id).toBe(task.id);
-      requestPause(db, task.id);
-      pauseTask(db, task.id);
+      const pausedTask = (description: string): number => {
+        const task = createTask(db, description, work, "investigator");
+        expect(claimNextReadyTask(db)?.id).toBe(task.id);
+        requestPause(db, task.id);
+        pauseTask(db, task.id);
+        return task.id;
+      };
+      const pausedHighest = pausedTask("Paused highest");
+      const pausedEarly = pausedTask("Paused early");
+      const pausedLate = pausedTask("Paused late");
       editTask(db, low, { priority: "low" });
       editTask(db, highest, { priority: "highest" });
-      editTask(db, task.id, { priority: "highest" });
-      return { low, medium, highest, paused: task.id };
+      editTask(db, pausedHighest, { priority: "highest" });
+      // Times fixed on purpose: at equal priority a pause before the ask comes before it, one after comes after.
+      const at = (minute: number) => `2026-12-01T10:0${minute}:00.000Z`;
+      db.prepare("UPDATE messages SET created_at = ? WHERE task_id = ?").run(at(3), highest);
+      db.prepare("UPDATE tasks SET state_since = ? WHERE id = ?").run(at(5), pausedHighest);
+      db.prepare("UPDATE tasks SET state_since = ? WHERE id = ?").run(at(1), pausedEarly);
+      db.prepare("UPDATE messages SET created_at = ? WHERE task_id = ?").run(at(2), medium);
+      db.prepare("UPDATE tasks SET state_since = ? WHERE id = ?").run(at(4), pausedLate);
+      db.prepare("UPDATE messages SET created_at = ? WHERE task_id = ?").run(at(0), low);
+      return { low, medium, highest, pausedHighest, pausedEarly, pausedLate };
     });
     const url = await serve();
     const { body } = await get(`${url}/api/asks`);
-    expect(body.map((a: { taskId: number }) => a.taskId)).toEqual([ids.highest, ids.paused, ids.medium, ids.low]);
-    expect(body.map((a: { priority: string }) => a.priority)).toEqual(["highest", "highest", "medium", "low"]);
+    expect(body.map((a: { taskId: number }) => a.taskId)).toEqual([
+      ids.highest,
+      ids.pausedHighest,
+      ids.pausedEarly,
+      ids.medium,
+      ids.pausedLate,
+      ids.low,
+    ]);
+    expect(body.map((a: { priority: string }) => a.priority)).toEqual(["highest", "highest", "medium", "medium", "medium", "low"]);
   });
 
   it("gives a paused task in the queue and on its own, without a label, and a message resumes it", async () => {

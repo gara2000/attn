@@ -1288,7 +1288,7 @@ export function pageApp(
   });
 
   // The attention queue: every open ask whose task waits in Attention and every paused
-  // task, oldest first, across projects, less the tasks that wait to merge (the core's rule). Read in one transaction, so a task resumed and
+  // task, by their task's priority, highest first, then oldest first (`compareWaiting`), across projects, less the tasks that wait to merge (the core's rule). Read in one transaction, so a task resumed and
   // asking again meanwhile is there once.
   app.get("/api/asks", (c) => {
     let waiting: WaitingSummary[];

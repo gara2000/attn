@@ -302,6 +302,18 @@ describe("the Attention screen", () => {
     expect(document.querySelector("[data-paused='5'] [data-field=priority]")?.textContent).toBe("Low");
   });
 
+  it("keeps the order the daemon gave, highest priority first, when narrowed to a kind", async () => {
+    asks = [
+      ask(3, { kind: "plan", priority: "highest" }),
+      ask(4, { kind: "question", priority: "high" }),
+      ask(5, { kind: "plan" }),
+      ask(6, { kind: "plan", priority: "low" }),
+    ];
+    open("/attention?kind=plan");
+    await waitFor(() => expect(shown()).toEqual(["3-1", "5-1", "6-1"]));
+    expect(["3-1", "5-1", "6-1"].map((l) => item(l).querySelector("[data-field=priority]")?.textContent ?? null)).toEqual(["Highest", null, "Low"]);
+  });
+
   it("shows a paused task among the asks, with its line and a box that resumes it, under no kind", async () => {
     asks = [ask(3), paused(8)];
     open();
