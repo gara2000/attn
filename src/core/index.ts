@@ -2424,12 +2424,18 @@ export function askDeveloper(
   kind: AskKind = "question",
   decisions: readonly Decision[] = [],
   impossible?: string,
+  attachments: readonly AttachmentInput[] = [],
 ): Ask {
   if (question.trim() === "") throw new EmptyQuestionError();
   if (!ASK_KINDS.includes(kind)) throw new UnknownAskKindError(kind);
   const reason = impossible?.trim() || undefined;
   if (impossible !== undefined && kind !== "handback") throw new ImpossibleNotHandBackError();
   const checked = checkDecisions(decisions);
+  // Nobody reads a lead's `waiting` ask, so nothing is attached to it.
+  if (kind === "waiting" && attachments.length > 0) throw new AttachmentError(WAITING_NO_ATTACHMENTS, "agent");
+  // Checked before anything is written: a refused file refuses the whole ask.
+  const files = checkAttachments(attachments, "agent");
+  const written: string[] = [];
   db.exec("BEGIN IMMEDIATE");
   try {
     const task = db.prepare("SELECT state, type FROM tasks WHERE id = ?").get(taskId) as
@@ -2472,6 +2478,7 @@ export function askDeveloper(
       }
       throw err;
     }
+    storeAttachments(db, row.id, files, written);
     // Asking again shows the agent read the answer its run carried. While the task
     // is Doing no new answer can arrive, so any undelivered one is that answer.
     db.prepare(
@@ -2486,9 +2493,13 @@ export function askDeveloper(
     return toAsk(row);
   } catch (err) {
     db.exec("ROLLBACK");
+    removeWritten(written);
     throw err;
   }
 }
+
+/** What refuses a lead's `waiting` ask that carries attachments. */
+export const WAITING_NO_ATTACHMENTS = "An ask of kind waiting carries no attachments: nobody reads it.";
 
 // Whether task `taskId` has what a type hands back: for a pull request, one registered on
 // it, in any state; for findings, a doc of the task titled `Findings`; for a decision, a
@@ -2555,19 +2566,29 @@ export class NoteTaskNotDoingError extends Error {
 // task must be Doing, as for an ask; nothing but the message is written, so no state,
 // pause request or delivery mark changes. Refused: an empty note, one over MAX_NOTE
 // characters, and one more than its type allows (maxNotes).
-export function addNote(db: DatabaseSync, taskId: number, text: string): void {
+// With `attachments`, checked before anything is written, their rows and files are kept
+// with the note, and the files written are removed if it is refused.
+export function addNote(db: DatabaseSync, taskId: number, text: string, attachments: readonly AttachmentInput[] = []): void {
   const body = text.trim();
   if (body === "" || body.length > MAX_NOTE) throw new NoteTextError(body.length);
-  inTransaction(db, () => {
-    const task = getTask(db, taskId);
-    if (task.state !== "doing") throw new NoteTaskNotDoingError(taskId, task.state);
-    const { n } = db.prepare("SELECT count(*) AS n FROM messages WHERE task_id = ? AND kind = 'note' AND seen_by IS NULL").get(taskId) as {
-      n: number;
-    };
-    const limit = maxNotes(task.type);
-    if (n >= limit) throw new NoteLimitError(taskId, limit);
-    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'note', ?)").run(taskId, body);
-  });
+  const files = checkAttachments(attachments, "agent");
+  const written: string[] = [];
+  try {
+    inTransaction(db, () => {
+      const task = getTask(db, taskId);
+      if (task.state !== "doing") throw new NoteTaskNotDoingError(taskId, task.state);
+      const { n } = db.prepare("SELECT count(*) AS n FROM messages WHERE task_id = ? AND kind = 'note' AND seen_by IS NULL").get(taskId) as {
+        n: number;
+      };
+      const limit = maxNotes(task.type);
+      if (n >= limit) throw new NoteLimitError(taskId, limit);
+      const entry = Number(db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'note', ?)").run(taskId, body).lastInsertRowid);
+      storeAttachments(db, entry, files, written);
+    });
+  } catch (err) {
+    removeWritten(written);
+    throw err;
+  }
 }
 
 // The task's open ask, if it has one.
@@ -2903,15 +2924,19 @@ export function tellTask(
     return { ...result, withdrawn };
   } catch (err) {
     db.exec("ROLLBACK");
-    // The rows are gone with the transaction: so are the files written for them.
-    for (const path of written) {
-      try {
-        rmSync(path, { force: true });
-      } catch {
-        // not a file we can remove (a directory in its place): left as it is, the refusal stands
-      }
-    }
+    removeWritten(written);
     throw err;
+  }
+}
+
+// The rows are gone with the transaction: so are the files written for them.
+function removeWritten(written: readonly string[]): void {
+  for (const path of written) {
+    try {
+      rmSync(path, { force: true });
+    } catch {
+      // not a file we can remove (a directory in its place): left as it is, the refusal stands
+    }
   }
 }
 

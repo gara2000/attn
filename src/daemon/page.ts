@@ -654,6 +654,8 @@ export interface OpenAskSummary {
   question: string;
   /** The decisions attached to it, in order; empty when it has none. */
   decisions: Decision[];
+  /** The files its agent attached to it, shown under the question; empty when it has none. */
+  attachments: AttachmentSummary[];
   createdAt: string;
   /** Why the task's approval was dismissed, shown above the ask; null when none was, or something happened since. */
   dismissal: string | null;
@@ -1300,6 +1302,7 @@ export function pageApp(
         recommendation: a.recommendation,
         question: a.question,
         decisions: a.decisions,
+        attachments: (attachmentsOf(a.taskId).get(a.id) ?? []).map(({ id, name, kind, size, missing }) => ({ id, name, kind, size, missing })),
         createdAt: a.createdAt,
         dismissal: a.dismissal,
         pullRequests: listPullRequests(db, a.taskId).map((pr) => pullRequestSummary(pr, places)),

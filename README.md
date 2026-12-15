@@ -669,6 +669,10 @@ A file gone from the disk, or one that cannot be read, is not given: the agent g
 A picture is given once, with its message: after the agent's conversation is compacted, only what its summary says of it remains.
 A message's hand-over, a note, a pause and a resume show within a few seconds, without reloading.
 
+An agent can attach pictures and PDFs too, to its ask (a hand-back included) or to a note: a screenshot of what it built, a diagram, a PDF.
+It names files inside its worktree or the task's directory, and attn copies them into `$ATTN_HOME/attachments/` with the entry; the same kinds and limits apply, and a file outside that directory (through `..` or a link too) is refused.
+They show under the entry in the task's conversation, and under the question on the Attention screen.
+
 ### Answering from the page
 
 **Attention** in the header opens the queue (`http://127.0.0.1:4747/attention`): every ask waiting for you and every task you paused, oldest first, across all projects.

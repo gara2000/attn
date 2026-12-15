@@ -23,10 +23,13 @@ export interface AttachmentInput {
   content: Uint8Array;
 }
 
+/** Who attaches: the developer from the message box, or an agent through `ask` or `note`. Only the wording of a refusal differs. */
+export type AttachmentSender = "developer" | "agent";
+
 /** A file refused, or a set of files refused, with the reason; nothing was recorded. */
 export class AttachmentError extends Error {
-  constructor(message: string) {
-    super(`${message} Nothing was sent.`);
+  constructor(message: string, from: AttachmentSender = "developer") {
+    super(`${message} ${from === "agent" ? "Nothing was recorded." : "Nothing was sent."}`);
     this.name = "AttachmentError";
   }
 }
@@ -69,6 +72,11 @@ export function tooManyAttachments(count: number): string | undefined {
   return count > MAX_ATTACHMENTS ? `A message carries at most ${MAX_ATTACHMENTS} attachments; this one has ${count}.` : undefined;
 }
 
+/** The reason an agent's call may not attach `count` files, worded for a tool call, or undefined when it may. */
+export function tooManyForAgent(count: number): string | undefined {
+  return count > MAX_ATTACHMENTS ? `An entry carries at most ${MAX_ATTACHMENTS} attachments; this call gives ${count}.` : undefined;
+}
+
 /**
  * The reason one file is refused, or undefined: its name empty or too long, a kind other
  * than the five, a picture or a PDF over its limit. `head` holds its first bytes (at
@@ -93,12 +101,12 @@ export function attachmentRefusal(given: string, head: Uint8Array, size: number)
  * to refuse them: too many, a name empty or too long, a kind other than the five, a
  * picture or a PDF over its limit.
  */
-export function checkAttachments(files: readonly AttachmentInput[]): CheckedAttachment[] {
-  const many = tooManyAttachments(files.length);
-  if (many !== undefined) throw new AttachmentError(many);
+export function checkAttachments(files: readonly AttachmentInput[], from: AttachmentSender = "developer"): CheckedAttachment[] {
+  const many = from === "agent" ? tooManyForAgent(files.length) : tooManyAttachments(files.length);
+  if (many !== undefined) throw new AttachmentError(many, from);
   return files.map(({ name: given, content }) => {
     const reason = attachmentRefusal(given, content, content.length);
-    if (reason !== undefined) throw new AttachmentError(reason);
+    if (reason !== undefined) throw new AttachmentError(reason, from);
     return { name: given.trim(), kind: attachmentKind(content)!, content };
   });
 }
