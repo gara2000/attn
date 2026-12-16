@@ -239,6 +239,18 @@ describe("SettingsView", () => {
     await waitFor(() => expect(posts.at(-1)).toEqual({ path: "/api/settings", body: { key: "permissions.hosts", value: "y.dev", project: "demo" } }));
   });
 
+  it("sends a test notification from the Notifications group and shows what the daemon says", async () => {
+    answers[""] = [row("notify.command", { group: "Notifications" }), row("model")];
+    const base = fetch;
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) =>
+      path === "/api/notify/test" ? Response.json({ sent: false, message: "/nonexistent failed — spawn /nonexistent ENOENT" }) : base(path, init),
+    );
+    await renderView();
+    expect(screen.getAllByRole("button", { name: "Send a test notification" })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Send a test notification" }));
+    expect((await screen.findByRole("status")).textContent).toBe("/nonexistent failed — spawn /nonexistent ENOENT");
+  });
+
   it("shows the notify options, edits the events as one comma-separated line, and leaves a variable's row read only", async () => {
     const notify = (key: string, more: Partial<SettingRow>) => row(key, { group: "Notifications", ...more });
     answers[""] = [

@@ -1103,7 +1103,7 @@ Set these where you run `attn start`:
 
 A `notify.command` also finds these variables in its environment:
 
-- `ATTN_NOTIFY_EVENT`: `ask`, `failure` or `dismissal`.
+- `ATTN_NOTIFY_EVENT`: `ask`, `failure` or `dismissal`, or `test` for the Settings screen's test notification.
 - `ATTN_NOTIFY_TASK`: the task, `project#number`.
 - `ATTN_NOTIFY_TASK_NAME`: the task's name.
 - `ATTN_NOTIFY_KIND`: `question`, `plan` or `handback` for an ask (an ask passed on by its lead keeps its kind), empty for any other event.
@@ -1123,6 +1123,13 @@ Make it executable and run `attn config set notify.command /path/to/ntfy-notify.
 The link is the address the daemon serves the page on, so a tap on the phone reaches the page only where that address is reachable from it.
 
 A notifier that fails never affects a task; the daemon's log says so once.
+
+To see that it works before the first real ask, open Settings and click **Send a test notification** under Notifications.
+The running daemon sends one through the notifier a real event uses, with the title `attn — test notification`, `ATTN_NOTIFY_EVENT=test` and `ATTN_NOTIFY_URL` the Settings screen.
+The line beside the button says which notifier was used (your `notify.command` by its path, or `osascript`), or why nothing was sent or what failed (a program that is missing, a non-zero exit); `notify.events` does not filter the test.
+With `notify.enabled` off the line says so and nothing is sent.
+On macOS the line cannot say whether the banner was shown, only that `osascript` took it: macOS may need to allow notifications from Script Editor.
+To try a `notify.command` script by hand from a terminal: `ATTN_NOTIFY_EVENT=test ATTN_NOTIFY_TASK= ATTN_NOTIFY_TASK_NAME= ATTN_NOTIFY_KIND= ATTN_NOTIFY_URL=http://127.0.0.1:4747/settings /path/to/script "attn — test notification" "This is a test"`.
 
 ### Keeping the Mac awake
 

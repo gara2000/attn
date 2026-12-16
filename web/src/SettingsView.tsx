@@ -8,6 +8,7 @@ import {
   projectsQuery,
   repositoriesQuery,
   resetSetting,
+  sendTestNotification,
   setSetting,
   type SettingLevel,
   type SettingRow,
@@ -100,6 +101,29 @@ function Field({ row, value, onChange, disabled }: { row: SettingRow; value: str
     default:
       return <input aria-label={label} className={INPUT} value={value} disabled={disabled} autoFocus onChange={(e) => onChange(e.target.value)} />;
   }
+}
+
+/** The button of the Notifications group: sends a test notification now and shows what happened beside it. */
+function TestNotification() {
+  const test = useMutation({ mutationFn: sendTestNotification });
+  return (
+    <div data-testid="notify-test" className="mt-2 flex flex-wrap items-baseline gap-3">
+      <button type="button" className={PRIMARY} disabled={test.isPending} onClick={() => test.mutate()}>
+        Send a test notification
+      </button>
+      {test.isPending ? <span className="text-sm text-slate-500">Sending…</span> : null}
+      {test.data !== undefined ? (
+        <span role="status" className={`text-sm ${test.data.sent ? "text-green-700" : "text-red-700"}`}>
+          {test.data.message}
+        </span>
+      ) : null}
+      {test.error !== null ? (
+        <span role="alert" className="text-sm text-red-700">
+          {test.error.message}
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 type Change = { action: "set"; value: string; confirmed?: boolean } | { action: "reset"; entry?: string };
@@ -320,6 +344,7 @@ export function SettingsView() {
                 <SettingRowView key={`${title}:${row.key}`} row={row} level={level} />
               ))}
             </ul>
+            {g.name === "Notifications" && level.repo === undefined && level.project === undefined ? <TestNotification /> : null}
           </section>
         ))
       ) : settings.error !== null ? (

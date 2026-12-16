@@ -125,7 +125,7 @@ import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine,
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import type { NotifyKind } from "./notify.js";
-import { askNotice, createNotifier, notifySettings, taskNotification } from "./notify.js";
+import { askNotice, createNotifier, notifySettings, plainNotification, sendTest, taskNotification } from "./notify.js";
 
 /** Where an agent runs: its directory, and whether that is a worktree, on which branch. */
 interface Place {
@@ -391,7 +391,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // Loaded here, not at the top: importing @hono/node-server's serve-static makes
     // standard input non-blocking, which breaks the CLI's `--file -` in every other command.
     const { startPageListener } = await import("./page.js");
-    page = await startPageListener(db, { port: pagePort, home, key: ensurePageKey(home), build: version, startedAt, maxAgents: () => maxAgents, variables, watch: openDatabase(), awake: () => keepAwake.state() });
+    page = await startPageListener(db, { port: pagePort, home, key: ensurePageKey(home), build: version, startedAt, maxAgents: () => maxAgents, variables, watch: openDatabase(), awake: () => keepAwake.state(), testNotification: () => sendTest(notifySettings(db, variables()), plainNotification({ event: "test", title: "attn — test notification", message: "This is a test: your notifications work.", url: `${page?.url ?? ""}/settings` })) });
   } catch (err) {
     pageError = (err as Error).message;
   }
