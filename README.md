@@ -519,13 +519,17 @@ A held task's card stays in Ready and names the tasks it waits for, `depends on 
 A task whose pull requests you approved is in the Merging column with the mark **✓ Approved** on its card: it waits to merge, not for you (see Approving a pull request, below).
 The card of a task with an approved pull request also says where it is in its merge queue, **✓ Approved · 2nd to merge** or **✓ Approved · waiting for CI** (see The merge queue, below), and follows the queue as it moves.
 The card of a task at full permissions carries the mark **full permissions**; a confined task's carries none (see Agents run confined, below).
+A card shows its task's priority as a label (`Highest`, `High`, `Low`, `Lowest`); a Medium task's carries none.
+Every column lists its cards highest priority first, then the oldest first, Merging aside, which keeps the order of the merge queue.
 
 - **Project** chooses between all projects (the default) and one of them.
   Archived projects are not offered, and their tasks are not shown.
   A project with asks or paused tasks waiting for you shows how many beside its name (`main (2)`), the count the header gives beside Attention, split by project.
 - **Type** chooses between all types (the default) and one type.
+- **Priority** is a row of five toggles, one per level, all pressed to begin with: a card shows only while its level's toggle is pressed, and with none pressed no card shows.
 - **Show closed** adds two columns, Done and Dropped.
 - The choices are part of the address (`http://127.0.0.1:4747/?project=demo&type=builder&closed=1`), so a view can be bookmarked.
+  The priority toggles are part of it as `priority=highest,high`, the levels pressed, highest first, the parameter absent when all five are pressed.
 
 **New task** opens a form in a pop-up over the board (the board dimmed behind, not moved; ✕, Esc or Cancel close it, a click outside does not), what `attn task create` takes:
 
