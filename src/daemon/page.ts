@@ -67,6 +67,7 @@ import {
   getTask,
   listConversation,
   listDocs,
+  compareWaiting,
   listOpenAsks,
   listPaused,
   listProjects,
@@ -631,6 +632,8 @@ export interface PausedSummary {
   line: string;
   /** When it was paused. */
   createdAt: string;
+  /** Its task's priority. */
+  priority: Priority;
   /** Why its approval was dismissed, shown above it; null when none was, or something happened since. */
   dismissal: string | null;
   /** Its task's docs, in the order they were made: what the developer may read before resuming it. */
@@ -654,7 +657,11 @@ export interface OpenAskSummary {
   question: string;
   /** The decisions attached to it, in order; empty when it has none. */
   decisions: Decision[];
+  /** The files its agent attached to it, shown under the question; empty when it has none. */
+  attachments: AttachmentSummary[];
   createdAt: string;
+  /** Its task's priority. */
+  priority: Priority;
   /** Why the task's approval was dismissed, shown above the ask; null when none was, or something happened since. */
   dismissal: string | null;
   /** Its task's registered pull requests, as the task page gives them: what a hand-back can be approved by from the queue. */
@@ -1283,7 +1290,7 @@ export function pageApp(
   });
 
   // The attention queue: every open ask whose task waits in Attention and every paused
-  // task, oldest first, across projects, less the tasks that wait to merge (the core's rule). Read in one transaction, so a task resumed and
+  // task, by their task's priority, highest first, then oldest first (`compareWaiting`), across projects, less the tasks that wait to merge (the core's rule). Read in one transaction, so a task resumed and
   // asking again meanwhile is there once.
   app.get("/api/asks", (c) => {
     let waiting: WaitingSummary[];
@@ -1300,7 +1307,9 @@ export function pageApp(
         recommendation: a.recommendation,
         question: a.question,
         decisions: a.decisions,
+        attachments: (attachmentsOf(a.taskId).get(a.id) ?? []).map(({ id, name, kind, size, missing }) => ({ id, name, kind, size, missing })),
         createdAt: a.createdAt,
+        priority: a.priority,
         dismissal: a.dismissal,
         pullRequests: listPullRequests(db, a.taskId).map((pr) => pullRequestSummary(pr, places)),
         docs: taskDocs(db, a.taskId),
@@ -1312,10 +1321,11 @@ export function pageApp(
         title: p.taskName,
         line: p.line,
         createdAt: p.createdAt,
+        priority: p.priority,
         dismissal: p.dismissal,
         docs: taskDocs(db, p.taskId),
       }));
-      waiting = [...asks, ...paused].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      waiting = [...asks, ...paused].sort(compareWaiting);
     } finally {
       db.exec("COMMIT");
     }

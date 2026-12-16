@@ -8,10 +8,11 @@
 // changing that module. Prints each fact with `holds`, `does not hold` or `skipped`,
 // and exits 1 if one does not hold.
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, realpathSync, rmSync, writeSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import { crc32, deflateSync } from "node:zlib";
 import { CHANNEL_ARGS, RESUME_ARGS, interruptLine, openChannel, readOutputLine, userLine } from "../dist/daemon/channel.js";
 import { env } from "../dist/core/env.js";
 import { checkConfinement, removeSessions } from "./check-claude-confinement.mjs";
@@ -362,13 +363,181 @@ async function compactionFails() {
   return t;
 }
 
+// The pictures of the facts about them (S4 of media-support#128, doc `Findings` of media-support#242):
+// one of each kind, each showing a word, so that a reply naming the word proves the model saw it.
+const fixture = (name) => readFileSync(join(import.meta.dirname, "fixtures", name));
+const PICTURES = {
+  png: { kind: "image/png", data: fixture("ocelot.png"), word: "OCELOT" },
+  jpeg: { kind: "image/jpeg", data: fixture("banjo.jpg"), word: "BANJO" },
+  gif: { kind: "image/gif", data: fixture("tulip.gif"), word: "TULIP" },
+  webp: { kind: "image/webp", data: fixture("comet.webp"), word: "COMET" },
+};
+const picture = ({ kind, data }) => ({ kind, data });
+
+// A PNG of random pixels (which does not compress) with a solid red square in the middle: a few MB.
+function noisePng(side) {
+  const raw = randomBytes((side * 3 + 1) * side);
+  for (let y = 0; y < side; y++) {
+    raw[y * (side * 3 + 1)] = 0; // no filter
+    if (y < side / 3 || y >= (2 * side) / 3) continue;
+    for (let x = Math.floor(side / 3); x < (2 * side) / 3; x++) raw.set([255, 0, 0], y * (side * 3 + 1) + 1 + x * 3);
+  }
+  const chunk = (type, data) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length, 0);
+    head.write(type, 4, "latin1");
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])) >>> 0, 0);
+    return Buffer.concat([head, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(side, 0);
+  ihdr.writeUInt32BE(side, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8); // 8 bits, RGB
+  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw, { level: 1 })), chunk("IEND", Buffer.alloc(0))]);
+}
+
+// The image blocks of an echo, each `data`'s length: what the echo of a line with pictures holds.
+const echoedImages = (m) => (Array.isArray(m.message?.content) ? m.message.content.filter((b) => b.type === "image").map((b) => b.source?.data?.length ?? 0) : []);
+
+// Picture run 1, through the channel module: a text then the four kinds in one line, as a run's
+// first line, on a session the next run resumes.
+async function picturesFirstLine(session) {
+  const { child, exited } = start("--session-id", session);
+  const t = {};
+  let reply = "";
+  const channel = openChannel({ input: child.stdin, output: child.stdout }, logFd, () => (t.result = Date.now()));
+  onLines(child, (m) => {
+    if (m.type === "user" && m.isReplay === true) t.images = echoedImages(m).length;
+    if (m.type === "result" && typeof m.result === "string") reply ||= m.result;
+  });
+  channel.send(
+    ["Without tools: each attached picture shows a word and a number. Reply with the words only, in the order the pictures were attached, one per line.", ...Object.values(PICTURES).map(picture)],
+    () => (t.taken = Date.now()),
+  );
+  await exited;
+  channel.release();
+  return { t, reply };
+}
+
+// Picture run 1b: two entries in one line, as the daemon writes the messages kept for a run's
+// first line: each entry's text followed by its own picture (text, image, text, image).
+async function twoEntriesInOneLine() {
+  const { child, exited } = start();
+  const t = {};
+  let reply = "";
+  const channel = openChannel({ input: child.stdin, output: child.stdout }, logFd, () => (t.result = Date.now()));
+  onLines(child, (m) => {
+    if (m.type === "user" && m.isReplay === true) t.blocks = (m.message?.content ?? []).map((b) => b.type).join(",");
+    if (m.type === "result" && typeof m.result === "string") reply ||= m.result;
+  });
+  channel.send(
+    [
+      "First message: the picture after this text is the FIRST one.",
+      picture(PICTURES.png),
+      "Second message: the picture after this text is the SECOND one. Without tools, reply with two lines: FIRST, then the word the first picture shows; SECOND, then the word the second picture shows.",
+      picture(PICTURES.gif),
+    ],
+    () => (t.taken = Date.now()),
+  );
+  await exited;
+  channel.release();
+  return { t, reply };
+}
+
+// Picture run 2: the first line of a run resumed with RESUME_ARGS carries a picture.
+async function pictureOnResume(session) {
+  const { child, exited } = start("--resume", session, ...RESUME_ARGS);
+  const t = {};
+  let reply = "";
+  const channel = openChannel({ input: child.stdin, output: child.stdout }, logFd, () => (t.result = Date.now()));
+  onLines(child, (m) => m.type === "result" && typeof m.result === "string" && (reply ||= m.result));
+  channel.send(["Without tools: reply with the word the attached picture shows, and nothing else.", picture(PICTURES.jpeg)], () => (t.taken = Date.now()));
+  await exited;
+  channel.release();
+  return { t, reply };
+}
+
+// Picture run 3: a picture in a line written during an action.
+async function pictureDuringAnAction() {
+  const { child, exited } = start();
+  const t = {};
+  let reply = "";
+  const channel = openChannel({ input: child.stdin, output: child.stdout }, logFd, () => (t.result = Date.now()));
+  onLines(child, (m) => {
+    if (m.type === "assistant" && has(m, "tool_use") && t.action === undefined) {
+      t.action = Date.now();
+      setTimeout(() => channel.send(["Here is a picture.", picture(PICTURES.gif)], () => (t.echo = Date.now())), 2000);
+    }
+    if (m.type === "user" && !m.isReplay && has(m, "tool_result")) t.actionEnd ??= Date.now();
+    if (m.type === "result" && typeof m.result === "string") reply ||= m.result;
+  });
+  channel.send(
+    `Run the bash command \`sleep ${SLEEP_S}\` exactly once. When it has finished, reply with the word shown in any picture I have sent you by then, or NONE.`,
+  );
+  await exited;
+  channel.release();
+  return { t, reply };
+}
+
+// Picture run 4: pictures in the line written behind an interrupt, echoed under its own uuid.
+async function picturesBehindAnInterrupt() {
+  const { child, exited } = start();
+  const t = {};
+  let reply = "";
+  const channel = openChannel(
+    { input: child.stdin, output: child.stdout },
+    logFd,
+    () => (t.result = Date.now()),
+    () => ((t.cancelled = Date.now()), true),
+  );
+  onLines(child, (m) => {
+    if (m.type === "assistant" && has(m, "tool_use") && t.interrupt === undefined) {
+      t.interrupt = 0;
+      setTimeout(() => {
+        t.interrupt = Date.now();
+        channel.cutIn([
+          {
+            text: ["The developer stopped your last action on purpose. Do not run it again. Reply with the words the attached pictures show, in order, and nothing else.", picture(PICTURES.webp), picture(PICTURES.png)],
+            taken: () => (t.taken = Date.now()),
+          },
+        ]);
+      }, 2000);
+    }
+    if (m.type === "result" && typeof m.result === "string") reply = m.result;
+  });
+  channel.send(`Run this bash command once, in the foreground: \`node -e "setTimeout(()=>{}, ${LONG_S * 1000})"\`. When it has finished, reply with the single word FINISHED.`);
+  await exited;
+  channel.release();
+  return { t, reply };
+}
+
+// Picture run 5: a large picture (a few MB of noise) is re-encoded by Claude Code, not refused:
+// the turn ends with a reply, not an error.
+async function largePicture() {
+  const { child, exited } = start();
+  const t = { replies: [] };
+  const png = noisePng(1200);
+  t.size = png.length;
+  t.sent = png.toString("base64").length;
+  const channel = openChannel({ input: child.stdin, output: child.stdout }, logFd, (r) => (t.error = r.error));
+  onLines(child, (m) => {
+    if (m.type === "user" && m.isReplay === true && echoedImages(m).length > 0) t.echoed = echoedImages(m)[0];
+    if (m.type === "result" && typeof m.result === "string") t.replies.push(m.result);
+  });
+  channel.send(["Without tools: what colour is the square in the middle of the attached picture? One word.", { kind: "image/png", data: png }], () => (t.taken = true));
+  await exited;
+  channel.release();
+  return t;
+}
+
 let version = "unknown version";
 try {
   version = execFileSync(bin, ["--version"], { encoding: "utf8" }).trim();
 } catch {
   // the runs below say what is wrong
 }
-console.log(`Checking the open channel, then the confinement, against ${bin} (${version}), model ${model}. About four minutes.`);
+console.log(`Checking the open channel, then the confinement, against ${bin} (${version}), model ${model}. About six minutes.`);
 
 // What `attn doctor` reads (src/daemon/prerequisites.ts): `claude auth status` prints JSON with a boolean
 // `loggedIn`, and `--version` starts with the version. Neither is a documented contract; neither costs anything.
@@ -390,6 +559,13 @@ const five = await pausedAndResumed();
 const [six, control] = await Promise.all([resumedWithNewText(true), resumedWithNewText(false)]);
 const seven = await compacted();
 const eight = await compactionFails();
+const pictureSession = randomUUID();
+const p1 = await picturesFirstLine(pictureSession);
+const p1b = await twoEntriesInOneLine();
+const p2 = await pictureOnResume(pictureSession);
+const p3 = await pictureDuringAnAction();
+const p4 = await picturesBehindAnInterrupt();
+const p5 = await largePicture();
 const confined = await checkConfinement({ bin, model, log: (chunk) => writeSync(logFd, chunk) });
 closeSync(logFd);
 
@@ -503,6 +679,39 @@ const facts = [
     "A compaction with nothing to compact fails: no `compact_boundary`, a `<synthetic>` reply with the error, the same result line; a line written after it still takes a turn",
     eight.boundary !== true && typeof eight.outcome?.error === "string" && eight.compactResult?.num_turns === 0 && eight.taken !== undefined && /AFTER/i.test(eight.reply ?? ""),
     `outcome: ${JSON.stringify(eight.outcome ?? null)}, its result: ${JSON.stringify(eight.compactResult ? { num_turns: eight.compactResult.num_turns, is_error: eight.compactResult.is_error } : null)}, reply after it: ${JSON.stringify((eight.reply ?? "").slice(0, 30))}`,
+  ],
+  [
+    "A user line holding a text block then image blocks (PNG, JPEG, GIF, WebP) is taken and echoed with its uuid, and the model sees each picture, in order",
+    (() => {
+      const at = Object.values(PICTURES).map((p) => p1.reply.toUpperCase().indexOf(p.word));
+      return p1.t.taken !== undefined && p1.t.images === 4 && at.every((i) => i >= 0) && at.every((i, n) => n === 0 || i > at[n - 1]);
+    })(),
+    `taken: ${p1.t.taken !== undefined}, image blocks in its echo: ${p1.t.images ?? "none"}, reply: ${JSON.stringify(p1.reply.slice(0, 60))}`,
+  ],
+  [
+    "Two entries in one line, each text followed by its own picture (text, image, text, image), are taken in order: the model ties each picture to its text",
+    p1b.t.taken !== undefined && p1b.t.blocks === "text,image,text,image" && /FIRST\W+OCELOT/i.test(p1b.reply) && /SECOND\W+TULIP/i.test(p1b.reply),
+    `taken: ${p1b.t.taken !== undefined}, blocks of its echo: ${p1b.t.blocks ?? "none"}, reply: ${JSON.stringify(p1b.reply.slice(0, 60))}`,
+  ],
+  [
+    "A picture in the first line of a run resumed with RESUME_ARGS reaches the model",
+    p2.t.taken !== undefined && /BANJO/i.test(p2.reply),
+    `taken: ${p2.t.taken !== undefined}, reply: ${JSON.stringify(p2.reply.slice(0, 40))}`,
+  ],
+  [
+    "A picture in a line written during an action is taken after the action's end and reaches the model with its result",
+    p3.t.echo !== undefined && p3.t.actionEnd !== undefined && p3.t.echo >= p3.t.actionEnd && /TULIP/i.test(p3.reply),
+    `taken ${s(p3.t.actionEnd, p3.t.echo)} after the action's end, reply: ${JSON.stringify(p3.reply.slice(0, 40))}`,
+  ],
+  [
+    "Pictures in the line written behind an interrupt reach the model, the line echoed with its uuid",
+    p4.t.cancelled !== undefined && p4.t.taken !== undefined && /COMET/i.test(p4.reply) && /OCELOT/i.test(p4.reply),
+    `turn ended ${s(p4.t.interrupt || undefined, p4.t.cancelled)} after the interrupt, taken: ${p4.t.taken !== undefined}, reply: ${JSON.stringify(p4.reply.slice(0, 60))}`,
+  ],
+  [
+    "A large picture is re-encoded by Claude Code, not refused: its echo holds a smaller picture, and the turn ends with a reply, not an error",
+    p5.taken === true && p5.echoed !== undefined && p5.echoed < p5.sent && p5.error === undefined && /red/i.test(p5.replies.join(" ")),
+    `${(p5.size / 1e6).toFixed(1)} MB sent as ${p5.sent} base64 characters, echoed as ${p5.echoed ?? "nothing"}, replies: ${JSON.stringify(p5.replies.map((r) => r.slice(0, 30)))}`,
   ],
   [
     "`claude auth status` prints JSON with a boolean `loggedIn` and `claude --version` starts with the version (what `attn doctor` reads)",

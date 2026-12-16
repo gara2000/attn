@@ -36,7 +36,7 @@ import {
 } from "../src/core/index.js";
 import { reviewCommentsOn, SETTING_OPTIONS, setSetting } from "../src/core/settings.js";
 import { RUN_HOME } from "./run-home.js";
-import { BEFORE_REVIEW_COMMENTS } from "./asks.js";
+import { BEFORE_REPLY_TRIED, BEFORE_REVIEW_COMMENTS } from "./asks.js";
 
 const ONE = "https://github.com/acme/widgets/pull/1";
 const HEAD = "abc1234" + "0".repeat(33);
@@ -156,10 +156,21 @@ describe("recording the comments read", () => {
     db.exec(BEFORE_REVIEW_COMMENTS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 43 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 44 });
     expect(listPullRequests(db, 1)).toHaveLength(1);
     expect(recordReviewComments(db, pr, [])).toEqual({ first: true, added: 0 });
     expect(readdirSync(join(home, "backups"))).toHaveLength(1);
+  });
+
+  it("adds when a reply was tried as a schema step, the comments kept and no reply left tried", () => {
+    const { pr } = handedBack();
+    recordReviewComments(db, pr, []);
+    recordReviewComments(db, pr, [thread("T1", [comment(1, "Use a map.")])]);
+    db.exec(BEFORE_REPLY_TRIED);
+    db.close();
+    db = openDatabase();
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 44 });
+    expect(db.prepare("SELECT github_id, reply_tried_at FROM review_comments").all()).toEqual([{ github_id: 1, reply_tried_at: null }]);
   });
 });
 

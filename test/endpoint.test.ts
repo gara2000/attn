@@ -44,6 +44,8 @@ import {
   ASK_DESCRIPTION,
   ASK_KIND_DESCRIPTION,
   ASK_RECORDED,
+  ATTACHMENTS_DESCRIPTION,
+  NO_PLACE_FOR_ATTACHMENTS,
   createTaskDescription,
   EDIT_TASK_DESCRIPTION,
   READY_TASK_DESCRIPTION,
@@ -119,6 +121,7 @@ beforeEach(async () => {
     onPassed: (ask) => passed.push(ask),
     onAnswered: (a) => answered.push(a),
     onPullRequest: (pr) => registered.push(pr),
+    replyTimeLimitMs: 1000,
   });
 });
 afterEach(async () => {
@@ -217,7 +220,8 @@ describe("tool endpoint", () => {
     expect(tools[17]!.inputSchema.additionalProperties).toBe(false);
     expect((tools[0]!.inputSchema.properties as { kind: { enum: string[] } }).kind.enum).toEqual(["question", "plan", "handback", "waiting"]);
     expect(tools[15]!.description).toBe(NOTE_DESCRIPTION);
-    expect(Object.keys(tools[15]!.inputSchema.properties ?? {})).toEqual(["text"]);
+    expect(Object.keys(tools[15]!.inputSchema.properties ?? {})).toEqual(["text", "attachments"]);
+    expect(tools[15]!.inputSchema.properties?.attachments).toMatchObject({ type: "array", items: { type: "string" }, description: ATTACHMENTS_DESCRIPTION });
     expect(tools[15]!.inputSchema.required).toEqual(["text"]);
     expect(tools[15]!.inputSchema.additionalProperties).toBe(false);
     // ready_task's and close_task's task is the task to release or close, never the caller.
@@ -283,7 +287,8 @@ describe("tool endpoint", () => {
     expect(tools[4]!.description).toBe(DOC_LIST_DESCRIPTION);
     expect(Object.keys(tools[4]!.inputSchema.properties ?? {})).toEqual(["folder"]);
     expect(tools[0]!.description).toBe(ASK_DESCRIPTION);
-    expect(Object.keys(tools[0]!.inputSchema.properties ?? {})).toEqual(["question", "kind", "decisions", "impossible"]);
+    expect(Object.keys(tools[0]!.inputSchema.properties ?? {})).toEqual(["question", "kind", "decisions", "impossible", "attachments"]);
+    expect(tools[0]!.inputSchema.properties?.attachments).toMatchObject({ type: "array", items: { type: "string" }, description: ATTACHMENTS_DESCRIPTION });
     expect(tools[0]!.inputSchema.properties?.impossible).toMatchObject({ type: "string", description: ASK_IMPOSSIBLE_DESCRIPTION });
     expect(tools[0]!.inputSchema.properties?.decisions).toMatchObject({ type: "array", description: ASK_DECISIONS_DESCRIPTION });
     expect(tools[0]!.inputSchema.required).toEqual(["question"]);
@@ -1707,6 +1712,95 @@ describe("tool endpoint", () => {
       writeFileSync(comments, JSON.stringify({ "acme/widgets#7": [] }));
       expect(text(await call(client, 2, "Done."))).toBe(replyRefusedText("gh: Parent comment not found (HTTP 404)"));
       expect(postedRows(pr)).toEqual([]);
+      await client.close();
+    });
+
+    /** The pull request's threads as the next check reads them from the fake's file. */
+    const readBack = (pr: number) =>
+      recordReviewComments(
+        db,
+        pr,
+        (gh()["acme/widgets#7"] as unknown as ReturnType<typeof ghThreads>).map((t) => ({
+          id: t.id,
+          resolved: false,
+          outdated: false,
+          path: t.path,
+          line: t.line,
+          comments: t.comments.map((c) => ({ githubId: c.databaseId, author: c.author.login, body: c.body, createdAt: c.createdAt })),
+        })),
+      );
+    /** Send what the next check found, as the daemon does, the task waiting with an ask. */
+    function sendNext(task: number, pr: number) {
+      db.exec(`INSERT INTO messages (task_id, kind, body) VALUES (${task}, 'question', 'Replied.')`);
+      db.prepare("UPDATE tasks SET state = 'attention' WHERE id = ?").run(task);
+      return sendReviewComments(db, pr, 0, () => "comments");
+    }
+
+    it("on a time-out says it is not known whether the reply was posted, and not to retry", async () => {
+      const { client } = await sent();
+      github({ replyHangs: 5000 });
+      const result = await call(client, 1, "Done.");
+      expect(result.isError).toBe(true);
+      expect(text(result)).not.toContain("nothing was posted");
+      expect(text(result)).toContain("not known whether");
+      expect(text(result)).toContain("Do not call reply_comment again");
+      // GitHub took it all the same.
+      expect(gh()["acme/widgets#7"]![0]!.comments).toHaveLength(2);
+      await client.close();
+    });
+
+    it("does not send back as new a reply GitHub took when the time limit ran out", async () => {
+      const { task, pr, client } = await sent();
+      github({ replyHangs: 5000 });
+      expect(text(await call(client, 1, "Done."))).toContain("not known whether");
+      readBack(pr);
+      expect(sendNext(task, pr)).toEqual({ sent: false, reason: "none" });
+      expect(postedRows(pr)).toEqual([{ github_id: 3, thread: "T1", path: "src/a.ts", line: 3, posted: 1 }]);
+      await client.close();
+    });
+
+    it("still sends a comment ending with the footer in a thread where no post was left unknown", async () => {
+      const { task, pr, client } = await sent();
+      const file = gh();
+      (file["acme/widgets#7"]![0]!.comments as unknown[]).push({
+        databaseId: 3,
+        author: { login: "alice" },
+        body: `Copied by hand.\n\n${REPLY_FOOTER}`,
+        createdAt: "2026-12-15T10:00:09Z",
+        state: "SUBMITTED",
+      });
+      writeFileSync(comments, JSON.stringify(file));
+      readBack(pr);
+      expect(sendNext(task, pr)).toMatchObject({ sent: true, comments: 1 });
+      await client.close();
+    });
+
+    it("refuses a second reply to a comment attn already replied to, until someone else writes after it", async () => {
+      const { task, pr, client } = await sent();
+      expect((await call(client, 1, "Done.")).isError).toBeFalsy();
+      const again = await call(client, 1, "Done, again.");
+      expect(again.isError).toBe(true);
+      expect(text(again)).toContain("already");
+      expect(replyCalls()).toHaveLength(1);
+      expect(gh()["acme/widgets#7"]![0]!.comments).toHaveLength(2);
+      // The other thread is not held by it.
+      expect((await call(client, 2, "Mentioned.")).isError).toBeFalsy();
+      // Alice answers in the thread: a reply to her is taken again.
+      const file = gh();
+      (file["acme/widgets#7"]![0]!.comments as unknown[]).push({
+        databaseId: 9,
+        author: { login: "alice" },
+        body: "Not quite.",
+        createdAt: new Date().toISOString(),
+        state: "SUBMITTED",
+      });
+      writeFileSync(comments, JSON.stringify(file));
+      readBack(pr);
+      expect(sendNext(task, pr)).toMatchObject({ sent: true, comments: 1 });
+      expect((await call(client, 9, "Fixed now.")).isError).toBeFalsy();
+      // Answered again: the thread ends with attn's reply, whichever of its comments is named.
+      expect((await call(client, 1, "Fixed now, too.")).isError).toBe(true);
+      expect(replyCalls()).toHaveLength(3);
       await client.close();
     });
   });

@@ -90,6 +90,8 @@ if (args[0] === "run" && args[1] === "view") {
 // printed: {id, in_reply_to_id: <the thread's first comment>, html_url, user: {login}, created_at},
 // its id one more than the file's highest. Refused as GitHub refuses (a line on stderr, exit 1):
 // an unknown <id> (404), an empty body (422), or every reply when the file has "replyFails": "<line>".
+// With "replyHangs": <ms> in the file, the reply is appended as above and the answer printed only
+// that many milliseconds later: GitHub took the post, and a shorter time limit runs out first.
 // Any other `gh api` call fails: the daemon writes nothing else to GitHub.
 if (args[0] === "api" && /^repos\/[^/]+\/[^/]+\/pulls\/\d+\/comments\/\d+\/replies$/.test(args[1] ?? "")) {
   const [, owner, repo, , number, , id] = args[1].split("/");
@@ -131,6 +133,7 @@ if (args[0] === "api" && /^repos\/[^/]+\/[^/]+\/pulls\/\d+\/comments\/\d+\/repli
   };
   thread.comments.push(reply);
   writeFileSync(process.env.FAKE_GH_COMMENTS, JSON.stringify(file));
+  if (typeof file.replyHangs === "number") await new Promise((resolve) => setTimeout(resolve, file.replyHangs));
   process.stdout.write(
     JSON.stringify({
       id: reply.databaseId,

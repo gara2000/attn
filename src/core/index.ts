@@ -554,6 +554,11 @@ const MIGRATIONS: string[] = [
    );
    CREATE INDEX review_comments_thread ON review_comments(pull_request_id, thread, created_at);
    ALTER TABLE pull_requests ADD COLUMN comments_read_at TEXT`,
+  // When `reply_comment` began posting a reply to this comment and its outcome is not yet
+  // recorded (task 266): set just before the post, cleared once the reply is recorded or GitHub
+  // refuses it. Left set when the post's time limit ran out, or the daemon stopped mid-post: a
+  // comment ending with REPLY_FOOTER read later in its thread is then attn's own reply.
+  `ALTER TABLE review_comments ADD COLUMN reply_tried_at TEXT`,
 ];
 
 /**
@@ -1784,6 +1789,8 @@ export function readyTask(db: DatabaseSync, id: number): Task {
 /** What a resumed run needs: the answered ask it carries to the agent. */
 export interface Resume {
   askId: number;
+  /** The answer's own entry, which carries its attachments. */
+  answerId: number;
   /** The ask's label for the developer, e.g. `3-1`. */
   label: string;
   question: string;
@@ -1860,14 +1867,14 @@ export function claimNextReadyTask(
     let claimed: ClaimedTask | undefined;
     const answered = db
       .prepare(
-        `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, d.body AS answer, d.answered_by
+        `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, d.id AS answer_id, d.body AS answer, d.answered_by
          FROM messages d JOIN messages q ON q.id = d.answers JOIN tasks t ON t.id = d.task_id
          WHERE t.state = 'ready' AND d.delivered_at IS NULL
            AND ${free}
          ORDER BY ${RESOLVING} DESC, t.priority DESC, d.created_at ASC, d.id ASC LIMIT 1`,
       )
       .get(...busyArgs) as
-      | { id: number; task_id: number; seq: number; question: string; answer: string; answered_by: number | null }
+      | { id: number; task_id: number; seq: number; question: string; answer_id: number; answer: string; answered_by: number | null }
       | undefined;
     if (answered !== undefined) {
       const row = db
@@ -1877,6 +1884,7 @@ export function claimNextReadyTask(
         ...toTask(row),
         resume: {
           askId: answered.id,
+          answerId: answered.answer_id,
           label: `${answered.task_id}-${answered.seq}`,
           question: answered.question,
           answer: answered.answer,
@@ -2154,6 +2162,16 @@ export interface PausedTask {
   createdAt: string;
   /** Why its approval was dismissed, when that is the last thing that happened to it (`dismissalReason`); null otherwise. */
   dismissal: string | null;
+  /** The task's priority. */
+  priority: Priority;
+}
+
+/**
+ * The order of what waits for the developer, for the page and `attn ask list` alike:
+ * the task's priority, highest first, then the oldest ask (or the oldest pause) first.
+ */
+export function compareWaiting(a: { priority: Priority; createdAt: string }, b: { priority: Priority; createdAt: string }): number {
+  return priorityRank(b.priority) - priorityRank(a.priority) || a.createdAt.localeCompare(b.createdAt);
 }
 
 // Every paused task, oldest pause first. Paused is not stored: it is being in
@@ -2162,13 +2180,13 @@ export interface PausedTask {
 export function listPaused(db: DatabaseSync): PausedTask[] {
   const rows = db
     .prepare(
-      `SELECT t.id, t.title, t.description, t.state_since, p.name AS project
+      `SELECT t.id, t.title, t.description, t.state_since, t.priority, p.name AS project
        FROM tasks t JOIN projects p ON p.id = t.project_id
        WHERE t.state = 'attention' AND NOT EXISTS (SELECT 1 FROM messages q WHERE q.task_id = t.id AND ${OPEN_Q})
          AND NOT (${WAITS_TO_MERGE})
        ORDER BY t.state_since ASC, t.id ASC`,
     )
-    .all() as { id: number; title: string | null; description: string; state_since: string; project: string }[];
+    .all() as { id: number; title: string | null; description: string; state_since: string; priority: number; project: string }[];
   return rows.map((r) => ({
     taskId: r.id,
     taskName: taskName(r),
@@ -2177,6 +2195,7 @@ export function listPaused(db: DatabaseSync): PausedTask[] {
     line: PAUSED_LINE,
     createdAt: r.state_since,
     dismissal: dismissalReason(db, r.id),
+    priority: priorityOfRank(r.priority),
   }));
 }
 
@@ -2265,6 +2284,8 @@ export interface OpenAsk extends Ask {
   taskProject: string;
   /** Why the task's approval was dismissed, when that happened after this ask (`dismissalReason`); null otherwise. */
   dismissal: string | null;
+  /** The task's priority. */
+  priority: Priority;
 }
 
 export class EmptyQuestionError extends Error {
@@ -2421,12 +2442,18 @@ export function askDeveloper(
   kind: AskKind = "question",
   decisions: readonly Decision[] = [],
   impossible?: string,
+  attachments: readonly AttachmentInput[] = [],
 ): Ask {
   if (question.trim() === "") throw new EmptyQuestionError();
   if (!ASK_KINDS.includes(kind)) throw new UnknownAskKindError(kind);
   const reason = impossible?.trim() || undefined;
   if (impossible !== undefined && kind !== "handback") throw new ImpossibleNotHandBackError();
   const checked = checkDecisions(decisions);
+  // Nobody reads a lead's `waiting` ask, so nothing is attached to it.
+  if (kind === "waiting" && attachments.length > 0) throw new AttachmentError(WAITING_NO_ATTACHMENTS, "agent");
+  // Checked before anything is written: a refused file refuses the whole ask.
+  const files = checkAttachments(attachments, "agent");
+  const written: string[] = [];
   db.exec("BEGIN IMMEDIATE");
   try {
     const task = db.prepare("SELECT state, type FROM tasks WHERE id = ?").get(taskId) as
@@ -2469,6 +2496,7 @@ export function askDeveloper(
       }
       throw err;
     }
+    storeAttachments(db, row.id, files, written);
     // Asking again shows the agent read the answer its run carried. While the task
     // is Doing no new answer can arrive, so any undelivered one is that answer.
     db.prepare(
@@ -2483,9 +2511,13 @@ export function askDeveloper(
     return toAsk(row);
   } catch (err) {
     db.exec("ROLLBACK");
+    removeWritten(written);
     throw err;
   }
 }
+
+/** What refuses a lead's `waiting` ask that carries attachments. */
+export const WAITING_NO_ATTACHMENTS = "An ask of kind waiting carries no attachments: nobody reads it.";
 
 // Whether task `taskId` has what a type hands back: for a pull request, one registered on
 // it, in any state; for findings, a doc of the task titled `Findings`; for a decision, a
@@ -2552,19 +2584,29 @@ export class NoteTaskNotDoingError extends Error {
 // task must be Doing, as for an ask; nothing but the message is written, so no state,
 // pause request or delivery mark changes. Refused: an empty note, one over MAX_NOTE
 // characters, and one more than its type allows (maxNotes).
-export function addNote(db: DatabaseSync, taskId: number, text: string): void {
+// With `attachments`, checked before anything is written, their rows and files are kept
+// with the note, and the files written are removed if it is refused.
+export function addNote(db: DatabaseSync, taskId: number, text: string, attachments: readonly AttachmentInput[] = []): void {
   const body = text.trim();
   if (body === "" || body.length > MAX_NOTE) throw new NoteTextError(body.length);
-  inTransaction(db, () => {
-    const task = getTask(db, taskId);
-    if (task.state !== "doing") throw new NoteTaskNotDoingError(taskId, task.state);
-    const { n } = db.prepare("SELECT count(*) AS n FROM messages WHERE task_id = ? AND kind = 'note' AND seen_by IS NULL").get(taskId) as {
-      n: number;
-    };
-    const limit = maxNotes(task.type);
-    if (n >= limit) throw new NoteLimitError(taskId, limit);
-    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'note', ?)").run(taskId, body);
-  });
+  const files = checkAttachments(attachments, "agent");
+  const written: string[] = [];
+  try {
+    inTransaction(db, () => {
+      const task = getTask(db, taskId);
+      if (task.state !== "doing") throw new NoteTaskNotDoingError(taskId, task.state);
+      const { n } = db.prepare("SELECT count(*) AS n FROM messages WHERE task_id = ? AND kind = 'note' AND seen_by IS NULL").get(taskId) as {
+        n: number;
+      };
+      const limit = maxNotes(task.type);
+      if (n >= limit) throw new NoteLimitError(taskId, limit);
+      const entry = Number(db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'note', ?)").run(taskId, body).lastInsertRowid);
+      storeAttachments(db, entry, files, written);
+    });
+  } catch (err) {
+    removeWritten(written);
+    throw err;
+  }
 }
 
 // The task's open ask, if it has one.
@@ -2587,7 +2629,7 @@ export function listOpenAsks(db: DatabaseSync, kind?: AskKind): OpenAsk[] {
   if (kind !== undefined && !DEVELOPER_ASK_KINDS.includes(kind)) throw new UnknownAskKindError(kind);
   const rows = db
     .prepare(
-      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, ${PASSED_Q}, t.title, t.description, t.created_by, p.name AS project
+      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, ${PASSED_Q}, t.title, t.description, t.created_by, t.priority, p.name AS project
        FROM messages q JOIN tasks t ON t.id = q.task_id JOIN projects p ON p.id = t.project_id
        WHERE ${OPEN_Q} AND t.state = 'attention' AND NOT (${WAITS_TO_MERGE}) AND NOT (${WAITS_FOR_LEAD})
          AND COALESCE(q.ask_kind, 'question') <> 'waiting'
@@ -2598,6 +2640,7 @@ export function listOpenAsks(db: DatabaseSync, kind?: AskKind): OpenAsk[] {
     description: string;
     project: string;
     created_by: number | null;
+    priority: number;
   })[];
   return rows.map((r) => ({
     ...toAsk(r),
@@ -2606,6 +2649,7 @@ export function listOpenAsks(db: DatabaseSync, kind?: AskKind): OpenAsk[] {
     taskDescription: r.description,
     taskProject: r.project,
     dismissal: dismissalReason(db, r.task_id),
+    priority: priorityOfRank(r.priority),
   }));
 }
 
@@ -2900,15 +2944,19 @@ export function tellTask(
     return { ...result, withdrawn };
   } catch (err) {
     db.exec("ROLLBACK");
-    // The rows are gone with the transaction: so are the files written for them.
-    for (const path of written) {
-      try {
-        rmSync(path, { force: true });
-      } catch {
-        // not a file we can remove (a directory in its place): left as it is, the refusal stands
-      }
-    }
+    removeWritten(written);
     throw err;
+  }
+}
+
+// The rows are gone with the transaction: so are the files written for them.
+function removeWritten(written: readonly string[]): void {
+  for (const path of written) {
+    try {
+      rmSync(path, { force: true });
+    } catch {
+      // not a file we can remove (a directory in its place): left as it is, the refusal stands
+    }
   }
 }
 
@@ -3786,6 +3834,7 @@ export function passToDeveloper(db: DatabaseSync, leadId: number, taskId: number
       taskDescription: task.description,
       taskProject: task.project,
       dismissal: dismissalReason(db, taskId),
+      priority: task.priority,
     };
   });
 }
@@ -4290,6 +4339,11 @@ export function recordReviewComments(db: DatabaseSync, pullRequestId: number, th
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const update = db.prepare("UPDATE review_comments SET line = ?, outdated = ?, body = ? WHERE pull_request_id = ? AND github_id = ?");
+    const tried = db.prepare("SELECT 1 FROM review_comments WHERE pull_request_id = ? AND thread = ? AND reply_tried_at IS NOT NULL");
+    const ownReply = db.prepare(
+      `INSERT INTO review_comments (pull_request_id, github_id, thread, path, line, outdated, author, body, created_at, posted)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+    );
     const seen: number[] = [];
     let added = 0;
     for (const thread of threads) {
@@ -4297,6 +4351,12 @@ export function recordReviewComments(db: DatabaseSync, pullRequestId: number, th
         seen.push(c.githubId);
         if (exists.get(pullRequestId, c.githubId) !== undefined) {
           update.run(thread.line, thread.outdated ? 1 : 0, c.body, pullRequestId, c.githubId);
+          continue;
+        }
+        if (c.body.trimEnd().endsWith(REPLY_FOOTER) && tried.get(pullRequestId, thread.id) !== undefined) {
+          // attn's own reply, posted but not recorded (a time-out, or the daemon stopped mid-post).
+          ownReply.run(pullRequestId, c.githubId, thread.id, thread.path, thread.line, thread.outdated ? 1 : 0, c.author, c.body, c.createdAt);
+          db.prepare("UPDATE review_comments SET reply_tried_at = NULL WHERE pull_request_id = ? AND thread = ?").run(pullRequestId, thread.id);
           continue;
         }
         const notSent = first ? "existing" : thread.resolved ? "resolved" : null;
@@ -4440,6 +4500,16 @@ export class NotYourCommentError extends Error {
   }
 }
 
+/** A comment `reply_comment` refuses: attn's reply is already after it in its thread, and nobody wrote since (task 266). */
+export class AlreadyRepliedError extends Error {
+  constructor(comment: number) {
+    super(
+      `Comment ${comment} already has attn's reply after it, and nobody wrote in its thread since: nothing was posted. Do not reply to it again; a new comment in the thread will be sent to you.`,
+    );
+    this.name = "AlreadyRepliedError";
+  }
+}
+
 /**
  * The body `reply_comment` posts for `text`: trimmed, a footer the agent wrote itself taken off
  * so that it is never doubled, then a blank line and REPLY_FOOTER. Throws ReplyTextError for an
@@ -4479,6 +4549,17 @@ export function replyTarget(db: DatabaseSync, taskId: number, comment: number): 
     | { pull_request_id: number; url: string; github_id: number; thread: string; path: string; line: number | null; outdated: number }
     | undefined;
   if (row === undefined) throw new NotYourCommentError(comment);
+  // The last comment after it in its thread, deleted ones left out: attn's reply means already answered.
+  const last = db
+    .prepare(
+      `SELECT c.posted FROM review_comments c, review_comments t
+       WHERE t.pull_request_id = ? AND t.github_id = ? AND c.pull_request_id = t.pull_request_id AND c.thread = t.thread
+         AND (c.created_at > t.created_at OR (c.created_at = t.created_at AND c.id > t.id))
+         AND (c.not_sent IS NULL OR c.not_sent <> 'deleted')
+       ORDER BY c.created_at DESC, c.id DESC LIMIT 1`,
+    )
+    .get(row.pull_request_id, row.github_id) as { posted: number } | undefined;
+  if (last?.posted === 1) throw new AlreadyRepliedError(comment);
   return {
     pullRequestId: row.pull_request_id,
     url: row.url,
@@ -4515,6 +4596,17 @@ export function recordPostedReply(
     reply.body,
     reply.createdAt,
   );
+  replyTryEnded(db, target);
+}
+
+/** Mark that `reply_comment` begins posting a reply to `target`, its outcome unknown until recorded (task 266). */
+export function replyTried(db: DatabaseSync, target: ReplyTarget): void {
+  db.prepare(`UPDATE review_comments SET reply_tried_at = ${NOW} WHERE pull_request_id = ? AND github_id = ?`).run(target.pullRequestId, target.githubId);
+}
+
+/** Forget the post `replyTried` marked: its reply recorded, or refused by GitHub. */
+export function replyTryEnded(db: DatabaseSync, target: ReplyTarget): void {
+  db.prepare("UPDATE review_comments SET reply_tried_at = NULL WHERE pull_request_id = ? AND github_id = ?").run(target.pullRequestId, target.githubId);
 }
 
 // Open tasks a merge can close now: no agent is running on them (not Doing), at

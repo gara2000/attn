@@ -1247,9 +1247,50 @@ describe("the attention queue's API", () => {
     const { status, body } = await get(`${url}/api/asks`);
     expect(status).toBe(200);
     expect(body).toEqual([
-      { label: `${ids.first}-1`, taskId: ids.first, project: "demo", title: "Drinks", kind: "question", passedBy: null, recommendation: null, question: "Tea or **coffee**?", decisions: [], createdAt: expect.any(String), dismissal: null, pullRequests: [], docs: [] },
-      { label: `${ids.second}-1`, taskId: ids.second, project: "default", title: "Pets", kind: "question", passedBy: null, recommendation: null, question: "Cats or dogs?", decisions: [], createdAt: expect.any(String), dismissal: null, pullRequests: [], docs: [] },
+      { label: `${ids.first}-1`, taskId: ids.first, project: "demo", title: "Drinks", kind: "question", passedBy: null, recommendation: null, question: "Tea or **coffee**?", decisions: [], attachments: [], createdAt: expect.any(String), priority: "medium", dismissal: null, pullRequests: [], docs: [] },
+      { label: `${ids.second}-1`, taskId: ids.second, project: "default", title: "Pets", kind: "question", passedBy: null, recommendation: null, question: "Cats or dogs?", decisions: [], attachments: [], createdAt: expect.any(String), priority: "medium", dismissal: null, pullRequests: [], docs: [] },
     ]);
+  });
+
+  it("orders GET /api/asks by the task's priority, highest first, then oldest first, paused tasks among them", async () => {
+    const ids = withDb((db) => {
+      const low = asking(db, "Low?", "Low task");
+      const medium = asking(db, "Medium?", "Medium task");
+      const highest = asking(db, "Highest?", "Highest task");
+      const pausedTask = (description: string): number => {
+        const task = createTask(db, description, work, "investigator");
+        expect(claimNextReadyTask(db)?.id).toBe(task.id);
+        requestPause(db, task.id);
+        pauseTask(db, task.id);
+        return task.id;
+      };
+      const pausedHighest = pausedTask("Paused highest");
+      const pausedEarly = pausedTask("Paused early");
+      const pausedLate = pausedTask("Paused late");
+      editTask(db, low, { priority: "low" });
+      editTask(db, highest, { priority: "highest" });
+      editTask(db, pausedHighest, { priority: "highest" });
+      // Times fixed on purpose: at equal priority a pause before the ask comes before it, one after comes after.
+      const at = (minute: number) => `2026-12-01T10:0${minute}:00.000Z`;
+      db.prepare("UPDATE messages SET created_at = ? WHERE task_id = ?").run(at(3), highest);
+      db.prepare("UPDATE tasks SET state_since = ? WHERE id = ?").run(at(5), pausedHighest);
+      db.prepare("UPDATE tasks SET state_since = ? WHERE id = ?").run(at(1), pausedEarly);
+      db.prepare("UPDATE messages SET created_at = ? WHERE task_id = ?").run(at(2), medium);
+      db.prepare("UPDATE tasks SET state_since = ? WHERE id = ?").run(at(4), pausedLate);
+      db.prepare("UPDATE messages SET created_at = ? WHERE task_id = ?").run(at(0), low);
+      return { low, medium, highest, pausedHighest, pausedEarly, pausedLate };
+    });
+    const url = await serve();
+    const { body } = await get(`${url}/api/asks`);
+    expect(body.map((a: { taskId: number }) => a.taskId)).toEqual([
+      ids.highest,
+      ids.pausedHighest,
+      ids.pausedEarly,
+      ids.medium,
+      ids.pausedLate,
+      ids.low,
+    ]);
+    expect(body.map((a: { priority: string }) => a.priority)).toEqual(["highest", "highest", "medium", "medium", "medium", "low"]);
   });
 
   it("gives a paused task in the queue and on its own, without a label, and a message resumes it", async () => {
@@ -1262,7 +1303,7 @@ describe("the attention queue's API", () => {
     });
     const url = await serve();
     expect((await get(`${url}/api/asks`)).body).toEqual([
-      { label: null, taskId: id, project: "default", title: "Fruit", line: "Paused by you", createdAt: expect.any(String), dismissal: null, docs: [] },
+      { label: null, taskId: id, project: "default", title: "Fruit", line: "Paused by you", createdAt: expect.any(String), priority: "medium", dismissal: null, docs: [] },
     ]);
     expect((await get(`${url}/api/tasks/${id}`)).body).toMatchObject({
       state: "attention",
