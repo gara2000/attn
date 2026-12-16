@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router";
 import { SettingsView } from "./SettingsView.js";
 import type { SettingRow } from "./api.js";
+import { setListening } from "./notifications.js";
 
 const row = (key: string, more: Partial<SettingRow> = {}): SettingRow => ({
   key,
@@ -274,6 +275,22 @@ describe("SettingsView", () => {
     expect(told).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: "Allow notifications in this browser" })).toBeNull();
     window.removeEventListener("attn-notification-permission", told);
+  });
+
+  it("says whether this browser is listening to attn, and when not, why", async () => {
+    answers[""] = [row("notify.command", { group: "Notifications" })];
+    await renderView();
+    const line = () => screen.getByTestId("notify-listening").textContent;
+    act(() => setListening({ state: "listening" }));
+    expect(line()).toContain("Listening: this tab is connected");
+    act(() => setListening({ state: "other tab" }));
+    expect(line()).toContain("another tab");
+    act(() => setListening({ state: "not allowed" }));
+    expect(line()).toContain("Not listening: notifications are not allowed");
+    act(() => setListening({ state: "no key" }));
+    expect(line()).toContain("no page key");
+    act(() => setListening({ state: "failing", status: 502, reason: "bad gateway" }));
+    expect(line()).toContain("fails (status 502)");
   });
 
   it("says when the browser blocks them, with no button", async () => {

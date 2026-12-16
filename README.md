@@ -1146,12 +1146,22 @@ A `notify.command` still runs for every event, whether a tab showed it or not.
 With no tab open, `osascript` shows it as before, without a click target.
 A tab closed stops counting as soon as the daemon sees its connection close, so the next notification goes to `osascript` at once.
 A permission withdrawn makes the tab drop its connection as soon as the browser tells the page, and it asks for nothing more until it is allowed again; should the browser not tell it, the tab stops at its next request (within 25 seconds), and until then each notification goes to `osascript` 5 seconds late.
-A tab that was given a notification but did not say within about 5 seconds that it showed it (asleep, frozen) counts as silent: `osascript` then shows it, that much later, and the tab does not show it afterwards.
+A tab says it showed a notification only when the browser fires the notification's `show` event; on its `error` event, or with no `show` in time, it says nothing.
+A tab that was given a notification but did not say within about 5 seconds that it showed it (asleep, frozen, or the browser not confirming it) counts as silent: `osascript` then shows it, that much later, and the tab does not show it afterwards.
 A tab that showed one but whose word of it was lost on the way leaves `osascript` to show it as well: two banners, rare.
 A tab shows nothing older than its opening or its reconnection.
-The test's line then says `Shown by an open tab of this page; osascript was not used.`, or, when a tab was connected but did not show it, that `osascript` was used instead.
+The test's line then says `Shown by an open tab of this page: the browser confirmed it, so osascript was not used.`, or, when a tab was connected but the browser did not confirm it, that it did not and what to check, and that `osascript` was used instead.
+Under the browser's permission, a second line says whether this browser is listening to attn: this tab is connected and shows the notifications, another tab of this browser does, or why none does (notifications not allowed, no page key, the request to attn failing with its status).
 The line is green when something was sent (a command that exited with 0, a tab that showed it, or `osascript` that exited with 0), and red when nothing was.
 Tested with Chrome and Chromium; other browsers may differ.
+
+#### When nothing appears
+
+- The browser's permission: Settings › Notifications says `In this browser: allowed`; if blocked, allow notifications for the page in the browser's site settings.
+- The listening line under it says `Listening`; if it names no page key, open the address `attn status` prints; if the request fails, check that the daemon runs (`attn status`).
+- macOS's permission for that browser: System Settings › Notifications › Google Chrome (or your browser) must allow notifications, with a banner or alert style.
+- Focus: a Focus mode (Do Not Disturb) hides every banner, the browser's and Script Editor's alike.
+- The browser confirms a notification once it has handed it to macOS, not once macOS showed it: if macOS does not allow the browser, the test's line still says the tab showed it, and nothing appears, which is why the line names these checks.
 
 ### Keeping the Mac awake
 
