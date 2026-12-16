@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { isAutomaticAnswer, withAttached } from "./messages.js";
-import { failedCheckLog, GhError, pullRequestStatus, replyToComment } from "./github.js";
+import { failedCheckLog, GhError, GhTimeoutError, pullRequestStatus, replyToComment } from "./github.js";
 import type { DatabaseSync } from "node:sqlite";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -122,6 +122,9 @@ import {
   MAX_REPLY,
   NotYourCommentError,
   recordPostedReply,
+  replyTried,
+  replyTryEnded,
+  AlreadyRepliedError,
   REPLY_FOOTER,
   replyBody,
   ReplyTextError,
@@ -207,11 +210,16 @@ async function checkLogText(url: string): Promise<string> {
   return parts.join("\n\n");
 }
 
-export const REPLY_COMMENT_DESCRIPTION = `Reply in the thread of a comment left on a line or a file of this task's pull request on GitHub, one attn sent you in an automatic answer: comment is its number as that answer gives it, text your reply, one or two sentences, at most ${MAX_REPLY} characters. Attn posts it under the developer's GitHub login, adds a blank line and the line \`${REPLY_FOOTER}\` under it, and returns the reply's link. Use it for every comment you were sent, addressed or not; never post on GitHub with gh yourself.`;
+export const REPLY_COMMENT_DESCRIPTION = `Reply in the thread of a comment left on a line or a file of this task's pull request on GitHub, one attn sent you in an automatic answer: comment is its number as that answer gives it, text your reply, one or two sentences, at most ${MAX_REPLY} characters. Attn posts it under the developer's GitHub login, adds a blank line and the line \`${REPLY_FOOTER}\` under it, and returns the reply's link. Use it for every comment you were sent, addressed or not, once each: a comment that already has attn's reply after it is refused. Never post on GitHub with gh yourself.`;
 
 /** The reply of `reply_comment` once GitHub took the reply. */
 export function replyPostedText(link: string): string {
   return `Posted: ${link}. Carry on: name it in your report with ask.`;
+}
+
+/** The reply of `reply_comment` when its time limit ran out: GitHub may have taken the reply (task 266). */
+export function replyUnknownText(message: string): string {
+  return `It is not known whether GitHub took the reply: ${message}. Do not call reply_comment again for this comment: the next pull request check reads its thread, and a reply that was posted is kept as attn's. Name it in your report with ask.`;
 }
 
 /** The reply of `reply_comment` when GitHub refused the post: nothing was recorded. */
@@ -539,6 +547,8 @@ export interface ToolEndpointOptions {
   onPassed?: (ask: OpenAsk) => void;
   /** Called once for each pull request newly registered; not for a repeat or a refusal. */
   onPullRequest?: (pullRequest: PullRequest) => void;
+  /** The time limit of `reply_comment`'s post, in milliseconds; tests shorten it (default `replyToComment`'s). */
+  replyTimeLimitMs?: number;
 }
 
 function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOptions): McpServer {
@@ -1073,13 +1083,16 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
         body = replyBody(text);
         target = replyTarget(db, taskId, comment);
       } catch (err) {
-        if (!(err instanceof ReplyTextError || err instanceof NotYourCommentError)) throw err;
+        if (!(err instanceof ReplyTextError || err instanceof NotYourCommentError || err instanceof AlreadyRepliedError)) throw err;
         return { content: [{ type: "text", text: err.message }], isError: true };
       }
       let posted: Awaited<ReturnType<typeof replyToComment>>;
+      replyTried(db, target);
       try {
-        posted = await replyToComment(target.url, target.githubId, body);
+        posted = await replyToComment(target.url, target.githubId, body, options.replyTimeLimitMs);
       } catch (err) {
+        if (err instanceof GhTimeoutError) return { content: [{ type: "text", text: replyUnknownText(err.message) }], isError: true };
+        replyTryEnded(db, target);
         if (!(err instanceof GhError)) throw err;
         return { content: [{ type: "text", text: replyRefusedText(err.message) }], isError: true };
       }

@@ -1739,7 +1739,7 @@ describe("tool endpoint", () => {
       expect(result.isError).toBe(true);
       expect(text(result)).not.toContain("nothing was posted");
       expect(text(result)).toContain("not known whether");
-      expect(text(result)).toContain("do not call reply_comment again");
+      expect(text(result)).toContain("Do not call reply_comment again");
       // GitHub took it all the same.
       expect(gh()["acme/widgets#7"]![0]!.comments).toHaveLength(2);
       await client.close();
@@ -1787,14 +1787,16 @@ describe("tool endpoint", () => {
         databaseId: 9,
         author: { login: "alice" },
         body: "Not quite.",
-        createdAt: "2026-12-15T10:00:09Z",
+        createdAt: new Date().toISOString(),
         state: "SUBMITTED",
       });
       writeFileSync(comments, JSON.stringify(file));
       readBack(pr);
       expect(sendNext(task, pr)).toMatchObject({ sent: true, comments: 1 });
       expect((await call(client, 9, "Fixed now.")).isError).toBeFalsy();
-      expect((await call(client, 1, "Fixed now, too.")).isError).toBeFalsy();
+      // Answered again: the thread ends with attn's reply, whichever of its comments is named.
+      expect((await call(client, 1, "Fixed now, too.")).isError).toBe(true);
+      expect(replyCalls()).toHaveLength(3);
       await client.close();
     });
   });
