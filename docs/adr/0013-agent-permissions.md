@@ -171,7 +171,7 @@ Not tried: Linux, any container, `srt`, a whole builder routine under the sandbo
   The pull request and its review are the guard.
 - **Building the settings system** (ADR 0012's slices) and **the rename and install** (ADR 0011's slices).
   This feature depends on them and adds its entries; it does not build them.
-- **A run time limit, quotas and cost** (task #119).
+- **A run time limit, quotas and cost** (task #119; quotas and cost: ADR 0015).
 - **Confining the daemon itself, or authenticating the page.**
 - **Windows.**
 - **Changing the person's own Claude Code settings** (`~/.claude/settings.json`) or anything in the repositories worked on (ADR 0002).

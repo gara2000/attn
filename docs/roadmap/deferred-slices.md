@@ -30,7 +30,7 @@ Last checked against `main`: 28 Nov 2026.
 - [x] **Retry**: `attn task retry <task-id>` puts a Failed task back to work, resuming its session. (A7)
 - [x] **Resume after a daemon restart**: a task interrupted by a stop or a crash is resumed instead of failed. (B4)
 - [ ] **Fresh session when resume fails**: start again with the description and the question-and-answer history. (`attn task retry --fresh` exists, by hand and without the history.)
-- [ ] **Pause on rate limit or expired login**: hold all tasks and say why, instead of failing them one by one.
+- [ ] **Pause on rate limit or expired login**: hold all tasks and say why, instead of failing them one by one. (ADR 0015, for the limit.)
 - [ ] **Close a running task**: `attn task close` on a Doing task stops its agent.
 - [ ] **Doing with no agent**: a task that says Doing while no agent works on it is noticed and can be retried or closed.
 - [ ] **Reopen**: bring a Done or Dropped task back.
@@ -56,7 +56,7 @@ Last checked against `main`: 28 Nov 2026.
 ## Seeing what happens
 
 - [x] **Follow an agent**: `attn task watch <task-id>` shows or follows the agent's output in readable form.
-- [ ] **Cost**: record tokens and cost per run and show them per task.
+- [ ] **Cost**: record tokens and cost per run and show them per task. (ADR 0015.)
 - [ ] **Attach** (after work D): watch a working agent's actions and output as they happen on its task page, beside its conversation.
 
 ## The daemon and the product around it
