@@ -101,9 +101,13 @@ export interface NotifySettings {
 
 // The program to run and the arguments before the title and the message, or undefined for none:
 // the option notify.command replaces the notifier, macOS has one by default.
-function notifier(command: string | undefined): { program: string; args: string[] } | undefined {
+function notifier(
+  command: string | undefined,
+  platform: string = process.platform,
+  system: string = "osascript",
+): { program: string; args: string[] } | undefined {
   if (command) return { program: command, args: [] };
-  if (process.platform === "darwin") return { program: "osascript", args: OSASCRIPT_ARGS };
+  if (platform === "darwin") return { program: system, args: OSASCRIPT_ARGS };
   return undefined;
 }
 
@@ -152,14 +156,19 @@ export interface TestResult {
  * Sends one notification through the notifier a real event would use and waits (at most
  * `waitMs`) for it to exit, to say what happened. It skips `notify.events`, not `notify.enabled`.
  */
-export function sendTest(settings: NotifySettings, n: Notification, waitMs = TEST_WAIT_MS): Promise<TestResult> {
+export function sendTest(
+  settings: NotifySettings,
+  n: Notification,
+  /** `waitMs`: the time limit; `platform` and `system`: the platform and the program standing for `osascript`, which tests replace. */
+  { waitMs = TEST_WAIT_MS, platform, system }: { waitMs?: number; platform?: string; system?: string } = {},
+): Promise<TestResult> {
   if (!settings.enabled) {
     return Promise.resolve({
       sent: false,
       message: "Notifications are off, so nothing was sent. Turn them on with `attn config set notify.enabled on` (and unset ATTN_NOTIFY=off in the daemon's environment if it is set).",
     });
   }
-  const target = notifier(settings.command);
+  const target = notifier(settings.command, platform, system);
   if (target === undefined) {
     return Promise.resolve({
       sent: false,

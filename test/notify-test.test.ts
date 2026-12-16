@@ -63,10 +63,27 @@ describe("sendTest", () => {
 
   it("gives up waiting for a notifier that does not exit", async () => {
     const slow = join(dir, "slow.sh");
-    writeFileSync(slow, "#!/bin/sh\nsleep 5\n");
+    writeFileSync(slow, "#!/bin/sh\nsleep 1\n");
     chmodSync(slow, 0o755);
-    const result = await sendTest({ enabled: true, events: [], command: slow }, test, 200);
+    const result = await sendTest({ enabled: true, events: [], command: slow }, test, { waitMs: 100 });
     expect(result.sent).toBe(false);
     expect(result.message).toContain("did not exit");
+  });
+
+  it("hands the test to the system's notifier on macOS, saying it cannot tell whether the banner was shown", async () => {
+    const result = await sendTest({ enabled: true, events: [], command: undefined }, test, { platform: "darwin", system: FAKE_NOTIFIER });
+    expect(result.sent).toBe(true);
+    expect(result.message).toContain("system's notifier (osascript)");
+    expect(result.message).toContain("cannot tell");
+    // osascript's own arguments come first, then the title and the message.
+    expect(JSON.parse(readFileSync(record, "utf8")).slice(-2)).toEqual(["attn — test notification", "This is a test"]);
+  });
+
+  it("says nothing can be sent and why on a system with no notifier and no command", async () => {
+    const result = await sendTest({ enabled: true, events: [], command: undefined }, test, { platform: "linux" });
+    expect(result.sent).toBe(false);
+    expect(result.message).toContain("Nothing can be sent");
+    expect(result.message).toContain("notify.command");
+    expect(() => readFileSync(record)).toThrow();
   });
 });

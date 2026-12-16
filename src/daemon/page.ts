@@ -16,6 +16,7 @@ import type { AwakeState } from "./awake.js";
 import { PAGE_KEY_HEADER } from "./control.js";
 import { isAutomaticAnswer } from "./messages.js";
 import type { TestResult } from "./notify.js";
+export type { TestResult };
 import { versionString } from "../version.js";
 import {
   addDoc,
@@ -168,8 +169,6 @@ import {
 // stream that tells the page to fetch again. Separate from the agent tool endpoint.
 
 /** `GET /api/status`: what `attn status` shows. The front end imports this type. */
-export type { TestResult } from "./notify.js";
-
 export interface StatusResponse {
   /** The daemon's data directory (ATTN_HOME, else ~/.attn, or an existing ~/.switch until moved), where its tasks are stored. */
   home: string;
