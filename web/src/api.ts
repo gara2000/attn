@@ -42,10 +42,14 @@ import type {
   SetSettingRequest,
   ResetSettingRequest,
   TestResult,
+  NotifyNextRequest,
+  NotifyNextResponse,
+  BrowserNotice,
 } from "../../src/daemon/page.js";
 import { keyHeader } from "./key.js";
 
 export type {
+  BrowserNotice,
   AttachmentSummary,
   SettingRow,
   AskKind,
@@ -352,3 +356,17 @@ export const resetSetting = (key: string, level: SettingLevel = {}, entry?: stri
 
 /** Ask the daemon to send a test notification through the notifier a real event uses; it says what happened. */
 export const sendTestNotification = () => postJson<TestResult>("/api/notify/test", {});
+
+/** A tab's long-held request for the notifications to show, saying which it showed since its last one; aborted with `signal`. */
+export async function nextNotifications(request: NotifyNextRequest, signal: AbortSignal): Promise<NotifyNextResponse> {
+  const path = "/api/notify/next";
+  return readJson<NotifyNextResponse>(
+    path,
+    await fetch(path, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json", ...keyHeader() },
+      body: JSON.stringify(request),
+      signal,
+    }),
+  );
+}

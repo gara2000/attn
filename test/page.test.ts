@@ -51,6 +51,8 @@ import { CONTENT_SECURITY_POLICY, startPageListener, watchDatabase, type PageLis
 
 import { keyedFetch, keyHeader, pageKey } from "./page-key.js";
 import { NO_KEY } from "../src/daemon/page.js";
+import { BrowserNotices } from "../src/daemon/browser-notices.js";
+import { plainNotification } from "../src/daemon/notify.js";
 import { ensurePageKey, keyedAddress, pageKeyPath, readPageKey } from "../src/daemon/control.js";
 import { statSync } from "node:fs";
 
@@ -1579,7 +1581,7 @@ describe("the attention queue's API", () => {
       build: BUILD,
       startedAt: new Date().toISOString(),
       maxAgents: () => 1,
-      testNotification: async () => ({ sent: ++sent > 0, message: "Sent through /x" }),
+      testNotification: async () => ({ sent: ++sent > 0, tab: false, message: "Sent through /x" }),
       watch: openDatabase(),
       watchMs: 20,
     });
@@ -1589,8 +1591,75 @@ describe("the attention queue's API", () => {
     expect(keyless.status).toBe(401);
     expect(sent).toBe(0);
     const reply = await send(`${page.url}/api/notify/test`, { method: "POST", headers: json, body: "{}" });
-    expect({ status: reply.status, body: JSON.parse(reply.body) }).toEqual({ status: 200, body: { sent: true, message: "Sent through /x" } });
+    expect({ status: reply.status, body: JSON.parse(reply.body) }).toEqual({ status: 200, body: { sent: true, tab: false, message: "Sent through /x" } });
     expect(sent).toBe(1);
+  });
+
+  it("answers POST /api/notify/next with what a tab is to show, and only with the page's key", async () => {
+    const db = openDatabase();
+    const notices = new BrowserNotices({ holdMs: 2000 });
+    const page = await startPageListener(db, {
+      key: pageKey(),
+      port: 0,
+      home,
+      build: BUILD,
+      startedAt: new Date().toISOString(),
+      maxAgents: () => 1,
+      browserNotices: notices,
+      watch: openDatabase(),
+      watchMs: 20,
+    });
+    closers.push(() => db.close(), () => page.close());
+    const json = { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" };
+    const body = JSON.stringify({ tab: "t1", shown: [] });
+    const keyless = await send(`${page.url}/api/notify/next`, { method: "POST", headers: json, body, keyless: true });
+    expect(keyless.status).toBe(401);
+    expect(notices.connected()).toBe(false);
+    const crossSite = await send(`${page.url}/api/notify/next`, { method: "POST", headers: { ...json, "Sec-Fetch-Site": "cross-site" }, body });
+    expect(crossSite.status).toBe(403);
+    expect(notices.connected()).toBe(false);
+    expect((await send(`${page.url}/api/notify/next`, { method: "POST", headers: json, body: JSON.stringify({ tab: "" , shown: [] }) })).status).toBe(400);
+
+    const held = send(`${page.url}/api/notify/next`, { method: "POST", headers: json, body });
+    await expect.poll(() => notices.connected()).toBe(true);
+    const offered = notices.offer(plainNotification({ event: "test", title: "attn — test notification", message: "A test", pageUrl: page.url, screen: "/settings" }));
+    const reply = await held;
+    const [n] = (JSON.parse(reply.body) as { notifications: { id: number; path: string; tag: string; title: string }[] }).notifications;
+    expect({ status: reply.status, path: n?.path, tag: n?.tag, title: n?.title }).toEqual({ status: 200, path: "/settings", tag: "test", title: "attn — test notification" });
+    const ack = send(`${page.url}/api/notify/next`, { method: "POST", headers: json, body: JSON.stringify({ tab: "t1", shown: [n!.id] }) });
+    expect(await offered).toBe(true);
+    notices.close();
+    expect(JSON.parse((await ack).body)).toEqual({ notifications: [] });
+  });
+
+  it("stops counting a tab as soon as the client holding POST /api/notify/next drops its connection, with no grace", async () => {
+    const db = openDatabase();
+    const notices = new BrowserNotices({ graceMs: 60_000 });
+    const page = await startPageListener(db, {
+      key: pageKey(),
+      port: 0,
+      home,
+      build: BUILD,
+      startedAt: new Date().toISOString(),
+      maxAgents: () => 1,
+      browserNotices: notices,
+      watch: openDatabase(),
+      watchMs: 20,
+    });
+    closers.push(() => db.close(), () => page.close(), () => notices.close());
+    const body = JSON.stringify({ tab: "closing", shown: [] });
+    const req = request({
+      host: "127.0.0.1",
+      port: page.port,
+      path: "/api/notify/next",
+      method: "POST",
+      headers: { ...keyHeader(), "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", "Content-Length": Buffer.byteLength(body) },
+    });
+    req.on("error", () => {});
+    req.end(body);
+    await expect.poll(() => notices.connected()).toBe(true);
+    req.destroy();
+    await expect.poll(() => notices.connected(), { timeout: 2000 }).toBe(false);
   });
 
   it("protects both routes: a request from another site, without proof, not JSON, or for another host changes nothing", async () => {
