@@ -83,7 +83,7 @@ Measured on the store and checked against Claude Code's documentation.
   With no agent running, attn sees nothing of the developer's interactive use.
   No CLI flag or file gives the quota; `/usage` sent as a prompt needs a scope not checked on 2.1.332.
 - **How a run ends at the limit.**
-  A `rate_limit_event` `rejected`, then a synthetic assistant line (`error: "rate_limit"`, `api_error: "usage_limit_reached"`, `api_error_status: 429`, `rate_limit_info.resetsAt` and `rateLimitType`), then a result line `subtype: "success"`, `is_error: true`, `api_error_status: 429`, `api_error: "usage_limit_reached"`, `terminal_reason: "api_error"`.
+  A `rate_limit_event` `rejected`, then a synthetic assistant line (`error: "rate_limit"`, `api_error: "usage_limit_reached"`, `api_error_status: 429`, `api_error_params.rate_limit_info` with `resetsAt` and `rateLimitType`), then a result line `subtype: "success"`, `is_error: true`, `api_error_status: 429`, `api_error: "usage_limit_reached"`, `terminal_reason: "api_error"`.
   The session is whole and resumable.
 - **Seen:** 5 episodes of the 5-hour limit in 19 days (6, 8, 9, 10 and 15 Dec), 13 runs failed, up to 5 tasks at once.
   The weekly limit was never rejected (peak 0.64); the Fable weekly reached 0.99.
@@ -138,7 +138,7 @@ Measured on the store and checked against Claude Code's documentation.
 **Chosen:** the task page, `task show`, and `attn stats` with totals per project, per day and per model; the day's total on the Status screen.
 The card stays as it is.
 
-**Why:** the totals answer "what did this week cost", and the board stays as quiet as it is.
+**Rejected:** the estimate on each card (one more changing figure on the board); the task page and `task show` only (no totals).
 
 ### 4. Past tasks are filled once from the logs, by hand
 
@@ -177,26 +177,27 @@ A rejection still holds until its reset time.
 
 **Chosen:** `agents.max` stays the only limit on how many agents run.
 
-**Why:** the thresholds already keep new starts back, and a rule that lowers the number would be two more things to explain, on data good to ±30%.
+**Rejected:** a lower limit above a share (two settings and a rule to explain); pacing by itself (unpredictable, on ±30% data).
 
 ### 9. No cap on a task
 
 **Chosen:** the usage is shown, and the developer watches it.
 
-**Why:** a cap that cuts a task's work in hand costs more than the dollars it saves.
+**Rejected:** a cap checked when a turn ends; a hard cap through `--max-budget-usd` (cuts work in hand).
 
 ### 10. No cap on a day, for now
 
 **Chosen:** the thresholds of decisions 6 and 7 hold starts on the real limits, and the day's total is shown.
 
-**Why:** the real limits are what the developer runs into, not a dollar figure of attn's own.
+**Rejected:** a cap on the day's estimated total.
 
 ### 11. Cost and the model: shown, and the choice stays the developer's
 
-**Chosen:** `attn stats` gives the estimated cost per type and per model (median and total).
+**Chosen:** the cost is shown, and the choice of model stays the developer's.
+`attn stats` gives the estimated cost per type and per model (median and total).
 No text that agents read changes.
 
-**Why:** the developer chooses the model per task or per type; the figures inform that choice, and agents' instruction text and the tools' descriptions are left alone.
+**Rejected:** telling agents the cost in `create_task`'s description (every agent reads it, the figures age); nothing per type or model.
 
 ## Minor decisions
 
@@ -303,10 +304,10 @@ Settled by the lead of task 119 inside the decisions above.
 
 Built by the slices of task 119, each its own pull request:
 
-1. Record each turn's usage in `runs`, shown by `task show` (decisions 1, 2; m1 to m4).
+1. Record each turn's usage in `runs`, shown by `task show` (decisions 1, 2; m1, m2, m3, m4).
 2. Usage on the task page (decisions 2, 3).
 3. Usage totals in `attn stats` and on the Status screen (decisions 3, 11; m5).
-4. Fill `runs` for past tasks from the logs (decision 4; m9).
-5. Hold and resume by itself at the subscription's limit (decision 5; m6 to m8).
-6. Thresholds that hold new tasks before the limit (decisions 6, 7).
+4. Fill `runs` for past tasks from the logs (decision 4; m3, m9).
+5. Hold and resume by itself at the subscription's limit (decision 5; m6, m7, m8).
+6. Thresholds that hold new tasks before the limit (decisions 6, 7; m7).
 7. This ADR.
