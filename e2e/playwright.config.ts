@@ -15,6 +15,7 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   reporter: process.env.CI ? "github" : "list",
   // Every flow is a browser that was given the page's key; `key.spec.ts` alone goes without.
-  use: { extraHTTPHeaders: { [PAGE_KEY_HEADER]: E2E_PAGE_KEY } },
+  // A failed flow keeps its trace in test-results/ at the checkout's root, for a flaky one seen once.
+  use: { extraHTTPHeaders: { [PAGE_KEY_HEADER]: E2E_PAGE_KEY }, trace: "retain-on-failure" },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 });

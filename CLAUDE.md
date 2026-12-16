@@ -53,6 +53,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Open it once with the key the daemon's own address carries (`http://localhost:5173/#key=…`, the key from `attn status`).
   Component tests (`web/**/*.test.tsx`, jsdom) run in `npm test`.
 - Browser flows: `npm run test:e2e` (Playwright, Chromium; build first, and `npx playwright install chromium` once).
+  A failed flow leaves its trace in `test-results/<flow>/trace.zip` (`trace: "retain-on-failure"` in `e2e/playwright.config.ts`), opened with `npx playwright show-trace <path>`.
   `npm test` never needs a browser.
 - Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball).
   Agents never run it: upgrading the installed copy is the developer's action.
