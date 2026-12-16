@@ -554,6 +554,11 @@ const MIGRATIONS: string[] = [
    );
    CREATE INDEX review_comments_thread ON review_comments(pull_request_id, thread, created_at);
    ALTER TABLE pull_requests ADD COLUMN comments_read_at TEXT`,
+  // When `reply_comment` began posting a reply to this comment and its outcome is not yet
+  // recorded (task 266): set just before the post, cleared once the reply is recorded or GitHub
+  // refuses it. Left set when the post's time limit ran out, or the daemon stopped mid-post: a
+  // comment ending with REPLY_FOOTER read later in its thread is then attn's own reply.
+  `ALTER TABLE review_comments ADD COLUMN reply_tried_at TEXT`,
 ];
 
 /**
@@ -4330,6 +4335,11 @@ export function recordReviewComments(db: DatabaseSync, pullRequestId: number, th
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const update = db.prepare("UPDATE review_comments SET line = ?, outdated = ?, body = ? WHERE pull_request_id = ? AND github_id = ?");
+    const tried = db.prepare("SELECT 1 FROM review_comments WHERE pull_request_id = ? AND thread = ? AND reply_tried_at IS NOT NULL");
+    const ownReply = db.prepare(
+      `INSERT INTO review_comments (pull_request_id, github_id, thread, path, line, outdated, author, body, created_at, posted)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+    );
     const seen: number[] = [];
     let added = 0;
     for (const thread of threads) {
@@ -4337,6 +4347,12 @@ export function recordReviewComments(db: DatabaseSync, pullRequestId: number, th
         seen.push(c.githubId);
         if (exists.get(pullRequestId, c.githubId) !== undefined) {
           update.run(thread.line, thread.outdated ? 1 : 0, c.body, pullRequestId, c.githubId);
+          continue;
+        }
+        if (c.body.trimEnd().endsWith(REPLY_FOOTER) && tried.get(pullRequestId, thread.id) !== undefined) {
+          // attn's own reply, posted but not recorded (a time-out, or the daemon stopped mid-post).
+          ownReply.run(pullRequestId, c.githubId, thread.id, thread.path, thread.line, thread.outdated ? 1 : 0, c.author, c.body, c.createdAt);
+          db.prepare("UPDATE review_comments SET reply_tried_at = NULL WHERE pull_request_id = ? AND thread = ?").run(pullRequestId, thread.id);
           continue;
         }
         const notSent = first ? "existing" : thread.resolved ? "resolved" : null;
@@ -4480,6 +4496,16 @@ export class NotYourCommentError extends Error {
   }
 }
 
+/** A comment `reply_comment` refuses: attn's reply is already after it in its thread, and nobody wrote since (task 266). */
+export class AlreadyRepliedError extends Error {
+  constructor(comment: number) {
+    super(
+      `Comment ${comment} already has attn's reply after it, and nobody wrote in its thread since: nothing was posted. Do not reply to it again; a new comment in the thread will be sent to you.`,
+    );
+    this.name = "AlreadyRepliedError";
+  }
+}
+
 /**
  * The body `reply_comment` posts for `text`: trimmed, a footer the agent wrote itself taken off
  * so that it is never doubled, then a blank line and REPLY_FOOTER. Throws ReplyTextError for an
@@ -4519,6 +4545,17 @@ export function replyTarget(db: DatabaseSync, taskId: number, comment: number): 
     | { pull_request_id: number; url: string; github_id: number; thread: string; path: string; line: number | null; outdated: number }
     | undefined;
   if (row === undefined) throw new NotYourCommentError(comment);
+  // The last comment after it in its thread, deleted ones left out: attn's reply means already answered.
+  const last = db
+    .prepare(
+      `SELECT c.posted FROM review_comments c, review_comments t
+       WHERE t.pull_request_id = ? AND t.github_id = ? AND c.pull_request_id = t.pull_request_id AND c.thread = t.thread
+         AND (c.created_at > t.created_at OR (c.created_at = t.created_at AND c.id > t.id))
+         AND (c.not_sent IS NULL OR c.not_sent <> 'deleted')
+       ORDER BY c.created_at DESC, c.id DESC LIMIT 1`,
+    )
+    .get(row.pull_request_id, row.github_id) as { posted: number } | undefined;
+  if (last?.posted === 1) throw new AlreadyRepliedError(comment);
   return {
     pullRequestId: row.pull_request_id,
     url: row.url,
@@ -4555,6 +4592,17 @@ export function recordPostedReply(
     reply.body,
     reply.createdAt,
   );
+  replyTryEnded(db, target);
+}
+
+/** Mark that `reply_comment` begins posting a reply to `target`, its outcome unknown until recorded (task 266). */
+export function replyTried(db: DatabaseSync, target: ReplyTarget): void {
+  db.prepare(`UPDATE review_comments SET reply_tried_at = ${NOW} WHERE pull_request_id = ? AND github_id = ?`).run(target.pullRequestId, target.githubId);
+}
+
+/** Forget the post `replyTried` marked: its reply recorded, or refused by GitHub. */
+export function replyTryEnded(db: DatabaseSync, target: ReplyTarget): void {
+  db.prepare("UPDATE review_comments SET reply_tried_at = NULL WHERE pull_request_id = ? AND github_id = ?").run(target.pullRequestId, target.githubId);
 }
 
 // Open tasks a merge can close now: no agent is running on them (not Doing), at
