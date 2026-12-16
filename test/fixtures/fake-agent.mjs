@@ -35,8 +35,14 @@
 //   FAKE_AGENT_LIMITS     the limits of the subscription it reports at the end of its turn, as JSON: the
 //                         `unifiedWindows` of a `rate_limit_event` line, e.g.
 //                         {"five_hour":{"utilization":0.36,"resetsAt":1797042600,"status":"allowed"}} (default: none)
+//   FAKE_AGENT_USAGE      what each turn consumes, per model, as JSON: the growth of a result line's
+//                         `modelUsage`, e.g. {"claude-haiku-4-5":{"inputTokens":12,"outputTokens":800,
+//                         "cacheReadInputTokens":40000,"cacheCreationInputTokens":9000,"costUSD":0.02}}. Each result
+//                         line of a turn then carries `modelUsage` and `total_cost_usd`, cumulative for the session
+//                         across resumes as Claude Code's are (kept in fake-agent-usage/<session>.json beside its
+//                         agent home, in the daemon's runs/), with `num_turns` and `duration_ms` (default: none)
 //   FAKE_AGENT_RUNS       JSON array, one entry per run in order (counted from the record file):
-//                         {"ask": "q", "askTimes": n, "askKind": "plan", "decisions": [...], "sleepMs": n, "exit": n, "size": n,
+//                         {"ask": "q", "askTimes": n, "usage": {...}, "askKind": "plan", "decisions": [...], "sleepMs": n, "exit": n, "size": n,
 //                          "pullRequests": ["url", ...], "notes": ["text", ...], "askAttachments": ["path", ...],
 //                          "write": {"path": "base64", ...} (files written, relative to its directory, before it calls any tool),
 //                          "calls": [{"name": "answer_task", "arguments": {"task": 2, "text": "…"}}, ...]}; when set it
@@ -113,7 +119,27 @@ const plan = runs
       exit: process.env.FAKE_AGENT_EXIT,
       size: process.env.FAKE_AGENT_SIZE,
       limits: process.env.FAKE_AGENT_LIMITS ? JSON.parse(process.env.FAKE_AGENT_LIMITS) : undefined,
+      usage: process.env.FAKE_AGENT_USAGE ? JSON.parse(process.env.FAKE_AGENT_USAGE) : undefined,
     };
+
+// What the session consumed so far, grown by plan.usage at each result line of a turn: the fields
+// of that line. Kept in a file per session, so that a resumed session goes on from its last figures.
+const sessionAt = Math.max(args.indexOf("--session-id"), args.indexOf("--resume"));
+const usageSession = sessionAt >= 0 ? args[sessionAt + 1] : "no-session";
+const agentHome = process.env.ATTN_HOME ?? process.cwd();
+const usageFile = join(existsSync(join(agentHome, ".attn-agent-home")) ? dirname(agentHome) : agentHome, "fake-agent-usage", `${usageSession}.json`);
+const consumed = () => {
+  if (plan.usage === undefined) return {};
+  const total = existsSync(usageFile) ? JSON.parse(readFileSync(usageFile, "utf8")) : {};
+  for (const [model, growth] of Object.entries(plan.usage)) {
+    const was = total[model] ?? {};
+    total[model] = Object.fromEntries(Object.entries(growth).map(([k, v]) => [k, (was[k] ?? 0) + v]));
+  }
+  mkdirSync(dirname(usageFile), { recursive: true });
+  writeFileSync(usageFile, JSON.stringify(total));
+  const cost = Object.values(total).reduce((sum, m) => sum + (m.costUSD ?? 0), 0);
+  return { num_turns: 2, duration_ms: 1500, total_cost_usd: cost, modelUsage: total };
+};
 
 const note = (event, extra = {}) => {
   if (!record) return;
@@ -207,7 +233,7 @@ async function action(ms) {
   }
   if (!interrupt) return false;
   interrupt = false;
-  emit({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["interrupted"] });
+  emit({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["interrupted"], ...consumed() });
   return true;
 }
 const arrival = () => new Promise((resolve) => (wake = resolve));
@@ -247,6 +273,7 @@ const result = () =>
     subtype: "success",
     is_error: plan.errorResult !== undefined,
     result: plan.errorResult ?? `fake agent done (run ${runIndex + 1})`,
+    ...consumed(),
   });
 
 if (plan.orphans) {

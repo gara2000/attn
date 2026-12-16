@@ -3,7 +3,7 @@ import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { CHANNEL_ARGS, compactLine, interruptLine, openChannel, readOutputLine, userLine, type Compaction, type Picture, type TurnResult } from "../src/daemon/channel.js";
+import { CHANNEL_ARGS, compactLine, interruptLine, openChannel, readOutputLine, userLine, type Compaction, type Picture, type TurnResult, type TurnUsage } from "../src/daemon/channel.js";
 
 let dir: string;
 let logPath: string;
@@ -38,7 +38,8 @@ function open(onInterrupted?: () => boolean) {
     }
   });
   const results: TurnResult[] = [];
-  const channel = openChannel({ input, output }, logFd, (r) => results.push(r), onInterrupted);
+  const usages: TurnUsage[] = [];
+  const channel = openChannel({ input, output }, logFd, (r) => results.push(r), onInterrupted, undefined, (u) => usages.push(u));
   const tick = () => new Promise((r) => setTimeout(r, 5));
   const says = async (text: string) => {
     output.write(text);
@@ -46,7 +47,7 @@ function open(onInterrupted?: () => boolean) {
   };
   const echo = (uuid: string) =>
     `${JSON.stringify({ type: "user", message: { role: "user", content: [] }, uuid, isReplay: true })}\n`;
-  return { input, channel, written, raw, results, says, echo, tick };
+  return { input, channel, written, raw, results, usages, says, echo, tick };
 }
 
 describe("channel", () => {
@@ -387,6 +388,62 @@ describe("channel", () => {
   it("opens on a process that could not be started, and sends nothing", () => {
     const channel = openChannel({ input: null, output: null }, logFd, () => undefined);
     expect(channel.send("x")).toBe(false);
+    channel.release();
+  });
+
+  // A result line as Claude Code 2.1.332 writes it (doc `Facts` of cost-tracking#119, section 2): the session's
+  // cumulative `modelUsage` per model, the turn's own `num_turns` and `duration_ms`.
+  const HAIKU = { inputTokens: 12, outputTokens: 800, cacheReadInputTokens: 40_000, cacheCreationInputTokens: 9_000, costUSD: 0.0213, costBasis: "list", contextWindow: 200_000 };
+  const FABLE = { inputTokens: 3, outputTokens: 5_000, cacheReadInputTokens: 1_100_000, cacheCreationInputTokens: 60_000, costUSD: 4.5 };
+  const resultWith = (extra: object) =>
+    JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "done", total_cost_usd: 4.5213, usage: { input_tokens: 1 }, ...extra });
+
+  it("reads from a result line the session's figures per model, and the turn's count of turns and duration", () => {
+    expect(readOutputLine(resultWith({ num_turns: 7, duration_ms: 61_000, modelUsage: { "claude-haiku-4-5": HAIKU, "claude-fable-5-2": FABLE } }))).toEqual({
+      kind: "result",
+      usage: {
+        models: [
+          { model: "claude-haiku-4-5", input: 12, output: 800, cacheRead: 40_000, cacheWrite: 9_000, costUsd: 0.0213 },
+          { model: "claude-fable-5-2", input: 3, output: 5_000, cacheRead: 1_100_000, cacheWrite: 60_000, costUsd: 4.5 },
+        ],
+        turns: 7,
+        durationMs: 61_000,
+      },
+    });
+    // Without them it is read as before; a model with a figure missing or not a number is left out.
+    expect(readOutputLine(resultWith({ num_turns: 1 }))).toEqual({ kind: "result" });
+    expect(readOutputLine(resultWith({ modelUsage: {} }))).toEqual({ kind: "result" });
+    expect(readOutputLine(resultWith({ modelUsage: { a: { ...HAIKU, costUSD: "1" }, b: null, c: { ...HAIKU, outputTokens: -1 } } }))).toEqual({ kind: "result" });
+    expect(readOutputLine(resultWith({ modelUsage: { a: { ...HAIKU, costUSD: undefined }, b: HAIKU } }))).toEqual({
+      kind: "result",
+      usage: { models: [{ model: "b", input: 12, output: 800, cacheRead: 40_000, cacheWrite: 9_000, costUsd: 0.0213 }] },
+    });
+  });
+
+  it("reads the figures of an error result and an interrupted one, even with no turn; never of the compaction's or the killed commands' line", () => {
+    const models = [{ model: "m", input: 12, output: 800, cacheRead: 40_000, cacheWrite: 9_000, costUsd: 0.0213 }];
+    expect(readOutputLine(resultWith({ is_error: true, result: "API Error: 500", num_turns: 0, modelUsage: { m: HAIKU } }))).toEqual({
+      kind: "result",
+      error: "API Error: 500",
+      usage: { models, turns: 0 },
+    });
+    expect(readOutputLine(resultWith({ subtype: "error_during_execution", num_turns: 2, modelUsage: { m: HAIKU } }))).toEqual({
+      kind: "result",
+      cancelled: true,
+      usage: { models, turns: 2 },
+    });
+    expect(readOutputLine(resultWith({ num_turns: 0, local_command: "compact", modelUsage: { m: HAIKU } }))).toEqual({ kind: "compactEnd" });
+    expect(readOutputLine(resultWith({ num_turns: 0, origin: { kind: "task-notification" }, modelUsage: { m: HAIKU } }))).toBeUndefined();
+  });
+
+  it("hands up what each result line of a turn consumed, the turn's end and a later turn's alike", async () => {
+    const { channel, results, usages, says } = open();
+    channel.send("go");
+    await says(`${resultWith({ num_turns: 1, modelUsage: { m: HAIKU } })}\n`);
+    // A turn Claude Code starts by itself after the first: the turn is over for the channel, its spend is not.
+    await says(`${resultWith({ num_turns: 1, modelUsage: { m: { ...HAIKU, outputTokens: 900 } } })}\n${resultWith({ num_turns: 1 })}\n`);
+    expect(results).toHaveLength(1);
+    expect(usages.map((u) => u.models[0]!.output)).toEqual([800, 900]);
     channel.release();
   });
 });

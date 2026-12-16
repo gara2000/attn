@@ -1,0 +1,130 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { createTask, openDatabase, recordTurnUsage, taskUsage, tokenCount, usageText, type ModelUsageSeen } from "../src/core/index.js";
+import { BEFORE_RUNS } from "./asks.js";
+import { RUN_HOME } from "./run-home.js";
+
+// What each turn of an agent consumed (S1 of cost-tracking#119, task 272): the table `runs`,
+// one row per result line and per model that grew, and the one wording of a total.
+let home: string;
+let db: DatabaseSync;
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "attn-runs-"));
+  process.env.ATTN_HOME = home;
+  db = openDatabase();
+  createTask(db, "spend some tokens", home, "investigator");
+  createTask(db, "another", home, "investigator");
+});
+afterEach(() => {
+  db.close();
+  process.env.ATTN_HOME = RUN_HOME;
+  rmSync(home, { recursive: true, force: true });
+});
+
+const at = (iso: string) => new Date(iso);
+const model = (name: string, input: number, output: number, cacheRead: number, cacheWrite: number, costUsd: number): ModelUsageSeen => ({
+  model: name,
+  input,
+  output,
+  cacheRead,
+  cacheWrite,
+  costUsd,
+});
+const rows = () =>
+  db
+    .prepare(
+      `SELECT task_id, session_id, ended_at, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, num_turns, duration_ms
+       FROM runs ORDER BY id`,
+    )
+    .all();
+
+describe("recording a turn", () => {
+  it("writes one row per model, the turn's count of turns and duration on the first only", () => {
+    const written = recordTurnUsage(
+      db,
+      1,
+      "s-1",
+      { models: [model("fable", 3, 5_000, 1_100_000, 60_000, 4.5), model("haiku", 12, 800, 40_000, 9_000, 0.02)], turns: 7, durationMs: 61_000 },
+      at("2026-12-16T10:00:00Z"),
+    );
+    expect(written).toBe(2);
+    expect(rows()).toEqual([
+      { task_id: 1, session_id: "s-1", ended_at: "2026-12-16T10:00:00.000Z", model: "fable", input_tokens: 3, output_tokens: 5_000, cache_read_tokens: 1_100_000, cache_write_tokens: 60_000, cost_usd: 4.5, num_turns: 7, duration_ms: 61_000 },
+      { task_id: 1, session_id: "s-1", ended_at: "2026-12-16T10:00:00.000Z", model: "haiku", input_tokens: 12, output_tokens: 800, cache_read_tokens: 40_000, cache_write_tokens: 9_000, cost_usd: 0.02, num_turns: null, duration_ms: null },
+    ]);
+  });
+
+  it("records a resumed session's later turn as its growth only, per model, a model that did not grow writing nothing", () => {
+    recordTurnUsage(db, 1, "s-1", { models: [model("fable", 3, 5_000, 1_100_000, 60_000, 4.5), model("haiku", 12, 800, 40_000, 9_000, 0.02)], turns: 7 });
+    // The next turn, in a resumed process: the figures are the session's so far.
+    const written = recordTurnUsage(db, 1, "s-1", { models: [model("fable", 5, 6_000, 1_300_000, 70_000, 5.25), model("haiku", 12, 800, 40_000, 9_000, 0.02)], turns: 2, durationMs: 9_000 });
+    expect(written).toBe(1);
+    expect(rows()).toHaveLength(3);
+    expect(rows()[2]).toMatchObject({ model: "fable", input_tokens: 2, output_tokens: 1_000, cache_read_tokens: 200_000, cache_write_tokens: 10_000, cost_usd: 0.75, num_turns: 2, duration_ms: 9_000 });
+    expect(taskUsage(db, 1)).toEqual({ input: 17, output: 6_800, cacheRead: 1_340_000, cacheWrite: 79_000, costUsd: 5.27 });
+  });
+
+  it("adds nothing when the same line is recorded twice, whatever the float sums of its cost", () => {
+    const line = { models: [model("m", 1, 10, 100, 1_000, 0.1 + 0.2)], turns: 1 };
+    recordTurnUsage(db, 1, "s-1", { models: [model("m", 0, 5, 50, 500, 0.1)] });
+    expect(recordTurnUsage(db, 1, "s-1", line)).toBe(1);
+    expect(recordTurnUsage(db, 1, "s-1", line)).toBe(0);
+    expect(rows()).toHaveLength(2);
+    expect(rows().map((r) => (r as { cost_usd: number }).cost_usd)).toEqual([0.1, 0.2]);
+    expect(taskUsage(db, 1)?.costUsd).toBe(0.3);
+  });
+
+  it("writes no row for a figure that went down, nor for a line that grew nothing", () => {
+    recordTurnUsage(db, 1, "s-1", { models: [model("m", 10, 100, 1_000, 500, 1)] });
+    expect(recordTurnUsage(db, 1, "s-1", { models: [model("m", 10, 50, 2_000, 600, 1.5)] })).toBe(0);
+    expect(recordTurnUsage(db, 1, "s-1", { models: [model("m", 10, 100, 1_000, 500, 1)] })).toBe(0);
+    expect(recordTurnUsage(db, 1, "s-1", { models: [] })).toBe(0);
+    expect(recordTurnUsage(db, 1, "", { models: [model("m", 10, 200, 1_000, 500, 1)] })).toBe(0);
+    expect(rows()).toHaveLength(1);
+  });
+
+  it("keeps sessions apart, and a task's total is the sum over all its sessions", () => {
+    recordTurnUsage(db, 1, "s-1", { models: [model("m", 1, 100, 1_000, 10, 0.5)] });
+    recordTurnUsage(db, 1, "s-2", { models: [model("m", 2, 200, 2_000, 20, 1)] });
+    recordTurnUsage(db, 2, "s-3", { models: [model("m", 9, 900, 9_000, 90, 9)] });
+    expect(taskUsage(db, 1)).toEqual({ input: 3, output: 300, cacheRead: 3_000, cacheWrite: 30, costUsd: 1.5 });
+    expect(rows()).toHaveLength(3);
+  });
+
+  it("knows nothing of a task with no row", () => {
+    expect(taskUsage(db, 1)).toBeUndefined();
+  });
+
+  it("is a schema step that upgrades a store from before it, its data kept", () => {
+    db.exec(BEFORE_RUNS);
+    db.close();
+    db = openDatabase();
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
+    expect(db.prepare("SELECT id, description FROM tasks ORDER BY id").all()).toEqual([
+      { id: 1, description: "spend some tokens" },
+      { id: 2, description: "another" },
+    ]);
+    expect(rows()).toEqual([]);
+    expect(readdirSync(join(home, "backups"))).toHaveLength(1);
+  });
+});
+
+describe("the wording of a total", () => {
+  it("gives the estimate, out, in (input and cache write) and cached (cache read)", () => {
+    expect(usageText({ input: 2_000, output: 38_000, cacheRead: 11_000_000, cacheWrite: 1_198_000, costUsd: 4.689 })).toBe(
+      "≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached",
+    );
+    // "in" is input plus cache write; "cached" is the cache read alone.
+    expect(usageText({ input: 300, output: 5, cacheRead: 700, cacheWrite: 400, costUsd: 0 })).toBe("≈ $0.00 at API prices · 5 out · 700 in · 700 cached");
+  });
+
+  it("shortens counts, never saying a thousand of a unit", () => {
+    expect([0, 999, 1_000, 1_049, 1_250, 9_949, 9_950, 38_400, 999_499, 999_950, 1_000_000, 1_234_567, 11_000_000, 999_999_999, 2_500_000_000].map(tokenCount)).toEqual([
+      "0", "999", "1k", "1k", "1.3k", "9.9k", "10k", "38k", "999k", "1M", "1M", "1.2M", "11M", "1B", "2.5B",
+    ]);
+  });
+});

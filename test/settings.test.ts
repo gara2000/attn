@@ -467,7 +467,7 @@ describe("the schema step", () => {
     db.exec(BEFORE_REPOSITORY);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 44 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
     expect(db.prepare("SELECT repository FROM tasks").all().map((r) => ({ ...r }))).toEqual([{ repository: null }]);
   });
 
@@ -476,7 +476,7 @@ describe("the schema step", () => {
     db.exec(BEFORE_SETTINGS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 44 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
     expect(db.prepare("SELECT count(*) AS n FROM settings").get()).toEqual({ n: 0 });
     expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 1 });
   });
@@ -571,7 +571,7 @@ describe("permissions (ADR 0013, slice C)", () => {
     db.exec(BEFORE_PERMISSIONS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 44 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
     expect(db.prepare("SELECT permissions FROM tasks").all().map((r) => ({ ...r }))).toEqual([{ permissions: null }]);
   });
 });
