@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { startAttn, type Attn } from "./attn.js";
 
@@ -74,8 +74,13 @@ test("the Settings screen shows the browser's state, and a test notification is 
   await expect(page).toHaveURL(`${daemon.url}/settings`);
 });
 
-test("an ask is shown once with two tabs open, named by its task, and a click opens the task's page", async ({ context, page }) => {
+let asking = 0;
+
+test("an ask is shown once with two tabs open, named by its task, and a click opens the task's page; only the tab with the lock asks the daemon", async ({ context, page }) => {
   const other = await context.newPage();
+  // The requests each tab sends for notifications: only the one holding the Web Lock sends any.
+  const polls = new Map<Page, number>([[page, 0], [other, 0]]);
+  for (const tab of [page, other]) tab.on("request", (r) => r.url().endsWith("/api/notify/next") && polls.set(tab, polls.get(tab)! + 1));
   await page.goto(`${daemon.url}/`);
   await other.goto(`${daemon.url}/docs`);
   // Both tabs have loaded, so both could show it; one holds the lock.
@@ -92,8 +97,48 @@ test("an ask is shown once with two tabs open, named by its task, and a click op
     { title: `default#${id} Drinks`, body: "Question — Tea or coffee?", tag: `default#${id}`, icon: "/notification-icon.png", renotify: true },
   ]);
   const holder = (await seen(page)).length === 1 ? page : other;
+  const idle = holder === page ? other : page;
+  expect(polls.get(holder)).toBeGreaterThan(0);
+  expect(polls.get(idle)).toBe(0);
   await click(holder, 0);
   await expect(holder).toHaveURL(`${daemon.url}/tasks/${id}`);
   await expect.poll(() => notified().some(([title]) => title === `default#${id} Drinks`)).toBe(true);
   await other.close();
+  asking = id;
+});
+
+test("the same task's next ask replaces its notification, a failure and all quiet show too, and a click on all quiet opens Attention", async ({ page }) => {
+  sw("config", "set", "notify.events", "ask,failure,dismissal,merged,quiet");
+  await page.goto(`${daemon.url}/docs`);
+  await expect(page.getByRole("link", { name: "Docs" })).toBeVisible();
+  const byTag = async (tag: string) => (await seen(page)).filter((n) => n.tag === tag);
+
+  // The task of the flow above asks again once answered: the same tag, so it replaces the first.
+  sw("task", "tell", String(asking), "tea");
+  await expect.poll(async () => (await byTag(`default#${asking}`)).length, { timeout: 60_000 }).toBe(1);
+  sw("task", "tell", String(asking), "coffee");
+  await expect.poll(async () => (await byTag(`default#${asking}`)).length, { timeout: 60_000 }).toBe(2);
+  // Two notifications of one task, the second created with the first's tag and renotify: the browser replaces the first and says it again.
+  for (const n of await byTag(`default#${asking}`)) {
+    expect(n).toMatchObject({ title: `default#${asking} Drinks`, body: "Question — Tea or coffee?", renotify: true });
+  }
+
+  // A task whose directory is gone when it is made Ready fails at once: another task, another tag.
+  const gone = join(daemon.home, "gone");
+  mkdirSync(gone);
+  const failing = Number(/#(\d+)/.exec(sw("task", "create", "--backlog", "--dir", gone, "--type", "investigator", "--title", "Build", "Build it"))![1]);
+  rmSync(gone, { recursive: true });
+  sw("task", "ready", String(failing));
+  await expect.poll(async () => (await byTag(`default#${failing}`)).length, { timeout: 60_000 }).toBe(1);
+  expect((await byTag(`default#${failing}`))[0]!.body).toMatch(/^Failed — /);
+
+  // Nothing is left running: all quiet, linked to the Attention screen.
+  await expect.poll(async () => (await byTag("quiet")).length, { timeout: 60_000 }).toBeGreaterThan(0);
+  expect((await byTag("quiet"))[0]!.title).toBe("attn — all quiet");
+  const all = await seen(page);
+  await click(page, all.findIndex((n) => n.tag === "quiet"));
+  await expect(page).toHaveURL(`${daemon.url}/attention`);
+  const index = all.findIndex((n) => n.tag === `default#${failing}`);
+  await click(page, index);
+  await expect(page).toHaveURL(`${daemon.url}/tasks/${failing}`);
 });

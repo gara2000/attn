@@ -44,10 +44,12 @@ import type {
   TestResult,
   NotifyNextRequest,
   NotifyNextResponse,
+  BrowserNotice,
 } from "../../src/daemon/page.js";
 import { keyHeader } from "./key.js";
 
 export type {
+  BrowserNotice,
   AttachmentSummary,
   SettingRow,
   AskKind,

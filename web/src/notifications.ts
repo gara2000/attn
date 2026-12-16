@@ -86,43 +86,59 @@ export function useBrowserNotifications(go: (path: string) => void): void {
     const serve = async () => {
       let tab = newTabId();
       let shown: number[] = [];
-      while (!signal.aborted && granted()) {
-        let answer;
-        try {
-          answer = await nextNotifications({ tab, shown }, signal);
-        } catch (err) {
-          if (signal.aborted) return;
-          // Without the page's key nothing will change until the page is opened with it: ask rarely.
-          if (isNoKey(err)) await pause(NO_KEY_RETRY_MS, signal);
-          // A tab back after a failure is a new one: it shows nothing older than its return.
-          tab = newTabId();
-          shown = [];
-          await pause(RETRY_MS, signal);
-          continue;
-        }
-        shown = [];
-        for (const n of answer.notifications) {
-          // Too late: the daemon may have handed it to the system's notifier.
-          if (Date.now() > n.showBy || !granted()) continue;
+      // A permission withdrawn drops the request held now, so that the daemon stops counting this tab at once.
+      let current: AbortController | undefined;
+      const withdrawn = () => {
+        if (!granted()) current?.abort();
+      };
+      const status = await navigator.permissions?.query({ name: "notifications" }).catch(() => undefined);
+      status?.addEventListener("change", withdrawn);
+      window.addEventListener(PERMISSION_EVENT, withdrawn);
+      try {
+        while (!signal.aborted && granted()) {
+          current = new AbortController();
+          const sentAt = performance.now();
+          let answer;
           try {
-            const options: NotificationOptions & { renotify?: boolean } = {
-              body: n.message,
-              tag: n.tag,
-              icon: NOTIFICATION_ICON,
-              // A second notification of the same task replaces the first and is news.
-              renotify: true,
-            };
-            const notification = new Notification(n.title, options);
-            notification.onclick = () => {
-              window.focus();
-              goRef.current(n.path);
-              notification.close();
-            };
-            shown.push(n.id);
-          } catch {
-            // Not shown: not acknowledged, so the daemon falls back to the system's notifier.
+            answer = await nextNotifications({ tab, shown }, AbortSignal.any([signal, current.signal]));
+          } catch (err) {
+            if (signal.aborted || !granted()) return;
+            // Without the page's key nothing will change until the page is opened with it: ask rarely.
+            if (isNoKey(err)) await pause(NO_KEY_RETRY_MS, signal);
+            // A tab back after a failure is a new one: it shows nothing older than its return.
+            tab = newTabId();
+            shown = [];
+            await pause(RETRY_MS, signal);
+            continue;
+          }
+          shown = [];
+          for (const n of answer.notifications) {
+            // Too late (counted from when the request was sent, so never later than the daemon's own limit):
+            // the daemon may have handed it to the system's notifier.
+            if (performance.now() - sentAt > n.showWithinMs || !granted()) continue;
+            try {
+              const options: NotificationOptions & { renotify?: boolean } = {
+                body: n.message,
+                tag: n.tag,
+                icon: NOTIFICATION_ICON,
+                // A second notification of the same task replaces the first and is news.
+                renotify: true,
+              };
+              const notification = new Notification(n.title, options);
+              notification.onclick = () => {
+                window.focus();
+                goRef.current(n.path);
+                notification.close();
+              };
+              shown.push(n.id);
+            } catch {
+              // Not shown: not acknowledged, so the daemon falls back to the system's notifier.
+            }
           }
         }
+      } finally {
+        status?.removeEventListener("change", withdrawn);
+        window.removeEventListener(PERMISSION_EVENT, withdrawn);
       }
     };
 

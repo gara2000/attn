@@ -189,7 +189,7 @@ const SYSTEM_SENT =
 
 /** What a test notification came to, in words for the Settings screen. */
 export interface TestResult {
-  /** True when every notifier used worked: a command exited with 0, a tab showed it, or the system's notifier exited with 0. */
+  /** True when a notifier took it: a command exited with 0, a tab showed it, or the system's notifier exited with 0. */
   sent: boolean;
   /** True when an open tab of the page showed it. */
   tab: boolean;
@@ -237,7 +237,8 @@ export async function sendTest(
     const sent = await runAndWait(chosen.system, n, "osascript", waitMs, SYSTEM_SENT);
     parts.push(chosen.tab ? { ...sent, text: `${TAB_SILENT} ${sent.text}` } : sent);
   }
-  return { sent: parts.every((p) => p.ok), tab, message: parts.map((p) => p.text).join(" ") };
+  // Sent when any notifier took it: red is for nothing having been sent.
+  return { sent: parts.some((p) => p.ok), tab, message: parts.map((p) => p.text).join(" ") };
 }
 
 /**

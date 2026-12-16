@@ -1632,6 +1632,36 @@ describe("the attention queue's API", () => {
     expect(JSON.parse((await ack).body)).toEqual({ notifications: [] });
   });
 
+  it("stops counting a tab as soon as the client holding POST /api/notify/next drops its connection, with no grace", async () => {
+    const db = openDatabase();
+    const notices = new BrowserNotices({ graceMs: 60_000 });
+    const page = await startPageListener(db, {
+      key: pageKey(),
+      port: 0,
+      home,
+      build: BUILD,
+      startedAt: new Date().toISOString(),
+      maxAgents: () => 1,
+      browserNotices: notices,
+      watch: openDatabase(),
+      watchMs: 20,
+    });
+    closers.push(() => db.close(), () => page.close(), () => notices.close());
+    const body = JSON.stringify({ tab: "closing", shown: [] });
+    const req = request({
+      host: "127.0.0.1",
+      port: page.port,
+      path: "/api/notify/next",
+      method: "POST",
+      headers: { ...keyHeader(), "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", "Content-Length": Buffer.byteLength(body) },
+    });
+    req.on("error", () => {});
+    req.end(body);
+    await expect.poll(() => notices.connected()).toBe(true);
+    req.destroy();
+    await expect.poll(() => notices.connected(), { timeout: 2000 }).toBe(false);
+  });
+
   it("protects both routes: a request from another site, without proof, not JSON, or for another host changes nothing", async () => {
     const id = withDb((db) => asking(db, "Tea or coffee?"));
     const url = await serve();

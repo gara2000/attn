@@ -9,8 +9,11 @@ export interface BrowserNotice {
   path: string;
   /** `project#number` for a task's event, else the event's name. */
   tag: string;
-  /** The time (milliseconds since the epoch, the daemon's clock, the same machine's) after which the tab must not show it: the daemon may have handed it to `osascript`. */
-  showBy: number;
+  /**
+   * How long, in milliseconds counted from when the daemon received the request that carries it, the tab may still show it:
+   * past that the daemon may have handed it to `osascript`. The tab counts from when it sent that request, which is earlier, so it errs on the side of dropping; no clock is compared.
+   */
+  showWithinMs: number;
 }
 
 /** How long a tab counts as connected after its last request ended. */
@@ -34,7 +37,9 @@ interface Tab {
 }
 
 interface Entry {
-  notice: BrowserNotice;
+  notice: Omit<BrowserNotice, "showWithinMs">;
+  /** The daemon's time past which the tab must not show it. */
+  showBy: number;
   queuedAt: number;
   takenBy?: string;
   state: "waiting" | "shown" | "given-up";
@@ -43,6 +48,8 @@ interface Entry {
 
 interface Waiter {
   tab: string;
+  /** When the daemon received the request. */
+  at: number;
   give(notices: BrowserNotice[]): void;
 }
 
@@ -110,8 +117,8 @@ export class BrowserNotices {
           message: n.message,
           path,
           tag: n.task || n.event,
-          showBy: queuedAt + this.ackMs - Math.min(SHOW_MARGIN_MS, this.ackMs / 2),
         },
+        showBy: queuedAt + this.ackMs - Math.min(SHOW_MARGIN_MS, this.ackMs / 2),
         queuedAt,
         state: "waiting",
         settle: (shown) => {
@@ -141,6 +148,7 @@ export class BrowserNotices {
     let tab = this.tabs.get(tabId);
     // A tab back after a silence is a new one: nothing queued before its return.
     if (tab === undefined || !this.live(tab)) {
+      this.connected(); // drops the tabs gone silent, so that the map cannot grow
       tab = { since: at, lastSeen: at, open: 0 };
       this.tabs.set(tabId, tab);
     }
@@ -152,7 +160,7 @@ export class BrowserNotices {
         entry.settle(true);
       }
     }
-    const ready = this.take(tabId, tab);
+    const ready = this.take(tabId, tab, at);
     if (ready.length > 0 || signal?.aborted) return Promise.resolve(ready);
     const held = tab;
     held.open++;
@@ -168,8 +176,14 @@ export class BrowserNotices {
         held.lastSeen = this.now();
         resolve(notices);
       };
-      const waiter: Waiter = { tab: tabId, give: finish };
-      const onAbort = () => finish([]);
+      const waiter: Waiter = { tab: tabId, at, give: finish };
+      // The request was dropped (the tab closed, or stopped asking): it no longer counts, with no grace,
+      // and what waits for a tab is given up at once when none is left.
+      const onAbort = () => {
+        finish([]);
+        if (held.open === 0 && this.tabs.get(tabId) === held) this.tabs.delete(tabId);
+        if (!this.connected()) this.giveUpUntaken();
+      };
       const timer = setTimeout(() => finish([]), this.holdMs);
       timer.unref?.();
       signal?.addEventListener("abort", onAbort);
@@ -188,11 +202,21 @@ export class BrowserNotices {
     }
   }
 
-  // What a tab takes: the notifications waiting, taken by no tab, queued since it connected.
-  private take(tabId: string, tab: Tab): BrowserNotice[] {
+  // What a tab takes: the notifications waiting, taken by no tab, queued since it connected; `at` is when its request came.
+  private take(tabId: string, tab: Tab, at: number): BrowserNotice[] {
     const taken = this.entries.filter((e) => e.state === "waiting" && e.takenBy === undefined && e.queuedAt >= tab.since);
     for (const entry of taken) entry.takenBy = tabId;
-    return taken.map((e) => e.notice);
+    return taken.map((e) => ({ ...e.notice, showWithinMs: e.showBy - at }));
+  }
+
+  // Gives up the notifications no tab took: none is left to take them.
+  private giveUpUntaken(): void {
+    for (const entry of this.entries) {
+      if (entry.state === "waiting" && entry.takenBy === undefined) {
+        entry.state = "given-up";
+        entry.settle(false);
+      }
+    }
   }
 
   // Gives what waits to one held request, the oldest first.
@@ -200,7 +224,7 @@ export class BrowserNotices {
     for (const waiter of [...this.waiters]) {
       const tab = this.tabs.get(waiter.tab);
       if (tab === undefined) continue;
-      const notices = this.take(waiter.tab, tab);
+      const notices = this.take(waiter.tab, tab, waiter.at);
       if (notices.length > 0) {
         waiter.give(notices);
         return;

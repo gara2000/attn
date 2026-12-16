@@ -118,6 +118,14 @@ describe("sendTest", () => {
     expect(readFileSync(record, "utf8").trim().split("\n")).toHaveLength(1);
   });
 
+  it("is sent, in green, when the notify.command worked but the open tab did not confirm, and says both", async () => {
+    const browser = new BrowserNotices({ ackMs: 50 });
+    const held = browser.next("silent", [], AbortSignal.timeout(500));
+    const result = await sendTest({ enabled: true, events: [], command: FAKE_NOTIFIER }, test, { platform: "darwin", browser });
+    await held;
+    expect(result).toEqual({ sent: true, tab: false, message: `Sent through ${FAKE_NOTIFIER} (your notify.command), which exited with 0. ${TAB_SILENT}` });
+  });
+
   it("can be shown by a tab on a system with no notifier", async () => {
     const browser = new BrowserNotices();
     const tab = showingTab(browser);

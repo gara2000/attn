@@ -39,7 +39,7 @@ describe("BrowserNotices", () => {
     const held = notices.next("a", []);
     const offered = notices.offer(ask());
     const [n] = await held;
-    expect(n).toEqual({ id: n!.id, title: "demo#12 Fruit", message: "Question — Tea or coffee?", path: "/tasks/12", tag: "demo#12", showBy: c.now() + 4000 - 1500 });
+    expect(n).toEqual({ id: n!.id, title: "demo#12 Fruit", message: "Question — Tea or coffee?", path: "/tasks/12", tag: "demo#12", showWithinMs: 4000 - 1500 });
     const again = notices.next("a", [n!.id], AbortSignal.timeout(50));
     expect(await offered).toBe(true);
     await again;
@@ -95,6 +95,39 @@ describe("BrowserNotices", () => {
     void notices.offer(ask("3"));
     expect(await first).toBe(false);
     notices.close();
+  });
+
+  it("counts from the request's arrival the time a notification may still be shown", async () => {
+    const c = clock();
+    const notices = new BrowserNotices({ now: c.now, ackMs: 4000, graceMs: 5000 });
+    await notices.next("a", [], AbortSignal.abort());
+    const offered = notices.offer(ask());
+    c.add(1000);
+    const [n] = await notices.next("a", []);
+    expect(n!.showWithinMs).toBe(4000 - 1500 - 1000);
+    notices.close();
+    expect(await offered).toBe(false);
+  });
+
+  it("stops counting a tab whose held request is dropped at once, without the grace, and gives up what no tab took", async () => {
+    const notices = new BrowserNotices({ graceMs: 60_000, ackMs: 60_000 });
+    const controller = new AbortController();
+    const held = notices.next("a", [], controller.signal);
+    expect(notices.connected()).toBe(true);
+    controller.abort();
+    expect(await held).toEqual([]);
+    expect(notices.connected()).toBe(false);
+    expect(await notices.offer(ask())).toBe(false);
+  });
+
+  it("drops the tabs gone silent when another comes, so the list of tabs cannot grow", async () => {
+    const c = clock();
+    const notices = new BrowserNotices({ now: c.now, graceMs: 1000 });
+    for (let i = 0; i < 50; i++) {
+      await notices.next(`t${i}`, [], AbortSignal.abort());
+      c.add(2000);
+    }
+    expect((notices as unknown as { tabs: Map<string, unknown> }).tabs.size).toBe(1);
   });
 
   it("answers held requests and gives up what waits on close", async () => {
