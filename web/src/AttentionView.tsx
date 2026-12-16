@@ -12,6 +12,7 @@ import {
 import { pullRequestLabel, Recommendation } from "./TaskView.js";
 import { age, useNow } from "./BoardView.js";
 import { Markdown } from "./Markdown.js";
+import { Attachments } from "./Attachments.js";
 import { writer } from "./DocsView.js";
 import { DEFAULT_PRIORITY } from "../../src/core/priority.js";
 import { PriorityMark } from "./PriorityMark.js";
@@ -45,6 +46,7 @@ export function Attention({ asks, now }: { asks: WaitingSummary[]; now: number }
             <Dismissal reason={ask.dismissal} />
             {ask.label !== null && <Recommendation lead={ask.passedBy} text={ask.recommendation} />}
             <Markdown text={ask.label === null ? ask.line : ask.question} />
+            {ask.label !== null && <Attachments attachments={ask.attachments} />}
           </div>
           <QueueDocs docs={ask.docs} now={now} />
           {ask.label !== null && ask.kind === "handback" && <Approvals ask={ask} />}

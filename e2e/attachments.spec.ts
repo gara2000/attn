@@ -170,3 +170,46 @@ test("a remote image in Markdown still does not load", async ({ page }) => {
   expect(await img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(0);
   expect(served).toEqual([]);
 });
+
+// An agent attaches a picture to its hand-back (task 246): shown under the question on the
+// Attention screen and in the task's conversation, from memory.
+test.describe("an agent's attachment", () => {
+  let agent: Attn;
+  test.beforeAll(async () => {
+    agent = await startAttn({
+      FAKE_AGENT_RUNS: JSON.stringify([
+        {
+          write: { "shots/page.png": PNG.toString("base64") },
+          calls: [{ name: "doc_write", arguments: { title: "Findings", body: "The page renders." } }],
+          ask: "Done: the page, as it renders.",
+          askKind: "handback",
+          askAttachments: ["shots/page.png"],
+        },
+      ]),
+    });
+  });
+  test.afterAll(() => agent.stop());
+
+  test("a hand-back carrying a picture shows it on the Attention screen and on the task's page", async ({ page }) => {
+    const problems = watch(page);
+    const id = Number(/#(\d+)/.exec(agent.sw("task", "create", "--type", "investigator", "Show me the page"))![1]);
+    await expect.poll(() => agent.sw("ask", "list"), { timeout: 30_000 }).toContain(`${id}-1`);
+
+    await page.goto(`${agent.url}/attention`);
+    const queued = page.locator(`[data-ask="${id}-1"]`);
+    await expect(queued).toContainText("Done: the page, as it renders.");
+    const shown = queued.getByRole("list", { name: "Attached" }).getByRole("img", { name: "page.png" });
+    await expect(shown).toHaveAttribute("src", /^blob:/);
+    await expect.poll(() => shown.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(1);
+
+    await page.goto(`${agent.url}/tasks/${id}`);
+    const question = page.locator(`[data-message="question"][data-ask="${id}-1"]`).first();
+    await expect(question).toContainText("Done: the page, as it renders.");
+    const inline = question.getByRole("img", { name: "page.png" });
+    await expect(inline).toHaveAttribute("src", /^blob:/);
+    await expect.poll(() => inline.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(1);
+
+    expect(readdirSync(join(agent.home, "attachments"))).toEqual(["1"]);
+    expect(problems).toEqual([]);
+  });
+});

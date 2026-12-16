@@ -33,6 +33,7 @@ const ask = (taskId: number, more: Partial<OpenAskSummary> = {}): OpenAskSummary
   kind: "question",
   question: `Question of task ${taskId}?`,
   decisions: [],
+  attachments: [],
   createdAt: new Date(Date.now() - 5 * 60_000).toISOString(),
   priority: "medium",
   dismissal: null,
@@ -247,6 +248,28 @@ describe("the Attention screen", () => {
       expect(within(item(label)).getByRole("button", { name: "Approve" })).toBeTruthy();
       expect(item(label).querySelector("[data-field=hint]")?.textContent).toBe("Answers the question above");
     }
+  });
+
+  it("shows the files an agent attached to its ask under the question, and nothing on the others", async () => {
+    asks = [
+      ask(3, {
+        kind: "handback",
+        attachments: [
+          { id: 7, name: "spec.pdf", kind: "application/pdf", size: 2_400_000, missing: false },
+          { id: 8, name: "shot.png", kind: "image/png", size: 120_000, missing: true },
+        ],
+      }),
+      ask(4),
+    ];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1", "4-1"]));
+    const attached = within(item("3-1")).getByRole("list", { name: "Attached" });
+    expect([...attached.querySelectorAll("[data-attachment]")].map((li) => li.getAttribute("data-attachment"))).toEqual(["7", "8"]);
+    expect(within(attached).getByRole("link", { name: "spec.pdf" })).toBeTruthy();
+    expect(within(attached).getByText("shot.png: the file is missing")).toBeTruthy();
+    const question = within(item("3-1")).getByText("Question of task 3?");
+    expect(question.compareDocumentPosition(attached) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(item("4-1")).queryByRole("list", { name: "Attached" })).toBeNull();
   });
 
   it("shows why an approval was dismissed above the ask it came back with, and nothing on the others", async () => {

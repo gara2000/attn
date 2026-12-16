@@ -520,13 +520,17 @@ A held task's card stays in Ready and names the tasks it waits for, `depends on 
 A task whose pull requests you approved is in the Merging column with the mark **✓ Approved** on its card: it waits to merge, not for you (see Approving a pull request, below).
 The card of a task with an approved pull request also says where it is in its merge queue, **✓ Approved · 2nd to merge** or **✓ Approved · waiting for CI** (see The merge queue, below), and follows the queue as it moves.
 The card of a task at full permissions carries the mark **full permissions**; a confined task's carries none (see Agents run confined, below).
+A card shows its task's priority as a label (`Highest`, `High`, `Low`, `Lowest`); a Medium task's carries none.
+Every column lists its cards highest priority first, then the oldest first, Merging aside, which keeps the order of the merge queue.
 
 - **Project** chooses between all projects (the default) and one of them.
   Archived projects are not offered, and their tasks are not shown.
   A project with asks or paused tasks waiting for you shows how many beside its name (`main (2)`), the count the header gives beside Attention, split by project.
 - **Type** chooses between all types (the default) and one type.
+- **Priority** is a row of five toggles, one per level, all pressed to begin with: a card shows only while its level's toggle is pressed, and with none pressed no card shows.
 - **Show closed** adds two columns, Done and Dropped.
 - The choices are part of the address (`http://127.0.0.1:4747/?project=demo&type=builder&closed=1`), so a view can be bookmarked.
+  The priority toggles are part of it as `priority=highest,high`, the levels pressed, highest first, the parameter absent when all five are pressed.
 
 **New task** opens a form in a pop-up over the board (the board dimmed behind, not moved; ✕, Esc or Cancel close it, a click outside does not), what `attn task create` takes:
 
@@ -660,11 +664,19 @@ A pasted file keeps its own name; a picture with none (or the browser's `image.p
 A dropped folder, or a file that cannot be read, is refused by name and the other files are still added.
 The box refuses a file of a wrong kind, over its limit, or a sixth, with the reason the daemon gives, before anything is sent; the daemon still judges what is sent.
 They go with Send, Send now, and an answer by choices (Accept all recommended included); Approve sends its answer alone.
-A file is judged by its content, not its name: anything else (an SVG, a text file named `.png`) is refused, as is a picture over 5 MB, a PDF over 20 MB, a sixth file, or files with no text, each with the reason and nothing sent.
+A file is judged by its content, not its name: anything else (an SVG, a text file named `.png`) is refused, as is a picture over 5 MB, a PDF over 10 MB, a sixth file, or files with no text, each with the reason and nothing sent.
 In the conversation, a picture shows under its message's text and a PDF is a link, named by its file, that opens it in a new tab; a file gone from the disk is said to be missing.
 The files are kept in `$ATTN_HOME/attachments/` (`~/.attn/attachments`), one per attachment, named by its number; they are never removed, and `attn move-store` carries them with the home.
-Until a later change, the agent is given your text only, not the files.
+The agent sees what you attach: a picture goes to it in the message itself, after your text, so it sees it at once.
+A PDF is copied into the agent's own home (`runs/task-<n>.home/attachments/`), and your text, as the agent gets it, ends with a line naming it and the path its Read tool opens it at; a confined agent's file tools are opened on that directory alone.
+A path named in an earlier run still opens in a later run of the task, as every PDF you attached in its conversation is copied again at each run's start; if one can no longer be copied, the run's first message tells the agent its path no longer opens.
+A file gone from the disk, or one that cannot be read, is not given: the agent gets your text with a line saying that attachment could not be read.
+A picture is given once, with its message: after the agent's conversation is compacted, only what its summary says of it remains.
 A message's hand-over, a note, a pause and a resume show within a few seconds, without reloading.
+
+An agent can attach pictures and PDFs too, to its ask (a hand-back included) or to a note: a screenshot of what it built, a diagram, a PDF.
+It names files inside its worktree or the task's directory, and attn copies them into `$ATTN_HOME/attachments/` with the entry; the same kinds and limits apply, and a file outside that directory (through `..` or a link too) is refused.
+They show under the entry in the task's conversation, and under the question on the Attention screen.
 
 ### Answering from the page
 
@@ -1071,8 +1083,15 @@ A `config set` in a terminal shows on an open screen within a few seconds.
 ### Notifications
 
 You do not have to watch `attn ask list`.
-The daemon shows a system notification when an agent asks, `attn — task 4 needs you (ask 7)` (the label `attn ask show` takes), and when a task fails, `attn — task 4 failed`, with the first line of the question or the failure reason (cut at 120 characters).
-It shows one too when an approval is dismissed, `attn — task 4: approval dismissed`, with the reason.
+The daemon shows a system notification when an agent asks, when a task fails, and when an approval is dismissed.
+Its title names the task, `notifications#241 Improving notifications` (the task's project, number and name).
+Its message says what happened, then the first line of the question or the reason (cut at 120 characters):
+
+- `Question — <first line>`, `Plan to approve — <first line>` or `Hand-back to check — <first line>` for an ask.
+- `Passed on by its lead: plan to approve — <first line>` for an ask its lead passed on to you.
+- `Failed — <reason>` for a task that failed.
+- `Approval dismissed — <reason>` for an approval that was dismissed.
+
 On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default.
 Set these where you run `attn start`:
 
@@ -1081,6 +1100,27 @@ Set these where you run `attn start`:
 - `attn config set notify.command <program>` runs your program instead, with two arguments: the title and the message.
 - Each acts at the next notification, with no restart.
 - `ATTN_NOTIFY=off` and `ATTN_NOTIFY_CMD=<program>` replace the stored `notify.enabled` and `notify.command` for the daemon that has them, and `attn config list` says so; an `ATTN_NOTIFY` that is neither `on` nor `off` does nothing.
+
+A `notify.command` also finds these variables in its environment:
+
+- `ATTN_NOTIFY_EVENT`: `ask`, `failure` or `dismissal`.
+- `ATTN_NOTIFY_TASK`: the task, `project#number`.
+- `ATTN_NOTIFY_TASK_NAME`: the task's name.
+- `ATTN_NOTIFY_KIND`: `question`, `plan` or `handback` for an ask (an ask passed on by its lead keeps its kind), empty for any other event.
+- `ATTN_NOTIFY_URL`: the task's page, `<page address>/tasks/<id>`, empty when the daemon serves no page.
+
+The link carries no key: the page keeps its key in the browser once you have opened it with the address `attn status` prints.
+
+To get them on a phone, install the [ntfy](https://ntfy.sh) app, subscribe to a topic only you know, and set a script as `notify.command`:
+
+```sh
+#!/bin/sh
+# $1 is the title, $2 the message; the link comes in the environment.
+curl -s -H "Title: $1" -H "Click: $ATTN_NOTIFY_URL" -d "$2" https://ntfy.sh/your-secret-topic >/dev/null
+```
+
+Make it executable and run `attn config set notify.command /path/to/ntfy-notify.sh`.
+The link is the address the daemon serves the page on, so a tap on the phone reaches the page only where that address is reachable from it.
 
 A notifier that fails never affects a task; the daemon's log says so once.
 

@@ -1,0 +1,1 @@
+- 2026-12-15 — A notification's title is `project#number name` and its message the kind of ask, then the first line; a `notify.command` gets the same two arguments and the event, task, name, kind and page link as `ATTN_NOTIFY_*` variables (never the key), so existing scripts keep working and a later fact adds a variable, not an argument.

@@ -60,7 +60,10 @@ Core owns:
 - The repository of a task (`tasks.repository`), written by the daemon (`recordRepository`), null until its first start and when its directory has no GitHub remote.
 - The comments on the lines and files of pull requests (slice 2 of main#248): a row each in the table `review_comments` (its GitHub id, pull request, thread, file, line or none, author, text, when attn first saw it, when it was told to the agent or why it never will be, and whether attn posted it), and on the pull request's row when attn first read its comments (`comments_read_at`, cleared while `review.comments` is off).
 - The attachments of a conversation entry (task 243): a row each in the table `attachments` (its entry, the name its sender gave it, its kind, its size), fixed once written, and its content a file `attachments/<id>` beside the database, never in it.
-  What a file may be is `src/core/attachments.ts`: a PNG, JPEG, GIF or WebP picture of 5 MB at most or a PDF of 20 MB at most, judged by its first bytes, five to an entry; `tellTask` takes them with the developer's message, checked before anything is written, rows and files written in its transaction.
+  What a file may be is `src/core/attachments.ts`: a PNG, JPEG, GIF or WebP picture of 5 MB at most or a PDF of 10 MB at most, judged by its first bytes, five to an entry; `tellTask` takes them with the developer's message, checked before anything is written, rows and files written in its transaction.
+  The daemon hands them to the agent with their entry (`withAttachments` in `src/daemon/index.ts`, task 245): each picture as an image block of the line after the entry's text, written by `userLine` in `src/daemon/channel.ts`.
+  Each PDF is copied into `runs/task-<n>.home/attachments/<id>.pdf` (every PDF of the developer's entries again at each run's start, `copyPdfs`), its path named in the text only when the copy is there, which a confined run's file tools reach through `--add-dir` on that directory alone.
+  `askDeveloper` and `addNote` take an agent's the same way (task 246), its refusals worded for a tool call (`checkAttachments(files, "agent")`), and the files written removed when the entry is refused.
   A file can be missing behind its row: every reader survives it.
 - The guards on the schema (`openDatabase`): a store of a newer schema than the build knows is refused before anything is written (`NewerStoreError`), and no schema step is applied while a daemon runs on the store (`SchemaStepRefusedError`), which the core learns from the store's `daemon.json` (`runningDaemon`).
 - The one reading of the system's table of processes (`processInfo` in `src/core/processes.ts`: a process's owner, start time and command line, from `/proc` on Linux and the kernel's `sysctl` through the system's perl on macOS, never the setuid `ps`, which a confined agent's sandbox refuses).
@@ -122,6 +125,8 @@ The daemon owns:
   - `check_log` (the failed checks of the calling task's open pull requests, each with its failed log, fetched by the daemon with `gh` through `src/daemon/github.ts` and cut to its end; a confined agent cannot reach the logs' host)
   - `reply_comment` (a reply in the thread of a comment on a line or a file that attn sent to the calling task, posted by the daemon with `replyToComment` in `src/daemon/github.ts`, the line `🤖 AI generated` added under it, and recorded as attn's own; slice 3 of main#248)
 - The per-run tokens.
+  Each keeps where its run works (`RunPlace`: the directory the agent starts in, and the worktree's root or the task's directory), from which `ask` and `note` read the files an agent attaches (`readAttachments`), by their real paths, refusing one outside it: the daemon is not confined, so this check is what keeps an agent from having attn copy a file it may not read.
+  A file inside attn's home is refused unless the root is in it (the run's own worktree), so that a task whose directory holds the home sees none of the store; the file is opened without blocking and, after the open, proved by its device and inode to be the one a real path inside names.
 - The wake of a lead that waits for its slices, on each poll: its `waiting` ask is answered by the daemon itself with the events of its slices, as the CI nudge answers an ask.
   An ask that is with its lead, and a lead's `waiting` ask, send no notification; an ask passed on does.
 - Each task's git worktree (created, reused, removed), on its own branch (deleted after the worktree) or, for a type that hands back a doc, detached with no branch and removed with whatever is in it.
@@ -219,6 +224,7 @@ Its screens:
   A task page reads its conversation order from the user's settings (`GET /api/settings`, one row per option, with its value, its origin and, for a `choice`, its choices).
   On a slice's page, an answer its lead wrote is headed as the lead's, and a passed-on ask shows the lead's recommendation above it; a lead's page lists its slices with their states (`GET /api/tasks/<number>` gives them as `slices`).
 - Attention (`/attention`, every ask waiting and every paused task, each with the box to answer or resume it)
+  An ask's attachments show under its question as on the task page (`attachments` of each ask in `GET /api/asks`).
   An ask passed on by a lead shows its recommendation above the question.
   Each names its task's docs under it, opening in the same viewer as the task page's, over the queue (`GET /api/asks` gives them with their bodies).
 - Docs (`/docs?project=<name>`, a project's docs in two groups, its own (grouped by folder) and its tasks', a task doc linking to its task; a doc at `/docs/<number>`, written at `/docs/new` and `/docs/<number>/edit`)
@@ -234,7 +240,7 @@ Its screens:
 - `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, task_list, task_read, edit_task, ready_task, close_task, note, answer_task, pass_to_developer, check_log, doc_edit and reply_comment tools, MCP over HTTP) → Core`
 - `Daemon → git` (worktrees, `origin`'s address, and the fetch and reading of a resolution's merge commit and its comparison with `git merge-tree`, through `src/daemon/git.ts`)
 - `Daemon → gh` (pull request state, head, base branch and checks, read, and two calls that write, the merge of an approved pull request at the approved commit and a reply in a review comment's thread posted for `reply_comment`, all through `src/daemon/github.ts`)
-- `Daemon → notifier program` (through `src/daemon/notify.ts`)
+- `Daemon → notifier program` (through `src/daemon/notify.ts`, given a title and a message as arguments and, to a `notify.command`, the event, the task, its name, the kind of ask and the task page's link as `ATTN_NOTIFY_*` variables, never the page's key)
 - `Daemon → sh` (a repository's worktree set-up command, the developer's text from the settings, run unconfined with the developer's permissions in each new worktree, through `src/daemon/setup.ts`)
 - `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`)
 - `Daemon → ssh, npm, uv, go` (read at a confined launch for the settings, through `src/daemon/confinement.ts`)

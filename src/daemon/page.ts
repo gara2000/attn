@@ -657,6 +657,8 @@ export interface OpenAskSummary {
   question: string;
   /** The decisions attached to it, in order; empty when it has none. */
   decisions: Decision[];
+  /** The files its agent attached to it, shown under the question; empty when it has none. */
+  attachments: AttachmentSummary[];
   createdAt: string;
   /** Its task's priority. */
   priority: Priority;
@@ -1305,6 +1307,7 @@ export function pageApp(
         recommendation: a.recommendation,
         question: a.question,
         decisions: a.decisions,
+        attachments: (attachmentsOf(a.taskId).get(a.id) ?? []).map(({ id, name, kind, size, missing }) => ({ id, name, kind, size, missing })),
         createdAt: a.createdAt,
         priority: a.priority,
         dismissal: a.dismissal,
