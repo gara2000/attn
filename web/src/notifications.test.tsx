@@ -12,6 +12,8 @@ let requests: { tab: string; shown: number[] }[];
 let answers: BrowserNotice[][];
 /** How many held requests were aborted. */
 let aborted: number;
+/** What the browser does with each notification after its construction: fire `show`, fire `error`, or nothing. */
+let outcome: "show" | "error" | "none";
 
 const notice = (id: number, more: Partial<BrowserNotice> = {}): BrowserNotice => ({
   id,
@@ -29,18 +31,23 @@ beforeEach(() => {
   requests = [];
   answers = [];
   aborted = 0;
+  outcome = "show";
   vi.spyOn(window, "focus").mockImplementation(() => {});
   vi.stubGlobal(
     "Notification",
-    class {
+    class extends EventTarget {
       static get permission() {
         return permission;
       }
       onclick: (() => void) | null = null;
       constructor(title: string, options: NotificationOptions) {
+        super();
         shown.push({ title, options, onclick: null });
         const entry = shown.at(-1)!;
         Object.defineProperty(this, "onclick", { set: (f: () => void) => (entry.onclick = f), get: () => entry.onclick });
+        // As a browser does, the event comes after the constructor returned.
+        const happens = outcome;
+        if (happens !== "none") setTimeout(() => this.dispatchEvent(new Event(happens)), 5);
       }
       close() {}
     },
@@ -90,6 +97,23 @@ describe("useBrowserNotifications", () => {
     expect(shown.map((s) => s.options.body)).toEqual(["Question — tea?"]);
     expect(shown).toHaveLength(1);
     expect(requests[1]!.shown).toEqual([2]);
+  });
+
+  it("acknowledges a notification only once the browser fired its show event: not on error, not when none comes in time", async () => {
+    outcome = "error";
+    answers = [[notice(1)]];
+    render(<Tab go={() => {}} />);
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    expect(shown).toHaveLength(1);
+    expect(requests[1]!.shown).toEqual([]);
+    cleanup();
+
+    outcome = "none";
+    requests = [];
+    answers = [[notice(2, { showWithinMs: 200 })]];
+    render(<Tab go={() => {}} />);
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1]!.shown).toEqual([]);
   });
 
   it("sends no request while the permission is not allowed, and drops its held request and sends no more once it is withdrawn", async () => {
