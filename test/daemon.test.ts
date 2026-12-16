@@ -34,6 +34,7 @@ import {
   type SettingPlace,
   attachmentsDir,
   attachmentPath,
+  taskUsage,
 } from "../src/core/index.js";
 import { permissionsText, taskPermissions } from "../src/core/settings.js";
 import { NO_ASK_RETRIES, SANDBOX_UNAVAILABLE_REASON, startDaemon, type Daemon } from "../src/daemon/index.js";
@@ -5862,5 +5863,71 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     await start();
     await until(settled(1), "task 1 to fail");
     expect(stateOf(1).failureReason).toBe(SANDBOX_UNAVAILABLE_REASON);
+  });
+});
+
+describe("daemon usage", () => {
+  // What each turn of the fake consumes, as the growth of its result line's `modelUsage` (FAKE_AGENT_USAGE).
+  const GROWTH = { "claude-haiku-4-5": { inputTokens: 10, outputTokens: 100, cacheReadInputTokens: 1_000, cacheCreationInputTokens: 50, costUSD: 0.25 } };
+  const runs = (...plans: object[]) => {
+    process.env.FAKE_AGENT_RUNS = JSON.stringify(plans);
+  };
+  const withDb = <T>(use: (db: ReturnType<typeof openDatabase>) => T): T => {
+    const db = openDatabase();
+    try {
+      return use(db);
+    } finally {
+      db.close();
+    }
+  };
+  const rows = () =>
+    withDb((db) => db.prepare("SELECT task_id, session_id, model, output_tokens, cost_usd, num_turns, duration_ms FROM runs ORDER BY id").all()) as {
+      session_id: string;
+      output_tokens: number;
+      cost_usd: number;
+    }[];
+  const waitingOn = (id: number, askId: number) => () =>
+    lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${id}-${askId})`)) && runsOver();
+
+  it("records each turn's share of a resumed session: the second turn adds its own growth only", async () => {
+    runs({ ask: "q1", usage: GROWTH }, { ask: "q2", usage: GROWTH });
+    addTask("spend");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait");
+    expect(rows()).toHaveLength(1);
+    withDb((db) => answerQuestion(db, 1, "go on"));
+    await until(waitingOn(1, 2), "task 1 to wait again");
+    const recorded = rows();
+    expect(recorded).toHaveLength(2);
+    expect(recorded[1]!.session_id).toBe(recorded[0]!.session_id);
+    expect(recorded.map((r) => [r.output_tokens, r.cost_usd])).toEqual([
+      [100, 0.25],
+      [100, 0.25],
+    ]);
+    expect(recorded[0]).toMatchObject({ task_id: 1, model: "claude-haiku-4-5", num_turns: 2, duration_ms: 1500 });
+    expect(withDb((db) => taskUsage(db, 1))).toEqual({ input: 20, output: 200, cacheRead: 2_000, cacheWrite: 100, costUsd: 0.5 });
+  });
+
+  it("records an error result's usage, and sums a task's sessions after a retry with a fresh session", async () => {
+    runs({ usage: GROWTH, errorResult: "API Error: 500" }, { ask: "done", usage: GROWTH });
+    addTask("spend");
+    await start();
+    await until(() => stateOf(1).state === "failed" && runsOver(), "task 1 to fail");
+    expect(rows()).toHaveLength(1);
+    withDb((db) => retryTask(db, 1, { fresh: true }));
+    await until(waitingOn(1, 1), "task 1 to wait");
+    const recorded = rows();
+    expect(recorded).toHaveLength(2);
+    expect(recorded[1]!.session_id).not.toBe(recorded[0]!.session_id);
+    expect(withDb((db) => taskUsage(db, 1))).toEqual({ input: 20, output: 200, cacheRead: 2_000, cacheWrite: 100, costUsd: 0.5 });
+  });
+
+  it("records nothing for a run whose result line says nothing of what it consumed", async () => {
+    runs({ ask: "q" });
+    addTask("quiet");
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait");
+    expect(rows()).toEqual([]);
+    expect(withDb((db) => taskUsage(db, 1))).toBeUndefined();
   });
 });

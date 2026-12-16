@@ -559,6 +559,28 @@ const MIGRATIONS: string[] = [
   // refuses it. Left set when the post's time limit ran out, or the daemon stopped mid-post: a
   // comment ending with REPLY_FOOTER read later in its thread is then attn's own reply.
   `ALTER TABLE review_comments ADD COLUMN reply_tried_at TEXT`,
+  // What each turn of a task's agent consumed (decision 1 and m1 of the Brief of
+  // cost-tracking#119, task 272): one row per result line and per model that grew, its
+  // share being the session's cumulative figures less the rows already recorded for that
+  // session and model (`recordTurnUsage`). `cache_write_tokens` holds the 5-minute and
+  // 1-hour writes together; `cost_usd` is Claude Code's estimate at list price. The turn's
+  // `num_turns` and `duration_ms` are on one of its rows only, null on the others.
+  `CREATE TABLE runs (
+     id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+     task_id            INTEGER NOT NULL REFERENCES tasks(id),
+     session_id         TEXT NOT NULL CHECK (length(session_id) > 0),
+     ended_at           TEXT NOT NULL,
+     model              TEXT NOT NULL CHECK (length(model) > 0),
+     input_tokens       INTEGER NOT NULL CHECK (input_tokens >= 0),
+     output_tokens      INTEGER NOT NULL CHECK (output_tokens >= 0),
+     cache_read_tokens  INTEGER NOT NULL CHECK (cache_read_tokens >= 0),
+     cache_write_tokens INTEGER NOT NULL CHECK (cache_write_tokens >= 0),
+     cost_usd           REAL NOT NULL CHECK (cost_usd >= 0),
+     num_turns          INTEGER CHECK (num_turns IS NULL OR num_turns >= 0),
+     duration_ms        INTEGER CHECK (duration_ms IS NULL OR duration_ms >= 0)
+   );
+   CREATE INDEX runs_session_model ON runs(session_id, model);
+   CREATE INDEX runs_task ON runs(task_id)`,
 ];
 
 /**
@@ -5697,4 +5719,126 @@ export function claudeUsage(db: DatabaseSync, now: Date = new Date()): ClaudeLim
     const reset = new Date(row.resets_at).getTime() <= now.getTime();
     return { key, name, used: reset ? 0 : row.used, resetsAt: row.resets_at, seenAt: row.seen_at, reset };
   });
+}
+
+/** What one model of a session consumed so far, as Claude Code's result line gives it (read by src/daemon/channel.ts). */
+export interface ModelUsageSeen {
+  model: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  costUsd: number;
+}
+
+// Costs are compared and stored to the billionth of a dollar, so that a sum of floats
+// never makes a share a hair over or under what it is.
+const COST_STEP = 1e9;
+const roundCost = (usd: number) => Math.round(usd * COST_STEP) / COST_STEP;
+
+/**
+ * Record what one turn of a task's agent consumed, from its result line: for each model,
+ * the session's cumulative figures less the sum of the rows already recorded for that
+ * session and model (m2 of the Brief of cost-tracking#119). A row is written for a model
+ * whose tokens grew and none went down; a figure that went down (an older Claude Code
+ * starting again from zero) writes nothing. Growth is judged on the token counts, never
+ * on the cost, a float. So the same line recorded twice adds nothing, and nothing is kept
+ * in memory. The turn's count of turns and duration go on its first row only. `now` is
+ * the time the turn ended: the reading of the line, or a time read from a log. Returns
+ * how many rows were written.
+ */
+export function recordTurnUsage(
+  db: DatabaseSync,
+  taskId: number,
+  sessionId: string,
+  usage: { models: readonly ModelUsageSeen[]; turns?: number; durationMs?: number },
+  now: Date = new Date(),
+): number {
+  if (sessionId === "") return 0;
+  return inTransaction(db, () => {
+    const sums = db.prepare(
+      `SELECT COALESCE(SUM(input_tokens), 0) AS input, COALESCE(SUM(output_tokens), 0) AS output,
+              COALESCE(SUM(cache_read_tokens), 0) AS cacheRead, COALESCE(SUM(cache_write_tokens), 0) AS cacheWrite,
+              COALESCE(SUM(cost_usd), 0) AS costUsd
+       FROM runs WHERE session_id = ? AND model = ?`,
+    );
+    const write = db.prepare(
+      `INSERT INTO runs (task_id, session_id, ended_at, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, num_turns, duration_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    let written = 0;
+    for (const m of usage.models) {
+      if (m.model === "") continue;
+      const before = sums.get(sessionId, m.model) as unknown as UsageTotals;
+      const tokens = [m.input - before.input, m.output - before.output, m.cacheRead - before.cacheRead, m.cacheWrite - before.cacheWrite];
+      if (!tokens.every((n) => Number.isSafeInteger(n) && n >= 0) || tokens.every((n) => n === 0)) continue;
+      const cost = Number.isFinite(m.costUsd) ? Math.max(0, roundCost(m.costUsd - before.costUsd)) : 0;
+      const first = written === 0;
+      write.run(
+        taskId,
+        sessionId,
+        now.toISOString(),
+        m.model,
+        ...(tokens as [number, number, number, number]),
+        cost,
+        first && usage.turns !== undefined ? usage.turns : null,
+        first && usage.durationMs !== undefined ? usage.durationMs : null,
+      );
+      written++;
+    }
+    return written;
+  });
+}
+
+/** What a task consumed, summed over the rows of all its sessions. */
+export interface UsageTotals {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  costUsd: number;
+}
+
+/** The sum of a task's rows in `runs`, over all its sessions; undefined when it has none. It only reads. */
+export function taskUsage(db: DatabaseSync, taskId: number): UsageTotals | undefined {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(input_tokens), 0) AS input, COALESCE(SUM(output_tokens), 0) AS output,
+              COALESCE(SUM(cache_read_tokens), 0) AS cacheRead, COALESCE(SUM(cache_write_tokens), 0) AS cacheWrite,
+              COALESCE(SUM(cost_usd), 0) AS costUsd
+       FROM runs WHERE task_id = ?`,
+    )
+    .get(taskId) as unknown as { n: number } & UsageTotals;
+  if (row.n === 0) return undefined;
+  return { input: row.input, output: row.output, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite, costUsd: roundCost(row.costUsd) };
+}
+
+const TOKEN_UNITS: readonly [number, string][] = [
+  [1e3, "k"],
+  [1e6, "M"],
+  [1e9, "B"],
+];
+
+// A count of tokens, short: as it is under a thousand, then in k, M or B, with one decimal
+// under ten (1.2M) and whole above (38k); a count that rounds up to a thousand of a unit
+// is said in the next one, so that 999,950 is 1M, never 1000k.
+export function tokenCount(n: number): string {
+  if (Math.round(n) < 1000) return String(Math.round(n));
+  for (let i = 0; i < TOKEN_UNITS.length; i++) {
+    const [size, unit] = TOKEN_UNITS[i]!;
+    const scaled = n / size;
+    const text = scaled < 9.95 ? scaled.toFixed(1).replace(/\.0$/, "") : String(Math.round(scaled));
+    if (Number(text) >= 1000 && i < TOKEN_UNITS.length - 1) continue;
+    return `${text}${unit}`;
+  }
+  return String(Math.round(n));
+}
+
+/**
+ * What a task (or any sum of rows of `runs`) consumed, in the one wording used everywhere
+ * (m4 of the Brief of cost-tracking#119): `≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached`,
+ * where "in" is input plus cache write and "cached" is cache read.
+ */
+export function usageText(t: UsageTotals): string {
+  return `≈ $${t.costUsd.toFixed(2)} at API prices · ${tokenCount(t.output)} out · ${tokenCount(t.input + t.cacheWrite)} in · ${tokenCount(t.cacheRead)} cached`;
 }

@@ -156,7 +156,7 @@ describe("recording the comments read", () => {
     db.exec(BEFORE_REVIEW_COMMENTS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 44 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
     expect(listPullRequests(db, 1)).toHaveLength(1);
     expect(recordReviewComments(db, pr, [])).toEqual({ first: true, added: 0 });
     expect(readdirSync(join(home, "backups"))).toHaveLength(1);
@@ -169,7 +169,7 @@ describe("recording the comments read", () => {
     db.exec(BEFORE_REPLY_TRIED);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 44 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
     expect(db.prepare("SELECT github_id, reply_tried_at FROM review_comments").all()).toEqual([{ github_id: 1, reply_tried_at: null }]);
   });
 });

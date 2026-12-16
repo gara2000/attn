@@ -1569,6 +1569,20 @@ attn reads these from its agents' output: they move only while an agent works.
 
 The Status screen of the page shows the same, with a bar per limit, and follows without a reload.
 
+### What a task consumed
+
+`attn task show <task-id>` says what the task's agent consumed, summed over every turn of every run, a `retry --fresh` included:
+
+```
+Usage: ≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached
+```
+
+- **The dollars:** Claude Code's own estimate at list price, not a bill; on a subscription it is notional, but it is the one unit that follows your limits.
+- **out:** the tokens the model wrote.
+- **in:** the tokens it read fresh, cache writes included.
+- **cached:** the tokens it read from the cache.
+- The daemon records each turn as it ends, from Claude Code's result line; a task with nothing recorded shows no such line.
+
 ## Licence
 
 attn is under the MIT licence: you may use, copy, change, merge, publish, distribute, sublicense and sell it, provided the copyright and licence notice are kept with it.

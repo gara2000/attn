@@ -22,6 +22,7 @@ import {
   countOpenTasks,
   leadsToWake,
   recordClaudeUsage,
+  recordTurnUsage,
   recordConversationSize,
   leadRenewal,
   recordRenewal,
@@ -1128,6 +1129,14 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           recordClaudeUsage(db, limits);
         } catch (err) {
           say(`Task ${task.id}: could not record the Claude usage: ${(err as Error).message}`);
+        }
+      },
+      // What each turn consumed, the session's growth since its last result line: `task show`'s Usage.
+      (usage) => {
+        try {
+          recordTurnUsage(db, task.id, sessionId, usage);
+        } catch (err) {
+          say(`Task ${task.id}: could not record what the turn consumed: ${(err as Error).message}`);
         }
       },
     );

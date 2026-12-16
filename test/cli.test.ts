@@ -129,7 +129,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 44; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 45; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
@@ -955,6 +955,19 @@ describe("cli", () => {
         err: "",
         code: 0,
       });
+    });
+
+    it("shows what the task consumed, summed over all its sessions, below its model; a task with no row shows none", () => {
+      run("task", "create", "--type", "investigator", "x");
+      run("task", "create", "--type", "investigator", "y");
+      sql(
+        `INSERT INTO runs (task_id, session_id, ended_at, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, num_turns, duration_ms) VALUES
+           (1, 's-1', '2026-12-16T10:00:00Z', 'claude-fable-5-2', 1000, 30000, 9000000, 1000000, 3.5, 4, 60000),
+           (1, 's-1', '2026-12-16T10:00:00Z', 'claude-haiku-4-5', 500, 2000, 1000000, 99000, 0.19, NULL, NULL),
+           (1, 's-2', '2026-12-16T11:00:00Z', 'claude-fable-5-2', 500, 6000, 1000000, 99500, 1.0, 1, 5000)`,
+      );
+      expect(run("task", "show", "1").out).toContain("Model: default\nUsage: ≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached\nPermissions:");
+      expect(run("task", "show", "2").out).not.toContain("Usage:");
     });
 
     it("shows the creation time in local time", () => {

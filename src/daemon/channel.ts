@@ -62,7 +62,14 @@
 //   an action, behind an interrupt); a large picture is re-encoded by Claude Code, not
 //   refused, and the echo holds the encoded picture (Claude Code 2.1.332, doc `Findings`
 //   of media-support#242). A PDF is never put in a line: during an action its block does
-//   not reach the model, and above about 18.8 MB it is dropped without a word.
+//   not reach the model, and above about 18.8 MB it is dropped without a word;
+// - a result line carries `modelUsage`, one entry per model the session used (sub-agents
+//   and Claude Code's own calls included), each with `inputTokens`, `outputTokens`,
+//   `cacheReadInputTokens`, `cacheCreationInputTokens` (its 5-minute and 1-hour writes
+//   together) and `costUSD`, Claude Code's estimate at list price. These are cumulative
+//   for the whole session, across resumes: a turn's share is their growth since the
+//   session's previous result line. `num_turns` and `duration_ms` are that turn's alone
+//   (doc `Facts` of cost-tracking#119, section 2; task 272).
 import { randomUUID } from "node:crypto";
 import { writeSync } from "node:fs";
 import type { Readable, Writable } from "node:stream";
@@ -130,7 +137,7 @@ export function interruptLine(requestId: string): string {
  */
 export type OutputEvent =
   | { kind: "echo"; uuid: string }
-  | { kind: "result"; error?: string; cancelled?: true }
+  | { kind: "result"; error?: string; cancelled?: true; usage?: TurnUsage }
   | { kind: "acknowledged"; requestId: string }
   | { kind: "size"; tokens: number }
   | { kind: "limits"; limits: LimitSeen[] }
@@ -149,6 +156,30 @@ export interface LimitSeen {
   resetsAt: number;
   /** Claude Code's word for it, `allowed` while it is not reached. */
   status: string;
+}
+
+/** What one model of a session consumed, as a result line's `modelUsage` gives it: cumulative for the session. */
+export interface ModelUsage {
+  /** Claude Code's name for the model. */
+  model: string;
+  /** Input tokens read neither from nor into the cache. */
+  input: number;
+  output: number;
+  /** Input tokens read from the cache. */
+  cacheRead: number;
+  /** Input tokens written to the cache, its 5-minute and 1-hour writes together. */
+  cacheWrite: number;
+  /** Claude Code's estimate of the cost at list price, in US dollars. */
+  costUsd: number;
+}
+
+/** What a result line says of what was consumed: the session's cumulative figures per model, and the turn's own count of turns and duration. */
+export interface TurnUsage {
+  models: ModelUsage[];
+  /** The turn's `num_turns`, when given. */
+  turns?: number;
+  /** The turn's `duration_ms`, when given. */
+  durationMs?: number;
 }
 
 /** How a compaction asked for with `Channel.compact` ended: the sizes before and after it, or why it failed. */
@@ -190,8 +221,10 @@ export function readOutputLine(line: string): OutputEvent {
   if (m.type === "result") {
     if (m.local_command === "compact") return { kind: "compactEnd", ...errorOf(m) };
     if (m.num_turns === 0 && m.is_error !== true && m.origin?.kind === "task-notification") return undefined;
-    if (m.subtype === "error_during_execution") return { kind: "result", cancelled: true, ...errorOf(m) };
-    return { kind: "result", ...errorOf(m) };
+    const usage = usageOf(parsed as { modelUsage?: unknown; num_turns?: unknown; duration_ms?: unknown });
+    const consumed = usage === undefined ? {} : { usage };
+    if (m.subtype === "error_during_execution") return { kind: "result", cancelled: true, ...errorOf(m), ...consumed };
+    return { kind: "result", ...errorOf(m), ...consumed };
   }
   return undefined;
 }
@@ -237,6 +270,28 @@ function limitsOf(m: { rate_limit_info?: unknown }): OutputEvent {
     limits.push({ key, used, resetsAt, status: typeof w.status === "string" ? w.status : "" });
   }
   return limits.length > 0 ? { kind: "limits", limits } : undefined;
+}
+
+// What a result line says was consumed: each model of its `modelUsage` whose five figures
+// are numbers, none negative, the others left out; nothing when no model is readable.
+function usageOf(m: { modelUsage?: unknown; num_turns?: unknown; duration_ms?: unknown }): TurnUsage | undefined {
+  if (typeof m.modelUsage !== "object" || m.modelUsage === null) return undefined;
+  const count = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n >= 0;
+  const models: ModelUsage[] = [];
+  for (const [model, value] of Object.entries(m.modelUsage as Record<string, unknown>)) {
+    const u = value as { inputTokens?: unknown; outputTokens?: unknown; cacheReadInputTokens?: unknown; cacheCreationInputTokens?: unknown; costUSD?: unknown } | null;
+    if (model === "" || typeof u !== "object" || u === null) continue;
+    const figures = [u.inputTokens, u.outputTokens, u.cacheReadInputTokens, u.cacheCreationInputTokens, u.costUSD];
+    if (!figures.every(count)) continue;
+    const [input, output, cacheRead, cacheWrite] = figures.slice(0, 4).map((n) => Math.round(n as number)) as [number, number, number, number];
+    models.push({ model, input, output, cacheRead, cacheWrite, costUsd: u.costUSD as number });
+  }
+  if (models.length === 0) return undefined;
+  return {
+    models,
+    ...(count(m.num_turns) ? { turns: Math.round(m.num_turns as number) } : {}),
+    ...(count(m.duration_ms) ? { durationMs: Math.round(m.duration_ms as number) } : {}),
+  };
 }
 
 // Claude Code's own account of a failure, on one line; nothing when there is none.
@@ -292,6 +347,8 @@ export interface Channel {
  * result of our own interrupt is not that one: `onInterrupted` is called instead, and
  * says whether the agent carries on with what was written; false ends the run there.
  * `onLimits` is called at each line that gives the subscription's limits, until released.
+ * `onUsage` is called at each result line of a turn that says what was consumed (an
+ * interrupted turn's, and a turn's after the first, included), until released.
  */
 export function openChannel(
   io: { input: Writable | null; output: Readable | null },
@@ -299,6 +356,7 @@ export function openChannel(
   onResult: (result: TurnResult) => void,
   onInterrupted: () => boolean = () => true,
   onLimits: (limits: LimitSeen[]) => void = () => undefined,
+  onUsage: (usage: TurnUsage) => void = () => undefined,
 ): Channel {
   const { input, output } = io;
   const waiting = new Map<string, (() => void) | undefined>();
@@ -325,6 +383,7 @@ export function openChannel(
       onLimits(event.limits);
       return;
     }
+    if (event?.kind === "result" && event.usage !== undefined) onUsage(event.usage);
     if (!open) return;
     if (event === undefined) return;
     if (event.kind === "echo") {
