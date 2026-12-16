@@ -147,7 +147,7 @@ The daemon owns:
   Before the approval is carried, the merge commit is compared with git's automatic merge of its parents (`resolutionDifference` in `src/daemon/git.ts`, `git merge-tree --write-tree`): a file changed outside the conflicted ones dismisses it, the reason holding the diff (`outsideConflictReason` in `src/daemon/messages.ts`).
   An agent that does not hand back a resolution (it asked something else, its task failed or was paused, or the conflict is still there) dismisses it too (task 104).
 - The time limit on a head of queue's checks (task 104): the time it first waited for its checks alone is kept on the pull request's row (`startChecksWait` in the core), and checks still running the repository's `merge.checks-time-limit` minutes (default 30) after it dismiss the approval.
-- The system notifications (an ask recorded, a task failed, an approval dismissed, and, when chosen, a pull request seen merged and all quiet).
+- The system notifications (an ask recorded, a task failed, an approval dismissed, and, when chosen, a pull request seen merged and all quiet), and the test notification the Settings screen asks for.
 - The page listener (`src/daemon/page.ts`: Hono on 127.0.0.1, port 4747 or `ATTN_PORT`), serving:
   Every route under `/api` but `/api/events` answers only a request that carries the page's key in `X-Attn-Key` (`protection` there; task 215): a random key per home, made by the daemon and kept in `page.key` (`ensurePageKey` in `src/daemon/control.ts`), which the CLI prints after `#key=` in the page's address and the page keeps in `localStorage` (`web/src/key.ts`).
   It is what tells the developer's browser from another program of the machine, such as a confined agent's command, which reaches 127.0.0.1 but reads nothing of the home.
@@ -241,6 +241,7 @@ Its screens:
 - `Daemon → git` (worktrees, `origin`'s address, and the fetch and reading of a resolution's merge commit and its comparison with `git merge-tree`, through `src/daemon/git.ts`)
 - `Daemon → gh` (pull request state, head, base branch and checks, read, and two calls that write, the merge of an approved pull request at the approved commit and a reply in a review comment's thread posted for `reply_comment`, all through `src/daemon/github.ts`)
 - `Daemon → notifier program` (through `src/daemon/notify.ts`, given a title and a message as arguments and, to a `notify.command`, the event, the task, its name, the kind of ask and the task page's link as `ATTN_NOTIFY_*` variables, never the page's key)
+- `Page → Daemon → notifier program` (the Settings screen's button posts `POST /api/notify/test`, keyed like every `/api` route; the page listener calls back into the daemon, which sends one notification through `sendTest` in `src/daemon/notify.ts` and waits for the notifier's exit, with a time limit, to answer with what happened; the CLI makes no such request)
 - `Daemon → sh` (a repository's worktree set-up command, the developer's text from the settings, run unconfined with the developer's permissions in each new worktree, through `src/daemon/setup.ts`)
 - `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`)
 - `Daemon → ssh, npm, uv, go` (read at a confined launch for the settings, through `src/daemon/confinement.ts`)

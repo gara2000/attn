@@ -41,6 +41,7 @@ import type {
   SettingRow,
   SetSettingRequest,
   ResetSettingRequest,
+  TestResult,
 } from "../../src/daemon/page.js";
 import { keyHeader } from "./key.js";
 
@@ -348,3 +349,6 @@ export const setSetting = (key: string, value: string, level: SettingLevel = {},
 /** Remove a setting's value at a level (the user's by default), as `attn config unset` does; for a list, `entry` removes that one entry. */
 export const resetSetting = (key: string, level: SettingLevel = {}, entry?: string) =>
   postJson<SettingRow>("/api/settings/reset", { key, ...level, ...(entry !== undefined ? { entry } : {}) } satisfies ResetSettingRequest);
+
+/** Ask the daemon to send a test notification through the notifier a real event uses; it says what happened. */
+export const sendTestNotification = () => postJson<TestResult>("/api/notify/test", {});

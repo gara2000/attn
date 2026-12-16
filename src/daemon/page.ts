@@ -15,6 +15,8 @@ import { z } from "zod";
 import type { AwakeState } from "./awake.js";
 import { PAGE_KEY_HEADER } from "./control.js";
 import { isAutomaticAnswer } from "./messages.js";
+import type { TestResult } from "./notify.js";
+export type { TestResult };
 import { versionString } from "../version.js";
 import {
   addDoc,
@@ -864,6 +866,8 @@ export interface PageListenerOptions {
   variables?: () => Record<string, string>;
   /** Whether the daemon keeps the Mac awake right now. */
   awake: () => AwakeState;
+  /** Sends a test notification through the notifier a real event uses and says what happened (`POST /api/notify/test`). Default: nothing can be sent. */
+  testNotification?: () => Promise<TestResult>;
   /**
    * A connection of its own, used only to watch the database for changes. It must
    * not be the one the daemon writes through: `PRAGMA data_version` moves only for
@@ -1355,6 +1359,12 @@ export function pageApp(
       return refused(err);
     }
   });
+  // A test notification, sent by this daemon so that it tests what really sends.
+  app.post("/api/notify/test", async (c) =>
+    c.json(
+      (await (options.testNotification?.() ?? Promise.resolve({ sent: false, message: "This daemon cannot send notifications." }))) satisfies TestResult,
+    ),
+  );
   app.post("/api/settings/reset", async (c) => {
     const parsed = ResetSettingRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();

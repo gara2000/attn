@@ -1569,6 +1569,30 @@ describe("the attention queue's API", () => {
     expect(snapshot()).toEqual(before);
   });
 
+  it("answers POST /api/notify/test with what the daemon's test notification came to, and only with the page's key", async () => {
+    const db = openDatabase();
+    let sent = 0;
+    const page = await startPageListener(db, {
+      key: pageKey(),
+      port: 0,
+      home,
+      build: BUILD,
+      startedAt: new Date().toISOString(),
+      maxAgents: () => 1,
+      testNotification: async () => ({ sent: ++sent > 0, message: "Sent through /x" }),
+      watch: openDatabase(),
+      watchMs: 20,
+    });
+    closers.push(() => db.close(), () => page.close());
+    const json = { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" };
+    const keyless = await send(`${page.url}/api/notify/test`, { method: "POST", headers: json, body: "{}", keyless: true });
+    expect(keyless.status).toBe(401);
+    expect(sent).toBe(0);
+    const reply = await send(`${page.url}/api/notify/test`, { method: "POST", headers: json, body: "{}" });
+    expect({ status: reply.status, body: JSON.parse(reply.body) }).toEqual({ status: 200, body: { sent: true, message: "Sent through /x" } });
+    expect(sent).toBe(1);
+  });
+
   it("protects both routes: a request from another site, without proof, not JSON, or for another host changes nothing", async () => {
     const id = withDb((db) => asking(db, "Tea or coffee?"));
     const url = await serve();

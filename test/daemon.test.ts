@@ -4048,6 +4048,60 @@ describe("notifications", () => {
     expect(firstLine("\n\n")).toBe("");
   });
 
+  describe("the test notification of the Settings screen", () => {
+    const envRecord = () => join(home, "test-env.jsonl");
+    const given = () =>
+      existsSync(envRecord()) ? readFileSync(envRecord(), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, string>) : [];
+    const post = async (daemon: Daemon) => {
+      const reply = await fetch(`${daemon.pageUrl}/api/notify/test`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", "X-Attn-Key": pageKey() },
+        body: "{}",
+      });
+      return (await reply.json()) as { sent: boolean; message: string };
+    };
+    const only = (events: string) => {
+      const db = openDatabase();
+      try {
+        setSetting(db, "notify.events", events, { level: "user" });
+      } finally {
+        db.close();
+      }
+    };
+    beforeEach(() => {
+      process.env.FAKE_NOTIFIER_ENV_RECORD = envRecord();
+    });
+    afterEach(() => {
+      delete process.env.FAKE_NOTIFIER_ENV_RECORD;
+    });
+
+    it("sends one through the notify.command whatever notify.events says, and names the command", async () => {
+      only("failure");
+      const daemon = await start();
+      const answer = await post(daemon);
+      expect(answer.sent).toBe(true);
+      expect(answer.message).toContain(FAKE_NOTIFIER);
+      await until(() => notifications().length === 1 && given().length === 1, "the notifier's lines");
+      await pause();
+      expect(notifications()).toEqual([["attn — test notification", "This is a test: your notifications work."]]);
+      expect(given()).toEqual([
+        { ATTN_NOTIFY_EVENT: "test", ATTN_NOTIFY_TASK: "", ATTN_NOTIFY_TASK_NAME: "", ATTN_NOTIFY_KIND: "", ATTN_NOTIFY_URL: `${daemon.pageUrl}/settings` },
+      ]);
+    });
+
+    it("says notifications are off when the daemon has ATTN_NOTIFY=off, and sends nothing", async () => {
+      process.env.ATTN_NOTIFY = "off";
+      only("ask");
+      const daemon = await start();
+      const answer = await post(daemon);
+      expect(answer.sent).toBe(false);
+      expect(answer.message).toContain("off");
+      await pause();
+      expect(notifications()).toEqual([]);
+      expect(given()).toEqual([]);
+    });
+  });
+
   it("gives a notify.command the facts in its environment, and never the page's key", async () => {
     const envRecord = join(home, "notified-env.jsonl");
     process.env.FAKE_NOTIFIER_ENV_RECORD = envRecord;

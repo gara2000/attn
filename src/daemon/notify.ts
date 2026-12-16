@@ -8,6 +8,9 @@ const MESSAGE_MAX = 120;
 // The script takes the text as arguments: it is the agent's text, never pasted into the script.
 const OSASCRIPT_ARGS = ["-e", "on run {t, m}", "-e", "display notification m with title t", "-e", "end run"];
 
+/** What a notification is of: an event of `notify.events`, or `test`, which is no choice of that option. */
+export type NotificationEvent = NotifyEvent | "test";
+
 export type NotifyKind = "question" | "plan" | "handback";
 
 const KIND_TEXT: Record<NotifyKind, string> = {
@@ -21,7 +24,7 @@ const KIND_TEXT: Record<NotifyKind, string> = {
  * `notify.command` reads. Never holds the page's key.
  */
 export interface Notification {
-  event: NotifyEvent;
+  event: NotificationEvent;
   title: string;
   message: string;
   /** `project#number`; empty for an event of no task. */
@@ -52,7 +55,7 @@ export function taskNotification(
 
 /** A notification of no task: its title, message and event, and the page's screen it links to (`/attention`). */
 export function plainNotification(fields: {
-  event: NotifyEvent;
+  event: NotificationEvent;
   title: string;
   message: string;
   pageUrl?: string;
@@ -98,10 +101,106 @@ export interface NotifySettings {
 
 // The program to run and the arguments before the title and the message, or undefined for none:
 // the option notify.command replaces the notifier, macOS has one by default.
-function notifier(command: string | undefined): { program: string; args: string[] } | undefined {
+function notifier(
+  command: string | undefined,
+  platform: string = process.platform,
+  system: string = "osascript",
+): { program: string; args: string[] } | undefined {
   if (command) return { program: command, args: [] };
-  if (process.platform === "darwin") return { program: "osascript", args: OSASCRIPT_ARGS };
+  if (platform === "darwin") return { program: system, args: OSASCRIPT_ARGS };
   return undefined;
+}
+
+// Starts the notifier with the notification's texts and facts; `failed` is told why it did not work, `done` when it exited well.
+function run(
+  target: { program: string; args: string[] },
+  n: Notification,
+  failed: (why: string) => void,
+  done: () => void,
+): void {
+  try {
+    const child = spawn(target.program, [...target.args, n.title, n.message], {
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        ATTN_NOTIFY_EVENT: n.event,
+        ATTN_NOTIFY_TASK: n.task,
+        ATTN_NOTIFY_TASK_NAME: n.taskName,
+        ATTN_NOTIFY_KIND: n.kind,
+        ATTN_NOTIFY_URL: n.url,
+      },
+    });
+    child.on("error", (err) => failed(err.message));
+    child.on("exit", (code, signal) => {
+      if (code === 0) done();
+      else failed(code !== null ? `exit code ${code}` : `killed by ${signal}`);
+    });
+    child.unref();
+  } catch (err) {
+    failed((err as Error).message);
+  }
+}
+
+/** How long a test notification waits for the notifier to exit. */
+export const TEST_WAIT_MS = 5000;
+
+/** What a test notification came to, in words for the Settings screen. */
+export interface TestResult {
+  /** True when the notifier ran and exited with 0. */
+  sent: boolean;
+  /** One line: which notifier was used, or why nothing was sent or what failed. */
+  message: string;
+}
+
+/**
+ * Sends one notification through the notifier a real event would use and waits (at most
+ * `waitMs`) for it to exit, to say what happened. It skips `notify.events`, not `notify.enabled`.
+ */
+export function sendTest(
+  settings: NotifySettings,
+  n: Notification,
+  /** `waitMs`: the time limit; `platform` and `system`: the platform and the program standing for `osascript`, which tests replace. */
+  { waitMs = TEST_WAIT_MS, platform, system }: { waitMs?: number; platform?: string; system?: string } = {},
+): Promise<TestResult> {
+  if (!settings.enabled) {
+    return Promise.resolve({
+      sent: false,
+      message: "Notifications are off, so nothing was sent. Turn them on with `attn config set notify.enabled on` (and unset ATTN_NOTIFY=off in the daemon's environment if it is set).",
+    });
+  }
+  const target = notifier(settings.command, platform, system);
+  if (target === undefined) {
+    return Promise.resolve({
+      sent: false,
+      message: "Nothing can be sent: this system has no built-in notifier (only macOS has one) and no notify.command is set. Set one with `attn config set notify.command <program>`.",
+    });
+  }
+  const name = settings.command ? target.program : "osascript";
+  return new Promise((resolve) => {
+    let over = false;
+    const finish = (result: TestResult) => {
+      if (over) return;
+      over = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(
+      () => finish({ sent: false, message: `${name} did not exit within ${Math.round(waitMs / 1000)} seconds, so it is not known whether it worked.` }),
+      waitMs,
+    );
+    run(
+      target,
+      n,
+      (why) => finish({ sent: false, message: `${name} failed — ${why}` }),
+      () =>
+        finish({
+          sent: true,
+          message: settings.command
+            ? `Sent through ${name} (your notify.command), which exited with 0.`
+            : "Handed to the system's notifier (osascript), which exited with 0. attn cannot tell whether the banner was shown: macOS may need to allow notifications from Script Editor.",
+        }),
+    );
+  });
 }
 
 /**
@@ -116,7 +215,7 @@ export function createNotifier(
   let told = false;
   return (n) => {
     const now = settings();
-    if (!now.enabled || !now.events.includes(n.event)) return;
+    if (!now.enabled || !(now.events as readonly string[]).includes(n.event)) return;
     const target = notifier(now.command);
     if (target === undefined) return;
     const failed = (why: string) => {
@@ -124,26 +223,7 @@ export function createNotifier(
       told = true;
       say(`Notifications: ${target.program} failed — ${why}`);
     };
-    try {
-      const child = spawn(target.program, [...target.args, n.title, n.message], {
-        stdio: "ignore",
-        env: {
-          ...process.env,
-          ATTN_NOTIFY_EVENT: n.event,
-          ATTN_NOTIFY_TASK: n.task,
-          ATTN_NOTIFY_TASK_NAME: n.taskName,
-          ATTN_NOTIFY_KIND: n.kind,
-          ATTN_NOTIFY_URL: n.url,
-        },
-      });
-      child.on("error", (err) => failed(err.message));
-      child.on("exit", (code, signal) => {
-        if (code !== 0) failed(code !== null ? `exit code ${code}` : `killed by ${signal}`);
-      });
-      child.unref();
-    } catch (err) {
-      failed((err as Error).message);
-    }
+    run(target, n, failed, () => {});
   };
 }
 
