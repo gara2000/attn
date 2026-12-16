@@ -19,6 +19,7 @@ import { claudeConfigPath, namedServers, packageRunner, runnerRefusal, writableR
 import {
   AGENT_HOME_MARKER,
   claimNextReadyTask,
+  countOpenTasks,
   leadsToWake,
   recordClaudeUsage,
   recordConversationSize,
@@ -125,7 +126,7 @@ import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine,
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import type { NotifyKind } from "./notify.js";
-import { askNotice, createNotifier, notifySettings, taskNotification } from "./notify.js";
+import { askNotice, createNotifier, notifySettings, plainNotification, taskNotification } from "./notify.js";
 
 /** Where an agent runs: its directory, and whether that is a worktree, on which branch. */
 interface Place {
@@ -627,6 +628,40 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     } catch (err) {
       throw new Error(`worktree.base of ${task.repository} is ${named}, but ${(err as Error).message}: set an existing branch, or unset it`);
     }
+  }
+
+  // A pull request seen merged for the first time, by attn's queue or outside it.
+  function notifyMerged(pr: PullRequest): void {
+    notify(taskNotification(getTask(db, pr.taskId), { event: "merged", lead: "Merged", text: pullRequestName(pr.url), pageUrl: page?.url }));
+  }
+
+  // "All quiet": no agent runs and none can start, after one has run, once each time. Judged
+  // on two polls in a row, so the gap between one agent ending and the next starting is no quiet.
+  let agentRan = false;
+  let quietSeen = false;
+  function checkQuiet(nothingToClaim: boolean): void {
+    const quiet = !stopping && nothingToClaim && agents.size + settingUp.size === 0;
+    if (!quiet) {
+      quietSeen = false;
+      return;
+    }
+    if (!agentRan) return;
+    if (!quietSeen) {
+      quietSeen = true;
+      return;
+    }
+    quietSeen = false;
+    agentRan = false;
+    const waiting = countOpenTasks(db).find((c) => c.state === "attention")?.count ?? 0;
+    notify(
+      plainNotification({
+        event: "quiet",
+        title: "attn — all quiet",
+        message: `${waiting} task${waiting === 1 ? "" : "s"} wait${waiting === 1 ? "s" : ""} for you`,
+        pageUrl: page?.url,
+        screen: "/attention",
+      }),
+    );
   }
 
   // Start the task's agent. When the task fails before an agent runs, none is added to `agents`.
@@ -1273,6 +1308,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       });
     };
     agents.set(task.id, agent);
+    agentRan = true;
     keepAwake.update(agents.size);
     announce();
   }
@@ -1434,7 +1470,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       if (err instanceof GhError) return err.message;
       throw err;
     }
-    recordMerged(db, pr.id, head, method);
+    if (recordMerged(db, pr.id, head, method)) notifyMerged(pr);
     say(`Task ${pr.taskId}: merged ${name} ${method === "merge" ? "" : `by ${method} `}at ${shortHash(head)}, the commit approved`);
     return undefined;
   }
@@ -1638,7 +1674,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       if (stopping) return;
       answered = true;
       const { state, head, base, failedChecks, pendingChecks, mergeable, conflicting } = status;
-      recordPullRequestStatus(db, pr.id, { state, head, base });
+      if (recordPullRequestStatus(db, pr.id, { state, head, base })) notifyMerged(pr);
       if (state !== "open") {
         say(
           `Task ${pr.taskId}: pull request ${state === "merged" ? "merged" : "closed without merging"} (${pr.url})`,
@@ -1771,13 +1807,18 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     if (!stopping) tellRunningAgents();
     // Fill the free places. One launch at a time, so two worktrees are never
     // being added to the same repository at once.
+    let nothingToClaim = false;
     while (!stopping && agents.size + settingUp.size < maxAgents) {
       const dirs = [...agents.values()].flatMap((a) => (a.busyDir === undefined ? [] : [a.busyDir]));
       // A task whose agent has not exited yet, answered meanwhile, waits for it.
       const task = claimNextReadyTask(db, { dirs, defaultDir: process.cwd(), running: [...agents.keys(), ...settingUp.keys()] });
-      if (task === undefined) break;
+      if (task === undefined) {
+        nothingToClaim = true;
+        break;
+      }
       await launch(task);
     }
+    checkQuiet(nothingToClaim);
     if (!stopping) await cleanUpWorktrees();
   }
 

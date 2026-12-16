@@ -50,6 +50,25 @@ export function taskNotification(
   };
 }
 
+/** A notification of no task: its title, message and event, and the page's screen it links to (`/attention`). */
+export function plainNotification(fields: {
+  event: NotifyEvent;
+  title: string;
+  message: string;
+  pageUrl?: string;
+  screen?: string;
+}): Notification {
+  return {
+    event: fields.event,
+    title: fields.title,
+    message: fields.message,
+    task: "",
+    taskName: "",
+    kind: "",
+    url: fields.pageUrl === undefined ? "" : `${fields.pageUrl}${fields.screen ?? ""}`,
+  };
+}
+
 /** The notification of an ask recorded, or of one its lead passed on. */
 export function askNotice(
   task: Parameters<typeof taskNotification>[0],

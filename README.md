@@ -1083,7 +1083,7 @@ A `config set` in a terminal shows on an open screen within a few seconds.
 ### Notifications
 
 You do not have to watch `attn ask list`.
-The daemon shows a system notification when an agent asks, when a task fails, and when an approval is dismissed.
+The daemon shows a system notification when an agent asks, when a task fails, and when an approval is dismissed, and, if you choose them, when a pull request is merged and when all is quiet.
 Its title names the task, `notifications#241 Improving notifications` (the task's project, number and name).
 Its message says what happened, then the first line of the question or the reason (cut at 120 characters):
 
@@ -1091,23 +1091,26 @@ Its message says what happened, then the first line of the question or the reaso
 - `Passed on by its lead: plan to approve — <first line>` for an ask its lead passed on to you.
 - `Failed — <reason>` for a task that failed.
 - `Approval dismissed — <reason>` for an approval that was dismissed.
+- `Merged — <owner>/<repo>#<n>` when a task's pull request is seen merged, by attn or by hand, once for each pull request (off by default).
+- `attn — all quiet`, with how many tasks wait for you, when no agent is running and no Ready task can start, once each time that becomes true after an agent has run (off by default; a daemon that starts with nothing to run sends none, and it is judged on two polls in a row, so the moment between one agent ending and the next starting is not quiet).
 
 On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default.
 Set these where you run `attn start`:
 
 - `attn config set notify.enabled off` sends nothing (`on`, the default, sends).
-- `attn config set notify.events ask,failure` chooses which events notify, from `ask`, `failure` and `dismissal`; the default is all three, and an unknown event is refused.
+- `attn config set notify.events ask,failure` chooses which events notify, from `ask`, `failure`, `dismissal`, `merged` and `quiet`; the default is `ask,failure,dismissal`, and an unknown event is refused.
 - `attn config set notify.command <program>` runs your program instead, with two arguments: the title and the message.
 - Each acts at the next notification, with no restart.
 - `ATTN_NOTIFY=off` and `ATTN_NOTIFY_CMD=<program>` replace the stored `notify.enabled` and `notify.command` for the daemon that has them, and `attn config list` says so; an `ATTN_NOTIFY` that is neither `on` nor `off` does nothing.
 
 A `notify.command` also finds these variables in its environment:
 
-- `ATTN_NOTIFY_EVENT`: `ask`, `failure` or `dismissal`.
+- `ATTN_NOTIFY_EVENT`: `ask`, `failure`, `dismissal`, `merged` or `quiet`.
 - `ATTN_NOTIFY_TASK`: the task, `project#number`.
 - `ATTN_NOTIFY_TASK_NAME`: the task's name.
 - `ATTN_NOTIFY_KIND`: `question`, `plan` or `handback` for an ask (an ask passed on by its lead keeps its kind), empty for any other event.
-- `ATTN_NOTIFY_URL`: the task's page, `<page address>/tasks/<id>`, empty when the daemon serves no page.
+- `ATTN_NOTIFY_URL`: the task's page, `<page address>/tasks/<id>` (the Attention screen, `<page address>/attention`, for `quiet`), empty when the daemon serves no page.
+- For `quiet` the task variables are empty.
 
 The link carries no key: the page keeps its key in the browser once you have opened it with the address `attn status` prints.
 
