@@ -44,6 +44,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Run it after every Claude Code upgrade, and before changing that module.
   It then checks the confinement's facts (`scripts/check-claude-confinement.mjs`): it starts `claude` with the settings `src/daemon/confinement.ts` builds, at the root of a linked worktree in a scratch area under the home, removed when it ends, and judges each fact by its effect.
   Run it also before changing `src/daemon/confinement.ts`.
+  It also checks pictures in the message (an image block after the text, with the picture fixtures in `scripts/fixtures/`) and `--add-dir` on the run home's `attachments/` (the Read tool opens a PDF there, nothing else of the run home, and no settings or CLAUDE.md are taken from it).
 - Check the DCO sign-off of a branch's commits: `npm run check:signoff -- <base> [<head>]` (`scripts/check-signoff.mjs`, merge commits left out); the `dco` workflow runs it on pull requests from forks only, so agents' commits need no sign-off.
 - Before review: `npm run verify` (build, typecheck, `npm test`, `npm run test:e2e`, stopping at the first failure; run `npx playwright install chromium` once).
 - Typecheck: `npm run typecheck` (both tsconfigs: `tsconfig.json` for `src/`, `web/tsconfig.json` for `web/` and `e2e/`)
@@ -108,6 +109,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   A repository is its GitHub name in lower case (`repositoryName` there); a task's is recorded by the daemon at each run's start from `origin`'s address, a pull request's read from its link, and an option is read for a repository by name alone with `settingValue(db, key, { level: "repository", repository })`.
 - A conversation entry can carry attachments, pictures and PDFs: what a file may be (its kind by its first bytes, the limits) is `src/core/attachments.ts`, and nowhere else.
   Their rows are the table `attachments`, their files `attachments/<id>` beside the database (`attachmentsDir` in `src/core/index.ts`), and the page reads each from `GET /api/attachments/<id>` under the key and shows it from a `blob:` address (`web/src/Attachments.tsx`).
+  An agent attaches through `ask` and `note`: each token keeps its run's place (`RunPlace`, the directory it starts in and the worktree's root or the task's directory), and a file is read only by its real path inside that root, never by the path given.
+  Nothing inside attn's home is attached unless the root is in it (the run's own worktree), the file is opened without blocking and proved after the open to be the one inside (its device and inode), and a path missing, outside or in the store gets one answer: `is not a file inside the working directory`.
 - Every task has a priority, Highest, High, Medium (the default), Low or Lowest: `task create --priority <level>`, `task edit <task-id> --priority <level>` (any open state, there is no `--no-priority`; `--priority medium` puts it back).
   The levels, their order and the default are `PRIORITIES` and `DEFAULT_PRIORITY` in `src/core/priority.ts`, and nowhere else.
   The store keeps the rank, 1 (Lowest) to 5 (Highest); everything outside the store speaks the names, typed in lower case and shown capitalised.
@@ -127,6 +130,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Run the daemon: `node dist/cli.js start [--max-agents <n>]` (background, output in `$ATTN_HOME/daemon.log`), `node dist/cli.js status`, `node dist/cli.js stop`, `node dist/cli.js restart [--max-agents <n>] [--skip-checks]` (the checks, then stop and start); or `node dist/cli.js daemon` in the foreground, where Ctrl-C stops it.
   Each agent runs confined to its task's worktree or directory (`task create --dir <path>`, default the directory `task create` is run in), or with full permissions where `permissions` is set to `full`, so create test tasks in an empty scratch directory.
   The confined settings are built by `src/daemon/confinement.ts` (ADR 0013, the profile of the doc `Findings` of business#172); a path, a host or a sandbox key wider than that profile is the developer's decision.
+  A confined agent is also started with `--add-dir` on `runs/task-<id>.home/attachments/` alone, where the daemon copies the developer's PDFs for its Read tool; a wider path is the developer's decision.
   A confined agent is started with `--strict-mcp-config` and gets attn's server and, next to it, the MCP servers named in `permissions.mcp-servers`, read from the user scope of `~/.claude.json` by `src/core/claude-servers.ts`, and nothing else.
 - Environment variables:
   - Each is read through `env` in `src/core/env.ts`, and nowhere else: `ATTN_X` only; each old `SWITCH_X` set is named on stderr as ignored (`ignoredOldVariables`).
@@ -147,6 +151,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `ATTN_NOTIFY_CMD` (replaces the stored `notify.command`: program the daemon runs instead of the system notifier, with two arguments: the title and the message, and `ATTN_NOTIFY_EVENT`, `ATTN_NOTIFY_TASK`, `ATTN_NOTIFY_TASK_NAME`, `ATTN_NOTIFY_KIND` and `ATTN_NOTIFY_URL` in its environment, set for it only and not read by attn; tests point it at `test/fixtures/fake-notifier.mjs`)
 - Agent tools, served by the daemon:
   - `ask` (`mcp__attn__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires; its kind `waiting` is a lead's, which attn answers itself when a slice asks)
+    Its `attachments`, as `note`'s, is a list of paths to pictures and PDFs inside the run's working directory, copied into the store with the entry (`readAttachments` in `src/daemon/endpoint.ts`, then the core's `checkAttachments`); one refused refuses the whole call, and a `waiting` ask takes none.
   - `pull_request` (`mcp__attn__pull_request`, registers a pull request link on the calling task)
   - the docs tools `doc_write`, `doc_read`, `doc_list` (`mcp__attn__doc_*`, reaching the calling task's project)
   - `doc_edit` (`mcp__attn__doc_edit`, replaces one exact text of a doc of the calling task, or of the project with `scope: project`; refused when the text is absent, found more than once, unchanged by it, or the result is over `doc_write`'s limit)
@@ -160,6 +165,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `edit_task` (`mcp__attn__edit_task`, changes an open task of the calling task's project: its description, title, model, type, priority and dependencies, under the rules of `task edit`; `null` clears a field, `depends_on: []` the list)
   - `ready_task` and `close_task` (`mcp__attn__ready_task`, `mcp__attn__close_task`: a Backlog task of the calling task's project made Ready, and a task of it closed as Done or, with `drop`, Dropped, under the rules of `task ready` and `task close`, never the calling task itself; each description says to use it only when the developer asked)
   - `note` (`mcp__attn__note`, adds a line to the calling task's conversation without stopping the agent)
+    It takes `attachments` as `ask` does.
   - `check_log` (`mcp__attn__check_log`: the failed checks of the calling task's open pull requests, or of the one `url` names, each with its log fetched by the daemon, `failedCheckLog` in `src/daemon/github.ts`, and cut by `cutLog` in `src/daemon/endpoint.ts`; told of by the CI nudge and the green step)
   - `reply_comment` (`mcp__attn__reply_comment`: a reply in the thread of a comment on a line or a file that attn sent to the calling task, posted by the daemon, `replyToComment` in `src/daemon/github.ts`, with the line `🤖 AI generated` added; refused for an empty text, one over `MAX_REPLY` characters, or a comment not sent to that task)
     It is refused for a comment whose thread already ends with attn's reply after it (`replyTarget` in `src/core/index.ts`).

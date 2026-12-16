@@ -33,7 +33,9 @@ const ask = (taskId: number, more: Partial<OpenAskSummary> = {}): OpenAskSummary
   kind: "question",
   question: `Question of task ${taskId}?`,
   decisions: [],
+  attachments: [],
   createdAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+  priority: "medium",
   dismissal: null,
   pullRequests: [],
   docs: [],
@@ -47,6 +49,7 @@ const paused = (taskId: number, more: Partial<PausedSummary> = {}): PausedSummar
   title: `Task ${taskId}`,
   line: "Paused by you",
   createdAt: new Date(Date.now() - 3 * 60_000).toISOString(),
+  priority: "medium",
   dismissal: null,
   docs: [],
   ...more,
@@ -247,6 +250,28 @@ describe("the Attention screen", () => {
     }
   });
 
+  it("shows the files an agent attached to its ask under the question, and nothing on the others", async () => {
+    asks = [
+      ask(3, {
+        kind: "handback",
+        attachments: [
+          { id: 7, name: "spec.pdf", kind: "application/pdf", size: 2_400_000, missing: false },
+          { id: 8, name: "shot.png", kind: "image/png", size: 120_000, missing: true },
+        ],
+      }),
+      ask(4),
+    ];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1", "4-1"]));
+    const attached = within(item("3-1")).getByRole("list", { name: "Attached" });
+    expect([...attached.querySelectorAll("[data-attachment]")].map((li) => li.getAttribute("data-attachment"))).toEqual(["7", "8"]);
+    expect(within(attached).getByRole("link", { name: "spec.pdf" })).toBeTruthy();
+    expect(within(attached).getByText("shot.png: the file is missing")).toBeTruthy();
+    const question = within(item("3-1")).getByText("Question of task 3?");
+    expect(question.compareDocumentPosition(attached) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(item("4-1")).queryByRole("list", { name: "Attached" })).toBeNull();
+  });
+
   it("shows why an approval was dismissed above the ask it came back with, and nothing on the others", async () => {
     asks = [ask(3, { kind: "handback", dismissal: "the head of acme/fruit#8 moved" }), ask(4)];
     open();
@@ -289,6 +314,27 @@ describe("the Attention screen", () => {
     for (const li of [first, second]) {
       expect(within(li).getAllByRole("button").map((b) => b.textContent)).toEqual(["Send", "Approve", "Close task"]);
     }
+  });
+
+  it("marks the rows whose task is not Medium with its level, and leaves Medium ones bare", async () => {
+    asks = [ask(3, { priority: "highest" }), ask(4), paused(5, { priority: "low" })];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1", "4-1"]));
+    expect(within(item("3-1")).getByText("Highest")).toBeTruthy();
+    expect(item("4-1").querySelector("[data-field=priority]")).toBeNull();
+    expect(document.querySelector("[data-paused='5'] [data-field=priority]")?.textContent).toBe("Low");
+  });
+
+  it("keeps the order the daemon gave, highest priority first, when narrowed to a kind", async () => {
+    asks = [
+      ask(3, { kind: "plan", priority: "highest" }),
+      ask(4, { kind: "question", priority: "high" }),
+      ask(5, { kind: "plan" }),
+      ask(6, { kind: "plan", priority: "low" }),
+    ];
+    open("/attention?kind=plan");
+    await waitFor(() => expect(shown()).toEqual(["3-1", "5-1", "6-1"]));
+    expect(["3-1", "5-1", "6-1"].map((l) => item(l).querySelector("[data-field=priority]")?.textContent ?? null)).toEqual(["Highest", null, "Low"]);
   });
 
   it("shows a paused task among the asks, with its line and a box that resumes it, under no kind", async () => {

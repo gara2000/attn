@@ -1789,6 +1789,8 @@ export function readyTask(db: DatabaseSync, id: number): Task {
 /** What a resumed run needs: the answered ask it carries to the agent. */
 export interface Resume {
   askId: number;
+  /** The answer's own entry, which carries its attachments. */
+  answerId: number;
   /** The ask's label for the developer, e.g. `3-1`. */
   label: string;
   question: string;
@@ -1865,14 +1867,14 @@ export function claimNextReadyTask(
     let claimed: ClaimedTask | undefined;
     const answered = db
       .prepare(
-        `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, d.body AS answer, d.answered_by
+        `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, d.id AS answer_id, d.body AS answer, d.answered_by
          FROM messages d JOIN messages q ON q.id = d.answers JOIN tasks t ON t.id = d.task_id
          WHERE t.state = 'ready' AND d.delivered_at IS NULL
            AND ${free}
          ORDER BY ${RESOLVING} DESC, t.priority DESC, d.created_at ASC, d.id ASC LIMIT 1`,
       )
       .get(...busyArgs) as
-      | { id: number; task_id: number; seq: number; question: string; answer: string; answered_by: number | null }
+      | { id: number; task_id: number; seq: number; question: string; answer_id: number; answer: string; answered_by: number | null }
       | undefined;
     if (answered !== undefined) {
       const row = db
@@ -1882,6 +1884,7 @@ export function claimNextReadyTask(
         ...toTask(row),
         resume: {
           askId: answered.id,
+          answerId: answered.answer_id,
           label: `${answered.task_id}-${answered.seq}`,
           question: answered.question,
           answer: answered.answer,
@@ -2159,6 +2162,16 @@ export interface PausedTask {
   createdAt: string;
   /** Why its approval was dismissed, when that is the last thing that happened to it (`dismissalReason`); null otherwise. */
   dismissal: string | null;
+  /** The task's priority. */
+  priority: Priority;
+}
+
+/**
+ * The order of what waits for the developer, for the page and `attn ask list` alike:
+ * the task's priority, highest first, then the oldest ask (or the oldest pause) first.
+ */
+export function compareWaiting(a: { priority: Priority; createdAt: string }, b: { priority: Priority; createdAt: string }): number {
+  return priorityRank(b.priority) - priorityRank(a.priority) || a.createdAt.localeCompare(b.createdAt);
 }
 
 // Every paused task, oldest pause first. Paused is not stored: it is being in
@@ -2167,13 +2180,13 @@ export interface PausedTask {
 export function listPaused(db: DatabaseSync): PausedTask[] {
   const rows = db
     .prepare(
-      `SELECT t.id, t.title, t.description, t.state_since, p.name AS project
+      `SELECT t.id, t.title, t.description, t.state_since, t.priority, p.name AS project
        FROM tasks t JOIN projects p ON p.id = t.project_id
        WHERE t.state = 'attention' AND NOT EXISTS (SELECT 1 FROM messages q WHERE q.task_id = t.id AND ${OPEN_Q})
          AND NOT (${WAITS_TO_MERGE})
        ORDER BY t.state_since ASC, t.id ASC`,
     )
-    .all() as { id: number; title: string | null; description: string; state_since: string; project: string }[];
+    .all() as { id: number; title: string | null; description: string; state_since: string; priority: number; project: string }[];
   return rows.map((r) => ({
     taskId: r.id,
     taskName: taskName(r),
@@ -2182,6 +2195,7 @@ export function listPaused(db: DatabaseSync): PausedTask[] {
     line: PAUSED_LINE,
     createdAt: r.state_since,
     dismissal: dismissalReason(db, r.id),
+    priority: priorityOfRank(r.priority),
   }));
 }
 
@@ -2270,6 +2284,8 @@ export interface OpenAsk extends Ask {
   taskProject: string;
   /** Why the task's approval was dismissed, when that happened after this ask (`dismissalReason`); null otherwise. */
   dismissal: string | null;
+  /** The task's priority. */
+  priority: Priority;
 }
 
 export class EmptyQuestionError extends Error {
@@ -2426,12 +2442,18 @@ export function askDeveloper(
   kind: AskKind = "question",
   decisions: readonly Decision[] = [],
   impossible?: string,
+  attachments: readonly AttachmentInput[] = [],
 ): Ask {
   if (question.trim() === "") throw new EmptyQuestionError();
   if (!ASK_KINDS.includes(kind)) throw new UnknownAskKindError(kind);
   const reason = impossible?.trim() || undefined;
   if (impossible !== undefined && kind !== "handback") throw new ImpossibleNotHandBackError();
   const checked = checkDecisions(decisions);
+  // Nobody reads a lead's `waiting` ask, so nothing is attached to it.
+  if (kind === "waiting" && attachments.length > 0) throw new AttachmentError(WAITING_NO_ATTACHMENTS, "agent");
+  // Checked before anything is written: a refused file refuses the whole ask.
+  const files = checkAttachments(attachments, "agent");
+  const written: string[] = [];
   db.exec("BEGIN IMMEDIATE");
   try {
     const task = db.prepare("SELECT state, type FROM tasks WHERE id = ?").get(taskId) as
@@ -2474,6 +2496,7 @@ export function askDeveloper(
       }
       throw err;
     }
+    storeAttachments(db, row.id, files, written);
     // Asking again shows the agent read the answer its run carried. While the task
     // is Doing no new answer can arrive, so any undelivered one is that answer.
     db.prepare(
@@ -2488,9 +2511,13 @@ export function askDeveloper(
     return toAsk(row);
   } catch (err) {
     db.exec("ROLLBACK");
+    removeWritten(written);
     throw err;
   }
 }
+
+/** What refuses a lead's `waiting` ask that carries attachments. */
+export const WAITING_NO_ATTACHMENTS = "An ask of kind waiting carries no attachments: nobody reads it.";
 
 // Whether task `taskId` has what a type hands back: for a pull request, one registered on
 // it, in any state; for findings, a doc of the task titled `Findings`; for a decision, a
@@ -2557,19 +2584,29 @@ export class NoteTaskNotDoingError extends Error {
 // task must be Doing, as for an ask; nothing but the message is written, so no state,
 // pause request or delivery mark changes. Refused: an empty note, one over MAX_NOTE
 // characters, and one more than its type allows (maxNotes).
-export function addNote(db: DatabaseSync, taskId: number, text: string): void {
+// With `attachments`, checked before anything is written, their rows and files are kept
+// with the note, and the files written are removed if it is refused.
+export function addNote(db: DatabaseSync, taskId: number, text: string, attachments: readonly AttachmentInput[] = []): void {
   const body = text.trim();
   if (body === "" || body.length > MAX_NOTE) throw new NoteTextError(body.length);
-  inTransaction(db, () => {
-    const task = getTask(db, taskId);
-    if (task.state !== "doing") throw new NoteTaskNotDoingError(taskId, task.state);
-    const { n } = db.prepare("SELECT count(*) AS n FROM messages WHERE task_id = ? AND kind = 'note' AND seen_by IS NULL").get(taskId) as {
-      n: number;
-    };
-    const limit = maxNotes(task.type);
-    if (n >= limit) throw new NoteLimitError(taskId, limit);
-    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'note', ?)").run(taskId, body);
-  });
+  const files = checkAttachments(attachments, "agent");
+  const written: string[] = [];
+  try {
+    inTransaction(db, () => {
+      const task = getTask(db, taskId);
+      if (task.state !== "doing") throw new NoteTaskNotDoingError(taskId, task.state);
+      const { n } = db.prepare("SELECT count(*) AS n FROM messages WHERE task_id = ? AND kind = 'note' AND seen_by IS NULL").get(taskId) as {
+        n: number;
+      };
+      const limit = maxNotes(task.type);
+      if (n >= limit) throw new NoteLimitError(taskId, limit);
+      const entry = Number(db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'note', ?)").run(taskId, body).lastInsertRowid);
+      storeAttachments(db, entry, files, written);
+    });
+  } catch (err) {
+    removeWritten(written);
+    throw err;
+  }
 }
 
 // The task's open ask, if it has one.
@@ -2592,7 +2629,7 @@ export function listOpenAsks(db: DatabaseSync, kind?: AskKind): OpenAsk[] {
   if (kind !== undefined && !DEVELOPER_ASK_KINDS.includes(kind)) throw new UnknownAskKindError(kind);
   const rows = db
     .prepare(
-      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, ${PASSED_Q}, t.title, t.description, t.created_by, p.name AS project
+      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, ${PASSED_Q}, t.title, t.description, t.created_by, t.priority, p.name AS project
        FROM messages q JOIN tasks t ON t.id = q.task_id JOIN projects p ON p.id = t.project_id
        WHERE ${OPEN_Q} AND t.state = 'attention' AND NOT (${WAITS_TO_MERGE}) AND NOT (${WAITS_FOR_LEAD})
          AND COALESCE(q.ask_kind, 'question') <> 'waiting'
@@ -2603,6 +2640,7 @@ export function listOpenAsks(db: DatabaseSync, kind?: AskKind): OpenAsk[] {
     description: string;
     project: string;
     created_by: number | null;
+    priority: number;
   })[];
   return rows.map((r) => ({
     ...toAsk(r),
@@ -2611,6 +2649,7 @@ export function listOpenAsks(db: DatabaseSync, kind?: AskKind): OpenAsk[] {
     taskDescription: r.description,
     taskProject: r.project,
     dismissal: dismissalReason(db, r.task_id),
+    priority: priorityOfRank(r.priority),
   }));
 }
 
@@ -2905,15 +2944,19 @@ export function tellTask(
     return { ...result, withdrawn };
   } catch (err) {
     db.exec("ROLLBACK");
-    // The rows are gone with the transaction: so are the files written for them.
-    for (const path of written) {
-      try {
-        rmSync(path, { force: true });
-      } catch {
-        // not a file we can remove (a directory in its place): left as it is, the refusal stands
-      }
-    }
+    removeWritten(written);
     throw err;
+  }
+}
+
+// The rows are gone with the transaction: so are the files written for them.
+function removeWritten(written: readonly string[]): void {
+  for (const path of written) {
+    try {
+      rmSync(path, { force: true });
+    } catch {
+      // not a file we can remove (a directory in its place): left as it is, the refusal stands
+    }
   }
 }
 
@@ -3788,6 +3831,7 @@ export function passToDeveloper(db: DatabaseSync, leadId: number, taskId: number
       taskDescription: task.description,
       taskProject: task.project,
       dismissal: dismissalReason(db, taskId),
+      priority: task.priority,
     };
   });
 }

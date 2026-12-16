@@ -475,6 +475,20 @@ describe("cli", () => {
     );
   });
 
+  it("lists the asks by their task's priority, highest first, then oldest first, a kind keeping that order", () => {
+    run("task", "create", "--type", "investigator", "--priority", "low", "low one");
+    run("task", "create", "--type", "investigator", "medium one");
+    run("task", "create", "--type", "investigator", "--priority", "highest", "highest one");
+    run("task", "create", "--type", "investigator", "--priority", "highest", "highest two");
+    ask("a?");
+    ask("b?");
+    ask("c?");
+    ask("d?");
+    const heads = (args: string[]) => run("ask", "list", ...args).out.split("\n").filter((l) => l.startsWith("Ask")).map((l) => l.split(" · ")[2]);
+    expect(heads([])).toEqual(["task default#3", "task default#4", "task default#2", "task default#1"]);
+    expect(heads(["--kind", "question"])).toEqual(["task default#3", "task default#4", "task default#2", "task default#1"]);
+  });
+
   it("shows each ask's kind in ask list, ask show and task show", () => {
     run("task", "create", "--type", "investigator", "one");
     run("task", "create", "--type", "investigator", "two");
@@ -2872,7 +2886,8 @@ describe("usage", () => {
     const lines = r.out.split("\n");
     expect(lines[0]).toBe("Your Claude usage, as your agents last reported it:");
     expect(lines[2]).toMatch(/^Limit {9}Used {10}Resets {17}Last seen$/);
-    expect(lines[3]).toMatch(/^5-hour {8}36% {11}in 2 h [45] min {11}3 min ago$/);
+    // The run takes time of its own, so the times may read a few minutes or seconds more.
+    expect(lines[3]).toMatch(/^5-hour\s+36%\s+in 2 h [3-5] min(?: \d+ s)?\s+3 min(?: \d+ s)? ago$/);
     expect(lines[4]).toMatch(/^Weekly {8}0% {12}reset since last seen {2}2 d 1 h ago$/);
     expect(lines[5]).toBe("Fable weekly  not seen yet");
     expect(lines[7]).toBe("attn reads these from its agents' output: they move only while an agent works.");

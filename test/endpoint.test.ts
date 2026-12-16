@@ -44,6 +44,8 @@ import {
   ASK_DESCRIPTION,
   ASK_KIND_DESCRIPTION,
   ASK_RECORDED,
+  ATTACHMENTS_DESCRIPTION,
+  NO_PLACE_FOR_ATTACHMENTS,
   createTaskDescription,
   EDIT_TASK_DESCRIPTION,
   READY_TASK_DESCRIPTION,
@@ -218,7 +220,8 @@ describe("tool endpoint", () => {
     expect(tools[17]!.inputSchema.additionalProperties).toBe(false);
     expect((tools[0]!.inputSchema.properties as { kind: { enum: string[] } }).kind.enum).toEqual(["question", "plan", "handback", "waiting"]);
     expect(tools[15]!.description).toBe(NOTE_DESCRIPTION);
-    expect(Object.keys(tools[15]!.inputSchema.properties ?? {})).toEqual(["text"]);
+    expect(Object.keys(tools[15]!.inputSchema.properties ?? {})).toEqual(["text", "attachments"]);
+    expect(tools[15]!.inputSchema.properties?.attachments).toMatchObject({ type: "array", items: { type: "string" }, description: ATTACHMENTS_DESCRIPTION });
     expect(tools[15]!.inputSchema.required).toEqual(["text"]);
     expect(tools[15]!.inputSchema.additionalProperties).toBe(false);
     // ready_task's and close_task's task is the task to release or close, never the caller.
@@ -284,7 +287,8 @@ describe("tool endpoint", () => {
     expect(tools[4]!.description).toBe(DOC_LIST_DESCRIPTION);
     expect(Object.keys(tools[4]!.inputSchema.properties ?? {})).toEqual(["folder"]);
     expect(tools[0]!.description).toBe(ASK_DESCRIPTION);
-    expect(Object.keys(tools[0]!.inputSchema.properties ?? {})).toEqual(["question", "kind", "decisions", "impossible"]);
+    expect(Object.keys(tools[0]!.inputSchema.properties ?? {})).toEqual(["question", "kind", "decisions", "impossible", "attachments"]);
+    expect(tools[0]!.inputSchema.properties?.attachments).toMatchObject({ type: "array", items: { type: "string" }, description: ATTACHMENTS_DESCRIPTION });
     expect(tools[0]!.inputSchema.properties?.impossible).toMatchObject({ type: "string", description: ASK_IMPOSSIBLE_DESCRIPTION });
     expect(tools[0]!.inputSchema.properties?.decisions).toMatchObject({ type: "array", description: ASK_DECISIONS_DESCRIPTION });
     expect(tools[0]!.inputSchema.required).toEqual(["question"]);

@@ -54,7 +54,15 @@
 //   error, no `compact_boundary`, and the same result line;
 // - a resumed session keeps the system prompt of its first run, ignoring a changed
 //   `--append-system-prompt`, unless started with RESUME_ARGS, which works on sessions
-//   created without it (Claude Code 2.1.332, doc `Findings` of task 225).
+//   created without it (Claude Code 2.1.332, doc `Findings` of task 225);
+// - a user line's `content` may hold, after its text block, image blocks
+//   (`{type:"image", source:{type:"base64", media_type, data}}`, PNG, JPEG, GIF or WebP):
+//   the line is taken and echoed with its uuid as a text line is, and the model sees the
+//   pictures, in each way a line is written (a run's first line, a resumed run's, during
+//   an action, behind an interrupt); a large picture is re-encoded by Claude Code, not
+//   refused, and the echo holds the encoded picture (Claude Code 2.1.332, doc `Findings`
+//   of media-support#242). A PDF is never put in a line: during an action its block does
+//   not reach the model, and above about 18.8 MB it is dropped without a word.
 import { randomUUID } from "node:crypto";
 import { writeSync } from "node:fs";
 import type { Readable, Writable } from "node:stream";
@@ -75,9 +83,40 @@ export const CHANNEL_ARGS: readonly string[] = [
 /** The arguments that go with `--resume`, so that the resumed agent reads the current appended text, not its first run's. */
 export const RESUME_ARGS: readonly string[] = ["--system-prompt-snapshot", "off"];
 
-/** The line that hands `text` to the agent as a user message; `uuid` comes back on its echo. */
-export function userLine(text: string, uuid: string): string {
-  return `${JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text }] }, uuid })}\n`;
+/** A picture handed to the agent in a user message: its media type and its bytes. */
+export interface Picture {
+  kind: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+  data: Uint8Array;
+}
+
+/**
+ * What a user message holds: text alone, or parts in order, each a text or a picture.
+ * Consecutive texts go in one text block; a message with no picture is one text block,
+ * as text alone is.
+ */
+export type MessageContent = string | readonly (string | Picture)[];
+
+// The blocks of a user message's content: texts joined, each picture a block of its own.
+function contentBlocks(content: MessageContent): unknown[] {
+  if (typeof content === "string") return [{ type: "text", text: content }];
+  const blocks: unknown[] = [];
+  let text: string | undefined;
+  for (const part of content) {
+    if (typeof part === "string") {
+      text = text === undefined ? part : text + part;
+      continue;
+    }
+    if (text !== undefined) blocks.push({ type: "text", text });
+    text = undefined;
+    blocks.push({ type: "image", source: { type: "base64", media_type: part.kind, data: Buffer.from(part.data).toString("base64") } });
+  }
+  if (text !== undefined || blocks.length === 0) blocks.push({ type: "text", text: text ?? "" });
+  return blocks;
+}
+
+/** The line that hands `content` to the agent as a user message; `uuid` comes back on its echo. */
+export function userLine(content: MessageContent, uuid: string): string {
+  return `${JSON.stringify({ type: "user", message: { role: "user", content: contentBlocks(content) }, uuid })}\n`;
 }
 
 /** The line that asks for the action in progress to be cancelled; `requestId` comes back on its acknowledgement. */
@@ -219,18 +258,18 @@ export interface TurnResult {
 
 export interface Channel {
   /**
-   * Write `text` to the agent as a user message; `taken` is called when Claude Code
-   * echoes it, which is when the model gets it. False, and nothing written, once the
-   * turn is over or the channel released.
+   * Write `text` (with its pictures, if any) to the agent as a user message; `taken` is
+   * called when Claude Code echoes it, which is when the model gets it. False, and nothing
+   * written, once the turn is over or the channel released.
    */
-  send(text: string, taken?: () => void): boolean;
+  send(text: MessageContent, taken?: () => void): boolean;
   /**
    * Cancel the action in progress and write each text after it, back to back, so that
    * the agent's next turn starts with them (behind any line it has not taken yet).
    * While an interrupt is still in flight, no second one is written. False, and
    * nothing written, as for `send`. The turn not ending is for the caller to notice.
    */
-  cutIn(texts: readonly { text: string; taken?: () => void }[]): boolean;
+  cutIn(texts: readonly { text: MessageContent; taken?: () => void }[]): boolean;
   /** Stop reading and writing: the process is gone. Lines read so far are in the log. */
   release(): void;
   /** The size of the conversation, in tokens, at the last reply of the model on the main thread read so far; undefined before any. */
@@ -334,7 +373,7 @@ export function openChannel(
   });
   output?.on("error", () => undefined);
 
-  const write = (to: Writable, text: string, taken?: () => void) => {
+  const write = (to: Writable, text: MessageContent, taken?: () => void) => {
     const uuid = randomUUID();
     waiting.set(uuid, taken);
     to.write(userLine(text, uuid));

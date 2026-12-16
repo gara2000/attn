@@ -1,4 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
+import { basename, isAbsolute, resolve, sep } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { isAutomaticAnswer, withAttached } from "./messages.js";
@@ -119,6 +121,14 @@ import {
   MAX_TASK_TITLE,
   UnknownTaskTypeError,
   article,
+  AttachmentError,
+  MAX_ATTACHMENTS,
+  attachmentRefusal,
+  tooManyForAgent,
+  MAX_ATTACHMENT_NAME,
+  MAX_PDF_BYTES,
+  MAX_PICTURE_BYTES,
+  type AttachmentInput,
   MAX_REPLY,
   NotYourCommentError,
   recordPostedReply,
@@ -145,6 +155,9 @@ export const ASK_DECISIONS_DESCRIPTION = `At most ${MAX_DECISIONS} decisions. Ea
 /** What the agent is told about the `impossible` argument of `ask`. */
 export const ASK_IMPOSSIBLE_DESCRIPTION =
   "Only with kind handback, and only when this task's type requires a deliverable (such as a pull request) that cannot be delivered: say why. Attn refuses a hand-back that lacks the deliverable unless this says why; the developer reads it with your hand-back.";
+
+/** What the agent is told about the `attachments` argument of `ask` and `note`: the kinds and limits are the core's (`src/core/attachments.ts`). */
+export const ATTACHMENTS_DESCRIPTION = `Files to attach to this entry, shown with it in the conversation: paths relative to your working directory, or absolute, each inside it (the worktree or the task's directory). Pictures (PNG, JPEG, GIF, WebP) of at most ${MAX_PICTURE_BYTES / 1_000_000} MB and PDFs of at most ${MAX_PDF_BYTES / 1_000_000} MB, judged by their content; at most ${MAX_ATTACHMENTS} per entry, each named by its file's name (at most ${MAX_ATTACHMENT_NAME} characters). If one is refused, the whole call is, and nothing is recorded.`;
 
 export const ASK_RECORDED =
   "Recorded: the developer has been asked. End your turn now. Do not continue working and do not call ask again.";
@@ -528,11 +541,98 @@ function agentPlace(doc: Doc, taskId: number): string {
   return `task ${doc.taskId} (read only)`;
 }
 
+/**
+ * Where a run's agent works: the directory it starts in, from which a relative path is read,
+ * and the directory no attached file may be outside of (the worktree's root, else the task's
+ * directory). `store` is attn's home: no file inside it is attached unless `root` is inside it
+ * too (a worktree), so that the store stays hidden whole even from a task whose directory holds it.
+ */
+export interface RunPlace {
+  cwd: string;
+  root: string;
+  store?: string;
+}
+
+/** What refuses attachments on a call that knows no working directory (a token issued without a place). */
+export const NO_PLACE_FOR_ATTACHMENTS = "This run has no working directory to attach files from.";
+
+/** What a test may do between the check of a path and the open of the file: swap a directory for a link. */
+export interface ReadHooks {
+  beforeOpen?: (real: string) => void;
+}
+
+/** Whether `path` is strictly inside the directory `dir`, both real paths. */
+const within = (dir: string, path: string) => path.startsWith(dir.endsWith(sep) ? dir : dir + sep);
+
+/**
+ * Read the files an agent attaches, from inside its working directory. The daemon is not
+ * confined, so this check is what stops an agent making attn copy a file it may not read
+ * itself (decision 4 of the Brief of media-support#128): each path, followed through its
+ * links, must be a regular file inside `place.root`, and outside attn's home unless the
+ * root is in it. A path missing, outside, or in the store gets one answer, so that whether
+ * a file exists outside is not told. The file is opened by the real path checked, without
+ * blocking (a named pipe would wait for a writer), and the file held is then proved to be the
+ * one inside: its real path checked again and its device and inode compared with the
+ * descriptor's, so a directory swapped for a link in between changes nothing. Its kind and size
+ * are judged from its first bytes before it is read whole, by the developer's own check
+ * (`attachmentRefusal`), and the core judges all again (`checkAttachments`), the count
+ * included. Each is named by its path's last part.
+ */
+export function readAttachments(paths: readonly string[], place: RunPlace | undefined, hooks: ReadHooks = {}): AttachmentInput[] {
+  if (paths.length === 0) return [];
+  const refuse = (message: string) => new AttachmentError(message, "agent");
+  const many = tooManyForAgent(paths.length);
+  if (many !== undefined) throw refuse(many);
+  if (place === undefined) throw refuse(NO_PLACE_FOR_ATTACHMENTS);
+  const real = (path: string): string | undefined => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return undefined;
+    }
+  };
+  const root = real(place.root);
+  if (root === undefined) throw refuse(NO_PLACE_FOR_ATTACHMENTS);
+  const store = place.store === undefined ? undefined : real(place.store);
+  const allowed = (path: string | undefined): path is string =>
+    path !== undefined && within(root, path) && (store === undefined || !within(store, path) || within(store, root));
+  return paths.map((given) => {
+    const path = isAbsolute(given) ? given : resolve(place.cwd, given);
+    const notInside = () => refuse(`${given} is not a file inside the working directory ${place.root}.`);
+    const checked = real(path);
+    if (!allowed(checked)) throw notInside();
+    hooks.beforeOpen?.(checked);
+    let fd: number;
+    try {
+      fd = openSync(checked, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    } catch {
+      throw notInside();
+    }
+    try {
+      const held = fstatSync(fd);
+      // The file held is the one a real path inside still names: nothing was swapped since the check.
+      const again = real(checked);
+      if (!allowed(again)) throw notInside();
+      const there = statSync(again);
+      if (there.dev !== held.dev || there.ino !== held.ino) throw notInside();
+      if (!held.isFile()) throw refuse(`${given} is not a file.`);
+      const name = basename(path);
+      // Its kind and size judged from its first bytes, before it is read whole.
+      const head = Buffer.alloc(16);
+      const reason = attachmentRefusal(name, head.subarray(0, readSync(fd, head, 0, head.length, 0)), held.size);
+      if (reason !== undefined) throw refuse(reason);
+      return { name, content: readFileSync(fd) };
+    } finally {
+      closeSync(fd);
+    }
+  });
+}
+
 export interface ToolEndpoint {
   /** The port the endpoint listens on, on 127.0.0.1. */
   port: number;
-  /** A new token that identifies calls from one agent run on this task. */
-  issueToken(taskId: number): string;
+  /** A new token that identifies calls from one agent run on this task; `place`, where the run works, is where its attachments are read from. */
+  issueToken(taskId: number, place?: RunPlace): string;
   /** Stop accepting a token: its run is over. */
   revokeToken(token: string): void;
   close(): Promise<void>;
@@ -551,7 +651,7 @@ export interface ToolEndpointOptions {
   replyTimeLimitMs?: number;
 }
 
-function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOptions): McpServer {
+function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOptions, place?: RunPlace): McpServer {
   const server = new McpServer({ name: "attn", version: "0.0.0" });
   server.registerTool(
     "ask",
@@ -575,14 +675,17 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           .optional()
           .describe(ASK_DECISIONS_DESCRIPTION),
         impossible: z.string().optional().describe(ASK_IMPOSSIBLE_DESCRIPTION),
+        attachments: z.array(z.string()).optional().describe(ATTACHMENTS_DESCRIPTION),
       },
     },
-    async ({ question, kind, decisions, impossible }) => {
+    async ({ question, kind, decisions, impossible, attachments }) => {
       let ask: Ask;
       try {
-        ask = askDeveloper(db, taskId, question, kind, decisions, impossible);
+        const files = readAttachments(attachments ?? [], place);
+        ask = askDeveloper(db, taskId, question, kind, decisions, impossible, files);
       } catch (err) {
         const refused =
+          err instanceof AttachmentError ||
           err instanceof HandBackMissingError ||
           err instanceof ImpossibleNotHandBackError ||
           err instanceof AskAlreadyOpenError ||
@@ -960,12 +1063,16 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
   );
   server.registerTool(
     "note",
-    { description: NOTE_DESCRIPTION, inputSchema: z.object({ text: z.string() }).strict() },
-    async ({ text }) => {
+    {
+      description: NOTE_DESCRIPTION,
+      inputSchema: z.object({ text: z.string(), attachments: z.array(z.string()).optional().describe(ATTACHMENTS_DESCRIPTION) }).strict(),
+    },
+    async ({ text, attachments }) => {
       try {
-        addNote(db, taskId, text);
+        addNote(db, taskId, text, readAttachments(attachments ?? [], place));
       } catch (err) {
         const refused =
+          err instanceof AttachmentError ||
           err instanceof NoteTextError || err instanceof NoteLimitError || err instanceof NoteTaskNotDoingError;
         if (!refused) throw err;
         return { content: [{ type: "text", text: err.message }], isError: true };
@@ -1112,17 +1219,17 @@ export async function startToolEndpoint(
   db: DatabaseSync,
   options: ToolEndpointOptions = {},
 ): Promise<ToolEndpoint> {
-  const tokens = new Map<string, number>();
+  const tokens = new Map<string, { taskId: number; place?: RunPlace }>();
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = new URL(req.url ?? "/", "http://localhost").pathname;
     if (path !== "/mcp") return reply(res, 404, "Not found");
     if (req.method !== "POST") return reply(res, 405, "Method not allowed", { Allow: "POST" });
     const match = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "");
-    const taskId = match ? tokens.get(match[1]!) : undefined;
-    if (taskId === undefined) return reply(res, 401, "Unauthorized");
+    const run = match ? tokens.get(match[1]!) : undefined;
+    if (run === undefined) return reply(res, 401, "Unauthorized");
 
-    const server = buildServer(db, taskId, options);
+    const server = buildServer(db, run.taskId, options, run.place);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => {
       void transport.close();
@@ -1145,9 +1252,9 @@ export async function startToolEndpoint(
 
   return {
     port: (http.address() as AddressInfo).port,
-    issueToken(taskId) {
+    issueToken(taskId, place) {
       const token = randomBytes(32).toString("hex");
-      tokens.set(token, taskId);
+      tokens.set(token, place === undefined ? { taskId } : { taskId, place });
       return token;
     },
     revokeToken(token) {
