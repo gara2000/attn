@@ -101,6 +101,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Settings are options listed as data in `src/core/settings.ts` (`SETTING_OPTIONS`) and values in the store's `settings` table, set with `config set <key> <value> [--project <name>]`.
   What acts for a task or at a level, and where it comes from, is `settingValue` there, and nowhere else.
   What notifies is read at each notification by `notifySettings` in `src/daemon/notify.ts`: `notify.enabled`, `notify.events`, `notify.command`.
+  Where a notification goes (the `notify.command`, an open tab of the page through `BrowserNotices` in `src/daemon/browser-notices.ts`, `osascript`) is `choose` there, for the events and the test alike, and nowhere else.
   A later option is a new entry in that list; its keys are those of the settings `Decision` (task system-config#109).
   Each entry names its `group`, the heading the Settings screen (`/settings`, `web/src/SettingsView.tsx`) shows it under, which reads the options from `GET /api/settings` and needs no change for a new one.
   Its kind is `text`, `number` (with its `range`), `onoff`, `choice` (one of its `choices`) or `multichoice` (several of its `choices`, typed comma-separated, stored in their order), each checked and shown by `checkValue` and `valueText` there, never by code of the option's own.

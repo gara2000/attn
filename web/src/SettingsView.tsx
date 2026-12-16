@@ -13,6 +13,7 @@ import {
   type SettingLevel,
   type SettingRow,
 } from "./api.js";
+import { PERMISSION_EVENT, permissionState, type PermissionState } from "./notifications.js";
 
 const PRIMARY = `${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`;
 const DANGER = `${BUTTON} border-red-700 bg-red-700 text-white hover:bg-red-800`;
@@ -101,6 +102,41 @@ function Field({ row, value, onChange, disabled }: { row: SettingRow; value: str
     default:
       return <input aria-label={label} className={INPUT} value={value} disabled={disabled} autoFocus onChange={(e) => onChange(e.target.value)} />;
   }
+}
+
+const PERMISSION_WORDS: Record<PermissionState, string> = {
+  allowed: "Allowed: an open tab of this page shows attn's notifications, and a click on one opens its task.",
+  blocked: "Blocked: allow notifications for this page in the browser's site settings to have them shown here.",
+  "not asked": "Not asked yet.",
+  "not supported": "This browser cannot show notifications.",
+};
+
+/** The browser's state for this page's notifications and, when not asked yet, the button that asks it. */
+function BrowserPermission() {
+  const [state, setState] = useState<PermissionState>(permissionState);
+  const [asking, setAsking] = useState(false);
+  const ask = async () => {
+    setAsking(true);
+    try {
+      await Notification.requestPermission();
+    } finally {
+      setAsking(false);
+      setState(permissionState());
+      window.dispatchEvent(new Event(PERMISSION_EVENT));
+    }
+  };
+  return (
+    <div data-testid="notify-browser" className="mt-2 flex flex-wrap items-baseline gap-3">
+      <span className="text-sm">
+        In this browser: <span data-field="permission">{state}</span>. {PERMISSION_WORDS[state]}
+      </span>
+      {state === "not asked" ? (
+        <button type="button" className={PRIMARY} disabled={asking} onClick={() => void ask()}>
+          Allow notifications in this browser
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 /** The button of the Notifications group: sends a test notification now and shows what happened beside it. */
@@ -344,7 +380,12 @@ export function SettingsView() {
                 <SettingRowView key={`${title}:${row.key}`} row={row} level={level} />
               ))}
             </ul>
-            {g.name === "Notifications" && level.repo === undefined && level.project === undefined ? <TestNotification /> : null}
+            {g.name === "Notifications" && level.repo === undefined && level.project === undefined ? (
+              <>
+                <BrowserPermission />
+                <TestNotification />
+              </>
+            ) : null}
           </section>
         ))
       ) : settings.error !== null ? (

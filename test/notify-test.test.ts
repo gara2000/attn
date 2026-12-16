@@ -2,7 +2,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { plainNotification, sendTest } from "../src/daemon/notify.js";
+import { BrowserNotices } from "../src/daemon/browser-notices.js";
+import { createNotifier, plainNotification, sendTest, TAB_SHOWN, TAB_SHOWN_NO_SYSTEM, TAB_SILENT } from "../src/daemon/notify.js";
 
 const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
 const test = plainNotification({ event: "test", title: "attn — test notification", message: "This is a test", pageUrl: "http://h:1", screen: "/settings" });
@@ -86,4 +87,102 @@ describe("sendTest", () => {
     expect(result.message).toContain("notify.command");
     expect(() => readFileSync(record)).toThrow();
   });
+
+  it("is shown by a connected tab that says it showed it, and osascript is not run", async () => {
+    const browser = new BrowserNotices();
+    const tab = showingTab(browser);
+    const result = await sendTest({ enabled: true, events: [], command: undefined }, test, { platform: "darwin", system: FAKE_NOTIFIER, browser });
+    tab.stop();
+    expect(result).toEqual({ sent: true, tab: true, message: TAB_SHOWN_NO_SYSTEM });
+    expect(() => readFileSync(record)).toThrow();
+  });
+
+  it("runs the notify.command beside a tab that shows it, and says both", async () => {
+    const browser = new BrowserNotices();
+    const tab = showingTab(browser);
+    const result = await sendTest({ enabled: true, events: [], command: FAKE_NOTIFIER }, test, { platform: "darwin", browser });
+    tab.stop();
+    expect(result).toEqual({ sent: true, tab: true, message: `Sent through ${FAKE_NOTIFIER} (your notify.command), which exited with 0. ${TAB_SHOWN}` });
+    expect(readFileSync(record, "utf8").trim().split("\n")).toHaveLength(1);
+  });
+
+  it("falls back to osascript when a connected tab does not say it showed it in time, and says so", async () => {
+    const browser = new BrowserNotices({ ackMs: 50 });
+    const held = browser.next("silent", [], AbortSignal.timeout(500));
+    const result = await sendTest({ enabled: true, events: [], command: undefined }, test, { platform: "darwin", system: FAKE_NOTIFIER, browser });
+    await held;
+    expect(result.tab).toBe(false);
+    expect(result.sent).toBe(true);
+    expect(result.message).toContain(TAB_SILENT);
+    expect(result.message).toContain("system's notifier (osascript)");
+    expect(readFileSync(record, "utf8").trim().split("\n")).toHaveLength(1);
+  });
+
+  it("can be shown by a tab on a system with no notifier", async () => {
+    const browser = new BrowserNotices();
+    const tab = showingTab(browser);
+    const result = await sendTest({ enabled: true, events: [], command: undefined }, test, { platform: "linux", browser });
+    tab.stop();
+    expect(result).toEqual({ sent: true, tab: true, message: TAB_SHOWN });
+  });
 });
+
+describe("createNotifier with an open tab", () => {
+  const ask = plainNotification({ event: "ask", title: "demo#1 Fruit", message: "Question — x", pageUrl: "http://h:1", screen: "/tasks/1" });
+  const settings = (command?: string) => () => ({ enabled: true, events: ["ask" as const], command });
+  const lines = () => {
+    try {
+      return readFileSync(record, "utf8").trim().split("\n").length;
+    } catch {
+      return 0;
+    }
+  };
+
+  it("does not run osascript for an event a tab showed, and returns at once", async () => {
+    const browser = new BrowserNotices();
+    const tab = showingTab(browser);
+    const notify = createNotifier(() => {}, settings(), { browser, platform: "darwin", system: FAKE_NOTIFIER });
+    expect(notify(ask)).toBeUndefined();
+    await expect.poll(() => tab.shown.length).toBe(1);
+    await new Promise((r) => setTimeout(r, 300));
+    tab.stop();
+    expect(lines()).toBe(0);
+  });
+
+  it("runs osascript when the connected tab does not show it within the limit", async () => {
+    const browser = new BrowserNotices({ ackMs: 50 });
+    const held = browser.next("frozen", [], AbortSignal.timeout(300));
+    createNotifier(() => {}, settings(), { browser, platform: "darwin", system: FAKE_NOTIFIER })(ask);
+    await expect.poll(lines).toBe(1);
+    await held;
+  });
+
+  it("runs osascript at once with no tab connected", async () => {
+    createNotifier(() => {}, settings(), { browser: new BrowserNotices(), platform: "darwin", system: FAKE_NOTIFIER })(ask);
+    await expect.poll(lines).toBe(1);
+  });
+
+  it("runs the notify.command for every event, a tab showing it or not", async () => {
+    const browser = new BrowserNotices();
+    const tab = showingTab(browser);
+    createNotifier(() => {}, settings(FAKE_NOTIFIER), { browser, platform: "darwin" })(ask);
+    await expect.poll(lines).toBe(1);
+    await expect.poll(() => tab.shown.length).toBe(1);
+    tab.stop();
+  });
+});
+
+// A tab that shows everything it is given and says so on its next request, as the page does.
+function showingTab(browser: BrowserNotices) {
+  const controller = new AbortController();
+  const shown: number[] = [];
+  void (async () => {
+    let told: number[] = [];
+    while (!controller.signal.aborted) {
+      const got = await browser.next("tab", told, controller.signal);
+      told = got.map((n) => n.id);
+      shown.push(...told);
+    }
+  })();
+  return { shown, stop: () => controller.abort() };
+}

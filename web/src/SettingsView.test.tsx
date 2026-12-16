@@ -251,6 +251,39 @@ describe("SettingsView", () => {
     expect((await screen.findByRole("status")).textContent).toBe("/nonexistent failed — spawn /nonexistent ENOENT");
   });
 
+  it("says this browser cannot show notifications when it has no Notifications API", async () => {
+    answers[""] = [row("notify.command", { group: "Notifications" })];
+    await renderView();
+    expect(screen.getByTestId("notify-browser").textContent).toContain("not supported");
+    expect(screen.queryByRole("button", { name: "Allow notifications in this browser" })).toBeNull();
+  });
+
+  it("shows the browser's state, and when not asked asks its permission on the click", async () => {
+    answers[""] = [row("notify.command", { group: "Notifications" })];
+    let permission: NotificationPermission = "default";
+    const requestPermission = vi.fn(async () => (permission = "granted"));
+    vi.stubGlobal("Notification", { get permission() { return permission; }, requestPermission });
+    const told = vi.fn();
+    window.addEventListener("attn-notification-permission", told);
+    await renderView();
+    expect(screen.getByTestId("notify-browser").textContent).toContain("not asked");
+    expect(requestPermission).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Allow notifications in this browser" }));
+    await waitFor(() => expect(screen.getByTestId("notify-browser").textContent).toContain("allowed"));
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Allow notifications in this browser" })).toBeNull();
+    window.removeEventListener("attn-notification-permission", told);
+  });
+
+  it("says when the browser blocks them, with no button", async () => {
+    answers[""] = [row("notify.command", { group: "Notifications" })];
+    vi.stubGlobal("Notification", { permission: "denied", requestPermission: vi.fn() });
+    await renderView();
+    expect(screen.getByTestId("notify-browser").textContent).toContain("blocked");
+    expect(screen.queryByRole("button", { name: "Allow notifications in this browser" })).toBeNull();
+  });
+
   it("shows the notify options, edits the events as one comma-separated line, and leaves a variable's row read only", async () => {
     const notify = (key: string, more: Partial<SettingRow>) => row(key, { group: "Notifications", ...more });
     answers[""] = [

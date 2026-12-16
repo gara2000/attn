@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, NavLink, Route, Routes, useMatch } from "react-router";
+import { Link, NavLink, Route, Routes, useMatch, useNavigate } from "react-router";
 import { asksQuery, isNoKey, taskQuery } from "./api.js";
 import { AttentionView } from "./AttentionView.js";
 import { BoardView } from "./BoardView.js";
@@ -9,6 +9,7 @@ import { EditDocView, NewDocView } from "./DocEditor.js";
 import { DocsView } from "./DocsView.js";
 import { DocView } from "./DocView.js";
 import { useEvents } from "./events.js";
+import { useBrowserNotifications } from "./notifications.js";
 import { ProjectsView } from "./ProjectsView.js";
 import { SettingsView } from "./SettingsView.js";
 import { StatusView } from "./StatusView.js";
@@ -48,6 +49,8 @@ const SCREENS = [
 
 export function App() {
   const connection = useEvents(useQueryClient());
+  // The daemon's notifications, shown by this tab on every screen when the browser allows them; a click comes back here on its path.
+  useBrowserNotifications(useNavigate());
   // How many asks and paused tasks wait, on every screen: beside "Attention" in the header and at the start of the tab's title.
   const asks = useQuery(asksQuery);
   const waiting = asks.data?.length ?? 0;

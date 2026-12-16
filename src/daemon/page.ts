@@ -16,6 +16,8 @@ import type { AwakeState } from "./awake.js";
 import { PAGE_KEY_HEADER } from "./control.js";
 import { isAutomaticAnswer } from "./messages.js";
 import type { TestResult } from "./notify.js";
+import { BrowserNotices, type BrowserNotice } from "./browser-notices.js";
+export type { BrowserNotice };
 export type { TestResult };
 import { versionString } from "../version.js";
 import {
@@ -831,6 +833,18 @@ export const DependenciesRequest = z
   .refine((r) => r.add !== undefined || r.remove !== undefined);
 export type DependenciesRequest = z.infer<typeof DependenciesRequest>;
 
+/** A tab's request for what to show (`POST /api/notify/next`): its id for this page load, and the notifications it showed since its last request. */
+export const NotifyNextRequest = z.strictObject({
+  tab: z.string().min(1).max(100),
+  shown: z.array(z.number().int()).max(100),
+});
+export type NotifyNextRequest = z.infer<typeof NotifyNextRequest>;
+
+/** What a tab is to show. */
+export interface NotifyNextResponse {
+  notifications: BrowserNotice[];
+}
+
 /** An unknown /api path or a refused request. */
 export interface ErrorResponse {
   error: string;
@@ -868,6 +882,8 @@ export interface PageListenerOptions {
   awake: () => AwakeState;
   /** Sends a test notification through the notifier a real event uses and says what happened (`POST /api/notify/test`). Default: nothing can be sent. */
   testNotification?: () => Promise<TestResult>;
+  /** The open tabs that can show notifications, told by `POST /api/notify/next`. Default: a set of its own, which nothing offers to. */
+  browserNotices?: BrowserNotices;
   /**
    * A connection of its own, used only to watch the database for changes. It must
    * not be the one the daemon writes through: `PRAGMA data_version` moves only for
@@ -1362,9 +1378,18 @@ export function pageApp(
   // A test notification, sent by this daemon so that it tests what really sends.
   app.post("/api/notify/test", async (c) =>
     c.json(
-      (await (options.testNotification?.() ?? Promise.resolve({ sent: false, message: "This daemon cannot send notifications." }))) satisfies TestResult,
+      (await (options.testNotification?.() ?? Promise.resolve({ sent: false, tab: false, message: "This daemon cannot send notifications." }))) satisfies TestResult,
     ),
   );
+  // A tab that can show notifications holds this request open: it says what it showed, and is
+  // answered with what to show next. Keyed like every route: only the page can stand for a tab.
+  const notices = options.browserNotices ?? new BrowserNotices();
+  app.post("/api/notify/next", async (c) => {
+    const parsed = NotifyNextRequest.safeParse(await body(c));
+    if (!parsed.success) return badBody();
+    const notifications = await notices.next(parsed.data.tab, parsed.data.shown, c.req.raw.signal);
+    return c.json({ notifications } satisfies NotifyNextResponse);
+  });
   app.post("/api/settings/reset", async (c) => {
     const parsed = ResetSettingRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();

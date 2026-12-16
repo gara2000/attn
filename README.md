@@ -1094,7 +1094,8 @@ Its message says what happened, then the first line of the question or the reaso
 - `Merged — <owner>/<repo>#<n>` when a task's pull request is seen merged, by attn or by hand, once for each pull request (off by default).
 - `attn — all quiet`, with how many tasks wait for you, when no agent is running and no Ready task can start, once each time that becomes true after an agent has run (off by default; a daemon that starts with nothing to run sends none, and it is judged on two polls in a row, so the moment between one agent ending and the next starting is not quiet).
 
-On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default.
+On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default, unless a tab of the page shows them (below).
+With a tab of the page open in a browser that allows them, that tab shows them instead of `osascript`, and a click opens the task (below).
 Set these where you run `attn start`:
 
 - `attn config set notify.enabled off` sends nothing (`on`, the default, sends).
@@ -1133,6 +1134,20 @@ The line beside the button says which notifier was used (your `notify.command` b
 With `notify.enabled` off the line says so and nothing is sent.
 On macOS the line cannot say whether the banner was shown, only that `osascript` took it: macOS may need to allow notifications from Script Editor.
 To try a `notify.command` script by hand from a terminal: `ATTN_NOTIFY_EVENT=test ATTN_NOTIFY_TASK= ATTN_NOTIFY_TASK_NAME= ATTN_NOTIFY_KIND= ATTN_NOTIFY_URL=http://127.0.0.1:4747/settings /path/to/script "attn — test notification" "This is a test"`.
+
+#### In the browser
+
+An open tab of the page can show the notifications itself, and a click on one brings that tab forward on the task's page (the Attention screen for `quiet`, the Settings screen for a test).
+To allow them, open Settings and click **Allow notifications in this browser** under Notifications, then Allow in the browser's prompt; the line beside it says whether this browser allows them, blocks them, has not been asked, or cannot show them.
+On macOS, System Settings › Notifications must also allow the browser (Google Chrome).
+Then, while a tab of the page is open (on any screen, in the background too), each notification is shown by it, with attn's icon, the same title and message, and no `osascript` banner beside it.
+A later notification of the same task replaces the earlier one, and with several tabs open only one of them shows it.
+A `notify.command` still runs for every event, whether a tab showed it or not.
+With no tab open (closed, the browser's permission withdrawn, or a tab the browser put to sleep), `osascript` shows it as before, without a click target.
+A tab that was given a notification but did not say within about 5 seconds that it showed it counts as asleep: `osascript` then shows it, that much later, and the tab does not show it afterwards.
+A tab shows nothing older than its opening or its reconnection.
+The test's line then says `Shown by an open tab of this page; osascript was not used.`, or, when a tab was connected but did not show it, that `osascript` was used instead.
+Tested with Chrome and Chromium; other browsers may differ.
 
 ### Keeping the Mac awake
 
