@@ -208,7 +208,7 @@ describe("the kinds of value", () => {
     expect(db.prepare("SELECT value FROM settings WHERE key = 'notify.events'").get()).toEqual({ value: '["ask","failure"]' });
     expect(valueText(events, settingValue(db, "notify.events", USER).value)).toBe("ask,failure");
     expect(() => setSetting(db, "notify.events", "ask,party", USER)).toThrow(
-      'notify.events takes ask, failure, dismissal, separated by commas, not "party".',
+      'notify.events takes ask, failure, dismissal, merged, quiet, separated by commas, not "party".',
     );
     expect(() => setSetting(db, "notify.events", "ask,", USER)).toThrow(SettingValueError);
     expect(() => setSetting(db, "notify.events", "  ", USER)).toThrow("needs a value");

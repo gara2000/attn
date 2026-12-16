@@ -3265,13 +3265,16 @@ export function recordPullRequestStatus(
   db: DatabaseSync,
   id: number,
   status: { state: PullRequestState; head?: string; base?: string },
-): void {
+): boolean {
+  const before = db.prepare("SELECT state FROM pull_requests WHERE id = ?").get(id) as { state: string } | undefined;
   db.prepare("UPDATE pull_requests SET state = ?, head = COALESCE(?, head), base = COALESCE(?, base) WHERE id = ?").run(
     status.state,
     status.head ?? null,
     status.base ?? null,
     id,
   );
+  // True when this call is the one that first records it merged: what "once per pull request" rests on.
+  return status.state === "merged" && before !== undefined && before.state !== "merged";
 }
 
 // The Attention rule (ADR 0009, decision 2), on a task named `t`: it waits to merge,
@@ -4015,16 +4018,17 @@ const mergedLine = (name: string, head: string, method: MergeMethod): string =>
 // `method` (named in the line unless it is a merge commit): it is
 // merged, with a line in the task's conversation, together. The task then closes by
 // the rule of every merge (`tasksClosableByMerge`).
-export function recordMerged(db: DatabaseSync, pullRequestId: number, head: string, method: MergeMethod = "merge"): void {
-  inTransaction(db, () => {
+export function recordMerged(db: DatabaseSync, pullRequestId: number, head: string, method: MergeMethod = "merge"): boolean {
+  return inTransaction(db, () => {
     const row = db
       .prepare("UPDATE pull_requests SET state = 'merged' WHERE id = ? AND state = 'open' RETURNING task_id, url")
       .get(pullRequestId) as { task_id: number; url: string } | undefined;
-    if (row === undefined) return;
+    if (row === undefined) return false;
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(
       row.task_id,
       mergedLine(pullRequestName(row.url), head, method),
     );
+    return true;
   });
 }
 

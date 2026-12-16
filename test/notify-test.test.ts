@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { plainNotification, sendTest } from "../src/daemon/notify.js";
 
 const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
-const test = plainNotification({ event: "test", title: "attn — test notification", message: "This is a test", url: "http://h:1/settings" });
+const test = plainNotification({ event: "test", title: "attn — test notification", message: "This is a test", pageUrl: "http://h:1", screen: "/settings" });
 
 let dir: string;
 let record: string;

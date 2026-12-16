@@ -53,6 +53,25 @@ export function taskNotification(
   };
 }
 
+/** A notification of no task: its title, message and event, and the page's screen it links to (`/attention`). */
+export function plainNotification(fields: {
+  event: NotificationEvent;
+  title: string;
+  message: string;
+  pageUrl?: string;
+  screen?: string;
+}): Notification {
+  return {
+    event: fields.event,
+    title: fields.title,
+    message: fields.message,
+    task: "",
+    taskName: "",
+    kind: "",
+    url: fields.pageUrl === undefined ? "" : `${fields.pageUrl}${fields.screen ?? ""}`,
+  };
+}
+
 /** The notification of an ask recorded, or of one its lead passed on. */
 export function askNotice(
   task: Parameters<typeof taskNotification>[0],
@@ -64,11 +83,6 @@ export function askNotice(
   const said = KIND_TEXT[kind];
   const lead = passedOn ? `Passed on by its lead: ${said.toLowerCase()}` : said;
   return taskNotification(task, { event: "ask", lead, text, kind, pageUrl });
-}
-
-/** A notification of no task: a title, a message, an event and a link (empty for none). */
-export function plainNotification(fields: { event: NotificationEvent; title: string; message: string; url: string }): Notification {
-  return { ...fields, task: "", taskName: "", kind: "" };
 }
 
 /** The first non-empty line of a text, cut at 120 characters. */
