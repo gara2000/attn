@@ -7,7 +7,7 @@ import { AddDependency, DependsOn, NeededBy, TaskLink } from "./Dependencies.js"
 import { AskKindBadge, BUTTON, Dismissal, MessageBox, PLAIN } from "./MessageBox.js";
 import { DocLink, DocViewer } from "./DocViewer.js";
 import { Markdown } from "./Markdown.js";
-import { Attachments } from "./Attachments.js";
+import { Attachments, RailAttachments } from "./Attachments.js";
 import { StatePill, stateBar, stateCallout } from "./stateColour.js";
 import { PriorityMark } from "./PriorityMark.js";
 import { actionsFor, DirForm, ModelForm, MoveForm, priorityChangeable, PriorityForm, RailActions, TypeForm, useOtherProjects } from "./TaskActions.js";
@@ -1086,6 +1086,11 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
       {task.docs.length > 0 && (
         <Section title="Docs">
           <Docs task={task} now={now} />
+        </Section>
+      )}
+      {task.conversation.some((m) => m.attachments.length > 0) && (
+        <Section title="Attachments">
+          <RailAttachments messages={task.conversation} />
         </Section>
       )}
       {task.slices.length > 0 && (

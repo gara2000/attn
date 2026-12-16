@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { Attachments } from "./Attachments.js";
+import { Attachments, RailAttachments } from "./Attachments.js";
 import type { AttachmentSummary } from "./api.js";
 
 /** Every attachment fetched, by path, with the key header it carried. */
@@ -68,5 +68,52 @@ describe("an entry's attachments", () => {
     expect(screen.getByText("lost.png: the file is missing")).toBeTruthy();
     expect(await screen.findByText("gone.png: the file is missing")).toBeTruthy();
     expect(fetched.map((f) => f.path)).toEqual(["/api/attachments/9"]);
+  });
+});
+
+describe("the rail's attachments", () => {
+  const msg = (kind: string, ...attachments: AttachmentSummary[]) => ({ kind, attachments });
+
+  it("shows nothing when there are none", () => {
+    const { container } = render(<RailAttachments messages={[msg("question"), msg("developer")]} />);
+    expect(container.innerHTML).toBe("");
+  });
+
+  it("splits Input from Output, newest first, leaving out an empty part, each with name, kind and size", async () => {
+    const other = { ...picture, id: 3, name: "later.png" };
+    render(<RailAttachments messages={[msg("developer", pdf), msg("question", picture), msg("note", other)]} />);
+    const input = screen.getByRole("list", { name: "Input" });
+    expect(input.textContent).toContain("spec.pdf");
+    expect(input.textContent).toContain("PDF · 2.4 MB");
+    const output = screen.getByRole("list", { name: "Output" });
+    expect([...output.querySelectorAll("a")].map((a) => a.textContent)).toEqual(["later.png", "shot.png"]);
+    expect(output.textContent).toContain("PNG · 120 kB");
+    cleanup();
+    render(<RailAttachments messages={[msg("developer", pdf)]} />);
+    expect(screen.queryByRole("list", { name: "Output" })).toBeNull();
+  });
+
+  it("lists a missing file as missing, with no preview and no download", () => {
+    render(<RailAttachments messages={[msg("note", { ...picture, missing: true })]} />);
+    expect(screen.getByText("shot.png: the file is missing")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(fetched).toEqual([]);
+  });
+
+  it("downloads under the name in its row, from a blob: address, fetched with the key", async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      expect(this.download).toBe("spec.pdf");
+      expect(this.href).toMatch(/^blob:/);
+    });
+    render(<RailAttachments messages={[msg("developer", pdf)]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Download spec.pdf" }));
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    expect(fetched).toEqual([{ path: "/api/attachments/2", key: "the-key" }]);
+    click.mockRestore();
+  });
+
+  it("puts the same download control on an attachment of the conversation", () => {
+    render(<Attachments attachments={[pdf]} />);
+    expect(screen.getByRole("button", { name: "Download spec.pdf" })).toBeTruthy();
   });
 });

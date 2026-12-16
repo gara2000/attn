@@ -68,27 +68,152 @@ function Pdf({ attachment }: { attachment: AttachmentSummary }) {
         title={`Open ${attachment.name} in a new tab`}
         onClick={(e) => {
           e.preventDefault();
-          const tab = window.open("", "_blank");
-          fetchAttachment(attachment.id).then(
-            (blob) => {
-              const url = URL.createObjectURL(blob);
-              if (tab === null) window.open(url, "_blank");
-              else {
-                tab.opener = null;
-                tab.location.href = url;
-              }
-            },
-            (err: unknown) => {
-              tab?.close();
-              setError(isNotFound(err) ? MISSING : (err as Error).message);
-            },
-          );
+          openInTab(attachment, setError);
         }}
       >
         {attachment.name}
       </a>{" "}
       <span className="text-xs text-slate-500">PDF · {sizeText(attachment.size)}</span>
     </span>
+  );
+}
+
+/**
+ * A button that saves an attachment under the name in its row: the file is fetched with the page's key,
+ * then saved from a blob: address the page makes (an <a download>), so nothing is served without the key.
+ */
+export function Download({ attachment }: { attachment: AttachmentSummary }) {
+  const [error, setError] = useState<string>();
+  return (
+    <>
+      <button
+        type="button"
+        className="text-xs font-medium text-sky-700 underline"
+        aria-label={`Download ${attachment.name}`}
+        onClick={() => {
+          setError(undefined);
+          fetchAttachment(attachment.id).then(
+            (blob) => {
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement("a");
+              link.href = url;
+              link.download = attachment.name;
+              link.click();
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
+            },
+            (err: unknown) => setError(isNotFound(err) ? MISSING : (err as Error).message),
+          );
+        }}
+      >
+        Download
+      </button>
+      {error !== undefined && (
+        <span role="alert" className="ml-1 text-xs text-red-700">
+          {attachment.name}: {error}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** Opens an attachment in a new tab from memory: the tab is opened at the click, before the fetch, so it is not taken for a pop-up. */
+function openInTab(attachment: AttachmentSummary, fail: (why: string) => void) {
+  const tab = window.open("", "_blank");
+  fetchAttachment(attachment.id).then(
+    (blob) => {
+      const url = URL.createObjectURL(blob);
+      if (tab === null) window.open(url, "_blank");
+      else {
+        tab.opener = null;
+        tab.location.href = url;
+      }
+    },
+    (err: unknown) => {
+      tab?.close();
+      fail(isNotFound(err) ? MISSING : (err as Error).message);
+    },
+  );
+}
+
+const kindName = (kind: AttachmentSummary["kind"]) => (kind === "application/pdf" ? "PDF" : kind.replace("image/", "").toUpperCase());
+
+/** A small preview of a picture: the file itself, fetched with the key and scaled by the browser. */
+function Preview({ attachment }: { attachment: AttachmentSummary }) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    let made: string | undefined;
+    let gone = false;
+    fetchAttachment(attachment.id).then(
+      (blob) => {
+        if (gone) return;
+        made = URL.createObjectURL(blob);
+        setUrl(made);
+      },
+      () => undefined,
+    );
+    return () => {
+      gone = true;
+      if (made !== undefined) URL.revokeObjectURL(made);
+    };
+  }, [attachment.id]);
+  if (url === undefined) return <span className="h-10 w-10 shrink-0 rounded bg-slate-100" />;
+  return <img src={url} alt="" className="h-10 w-10 shrink-0 rounded border border-slate-200 object-cover" />;
+}
+
+/** One row of the rail: name (opens it), kind and size, a preview for a picture, a download. */
+function RailItem({ attachment }: { attachment: AttachmentSummary }) {
+  const [error, setError] = useState<string>();
+  if (attachment.missing || error !== undefined) {
+    return (
+      <li data-attachment={attachment.id} data-missing className="text-sm text-slate-500">
+        {attachment.name}: {error ?? MISSING}
+      </li>
+    );
+  }
+  return (
+    <li data-attachment={attachment.id} className="flex items-center gap-2 text-sm">
+      {attachment.kind !== "application/pdf" && <Preview attachment={attachment} />}
+      <span className="flex min-w-0 flex-col">
+        <a
+          href={`#attachment-${attachment.id}`}
+          className="truncate font-medium text-sky-700 underline"
+          title={`Open ${attachment.name} in a new tab`}
+          onClick={(e) => {
+            e.preventDefault();
+            openInTab(attachment, setError);
+          }}
+        >
+          {attachment.name}
+        </a>
+        <span className="text-xs text-slate-500">
+          {kindName(attachment.kind)} · {sizeText(attachment.size)} · <Download attachment={attachment} />
+        </span>
+      </span>
+    </li>
+  );
+}
+
+/** The rail's list of a task's attachments in two parts, Input and Output, newest first; nothing when there are none. */
+export function RailAttachments({ messages }: { messages: readonly { kind: string; attachments: readonly AttachmentSummary[] }[] }) {
+  const newest = [...messages].reverse();
+  const parts = [
+    { title: "Input", items: newest.filter((m) => m.kind === "developer").flatMap((m) => [...m.attachments].reverse()) },
+    { title: "Output", items: newest.filter((m) => m.kind !== "developer").flatMap((m) => [...m.attachments].reverse()) },
+  ].filter((p) => p.items.length > 0);
+  if (parts.length === 0) return null;
+  return (
+    <>
+      {parts.map((p) => (
+        <div key={p.title} className="mb-3">
+          <h3 className="mb-1 text-xs font-semibold text-slate-500">{p.title}</h3>
+          <ul aria-label={p.title} className="flex flex-col gap-2">
+            {p.items.map((a) => (
+              <RailItem key={a.id} attachment={a} />
+            ))}
+          </ul>
+        </div>
+      ))}
+    </>
   );
 }
 
@@ -100,6 +225,11 @@ export function Attachments({ attachments }: { attachments: readonly AttachmentS
       {attachments.map((a) => (
         <li key={a.id} data-attachment={a.id}>
           {a.missing ? <Missing attachment={a} /> : a.kind === "application/pdf" ? <Pdf attachment={a} /> : <Picture attachment={a} />}
+          {!a.missing && (
+            <span className="ml-2">
+              <Download attachment={a} />
+            </span>
+          )}
         </li>
       ))}
     </ul>
