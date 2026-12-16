@@ -1,0 +1,1 @@
+- 2026-12-16 — ADR 0015: each turn's usage is recorded per model in a table `runs` and shown as Claude Code's estimate at list price, and a run that ends on the subscription's limit is held and resumed by the daemon after the reset instead of failed, with thresholds that hold new starts before it; no cap on a task or a day, so that the limits attn runs into are the real ones.
