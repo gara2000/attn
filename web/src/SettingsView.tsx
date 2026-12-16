@@ -13,7 +13,7 @@ import {
   type SettingLevel,
   type SettingRow,
 } from "./api.js";
-import { PERMISSION_EVENT, permissionState, type PermissionState } from "./notifications.js";
+import { PERMISSION_EVENT, permissionState, useListening, type Listening, type PermissionState } from "./notifications.js";
 
 const PRIMARY = `${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`;
 const DANGER = `${BUTTON} border-red-700 bg-red-700 text-white hover:bg-red-800`;
@@ -135,6 +135,38 @@ function BrowserPermission() {
           Allow notifications in this browser
         </button>
       ) : null}
+    </div>
+  );
+}
+
+/** Whether a tab of this browser is connected to the daemon to show its notifications, and when not, why. */
+export function listeningWords(l: Listening): { ok: boolean; text: string } {
+  switch (l.state) {
+    case "listening":
+      return { ok: true, text: "Listening: this tab is connected to attn and shows its notifications." };
+    case "other tab":
+      return { ok: true, text: "Listening: another tab of this page in this browser is connected to attn and shows its notifications." };
+    case "not allowed":
+      return { ok: false, text: "Not listening: notifications are not allowed for this page in this browser." };
+    case "not supported":
+      return { ok: false, text: "Not listening: this browser cannot show notifications." };
+    case "no key":
+      return { ok: false, text: "Not listening: this tab has no page key. Open the address `attn status` prints, which carries it." };
+    case "failing":
+      return {
+        ok: false,
+        text: `Not listening: the request to attn fails (${l.status !== undefined ? `status ${l.status}` : l.reason}); it is tried again every few seconds.`,
+      };
+    case "starting":
+      return { ok: false, text: "Not listening yet: connecting to attn…" };
+  }
+}
+
+function BrowserListening() {
+  const words = listeningWords(useListening());
+  return (
+    <div data-testid="notify-listening" className={`mt-1 text-sm ${words.ok ? "text-green-700" : "text-red-700"}`}>
+      {words.text}
     </div>
   );
 }
@@ -383,6 +415,7 @@ export function SettingsView() {
             {g.name === "Notifications" && level.repo === undefined && level.project === undefined ? (
               <>
                 <BrowserPermission />
+                <BrowserListening />
                 <TestNotification />
               </>
             ) : null}

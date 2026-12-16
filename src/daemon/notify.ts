@@ -178,12 +178,16 @@ function runAndWait(target: Target, n: Notification, name: string, waitMs: numbe
 /** How long a test notification waits for the notifier to exit. */
 export const TEST_WAIT_MS = 5000;
 
+/** What to look at when a browser's notification does not appear: the browser's confirmation does not prove a banner. */
+export const BROWSER_CHECK =
+  "If no banner appeared, allow this browser in macOS System Settings › Notifications and check that no Focus mode is on: the browser confirms a notification it hands to the system, not that the system showed it.";
 /** The test's words when an open tab showed it. */
-export const TAB_SHOWN = "Shown by an open tab of this page.";
+export const TAB_SHOWN = `Shown by an open tab of this page: the browser confirmed it. ${BROWSER_CHECK}`;
 /** The test's words when the system's notifier was not used because a tab showed it. */
-export const TAB_SHOWN_NO_SYSTEM = "Shown by an open tab of this page; osascript was not used.";
-/** The test's words when a tab was connected but did not say it showed it in time. */
-export const TAB_SILENT = "An open tab of this page was given it but did not say it showed it within 5 seconds.";
+export const TAB_SHOWN_NO_SYSTEM = `Shown by an open tab of this page: the browser confirmed it, so osascript was not used. ${BROWSER_CHECK}`;
+/** The test's words when a tab was connected but the browser did not confirm it in time. */
+export const TAB_SILENT =
+  "An open tab of this page was given it, but the browser did not confirm showing it within 5 seconds. Check that this browser is allowed in macOS System Settings › Notifications and that no Focus mode is on.";
 const SYSTEM_SENT =
   "Handed to the system's notifier (osascript), which exited with 0. attn cannot tell whether the banner was shown: macOS may need to allow notifications from Script Editor.";
 

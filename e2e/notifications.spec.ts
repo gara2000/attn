@@ -5,8 +5,9 @@ import { startAttn, type Attn } from "./attn.js";
 
 // The page shows the daemon's notifications through the browser's Notifications API. The
 // browser is given the permission, and the `Notification` constructor is replaced by one that
-// records what it is given, so that a flow sees each notification and can click it; the banner
-// itself is the developer's to see.
+// records what it is given, so that a flow sees each notification and can click it, and fires
+// `show` after it as a browser does (or `error`, when a flow sets `notificationOutcome`); the
+// banner itself is the developer's to see.
 
 let daemon: Attn;
 const sw = (...args: string[]) => daemon.sw(...args);
@@ -36,13 +37,16 @@ interface Seen {
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => {
     const seen: unknown[] = [];
-    class Recorder {
+    class Recorder extends EventTarget {
       static permission = "granted";
       static requestPermission = async () => "granted";
       onclick: (() => void) | null = null;
       constructor(title: string, options: Record<string, unknown>) {
+        super();
         Object.assign(this, options, { title });
         seen.push(this);
+        const outcome = (window as unknown as { notificationOutcome?: string }).notificationOutcome ?? "show";
+        setTimeout(() => this.dispatchEvent(new Event(outcome)), 5);
       }
       close() {}
     }
@@ -57,8 +61,9 @@ const notified = () => readFileSync(join(daemon.home, "notified.jsonl"), "utf8")
 test("the Settings screen shows the browser's state, and a test notification is shown by the tab, a click landing on Settings", async ({ page }) => {
   await page.goto(`${daemon.url}/settings`);
   await expect(page.getByTestId("notify-browser")).toContainText("allowed");
+  await expect(page.getByTestId("notify-listening")).toContainText("Listening: this tab is connected to attn");
   await page.getByRole("button", { name: "Send a test notification" }).click();
-  await expect(page.getByTestId("notify-test").getByRole("status")).toContainText("Shown by an open tab of this page.");
+  await expect(page.getByTestId("notify-test").getByRole("status")).toContainText("Shown by an open tab of this page: the browser confirmed it.");
   // The notify.command ran too (decision 6).
   await expect(page.getByTestId("notify-test").getByRole("status")).toContainText("your notify.command");
   expect(await seen(page)).toEqual([
@@ -72,6 +77,18 @@ test("the Settings screen shows the browser's state, and a test notification is 
   await expect(page).toHaveURL(`${daemon.url}/`);
   await click(page, 0);
   await expect(page).toHaveURL(`${daemon.url}/settings`);
+});
+
+test("a notification the browser does not confirm is not said to be shown: the line says what to check", async ({ page }) => {
+  await page.goto(`${daemon.url}/settings`);
+  await expect(page.getByTestId("notify-listening")).toContainText("Listening: this tab is connected to attn");
+  await page.evaluate(() => Object.assign(window, { notificationOutcome: "error" }));
+  await page.getByRole("button", { name: "Send a test notification" }).click();
+  const line = page.getByTestId("notify-test").getByRole("status");
+  await expect(line).toContainText("the browser did not confirm showing it");
+  await expect(line).toContainText("macOS System Settings › Notifications");
+  await expect(line).not.toContainText("Shown by an open tab");
+  expect(await seen(page)).toHaveLength(1);
 });
 
 let asking = 0;

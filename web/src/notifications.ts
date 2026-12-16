@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import { isNoKey, nextNotifications } from "./api.js";
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { ApiError, isNoKey, nextNotifications } from "./api.js";
 
 /** The icon of every notification the page shows (`web/public`). */
 export const NOTIFICATION_ICON = "/notification-icon.png";
@@ -23,6 +23,74 @@ export function permissionState(): PermissionState {
     default:
       return "not asked";
   }
+}
+
+/**
+ * Whether this browser is listening to the daemon for notifications, as the tab's hook knows it:
+ * this tab holds the request open, another tab of this browser does (this one waits for the lock),
+ * or why none can.
+ */
+export type Listening =
+  | { state: "listening" }
+  | { state: "other tab" }
+  | { state: "not allowed" }
+  | { state: "not supported" }
+  | { state: "no key" }
+  | { state: "failing"; status: number | undefined; reason: string }
+  | { state: "starting" };
+
+let listening: Listening = { state: "starting" };
+const listeners = new Set<() => void>();
+
+/** Says how this browser listens now; the hook's to call, and tests'. */
+export function setListening(next: Listening): void {
+  if (JSON.stringify(next) === JSON.stringify(listening)) return;
+  listening = next;
+  for (const listener of listeners) listener();
+}
+
+/** The listening state of this tab's hook, for the Settings screen. */
+export function useListening(): Listening {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => listening,
+  );
+}
+
+/** Puts the listening state back to its start: for tests. */
+export function resetListening(): void {
+  setListening({ state: "starting" });
+}
+
+/**
+ * Shows one notification and resolves true once the browser fired its `show` event; false on
+ * `error`, on a throw, or when `show` has not come within `ms`. Only `show` says the browser
+ * showed it: construction alone may come to nothing.
+ */
+function showOne(title: string, options: NotificationOptions, ms: number, onclick: (n: Notification) => void): Promise<boolean> {
+  return new Promise((resolve) => {
+    let notification: Notification;
+    try {
+      notification = new Notification(title, options);
+    } catch {
+      return resolve(false);
+    }
+    const timer = setTimeout(() => settle(false), Math.max(0, ms));
+    function settle(shown: boolean) {
+      clearTimeout(timer);
+      notification.removeEventListener("show", onShow);
+      notification.removeEventListener("error", onError);
+      resolve(shown);
+    }
+    const onShow = () => settle(true);
+    const onError = () => settle(false);
+    notification.addEventListener("show", onShow);
+    notification.addEventListener("error", onError);
+    notification.onclick = () => onclick(notification);
+  });
 }
 
 const granted = () => typeof Notification !== "undefined" && Notification.permission === "granted";
@@ -79,7 +147,10 @@ export function useBrowserNotifications(go: (path: string) => void): void {
   const goRef = useRef(go);
   goRef.current = go;
   useEffect(() => {
-    if (typeof Notification === "undefined") return;
+    if (typeof Notification === "undefined") {
+      setListening({ state: "not supported" });
+      return;
+    }
     const controller = new AbortController();
     const { signal } = controller;
 
@@ -99,10 +170,17 @@ export function useBrowserNotifications(go: (path: string) => void): void {
           current = new AbortController();
           const sentAt = performance.now();
           let answer;
+          // Listening from the moment the request is sent; a failure says otherwise.
+          if (listening.state !== "failing" && listening.state !== "no key") setListening({ state: "listening" });
           try {
             answer = await nextNotifications({ tab, shown }, AbortSignal.any([signal, current.signal]));
           } catch (err) {
             if (signal.aborted || !granted()) return;
+            setListening(
+              isNoKey(err)
+                ? { state: "no key" }
+                : { state: "failing", status: err instanceof ApiError ? err.status : undefined, reason: err instanceof Error ? err.message : String(err) },
+            );
             // Without the page's key nothing will change until the page is opened with it: ask rarely.
             if (isNoKey(err)) await pause(NO_KEY_RETRY_MS, signal);
             // A tab back after a failure is a new one: it shows nothing older than its return.
@@ -111,30 +189,33 @@ export function useBrowserNotifications(go: (path: string) => void): void {
             await pause(RETRY_MS, signal);
             continue;
           }
+          setListening({ state: "listening" });
           shown = [];
+          const showing: Promise<void>[] = [];
           for (const n of answer.notifications) {
             // Too late (counted from when the request was sent, so never later than the daemon's own limit):
             // the daemon may have handed it to the system's notifier.
             if (performance.now() - sentAt > n.showWithinMs || !granted()) continue;
-            try {
-              const options: NotificationOptions & { renotify?: boolean } = {
-                body: n.message,
-                tag: n.tag,
-                icon: NOTIFICATION_ICON,
-                // A second notification of the same task replaces the first and is news.
-                renotify: true,
-              };
-              const notification = new Notification(n.title, options);
-              notification.onclick = () => {
+            const options: NotificationOptions & { renotify?: boolean } = {
+              body: n.message,
+              tag: n.tag,
+              icon: NOTIFICATION_ICON,
+              // A second notification of the same task replaces the first and is news.
+              renotify: true,
+            };
+            // Acknowledged only on the browser's `show`, within the time it may still be shown:
+            // otherwise the daemon falls back to the system's notifier.
+            showing.push(
+              showOne(n.title, options, n.showWithinMs - (performance.now() - sentAt), (notification) => {
                 window.focus();
                 goRef.current(n.path);
                 notification.close();
-              };
-              shown.push(n.id);
-            } catch {
-              // Not shown: not acknowledged, so the daemon falls back to the system's notifier.
-            }
+              }).then((ok) => {
+                if (ok) shown.push(n.id);
+              }),
+            );
           }
+          await Promise.all(showing);
         }
       } finally {
         status?.removeEventListener("change", withdrawn);
@@ -144,15 +225,23 @@ export function useBrowserNotifications(go: (path: string) => void): void {
 
     void (async () => {
       while (!signal.aborted) {
+        if (!granted()) setListening({ state: "not allowed" });
         await untilGranted(signal);
         if (signal.aborted) return;
         try {
-          if (navigator.locks !== undefined) await navigator.locks.request(LOCK_NAME, { signal }, serve);
-          else await serve();
+          if (navigator.locks !== undefined) {
+            // Another tab of this browser holds the lock: it is the one listening.
+            const held = await navigator.locks.query?.().catch(() => undefined);
+            if (held?.held?.some((l) => l.name === LOCK_NAME)) setListening({ state: "other tab" });
+            await navigator.locks.request(LOCK_NAME, { signal }, serve);
+          } else await serve();
         } catch {
           // Aborted while waiting for the lock: the tab is going.
         }
-        if (!granted()) continue;
+        if (!granted()) {
+          setListening({ state: "not allowed" });
+          continue;
+        }
         await pause(RETRY_MS, signal);
       }
     })();

@@ -114,6 +114,9 @@ describe("sendTest", () => {
     expect(result.tab).toBe(false);
     expect(result.sent).toBe(true);
     expect(result.message).toContain(TAB_SILENT);
+    // It says what to check: macOS's permission for the browser, and Focus.
+    expect(result.message).toContain("macOS System Settings › Notifications");
+    expect(result.message).toContain("Focus");
     expect(result.message).toContain("system's notifier (osascript)");
     expect(readFileSync(record, "utf8").trim().split("\n")).toHaveLength(1);
   });

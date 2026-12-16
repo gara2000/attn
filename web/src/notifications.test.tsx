@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 import type { BrowserNotice } from "./api.js";
-import { PERMISSION_EVENT, useBrowserNotifications } from "./notifications.js";
+import { PERMISSION_EVENT, resetListening, useBrowserNotifications, useListening, type Listening } from "./notifications.js";
 
 /** What the page shows, through a stand-in for the browser's Notification, which jsdom lacks. */
 let shown: { title: string; options: NotificationOptions & { renotify?: boolean }; onclick: (() => void) | null }[];
@@ -12,6 +12,8 @@ let requests: { tab: string; shown: number[] }[];
 let answers: BrowserNotice[][];
 /** How many held requests were aborted. */
 let aborted: number;
+/** What the browser does with each notification after its construction: fire `show`, fire `error`, or nothing. */
+let outcome: "show" | "error" | "none";
 
 const notice = (id: number, more: Partial<BrowserNotice> = {}): BrowserNotice => ({
   id,
@@ -29,18 +31,24 @@ beforeEach(() => {
   requests = [];
   answers = [];
   aborted = 0;
+  outcome = "show";
+  resetListening();
   vi.spyOn(window, "focus").mockImplementation(() => {});
   vi.stubGlobal(
     "Notification",
-    class {
+    class extends EventTarget {
       static get permission() {
         return permission;
       }
       onclick: (() => void) | null = null;
       constructor(title: string, options: NotificationOptions) {
+        super();
         shown.push({ title, options, onclick: null });
         const entry = shown.at(-1)!;
         Object.defineProperty(this, "onclick", { set: (f: () => void) => (entry.onclick = f), get: () => entry.onclick });
+        // As a browser does, the event comes after the constructor returned.
+        const happens = outcome;
+        if (happens !== "none") setTimeout(() => this.dispatchEvent(new Event(happens)), 5);
       }
       close() {}
     },
@@ -59,8 +67,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** The listening state the Settings screen would read, as last rendered. */
+let heard: Listening;
 function Tab({ go }: { go: (path: string) => void }) {
   useBrowserNotifications(go);
+  heard = useListening();
   return null;
 }
 
@@ -92,6 +103,23 @@ describe("useBrowserNotifications", () => {
     expect(requests[1]!.shown).toEqual([2]);
   });
 
+  it("acknowledges a notification only once the browser fired its show event: not on error, not when none comes in time", async () => {
+    outcome = "error";
+    answers = [[notice(1)]];
+    render(<Tab go={() => {}} />);
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    expect(shown).toHaveLength(1);
+    expect(requests[1]!.shown).toEqual([]);
+    cleanup();
+
+    outcome = "none";
+    requests = [];
+    answers = [[notice(2, { showWithinMs: 200 })]];
+    render(<Tab go={() => {}} />);
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1]!.shown).toEqual([]);
+  });
+
   it("sends no request while the permission is not allowed, and drops its held request and sends no more once it is withdrawn", async () => {
     permission = "default";
     render(<Tab go={() => {}} />);
@@ -105,5 +133,27 @@ describe("useBrowserNotifications", () => {
     await vi.waitFor(() => expect(aborted).toBe(1));
     await new Promise((r) => setTimeout(r, 100));
     expect(requests).toHaveLength(1);
+  });
+
+  it("says whether it is listening: not while the permission is not allowed, then listening once its request is sent", async () => {
+    permission = "default";
+    render(<Tab go={() => {}} />);
+    await vi.waitFor(() => expect(heard).toEqual({ state: "not allowed" }));
+    permission = "granted";
+    window.dispatchEvent(new Event(PERMISSION_EVENT));
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    expect(heard).toEqual({ state: "listening" });
+  });
+
+  it("says why it is not listening: no page key, or the request failing with its status", async () => {
+    let status = 401;
+    vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ error: "no" }, { status })));
+    render(<Tab go={() => {}} />);
+    await vi.waitFor(() => expect(heard).toEqual({ state: "no key" }));
+    cleanup();
+    status = 500;
+    resetListening();
+    render(<Tab go={() => {}} />);
+    await vi.waitFor(() => expect(heard).toMatchObject({ state: "failing", status: 500 }));
   });
 });
