@@ -2365,6 +2365,53 @@ describe("daemon and pull requests", () => {
       expect(waitingForYou()).toEqual([]);
     }
 
+    const chooseEvents = (events: string) => inDb((db) => void setSetting(db, "notify.events", events, { level: "user" }));
+
+    it("notifies once, with its facts, for a merge made by attn's own queue, and none when merged is not chosen", async () => {
+      const envRecord = join(home, "merged-env.jsonl");
+      process.env.FAKE_NOTIFIER_ENV_RECORD = envRecord;
+      try {
+        chooseEvents("merged");
+        await approved();
+        github({ [ONE]: green(HEAD) });
+        await until(() => stateOf(1).state === "done", "the task to be done");
+        await until(() => notifications().length > 0, "the merged notification");
+        await rounds(10);
+        expect(notifications()).toEqual([["default#1 x", "Merged — acme/widgets#1"]]);
+        const given = readFileSync(envRecord, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, string>);
+        expect(given).toHaveLength(1);
+        expect(given[0]).toMatchObject({ ATTN_NOTIFY_EVENT: "merged", ATTN_NOTIFY_TASK: "default#1", ATTN_NOTIFY_KIND: "" });
+        expect(given[0]!.ATTN_NOTIFY_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/tasks\/1$/);
+      } finally {
+        delete process.env.FAKE_NOTIFIER_ENV_RECORD;
+      }
+    });
+
+    it("sends nothing for a merge, by attn or outside it, when merged is not chosen", async () => {
+      chooseEvents("failure,quiet");
+      await approved();
+      github({ [ONE]: green(HEAD) });
+      await until(() => stateOf(1).state === "done", "the task to be done");
+      await rounds(10);
+      expect(notifications().filter(([, m]) => m!.startsWith("Merged"))).toEqual([]);
+    });
+
+    it("notifies once for each of a task's two pull requests", async () => {
+      chooseEvents("merged");
+      github({ [ONE]: open(HEAD), [TWO]: open(HEAD) });
+      runs({ pullRequests: [ONE, TWO], ask: "ready to check", askKind: "handback" });
+      addTask("x");
+      await start();
+      await until(waiting(1), "task 1 to wait");
+      github({ [ONE]: "MERGED", [TWO]: "MERGED" });
+      await until(() => notifications().length === 2, "both notifications");
+      await rounds(10);
+      expect([...notifications()].sort((a, b) => a.join().localeCompare(b.join()))).toEqual([
+        ["default#1 x", "Merged — acme/widgets#1"],
+        ["default#1 x", "Merged — acme/widgets#2"],
+      ]);
+    });
+
     it("stays approved while the head is the approved commit, across a restart of the daemon", async () => {
       await approved();
       await rounds(5);
@@ -4053,6 +4100,83 @@ describe("notifications", () => {
     } finally {
       delete process.env.FAKE_NOTIFIER_ENV_RECORD;
     }
+  });
+
+  describe("the cases where quiet is or is not sent", () => {
+    const choose = (events: string) => {
+      const db = openDatabase();
+      setSetting(db, "notify.events", events, { level: "user" });
+      db.close();
+    };
+    const titles = () => notifications().map(([t]) => t);
+    const dirNamed = (name: string) => {
+      const dir = join(home, name);
+      mkdirSync(dir);
+      return dir;
+    };
+
+    it("sends none between an agent that ends and its automatic retry, one after the retry's ask", async () => {
+      choose("ask,quiet");
+      runs({}, { ask: "done?" });
+      addTask("x");
+      await start(1, 2);
+      await until(() => notifications().length >= 2, "the ask and the quiet line");
+      await pause();
+      expect(titles()).toEqual(["default#1 x", "attn — all quiet"]);
+    });
+
+    it("sends none between two tasks that follow one another, one after the last", async () => {
+      choose("ask,quiet");
+      runs({ ask: "one?" }, { ask: "two?" });
+      addTask("a", dirNamed("a"));
+      addTask("b", dirNamed("b"));
+      await start(1);
+      await until(() => titles().includes("attn — all quiet"), "the quiet line");
+      await pause();
+      expect(titles().filter((t) => t === "attn — all quiet")).toHaveLength(1);
+      expect(titles().at(-1)).toBe("attn — all quiet");
+      expect(titles()).toHaveLength(3);
+      expect(notifications().at(-1)![1]).toBe("2 tasks wait for you");
+    });
+
+    it("is sent although a lead waits for its slices with no agent running", async () => {
+      choose("quiet");
+      runs({ ask: "waiting for my slices", askKind: "waiting" });
+      const db = openDatabase();
+      createTask(db, "lead it", work, "lead");
+      db.close();
+      await start(1);
+      await until(() => titles().includes("attn — all quiet"), "the quiet line");
+      expect(notifications()).toEqual([["attn — all quiet", "0 tasks wait for you"]]);
+    });
+
+    it("is sent although a Ready task is held by a dependency", async () => {
+      choose("quiet");
+      runs({ ask: "check?" });
+      const db = openDatabase();
+      const first = createTask(db, "first", dirNamed("first"), "investigator").id;
+      createTask(db, "second", dirNamed("second"), "investigator", undefined, "ready", undefined, [first]);
+      db.close();
+      await start(2);
+      await until(() => titles().includes("attn — all quiet"), "the quiet line");
+      expect(notifications()).toEqual([["attn — all quiet", "1 task waits for you"]]);
+      expect(stateOf(2)).toMatchObject({ state: "ready", sessionId: null });
+    });
+
+    it("is not sent for a task that failed before any agent started", async () => {
+      choose("failure,quiet");
+      const db = openDatabase();
+      const gone = dirNamed("gone");
+      createTask(db, "nowhere", gone, "investigator");
+      db.close();
+      rmSync(gone, { recursive: true });
+      await start(1);
+      await until(() => stateOf(1).state === "failed", "the task to fail");
+      await until(() => notifications().length > 0, "the failure line");
+      await pause();
+      await pause();
+      expect(titles()).toEqual(["default#1 nowhere"]);
+    });
   });
 
   it("sends no quiet when it is not chosen", async () => {

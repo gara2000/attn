@@ -1308,6 +1308,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       });
     };
     agents.set(task.id, agent);
+    agentRan = true;
     keepAwake.update(agents.size);
     announce();
   }
@@ -1815,7 +1816,6 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         nothingToClaim = true;
         break;
       }
-      agentRan = true;
       await launch(task);
     }
     checkQuiet(nothingToClaim);
