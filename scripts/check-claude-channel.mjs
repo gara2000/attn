@@ -269,27 +269,46 @@ async function pausedAndResumed() {
 // Run 6, through the channel module: one turn with an appended text, then the session
 // resumed with another, with RESUME_ARGS or without (the control). What the resumed
 // agent answers says which text it read.
-async function oneTurn(args, prompt) {
+// What its last result line consumed is kept too, as the channel reads it (`usage`), with the line's own
+// `modelUsage` (what `recordTurnUsage` takes the session's growth from).
+async function oneTurn(args, prompt, kept = {}) {
   const { child, exited } = start(...args);
   let reply = "";
+  let usage;
   const channel = openChannel({ input: child.stdin, output: child.stdout }, logFd, () => undefined);
-  onLines(child, (m) => {
+  onLines(child, (m, line) => {
     if (m.type === "result" && typeof m.result === "string") reply ||= m.result;
+    if (m.type === "result") usage = { read: readOutputLine(line)?.usage, raw: m.modelUsage, turns: m.num_turns, ms: m.duration_ms };
   });
   channel.send(prompt);
   await exited;
   channel.release();
+  kept.usage = usage;
   return reply;
+}
+// The session's figures on the resumed process's result line are its first process's and more: for every
+// model of the first, each figure not lower, output and cost higher; both lines read by the channel.
+function cumulativeAcrossResume(first, resumed) {
+  if (first?.read === undefined || resumed?.read === undefined) return false;
+  if (typeof first.turns !== "number" || typeof resumed.ms !== "number") return false;
+  const after = new Map(resumed.read.models.map((m) => [m.model, m]));
+  return first.read.models.every((m) => {
+    const r = after.get(m.model);
+    if (r === undefined) return false;
+    return r.input >= m.input && r.cacheRead >= m.cacheRead && r.cacheWrite >= m.cacheWrite && r.output > m.output && r.costUsd > m.costUsd;
+  });
 }
 async function resumedWithNewText(withFlag) {
   const session = randomUUID();
   const ask = "Reply with the codeword from your instructions, and nothing else.";
-  const first = await oneTurn(["--session-id", session, "--append-system-prompt", "The codeword is ZEBRA-17."], ask);
+  const usage = { first: {}, resumed: {} };
+  const first = await oneTurn(["--session-id", session, "--append-system-prompt", "The codeword is ZEBRA-17."], ask, usage.first);
   const resumed = await oneTurn(
     ["--resume", session, ...(withFlag ? RESUME_ARGS : []), "--append-system-prompt", "The codeword is ZEBRA-99."],
     ask,
+    usage.resumed,
   );
-  return { first, resumed };
+  return { first, resumed, usage: { first: usage.first.usage, resumed: usage.resumed.usage } };
 }
 
 // Run 7, through the channel module: a renewal as the daemon does it for a lead (task 224). A first
@@ -649,6 +668,11 @@ const facts = [
     "A session resumed with RESUME_ARGS reads the appended text given to the resume, not its first run's (why a resumed agent reads the current routine)",
     /ZEBRA-17/i.test(six.first) && /ZEBRA-99/i.test(six.resumed) && !/ZEBRA-17/i.test(six.resumed),
     `first reply: ${JSON.stringify(six.first.slice(0, 40))}, resumed reply: ${JSON.stringify(six.resumed.slice(0, 40))}`,
+  ],
+  [
+    "A result line carries `modelUsage`, per model `inputTokens`, `outputTokens`, `cacheReadInputTokens`, `cacheCreationInputTokens` and `costUSD`, cumulative for the session across a resume, with the turn's `num_turns` and `duration_ms` (what `recordTurnUsage` records the growth of)",
+    cumulativeAcrossResume(six.usage.first, six.usage.resumed),
+    `first process: ${JSON.stringify(six.usage.first?.raw ?? "no modelUsage")}; resumed: ${JSON.stringify(six.usage.resumed?.raw ?? "no modelUsage")}`,
   ],
   [
     "Without RESUME_ARGS, a resumed session keeps its first run's appended text (why RESUME_ARGS is passed; if this stops holding, the flag may no longer be needed)",

@@ -16,8 +16,10 @@ export const ASKS_TABLE = `CREATE TABLE asks (
     delivered_at TEXT
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
+/** Takes a database at the current version back to before step 45, which added the table `runs`, what each turn consumed (task 272). */
+export const BEFORE_RUNS = `DROP TABLE runs; PRAGMA user_version = 44;`;
 /** Takes a database at the current version back to before step 44, which added when a reply to a comment was tried (task 266). */
-export const BEFORE_REPLY_TRIED = `ALTER TABLE review_comments DROP COLUMN reply_tried_at; PRAGMA user_version = 43;`;
+export const BEFORE_REPLY_TRIED = `${BEFORE_RUNS} ALTER TABLE review_comments DROP COLUMN reply_tried_at; PRAGMA user_version = 43;`;
 /** Takes a database at the current version back to before step 43, which added the comments on the lines and files of pull requests. */
 export const BEFORE_REVIEW_COMMENTS = `${BEFORE_REPLY_TRIED} DROP TABLE review_comments; ALTER TABLE pull_requests DROP COLUMN comments_read_at; PRAGMA user_version = 42;`;
 /** Takes a database at the current version back to before step 42, which added the priority of a task. */

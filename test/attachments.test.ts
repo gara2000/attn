@@ -261,7 +261,7 @@ describe("keeping an entry's attachments", () => {
     db.exec(BEFORE_ATTACHMENTS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 44 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
     expect(messages()).toEqual(before);
     expect(rows()).toEqual([]);
     expect(readdirSync(join(home, "backups"))).toHaveLength(1);

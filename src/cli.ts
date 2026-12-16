@@ -67,6 +67,8 @@ import {
   type TaskRef,
   flowStats,
   claudeUsage,
+  taskUsage,
+  usageText,
   type ClaudeLimit,
   type AskKind,
   type FlowStats,
@@ -487,7 +489,7 @@ const KIND_NAMES = { plan: "plan approval", handback: "hand-back", question: "qu
 const USAGE_USAGE = `Usage: attn usage\n`;
 
 /** What `attn usage` prints. */
-function usageText(limits: readonly ClaudeLimit[], now: Date = new Date()): string {
+function limitsText(limits: readonly ClaudeLimit[], now: Date = new Date()): string {
   if (limits.every((l) => l.seenAt === null)) {
     return "No agent has reported your Claude usage yet.\nattn reads it from its agents' output: it shows once one has run.\n";
   }
@@ -1476,8 +1478,10 @@ async function main(argv: string[]): Promise<number> {
     let permissions;
     let added;
     let servers: ListEntry[] = [];
+    let usage;
     try {
       task = getTask(db, Number(id));
+      usage = taskUsage(db, task.id);
       permissions = taskPermissions(db, task, daemonVariables());
       added = addedPermissions(db, task);
       servers = taskMcpServers(db, task);
@@ -1534,6 +1538,7 @@ async function main(argv: string[]): Promise<number> {
     if (task.repository !== null) lines.push(`Repository: ${task.repository}`);
     const from = model.origin.kind === "task" || model.origin.kind === "default" ? "" : ` (${originText(model.origin, "model")})`;
     lines.push(`Model: ${model.value ?? "default"}${from}`);
+    if (usage !== undefined) lines.push(`Usage: ${usageText(usage)}`);
     lines.push(`Permissions: ${permissionsText(permissions)}`);
     // What a confined run adds to the built-in lists, as its next run reads them.
     if (permissions.level === "confined") {
@@ -2001,7 +2006,7 @@ async function main(argv: string[]): Promise<number> {
     }
     const db = openDatabase();
     try {
-      process.stdout.write(usageText(claudeUsage(db)));
+      process.stdout.write(limitsText(claudeUsage(db)));
       return 0;
     } finally {
       db.close();
