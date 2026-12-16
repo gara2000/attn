@@ -53,6 +53,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Open it once with the key the daemon's own address carries (`http://localhost:5173/#key=…`, the key from `attn status`).
   Component tests (`web/**/*.test.tsx`, jsdom) run in `npm test`.
 - Browser flows: `npm run test:e2e` (Playwright, Chromium; build first, and `npx playwright install chromium` once).
+  A failed flow leaves its trace in `test-results/<flow>/trace.zip` (`trace: "retain-on-failure"` in `e2e/playwright.config.ts`), opened with `npx playwright show-trace <path>`.
   `npm test` never needs a browser.
 - Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball).
   Agents never run it: upgrading the installed copy is the developer's action.
@@ -168,6 +169,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
     It takes `attachments` as `ask` does.
   - `check_log` (`mcp__attn__check_log`: the failed checks of the calling task's open pull requests, or of the one `url` names, each with its log fetched by the daemon, `failedCheckLog` in `src/daemon/github.ts`, and cut by `cutLog` in `src/daemon/endpoint.ts`; told of by the CI nudge and the green step)
   - `reply_comment` (`mcp__attn__reply_comment`: a reply in the thread of a comment on a line or a file that attn sent to the calling task, posted by the daemon, `replyToComment` in `src/daemon/github.ts`, with the line `🤖 AI generated` added; refused for an empty text, one over `MAX_REPLY` characters, or a comment not sent to that task)
+    It is refused for a comment whose thread already ends with attn's reply after it (`replyTarget` in `src/core/index.ts`).
+    When its time limit runs out it says the outcome is unknown, and the comment's `reply_tried_at` stays set until the next check reads a reply ending with the footer in that thread, kept as attn's (`recordReviewComments`).
   - `answer_task` and `pass_to_developer` (`mcp__attn__answer_task`, `mcp__attn__pass_to_developer`: a lead answers the open ask of a task it created, so that its agent resumes, or passes it on to the developer with a recommendation; both refused unless the calling task is a `lead` and the task named was created by it)
 
 ## Conventions

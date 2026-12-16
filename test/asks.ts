@@ -16,8 +16,10 @@ export const ASKS_TABLE = `CREATE TABLE asks (
     delivered_at TEXT
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
+/** Takes a database at the current version back to before step 44, which added when a reply to a comment was tried (task 266). */
+export const BEFORE_REPLY_TRIED = `ALTER TABLE review_comments DROP COLUMN reply_tried_at; PRAGMA user_version = 43;`;
 /** Takes a database at the current version back to before step 43, which added the comments on the lines and files of pull requests. */
-export const BEFORE_REVIEW_COMMENTS = `DROP TABLE review_comments; ALTER TABLE pull_requests DROP COLUMN comments_read_at; PRAGMA user_version = 42;`;
+export const BEFORE_REVIEW_COMMENTS = `${BEFORE_REPLY_TRIED} DROP TABLE review_comments; ALTER TABLE pull_requests DROP COLUMN comments_read_at; PRAGMA user_version = 42;`;
 /** Takes a database at the current version back to before step 42, which added the priority of a task. */
 export const BEFORE_PRIORITY = `${BEFORE_REVIEW_COMMENTS} ALTER TABLE tasks DROP COLUMN priority; PRAGMA user_version = 41;`;
 /** Takes a database at the current version back to before step 41, which added the attachments of conversation entries. */

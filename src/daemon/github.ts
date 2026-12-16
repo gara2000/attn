@@ -16,6 +16,14 @@ export class GhError extends Error {
   }
 }
 
+/** A `gh` call whose time limit ran out: what it asked of GitHub may have been done or not. */
+export class GhTimeoutError extends GhError {
+  constructor(program: string, ms: number) {
+    super(`${program} did not answer within ${Math.round(ms / 1000)} seconds`);
+    this.name = "GhTimeoutError";
+  }
+}
+
 /** A check that failed on a pull request's head commit. */
 export interface FailedCheck {
   name: string;
@@ -391,16 +399,18 @@ export interface PostedReply {
  * of the thread) on the pull request at `url`, on a line or on a whole file alike (slice 3 of
  * main#248, slice 1's Findings): `gh api repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies
  * -f body=<body>`, `-f` so that the text is never read as a file. The only write to GitHub
- * besides the merge. Throws GhError with GitHub's message when it refuses.
+ * besides the merge. Throws GhError with GitHub's message when it refuses, and GhTimeoutError
+ * when `timeoutMs` ran out first, when GitHub may have taken the reply all the same.
  */
-export function replyToComment(url: string, commentId: number, body: string): Promise<PostedReply> {
+export function replyToComment(url: string, commentId: number, body: string, timeoutMs = GH_TIMEOUT_MS): Promise<PostedReply> {
   const [owner, name, number] = pullRequestParts(url);
   const program = env("GH_BIN") || "gh";
   const args = ["api", `repos/${owner}/${name}/pulls/${number}/comments/${commentId}/replies`, "-f", `body=${body}`];
   return new Promise((resolve, reject) => {
-    execFile(program, args, { env: { ...process.env, GH_PROMPT_DISABLED: "1" }, timeout: GH_TIMEOUT_MS }, (err, stdout, stderr) => {
+    execFile(program, args, { env: { ...process.env, GH_PROMPT_DISABLED: "1" }, timeout: timeoutMs }, (err, stdout, stderr) => {
       if (err) {
         if ((err as NodeJS.ErrnoException).code === "ENOENT") return reject(new GhError(`${program} was not found`));
+        if (err.killed) return reject(new GhTimeoutError(program, timeoutMs));
         const message = stderr.trim() || err.message;
         return reject(new GhError(message.split("\n")[0]!));
       }
