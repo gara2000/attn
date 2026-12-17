@@ -458,7 +458,7 @@ describe("the callout", () => {
     expect(callouts()).toEqual(["limit-hold"]);
     const block = document.querySelector<HTMLElement>("[data-callout=limit-hold]")!;
     expect(block.querySelector("[data-field=limit-hold]")?.textContent).toBe("Held: 5-hour limit reached, resumes after 06:00");
-    expect(block.className).toContain("bg-sky-50");
+    expect(block.className).toContain("bg-state-ready-soft");
   });
 
   it("calls out a dropped task a held one waits for", () => {
