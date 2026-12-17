@@ -2906,8 +2906,20 @@ describe("usage", () => {
     expect(lines[7]).toBe("attn reads these from its agents' output: they move only while an agent works.");
   });
 
+  it("--from-logs gives a past task its usage from its log, and says when it adds nothing", () => {
+    expect(run("task", "create", "--type", "investigator", "x").code).toBe(0);
+    mkdirSync(join(home, "logs"), { recursive: true });
+    writeFileSync(
+      join(home, "logs", "task-1.log"),
+      JSON.stringify({ type: "result", subtype: "success", session_id: "s", num_turns: 1, modelUsage: { m: { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4, costUSD: 0.5 } } }) + "\n",
+    );
+    expect(run("usage", "--from-logs").out).toContain("Filled 1 task: 1 session, 1 row recorded.");
+    expect(run("task", "show", "1").out).toContain("Usage: ≈ $0.50");
+    expect(run("usage", "--from-logs").out).toContain("Nothing to add");
+  });
+
   it("takes no argument", () => {
-    expect(run("usage", "now")).toEqual({ code: 1, out: "", err: "Usage: attn usage\n" });
+    expect(run("usage", "now")).toEqual({ code: 1, out: "", err: "Usage: attn usage [--from-logs]\n" });
   });
 });
 

@@ -300,6 +300,49 @@ function errorOf(m: { is_error?: unknown; result?: unknown }): { error?: string 
   return text === "" ? {} : { error: text };
 }
 
+/** A result line of a log that carries usage, with the session it belongs to and when it was written. */
+export interface LoggedTurn {
+  sessionId: string;
+  usage: TurnUsage;
+  /** The last timestamp read before the line (assistant lines carry one, result lines none); undefined when none was. */
+  at?: Date;
+}
+
+/**
+ * Read a task's log (the raw output of its runs, appended) for what each turn consumed:
+ * the result lines with usage, in order, each with its session and the last timestamp
+ * read before it. Reads through `readOutputLine`; a line that is not JSON is counted, not read.
+ */
+export function readLog(text: string): { turns: LoggedTurn[]; unreadable: number } {
+  const turns: LoggedTurn[] = [];
+  let unreadable = 0;
+  let at: Date | undefined;
+  for (const line of text.split("\n")) {
+    if (line.trim() === "") continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      unreadable++;
+      continue;
+    }
+    if (typeof parsed !== "object" || parsed === null) {
+      unreadable++;
+      continue;
+    }
+    const m = parsed as { timestamp?: unknown; session_id?: unknown };
+    if (typeof m.timestamp === "string") {
+      const t = new Date(m.timestamp);
+      if (!Number.isNaN(t.getTime())) at = t;
+    }
+    const event = readOutputLine(line);
+    if (event?.kind === "result" && event.usage !== undefined && typeof m.session_id === "string" && m.session_id !== "") {
+      turns.push({ sessionId: m.session_id, usage: event.usage, ...(at === undefined ? {} : { at }) });
+    }
+  }
+  return { turns, unreadable };
+}
+
 /** How a turn ended, read from its result line. */
 export interface TurnResult {
   /** Claude Code's account of the failure, when the result is marked as an error and has one. */
