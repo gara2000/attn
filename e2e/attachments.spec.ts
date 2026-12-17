@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { startAttn, type Attn } from "./attn.js";
 
@@ -210,6 +210,54 @@ test.describe("an agent's attachment", () => {
     await expect.poll(() => inline.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(1);
 
     expect(readdirSync(join(agent.home, "attachments"))).toEqual(["1"]);
+    expect(problems).toEqual([]);
+  });
+
+  test("the rail lists both under Input and Output, opens one, and downloads each under its name with its bytes", async ({ page }) => {
+    const problems = watch(page);
+    const id = Number(/#(\d+)/.exec(agent.sw("task", "create", "--type", "investigator", "Rail me the page"))![1]);
+    await expect.poll(() => agent.sw("ask", "list"), { timeout: 30_000 }).toContain(`${id}-1`);
+    await page.goto(`${agent.url}/tasks/${id}`);
+    const box = page.getByRole("form", { name: `Message to default#${id}` });
+    await box.getByLabel("Attach files").setInputFiles([{ name: "brief.pdf", mimeType: "application/pdf", buffer: PDF }]);
+    await box.getByRole("textbox").fill("Thanks, see the brief.");
+    await box.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.locator(`[data-answer="${id}-1"]`)).toContainText("see the brief");
+    await page.reload();
+
+    const rail = page.getByRole("complementary", { name: "Task rail" });
+    const section = rail.getByRole("region", { name: "Attachments" });
+    const input = section.getByRole("list", { name: "Input" });
+    const output = section.getByRole("list", { name: "Output" });
+    await expect(input.getByRole("listitem")).toHaveCount(1);
+    await expect(input).toContainText("brief.pdf");
+    await expect(output.getByRole("listitem")).toHaveCount(1);
+    await expect(output).toContainText("page.png");
+    await expect(output).toContainText("PNG");
+    const preview = output.locator("img");
+    await expect(preview).toHaveAttribute("src", /^blob:/);
+
+    // Opened from the rail: a new tab, from memory, for a picture and for a PDF.
+    for (const [list, name] of [
+      [output, "page.png"],
+      [input, "brief.pdf"],
+    ] as const) {
+      const [tab] = await Promise.all([page.context().waitForEvent("page"), list.getByRole("link", { name }).click()]);
+      await expect.poll(() => tab.url()).toMatch(/^blob:/);
+      await tab.close();
+    }
+
+    for (const [list, name, bytes] of [
+      [input, "brief.pdf", PDF],
+      [output, "page.png", PNG],
+    ] as const) {
+      const [download] = await Promise.all([page.waitForEvent("download"), list.getByRole("button", { name: `Download ${name}` }).click()]);
+      expect(download.suggestedFilename()).toBe(name);
+      const saved = await download.path();
+      expect(readFileSync(saved)).toEqual(bytes);
+    }
+    // The conversation carries the same control.
+    await expect(page.locator(`[data-answer="${id}-1"]`).getByRole("button", { name: "Download brief.pdf" })).toBeVisible();
     expect(problems).toEqual([]);
   });
 });
