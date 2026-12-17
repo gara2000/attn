@@ -3439,6 +3439,8 @@ describe("config", () => {
           "lead.conversation-limit  300000                      default\n" +
           "agents.max               10                          default\n" +
           "keep-awake               on                          default\n" +
+          "usage.hold-at            90                          default\n" +
+          "usage.hold-at-weekly     100                         default\n" +
           "notify.enabled           on                          default\n" +
           "notify.events            ask,failure,dismissal,hold  default\n" +
           "notify.command           the system's notifier       default\n" +
@@ -3466,7 +3468,7 @@ describe("config", () => {
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, lead.conversation-limit, agents.max, keep-awake, notify.enabled, notify.events, notify.command, ci.nudges, review.comments, merge.checks-time-limit, merge.method, worktree.base, worktree.setup, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, lead.conversation-limit, agents.max, keep-awake, usage.hold-at, usage.hold-at-weekly, notify.enabled, notify.events, notify.command, ci.nudges, review.comments, merge.checks-time-limit, merge.method, worktree.base, worktree.setup, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(

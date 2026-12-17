@@ -6072,7 +6072,8 @@ export function holdShare(db: DatabaseSync, hold: Hold, now: Date = new Date()):
  * threshold, read live from the settings, while its reset time is ahead (decisions 6 and 7):
  * one hold per window, until its reset time, joined by later polls and extended when the
  * reset moved later. A threshold of 100 never holds: the limit itself is task 277's hold. No
- * hold is made for a window that a limit hold acts on (everything is held already), nor for one
+ * hold is made for a window that a limit hold acts on (everything is held already) or that
+ * `claude_usage` says rejected (the run's end holds it on the limit), nor for one
  * whose hold was lifted by hand before its reset (m7: a lift lasts until the window's reset;
  * a lifted hold's `until` is that reset). An acting threshold hold whose window is no longer
  * over its threshold (the setting was raised) ends at `now`. Returns the acting threshold
@@ -6084,7 +6085,7 @@ export function recordThresholdHolds(db: DatabaseSync, now: Date = new Date()): 
     const out: { hold: Hold; created: boolean }[] = [];
     for (const { key, setting } of HOLD_THRESHOLDS) {
       const threshold = settingValue(db, setting, { level: "user" }).value as number;
-      const seen = db.prepare("SELECT used, resets_at FROM claude_usage WHERE key = ?").get(key) as { used: number; resets_at: string } | undefined;
+      const seen = db.prepare("SELECT used, resets_at, status FROM claude_usage WHERE key = ?").get(key) as { used: number; resets_at: string; status: string } | undefined;
       const over = threshold < 100 && seen !== undefined && seen.resets_at > at && sharePercent(seen.used) >= threshold;
       const acting = db
         .prepare(`SELECT ${HOLD_COLUMNS} FROM holds WHERE kind = 'threshold' AND limit_key = ? AND lifted_at IS NULL AND until > ? ORDER BY until DESC, id DESC LIMIT 1`)
@@ -6101,6 +6102,8 @@ export function recordThresholdHolds(db: DatabaseSync, now: Date = new Date()): 
         out.push({ hold: toHold(acting), created: false });
         continue;
       }
+      // A window already rejected is the limit's: its run's end records that hold (`recordHold`).
+      if (seen.status === "rejected") continue;
       const passedOver = db
         .prepare("SELECT 1 FROM holds WHERE limit_key = ? AND until > ? AND (lifted_at IS NOT NULL OR kind = 'limit') LIMIT 1")
         .get(key, at);

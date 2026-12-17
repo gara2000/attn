@@ -316,6 +316,12 @@ describe("a threshold hold", () => {
     expect(recordThresholdHolds(db, later(2000))).toEqual([]);
   });
 
+  it("is not made for a window already rejected, which the run's end holds on the limit", () => {
+    setAt("usage.hold-at", 50);
+    usage("five_hour", 1, HOUR, "rejected");
+    expect(recordThresholdHolds(db, NOW)).toEqual([]);
+  });
+
   it("lets a limit reached while it stands hold everything, apart from it", () => {
     setAt("usage.hold-at", 50);
     usage("five_hour", 0.6, HOUR);
