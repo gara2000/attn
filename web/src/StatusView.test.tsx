@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Status, StatusView, Usage } from "./StatusView.js";
+import { Status, StatusView, Usage, UsageToday } from "./StatusView.js";
 import type { StatusResponse, UsageResponse } from "./api.js";
 
 afterEach(() => {
@@ -88,9 +88,18 @@ describe("Usage", () => {
   });
 });
 
+describe("UsageToday", () => {
+  it("says there is no usage yet when today has none", () => {
+    const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0 };
+    render(<UsageToday totals={{ empty: false, today: { day: "2026-12-17", totals: zero, text: "≈ $0.00 at API prices · 0 out · 0 in · 0 cached" } } as never} />);
+    expect(screen.getByText("Today: no usage yet")).toBeTruthy();
+  });
+});
+
 describe("StatusView", () => {
   it("fetches /api/status and /api/usage and shows them", async () => {
-    const fetch = vi.fn(async (url: string) => Response.json(url === "/api/usage" ? usage : status));
+    const totals = { empty: false, today: { day: "2026-12-17", totals: { input: 0, output: 1, cacheRead: 0, cacheWrite: 0, costUsd: 4.69 }, text: "≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached" } };
+    const fetch = vi.fn(async (url: string) => Response.json(url === "/api/usage" ? usage : url === "/api/usage/totals" ? totals : status));
     vi.stubGlobal("fetch", fetch);
     render(
       <QueryClientProvider client={new QueryClient()}>
@@ -102,5 +111,6 @@ describe("StatusView", () => {
     expect(await screen.findByRole("heading", { name: "Claude usage" })).toBeTruthy();
     expect(fetch).toHaveBeenCalledWith("/api/usage", expect.anything());
     expect(screen.getByText("36%")).toBeTruthy();
+    expect(await screen.findByText("Today: ≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached")).toBeTruthy();
   });
 });

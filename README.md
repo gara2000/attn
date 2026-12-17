@@ -1607,6 +1607,24 @@ Usage: ≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached
 - When more than one model ran, a list under it gives each model's estimate.
 - The cards of the board show no usage.
 
+### What your tasks consumed in total
+
+`attn stats` ends with a section "Usage", whatever period or project it was given: the total of what the agents consumed, then the same per project, per day, per model and per type.
+It has no option of its own: `--project` limits it to that project's tasks, and `--days` does not change it.
+
+```
+Usage (estimated cost, at API prices)
+
+Total: ≈ $10.00 · 152k out · 804k in · 44M cached
+```
+
+- **Every figure is an estimate** (`≈ $`) at API prices, as in `task show`; the tokens stand beside the totals, per project and per day.
+- **Per day:** the machine's local days, the last 14, those with something recorded.
+- **Per type:** the number of tasks with something recorded, the median and the total of a task's estimate, so you can see what a kind of task costs.
+  attn changes nothing by it: the model of a task stays your choice.
+- **Nothing recorded yet:** the section says so.
+- The Status screen of the page shows today's total beside your Claude limits.
+
 ## Licence
 
 attn is under the MIT licence: you may use, copy, change, merge, publish, distribute, sublicense and sell it, provided the copyright and licence notice are kept with it.
