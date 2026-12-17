@@ -125,6 +125,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - `attn usage` prints the limits of the Claude subscription (`claudeUsage` in `src/core/index.ts`), which the daemon records from the `rate_limit_event` lines of its agents' output (read in `src/daemon/channel.ts`, kept by `recordClaudeUsage`).
   The names of the limits are `CLAUDE_LIMITS` there, and nowhere else; a key it does not name is shown as it is.
   The fake agent emits such a line when `FAKE_AGENT_LIMITS` is set.
+- `attn usage --from-logs` is `fillUsageFromLogs` in `src/daemon/usage-logs.ts`: by hand only, it reads each `logs/task-<id>.log` through `readLog` in `src/daemon/channel.ts` and records, with `recordTurnUsage`, the turns of the sessions with no row yet, each at the last timestamp read before its result line, else the log file's time.
+  It changes no log, and runs again adds nothing.
 - What each turn consumed is read from the result line's cumulative `modelUsage` only in `src/daemon/channel.ts` (`usage`), recorded as the session's growth by `recordTurnUsage` in `src/core/index.ts` into the table `runs`, and worded by `usageText` there, and nowhere else (`task show`'s `Usage:` line).
   Every estimate in it is worded by `costText` there, and the part of each model comes from `taskUsageByModel`.
   Never sum assistant lines' usage, nor `model_usage_since_last_result`.
