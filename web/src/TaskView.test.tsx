@@ -81,6 +81,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   model: "haiku", modelUsed: "haiku", modelFrom: null,
   permissions: "confined",
   failureReason: null,
+  limitHold: null,
   situation: "question",
   conversation: [
     question(1, { createdAt: ago(60), status: "answered" }),
@@ -451,6 +452,14 @@ describe("the callout", () => {
     expect(within(block).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/tasks/3", "/tasks/4"]);
     expect(block.className).toContain("bg-sky-50");
     expect(block.hasAttribute("data-dropped")).toBe(false);
+  });
+
+  it("says a Ready task waits for the hold on a limit, in a callout of its own (task 277)", () => {
+    renderTask(bare({ state: "ready", limitHold: "Held: 5-hour limit reached, resumes after 06:00" }));
+    expect(callouts()).toEqual(["limit-hold"]);
+    const block = document.querySelector<HTMLElement>("[data-callout=limit-hold]")!;
+    expect(block.querySelector("[data-field=limit-hold]")?.textContent).toBe("Held: 5-hour limit reached, resumes after 06:00");
+    expect(block.className).toContain("bg-sky-50");
   });
 
   it("calls out a dropped task a held one waits for", () => {

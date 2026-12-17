@@ -132,6 +132,10 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Every estimate in it is worded by `costText` there, and the part of each model comes from `taskUsageByModel`.
   Never sum assistant lines' usage, nor `model_usage_since_last_result`.
   The fake agent emits `modelUsage` on its result lines, cumulative per session across resumes, when `FAKE_AGENT_USAGE` (or `usage` in a `FAKE_AGENT_RUNS` entry) gives a turn's growth.
+- A run that ends on a limit of the Claude subscription (`api_error: "usage_limit_reached"`) is recognised only in `src/daemon/channel.ts` (`TurnResult.limit`), from the real lines kept in `test/fixtures/limit/` (the limit cannot be provoked, so `npm run check:claude` does not check it).
+  The daemon then holds every start: the table `holds`, written and read only by `recordHold`, `activeHold`, `liftHold`, `holdTask` and `heldResumes` in `src/core/index.ts`; the wording of a hold is `heldLine` in `src/daemon/messages.ts`, and nowhere else.
+  `attn usage --lift`, `POST /api/hold/lift` and the Status screen's button lift it.
+  The fake agent ends its turn on the limit, with the same three lines, when `FAKE_AGENT_LIMIT_REACHED` (or `limitReached` in a `FAKE_AGENT_RUNS` entry) gives the limit and its reset time.
 - `attn doctor` and the checks `start` and `daemon` run first are in `src/daemon/prerequisites.ts`; `start --skip-checks` and `daemon --skip-checks` skip them.
   `restart` runs them before it stops anything, and refuses without stopping on a blocking one; `restart --skip-checks` skips them.
   The program `attn` runs is `dist/bin.js` (`src/bin.ts`), which checks the Node version (`src/node-check.ts`) before loading `dist/cli.js`; tests run either.

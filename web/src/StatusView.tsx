@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { statusQuery, usageQuery, usageTotalsQuery, type StatusResponse, type UsageResponse, type UsageTotalsResponse } from "./api.js";
+import { holdQuery, statusQuery, usageQuery, usageTotalsQuery, type StatusResponse, type UsageResponse, type UsageTotalsResponse } from "./api.js";
+import { HoldLine } from "./Hold.js";
 
 const since = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -118,10 +119,12 @@ export function UsageToday({ totals }: { totals: UsageTotalsResponse }) {
 export function StatusView() {
   const { data, error } = useQuery(statusQuery);
   const usage = useQuery(usageQuery);
+  const hold = useQuery(holdQuery);
   const totals = useQuery(usageTotalsQuery);
   return (
     <section>
       <h1 className="mb-4 text-xl font-semibold">Status</h1>
+      {hold.data !== undefined ? <HoldLine hold={hold.data} /> : null}
       {data !== undefined ? (
         <Status status={data} />
       ) : error !== null ? (

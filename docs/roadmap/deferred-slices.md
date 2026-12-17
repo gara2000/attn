@@ -30,7 +30,7 @@ Last checked against `main`: 28 Nov 2026.
 - [x] **Retry**: `attn task retry <task-id>` puts a Failed task back to work, resuming its session. (A7)
 - [x] **Resume after a daemon restart**: a task interrupted by a stop or a crash is resumed instead of failed. (B4)
 - [ ] **Fresh session when resume fails**: start again with the description and the question-and-answer history. (`attn task retry --fresh` exists, by hand and without the history.)
-- [ ] **Pause on rate limit or expired login**: hold all tasks and say why, instead of failing them one by one. (ADR 0015, for the limit.)
+- [x] **Pause on rate limit or expired login**: hold all tasks and say why, instead of failing them one by one. (ADR 0015, for the limit; built for the limit of the Claude subscription by task 277. The expired login is not built: triage task cost-tracking#280.)
 - [ ] **Close a running task**: `attn task close` on a Doing task stops its agent.
 - [ ] **Doing with no agent**: a task that says Doing while no agent works on it is noticed and can be retried or closed.
 - [ ] **Reopen**: bring a Done or Dropped task back.

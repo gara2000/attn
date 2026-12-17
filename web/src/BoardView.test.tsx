@@ -289,11 +289,15 @@ describe("Board", () => {
 
 const TYPES = [{ name: "builder", icon: "👷", handsBack: "a pull request" }];
 
+let holdAnswer: unknown = null;
+
 /** Renders the Board screen at `address`, the API answered from `answers` by path (the types always). */
 function renderView(address: string, answer: (url: URL) => unknown) {
   const fetch = vi.fn(async (path: string) => {
     const url = new URL(path, "http://127.0.0.1");
     if (url.pathname === "/api/types") return Response.json(TYPES);
+    // No hold on a limit unless a test answers one.
+    if (url.pathname === "/api/hold") return Response.json(holdAnswer);
     const body = answer(url);
     return body instanceof Response ? body : Response.json(body);
   });
@@ -453,6 +457,26 @@ describe("BoardView priority toggles", () => {
 });
 
 describe("BoardView", () => {
+  afterEach(() => {
+    holdAnswer = null;
+  });
+
+  it("says the hold on a limit at its top, linking to the Status screen, and nothing without one (task 277)", async () => {
+    renderView("/", api);
+    await screen.findByText("Waiting in the backlog");
+    expect(document.querySelector("[data-hold]")).toBeNull();
+    cleanup();
+    holdAnswer = { key: "five_hour", name: "5-hour", since: "2026-12-16T01:45:10.000Z", until: "2026-12-16T05:00:00.000Z", text: "Held: 5-hour limit reached, resumes after 06:00" };
+    renderView("/", api);
+    const banner = await waitFor(() => {
+      const found = document.querySelector("[data-hold=five_hour]");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(banner.textContent).toBe("Held: 5-hour limit reached, resumes after 06:00: no task starts until then. Status");
+    expect(within(banner as HTMLElement).getByRole("link", { name: "Status" }).getAttribute("href")).toBe("/status");
+  });
+
   it("shows every active project's open tasks by default, and offers the projects", async () => {
     const view = renderView("/", api);
     await screen.findByText("Waiting in the backlog");

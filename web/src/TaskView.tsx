@@ -576,6 +576,16 @@ function Callout({ task, now, draft }: { task: TaskDetail; now: number; draft: D
       </div>
     );
   }
+  // Held on a limit of the Claude subscription, not by a dependency: a callout of its own.
+  if (task.state === "ready" && task.limitHold !== null) {
+    return (
+      <div data-callout="limit-hold" className={`${CALLOUT} ${stateCallout("ready")} border-dashed text-sm text-sky-950`}>
+        <p data-field="limit-hold" className="break-words">
+          <span className="font-semibold">Held:</span> {task.limitHold.replace(/^Held: /, "")}
+        </p>
+      </div>
+    );
+  }
   return null;
 }
 
@@ -1132,7 +1142,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
             <h1 className="font-mono text-xl font-semibold">
               {task.project}#{task.id}
             </h1>
-            <StatePill state={drawn} held={task.state === "ready" && task.heldBy.length > 0} paused={task.situation === "paused"} />
+            <StatePill state={drawn} held={task.state === "ready" && (task.heldBy.length > 0 || task.limitHold !== null)} paused={task.situation === "paused"} />
             {task.leadWaiting && (
               <span data-field="lead-waiting" className="text-sm text-violet-900">
                 leading: waits for its slices

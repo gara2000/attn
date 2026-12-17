@@ -203,12 +203,12 @@ describe("the kinds of value", () => {
 
   it("several of a list: typed comma-separated, stored in the list's order, an unknown one and an empty list refused", () => {
     const events = settingOption("notify.events");
-    expect(settingValue(db, "notify.events", USER)).toEqual({ value: ["ask", "failure", "dismissal"], origin: { kind: "default" } });
+    expect(settingValue(db, "notify.events", USER)).toEqual({ value: ["ask", "failure", "dismissal", "hold"], origin: { kind: "default" } });
     expect(setSetting(db, "notify.events", " failure , ask,ask", USER)).toEqual(["ask", "failure"]);
     expect(db.prepare("SELECT value FROM settings WHERE key = 'notify.events'").get()).toEqual({ value: '["ask","failure"]' });
     expect(valueText(events, settingValue(db, "notify.events", USER).value)).toBe("ask,failure");
     expect(() => setSetting(db, "notify.events", "ask,party", USER)).toThrow(
-      'notify.events takes ask, failure, dismissal, merged, quiet, separated by commas, not "party".',
+      'notify.events takes ask, failure, dismissal, merged, quiet, hold, separated by commas, not "party".',
     );
     expect(() => setSetting(db, "notify.events", "ask,", USER)).toThrow(SettingValueError);
     expect(() => setSetting(db, "notify.events", "  ", USER)).toThrow("needs a value");
@@ -467,7 +467,7 @@ describe("the schema step", () => {
     db.exec(BEFORE_REPOSITORY);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 46 });
     expect(db.prepare("SELECT repository FROM tasks").all().map((r) => ({ ...r }))).toEqual([{ repository: null }]);
   });
 
@@ -476,7 +476,7 @@ describe("the schema step", () => {
     db.exec(BEFORE_SETTINGS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 46 });
     expect(db.prepare("SELECT count(*) AS n FROM settings").get()).toEqual({ n: 0 });
     expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 1 });
   });
@@ -571,7 +571,7 @@ describe("permissions (ADR 0013, slice C)", () => {
     db.exec(BEFORE_PERMISSIONS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 46 });
     expect(db.prepare("SELECT permissions FROM tasks").all().map((r) => ({ ...r }))).toEqual([{ permissions: null }]);
   });
 });

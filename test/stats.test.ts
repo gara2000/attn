@@ -10,6 +10,7 @@ import {
   DISMISSED_LINE_START,
   FAILED_LINE_START,
   failTask,
+  NO_ASK_HELD_LINE_START,
   flowStats,
   openDatabase,
   PAUSED_LINE,
@@ -18,6 +19,7 @@ import {
   UnknownProjectError,
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
+import { heldLine } from "../src/daemon/messages.js";
 import { BEFORE_URGENT } from "./asks.js";
 
 let home: string;
@@ -115,6 +117,13 @@ describe("flowStats", () => {
     const t = s.tasks[0]!;
     expect(t.notStartedMs + t.agentMs + t.waitingMs).toBe(t.leadMs);
     expect(s.total).toEqual({ leadMs: 100 * MIN, notStartedMs: 20 * MIN, agentMs: 30 * MIN, waitingMs: 50 * MIN, asks: 2 });
+  });
+
+  it("counts no time held on a limit of the subscription as waiting: the held task is Ready (m8 of cost-tracking#119)", () => {
+    const id = closed({ created: -200, started: -180, closed: -100 });
+    system(id, -170, heldLine({ name: "5-hour", until: at(-130) }));
+    system(id, -150, `${NO_ASK_HELD_LINE_START} (5-hour limit reached); attn resumes it after 10:00.`);
+    expect(stats().tasks[0]).toMatchObject({ leadMs: 100 * MIN, notStartedMs: 20 * MIN, agentMs: 80 * MIN, waitingMs: 0, asks: 0 });
   });
 
   it("measures each wait to the millisecond from the stored times", () => {
@@ -354,7 +363,7 @@ describe("when a task first started", () => {
       ALTER TABLE tasks DROP COLUMN started_at; DROP TABLE task_dependencies; PRAGMA user_version = 19`);
     db.close();
     db = openDatabase();
-    expect((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(45);
+    expect((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(46);
     expect(startedAt(1)).toBeNull();
     expect(db.prepare("SELECT state FROM tasks WHERE id = 1").get()).toEqual({ state: "doing" });
   });

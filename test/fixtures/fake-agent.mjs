@@ -41,6 +41,12 @@
 //                         line of a turn then carries `modelUsage` and `total_cost_usd`, cumulative for the session
 //                         across resumes as Claude Code's are (kept in fake-agent-usage/<session>.json beside its
 //                         agent home, in the daemon's runs/), with `num_turns` and `duration_ms` (default: none)
+//   FAKE_AGENT_LIMIT_REACHED  its turn ends on a limit of the subscription, as Claude Code 2.1.332's does
+//                         (test/fixtures/limit/): a `rate_limit_event` rejected, a `<synthetic>` reply with
+//                         `api_error: "usage_limit_reached"` and its `api_error_params.rate_limit_info`, then a
+//                         result line marked as an error with that `api_error`. As JSON: {"rateLimitType":
+//                         "five_hour", "resetsAt": <seconds since 1970>} or "resetsInS": n for n seconds from now;
+//                         a key left out is left out of the lines too (default: none)
 //   FAKE_AGENT_RUNS       JSON array, one entry per run in order (counted from the record file):
 //                         {"ask": "q", "askTimes": n, "usage": {...}, "askKind": "plan", "decisions": [...], "sleepMs": n, "exit": n, "size": n,
 //                          "pullRequests": ["url", ...], "notes": ["text", ...], "askAttachments": ["path", ...],
@@ -76,6 +82,7 @@
 //                         "compactFails": "text" a compaction fails as Claude Code's does with nothing to compact:
 //                                                a `<synthetic>` reply with that text, no compact_boundary
 //                         "compactExit": n       it exits with that code in the middle of a compaction, no result line
+//                         "limitReached": {...}  as FAKE_AGENT_LIMIT_REACHED
 // A first line `/compact <instructions>` is answered as Claude Code 2.1.332 does (doc `Plan` of #224): the
 // status lines, compact_boundary (or, failing, the `<synthetic>` reply), the summary line, the line's echo,
 // then a result line of no turn (`num_turns` 0, `local_command` "compact"); the next line is then its prompt.
@@ -120,6 +127,7 @@ const plan = runs
       size: process.env.FAKE_AGENT_SIZE,
       limits: process.env.FAKE_AGENT_LIMITS ? JSON.parse(process.env.FAKE_AGENT_LIMITS) : undefined,
       usage: process.env.FAKE_AGENT_USAGE ? JSON.parse(process.env.FAKE_AGENT_USAGE) : undefined,
+      limitReached: process.env.FAKE_AGENT_LIMIT_REACHED ? JSON.parse(process.env.FAKE_AGENT_LIMIT_REACHED) : undefined,
     };
 
 // What the session consumed so far, grown by plan.usage at each result line of a turn: the fields
@@ -267,14 +275,42 @@ const take = (event) => {
     if (event === "prompt") event = "message";
   }
 };
+// The limit the turn ends on, as the lines give it: its name and reset time, each when the plan gives one.
+const reached = (() => {
+  const l = plan.limitReached;
+  if (l === undefined) return undefined;
+  const resetsAt = l.resetsAt ?? (l.resetsInS !== undefined ? Math.round(Date.now() / 1000) + Number(l.resetsInS) : undefined);
+  return {
+    status: "rejected",
+    ...(resetsAt !== undefined ? { resetsAt } : {}),
+    ...(l.rateLimitType !== undefined ? { rateLimitType: l.rateLimitType } : {}),
+    overageStatus: "rejected",
+    overageDisabledReason: "out_of_credits",
+    isUsingOverage: false,
+  };
+})();
+const LIMIT_TEXT = "You've hit your 5-hour limit · resets 6am (Europe/Paris) · out of usage credits";
 const result = () =>
-  emit({
-    type: "result",
-    subtype: "success",
-    is_error: plan.errorResult !== undefined,
-    result: plan.errorResult ?? `fake agent done (run ${runIndex + 1})`,
-    ...consumed(),
-  });
+  reached !== undefined
+    ? emit({
+        type: "result",
+        subtype: "success",
+        is_error: true,
+        num_turns: 3,
+        terminal_reason: "api_error",
+        api_error_status: 429,
+        api_error_type: "rate_limit_error",
+        api_error: "usage_limit_reached",
+        result: LIMIT_TEXT,
+        ...consumed(),
+      })
+    : emit({
+        type: "result",
+        subtype: "success",
+        is_error: plan.errorResult !== undefined,
+        result: plan.errorResult ?? `fake agent done (run ${runIndex + 1})`,
+        ...consumed(),
+      });
 
 if (plan.orphans) {
   emit({ type: "result", subtype: "success", is_error: false, num_turns: 0, result: "", origin: { kind: "task-notification" } });
@@ -389,6 +425,24 @@ if (plan.limits !== undefined) {
   emit({
     type: "rate_limit_event",
     rate_limit_info: { status: "allowed", resetsAt: first?.[1]?.resetsAt, rateLimitType: first?.[0], isUsingOverage: false, unifiedWindows: plan.limits },
+  });
+}
+// The end of a turn on the limit, as Claude Code writes it: the limit rejected, then its own reply saying so.
+if (reached !== undefined) {
+  const windows = reached.rateLimitType !== undefined && reached.resetsAt !== undefined
+    ? { unifiedWindows: { [reached.rateLimitType]: { utilization: 1, resetsAt: reached.resetsAt, status: "rejected", surpassedThreshold: 1 } } }
+    : {};
+  emit({ type: "rate_limit_event", rate_limit_info: { ...reached, ...windows } });
+  emit({
+    type: "assistant",
+    message: { model: "<synthetic>", role: "assistant", type: "message", content: [{ type: "text", text: LIMIT_TEXT }], usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } },
+    parent_tool_use_id: null,
+    error: "rate_limit",
+    is_api_error_message: true,
+    api_error_status: 429,
+    api_error: "usage_limit_reached",
+    api_error_params: { rate_limit_info: reached },
+    api_error_type: "rate_limit_error",
   });
 }
 if (plan.noResult) {

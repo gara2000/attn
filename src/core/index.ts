@@ -581,6 +581,18 @@ const MIGRATIONS: string[] = [
    );
    CREATE INDEX runs_session_model ON runs(session_id, model);
    CREATE INDEX runs_task ON runs(task_id)`,
+  // The holds of every start on a limit of the Claude subscription (decision 5 of the Brief
+  // of cost-tracking#119, task 277): one row per hold, the limit's key as Claude Code names
+  // it, since and until when (ISO text), when the developer was told and when it was lifted
+  // by hand. A hold acts while it is not lifted and its `until` is ahead (`activeHold`).
+  `CREATE TABLE holds (
+     id        INTEGER PRIMARY KEY AUTOINCREMENT,
+     limit_key TEXT NOT NULL CHECK (length(limit_key) > 0),
+     since     TEXT NOT NULL,
+     until     TEXT NOT NULL,
+     told_at   TEXT,
+     lifted_at TEXT
+   )`,
 ];
 
 /**
@@ -1835,9 +1847,10 @@ export interface KeptMessage {
 /**
  * A task just set to Doing. `resume` is present when it resumes with an answer;
  * `retry` is true when it continues a session after a failed run. `kept` holds the
- * developer's messages waiting for this run, oldest first (often none).
+ * developer's messages waiting for this run, oldest first (often none). `held` says why a
+ * hold put it back to Ready, when one did and it was not started since (`heldResumes`).
  */
-export type ClaimedTask = Task & { resume?: Resume; retry?: boolean; kept: KeptMessage[] };
+export type ClaimedTask = Task & { resume?: Resume; retry?: boolean; kept: KeptMessage[]; held?: HeldResume };
 
 /** The directories agents are running in, for the claim to keep clear of. */
 export interface BusyDirectories {
@@ -1886,6 +1899,8 @@ export function claimNextReadyTask(
   const busyArgs = [busy.defaultDir ?? null, JSON.stringify(busy.dirs), JSON.stringify(busy.running ?? [])];
   db.exec("BEGIN IMMEDIATE");
   try {
+    // Read before the claim changes the claimed task's state.
+    const held = heldResumes(db);
     let claimed: ClaimedTask | undefined;
     const answered = db
       .prepare(
@@ -1943,6 +1958,8 @@ export function claimNextReadyTask(
     }
     if (claimed !== undefined) {
       claimed.kept = undeliveredContext(db, claimed.id);
+      const why = held.get(claimed.id);
+      if (why !== undefined) claimed.held = why;
     }
     db.exec("COMMIT");
     return claimed;
@@ -5937,4 +5954,174 @@ export function usageSummary(db: DatabaseSync, options: { now?: Date; project?: 
       }))
       .sort((a, b) => b.totalUsd - a.totalUsd || a.type.localeCompare(b.type)),
   };
+}
+
+// ---- Holds on a limit of the Claude subscription (decision 5 of the Brief of cost-tracking#119, task 277) ----
+
+/** A hold of every start on a limit of the Claude subscription: a row of the table `holds`. */
+export interface Hold {
+  id: number;
+  /** Claude Code's key for the limit (`five_hour`, …), or `unknown` when the run's lines named none. */
+  key: string;
+  /** Its name: one of `CLAUDE_LIMITS`, else the key. */
+  name: string;
+  /** When it began, as an ISO timestamp. */
+  since: string;
+  /** When it ends by itself, the limit's reset time, as an ISO timestamp. */
+  until: string;
+  /** When the developer was told of it (its notification), or null. */
+  toldAt: string | null;
+  /** When the developer lifted it by hand, or null. */
+  liftedAt: string | null;
+}
+
+/** The key a hold is recorded under when no line of the run named its limit. */
+export const UNKNOWN_LIMIT = "unknown";
+
+/** How long a hold lasts when no reset time can be read, from attn's own records or the run's lines (m6). */
+export const HOLD_FALLBACK_MS = 60 * 60 * 1000;
+
+/** The name a limit is shown under: one of `CLAUDE_LIMITS`, `Claude usage` for an unknown one, else its key. */
+export function limitName(key: string): string {
+  if (key === UNKNOWN_LIMIT) return "Claude usage";
+  return CLAUDE_LIMITS.find((l) => l.key === key)?.name ?? key;
+}
+
+type HoldRow = { id: number; limit_key: string; since: string; until: string; told_at: string | null; lifted_at: string | null };
+const HOLD_COLUMNS = "id, limit_key, since, until, told_at, lifted_at";
+const toHold = (r: HoldRow): Hold => ({
+  id: r.id,
+  key: r.limit_key,
+  name: limitName(r.limit_key),
+  since: r.since,
+  until: r.until,
+  toldAt: r.told_at,
+  liftedAt: r.lifted_at,
+});
+
+/** Every hold acting at `now` (not lifted, its `until` ahead), the one ending last first. */
+export function activeHolds(db: DatabaseSync, now: Date = new Date()): Hold[] {
+  const rows = db
+    .prepare(`SELECT ${HOLD_COLUMNS} FROM holds WHERE lifted_at IS NULL AND until > ? ORDER BY until DESC, id DESC`)
+    .all(now.toISOString()) as unknown as HoldRow[];
+  return rows.map(toHold);
+}
+
+/**
+ * The hold acting at `now`, the one ending last when several limits are held, or undefined:
+ * while there is one the daemon starts and resumes no task. It rests on the hold's own reset
+ * time, never on what `claude_usage` says of the limit now.
+ */
+export function activeHold(db: DatabaseSync, now: Date = new Date()): Hold | undefined {
+  return activeHolds(db, now)[0];
+}
+
+/**
+ * Hold every start on a limit a run ended on (criterion 1 and m6 of S5): `reached` is what
+ * the run's lines said, the limit's key and its reset time in seconds since 1970, each when
+ * read. A reset time not ahead of `now` is unreadable. One acting hold per limit: a later run
+ * ending on the same limit joins it, never adding a row, and extends it when its reset time
+ * is later; with no reset time it keeps the hold's. A new hold's reset time, when none is read,
+ * is the latest reset time ahead that `claude_usage` gives for a rejected limit, else an hour
+ * from now. Returns the hold, and whether it is new (to be told once).
+ */
+export function recordHold(
+  db: DatabaseSync,
+  reached: { key?: string; resetsAt?: number },
+  now: Date = new Date(),
+): { hold: Hold; created: boolean } {
+  return inTransaction(db, () => {
+    const at = now.toISOString();
+    const given = reached.resetsAt === undefined ? undefined : new Date(reached.resetsAt * 1000);
+    const read = given !== undefined && !Number.isNaN(given.getTime()) && given.getTime() > now.getTime() ? given.toISOString() : undefined;
+    const rejected = db
+      .prepare("SELECT key, resets_at FROM claude_usage WHERE status = 'rejected' AND resets_at > ? ORDER BY resets_at DESC LIMIT 1")
+      .get(at) as { key: string; resets_at: string } | undefined;
+    const key = reached.key ?? rejected?.key ?? UNKNOWN_LIMIT;
+    const acting = db
+      .prepare(`SELECT ${HOLD_COLUMNS} FROM holds WHERE limit_key = ? AND lifted_at IS NULL AND until > ? ORDER BY until DESC, id DESC LIMIT 1`)
+      .get(key, at) as unknown as HoldRow | undefined;
+    if (acting !== undefined) {
+      if (read !== undefined && read > acting.until) {
+        db.prepare("UPDATE holds SET until = ? WHERE id = ?").run(read, acting.id);
+        acting.until = read;
+      }
+      return { hold: toHold(acting), created: false };
+    }
+    const until = read ?? rejected?.resets_at ?? new Date(now.getTime() + HOLD_FALLBACK_MS).toISOString();
+    const row = db
+      .prepare(`INSERT INTO holds (limit_key, since, until) VALUES (?, ?, ?) RETURNING ${HOLD_COLUMNS}`)
+      .get(key, at, until) as unknown as HoldRow;
+    return { hold: toHold(row), created: true };
+  });
+}
+
+/** Record that the developer was told of a hold (its one notification). */
+export function markHoldTold(db: DatabaseSync, id: number, now: Date = new Date()): void {
+  db.prepare("UPDATE holds SET told_at = COALESCE(told_at, ?) WHERE id = ?").run(now.toISOString(), id);
+}
+
+/**
+ * Lift by hand every hold acting at `now` (m7): each ends there, until a new rejection holds
+ * again. Returns the holds lifted, none when nothing was held.
+ */
+export function liftHold(db: DatabaseSync, now: Date = new Date()): Hold[] {
+  return inTransaction(db, () => {
+    const at = now.toISOString();
+    const rows = db
+      .prepare(`UPDATE holds SET lifted_at = ? WHERE lifted_at IS NULL AND until > ? RETURNING ${HOLD_COLUMNS}`)
+      .all(at, at) as unknown as HoldRow[];
+    return rows.map(toHold).sort((a, b) => b.until.localeCompare(a.until));
+  });
+}
+
+/**
+ * How the line attn writes in a task's conversation when its run ended on a limit begins;
+ * the rest (the limit, the reset time) is `heldLine` in src/daemon/messages.ts. It is also
+ * how such a line is recognised (`heldResumes`).
+ */
+export const HELD_LINE_START = "Held: ";
+
+/** How the line attn writes when an agent stopped without asking while every start is held begins (`noAskHeldLine` in src/daemon/messages.ts). */
+export const NO_ASK_HELD_LINE_START = "The agent stopped without asking while attn holds every start";
+
+/** Why a task was put back to Ready by a hold, for its next run's prompt. */
+export type HeldResume = "limit" | "no-ask";
+
+/**
+ * Put a Doing task back to Ready on its session, its run having ended on a limit (`limit`)
+ * or without asking while a hold acts (`no-ask`), with attn's line in its conversation
+ * (`line`, starting with HELD_LINE_START or NO_ASK_HELD_LINE_START). Written after the state,
+ * so that the line is not older than the task's `state_since`: that is how the next claim
+ * knows it was held (`heldResumes`). Returns whether anything changed: a task that asked or
+ * was paused is no longer Doing and stays as it is.
+ */
+export function holdTask(db: DatabaseSync, id: number, line: string, options: { forgetSession?: boolean } = {}): boolean {
+  // With `forgetSession` the session id is cleared, for a first start whose agent never took its prompt.
+  const session = options.forgetSession ? ", session_id = NULL" : "";
+  return inTransaction(db, () => {
+    const r = db
+      .prepare(`UPDATE tasks SET ${setState("'ready'")}, failure_reason = NULL${session} WHERE id = ? AND state = 'doing'`)
+      .run(id);
+    if (Number(r.changes) === 0) return false;
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(id, line);
+    return true;
+  });
+}
+
+/**
+ * The Ready tasks put back to Ready by a hold and not started since, each with why: a line of
+ * `holdTask`'s written since the task last changed state. A task interrupted later, or started
+ * and stopped, has changed state since and is no longer one.
+ */
+export function heldResumes(db: DatabaseSync): Map<number, HeldResume> {
+  const rows = db
+    .prepare(
+      `SELECT m.task_id, m.body FROM messages m JOIN tasks t ON t.id = m.task_id
+       WHERE t.state = 'ready' AND m.kind = 'system' AND m.created_at >= t.state_since
+         AND (substr(m.body, 1, length(?)) = ? OR substr(m.body, 1, length(?)) = ?)
+       ORDER BY m.id ASC`,
+    )
+    .all(HELD_LINE_START, HELD_LINE_START, NO_ASK_HELD_LINE_START, NO_ASK_HELD_LINE_START) as { task_id: number; body: string }[];
+  return new Map(rows.map((r) => [r.task_id, r.body.startsWith(HELD_LINE_START) ? "limit" : "no-ask"]));
 }
