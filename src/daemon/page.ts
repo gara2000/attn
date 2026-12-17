@@ -43,6 +43,9 @@ import {
   closeTask,
   countOpenTasks,
   claudeUsage,
+  taskUsage,
+  taskUsageByModel,
+  usageText,
   type ClaudeLimit,
   approvePullRequest,
   withdrawApproval,
@@ -578,6 +581,18 @@ export interface TaskDetail {
   slices: Slice[];
   /** Why its approval was dismissed, while that is the last thing that happened to it; null otherwise. */
   dismissal: string | null;
+  /** What the task consumed, in the core's wording (`usageText`); null when no turn is recorded. */
+  usage: string | null;
+  /** The part of each model, only when more than one model was used; otherwise empty. */
+  usageModels: { model: string; estimate: string }[];
+}
+
+/** The usage a task's page shows, worded by the core. */
+function usageShown(db: DatabaseSync, id: number): Pick<TaskDetail, "usage" | "usageModels"> {
+  const total = taskUsage(db, id);
+  if (total === undefined) return { usage: null, usageModels: [] };
+  const models = taskUsageByModel(db, id);
+  return { usage: usageText(total), usageModels: models.length > 1 ? models : [] };
 }
 
 /** A pull request registered on a task, as the task page shows it. */
@@ -1288,6 +1303,7 @@ export function pageApp(
         lead: leadOf(db, id) ?? null,
         slices: listSlices(db, id),
         dismissal: dismissalReason(db, id),
+        ...usageShown(db, id),
       } satisfies TaskDetail);
     } catch (err) {
       if (err instanceof UnknownTaskError) return noSuchTask();

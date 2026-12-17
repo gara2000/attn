@@ -128,6 +128,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - `attn usage --from-logs` is `fillUsageFromLogs` in `src/daemon/usage-logs.ts`: by hand only, it reads each `logs/task-<id>.log` through `readLog` in `src/daemon/channel.ts` and records, with `recordTurnUsage`, the turns of the sessions with no row yet, each at the last timestamp read before its result line, else the log file's time.
   It changes no log, and runs again adds nothing.
 - What each turn consumed is read from the result line's cumulative `modelUsage` only in `src/daemon/channel.ts` (`usage`), recorded as the session's growth by `recordTurnUsage` in `src/core/index.ts` into the table `runs`, and worded by `usageText` there, and nowhere else (`task show`'s `Usage:` line).
+  Every estimate in it is worded by `costText` there, and the part of each model comes from `taskUsageByModel`.
   Never sum assistant lines' usage, nor `model_usage_since_last_result`.
   The fake agent emits `modelUsage` on its result lines, cumulative per session across resumes, when `FAKE_AGENT_USAGE` (or `usage` in a `FAKE_AGENT_RUNS` entry) gives a turn's growth.
 - `attn doctor` and the checks `start` and `daemon` run first are in `src/daemon/prerequisites.ts`; `start --skip-checks` and `daemon --skip-checks` skip them.

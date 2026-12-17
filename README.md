@@ -1603,6 +1603,9 @@ Usage: ≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached
 - **in:** the tokens it read fresh, cache writes included.
 - **cached:** the tokens it read from the cache.
 - The daemon records each turn as it ends, from Claude Code's result line; a task with nothing recorded shows no such line.
+- The task's page shows the same line as "Usage" among its details, bringing it up to date as it does for other changes.
+- When more than one model ran, a list under it gives each model's estimate.
+- The cards of the board show no usage.
 
 ## Licence
 
