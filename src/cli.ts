@@ -169,6 +169,7 @@ import {
 import type { AwakeState } from "./daemon/awake.js";
 import { type DaemonEntry, listEntries, readEntry, sameStore } from "./daemon/registry.js";
 import { startDaemon } from "./daemon/index.js";
+import { fillUsageFromLogs, type LogFill } from "./daemon/usage-logs.js";
 import { attachedLine, confinementLines, isAutomaticAnswer, TRY_TASK_DESCRIPTION, TRY_TASK_TITLE } from "./daemon/messages.js";
 import { hasCommit, repositoryOf } from "./daemon/git.js";
 import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
@@ -383,6 +384,9 @@ const USAGE = `Usage:
                                   used (5-hour, weekly, Fable weekly) and when
                                   each resets, as your agents last reported it.
                                   It only reads
+  attn usage --from-logs        Give past tasks their usage from the logs the
+                                  store keeps: the sessions with none recorded
+                                  yet. Run by hand; run again, it adds nothing
   attn daemon [--max-agents <n>] [--skip-checks]
                                   Run the daemon in the foreground (until Ctrl-C)
   attn --version                Print the version and the commit it was built from
@@ -486,7 +490,17 @@ function table(rows: string[][]): string {
 
 const KIND_NAMES = { plan: "plan approval", handback: "hand-back", question: "question", waiting: "waiting" } as const;
 
-const USAGE_USAGE = `Usage: attn usage\n`;
+const USAGE_USAGE = `Usage: attn usage [--from-logs]\n`;
+
+/** What `attn usage --from-logs` prints. */
+function logFillText(f: LogFill): string {
+  const n = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+  const skipped = `Passed over: ${n(f.skipped, "log")} (of a task not in the store, or with no result line), ${n(f.unreadable, "unreadable line")}.\n`;
+  if (f.rows === 0) {
+    return `Nothing to add: ${n(f.alreadyDone, "session")} already had usage recorded.\n${skipped}`;
+  }
+  return `Filled ${n(f.tasks, "task")}: ${n(f.sessions, "session")}, ${n(f.rows, "row")} recorded.\n${n(f.alreadyDone, "session")} already had usage, left as it was.\n${skipped}`;
+}
 
 /** What `attn usage` prints. */
 function limitsText(limits: readonly ClaudeLimit[], now: Date = new Date()): string {
@@ -1080,6 +1094,7 @@ async function main(argv: string[]): Promise<number> {
   let now: boolean;
   let skipChecks: boolean;
   let noOpen: boolean;
+  let fromLogs: boolean;
   let prOption: string | undefined;
   let repoOption: string | undefined;
   let yes: boolean;
@@ -1124,6 +1139,7 @@ async function main(argv: string[]): Promise<number> {
         pr: { type: "string" },
         "skip-checks": { type: "boolean" },
         "no-open": { type: "boolean" },
+        "from-logs": { type: "boolean" },
         repo: { type: "string" },
         yes: { type: "boolean" },
       },
@@ -1154,6 +1170,7 @@ async function main(argv: string[]): Promise<number> {
     maxAgentsOption = parsed.values["max-agents"];
     skipChecks = parsed.values["skip-checks"] === true;
     noOpen = parsed.values["no-open"] === true;
+    fromLogs = parsed.values["from-logs"] === true;
     daysOption = parsed.values.days;
     kindOption = parsed.values.kind;
     dependsOnOption = parsed.values["depends-on"];
@@ -2006,6 +2023,10 @@ async function main(argv: string[]): Promise<number> {
     }
     const db = openDatabase();
     try {
+      if (fromLogs) {
+        process.stdout.write(logFillText(fillUsageFromLogs(db, join(attnHome(), "logs"))));
+        return 0;
+      }
       process.stdout.write(limitsText(claudeUsage(db)));
       return 0;
     } finally {
