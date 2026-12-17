@@ -5813,12 +5813,17 @@ export function taskUsage(db: DatabaseSync, taskId: number): UsageTotals | undef
   return { input: row.input, output: row.output, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite, costUsd: roundCost(row.costUsd) };
 }
 
+/** A cost estimate in the one wording used everywhere: `≈ $4.69`. */
+export function costText(usd: number): string {
+  return `≈ $${usd.toFixed(2)}`;
+}
+
 /** What a task consumed on each model, the costliest first, each with its estimate worded `≈ $1.20`. */
 export function taskUsageByModel(db: DatabaseSync, taskId: number): { model: string; estimate: string }[] {
   const rows = db
     .prepare(`SELECT model, SUM(cost_usd) AS costUsd FROM runs WHERE task_id = ? GROUP BY model ORDER BY costUsd DESC, model`)
     .all(taskId) as unknown as { model: string; costUsd: number }[];
-  return rows.map((r) => ({ model: r.model, estimate: `≈ $${roundCost(r.costUsd).toFixed(2)}` }));
+  return rows.map((r) => ({ model: r.model, estimate: costText(roundCost(r.costUsd)) }));
 }
 
 const TOKEN_UNITS: readonly [number, string][] = [
@@ -5848,5 +5853,5 @@ export function tokenCount(n: number): string {
  * where "in" is input plus cache write and "cached" is cache read.
  */
 export function usageText(t: UsageTotals): string {
-  return `≈ $${t.costUsd.toFixed(2)} at API prices · ${tokenCount(t.output)} out · ${tokenCount(t.input + t.cacheWrite)} in · ${tokenCount(t.cacheRead)} cached`;
+  return `${costText(t.costUsd)} at API prices · ${tokenCount(t.output)} out · ${tokenCount(t.input + t.cacheWrite)} in · ${tokenCount(t.cacheRead)} cached`;
 }

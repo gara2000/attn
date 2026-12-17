@@ -140,7 +140,7 @@ function Details({ task }: { task: TaskDetail }) {
           {
             name: "Usage",
             value: (
-              <span data-field="usage">
+              <div data-field="usage">
                 {task.usage}
                 {task.usageModels.length > 0 && (
                   <ul aria-label="Usage per model" className="text-slate-600">
@@ -151,7 +151,7 @@ function Details({ task }: { task: TaskDetail }) {
                     ))}
                   </ul>
                 )}
-              </span>
+              </div>
             ),
           },
         ]

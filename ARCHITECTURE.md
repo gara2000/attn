@@ -46,6 +46,7 @@ Core owns:
 - The limits of the Claude subscription (task 216): one row each in `claude_usage`, as the agents' output last gave them (`recordClaudeUsage`), read by `claudeUsage`, which names them (`CLAUDE_LIMITS`) and shows one whose reset time has passed as reset.
 - What each turn of an agent consumed (task 272, S1 of cost-tracking#119): the table `runs`, one row per result line and per model that grew (its task, session, end time, model, input, output, cache-read and cache-write tokens, estimated cost, and the turn's `num_turns` and `duration_ms` on one row only).
   It is written by `recordTurnUsage` as the session's cumulative figures less the rows already recorded for that session and model, read by `taskUsage`, and worded by `usageText`, which every screen showing usage uses.
+  The task route (`GET /api/tasks/:id`) carries `usage` and, when more than one model ran, `usageModels`.
 - The merge queues, worked out from the approvals on each read, and the first refusal of a merge, remembered on the pull request's row.
   The place of each approved pull request in its queue and, at the head, what it waits for (`pull_requests.merge_wait`, written by the daemon), in the words the page, the card and `task show` all use (`mergeQueuePlaces`, `queuePlaceWords`).
 - The approval of a pull request (ADR 0009): on the pull request's row, the head commit and base branch last seen and the commit approved, with what refuses, withdraws and dismisses it, each a `system` line in the task's conversation.
