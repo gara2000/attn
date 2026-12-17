@@ -3,7 +3,7 @@
 // 1440 pixels wide, on the same sample data each time, for a change of look shown before it is made.
 // It starts a daemon of its own from dist/ (`npm run build` first) with the fake agent, in a throwaway
 // home, fills it with sample data through the CLI (tasks in each state, an open ask, a long description,
-// a doc, two projects), saves one PNG per screen and scheme into the directory (default `screenshots/`,
+// a doc, two projects; at least two tasks in each state), saves one PNG per screen and scheme into the directory (default `screenshots/`,
 // ignored by git), names it, and stops its daemon. Not part of `npm test` or `npm run verify`.
 // It also measures, on each picture, the contrast of every visible text with its background and names
 // each text below WCAG AA (4.5:1, 3:1 for large text; disabled controls are exempt).
@@ -110,9 +110,11 @@ const RUNS = [
   },
   // A question without kind.
   { ask: "Which port should the dev server use when 4747 is taken?" },
-  // A run that fails.
+  // Two runs that fail.
   { exit: 1 },
-  // Two that keep working: one stays Doing, one is paused.
+  { exit: 1 },
+  // Three that keep working: two stay Doing, one is paused.
+  { sleepMs: 3_600_000 },
   { sleepMs: 3_600_000 },
   { sleepMs: 3_600_000 },
 ];
@@ -205,21 +207,27 @@ async function main() {
     await run(question, (s) => s === "attention");
     const failing = create("Import the old store's settings.", "--type", "fixer", "--title", "Import old settings", "--priority", "highest");
     await run(failing, (s) => s === "failed");
+    const failing2 = create("Read the repository's name from a remote with no .git suffix.", "--type", "fixer", "--title", "Remote name without .git");
+    await run(failing2, (s) => s === "failed");
     const doing = create("Measure how long the board takes to load with 500 tasks.", "--type", "investigator", "--title", "Board load time");
     await run(doing, (s) => s === "doing");
+    const doing2 = create("Find why the event stream reconnects every minute.", "--type", "investigator", "--title", "Event stream reconnects", "--priority", "high");
+    await run(doing2, (s) => s === "doing");
     const paused = create("Compare two ways of storing attachments.", "--type", "designer", "--title", "Attachment storage", "--priority", "low");
     await run(paused, (s) => s === "doing");
     cli("task", "pause", String(paused));
     // Ready and held, by a dependency still open.
     const held = create("Restyle the Attention screen.", "--type", "builder", "--title", "Attention in the new theme", "--depends-on", String(plan));
     cli("task", "ready", String(held));
+    const held2 = create("Restyle the Task page.", "--type", "builder", "--title", "Task page in the new theme", "--depends-on", String(held));
+    cli("task", "ready", String(held2));
     // The Backlog, in both projects.
     create("Restyle the Docs screen.", "--type", "builder", "--title", "Docs in the new theme", "--priority", "lowest");
     create("Restyle the Settings screen.", "--type", "builder", "--title", "Settings in the new theme");
     create("A landing page for the project.", "--type", "builder", "--project", "website", "--title", "Landing page");
     create("Pick a font for the website.", "--type", "designer", "--project", "website", "--title", "Website typography", "--priority", "high");
-    // Closed: two Done, one Dropped.
-    for (const [title, drop] of [["Rename switch to attn", false], ["Self-host the fonts", false], ["A sidebar navigation", true]]) {
+    // Closed: two Done, two Dropped.
+    for (const [title, drop] of [["Rename switch to attn", false], ["Self-host the fonts", false], ["A sidebar navigation", true], ["A switch for dark mode", true]]) {
       const id = create(`${title}.`, "--type", "builder", "--title", title);
       cli("task", "close", String(id), ...(drop ? ["--drop"] : []));
     }
@@ -232,6 +240,7 @@ async function main() {
 
     const screens = [
       ["board", "/"],
+      ["board-closed", "/?closed=1"],
       ["attention", "/attention"],
       ["task", `/tasks/${plan}`],
       ["task-failed", `/tasks/${failing}`],
@@ -255,6 +264,21 @@ async function main() {
         await page.waitForTimeout(400);
         await page.screenshot({ path: join(OUT, `${name}-${scheme}.png`), fullPage: true });
         for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme}: ${low}`);
+        // A screen wider than the window (the board with its closed columns) is also taken scrolled to its right end.
+        const scrolled = await page.evaluate(() => {
+          let any = false;
+          for (const el of document.querySelectorAll("body *")) {
+            if (el.scrollWidth > el.clientWidth + 1 && ["auto", "scroll"].includes(getComputedStyle(el).overflowX)) {
+              el.scrollLeft = el.scrollWidth;
+              any = true;
+            }
+          }
+          return any;
+        });
+        if (scrolled) {
+          await page.waitForTimeout(200);
+          await page.screenshot({ path: join(OUT, `${name}-end-${scheme}.png`), fullPage: true });
+        }
       }
       await context.close();
       // The screen of a browser without the key.
