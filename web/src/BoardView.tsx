@@ -71,10 +71,10 @@ function Card({ task, now, types }: { task: TaskCard; now: number; types?: TaskT
     <li
       ref={root}
       data-task={task.id}
-      className={`relative rounded border border-l-[3px] border-slate-200 bg-white p-3 shadow-sm hover:border-slate-400 ${stateEdge(task.leadWaiting ? "doing" : task.state)}`}
+      className={`relative rounded-lg border border-l-4 border-slate-200 bg-white p-3.5 shadow-sm transition hover:-translate-y-px hover:border-slate-300 hover:shadow-md ${stateEdge(task.leadWaiting ? "doing" : task.state)}`}
     >
-      <div className="flex items-baseline justify-between gap-2 text-xs text-slate-500">
-        <span className="font-mono">{name}</span>
+      <div className="flex items-baseline justify-between gap-2 text-xs text-slate-400">
+        <span className="font-mono tracking-tight">{name}</span>
         <span className="flex items-baseline gap-1">
           <time dateTime={task.stateSince} title={new Date(task.stateSince).toLocaleString()}>
             {age(task.stateSince, now)}
@@ -90,7 +90,7 @@ function Card({ task, now, types }: { task: TaskCard; now: number; types?: TaskT
           </button>
         </span>
       </div>
-      <p className="mt-1 break-words text-sm">
+      <p className="mt-1.5 break-words text-sm font-medium leading-snug text-slate-900">
         {/* The link's box is stretched over the whole card, so a click anywhere opens the task. */}
         <Link to={{ pathname: `/tasks/${task.id}`, search }} className="after:absolute after:inset-0">
           {task.title}
@@ -212,13 +212,13 @@ export function Board({
 }) {
   const columns = showClosed ? [...OPEN_COLUMNS, ...CLOSED_COLUMNS] : OPEN_COLUMNS;
   return (
-    <div className="grid grid-flow-col auto-cols-[minmax(11rem,1fr)] gap-4 overflow-x-auto pb-2">
+    <div className="grid grid-flow-col auto-cols-[minmax(12.5rem,1fr)] items-start gap-4 overflow-x-auto pb-3">
       {columns.map(({ state, title }) => {
         const cards = cardsOf(tasks, state);
         if (state === "withLead" && cards.length === 0) return null;
         return (
-          <section key={state} aria-label={title} data-state={state} className="rounded bg-slate-50 p-2">
-            <h2 className="mb-2 flex justify-between px-1 text-sm font-semibold text-slate-700">
+          <section key={state} aria-label={title} data-state={state} className="rounded-xl border border-slate-200/70 bg-slate-100/70 p-2.5">
+            <h2 className="mb-3 flex items-center justify-between px-1 text-xs font-semibold uppercase tracking-wide text-slate-600">
               <span className="flex items-center gap-1.5">
                 {state === "merging" ? (
                   <span aria-hidden className="inline-block h-2 w-2 rounded-full bg-teal-500" />
@@ -229,9 +229,9 @@ export function Board({
                 )}
                 {title}
               </span>
-              <span className="font-normal text-slate-500">{cards.length}</span>
+              <span className="rounded-full bg-white px-2 py-0.5 text-xs font-medium text-slate-500 shadow-sm ring-1 ring-slate-200">{cards.length}</span>
             </h2>
-            <ul className="flex flex-col gap-2">
+            <ul className="flex flex-col gap-2.5">
               {cards.map((task) => (
                 <Card key={task.id} task={task} now={now} types={types} />
               ))}
@@ -288,11 +288,11 @@ function Controls(props: {
   // A project named in the address but not offered (archived, or unknown) still shows as the choice.
   if (props.project !== undefined && !names.includes(props.project)) names.push(props.project);
   return (
-    <div className="mb-4 flex flex-wrap items-center gap-6 text-sm">
+    <div className="mb-5 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600 shadow-sm">
       <label className="flex items-center gap-2">
         Project
         <select
-          className="rounded border border-slate-300 bg-white px-2 py-1"
+          className="rounded-md border border-slate-300 bg-white px-2 py-1 text-slate-900"
           value={props.project ?? ""}
           onChange={(e) => props.onProject(e.target.value === "" ? undefined : e.target.value)}
         >
@@ -307,7 +307,7 @@ function Controls(props: {
       <label className="flex items-center gap-2">
         Type
         <select
-          className="rounded border border-slate-300 bg-white px-2 py-1"
+          className="rounded-md border border-slate-300 bg-white px-2 py-1 text-slate-900"
           value={props.type ?? ""}
           onChange={(e) => props.onType(e.target.value === "" ? undefined : e.target.value)}
         >
@@ -329,7 +329,7 @@ function Controls(props: {
               type="button"
               aria-pressed={pressed}
               data-priority={value}
-              className={`rounded border px-2 py-1 ${
+              className={`rounded-full border px-3 py-0.5 text-xs ${
                 pressed ? "border-sky-700 bg-sky-700 font-medium text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
               }`}
               onClick={() =>
@@ -381,10 +381,10 @@ export function BoardView() {
   return (
     <section>
       <div className="mb-4 flex items-center gap-4">
-        <h1 className="text-xl font-semibold">Board</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Board</h1>
         <button
           type="button"
-          className="rounded border border-sky-700 bg-sky-700 px-3 py-1 text-sm font-medium text-white hover:bg-sky-800"
+          className="rounded-md border border-sky-700 bg-sky-700 px-3.5 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-sky-800"
           onClick={() => setCreating(true)}
         >
           New task
