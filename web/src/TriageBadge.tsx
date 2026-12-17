@@ -18,7 +18,7 @@ export function TriageBadge({
   const { search } = useLocation();
   if (filedBy === null) return null;
   return (
-    <span data-field="triage" title="Filed by this task's agent while working" className={`rounded bg-amber-100 text-amber-800 ${className}`}>
+    <span data-field="triage" title="Filed by this task's agent while working" className={`rounded-(--radius-badge) bg-warn-soft text-warn-ink ${className}`}>
       triage from{" "}
       {/* Above the card's stretched link, so a click here opens the task that filed it. */}
       <Link to={{ pathname: `/tasks/${filedBy.id}`, search }} className="relative z-10 break-all font-mono underline">

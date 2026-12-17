@@ -8,7 +8,7 @@ export function TypeBadge({ type, icon, className = "" }: { type: string; icon?:
     <span
       data-field="type"
       title="The task's type: it chooses the agent's routine"
-      className={`inline-flex items-center gap-1 rounded border border-slate-300 bg-white text-slate-700 ${className}`}
+      className={`inline-flex items-center gap-1 rounded-(--radius-badge) border border-line-strong bg-surface text-ink-muted ${className}`}
     >
       {icon !== undefined && (
         <span data-field="type-icon" aria-hidden="true" className="text-[1.4em] leading-none">

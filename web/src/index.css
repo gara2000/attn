@@ -1,4 +1,459 @@
 @import "tailwindcss";
+@import "@fontsource-variable/ibm-plex-sans";
+
+/*
+ * The theme of the page, in one place (decisions/2026-12-17-page-theme.md).
+ * Screens and marks name these tokens (`bg-surface`, `text-ink-muted`, `border-line`, `bg-state-done`, …)
+ * and the shared looks below (`btn`, `card`, `field`, `badge`), never a colour, a font or a shadow of their own.
+ * Light is the default; dark follows the system's setting (`prefers-color-scheme`), with no control on the page.
+ */
+/* The direction "Signal": steel neutrals (`n-*`), a deep cyan accent (`a-*`), IBM Plex Sans, small radii, a dark header strip. */
+@theme static {
+  --font-sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-n-50: #f4f6f9;
+  --color-n-100: #e8ecf1;
+  --color-n-200: #d3dae3;
+  --color-n-300: #b3becc;
+  --color-n-400: #8794a6;
+  --color-n-500: #647185;
+  --color-n-600: #4d596b;
+  --color-n-700: #3c4656;
+  --color-n-800: #283140;
+  --color-n-900: #19202b;
+  --color-n-950: #0e131a;
+  --color-a-50: #eef8fb;
+  --color-a-100: #d5eef5;
+  --color-a-200: #abdcea;
+  --color-a-300: #74c2d9;
+  --color-a-400: #3aa2c1;
+  --color-a-500: #1784a6;
+  --color-a-600: #0e6a88;
+  --color-a-700: #0e556e;
+  --color-a-800: #10465a;
+  --color-a-900: #113a4b;
+  --color-a-950: #072432;
+  --radius-control: 0.25rem;
+  --radius-card: 0.375rem;
+  --radius-badge: 0.25rem;
+  --color-header: var(--color-n-900);
+  --color-header-ink: #ffffff;
+  --color-header-muted: var(--color-n-300);
+  --color-header-active: #fbbf24;
+  --color-header-active-bg: rgb(255 255 255 / 0.08);
+  --color-header-line: var(--color-n-900);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-header: #0a0e13;
+    --color-header-line: var(--color-n-800);
+  }
+}
+
+@theme {
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Surfaces, lines and text. */
+  --color-canvas: var(--color-n-50);
+  --color-surface: #ffffff;
+  --color-sunken: var(--color-n-100);
+  --color-raised: #ffffff;
+  --color-line: var(--color-n-200);
+  --color-line-strong: var(--color-n-300);
+  --color-ink-strong: var(--color-n-950);
+  --color-ink: var(--color-n-900);
+  --color-ink-muted: var(--color-n-600);
+  --color-ink-faint: var(--color-n-500);
+
+  /* The accent: primary actions, links, the keyboard focus. */
+  --color-accent: var(--color-a-600);
+  --color-accent-hover: var(--color-a-700);
+  --color-accent-ink: #ffffff;
+  --color-accent-soft: var(--color-a-50);
+  --color-accent-soft-ink: var(--color-a-800);
+  --color-link: var(--color-a-700);
+  --color-focus: var(--color-a-500);
+
+  /* Families of meaning: each a strong colour (dots, edges), a soft one (a background) and its text on the soft one. */
+  --color-info: #0ea5e9;
+  --color-info-soft: #e0f2fe;
+  --color-info-ink: #075985;
+  --color-busy: #6366f1;
+  --color-busy-soft: #e0e7ff;
+  --color-busy-ink: #3730a3;
+  --color-warn: #f59e0b;
+  --color-warn-soft: #fef3c7;
+  --color-warn-ink: #78350f;
+  --color-caution: #ea580c;
+  --color-caution-soft: #ffedd5;
+  --color-caution-ink: #9a3412;
+  --color-danger: #ef4444;
+  --color-danger-soft: #fee2e2;
+  --color-danger-ink: #991b1b;
+  --color-ok: #10b981;
+  --color-ok-soft: #d1fae5;
+  --color-ok-ink: #065f46;
+  --color-quiet: var(--color-n-400);
+  --color-quiet-soft: var(--color-n-100);
+  --color-quiet-ink: var(--color-n-700);
+
+  /* The task states (web/src/stateColour.tsx), each on a family. */
+  --color-state-backlog: var(--color-quiet);
+  --color-state-backlog-soft: var(--color-quiet-soft);
+  --color-state-backlog-ink: var(--color-quiet-ink);
+  --color-state-ready: var(--color-info);
+  --color-state-ready-soft: var(--color-info-soft);
+  --color-state-ready-ink: var(--color-info-ink);
+  --color-state-doing: var(--color-busy);
+  --color-state-doing-soft: var(--color-busy-soft);
+  --color-state-doing-ink: var(--color-busy-ink);
+  --color-state-attention: var(--color-warn);
+  --color-state-attention-soft: var(--color-warn-soft);
+  --color-state-attention-ink: var(--color-warn-ink);
+  --color-state-failed: var(--color-danger);
+  --color-state-failed-soft: var(--color-danger-soft);
+  --color-state-failed-ink: var(--color-danger-ink);
+  --color-state-done: var(--color-ok);
+  --color-state-done-soft: var(--color-ok-soft);
+  --color-state-done-ink: var(--color-ok-ink);
+  --color-state-dropped: var(--color-quiet);
+  --color-state-dropped-soft: var(--color-n-200);
+  --color-state-dropped-ink: var(--color-n-600);
+
+  --shadow-card: 0 1px 2px 0 rgb(15 23 42 / 0.06), 0 1px 1px 0 rgb(15 23 42 / 0.04);
+  --shadow-raised: 0 4px 12px -2px rgb(15 23 42 / 0.12), 0 2px 4px -2px rgb(15 23 42 / 0.08);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --color-canvas: var(--color-n-950);
+    --color-surface: var(--color-n-900);
+    --color-sunken: color-mix(in oklab, var(--color-n-950) 55%, var(--color-n-900));
+    --color-raised: var(--color-n-800);
+    --color-line: var(--color-n-800);
+    --color-line-strong: var(--color-n-700);
+    --color-ink-strong: #ffffff;
+    --color-ink: var(--color-n-100);
+    --color-ink-muted: var(--color-n-300);
+    --color-ink-faint: var(--color-n-400);
+
+    --color-accent: var(--color-a-400);
+    --color-accent-hover: var(--color-a-300);
+    --color-accent-ink: var(--color-n-950);
+    --color-accent-soft: var(--color-a-950);
+    --color-accent-soft-ink: var(--color-a-200);
+    --color-link: var(--color-a-300);
+    --color-focus: var(--color-a-400);
+
+    --color-info: #38bdf8;
+    --color-info-soft: #0b3550;
+    --color-info-ink: #bae6fd;
+    --color-busy: #818cf8;
+    --color-busy-soft: #272b5e;
+    --color-busy-ink: #c7d2fe;
+    --color-warn: #fbbf24;
+    --color-warn-soft: #43290a;
+    --color-warn-ink: #fde68a;
+    --color-caution: #fb923c;
+    --color-caution-soft: #46200c;
+    --color-caution-ink: #fed7aa;
+    --color-danger: #f87171;
+    --color-danger-soft: #4a1515;
+    --color-danger-ink: #fecaca;
+    --color-ok: #34d399;
+    --color-ok-soft: #073b2e;
+    --color-ok-ink: #a7f3d0;
+    --color-quiet: var(--color-n-500);
+    --color-quiet-soft: var(--color-n-800);
+    --color-quiet-ink: var(--color-n-200);
+    --color-state-dropped-soft: var(--color-n-800);
+    --color-state-dropped-ink: var(--color-n-400);
+
+    --shadow-card: 0 1px 2px 0 rgb(0 0 0 / 0.4);
+    --shadow-raised: 0 6px 16px -4px rgb(0 0 0 / 0.6);
+  }
+}
+
+/*
+ * The bridge, until each screen is redesigned on the tokens (slices 2 to 8 of main#270): the screens not yet
+ * converted name Tailwind's slate, sky, white and other colours. Slate is the theme's neutral scale and sky
+ * its accent, so they look of a piece with it; in dark every scale is mirrored (50 for 950, 100 for 900, …),
+ * so a pair that reads in light (dark text on a pale background) still reads in dark.
+ * It goes when no screen names those colours any more.
+ */
+:root {
+  --color-white: var(--color-surface);
+  --color-slate-50: var(--color-n-50);
+  --color-slate-100: var(--color-n-100);
+  --color-slate-200: var(--color-n-200);
+  --color-slate-300: var(--color-n-300);
+  --color-slate-400: var(--color-n-400);
+  --color-slate-500: var(--color-n-500);
+  --color-slate-600: var(--color-n-600);
+  --color-slate-700: var(--color-n-700);
+  --color-slate-800: var(--color-n-800);
+  --color-slate-900: var(--color-n-900);
+  --color-slate-950: var(--color-n-950);
+  --color-sky-50: var(--color-a-50);
+  --color-sky-100: var(--color-a-100);
+  --color-sky-200: var(--color-a-200);
+  --color-sky-300: var(--color-a-300);
+  --color-sky-400: var(--color-a-400);
+  --color-sky-500: var(--color-a-500);
+  --color-sky-600: var(--color-a-600);
+  --color-sky-700: var(--color-a-700);
+  --color-sky-800: var(--color-a-800);
+  --color-sky-900: var(--color-a-900);
+  --color-sky-950: var(--color-a-950);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-slate-50: color-mix(in oklab, var(--color-n-950) 55%, var(--color-n-900));
+    --color-slate-100: var(--color-n-800);
+    --color-slate-200: var(--color-n-700);
+    --color-slate-300: var(--color-n-600);
+    --color-slate-400: var(--color-n-500);
+    --color-slate-500: var(--color-n-400);
+    --color-slate-600: var(--color-n-300);
+    --color-slate-700: var(--color-n-200);
+    --color-slate-800: var(--color-n-100);
+    --color-slate-900: var(--color-n-50);
+    --color-slate-950: #ffffff;
+    --color-sky-50: var(--color-a-950);
+    --color-sky-100: var(--color-a-900);
+    --color-sky-200: var(--color-a-800);
+    --color-sky-300: var(--color-a-700);
+    --color-sky-400: var(--color-a-600);
+    --color-sky-500: var(--color-a-500);
+    --color-sky-600: var(--color-a-400);
+    --color-sky-700: var(--color-a-300);
+    --color-sky-800: var(--color-a-200);
+    --color-sky-900: var(--color-a-100);
+    --color-sky-950: var(--color-a-50);
+    --color-red-50: oklch(25.8% 0.092 26.042);
+    --color-red-100: oklch(39.6% 0.141 25.723);
+    --color-red-200: oklch(44.4% 0.177 26.899);
+    --color-red-300: oklch(50.5% 0.213 27.518);
+    --color-red-400: oklch(57.7% 0.245 27.325);
+    --color-red-500: oklch(63.7% 0.237 25.331);
+    --color-red-600: oklch(70.4% 0.191 22.216);
+    --color-red-700: oklch(80.8% 0.114 19.571);
+    --color-red-800: oklch(88.5% 0.062 18.334);
+    --color-red-900: oklch(93.6% 0.032 17.717);
+    --color-red-950: oklch(97.1% 0.013 17.38);
+    --color-amber-50: oklch(27.9% 0.077 45.635);
+    --color-amber-100: oklch(41.4% 0.112 45.904);
+    --color-amber-200: oklch(47.3% 0.137 46.201);
+    --color-amber-300: oklch(55.5% 0.163 48.998);
+    --color-amber-400: oklch(66.6% 0.179 58.318);
+    --color-amber-500: oklch(76.9% 0.188 70.08);
+    --color-amber-600: oklch(82.8% 0.189 84.429);
+    --color-amber-700: oklch(87.9% 0.169 91.605);
+    --color-amber-800: oklch(92.4% 0.12 95.746);
+    --color-amber-900: oklch(96.2% 0.059 95.617);
+    --color-amber-950: oklch(98.7% 0.022 95.277);
+    --color-emerald-50: oklch(26.2% 0.051 172.552);
+    --color-emerald-100: oklch(37.8% 0.077 168.94);
+    --color-emerald-200: oklch(43.2% 0.095 166.913);
+    --color-emerald-300: oklch(50.8% 0.118 165.612);
+    --color-emerald-400: oklch(59.6% 0.145 163.225);
+    --color-emerald-500: oklch(69.6% 0.17 162.48);
+    --color-emerald-600: oklch(76.5% 0.177 163.223);
+    --color-emerald-700: oklch(84.5% 0.143 164.978);
+    --color-emerald-800: oklch(90.5% 0.093 164.15);
+    --color-emerald-900: oklch(95% 0.052 163.051);
+    --color-emerald-950: oklch(97.9% 0.021 166.113);
+    --color-violet-50: oklch(28.3% 0.141 291.089);
+    --color-violet-100: oklch(38% 0.189 293.745);
+    --color-violet-200: oklch(43.2% 0.232 292.759);
+    --color-violet-300: oklch(49.1% 0.27 292.581);
+    --color-violet-400: oklch(54.1% 0.281 293.009);
+    --color-violet-500: oklch(60.6% 0.25 292.717);
+    --color-violet-600: oklch(70.2% 0.183 293.541);
+    --color-violet-700: oklch(81.1% 0.111 293.571);
+    --color-violet-800: oklch(89.4% 0.057 293.283);
+    --color-violet-900: oklch(94.3% 0.029 294.588);
+    --color-violet-950: oklch(96.9% 0.016 293.756);
+    --color-indigo-50: oklch(25.7% 0.09 281.288);
+    --color-indigo-100: oklch(35.9% 0.144 278.697);
+    --color-indigo-200: oklch(39.8% 0.195 277.366);
+    --color-indigo-300: oklch(45.7% 0.24 277.023);
+    --color-indigo-400: oklch(51.1% 0.262 276.966);
+    --color-indigo-500: oklch(58.5% 0.233 277.117);
+    --color-indigo-600: oklch(67.3% 0.182 276.935);
+    --color-indigo-700: oklch(78.5% 0.115 274.713);
+    --color-indigo-800: oklch(87% 0.065 274.039);
+    --color-indigo-900: oklch(93% 0.034 272.788);
+    --color-indigo-950: oklch(96.2% 0.018 272.314);
+    --color-teal-50: oklch(27.7% 0.046 192.524);
+    --color-teal-100: oklch(38.6% 0.063 188.416);
+    --color-teal-200: oklch(43.7% 0.078 188.216);
+    --color-teal-300: oklch(51.1% 0.096 186.391);
+    --color-teal-400: oklch(60% 0.118 184.704);
+    --color-teal-500: oklch(70.4% 0.14 182.503);
+    --color-teal-600: oklch(77.7% 0.152 181.912);
+    --color-teal-700: oklch(85.5% 0.138 181.071);
+    --color-teal-800: oklch(91% 0.096 180.426);
+    --color-teal-900: oklch(95.3% 0.051 180.801);
+    --color-teal-950: oklch(98.4% 0.014 180.72);
+    --color-orange-50: oklch(26.6% 0.079 36.259);
+    --color-orange-100: oklch(40.8% 0.123 38.172);
+    --color-orange-200: oklch(47% 0.157 37.304);
+    --color-orange-300: oklch(55.3% 0.195 38.402);
+    --color-orange-400: oklch(64.6% 0.222 41.116);
+    --color-orange-500: oklch(70.5% 0.213 47.604);
+    --color-orange-600: oklch(75% 0.183 55.934);
+    --color-orange-700: oklch(83.7% 0.128 66.29);
+    --color-orange-800: oklch(90.1% 0.076 70.697);
+    --color-orange-900: oklch(95.4% 0.038 75.164);
+    --color-orange-950: oklch(98% 0.016 73.684);
+    --color-green-50: oklch(26.6% 0.065 152.934);
+    --color-green-100: oklch(39.3% 0.095 152.535);
+    --color-green-200: oklch(44.8% 0.119 151.328);
+    --color-green-300: oklch(52.7% 0.154 150.069);
+    --color-green-400: oklch(62.7% 0.194 149.214);
+    --color-green-500: oklch(72.3% 0.219 149.579);
+    --color-green-600: oklch(79.2% 0.209 151.711);
+    --color-green-700: oklch(87.1% 0.15 154.449);
+    --color-green-800: oklch(92.5% 0.084 155.995);
+    --color-green-900: oklch(96.2% 0.044 156.743);
+    --color-green-950: oklch(98.2% 0.018 155.826);
+  }
+}
+
+@layer base {
+  html {
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-feature-settings: var(--font-features, normal);
+    -webkit-font-smoothing: antialiased;
+  }
+  /* Every control shows where the keyboard is. */
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--color-accent) 30%, transparent);
+  }
+}
+
+/* The shared looks: a button, its primary kind, a card, a form field, a badge. */
+@utility btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  padding: 0.375rem 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  box-shadow: var(--shadow-card);
+  transition: background-color 120ms, border-color 120ms;
+  &:hover:not(:disabled) {
+    background: var(--color-sunken);
+  }
+  &:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+}
+@utility btn-primary {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  &:hover:not(:disabled) {
+    border-color: var(--color-accent-hover);
+    background: var(--color-accent-hover);
+  }
+}
+@utility card {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+@utility field {
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  padding: 0.375rem 0.625rem;
+  font-size: 0.875rem;
+  &::placeholder {
+    color: var(--color-ink-faint);
+  }
+  &:focus-visible {
+    outline-offset: 0;
+    border-color: var(--color-focus);
+  }
+}
+@utility badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: var(--radius-badge);
+  padding: 0.0625rem 0.4375rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.125rem;
+  white-space: nowrap;
+}
+
+/* The shell: a dark strip, the active entry lit in signal amber. */
+@utility header {
+  display: flex;
+  align-items: center;
+  gap: 2rem;
+  height: 3rem;
+  padding: 0 1.5rem;
+  background: var(--color-header);
+  color: var(--color-header-ink);
+  border-bottom: 1px solid var(--color-header-line);
+}
+@utility wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  &::before {
+    content: "";
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 999px;
+    background: var(--color-header-active);
+    box-shadow: 0 0 0 3px rgb(251 191 36 / 0.25);
+  }
+}
+@utility nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 2rem;
+  padding: 0 0.625rem;
+  border-radius: var(--radius-control);
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--color-header-muted);
+  &:hover {
+    color: var(--color-header-ink);
+  }
+  &[aria-current="page"] {
+    color: var(--color-header-active);
+    background: var(--color-header-active-bg);
+    font-weight: 600;
+  }
+}
+@utility nav-count {
+  font-variant-numeric: tabular-nums;
+}
 
 /*
  * Rendered Markdown (web/src/Markdown.tsx): descriptions, asks, answers and docs.
@@ -22,6 +477,8 @@
 .markdown :is(h1, h2, h3, h4, h5, h6) {
   margin: 1.25em 0 0.5em;
   font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--color-ink-strong);
   line-height: 1.3;
 }
 .markdown h1 {
@@ -49,20 +506,21 @@
   padding-left: 0.25em;
 }
 .markdown a[href] {
-  color: var(--color-sky-700);
+  color: var(--color-link);
   text-decoration: underline;
+  text-underline-offset: 0.15em;
 }
 .markdown blockquote {
-  border-left: 3px solid var(--color-slate-300);
+  border-left: 3px solid var(--color-line-strong);
   padding-left: 1em;
-  color: var(--color-slate-600);
+  color: var(--color-ink-muted);
 }
 .markdown hr {
-  border-top: 1px solid var(--color-slate-200);
+  border-top: 1px solid var(--color-line);
 }
 .markdown code {
   border-radius: 0.25rem;
-  background: var(--color-slate-100);
+  background: var(--color-sunken);
   padding: 0.1em 0.3em;
   font-family: var(--font-mono);
   font-size: 0.875em;
@@ -71,7 +529,7 @@
 .markdown pre {
   overflow-x: auto;
   border-radius: 0.375rem;
-  background: var(--color-slate-100);
+  background: var(--color-sunken);
   padding: 0.75em 1em;
   line-height: 1.4;
   white-space: pre;
@@ -87,12 +545,12 @@
   overflow-wrap: normal;
 }
 .markdown :is(th, td) {
-  border: 1px solid var(--color-slate-300);
+  border: 1px solid var(--color-line-strong);
   padding: 0.3em 0.75em;
   text-align: left;
 }
 .markdown th {
-  background: var(--color-slate-50);
+  background: var(--color-sunken);
   font-weight: 600;
 }
 .markdown img {
