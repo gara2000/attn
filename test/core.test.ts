@@ -169,12 +169,13 @@ const version = (db: ReturnType<typeof openDatabase>) =>
 // have no first start recorded (step 20), no pause asked for (step 24), and a type
 // given by step 34 (builder for a task on a branch, investigator otherwise), and no
 // repository (step 37), no permission level (step 38), and no conversation size nor
-// limit told (step 39), the limits of the Claude subscription (step 40), the attachments (step 41), Medium priority (step 42).
+// limit told (step 39), the limits of the Claude subscription (step 40), the attachments (step 41), Medium priority (step 42), never reopened (step 47).
 const tasksWithoutProject = (db: ReturnType<typeof openDatabase>) => {
   const withPullRequest = new Set((db.prepare("SELECT task_id FROM pull_requests").all() as { task_id: number }[]).map((r) => r.task_id));
   return (db.prepare("SELECT * FROM tasks ORDER BY id").all() as Record<string, unknown>[]).map(
-    ({ project_id, created_by, state_since, triage, started_at, pause_requested_at, type, title, repository, permissions, conversation_tokens, limit_told_at, priority, ...rest }) => {
+    ({ project_id, created_by, state_since, triage, started_at, pause_requested_at, type, title, repository, permissions, conversation_tokens, limit_told_at, priority, reopened_at, ...rest }) => {
       expect(priority).toBe(3);
+      expect(reopened_at).toBeNull();
       expect(repository).toBeNull();
       expect(permissions).toBeNull();
       expect(conversation_tokens).toBeNull();
@@ -923,7 +924,7 @@ describe("answers", () => {
       db = openDatabase();
       expect(version(db)).toBe(47);
       expect(db.prepare("SELECT * FROM messages ORDER BY id").all()).toEqual(messages.map((r) => ({ ...r, resumes: 0, seen_by: null, passed_at: null, recommendation: null, answered_by: null })));
-      expect(db.prepare("SELECT * FROM tasks").all()).toEqual(tasks.map((r) => ({ ...r, pause_requested_at: null, type: "investigator", title: null, repository: null, permissions: null, conversation_tokens: null, limit_told_at: null, priority: 3 })));
+      expect(db.prepare("SELECT * FROM tasks").all()).toEqual(tasks.map((r) => ({ ...r, pause_requested_at: null, type: "investigator", title: null, repository: null, permissions: null, conversation_tokens: null, limit_told_at: null, priority: 3, reopened_at: null })));
       expect(readdirSync(join(home, "backups"))).toHaveLength(1);
       db.close();
     });
@@ -3000,7 +3001,7 @@ describe("tasks created by agents", () => {
     const db = openDatabase();
     expect(version(db)).toBe(47);
     const after = db.prepare("SELECT * FROM tasks ORDER BY id").all() as Record<string, unknown>[];
-    expect(after.map(({ triage, started_at, pause_requested_at, type, title, repository, permissions, conversation_tokens, limit_told_at, priority, ...rest }) => (expect(priority).toBe(3), expect(permissions).toBeNull(), expect(conversation_tokens).toBeNull(), expect(limit_told_at).toBeNull(), expect(repository).toBeNull(), expect(title).toBeNull(), expect(type).toBe("investigator"), expect(pause_requested_at).toBeNull(), expect(triage).toBe(0), expect(started_at).toBeNull(), rest))).toEqual(before);
+    expect(after.map(({ triage, started_at, pause_requested_at, type, title, repository, permissions, conversation_tokens, limit_told_at, priority, reopened_at, ...rest }) => (expect(priority).toBe(3), expect(reopened_at).toBeNull(), expect(permissions).toBeNull(), expect(conversation_tokens).toBeNull(), expect(limit_told_at).toBeNull(), expect(repository).toBeNull(), expect(title).toBeNull(), expect(type).toBe("investigator"), expect(pause_requested_at).toBeNull(), expect(triage).toBe(0), expect(started_at).toBeNull(), rest))).toEqual(before);
     expect(listTasks(db).map((t) => t.triage)).toEqual([false, false]);
     expect(() => db.exec("UPDATE tasks SET triage = 2 WHERE id = 1")).toThrow();
     db.close();
@@ -3199,7 +3200,7 @@ describe("the title of a task", () => {
     db.close();
     db = openDatabase();
     expect(version(db)).toBe(47);
-    expect(db.prepare("SELECT * FROM tasks ORDER BY id").all()).toEqual(before.map((r) => ({ ...r, title: null, type: "builder", repository: null, permissions: null, conversation_tokens: null, limit_told_at: null, priority: 3 })));
+    expect(db.prepare("SELECT * FROM tasks ORDER BY id").all()).toEqual(before.map((r) => ({ ...r, title: null, type: "builder", repository: null, permissions: null, conversation_tokens: null, limit_told_at: null, priority: 3, reopened_at: null })));
     expect(listTasks(db).map(taskName)).toEqual(["old one", `${LONG.slice(0, 79)}…`]);
     expect(readdirSync(join(home, "backups"))).toHaveLength(1);
   });
