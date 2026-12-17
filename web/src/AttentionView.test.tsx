@@ -110,6 +110,8 @@ const detail = (taskId: number): TaskDetail => {
           ],
     docs: [],
     dismissal: null,
+    usage: null,
+    usageModels: [],
     pullRequests: [],
   };
 };

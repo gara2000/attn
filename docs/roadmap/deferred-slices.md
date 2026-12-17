@@ -56,7 +56,7 @@ Last checked against `main`: 28 Nov 2026.
 ## Seeing what happens
 
 - [x] **Follow an agent**: `attn task watch <task-id>` shows or follows the agent's output in readable form.
-- [ ] **Cost**: record tokens and cost per run and show them per task. (ADR 0015.)
+- [x] **Cost**: record tokens and cost per run and show them per task. (ADR 0015.)
 - [ ] **Attach** (after work D): watch a working agent's actions and output as they happen on its task page, beside its conversation.
 
 ## The daemon and the product around it

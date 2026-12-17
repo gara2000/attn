@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { holdQuery, statusQuery, usageQuery, type StatusResponse, type UsageResponse } from "./api.js";
+import { holdQuery, statusQuery, usageQuery, usageTotalsQuery, type StatusResponse, type UsageResponse, type UsageTotalsResponse } from "./api.js";
 import { HoldLine } from "./Hold.js";
 
 const since = (iso: string) =>
@@ -110,11 +110,17 @@ export function Usage({ usage }: { usage: UsageResponse }) {
   );
 }
 
+/** Today's recorded usage, an estimate at API prices, in the wording of `usageText`. */
+export function UsageToday({ totals }: { totals: UsageTotalsResponse }) {
+  return <p className="mb-3 max-w-xl">Today: {totals.today.totals.costUsd === 0 && totals.today.totals.output === 0 ? "no usage yet" : totals.today.text}</p>;
+}
+
 /** The Status screen: fetches the status and shows it. */
 export function StatusView() {
   const { data, error } = useQuery(statusQuery);
   const usage = useQuery(usageQuery);
   const hold = useQuery(holdQuery);
+  const totals = useQuery(usageTotalsQuery);
   return (
     <section>
       <h1 className="mb-4 text-xl font-semibold">Status</h1>
@@ -129,6 +135,7 @@ export function StatusView() {
       {usage.data !== undefined ? (
         <>
           <h2 className="mt-8 mb-3 text-lg font-semibold">Claude usage</h2>
+          {totals.data !== undefined ? <UsageToday totals={totals.data} /> : null}
           <Usage usage={usage.data} />
         </>
       ) : null}

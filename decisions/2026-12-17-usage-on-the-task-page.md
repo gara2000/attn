@@ -1,0 +1,1 @@
+- 2026-12-17 — A task's page shows its usage as a "Usage" fact among its details, from `GET /api/tasks/:id` (`usage`, worded by the core's `usageText`, and `usageModels` when more than one model ran), and never on the card, so no route is added and the wording stays in one place.

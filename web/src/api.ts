@@ -31,6 +31,7 @@ import type {
   StatusResponse,
   UsageResponse,
   HoldResponse,
+  UsageTotalsResponse,
   TaskCard,
   TaskChanged,
   TaskDetail,
@@ -67,6 +68,7 @@ export type {
   StatusResponse,
   UsageResponse,
   HoldResponse,
+  UsageTotalsResponse,
   TaskCard,
   TaskChanged,
   TaskDetail,
@@ -148,6 +150,12 @@ export const holdQuery = {
 
 /** Lift the hold: the daemon's next poll starts tasks again. */
 export const liftHold = () => postJson<HoldResponse>("/api/hold/lift", {});
+
+/** What the recorded usage came to; the Status screen shows today's. */
+export const usageTotalsQuery = {
+  queryKey: ["usage-totals"],
+  queryFn: () => getJson<UsageTotalsResponse>("/api/usage/totals"),
+};
 
 /** The projects the board offers: active ones, in the order they were created. */
 export const projectsQuery = {

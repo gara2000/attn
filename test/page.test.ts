@@ -357,6 +357,20 @@ describe("page listener", () => {
     expect((await detail(1)).limitHold).toBeNull();
   });
 
+  it("answers GET /api/usage/totals with the recorded usage in sums, and GET /api/usage as before", async () => {
+    const daemon = await start();
+    const empty = await (await fetch(`${daemon.pageUrl}/api/usage/totals`)).json();
+    expect(empty).toMatchObject({ empty: true, byDay: [], byProject: [], byModel: [], byType: [] });
+    withDb((db) => {
+      core.createTask(db, "spend", process.cwd(), "investigator");
+      core.recordTurnUsage(db, 1, "s", { models: [{ model: "m", input: 1, output: 2000, cacheRead: 3, cacheWrite: 4, costUsd: 1.5 }] });
+    });
+    const body = await (await fetch(`${daemon.pageUrl}/api/usage/totals`)).json();
+    expect(body).toMatchObject({ empty: false, total: { costUsd: 1.5 }, byModel: [{ model: "m", costUsd: 1.5 }] });
+    expect(body.today.text).toMatch(/^≈ \$1\.50 at API prices · 2k out/);
+    expect(Array.isArray(await (await fetch(`${daemon.pageUrl}/api/usage`)).json())).toBe(true);
+  });
+
   it("answers GET /api/status with what attn status shows", async () => {
     const daemon = await start();
     expect(daemon.pageUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
@@ -1085,6 +1099,8 @@ describe("the task's API", () => {
       lead: null,
       slices: [],
       dismissal: null,
+      usage: null,
+      usageModels: [],
       createdAt: expect.any(String),
       title: "Fruit",
       givenTitle: null,

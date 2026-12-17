@@ -82,6 +82,8 @@ const task = (): TaskDetail => ({
   limitHold: null,
   docs: docs.filter((d) => d.taskId === 12).map(({ id, title, body, writtenBy, updatedAt }) => ({ id, title, body, writtenBy, updatedAt })),
   dismissal: null,
+  usage: null,
+  usageModels: [],
   pullRequests: [],
 });
 

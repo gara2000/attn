@@ -93,6 +93,8 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
     { id: 6, title: "Notes", body: "Mine.", writtenBy: "developer", updatedAt: ago(20) },
   ],
   dismissal: null,
+  usage: null,
+  usageModels: [],
   pullRequests: [
     pr(7, "merged"),
     pr(8, "open"),
@@ -136,6 +138,29 @@ const facts = () =>
   Object.fromEntries([...document.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]));
 
 describe("Task", () => {
+  it("shows what the task consumed among its details, and the part of each model when there are several", () => {
+    renderTask(bare({ usage: "≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached", usageModels: [] }));
+    expect(facts().Usage).toBe("≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached");
+    expect(screen.queryByRole("list", { name: "Usage per model" })).toBeNull();
+    cleanup();
+    renderTask(
+      bare({
+        usage: "≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached",
+        usageModels: [
+          { model: "claude-opus-4-7", estimate: "≈ $4.00" },
+          { model: "claude-haiku-4-5", estimate: "≈ $0.69" },
+        ],
+      }),
+    );
+    const items = within(screen.getByRole("list", { name: "Usage per model" })).getAllByRole("listitem");
+    expect(items.map((i) => i.textContent)).toEqual(["claude-opus-4-7 ≈ $4.00", "claude-haiku-4-5 ≈ $0.69"]);
+  });
+
+  it("shows no usage for a task with no row", () => {
+    renderTask(bare());
+    expect(facts()).not.toHaveProperty("Usage");
+  });
+
   const STATES = ["backlog", "ready", "doing", "attention", "failed", "done", "dropped"] as const;
   const TONE = { backlog: "slate", ready: "sky", doing: "indigo", attention: "amber", failed: "red", done: "emerald", dropped: "slate" };
 

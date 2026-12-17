@@ -45,6 +45,11 @@ import {
   claudeUsage,
   activeHold,
   liftHold,
+  usageSummary,
+  type UsageSummary,
+  taskUsage,
+  taskUsageByModel,
+  usageText,
   type ClaudeLimit,
   approvePullRequest,
   withdrawApproval,
@@ -192,6 +197,9 @@ export interface StatusResponse {
 
 /** `GET /api/usage`: what `attn usage` shows, the limits of the Claude subscription as the agents last reported them. */
 export type UsageResponse = ClaudeLimit[];
+
+/** `GET /api/usage/totals`: the recorded usage in sums (`usageSummary`), whose `today` the Status screen shows. */
+export type UsageTotalsResponse = UsageSummary;
 
 /**
  * `GET /api/hold`: the hold acting on a limit of the Claude subscription, or null; `POST
@@ -589,6 +597,18 @@ export interface TaskDetail {
   slices: Slice[];
   /** Why its approval was dismissed, while that is the last thing that happened to it; null otherwise. */
   dismissal: string | null;
+  /** What the task consumed, in the core's wording (`usageText`); null when no turn is recorded. */
+  usage: string | null;
+  /** The part of each model, only when more than one model was used; otherwise empty. */
+  usageModels: { model: string; estimate: string }[];
+}
+
+/** The usage a task's page shows, worded by the core. */
+function usageShown(db: DatabaseSync, id: number): Pick<TaskDetail, "usage" | "usageModels"> {
+  const total = taskUsage(db, id);
+  if (total === undefined) return { usage: null, usageModels: [] };
+  const models = taskUsageByModel(db, id);
+  return { usage: usageText(total), usageModels: models.length > 1 ? models : [] };
 }
 
 /** A pull request registered on a task, as the task page shows it. */
@@ -1163,6 +1183,7 @@ export function pageApp(
     return hold === undefined ? null : heldLine(hold);
   };
   app.get("/api/usage", (c) => c.json(claudeUsage(db) satisfies UsageResponse));
+  app.get("/api/usage/totals", (c) => c.json(usageSummary(db) satisfies UsageTotalsResponse));
 
   const holdShown = (): HoldResponse => {
     const hold = activeHold(db);
@@ -1317,6 +1338,7 @@ export function pageApp(
         lead: leadOf(db, id) ?? null,
         slices: listSlices(db, id),
         dismissal: dismissalReason(db, id),
+        ...usageShown(db, id),
       } satisfies TaskDetail);
     } catch (err) {
       if (err instanceof UnknownTaskError) return noSuchTask();
