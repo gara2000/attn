@@ -1099,20 +1099,22 @@ Its message says what happened, then the first line of the question or the reaso
 - `Approval dismissed — <reason>` for an approval that was dismissed.
 - `Merged — <owner>/<repo>#<n>` when a task's pull request is seen merged, by attn or by hand, once for each pull request (off by default).
 - `attn — all quiet`, with how many tasks wait for you, when no agent is running and no Ready task can start, once each time that becomes true after an agent has run (off by default; a daemon that starts with nothing to run sends none, and it is judged on two polls in a row, so the moment between one agent ending and the next starting is not quiet).
+- `attn — 5-hour limit reached`, with the time tasks start again, once when a run reaches a limit of your Claude subscription and attn holds every start (below, in "When a limit is reached"); none when the hold ends.
+  While a hold acts attn is not quiet.
 
 On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default.
 With a tab of the page open in a browser that allows them, that tab shows them instead of `osascript`, and a click opens the task (below).
 Set these where you run `attn start`:
 
 - `attn config set notify.enabled off` sends nothing (`on`, the default, sends).
-- `attn config set notify.events ask,failure` chooses which events notify, from `ask`, `failure`, `dismissal`, `merged` and `quiet`; the default is `ask,failure,dismissal`, and an unknown event is refused.
+- `attn config set notify.events ask,failure` chooses which events notify, from `ask`, `failure`, `dismissal`, `merged`, `quiet` and `hold`; the default is `ask,failure,dismissal,hold`, and an unknown event is refused.
 - `attn config set notify.command <program>` runs your program instead, with two arguments: the title and the message.
 - Each acts at the next notification, with no restart.
 - `ATTN_NOTIFY=off` and `ATTN_NOTIFY_CMD=<program>` replace the stored `notify.enabled` and `notify.command` for the daemon that has them, and `attn config list` says so; an `ATTN_NOTIFY` that is neither `on` nor `off` does nothing.
 
 A `notify.command` also finds these variables in its environment:
 
-- `ATTN_NOTIFY_EVENT`: `ask`, `failure`, `dismissal`, `merged` or `quiet`, or `test` for the Settings screen's test notification.
+- `ATTN_NOTIFY_EVENT`: `ask`, `failure`, `dismissal`, `merged`, `quiet` or `hold`, or `test` for the Settings screen's test notification.
 - `ATTN_NOTIFY_TASK`: the task, `project#number`.
 - `ATTN_NOTIFY_TASK_NAME`: the task's name.
 - `ATTN_NOTIFY_KIND`: `question`, `plan` or `handback` for an ask (an ask passed on by its lead keeps its kind), empty for any other event.
@@ -1582,8 +1584,28 @@ attn reads these from its agents' output: they move only while an agent works.
 - **`reset since last seen`:** the limit's reset time has passed, so it shows 0% until an agent reports it again.
 - **`not seen yet`:** no agent has reported that limit.
 - A limit attn has no name for is shown under Claude Code's own name for it.
+- **Past tasks:** `attn usage --from-logs` gives tasks run before attn recorded usage theirs, from the logs it keeps (`logs/task-<id>.log`).
+  Run it by hand, with the daemon running or stopped: it takes only the sessions with no usage recorded yet, so a second run adds nothing, and it changes no log.
+  It prints the tasks filled, the sessions and rows recorded, and the logs and lines it passed over.
+  A task started before the upgrade and resumed after it has rows from the live recording, so its session is left alone and its earlier turns are not filled: run the command once, right after the upgrade, before held or waiting tasks resume.
+  A result line with no `modelUsage` records nothing.
 
 The Status screen of the page shows the same, with a bar per limit, and follows without a reload.
+
+### When a limit is reached
+
+When an agent's run reaches a limit of your Claude subscription, attn fails no task: it holds every start until the limit resets, and then carries on by itself.
+
+- The task whose run reached it goes back to Ready on its session, with a line in its conversation: `Held: 5-hour limit reached, resumes after 06:00`.
+- Until that time the daemon starts and resumes nothing, whatever `agents.max` says; agents already at work go on, and each that reaches the limit is held the same way.
+- You are told once per hold: one notification (the event `hold`), a line in `attn status` and `attn usage`, at the top of the board and on the Status screen; `attn task show` and the task's page say `Held: 5-hour limit reached, resumes after 06:00` for each Ready task.
+- After the reset time the held tasks resume by themselves, in the usual order, each on its session with a prompt saying it was held; one that reaches the limit again is held again.
+- `attn usage --lift`, or the Lift the hold button on the Status screen, ends the hold at once: the daemon starts tasks at its next poll, and a run that reaches the limit again holds again.
+- The reset time is the one Claude Code gives; when it gives none, attn holds until the latest reset of a rejected limit it knows (`attn usage`), else for an hour.
+- The hold is kept in the store, so it survives a restart of the daemon.
+- A pause you asked for still wins: that task is paused, and the hold stops the others.
+- Every other failure still fails its task at once.
+  An expired login is not recognised yet, and fails as before.
 
 ### What a task consumed
 
@@ -1598,6 +1620,27 @@ Usage: ≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached
 - **in:** the tokens it read fresh, cache writes included.
 - **cached:** the tokens it read from the cache.
 - The daemon records each turn as it ends, from Claude Code's result line; a task with nothing recorded shows no such line.
+- The task's page shows the same line as "Usage" among its details, bringing it up to date as it does for other changes.
+- When more than one model ran, a list under it gives each model's estimate.
+- The cards of the board show no usage.
+
+### What your tasks consumed in total
+
+`attn stats` ends with a section "Usage", whatever period or project it was given: the total of what the agents consumed, then the same per project, per day, per model and per type.
+It has no option of its own: `--project` limits it to that project's tasks, and `--days` does not change it.
+
+```
+Usage (estimated cost, at API prices)
+
+Total: ≈ $10.00 · 152k out · 804k in · 44M cached
+```
+
+- **Every figure is an estimate** (`≈ $`) at API prices, as in `task show`; the tokens stand beside the totals, per project and per day.
+- **Per day:** the machine's local days, the last 14, those with something recorded.
+- **Per type:** the number of tasks with something recorded, the median and the total of a task's estimate, so you can see what a kind of task costs.
+  attn changes nothing by it: the model of a task stays your choice.
+- **Nothing recorded yet:** the section says so.
+- The Status screen of the page shows today's total beside your Claude limits.
 
 ## Licence
 

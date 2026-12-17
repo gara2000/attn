@@ -23,6 +23,11 @@ import {
   leadsToWake,
   recordClaudeUsage,
   recordTurnUsage,
+  activeHold,
+  holdTask,
+  markHoldTold,
+  recordHold,
+  type Hold,
   recordConversationSize,
   leadRenewal,
   recordRenewal,
@@ -121,9 +126,9 @@ import {
 import { startToolEndpoint, type ToolEndpoint } from "./endpoint.js";
 import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatus, reviewThreads } from "./github.js";
 import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, settingsText } from "./confinement.js";
-import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type MessageContent, type Picture, type TurnResult } from "./channel.js";
+import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type LimitReached, type MessageContent, type Picture, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
-import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
+import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, heldLine, holdNotification, holdTime, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import type { NotifyKind } from "./notify.js";
@@ -510,6 +515,19 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     if (pause(id, options)) return;
     if (interruptTask(db, id, options)) say(`Task ${id}: interrupted, will resume`);
   };
+  // Hold every start on the limit a run of task `id` ended on (decision 5 of the Brief of
+  // cost-tracking#119): one hold per limit, told once, when it begins (the event `hold`).
+  const holdOnLimit = (id: number, reached: LimitReached): Hold => {
+    const { hold, created } = recordHold(db, reached);
+    if (created) {
+      say(`Task ${id}: ended on the ${hold.name} limit; no task starts until ${hold.until}`);
+      markHoldTold(db, hold.id);
+      notify(plainNotification({ event: "hold", ...holdNotification(hold), pageUrl: page?.url, screen: "/status" }));
+    } else {
+      say(`Task ${id}: ended on the ${hold.name} limit, already held until ${hold.until}`);
+    }
+    return hold;
+  };
 
   // Where the agent of a task whose directory exists runs: in the task's worktree
   // when its directory is in a git repository, created on the first run that finds
@@ -861,18 +879,26 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         sessionId: task.sessionId!,
         continues,
         // Built once the run's home is made and the PDFs copied into it (run).
+        // A run resumed after a hold on a limit says so first, whichever answer it carries.
         opening: () =>
           resume !== undefined
-            ? resume.answeredBy !== null
-              ? leadAnswerPrompt(resume.question, resume.answer, resume.answeredBy)
-              : withAttachments(task.id, resume.answerId, resume.answer, (answer) => resumePrompt(resume.question, answer))
+            ? joinContents([
+                task.held === "limit" ? HELD_PARAGRAPH : "",
+                resume.answeredBy !== null
+                  ? leadAnswerPrompt(resume.question, resume.answer, resume.answeredBy)
+                  : withAttachments(task.id, resume.answerId, resume.answer, (answer) => resumePrompt(resume.question, answer)),
+              ])
             : !retry
               ? confinement !== undefined
                 ? [...first, CONFINED_LINE, ...(confinement.subdirectory !== undefined ? [subdirectoryLine(confinement.subdirectory)] : [])].join("\n\n")
                 : first.join("\n\n")
               : afterPause
                 ? ""
-                : RETRY_PROMPT,
+                : task.held === "limit"
+                  ? HELD_RESUME_PROMPT
+                  : task.held === "no-ask"
+                    ? NO_ASK_PROMPT
+                    : RETRY_PROMPT,
         // Nothing is being stopped for an urgent one here, and an agent that starts over
         // knows of no pause: both are plain.
         inPrompt: afterPause ? kept.map((m) => ({ ...m, urgent: false, resumes: m.resumes && continues })) : [],
@@ -1234,6 +1260,17 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         // A lead's size, as its last reply read it; a run that gave none keeps the last one known.
         const size = channel.size();
         if (size !== undefined) recordConversationSize(db, task.id, size);
+        // A run that ended on a limit holds every start, whatever becomes of its own task: a
+        // pause asked for or an ask recorded still decides that task's state.
+        const reached = result?.limit;
+        let hold: Hold | undefined;
+        if (reached !== undefined) {
+          try {
+            hold = holdOnLimit(task.id, reached);
+          } catch (err) {
+            say(`Task ${task.id}: could not record the hold on the limit: ${(err as Error).message}`);
+          }
+        }
         if (pause(task.id, { forgetSession: !promptTaken && !continues })) {
           // An answer it never took is handed over again.
           if (resume !== undefined && promptTaken) markDelivered(db, resume.askId);
@@ -1255,12 +1292,22 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           // its renewal, before its prompt was written (`compacting`): then the answer is
           // carried by the next run, which does not renew (`again`) or tries again (a retry).
           const why = reason();
-          if (resume !== undefined && !compacting) markDelivered(db, resume.askId);
           const retry = (resumedWithoutAsk.get(task.id) ?? 0) + 1;
-          // An agent that only forgot to ask is resumed on its session, the task staying
-          // Doing in its place and directory, a few times in a row. Not while stopping,
-          // and not when another process already has the task.
-          if (
+          // Ended on the limit: back to Ready on its session, resumed after the hold with a
+          // prompt saying so. The answer it carried is delivered once the agent took it, being
+          // in the session; one it never took is carried by the next run, with that prompt.
+          // A first start whose prompt was never taken starts again from its description.
+          const held = hold ?? (why === NO_ASK && !agent.asked && !stopping ? activeHold(db) : undefined);
+          if (resume !== undefined && !compacting && (hold === undefined || promptTaken)) markDelivered(db, resume.askId);
+          if (hold !== undefined) {
+            if (!agent.asked && holdTask(db, task.id, heldLine(hold), { forgetSession: !promptTaken && !continues })) {
+              say(`Task ${task.id}: held on the ${hold.name} limit, resumes after ${holdTime(hold.until)}`);
+            }
+          } else if (held !== undefined) {
+            // Stopped without asking while every start is held: resumed after the hold with
+            // NO_ASK_PROMPT, its count of automatic retries starting again.
+            if (holdTask(db, task.id, noAskHeldLine(held))) say(`Task ${task.id}: ${NO_ASK}, resumes after the hold on the ${held.name} limit`);
+          } else if (
             why === NO_ASK &&
             !agent.asked &&
             !stopping &&
@@ -1804,6 +1851,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     }
   }
 
+  // The hold the last poll saw, to say once when it begins and ends in the daemon's log.
+  let heldOn: number | undefined;
   async function poll(): Promise<void> {
     // The limit and keep-awake are read each time: lowering the limit stops no running agent,
     // fewer are started until the count is under it.
@@ -1819,8 +1868,16 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     if (!stopping) tellRunningAgents();
     // Fill the free places. One launch at a time, so two worktrees are never
     // being added to the same repository at once.
+    // While a limit of the subscription is held, nothing starts or resumes, whatever the
+    // limit of agents: those at work go on. Not "nothing to claim": held tasks are no quiet.
+    const hold = activeHold(db);
+    if (hold?.id !== heldOn) {
+      if (hold !== undefined) say(`Holding every start on the ${hold.name} limit until ${hold.until}`);
+      else say("The hold has ended: tasks start again");
+      heldOn = hold?.id;
+    }
     let nothingToClaim = false;
-    while (!stopping && agents.size + settingUp.size < maxAgents) {
+    while (!stopping && hold === undefined && agents.size + settingUp.size < maxAgents) {
       const dirs = [...agents.values()].flatMap((a) => (a.busyDir === undefined ? [] : [a.busyDir]));
       // A task whose agent has not exited yet, answered meanwhile, waits for it.
       const task = claimNextReadyTask(db, { dirs, defaultDir: process.cwd(), running: [...agents.keys(), ...settingUp.keys()] });

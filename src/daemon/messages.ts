@@ -3,6 +3,7 @@
 // lines over the developer's messages; and the reason of a dismissal too long to write inline.
 import { firstLine } from "./notify.js";
 import { attachmentKindName, sizeText, type Attachment } from "../core/index.js";
+import { HELD_LINE_START, NO_ASK_HELD_LINE_START } from "../core/index.js";
 import { commitLink, MAX_REPLY, pullRequestName, REPLY_FOOTER, type ConversationLimit, type LeadEvent, type ToldThread } from "../core/index.js";
 
 /** The line that names an entry's attachments where the entry is given as text: after its body, never showing them. */
@@ -100,6 +101,44 @@ Continue the task with this answer. The same rules apply: the \`ask\` tool is th
 
 // The prompt of a retried run, which resumes the session of a run that failed.
 export const RETRY_PROMPT = `Your previous run on this task was interrupted before you handed it back. Look at what is already done, then continue the task. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
+
+// A time a hold ends, as the developer reads it: the machine's local time, `06:00` on the
+// day of `now`, else with its day (`Fri 18 Dec 06:00`).
+export function holdTime(iso: string, now: Date = new Date()): string {
+  const t = new Date(iso);
+  const hm = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+  if (t.toDateString() === now.toDateString()) return hm;
+  const day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][t.getDay()];
+  const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][t.getMonth()];
+  return `${day} ${t.getDate()} ${month} ${hm}`;
+}
+
+// What a hold is, in the one wording every place shows it (task show, attn status, attn usage,
+// the page): `Held: 5-hour limit reached, resumes after 06:00`.
+export function heldLine(hold: { name: string; until: string }, now: Date = new Date()): string {
+  return `${HELD_LINE_START}${hold.name} limit reached, resumes after ${holdTime(hold.until, now)}`;
+}
+
+// The line attn writes in the conversation of a task whose agent stopped without asking while
+// every start is held: resumed after the hold, with NO_ASK_PROMPT.
+export function noAskHeldLine(hold: { name: string; until: string }, now: Date = new Date()): string {
+  return `${NO_ASK_HELD_LINE_START} (${hold.name} limit reached); attn resumes it after ${holdTime(hold.until, now)}.`;
+}
+
+// The notification of a new hold, told once (the event \`hold\`).
+export function holdNotification(hold: { name: string; until: string }, now: Date = new Date()): { title: string; message: string } {
+  return {
+    title: `attn — ${hold.name} limit reached`,
+    message: `No task starts until ${holdTime(hold.until, now)}; held tasks resume by themselves then.`,
+  };
+}
+
+// The paragraph that opens the prompt of a run resumed after a hold on a limit, before the
+// answer it carries, if any.
+export const HELD_PARAGRAPH = `Your previous run on this task was stopped by the Claude subscription's usage limit, not by anything you did; the limit has reset and attn resumed you.`;
+
+// The prompt of a run resumed after a hold on a limit, carrying no answer.
+export const HELD_RESUME_PROMPT = `${HELD_PARAGRAPH} Look at what is already done, then continue the task where you left off. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
 
 // The prompt of the run attn starts itself when the agent ended its turn without asking.
 export const NO_ASK_PROMPT = `Your turn ended without a call to the \`ask\` tool, so the developer was told nothing and attn resumed you. If the work is not finished, continue it. If you were waiting for something (a background command, a check), wait for it inside your turn. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;

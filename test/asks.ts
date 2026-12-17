@@ -16,8 +16,10 @@ export const ASKS_TABLE = `CREATE TABLE asks (
     delivered_at TEXT
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
+/** Takes a database at the current version back to before step 46, which added the table `holds`, the holds on a limit of the Claude subscription (task 277). */
+export const BEFORE_HOLDS = `DROP TABLE holds; PRAGMA user_version = 45;`;
 /** Takes a database at the current version back to before step 45, which added the table `runs`, what each turn consumed (task 272). */
-export const BEFORE_RUNS = `DROP TABLE runs; PRAGMA user_version = 44;`;
+export const BEFORE_RUNS = `${BEFORE_HOLDS} DROP TABLE runs; PRAGMA user_version = 44;`;
 /** Takes a database at the current version back to before step 44, which added when a reply to a comment was tried (task 266). */
 export const BEFORE_REPLY_TRIED = `${BEFORE_RUNS} ALTER TABLE review_comments DROP COLUMN reply_tried_at; PRAGMA user_version = 43;`;
 /** Takes a database at the current version back to before step 43, which added the comments on the lines and files of pull requests. */

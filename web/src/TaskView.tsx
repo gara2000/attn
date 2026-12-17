@@ -135,6 +135,27 @@ function Details({ task }: { task: TaskDetail }) {
     // The level its agent runs or would start at, as `attn task show` says it.
     { name: "Permissions", value: <span data-field="permissions">{task.permissions}</span> },
     ...(task.branch !== null ? [{ name: "Branch", value: task.branch, mono: true, copy: task.branch }] : []),
+    ...(task.usage !== null
+      ? [
+          {
+            name: "Usage",
+            value: (
+              <div data-field="usage">
+                {task.usage}
+                {task.usageModels.length > 0 && (
+                  <ul aria-label="Usage per model" className="text-slate-600">
+                    {task.usageModels.map((m) => (
+                      <li key={m.model}>
+                        {m.model} {m.estimate}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ),
+          },
+        ]
+      : []),
     { name: "Created", value: <time dateTime={task.createdAt}>{local(task.createdAt)}</time> },
   ];
   const folded: Fact[] = [
@@ -552,6 +573,16 @@ function Callout({ task, now, draft }: { task: TaskDetail; now: number; draft: D
         {dropped && (
           <p className="mt-1 text-amber-900">A task it waits for was dropped, so it will not start: remove that dependency or drop this task.</p>
         )}
+      </div>
+    );
+  }
+  // Held on a limit of the Claude subscription, not by a dependency: a callout of its own.
+  if (task.state === "ready" && task.limitHold !== null) {
+    return (
+      <div data-callout="limit-hold" className={`${CALLOUT} ${stateCallout("ready")} border-dashed text-sm text-sky-950`}>
+        <p data-field="limit-hold" className="break-words">
+          <span className="font-semibold">Held:</span> {task.limitHold.replace(/^Held: /, "")}
+        </p>
       </div>
     );
   }
@@ -1111,7 +1142,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
             <h1 className="font-mono text-xl font-semibold">
               {task.project}#{task.id}
             </h1>
-            <StatePill state={drawn} held={task.state === "ready" && task.heldBy.length > 0} paused={task.situation === "paused"} />
+            <StatePill state={drawn} held={task.state === "ready" && (task.heldBy.length > 0 || task.limitHold !== null)} paused={task.situation === "paused"} />
             {task.leadWaiting && (
               <span data-field="lead-waiting" className="text-sm text-violet-900">
                 leading: waits for its slices

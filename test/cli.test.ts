@@ -129,7 +129,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 45; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 46; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
@@ -1534,6 +1534,20 @@ describe("cli", () => {
       expect(sw({}, "stop").code).toBe(0);
     });
 
+    it("usage --from-logs works beside a running daemon", async () => {
+      expect(sw({}, "start").code).toBe(0);
+      expect(sw({}, "task", "create", "--type", "investigator", "--backlog", "past").code).toBe(0);
+      mkdirSync(join(home, "logs"), { recursive: true });
+      const log = join(home, "logs", "task-1.log");
+      writeFileSync(log, JSON.stringify({ type: "result", subtype: "success", session_id: "s", num_turns: 1, modelUsage: { m: { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4, costUSD: 0.5 } } }) + "\n");
+      const before = readFileSync(log, "utf8");
+      expect(sw({}, "usage", "--from-logs").out).toContain("Filled 1 task: 1 session, 1 row recorded.");
+      expect(sw({}, "task", "show", "1").out).toContain("Usage: ≈ $0.50");
+      expect(sw({}, "usage", "--from-logs").out).toContain("Nothing to add");
+      expect(readFileSync(log, "utf8")).toBe(before);
+      expect(sw({}, "stop").code).toBe(0);
+    });
+
     it("starts in the background, reports its status, and stops", async () => {
       expect(sw({}, "status")).toEqual({ out: `Home: ${home}\nNot running.\nNo open tasks.\n`, err: "", code: 0 });
 
@@ -2636,6 +2650,20 @@ describe("dependencies", () => {
     expect(run("task", "list").out).toBe("default#3  ready    [🕵️ investigator] three\ndefault#4  backlog  [🕵️ investigator] in the backlog\n");
   });
 
+  it("says a Ready task waits for the hold on a limit, and a task held by a dependency only that (task 277)", () => {
+    create("one");
+    create("--backlog", "two");
+    create("--depends-on", "2", "three");
+    sql(`INSERT INTO holds (limit_key, since, until) VALUES ('five_hour', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now','+2 hours'))`);
+    expect(run("task", "show", "1").out.split("\n")).toContainEqual(expect.stringMatching(/^Held: 5-hour limit reached, resumes after .+\.$/));
+    expect(run("task", "show", "2").out).not.toContain("Held");
+    const three = run("task", "show", "3").out;
+    expect(three).toContain("Held: waiting for default#2 to be Done.");
+    expect(three).not.toContain("limit reached");
+    run("usage", "--lift");
+    expect(run("task", "show", "1").out).not.toContain("Held");
+  });
+
   it("shows what a task depends on and what needs it, each with its state", () => {
     addProjectNamed("demo");
     create("--backlog", "--project", "demo", "one");
@@ -2906,12 +2934,44 @@ describe("usage", () => {
     expect(lines[7]).toBe("attn reads these from its agents' output: they move only while an agent works.");
   });
 
+  it("says the hold on a limit above the limits, and in attn status, and --lift ends it (task 277)", () => {
+    sql(`INSERT INTO holds (limit_key, since, until) VALUES ('five_hour', ${t(-5)}, ${t(90)})`);
+    const held = /^Held: 5-hour limit reached, resumes after (\d\d:\d\d|\w{3} \d+ \w{3} \d\d:\d\d) \(since (\d\d:\d\d|\w{3} \d+ \w{3} \d\d:\d\d)\): no task starts until then\. To lift it: attn usage --lift$/;
+    const usage = run("usage");
+    expect(usage).toMatchObject({ code: 0, err: "" });
+    expect(usage.out.split("\n")[0]).toMatch(held);
+    expect(usage.out.split("\n")[2]).toBe("No agent has reported your Claude usage yet.");
+    expect(run("status").out.split("\n").filter((l) => l.startsWith("Held: "))).toEqual([expect.stringMatching(held)]);
+    expect(run("usage", "--lift")).toEqual({ code: 0, err: "", out: "Lifted the hold on the 5-hour limit: tasks start again at the daemon's next poll.\n" });
+    expect(run("usage").out).not.toContain("Held");
+    expect(run("status").out).not.toContain("Held");
+    expect(run("usage", "--lift")).toEqual({ code: 0, err: "", out: "No hold to lift.\n" });
+  });
+
+  it("says nothing of a hold whose reset time has passed", () => {
+    sql(`INSERT INTO holds (limit_key, since, until) VALUES ('five_hour', ${t(-300)}, ${t(-1)})`);
+    expect(run("usage").out).not.toContain("Held");
+  });
+
+  it("--from-logs gives a past task its usage from its log, and says when it adds nothing", () => {
+    expect(run("task", "create", "--type", "investigator", "x").code).toBe(0);
+    mkdirSync(join(home, "logs"), { recursive: true });
+    writeFileSync(
+      join(home, "logs", "task-1.log"),
+      JSON.stringify({ type: "result", subtype: "success", session_id: "s", num_turns: 1, modelUsage: { m: { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4, costUSD: 0.5 } } }) + "\n",
+    );
+    expect(run("usage", "--from-logs").out).toContain("Filled 1 task: 1 session, 1 row recorded.");
+    expect(run("task", "show", "1").out).toContain("Usage: ≈ $0.50");
+    expect(run("usage", "--from-logs").out).toContain("Nothing to add");
+  });
+
   it("takes no argument", () => {
-    expect(run("usage", "now")).toEqual({ code: 1, out: "", err: "Usage: attn usage\n" });
+    expect(run("usage", "now")).toEqual({ code: 1, out: "", err: "Usage: attn usage [--lift | --from-logs]\n" });
   });
 });
 
 describe("stats", () => {
+  const NO_USAGE = "\nUsage (estimated cost, at API prices)\n\nNo usage recorded yet.\n";
   // A time `minutes` from now, as SQL, in the form the store writes.
   const t = (minutes: number) => `strftime('%Y-%m-%dT%H:%M:%fZ','now','${minutes} minutes')`;
   const closeAs = (id: number, state: string, created: number, started: number, closed: number) =>
@@ -2971,7 +3031,7 @@ before kinds            1     2 h     8%     2 h
 Median wait per ask: 30 min. Asks per task: 1.5. Answered by attn, not counted: 1.
 Agent time includes queueing between runs and waiting for CI.
 Waiting on you includes time paused and time Failed before a retry.
-`,
+${NO_USAGE}`,
     });
   });
 
@@ -2993,12 +3053,49 @@ Waiting on you includes time paused and time Failed before a retry.
     expect(run("stats", "--days", "1", "--project", "demo")).toEqual({
       code: 0,
       err: "",
-      out: "No task closed as done in the last day, project demo.\n",
+      out: `No task closed as done in the last day, project demo.\n${NO_USAGE}`,
     });
   });
 
   it("says so when no task was closed", () => {
-    expect(run("stats")).toEqual({ code: 0, err: "", out: "No task closed as done in the last 7 days, all projects.\n" });
+    expect(run("stats")).toEqual({
+      code: 0,
+      err: "",
+      out: "No task closed as done in the last 7 days, all projects.\n\nUsage (estimated cost, at API prices)\n\nNo usage recorded yet.\n",
+    });
+  });
+
+  it("adds a section Usage: totals per project, day, model and type, every figure an estimate", () => {
+    run("project", "add", "demo");
+    run("task", "create", "--type", "investigator", "first");
+    run("task", "create", "--type", "builder", "--project", "demo", "second");
+    run("task", "create", "--type", "builder", "--project", "demo", "third");
+    const row = (task: number, when: string, model: string, cost: number) =>
+      sql(
+        `INSERT INTO runs (task_id, session_id, ended_at, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd)
+         VALUES (${task}, 's${task}', ${when}, '${model}', 1000, 38000, 11000000, 200000, ${cost})`,
+      );
+    row(1, "strftime('%Y-%m-%dT%H:%M:%fZ','now')", "claude-opus-5-5", 3);
+    row(2, "strftime('%Y-%m-%dT%H:%M:%fZ','now')", "claude-haiku-4-5", 1);
+    row(3, "strftime('%Y-%m-%dT%H:%M:%fZ','now','-3 days')", "claude-opus-5-5", 2);
+    row(3, "strftime('%Y-%m-%dT%H:%M:%fZ','now','-40 days')", "claude-opus-5-5", 4);
+    const out = run("stats").out;
+    const usage = out.slice(out.indexOf("Usage (estimated cost, at API prices)"));
+    expect(usage).toContain("Total: ≈ $10.00 · 152k out · 804k in · 44M cached");
+    expect(usage).toMatch(/^demo\s+≈ \$7\.00\s+/m);
+    expect(usage).toMatch(/^default\s+≈ \$3\.00\s+/m);
+    expect(usage).toContain("Day (last 14)");
+    expect(usage.match(/^\d{4}-\d\d-\d\d\s+≈/gm)).toHaveLength(2);
+    expect(usage).toMatch(/^claude-opus-5-5\s+≈ \$9\.00$/m);
+    expect(usage).toMatch(/^claude-haiku-4-5\s+≈ \$1\.00$/m);
+    // builder: two tasks, 1 and 6 dollars: median 3.50, total 7.00; investigator: one task of 3.
+    expect(usage).toMatch(/^builder\s+2\s+≈ \$3\.50\s+≈ \$7\.00$/m);
+    expect(usage).toMatch(/^investigator\s+1\s+≈ \$3\.00\s+≈ \$3\.00$/m);
+    // --project limits the section to that project's tasks.
+    const demo = run("stats", "--project", "demo").out;
+    expect(demo).toContain("Total: ≈ $7.00");
+    expect(demo).not.toMatch(/^default\s+≈/m);
+    expect(demo).not.toContain("investigator");
   });
 
   it.each(["0", "-1", "1.5", "week", ""])("refuses --days %j", (days) => {
@@ -3302,28 +3399,28 @@ describe("config", () => {
   it("lists every option of a level with its value and where it comes from", () => {
     expect(run("config", "list")).toEqual(
       ok(
-        "model                    Claude Code's default  default\n" +
-          "model.builder            the user's model       default\n" +
-          "model.fixer              the user's model       default\n" +
-          "model.investigator       the user's model       default\n" +
-          "model.designer           the user's model       default\n" +
-          "model.lead               the user's model       default\n" +
-          "plan.approval            when-needed            default\n" +
-          "lead.conversation-limit  300000                 default\n" +
-          "agents.max               10                     default\n" +
-          "keep-awake               on                     default\n" +
-          "notify.enabled           on                     default\n" +
-          "notify.events            ask,failure,dismissal  default\n" +
-          "notify.command           the system's notifier  default\n" +
-          "ci.nudges                3                      default\n" +
-          "review.comments          on                     default\n" +
-          "page.conversation-order  newest                 default\n" +
-          "permissions              confined               default\n" +
-          "permissions.hosts        none added             default\n" +
-          "permissions.read         none added             default\n" +
-          "permissions.write        none added             default\n" +
-          "permissions.mcp-servers  none                   default\n" +
-          "task.start               ready                  default\n",
+        "model                    Claude Code's default       default\n" +
+          "model.builder            the user's model            default\n" +
+          "model.fixer              the user's model            default\n" +
+          "model.investigator       the user's model            default\n" +
+          "model.designer           the user's model            default\n" +
+          "model.lead               the user's model            default\n" +
+          "plan.approval            when-needed                 default\n" +
+          "lead.conversation-limit  300000                      default\n" +
+          "agents.max               10                          default\n" +
+          "keep-awake               on                          default\n" +
+          "notify.enabled           on                          default\n" +
+          "notify.events            ask,failure,dismissal,hold  default\n" +
+          "notify.command           the system's notifier       default\n" +
+          "ci.nudges                3                           default\n" +
+          "review.comments          on                          default\n" +
+          "page.conversation-order  newest                      default\n" +
+          "permissions              confined                    default\n" +
+          "permissions.hosts        none added                  default\n" +
+          "permissions.read         none added                  default\n" +
+          "permissions.write        none added                  default\n" +
+          "permissions.mcp-servers  none                        default\n" +
+          "task.start               ready                       default\n",
       ),
     );
     run("project", "add", "demo");
@@ -3334,7 +3431,7 @@ describe("config", () => {
     expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    opus         project demo\nplan.approval            when-needed  default\nlead.conversation-limit  300000       default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
     expect(run("config", "get", "model", "--project", "demo")).toEqual(ok("opus (project demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("sonnet (user)\n"));
-    expect(run("config", "list").out).toContain("model.designer           opus                   user\n");
+    expect(run("config", "list").out).toContain("model.designer           opus                        user\n");
   });
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {

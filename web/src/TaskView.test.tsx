@@ -81,6 +81,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   model: "haiku", modelUsed: "haiku", modelFrom: null,
   permissions: "confined",
   failureReason: null,
+  limitHold: null,
   situation: "question",
   conversation: [
     question(1, { createdAt: ago(60), status: "answered" }),
@@ -92,6 +93,8 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
     { id: 6, title: "Notes", body: "Mine.", writtenBy: "developer", updatedAt: ago(20) },
   ],
   dismissal: null,
+  usage: null,
+  usageModels: [],
   pullRequests: [
     pr(7, "merged"),
     pr(8, "open"),
@@ -135,6 +138,29 @@ const facts = () =>
   Object.fromEntries([...document.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]));
 
 describe("Task", () => {
+  it("shows what the task consumed among its details, and the part of each model when there are several", () => {
+    renderTask(bare({ usage: "≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached", usageModels: [] }));
+    expect(facts().Usage).toBe("≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached");
+    expect(screen.queryByRole("list", { name: "Usage per model" })).toBeNull();
+    cleanup();
+    renderTask(
+      bare({
+        usage: "≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached",
+        usageModels: [
+          { model: "claude-opus-4-7", estimate: "≈ $4.00" },
+          { model: "claude-haiku-4-5", estimate: "≈ $0.69" },
+        ],
+      }),
+    );
+    const items = within(screen.getByRole("list", { name: "Usage per model" })).getAllByRole("listitem");
+    expect(items.map((i) => i.textContent)).toEqual(["claude-opus-4-7 ≈ $4.00", "claude-haiku-4-5 ≈ $0.69"]);
+  });
+
+  it("shows no usage for a task with no row", () => {
+    renderTask(bare());
+    expect(facts()).not.toHaveProperty("Usage");
+  });
+
   const STATES = ["backlog", "ready", "doing", "attention", "failed", "done", "dropped"] as const;
 
   it("shows a bar and a pill of the state's colour, with its name, for each of the seven states", () => {
@@ -425,6 +451,14 @@ describe("the callout", () => {
     expect(within(block).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/tasks/3", "/tasks/4"]);
     expect(block.className).toContain("bg-state-ready-soft");
     expect(block.hasAttribute("data-dropped")).toBe(false);
+  });
+
+  it("says a Ready task waits for the hold on a limit, in a callout of its own (task 277)", () => {
+    renderTask(bare({ state: "ready", limitHold: "Held: 5-hour limit reached, resumes after 06:00" }));
+    expect(callouts()).toEqual(["limit-hold"]);
+    const block = document.querySelector<HTMLElement>("[data-callout=limit-hold]")!;
+    expect(block.querySelector("[data-field=limit-hold]")?.textContent).toBe("Held: 5-hour limit reached, resumes after 06:00");
+    expect(block.className).toContain("bg-sky-50");
   });
 
   it("calls out a dropped task a held one waits for", () => {

@@ -447,3 +447,46 @@ describe("channel", () => {
     channel.release();
   });
 });
+
+// The end of a run on a limit of the subscription, read from the real lines (test/fixtures/limit/; task 277).
+describe("a run that ends on a limit of the subscription", () => {
+  const real = readFileSync(join(import.meta.dirname, "fixtures", "limit", "five-hour.jsonl"), "utf8").split("\n").filter((l) => l !== "");
+
+  it("reads the limit and its reset time from the synthetic reply, and marks the result line", () => {
+    expect(real).toHaveLength(3);
+    expect(readOutputLine(real[0]!)).toMatchObject({ kind: "limits", rejected: { key: "five_hour", resetsAt: 1797397200 } });
+    expect(readOutputLine(real[1]!)).toEqual({ kind: "limitReached", limit: { key: "five_hour", resetsAt: 1797397200 } });
+    const result = readOutputLine(real[2]!);
+    expect(result).toMatchObject({ kind: "result", limit: {}, error: "You've hit your 5-hour limit · resets 6am (Europe/Paris) · out of usage credits" });
+    expect(result?.kind === "result" && result.usage?.models[0]?.model).toBe("claude-opus-5-5");
+  });
+
+  it("ends the turn with the limit the lines before the result gave", async () => {
+    const { results, says } = open();
+    for (const line of real) await says(`${line}\n`);
+    expect(results).toEqual([
+      { error: "You've hit your 5-hour limit · resets 6am (Europe/Paris) · out of usage credits", pending: 0, limit: { key: "five_hour", resetsAt: 1797397200 } },
+    ]);
+  });
+
+  it("takes the rejected rate_limit_event's when there is no synthetic reply, and nothing when neither came", async () => {
+    const one = open();
+    await one.says(`${real[0]}\n${real[2]}\n`);
+    expect(one.results[0]?.limit).toEqual({ key: "five_hour", resetsAt: 1797397200 });
+    const two = open();
+    await two.says(`${real[2]}\n`);
+    expect(two.results[0]?.limit).toEqual({});
+  });
+
+  it("leaves out what cannot be read: a reset time that is no number, a limit that is no name", () => {
+    const line = JSON.parse(real[1]!) as { api_error_params: { rate_limit_info: Record<string, unknown> } };
+    line.api_error_params.rate_limit_info = { resetsAt: "soon", rateLimitType: "" };
+    expect(readOutputLine(JSON.stringify(line))).toEqual({ kind: "limitReached", limit: {} });
+  });
+
+  it("marks no other error ending", async () => {
+    const { results, says } = open();
+    await says(`${JSON.stringify({ type: "result", subtype: "success", is_error: true, api_error_status: 529, api_error: "overloaded", result: "Overloaded" })}\n`);
+    expect(results).toEqual([{ error: "Overloaded", pending: 0 }]);
+  });
+});

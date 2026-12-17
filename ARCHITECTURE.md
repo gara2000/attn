@@ -46,6 +46,13 @@ Core owns:
 - The limits of the Claude subscription (task 216): one row each in `claude_usage`, as the agents' output last gave them (`recordClaudeUsage`), read by `claudeUsage`, which names them (`CLAUDE_LIMITS`) and shows one whose reset time has passed as reset.
 - What each turn of an agent consumed (task 272, S1 of cost-tracking#119): the table `runs`, one row per result line and per model that grew (its task, session, end time, model, input, output, cache-read and cache-write tokens, estimated cost, and the turn's `num_turns` and `duration_ms` on one row only).
   It is written by `recordTurnUsage` as the session's cumulative figures less the rows already recorded for that session and model, read by `taskUsage`, and worded by `usageText`, which every screen showing usage uses.
+  The totals (the store or one project, per project, per local day of the last 14, per model and per type) are `usageSummary`, read by the `Usage` section of `attn stats` and by `GET /api/usage/totals`, whose day's total the Status screen shows beside the Claude limits.
+  The task route (`GET /api/tasks/:id`) carries `usage` and, when more than one model ran, `usageModels`.
+  A second writer, run by hand (`attn usage --from-logs`, task 276): `fillUsageFromLogs` in `src/daemon/usage-logs.ts` reads each `logs/task-<n>.log` through `readLog` in `src/daemon/channel.ts` and calls `recordTurnUsage` for the sessions with no row yet, each turn at the last timestamp read before its result line, else the log file's time.
+  It changes no log and takes nothing from the daemon, so it runs beside one.
+- The holds on a limit of the Claude subscription (task 277, S5 of cost-tracking#119): the table `holds`, one row per hold (the limit's key, since and until when, when it was told, when it was lifted).
+  `recordHold` keeps one acting hold per limit, joined by a later run on the same limit; `activeHold` is the one acting now, resting on its own reset time; `liftHold` ends it by hand.
+  `holdTask` puts a task whose run ended on the limit back to Ready on its session with attn's line, and `heldResumes` tells the next claim it was held (`ClaimedTask.held`), for its prompt.
 - The merge queues, worked out from the approvals on each read, and the first refusal of a merge, remembered on the pull request's row.
   The place of each approved pull request in its queue and, at the head, what it waits for (`pull_requests.merge_wait`, written by the daemon), in the words the page, the card and `task show` all use (`mergeQueuePlaces`, `queuePlaceWords`).
 - The approval of a pull request (ADR 0009): on the pull request's row, the head commit and base branch last seen and the commit approved, with what refuses, withdraws and dismisses it, each a `system` line in the task's conversation.
@@ -81,6 +88,7 @@ The CLI owns:
 - `task watch`, which follows a task's log file and prints its blocks.
 - `stats`, which prints where closed tasks' time went.
 - `usage`, which prints the limits of the Claude subscription as the agents last reported them.
+  It also says the hold on a limit, as `status` does, and `usage --lift` lifts it.
 
 ### Daemon
 
@@ -106,9 +114,14 @@ The daemon owns:
 - Its entry in the user's list of running daemons (`src/daemon/registry.ts`: one file per daemon, outside every store, in `~/.local/state/attn/daemons`).
 - The polling loop.
 - The agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`.
+- The hold at a limit of the Claude subscription (task 277): a run that ends on it (`TurnResult.limit`) records a hold through the core and puts its task back to Ready instead of failing it; the hold's notification (event `hold`) is sent once, when it begins.
+  While a hold acts the poll claims nothing, whatever `agents.max` says, and agents at work go on; after its reset time the held tasks are resumed by the pick, each with `HELD_RESUME_PROMPT` (or `HELD_PARAGRAPH` before the answer it carries).
+  This and `exited without asking` are the only runs resumed without the developer: every other failure fails at once and is retried by the developer alone.
+  A run that ends without asking during a hold is not resumed in place: it goes back to Ready, resumed after the hold with `NO_ASK_PROMPT`.
 - The open channel to each (`src/daemon/channel.ts`, the one module that speaks Claude Code's input protocol: the run's prompt and the developer's context messages written as lines, each stamped handed over when Claude Code echoes it, the interrupt behind which an urgent message is written, or with nothing behind it to pause the task, and the end of the run read from the result line).
   It also reads the size of the conversation from the last reply of the main thread (`readOutputLine`'s `size`, `Channel.size`), which the daemon keeps on a lead's task at the end of each run.
   It also reads the limits of the Claude subscription from each `rate_limit_event` line (`readOutputLine`'s `limits`), which the daemon hands to the core as they come.
+  It also recognises the end of a run on a limit of the subscription (`api_error: "usage_limit_reached"` on the result line), with the limit and its reset time from the synthetic reply or the rejected `rate_limit_event` before it (`TurnResult.limit`).
   It also reads from each result line of a turn what the session consumed so far, per model (`modelUsage`), with the turn's `num_turns` and `duration_ms` (`readOutputLine`'s `usage`, `onUsage`), which the daemon hands to the core's `recordTurnUsage` with the run's session.
   It writes the compaction that renews a lead (`Channel.compact`: the line `/compact <instructions>`, what is sent meanwhile held until its result line, which does not end the turn), and reads how it ended: the sizes of its `compact_boundary` line, or the error of a `<synthetic>` reply when there is none.
   It also owns the arguments of a resumed run (`RESUME_ARGS`, `--system-prompt-snapshot off`), so that a resumed agent reads its routine as it is now, not as its first run had it.
@@ -160,6 +173,7 @@ The daemon owns:
   - the JSON API under `/api`, reading:
     - `status`
     - `usage` (the limits of the Claude subscription, as `attn usage` prints them)
+    - `hold` (the hold acting on a limit, or null)
     - `types`
     - `projects` (`?all=1`: archived ones too)
     - `tasks`
@@ -190,6 +204,7 @@ The daemon owns:
     - `projects/<name>/docs`
     - `docs/<number>/edit`
     - `docs/<number>/delete`
+    - `hold/lift`
   - the event stream
   - the request checks and security headers
   - the database watch behind the stream
@@ -211,6 +226,7 @@ Its actions are `POST`s to the API:
 - making it ready
 - closing it as Done or Dropped
 - retrying it
+- lifting the hold on a limit of the Claude subscription, from the Status screen
 - moving it to another project
 - adding and removing what it depends on
 - adding, editing and deleting a doc
