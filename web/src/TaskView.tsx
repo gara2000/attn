@@ -135,6 +135,27 @@ function Details({ task }: { task: TaskDetail }) {
     // The level its agent runs or would start at, as `attn task show` says it.
     { name: "Permissions", value: <span data-field="permissions">{task.permissions}</span> },
     ...(task.branch !== null ? [{ name: "Branch", value: task.branch, mono: true, copy: task.branch }] : []),
+    ...(task.usage !== null
+      ? [
+          {
+            name: "Usage",
+            value: (
+              <span data-field="usage">
+                {task.usage}
+                {task.usageModels.length > 0 && (
+                  <ul aria-label="Usage per model" className="text-slate-600">
+                    {task.usageModels.map((m) => (
+                      <li key={m.model}>
+                        {m.model} {m.estimate}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </span>
+            ),
+          },
+        ]
+      : []),
     { name: "Created", value: <time dateTime={task.createdAt}>{local(task.createdAt)}</time> },
   ];
   const folded: Fact[] = [

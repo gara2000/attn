@@ -5813,6 +5813,14 @@ export function taskUsage(db: DatabaseSync, taskId: number): UsageTotals | undef
   return { input: row.input, output: row.output, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite, costUsd: roundCost(row.costUsd) };
 }
 
+/** What a task consumed on each model, the costliest first, each with its estimate worded `≈ $1.20`. */
+export function taskUsageByModel(db: DatabaseSync, taskId: number): { model: string; estimate: string }[] {
+  const rows = db
+    .prepare(`SELECT model, SUM(cost_usd) AS costUsd FROM runs WHERE task_id = ? GROUP BY model ORDER BY costUsd DESC, model`)
+    .all(taskId) as unknown as { model: string; costUsd: number }[];
+  return rows.map((r) => ({ model: r.model, estimate: `≈ $${roundCost(r.costUsd).toFixed(2)}` }));
+}
+
 const TOKEN_UNITS: readonly [number, string][] = [
   [1e3, "k"],
   [1e6, "M"],
