@@ -46,6 +46,8 @@ Core owns:
 - The limits of the Claude subscription (task 216): one row each in `claude_usage`, as the agents' output last gave them (`recordClaudeUsage`), read by `claudeUsage`, which names them (`CLAUDE_LIMITS`) and shows one whose reset time has passed as reset.
 - What each turn of an agent consumed (task 272, S1 of cost-tracking#119): the table `runs`, one row per result line and per model that grew (its task, session, end time, model, input, output, cache-read and cache-write tokens, estimated cost, and the turn's `num_turns` and `duration_ms` on one row only).
   It is written by `recordTurnUsage` as the session's cumulative figures less the rows already recorded for that session and model, read by `taskUsage`, and worded by `usageText`, which every screen showing usage uses.
+  A second writer, run by hand (`attn usage --from-logs`, task 276): `fillUsageFromLogs` in `src/daemon/usage-logs.ts` reads each `logs/task-<n>.log` through `readLog` in `src/daemon/channel.ts` and calls `recordTurnUsage` for the sessions with no row yet, each turn at the last timestamp read before its result line, else the log file's time.
+  It changes no log and takes nothing from the daemon, so it runs beside one.
 - The holds on a limit of the Claude subscription (task 277, S5 of cost-tracking#119): the table `holds`, one row per hold (the limit's key, since and until when, when it was told, when it was lifted).
   `recordHold` keeps one acting hold per limit, joined by a later run on the same limit; `activeHold` is the one acting now, resting on its own reset time; `liftHold` ends it by hand.
   `holdTask` puts a task whose run ended on the limit back to Ready on its session with attn's line, and `heldResumes` tells the next claim it was held (`ClaimedTask.held`), for its prompt.
@@ -236,6 +238,7 @@ Its screens:
   A column `With lead`, between Doing and Attention and only when it has a card, holds the tasks whose ask is with their lead; a lead that waits for its slices is drawn in Doing with its count of slices Done; a slice's card names its lead.
 - a task (`/tasks/<number>`, a callout under its heading saying where it stands, its whole conversation and its message box, in the callout or above the conversation, whose hint says what sending will do from the situation the API gives)
   An entry's attachments show under its text (`web/src/Attachments.tsx`): each fetched with the key from `GET /api/attachments/<id>`, served with its stored kind, and shown from a `blob:` address, a picture inline, a PDF opened in a new tab when its link is clicked.
+  On a task's page only, each also has a Download (an `<a download>` on a `blob:` address the page makes), and the rail lists every attachment of the task in two parts, Input (the developer's) and Output (the rest), by `RailAttachments`; the Attention screen has no Download.
   A task page reads its conversation order from the user's settings (`GET /api/settings`, one row per option, with its value, its origin and, for a `choice`, its choices).
   On a slice's page, an answer its lead wrote is headed as the lead's, and a passed-on ask shows the lead's recommendation above it; a lead's page lists its slices with their states (`GET /api/tasks/<number>` gives them as `slices`).
 - Attention (`/attention`, every ask waiting and every paused task, each with the box to answer or resume it)

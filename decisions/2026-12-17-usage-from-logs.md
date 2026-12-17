@@ -1,0 +1,1 @@
+- 2026-12-17 — `attn usage --from-logs` fills `runs` from the logs by hand, only for sessions with no row, each turn at the last timestamp before its result line, else the log file's time (task cost-tracking#276, m9 of the Brief)

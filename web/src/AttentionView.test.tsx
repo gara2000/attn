@@ -268,6 +268,7 @@ describe("the Attention screen", () => {
     expect([...attached.querySelectorAll("[data-attachment]")].map((li) => li.getAttribute("data-attachment"))).toEqual(["7", "8"]);
     expect(within(attached).getByRole("link", { name: "spec.pdf" })).toBeTruthy();
     expect(within(attached).getByText("shot.png: the file is missing")).toBeTruthy();
+    expect(within(item("3-1")).queryByRole("button", { name: /Download/ })).toBeNull();
     const question = within(item("3-1")).getByText("Question of task 3?");
     expect(question.compareDocumentPosition(attached) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(item("4-1")).queryByRole("list", { name: "Attached" })).toBeNull();

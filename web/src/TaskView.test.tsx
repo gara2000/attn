@@ -196,6 +196,18 @@ describe("Task", () => {
     expect(sighting.textContent).toContain("Seen on main abc123.");
   });
 
+  it("has no Attachments section in the rail without an attachment, and only Input with the developer's", () => {
+    const view = renderTask(detail({ conversation: [question(1), yours(2, "ok")] }));
+    expect(document.querySelector("aside [aria-label=Attachments]")).toBeNull();
+    view.unmount();
+    const file = { id: 5, name: "spec.pdf", kind: "application/pdf" as const, size: 1000, missing: false };
+    renderTask(detail({ conversation: [question(1), yours(2, "see", { attachments: [file] })] }));
+    const rail = document.querySelector("aside")!;
+    expect(within(rail as HTMLElement).getByRole("region", { name: "Attachments" })).toBeTruthy();
+    expect(within(rail as HTMLElement).getByRole("list", { name: "Input" })).toBeTruthy();
+    expect(within(rail as HTMLElement).queryByRole("list", { name: "Output" })).toBeNull();
+  });
+
   it("heads the page with the task's name, its state and how long it has been there", () => {
     renderTask(detail({ stateSince: ago(180) }));
     expect(document.querySelector("header h1")?.textContent).toBe("demo#12");
