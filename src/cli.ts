@@ -69,6 +69,12 @@ import {
   claudeUsage,
   taskUsage,
   usageText,
+  usageSummary,
+  USAGE_DAYS,
+  costText,
+  tokensText,
+  type UsageSummary,
+  type UsageTotals,
   type ClaudeLimit,
   type AskKind,
   type FlowStats,
@@ -548,6 +554,19 @@ function statsText(stats: FlowStats): string {
   text += `\n${medianWait}Asks per task: ${perTask}. Answered by attn, not counted: ${stats.automatic}.${stats.byLead > 0 ? ` Answered by a lead, not counted: ${stats.byLead}.` : ""}\n`;
   text += "Agent time includes queueing between runs and waiting for CI.\n";
   text += "Waiting on you includes time paused and time Failed before a retry.\n";
+  return text;
+}
+
+/** The section "Usage" of `attn stats`: the recorded usage in sums, every figure an estimate. */
+function usageSection(u: UsageSummary): string {
+  const head = "Usage (estimated cost, at API prices)\n\n";
+  if (u.empty) return `${head}No usage recorded yet.\n`;
+  const withTokens = (t: UsageTotals): string[] => [costText(t.costUsd), tokensText(t)];
+  let text = `${head}Total: ${costText(u.total.costUsd)} · ${tokensText(u.total)}\n`;
+  text += `\n${table([["Project", "Cost", "Tokens"], ...u.byProject.map((p) => [p.project, ...withTokens(p)])])}`;
+  text += `\n${table([[`Day (last ${USAGE_DAYS})`, "Cost", "Tokens"], ...u.byDay.map((d) => [d.day, ...withTokens(d)])])}`;
+  text += `\n${table([["Model", "Cost"], ...u.byModel.map((m) => [m.model, costText(m.costUsd)])])}`;
+  text += `\n${table([["Type", "Tasks", "Median", "Total"], ...u.byType.map((t) => [t.type, String(t.tasks), costText(t.medianUsd), costText(t.totalUsd)])])}`;
   return text;
 }
 
@@ -2025,7 +2044,9 @@ async function main(argv: string[]): Promise<number> {
     const db = openDatabase();
     try {
       const days = daysOption === undefined ? undefined : Number(daysOption);
-      process.stdout.write(statsText(flowStats(db, { days, project, isAutomatic: isAutomaticAnswer })));
+      process.stdout.write(
+        `${statsText(flowStats(db, { days, project, isAutomatic: isAutomaticAnswer }))}\n${usageSection(usageSummary(db))}`,
+      );
       return 0;
     } catch (err) {
       if (err instanceof UnknownProjectError) {

@@ -5834,11 +5834,95 @@ export function tokenCount(n: number): string {
   return String(Math.round(n));
 }
 
+/** An estimated cost, marked as one: `≈ $4.69`. */
+export function costText(usd: number): string {
+  return `≈ $${usd.toFixed(2)}`;
+}
+
+/** The tokens of a sum of rows: `38k out · 1.2M in · 11M cached`, "in" being input plus cache write and "cached" cache read. */
+export function tokensText(t: UsageTotals): string {
+  return `${tokenCount(t.output)} out · ${tokenCount(t.input + t.cacheWrite)} in · ${tokenCount(t.cacheRead)} cached`;
+}
+
 /**
  * What a task (or any sum of rows of `runs`) consumed, in the one wording used everywhere
- * (m4 of the Brief of cost-tracking#119): `≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached`,
- * where "in" is input plus cache write and "cached" is cache read.
+ * (m4 of the Brief of cost-tracking#119): `≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached`.
  */
 export function usageText(t: UsageTotals): string {
-  return `≈ $${t.costUsd.toFixed(2)} at API prices · ${tokenCount(t.output)} out · ${tokenCount(t.input + t.cacheWrite)} in · ${tokenCount(t.cacheRead)} cached`;
+  return `${costText(t.costUsd)} at API prices · ${tokensText(t)}`;
+}
+
+/** The days `usageSummary` shows, today included (m5). */
+export const USAGE_DAYS = 14;
+
+/** What the recorded usage came to, as `GET /api/usage/totals` and `attn stats` show it; every sum of `runs` is made here. */
+export interface UsageSummary {
+  /** Whether no row is recorded at all. */
+  empty: boolean;
+  total: UsageTotals;
+  /** Today's local day, `YYYY-MM-DD`, and what it came to. */
+  today: { day: string; totals: UsageTotals; text: string };
+  byProject: ({ project: string } & UsageTotals)[];
+  /** The last `USAGE_DAYS` local days that have a row, the latest first. */
+  byDay: ({ day: string } & UsageTotals)[];
+  byModel: ({ model: string } & UsageTotals)[];
+  /** Per type of task: the tasks with a row, the median and the total of a task's estimate. */
+  byType: { type: string; tasks: number; medianUsd: number; totalUsd: number }[];
+}
+
+const localDay = (d: Date): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** Sums of the table `runs`: the store, per project, per local day (last 14), per model and per type. It only reads. */
+export function usageSummary(db: DatabaseSync, now: Date = new Date()): UsageSummary {
+  const sums = `COALESCE(SUM(r.input_tokens), 0) AS input, COALESCE(SUM(r.output_tokens), 0) AS output,
+    COALESCE(SUM(r.cache_read_tokens), 0) AS cacheRead, COALESCE(SUM(r.cache_write_tokens), 0) AS cacheWrite,
+    COALESCE(SUM(r.cost_usd), 0) AS costUsd`;
+  const fix = <T extends UsageTotals>(r: T): T => ({ ...r, costUsd: roundCost(r.costUsd) });
+  const grouped = <K extends string>(key: K, select: string, join: string) =>
+    (
+      db
+        .prepare(`SELECT ${select} AS ${key}, ${sums} FROM runs r ${join} GROUP BY 1 ORDER BY SUM(r.cost_usd) DESC, 1`)
+        .all() as unknown as ({ [P in K]: string } & UsageTotals)[]
+    ).map(fix);
+  const total = fix(
+    db.prepare(`SELECT COUNT(*) AS n, ${sums} FROM runs r`).get() as unknown as { n: number } & UsageTotals,
+  );
+  const first = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (USAGE_DAYS - 1));
+  const days = (
+    db
+      .prepare(
+        `SELECT date(r.ended_at, 'localtime') AS day, ${sums} FROM runs r
+         WHERE date(r.ended_at, 'localtime') >= ? GROUP BY 1 ORDER BY 1 DESC`,
+      )
+      .all(localDay(first)) as unknown as ({ day: string } & UsageTotals)[]
+  ).map(fix);
+  const today = localDay(now);
+  const zero: UsageTotals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0 };
+  const perTask = db
+    .prepare(
+      `SELECT COALESCE(t.type, 'untyped') AS type, SUM(r.cost_usd) AS costUsd FROM runs r
+       JOIN tasks t ON t.id = r.task_id GROUP BY r.task_id`,
+    )
+    .all() as unknown as { type: string; costUsd: number }[];
+  const types = new Map<string, number[]>();
+  for (const t of perTask) types.set(t.type, [...(types.get(t.type) ?? []), roundCost(t.costUsd)]);
+  const todayTotals = days.find((d) => d.day === today) ?? zero;
+  const { n, ...totals } = total;
+  return {
+    empty: n === 0,
+    total: totals,
+    today: { day: today, totals: todayTotals, text: usageText(todayTotals) },
+    byProject: grouped("project", "p.name", "JOIN tasks t ON t.id = r.task_id JOIN projects p ON p.id = t.project_id"),
+    byDay: days,
+    byModel: grouped("model", "r.model", ""),
+    byType: [...types.entries()]
+      .map(([type, costs]) => ({
+        type,
+        tasks: costs.length,
+        medianUsd: roundCost(median(costs)),
+        totalUsd: roundCost(costs.reduce((a, b) => a + b, 0)),
+      }))
+      .sort((a, b) => b.totalUsd - a.totalUsd || a.type.localeCompare(b.type)),
+  };
 }

@@ -2912,6 +2912,7 @@ describe("usage", () => {
 });
 
 describe("stats", () => {
+  const NO_USAGE = "\nUsage (estimated cost, at API prices)\n\nNo usage recorded yet.\n";
   // A time `minutes` from now, as SQL, in the form the store writes.
   const t = (minutes: number) => `strftime('%Y-%m-%dT%H:%M:%fZ','now','${minutes} minutes')`;
   const closeAs = (id: number, state: string, created: number, started: number, closed: number) =>
@@ -2971,7 +2972,7 @@ before kinds            1     2 h     8%     2 h
 Median wait per ask: 30 min. Asks per task: 1.5. Answered by attn, not counted: 1.
 Agent time includes queueing between runs and waiting for CI.
 Waiting on you includes time paused and time Failed before a retry.
-`,
+${NO_USAGE}`,
     });
   });
 
@@ -2993,12 +2994,44 @@ Waiting on you includes time paused and time Failed before a retry.
     expect(run("stats", "--days", "1", "--project", "demo")).toEqual({
       code: 0,
       err: "",
-      out: "No task closed as done in the last day, project demo.\n",
+      out: `No task closed as done in the last day, project demo.\n${NO_USAGE}`,
     });
   });
 
   it("says so when no task was closed", () => {
-    expect(run("stats")).toEqual({ code: 0, err: "", out: "No task closed as done in the last 7 days, all projects.\n" });
+    expect(run("stats")).toEqual({
+      code: 0,
+      err: "",
+      out: "No task closed as done in the last 7 days, all projects.\n\nUsage (estimated cost, at API prices)\n\nNo usage recorded yet.\n",
+    });
+  });
+
+  it("adds a section Usage: totals per project, day, model and type, every figure an estimate", () => {
+    run("project", "add", "demo");
+    run("task", "create", "--type", "investigator", "first");
+    run("task", "create", "--type", "builder", "--project", "demo", "second");
+    run("task", "create", "--type", "builder", "--project", "demo", "third");
+    const row = (task: number, when: string, model: string, cost: number) =>
+      sql(
+        `INSERT INTO runs (task_id, session_id, ended_at, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd)
+         VALUES (${task}, 's${task}', ${when}, '${model}', 1000, 38000, 11000000, 200000, ${cost})`,
+      );
+    row(1, "strftime('%Y-%m-%dT%H:%M:%fZ','now')", "claude-opus-5-5", 3);
+    row(2, "strftime('%Y-%m-%dT%H:%M:%fZ','now')", "claude-haiku-4-5", 1);
+    row(3, "strftime('%Y-%m-%dT%H:%M:%fZ','now','-3 days')", "claude-opus-5-5", 2);
+    row(3, "strftime('%Y-%m-%dT%H:%M:%fZ','now','-40 days')", "claude-opus-5-5", 4);
+    const out = run("stats").out;
+    const usage = out.slice(out.indexOf("Usage (estimated cost, at API prices)"));
+    expect(usage).toContain("Total: ≈ $10.00 · 152k out · 804k in · 44M cached");
+    expect(usage).toMatch(/^demo\s+≈ \$7\.00\s+/m);
+    expect(usage).toMatch(/^default\s+≈ \$3\.00\s+/m);
+    expect(usage).toContain("Day (last 14)");
+    expect(usage.match(/^\d{4}-\d\d-\d\d\s+≈/gm)).toHaveLength(2);
+    expect(usage).toMatch(/^claude-opus-5-5\s+≈ \$9\.00$/m);
+    expect(usage).toMatch(/^claude-haiku-4-5\s+≈ \$1\.00$/m);
+    // builder: two tasks, 1 and 6 dollars: median 3.50, total 7.00; investigator: one task of 3.
+    expect(usage).toMatch(/^builder\s+2\s+≈ \$3\.50\s+≈ \$7\.00$/m);
+    expect(usage).toMatch(/^investigator\s+1\s+≈ \$3\.00\s+≈ \$3\.00$/m);
   });
 
   it.each(["0", "-1", "1.5", "week", ""])("refuses --days %j", (days) => {

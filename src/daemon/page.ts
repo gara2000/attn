@@ -43,6 +43,8 @@ import {
   closeTask,
   countOpenTasks,
   claudeUsage,
+  usageSummary,
+  type UsageSummary,
   type ClaudeLimit,
   approvePullRequest,
   withdrawApproval,
@@ -190,6 +192,9 @@ export interface StatusResponse {
 
 /** `GET /api/usage`: what `attn usage` shows, the limits of the Claude subscription as the agents last reported them. */
 export type UsageResponse = ClaudeLimit[];
+
+/** `GET /api/usage/totals`: the recorded usage in sums (`usageSummary`), whose `today` the Status screen shows. */
+export type UsageTotalsResponse = UsageSummary;
 
 /**
  * One option of `GET /api/settings` (the user's level, or the repository or project the
@@ -1146,6 +1151,7 @@ export function pageApp(
   );
 
   app.get("/api/usage", (c) => c.json(claudeUsage(db) satisfies UsageResponse));
+  app.get("/api/usage/totals", (c) => c.json(usageSummary(db) satisfies UsageTotalsResponse));
 
   /** A task's attachments by entry, each with whether its file is there. */
   const attachmentsOf = (taskId: number) =>

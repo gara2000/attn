@@ -30,6 +30,7 @@ import type {
   RetryRequest,
   StatusResponse,
   UsageResponse,
+  UsageTotalsResponse,
   TaskCard,
   TaskChanged,
   TaskDetail,
@@ -65,6 +66,7 @@ export type {
   ProjectSummary,
   StatusResponse,
   UsageResponse,
+  UsageTotalsResponse,
   TaskCard,
   TaskChanged,
   TaskDetail,
@@ -132,6 +134,12 @@ export const statusQuery = {
 export const usageQuery = {
   queryKey: ["usage"],
   queryFn: () => getJson<UsageResponse>("/api/usage"),
+};
+
+/** What the recorded usage came to; the Status screen shows today's. */
+export const usageTotalsQuery = {
+  queryKey: ["usage-totals"],
+  queryFn: () => getJson<UsageTotalsResponse>("/api/usage/totals"),
 };
 
 /** The projects the board offers: active ones, in the order they were created. */

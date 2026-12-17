@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { createTask, openDatabase, recordTurnUsage, taskUsage, tokenCount, usageText, type ModelUsageSeen } from "../src/core/index.js";
+import { createTask, openDatabase, recordTurnUsage, taskUsage, tokenCount, usageSummary, usageText, type ModelUsageSeen } from "../src/core/index.js";
 import { BEFORE_RUNS } from "./asks.js";
 import { RUN_HOME } from "./run-home.js";
 
@@ -126,5 +126,33 @@ describe("the wording of a total", () => {
     expect([0, 999, 1_000, 1_049, 1_250, 9_949, 9_950, 38_400, 999_499, 999_950, 1_000_000, 1_234_567, 11_000_000, 999_999_999, 2_500_000_000].map(tokenCount)).toEqual([
       "0", "999", "1k", "1k", "1.3k", "9.9k", "10k", "38k", "999k", "1M", "1M", "1.2M", "11M", "1B", "2.5B",
     ]);
+  });
+});
+
+describe("usage summary", () => {
+  const record = (task: number, session: string, when: Date, ...models: ModelUsageSeen[]) => recordTurnUsage(db, task, session, { models }, when);
+
+  it("says it is empty with no row", () => {
+    const u = usageSummary(db);
+    expect(u.empty).toBe(true);
+    expect(u.byDay).toEqual([]);
+    expect(u.today.totals.costUsd).toBe(0);
+  });
+
+  it("sums per project, local day (last 14), model and type; the median and total of a task's estimate", () => {
+    const now = new Date(2026, 11, 17, 15, 0);
+    const day = (back: number) => new Date(2026, 11, 17 - back, 10, 0);
+    record(1, "s1", day(0), model("opus", 10, 1000, 5000, 100, 2));
+    record(1, "s1", day(1), model("opus", 20, 2000, 6000, 100, 3), model("haiku", 1, 10, 0, 0, 0.5));
+    record(2, "s2", day(13), model("haiku", 1, 10, 0, 0, 1));
+    record(2, "s2b", day(14), model("haiku", 1, 10, 0, 0, 7));
+    const u = usageSummary(db, now);
+    expect(u.empty).toBe(false);
+    expect(u.total.costUsd).toBe(11.5);
+    expect(u.today).toEqual({ day: "2026-12-17", totals: expect.objectContaining({ costUsd: 2, output: 1000 }), text: expect.stringMatching(/^≈ \$2\.00 at API prices · 1k out/) });
+    expect(u.byDay.map((d) => [d.day, d.costUsd])).toEqual([["2026-12-17", 2], ["2026-12-16", 1.5], ["2026-12-04", 1]]);
+    expect(u.byModel.map((m) => [m.model, m.costUsd])).toEqual([["haiku", 8.5], ["opus", 3]]);
+    expect(u.byProject.map((p) => [p.project, p.costUsd])).toEqual([["default", 11.5]]);
+    expect(u.byType).toEqual([{ type: "investigator", tasks: 2, medianUsd: 5.75, totalUsd: 11.5 }]);
   });
 });

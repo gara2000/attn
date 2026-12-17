@@ -90,7 +90,8 @@ describe("Usage", () => {
 
 describe("StatusView", () => {
   it("fetches /api/status and /api/usage and shows them", async () => {
-    const fetch = vi.fn(async (url: string) => Response.json(url === "/api/usage" ? usage : status));
+    const totals = { empty: false, today: { day: "2026-12-17", text: "≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached" } };
+    const fetch = vi.fn(async (url: string) => Response.json(url === "/api/usage" ? usage : url === "/api/usage/totals" ? totals : status));
     vi.stubGlobal("fetch", fetch);
     render(
       <QueryClientProvider client={new QueryClient()}>
@@ -102,5 +103,6 @@ describe("StatusView", () => {
     expect(await screen.findByRole("heading", { name: "Claude usage" })).toBeTruthy();
     expect(fetch).toHaveBeenCalledWith("/api/usage", expect.anything());
     expect(screen.getByText("36%")).toBeTruthy();
+    expect(await screen.findByText("Today: ≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached")).toBeTruthy();
   });
 });
