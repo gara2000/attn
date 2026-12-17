@@ -1534,6 +1534,20 @@ describe("cli", () => {
       expect(sw({}, "stop").code).toBe(0);
     });
 
+    it("usage --from-logs works beside a running daemon", async () => {
+      expect(sw({}, "start").code).toBe(0);
+      expect(sw({}, "task", "create", "--type", "investigator", "--backlog", "past").code).toBe(0);
+      mkdirSync(join(home, "logs"), { recursive: true });
+      const log = join(home, "logs", "task-1.log");
+      writeFileSync(log, JSON.stringify({ type: "result", subtype: "success", session_id: "s", num_turns: 1, modelUsage: { m: { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4, costUSD: 0.5 } } }) + "\n");
+      const before = readFileSync(log, "utf8");
+      expect(sw({}, "usage", "--from-logs").out).toContain("Filled 1 task: 1 session, 1 row recorded.");
+      expect(sw({}, "task", "show", "1").out).toContain("Usage: ≈ $0.50");
+      expect(sw({}, "usage", "--from-logs").out).toContain("Nothing to add");
+      expect(readFileSync(log, "utf8")).toBe(before);
+      expect(sw({}, "stop").code).toBe(0);
+    });
+
     it("starts in the background, reports its status, and stops", async () => {
       expect(sw({}, "status")).toEqual({ out: `Home: ${home}\nNot running.\nNo open tasks.\n`, err: "", code: 0 });
 

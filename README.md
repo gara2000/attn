@@ -1585,6 +1585,8 @@ attn reads these from its agents' output: they move only while an agent works.
 - **Past tasks:** `attn usage --from-logs` gives tasks run before attn recorded usage theirs, from the logs it keeps (`logs/task-<id>.log`).
   Run it by hand, with the daemon running or stopped: it takes only the sessions with no usage recorded yet, so a second run adds nothing, and it changes no log.
   It prints the tasks filled, the sessions and rows recorded, and the logs and lines it passed over.
+  A task started before the upgrade and resumed after it has rows from the live recording, so its session is left alone and its earlier turns are not filled: run the command once, right after the upgrade, before held or waiting tasks resume.
+  A result line with no `modelUsage` records nothing.
 
 The Status screen of the page shows the same, with a bar per limit, and follows without a reload.
 
