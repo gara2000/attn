@@ -129,7 +129,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 46; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 47; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
@@ -357,6 +357,7 @@ describe("cli", () => {
     expect(r.out).toMatch(/attn task show <task-id>/);
     expect(r.out).toMatch(/attn task close <task-id> \[--drop\]/);
     expect(r.out).toMatch(/attn task retry <task-id> \[--fresh\]/);
+    expect(r.out).toMatch(/attn task reopen <task-id>/);
     expect(r.out).toMatch(/attn task ready <task-id>/);
     expect(r.out).toMatch(/attn task create \[--backlog \| --ready\]/);
     expect(r.out).toMatch(/attn task list \[--all\]/);
@@ -1350,6 +1351,72 @@ describe("cli", () => {
         });
       },
     );
+  });
+
+  describe("reopen", () => {
+    const rows = (statement: string) => {
+      process.env.ATTN_HOME = home;
+      const db = openDatabase();
+      const found = db.prepare(statement).all();
+      db.close();
+      process.env.ATTN_HOME = RUN_HOME;
+      return found;
+    };
+
+    it("brings a never-started task back to the Backlog, with its line, and names the tasks held again", () => {
+      run("task", "create", "--type", "builder", "--title", "a", "--backlog", "x");
+      run("task", "create", "--type", "builder", "--title", "b", "--depends-on", "1", "y");
+      expect(run("task", "close", "1").code).toBe(0);
+      expect(run("task", "reopen", "1")).toMatchObject({
+        out: "Task 1 is reopened, in the Backlog: its agent never ran. Release it with attn task ready 1.\nHeld again until it is Done:\n  default#2 b\n",
+        err: "",
+        code: 0,
+      });
+      const show = run("task", "show", "1").out;
+      expect(show).toMatch(/^Task default#1 · backlog · /);
+      expect(show).toMatch(/Closed as Done by you\n[\s\S]*Reopened by you\n/);
+      expect(rows("SELECT reopened_at IS NOT NULL AS set_ FROM tasks WHERE id = 1")).toEqual([{ set_: 1 }]);
+    });
+
+    it("brings a task closed on its ask back in attention on it, in ask list", () => {
+      run("task", "create", "--type", "investigator", "x");
+      ask("Tabs or spaces?");
+      expect(run("task", "close", "1", "--drop").code).toBe(0);
+      expect(run("ask", "list").out).not.toContain("Tabs or spaces?");
+      expect(run("task", "reopen", "1")).toMatchObject({
+        out: "Task 1 is reopened, in attention on ask 1-1: answer it with attn task tell 1 to resume its session.\n",
+        code: 0,
+      });
+      expect(run("ask", "list").out).toContain("Tabs or spaces?");
+    });
+
+    it("brings a task with a session and no open ask back paused", () => {
+      run("task", "create", "--type", "investigator", "x");
+      ask("Tabs or spaces?");
+      expect(run("task", "tell", "1", "spaces").code).toBe(0);
+      rows("UPDATE tasks SET state = 'attention' WHERE id = 1 RETURNING id");
+      expect(run("task", "close", "1").code).toBe(0);
+      expect(run("task", "reopen", "1")).toMatchObject({
+        out: "Task 1 is reopened, paused: write to it with attn task tell 1 to resume its session.\n",
+        code: 0,
+      });
+      expect(run("ask", "list").out).toContain("Paused by you");
+    });
+
+    it("refuses a task that is not closed, and an unknown one, changing nothing", () => {
+      run("task", "create", "--type", "builder", "--backlog", "x");
+      expect(run("task", "reopen", "1")).toMatchObject({
+        out: "",
+        err: "Task 1 is in backlog, not closed; only a Done or Dropped task can be reopened.\n",
+        code: 1,
+      });
+      expect(rows("SELECT count(*) AS n FROM messages")).toEqual([{ n: 0 }]);
+      expect(run("task", "reopen", "99")).toMatchObject({ out: "", err: "Task 99 does not exist.\n", code: 1 });
+    });
+
+    it.each([[[]], [["abc"]], [["0"]], [["1", "2"]]])("prints the command's usage for %j", (args) => {
+      expect(run("task", "reopen", ...args)).toMatchObject({ out: "", err: "Usage: attn task reopen <task-id>\n", code: 1 });
+    });
   });
 
   describe("backlog and ready", () => {

@@ -109,6 +109,8 @@ import { removeEntry, writeEntry } from "./registry.js";
 import {
   addDetachedWorktree,
   addWorktree,
+  addWorktreeOnBranch,
+  branchExists,
   baseRef,
   branchBaseRef,
   deleteBranch,
@@ -558,19 +560,26 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       }
       worktree = join(home, "worktrees", `task-${task.id}`);
       branch = type?.worktree === "detached" ? null : `attn/task-${task.id}`;
+      // A reopened task's own branch, still recorded because its delete failed after the
+      // close, carries its work: the worktree is added on it, and it is never deleted here.
+      let kept = false;
       try {
         mkdirSync(join(home, "worktrees"), { recursive: true });
+        kept = branch !== null && task.branch === branch && (await branchExists(repo.root, branch));
         // Left by a daemon that ended during its set-up: never recorded, so no agent used it.
-        if (isDirectory(worktree)) await discardWorktree(repo.root, worktree, branch);
-        const base = await startingPoint(task, repo.root);
-        if (branch === null) await addDetachedWorktree(repo.root, worktree, base);
-        else await addWorktree(repo.root, worktree, branch, base);
+        if (isDirectory(worktree)) await discardWorktree(repo.root, worktree, kept ? null : branch);
+        if (kept) await addWorktreeOnBranch(repo.root, worktree, branch!);
+        else {
+          const base = await startingPoint(task, repo.root);
+          if (branch === null) await addDetachedWorktree(repo.root, worktree, base);
+          else await addWorktree(repo.root, worktree, branch, base);
+        }
       } catch (err) {
         fail(task.id, `could not create worktree: ${(err as Error).message}`);
         return undefined;
       }
       const command = task.repository === null ? null : (settingValue(db, "worktree.setup", { task }).value as string | null);
-      if (command !== null) setup = { command, root: repo.root, worktree, branch };
+      if (command !== null) setup = { command, root: repo.root, worktree, branch, newBranch: !kept };
       else recordWorktree(db, task.id, worktree, branch);
     } else if (!isDirectory(worktree)) {
       fail(task.id, `worktree not found: ${worktree}`);
@@ -580,7 +589,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // A task created in a subdirectory of the repository starts in the same one.
     const cwd = join(worktree, repo?.prefix ?? "");
     if (!isDirectory(cwd)) {
-      if (setup !== undefined) await discardWorktree(setup.root, setup.worktree, setup.branch).catch(() => undefined);
+      if (setup !== undefined) await discardWorktree(setup.root, setup.worktree, setup.newBranch ? setup.branch : null).catch(() => undefined);
       fail(task.id, `working directory not found: ${cwd}`);
       return undefined;
     }
@@ -594,6 +603,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     root: string;
     worktree: string;
     branch: string | null;
+    /** Whether attn made the branch for this worktree; false for a reopened task's kept branch, never deleted. */
+    newBranch: boolean;
   }
 
   // A worktree attn has just made and no agent has used, removed with its new branch.
@@ -631,7 +642,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       say(`Task ${task.id}: set-up command succeeded`);
       return true;
     }
-    await discardWorktree(setup.root, setup.worktree, setup.branch);
+    await discardWorktree(setup.root, setup.worktree, setup.newBranch ? setup.branch : null);
     if (result.stopped) interrupt(task.id, { forgetSession: true });
     else fail(task.id, setupFailed(setup.command, result), { forgetSession: true });
     return false;

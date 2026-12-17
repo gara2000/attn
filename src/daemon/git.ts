@@ -135,6 +135,20 @@ export async function addWorktree(
   await git(root, ["worktree", "add", "--quiet", "-b", branch, path, base]);
 }
 
+/** Whether the repository at `root` has the local branch `branch`. */
+export async function branchExists(root: string, branch: string): Promise<boolean> {
+  return resolves(root, `refs/heads/${branch}`);
+}
+
+/**
+ * Add a worktree at `path` on the existing branch `branch`: for a reopened task whose
+ * branch was kept when its worktree was removed (M5 of the Brief of task-reopen#295).
+ * Throws GitError.
+ */
+export async function addWorktreeOnBranch(root: string, path: string, branch: string): Promise<void> {
+  await git(root, ["worktree", "add", "--quiet", path, branch]);
+}
+
 /**
  * Add a worktree at `path` at `base`, detached: no branch is created. For a task
  * that hands back a doc and never commits. Throws GitError.
