@@ -678,6 +678,12 @@ An agent can attach pictures and PDFs too, to its ask (a hand-back included) or 
 It names files inside its worktree or the task's directory, and attn copies them into `$ATTN_HOME/attachments/` with the entry; the same kinds and limits apply, and a file outside that directory (through `..` or a link too) is refused.
 They show under the entry in the task's conversation, and under the question on the Attention screen.
 
+On a task's page, the rail has a section **Attachments** listing every picture and PDF of its conversation, in two parts: **Input**, what you attached, and **Output**, what the agent attached to its asks and notes.
+A part with nothing is left out, and a task with no attachment has no section.
+Each item says its name, kind and size, newest first; a picture has a small preview, and a click opens the file in a new tab.
+**Download** beside an item, and beside each attachment in the conversation, saves the file under its own name.
+A file gone from the disk is listed as missing, with no preview and no download.
+
 ### Answering from the page
 
 **Attention** in the header opens the queue (`http://127.0.0.1:4747/attention`): every ask waiting for you and every task you paused, oldest first, across all projects.

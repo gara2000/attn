@@ -7,7 +7,7 @@ import { AddDependency, DependsOn, NeededBy, TaskLink } from "./Dependencies.js"
 import { AskKindBadge, BUTTON, Dismissal, MessageBox, PLAIN } from "./MessageBox.js";
 import { DocLink, DocViewer } from "./DocViewer.js";
 import { Markdown } from "./Markdown.js";
-import { Attachments } from "./Attachments.js";
+import { Attachments, RailAttachments } from "./Attachments.js";
 import { StatePill, stateBar, stateCallout } from "./stateColour.js";
 import { PriorityMark } from "./PriorityMark.js";
 import { actionsFor, DirForm, ModelForm, MoveForm, priorityChangeable, PriorityForm, RailActions, TypeForm, useOtherProjects } from "./TaskActions.js";
@@ -231,7 +231,7 @@ function QuestionText({ message, now }: { message: Kind<"question">; now: number
         <Ago iso={message.createdAt} now={now} />
       </div>
       <Markdown text={message.text} />
-      <Attachments attachments={message.attachments} />
+      <Attachments attachments={message.attachments} download />
     </>
   );
 }
@@ -377,7 +377,7 @@ function Yours({ message, now }: { message: Kind<"developer">; now: number }) {
         <HandedOver message={message} />
       </div>
       <Markdown text={message.text} />
-      <Attachments attachments={message.attachments} />
+      <Attachments attachments={message.attachments} download />
     </li>
   );
 }
@@ -404,7 +404,7 @@ function Note({ message, now }: { message: Kind<"note">; now: number }) {
         <Ago iso={message.createdAt} now={now} />
       </div>
       <Markdown text={message.text} />
-      <Attachments attachments={message.attachments} />
+      <Attachments attachments={message.attachments} download />
     </li>
   );
 }
@@ -1060,7 +1060,7 @@ function Slices({ slices }: { slices: TaskDetail["slices"] }) {
 
 /**
  * Everything about one task, in two columns on a wide window: the main column (heading, description,
- * conversation) and a rail that stays in view (actions, details, dependencies, pull requests, docs).
+ * conversation) and a rail that stays in view (actions, details, dependencies, pull requests, docs, attachments, slices).
  * Below 1024px the rail comes above the main column, its details folded in one `<details>`.
  */
 export function Task({ task, now }: { task: TaskDetail; now: number }) {
@@ -1086,6 +1086,11 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
       {task.docs.length > 0 && (
         <Section title="Docs">
           <Docs task={task} now={now} />
+        </Section>
+      )}
+      {task.conversation.some((m) => m.attachments.length > 0) && (
+        <Section title="Attachments">
+          <RailAttachments messages={task.conversation} />
         </Section>
       )}
       {task.slices.length > 0 && (
