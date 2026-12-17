@@ -1357,6 +1357,7 @@ describe("tool endpoint", () => {
       expect(done.isError).toBeFalsy();
       expect(text(done)).toBe("Closed task demo#2 as Done. The developer has not been told, so mention it in your ask.");
       expect(getTask(db, 2).state).toBe("done");
+      expect(listConversation(db, 2).map((m) => m.body)).toEqual(["Closed as Done by demo#1"]);
       const dropped = await client.callTool({ name: "close_task", arguments: { task: 4, drop: true } });
       expect(text(dropped)).toBe(taskClosedReply(getTask(db, 4)));
       expect(text(dropped)).toMatch(/as Dropped/);

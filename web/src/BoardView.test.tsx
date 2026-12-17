@@ -85,8 +85,9 @@ describe("Board", () => {
     for (const state of states) {
       const column = document.querySelector(`section[data-state="${state}"]`)!;
       const dot = column.querySelector(`h2 [data-state-dot="${state}"]`)!;
-      const colour = dot.className.match(/bg-(\w+)-/)![1];
-      expect(column.querySelector("li")!.className).toContain(`border-l-${colour}-`);
+      const colour = dot.className.match(/bg-state-(\w+)/)![1];
+      expect(colour).toBe(state);
+      expect(column.querySelector("li")!.className).toContain(`border-l-state-${colour}`);
     }
   });
 

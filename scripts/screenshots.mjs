@@ -1,0 +1,306 @@
+#!/usr/bin/env node
+// `npm run screenshots [-- <directory>]`: pictures of every screen of the page, in light and in dark,
+// 1440 pixels wide, on the same sample data each time, for a change of look shown before it is made.
+// It starts a daemon of its own from dist/ (`npm run build` first) with the fake agent, in a throwaway
+// home, fills it with sample data through the CLI (tasks in each state, an open ask, a long description,
+// a doc, two projects; at least two tasks in each state), saves one PNG per screen and scheme into the directory (default `screenshots/`,
+// ignored by git), names it, and stops its daemon. Not part of `npm test` or `npm run verify`.
+// It also measures, on each picture, the contrast of every visible text with its background and names
+// each text below WCAG AA (4.5:1, 3:1 for large text; disabled controls are exempt).
+import { chromium } from "@playwright/test";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { PAGE_KEY_HEADER } from "../dist/daemon/control.js";
+import { SETTING_VARIABLES } from "../dist/core/settings.js";
+
+const ROOT = join(import.meta.dirname, "..");
+const CLI = join(ROOT, "dist", "cli.js");
+const OUT = resolve(process.argv[2] ?? join(ROOT, "screenshots"));
+const KEY = "screenshots-page-key-0123456789abcdefghijklmnopqrst";
+const WIDTH = 1440;
+const HEIGHT = 900;
+
+if (!existsSync(join(ROOT, "dist", "web", "index.html"))) {
+  console.error("Run npm run build first.");
+  process.exit(1);
+}
+
+/**
+ * Runs in the page: each visible text below WCAG AA, with its contrast. Colours are read through a canvas,
+ * whatever their notation, and a background is the ancestors' colours laid over each other (images and
+ * gradients are not seen).
+ */
+function lowContrast() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const rgba = (colour) => {
+    ctx.clearRect(0, 0, 1, 1);
+    ctx.fillStyle = "#000";
+    ctx.fillStyle = colour;
+    ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+    return [r, g, b, a / 255];
+  };
+  const over = (top, under) => {
+    const a = top[3];
+    return [0, 1, 2].map((i) => top[i] * a + under[i] * (1 - a)).concat(1);
+  };
+  const luminance = ([r, g, b]) => {
+    const c = [r, g, b].map((v) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  };
+  const background = (el) => {
+    const layers = [];
+    for (let e = el; e; e = e.parentElement) layers.push(rgba(getComputedStyle(e).backgroundColor));
+    return layers.reverse().reduce((under, top) => over(top, under), [255, 255, 255, 1]);
+  };
+  const found = [];
+  for (const el of document.querySelectorAll("body *")) {
+    const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim() !== "");
+    if (!own || el.closest(":disabled, [aria-disabled=true], option, select") || el.getClientRects().length === 0) continue;
+    const style = getComputedStyle(el);
+    if (style.visibility === "hidden") continue;
+    const bg = background(el);
+    const fg = over(rgba(style.color), bg);
+    const [l1, l2] = [luminance(fg), luminance(bg)].sort((x, y) => y - x);
+    const ratio = (l1 + 0.05) / (l2 + 0.05);
+    const size = parseFloat(style.fontSize);
+    const large = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
+    if (ratio < (large ? 3 : 4.5)) found.push(`${ratio.toFixed(2)}:1 "${el.textContent.trim().slice(0, 50)}"`);
+  }
+  return found;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function freePort() {
+  const server = createServer();
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address();
+  await new Promise((r) => server.close(r));
+  return port;
+}
+async function until(what, check, timeoutMs = 60_000) {
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(200);
+  }
+}
+
+// The fake agent's runs, in the order the tasks are made Ready below, one at a time.
+const RUNS = [
+  // An open plan ask with decisions; it files a triage task on the way.
+  {
+    ask: "Plan: restyle the board's columns.\n\nThe columns keep their order; each card gains its type and priority marks.\nRead the doc **Plan** before answering.",
+    askKind: "plan",
+    decisions: [
+      { title: "Card density", options: [{ label: "Compact", detail: "Two lines per card" }, { label: "Roomy" }], recommended: 1 },
+    ],
+    notes: ["Read the Brief; starting with the board."],
+    calls: [{ name: "file_triage", arguments: { title: "The doc list scrolls past its header", description: "Seen on the Docs screen with many docs.", type: "fixer" } }],
+  },
+  // A question without kind.
+  { ask: "Which port should the dev server use when 4747 is taken?" },
+  // Two runs that fail.
+  { exit: 1 },
+  { exit: 1 },
+  // Three that keep working: two stay Doing, one is paused.
+  { sleepMs: 3_600_000 },
+  { sleepMs: 3_600_000 },
+  { sleepMs: 3_600_000 },
+];
+
+const LONG = [
+  "Give the page a theme in light and dark, following the system's setting.",
+  "",
+  "## What to build",
+  "",
+  "- The theme as Tailwind variables in `web/src/index.css`.",
+  "- The header, the navigation and the shared marks on it.",
+  "- A script that takes pictures of every screen.",
+  "",
+  "## Why",
+  "",
+  "Today every screen names Tailwind's default slate colours inline, so a change of look means going over every file. ".repeat(3),
+  "",
+  "> Nothing is loaded from another host: the content security policy holds.",
+  "",
+  "| Screen | Slice |",
+  "| --- | --- |",
+  "| Board | 2 |",
+  "| Attention | 3 |",
+  "",
+  "```",
+  "1 Theme ─▶ 2 Board ─▶ 3 Attention",
+  "```",
+].join("\n");
+
+const DOC = [
+  "# Brief",
+  "",
+  "The page works but looks unstyled. This doc says what changes, for whom, and what stays.",
+  "",
+  "## Outcome",
+  "",
+  "1. One theme, in light and in dark.",
+  "2. Each screen redesigned on it, one at a time.",
+  "",
+  "Read [the architecture](https://example.invalid) first; run `npm run verify` before review.",
+].join("\n");
+
+async function main() {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "attn-screenshots-")));
+  const work = join(home, "work");
+  mkdirSync(work);
+  const git = (...args) => spawnSync("git", args, { cwd: work, encoding: "utf8" });
+  git("init", "-q", "-b", "main");
+  git("-c", "user.name=Attn", "-c", "user.email=attn@example.invalid", "commit", "-q", "--allow-empty", "-m", "init");
+  writeFileSync(join(home, "page.key"), KEY + "\n", { mode: 0o600 });
+  const env = { ...process.env };
+  for (const name of SETTING_VARIABLES) delete env[name];
+  Object.assign(env, {
+    ATTN_HOME: home,
+    ATTN_DAEMONS_DIR: join(home, "daemons"),
+    ATTN_PORT: String(await freePort()),
+    ATTN_CLAUDE_BIN: join(ROOT, "test", "fixtures", "fake-agent.mjs"),
+    ATTN_GH_BIN: join(ROOT, "test", "fixtures", "fake-gh.mjs"),
+    ATTN_NOTIFY: "off",
+    ATTN_KEEP_AWAKE: "off",
+    FAKE_AGENT_RECORD: join(home, "agent-record.jsonl"),
+    FAKE_AGENT_RUNS: JSON.stringify(RUNS),
+  });
+  const cli = (...args) => {
+    const r = spawnSync(process.execPath, [CLI, ...args], { cwd: work, env, encoding: "utf8" });
+    if (r.status !== 0) throw new Error(`attn ${args.join(" ")}: ${r.stderr}`);
+    return r.stdout;
+  };
+  const daemon = spawn(process.execPath, [CLI, "daemon", "--skip-checks"], { cwd: work, env, stdio: "ignore" });
+  let browser;
+  try {
+    await until("the daemon", () => existsSync(join(home, "daemon.json")));
+    const { pageUrl } = JSON.parse(readFileSync(join(home, "daemon.json"), "utf8"));
+    const base = new URL(pageUrl).origin;
+    const api = async (path) => (await fetch(base + path, { headers: { [PAGE_KEY_HEADER]: KEY } })).json();
+    const state = async (id) => (await api(`/api/tasks/${id}`)).state;
+
+    const create = (description, ...flags) => Number(/(\d+)/.exec(cli("task", "create", "--backlog", ...(flags.includes("--project") ? [] : ["--project", "attn"]), ...flags, description))[1]);
+    const run = async (id, settled) => {
+      cli("task", "ready", String(id));
+      await until(`task ${id} to settle`, async () => settled(await state(id)));
+    };
+
+    cli("project", "add", "attn");
+    cli("project", "add", "website");
+    // The runs, in RUNS' order.
+    const plan = create(LONG, "--type", "builder", "--title", "Theme: light and dark, the header and the shared marks", "--priority", "high");
+    await run(plan, (s) => s === "attention");
+    const question = create("Run the dev server beside the daemon.", "--type", "investigator", "--title", "Dev server port");
+    await run(question, (s) => s === "attention");
+    const failing = create("Import the old store's settings.", "--type", "fixer", "--title", "Import old settings", "--priority", "highest");
+    await run(failing, (s) => s === "failed");
+    const failing2 = create("Read the repository's name from a remote with no .git suffix.", "--type", "fixer", "--title", "Remote name without .git");
+    await run(failing2, (s) => s === "failed");
+    const doing = create("Measure how long the board takes to load with 500 tasks.", "--type", "investigator", "--title", "Board load time");
+    await run(doing, (s) => s === "doing");
+    const doing2 = create("Find why the event stream reconnects every minute.", "--type", "investigator", "--title", "Event stream reconnects", "--priority", "high");
+    await run(doing2, (s) => s === "doing");
+    const paused = create("Compare two ways of storing attachments.", "--type", "designer", "--title", "Attachment storage", "--priority", "low");
+    await run(paused, (s) => s === "doing");
+    cli("task", "pause", String(paused));
+    // Ready and held, by a dependency still open.
+    const held = create("Restyle the Attention screen.", "--type", "builder", "--title", "Attention in the new theme", "--depends-on", String(plan));
+    cli("task", "ready", String(held));
+    const held2 = create("Restyle the Task page.", "--type", "builder", "--title", "Task page in the new theme", "--depends-on", String(held));
+    cli("task", "ready", String(held2));
+    // The Backlog, in both projects.
+    create("Restyle the Docs screen.", "--type", "builder", "--title", "Docs in the new theme", "--priority", "lowest");
+    create("Restyle the Settings screen.", "--type", "builder", "--title", "Settings in the new theme");
+    create("A landing page for the project.", "--type", "builder", "--project", "website", "--title", "Landing page");
+    create("Pick a font for the website.", "--type", "designer", "--project", "website", "--title", "Website typography", "--priority", "high");
+    // Closed: two Done, two Dropped.
+    for (const [title, drop] of [["Rename switch to attn", false], ["Self-host the fonts", false], ["A sidebar navigation", true], ["A switch for dark mode", true]]) {
+      const id = create(`${title}.`, "--type", "builder", "--title", title);
+      cli("task", "close", String(id), ...(drop ? ["--drop"] : []));
+    }
+    // A doc of the project, and one of the plan's task.
+    const docFile = join(home, "doc.md");
+    writeFileSync(docFile, DOC);
+    cli("doc", "add", "--title", "Brief", "--project", "attn", "--folder", "design", "--file", docFile);
+    cli("doc", "add", "--title", "Plan", "--task", String(plan), "--file", docFile);
+    const docId = Number(/(\d+)/.exec(cli("doc", "list", "--project", "attn"))[1]);
+
+    const screens = [
+      ["board", "/"],
+      ["board-closed", "/?closed=1"],
+      ["attention", "/attention"],
+      ["task", `/tasks/${plan}`],
+      ["task-failed", `/tasks/${failing}`],
+      ["docs", "/docs"],
+      ["doc", `/docs/${docId}`],
+      ["doc-new", "/docs/new"],
+      ["projects", "/projects"],
+      ["status", "/status"],
+      ["settings", "/settings"],
+      ["not-found", "/no-such-page"],
+    ];
+    mkdirSync(OUT, { recursive: true });
+    browser = await chromium.launch();
+    const lows = [];
+    for (const scheme of ["light", "dark"]) {
+      const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme, extraHTTPHeaders: { [PAGE_KEY_HEADER]: KEY } });
+      const page = await context.newPage();
+      for (const [name, path] of screens) {
+        await page.goto(base + path);
+        await page.waitForLoadState("networkidle").catch(() => {});
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: join(OUT, `${name}-${scheme}.png`), fullPage: true });
+        for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme}: ${low}`);
+        // A screen wider than the window (the board with its closed columns) is also taken scrolled to its right end.
+        const scrolled = await page.evaluate(() => {
+          let any = false;
+          for (const el of document.querySelectorAll("body *")) {
+            if (el.scrollWidth > el.clientWidth + 1 && ["auto", "scroll"].includes(getComputedStyle(el).overflowX)) {
+              el.scrollLeft = el.scrollWidth;
+              any = true;
+            }
+          }
+          return any;
+        });
+        if (scrolled) {
+          await page.waitForTimeout(200);
+          await page.screenshot({ path: join(OUT, `${name}-end-${scheme}.png`), fullPage: true });
+        }
+      }
+      await context.close();
+      // The screen of a browser without the key.
+      const locked = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme });
+      const lockedPage = await locked.newPage();
+      await lockedPage.goto(base + "/");
+      await lockedPage.locator('[data-screen="locked"]').waitFor();
+      await lockedPage.screenshot({ path: join(OUT, `locked-${scheme}.png`), fullPage: true });
+      for (const low of await lockedPage.evaluate(lowContrast)) lows.push(`locked-${scheme}: ${low}`);
+      await locked.close();
+    }
+    console.log(`Pictures of ${screens.length + 1} screens, light and dark, in ${OUT}`);
+    console.log(lows.length === 0 ? "Every text meets WCAG AA contrast." : `Texts below WCAG AA contrast:\n${lows.join("\n")}`);
+  } finally {
+    await browser?.close();
+    daemon.kill("SIGTERM");
+    await until("the daemon to stop", () => daemon.exitCode !== null || daemon.signalCode !== null, 20_000).catch(() => daemon.kill("SIGKILL"));
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

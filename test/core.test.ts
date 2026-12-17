@@ -2427,6 +2427,29 @@ describe("projects", () => {
     db.close();
   });
 
+  it("writes a system line in the conversation for each close, saying by whom", () => {
+    const db = openDatabase();
+    const dir = mkdtempSync(join(tmpdir(), "attn-lead-"));
+    const lead = createTask(db, "lead it", dir, "lead", undefined, "ready").id;
+    claimNextReadyTask(db);
+    const slice = createTaskForAgent(db, lead, { title: "slice", description: "s", type: "investigator" }).id;
+    const other = createTask(db, "other", dir, "investigator", undefined, "backlog").id;
+    const merged = createTask(db, "merged", dir, "investigator", undefined, "backlog").id;
+    const dropped = createTask(db, "dropped", dir, "investigator", undefined, "backlog").id;
+    const lines = (id: number) => listConversation(db, id).map((m) => [m.kind, m.body]);
+    closeTaskForAgent(db, lead, slice, "done");
+    expect(lines(slice)).toEqual([["system", "Closed as Done by its lead default#1"]]);
+    closeTaskForAgent(db, lead, other, "dropped");
+    expect(lines(other)).toEqual([["system", "Closed as Dropped by default#1"]]);
+    closeTask(db, merged, "done", { merged: true });
+    expect(lines(merged)).toEqual([["system", "Closed as Done: pull request merged"]]);
+    closeTask(db, dropped, "dropped");
+    expect(lines(dropped)).toEqual([["system", "Closed as Dropped by you"]]);
+    expect(() => closeTask(db, dropped, "done")).toThrow(TaskAlreadyClosedError);
+    expect(lines(dropped)).toHaveLength(1);
+    db.close();
+  });
+
   it("lets an agent make Ready and close a task of its own project only, never its own", () => {
     const db = openDatabase();
     addProject(db, "demo");
@@ -2441,6 +2464,8 @@ describe("projects", () => {
     expect(() => readyTaskForAgent(db, 1, 99)).toThrow(UnknownTaskError);
     expect(closeTaskForAgent(db, 1, 2, "done").state).toBe("done");
     expect(closeTaskForAgent(db, 1, 4, "dropped").state).toBe("dropped");
+    expect(listConversation(db, 2).map((m) => [m.kind, m.body])).toEqual([["system", "Closed as Done by demo#1"]]);
+    expect(listConversation(db, 4).map((m) => m.body)).toEqual(["Closed as Dropped by demo#1"]);
     expect(() => closeTaskForAgent(db, 1, 4, "done")).toThrow(TaskAlreadyClosedError);
     expect(() => closeTaskForAgent(db, 1, 3, "done")).toThrow(/an agent can only close tasks of its own project/);
     // Its own task is refused even when it is not Doing.

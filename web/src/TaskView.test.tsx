@@ -162,15 +162,14 @@ describe("Task", () => {
   });
 
   const STATES = ["backlog", "ready", "doing", "attention", "failed", "done", "dropped"] as const;
-  const TONE = { backlog: "slate", ready: "sky", doing: "indigo", attention: "amber", failed: "red", done: "emerald", dropped: "slate" };
 
   it("shows a bar and a pill of the state's colour, with its name, for each of the seven states", () => {
     for (const state of STATES) {
       renderTask(bare({ state }));
       const bar = document.querySelector(`[data-state-bar="${state}"]`)!;
       const pill = document.querySelector("[data-field='state']")!;
-      expect(bar.className).toContain(`bg-${TONE[state]}-`);
-      expect(pill.className).toContain(`bg-${TONE[state]}-`);
+      expect(bar.className).toContain(`bg-state-${state}`);
+      expect(pill.className).toContain(`bg-state-${state}`);
       expect(pill.textContent).toBe(state[0]!.toUpperCase() + state.slice(1));
       cleanup();
     }
@@ -402,7 +401,7 @@ describe("the callout", () => {
     expect(document.querySelector("[data-field=state]")?.textContent).toBe("Failed");
     const block = document.querySelector<HTMLElement>("[data-callout=failed]")!;
     expect(block.querySelector("[data-field=failed]")?.textContent).toBe(`Failed: ${reason}`);
-    expect(block.className).toContain("bg-red-50");
+    expect(block.className).toContain("bg-state-failed-soft");
     expect(before(document.querySelector("header")!, block)).toBe(true);
     expect(before(block, section("Description"))).toBe(true);
     expect(screen.getByRole("complementary", { name: "Task rail" }).textContent).not.toContain("exited without asking");
@@ -413,7 +412,7 @@ describe("the callout", () => {
     renderTask(detail());
     expect(callouts()).toEqual(["attention"]);
     const block = document.querySelector<HTMLElement>("[data-callout=attention]")!;
-    expect(block.className).toContain("bg-amber-50");
+    expect(block.className).toContain("bg-state-attention-soft");
     expect(before(document.querySelector("header")!, block)).toBe(true);
     expect(before(block, section("Description"))).toBe(true);
     expect(block.querySelector("[data-ask='12-2'] em")?.textContent).toBe("pull request");
@@ -429,7 +428,7 @@ describe("the callout", () => {
     renderTask(bare({ state: "attention", situation: "paused", stateSince: ago(2), conversation: [line(1, "Paused by you", ago(2))] }));
     expect(callouts()).toEqual(["paused"]);
     const block = document.querySelector<HTMLElement>("[data-callout=paused]")!;
-    expect(block.className).toContain("bg-amber-50");
+    expect(block.className).toContain("bg-state-attention-soft");
     expect(block.querySelector("p")?.textContent).toBe("Paused by you2 min ago");
     const box = within(block).getByRole("form", { name: "Message to demo#12" });
     expect(box.querySelector("[data-field=hint]")?.textContent).toBe("Resumes the paused agent");
@@ -450,7 +449,7 @@ describe("the callout", () => {
     const block = document.querySelector<HTMLElement>("[data-callout=held]")!;
     expect(block.textContent).toBe("Held: waits for demo#3 Doing, demo#4 Backlog");
     expect(within(block).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/tasks/3", "/tasks/4"]);
-    expect(block.className).toContain("bg-sky-50");
+    expect(block.className).toContain("bg-state-ready-soft");
     expect(block.hasAttribute("data-dropped")).toBe(false);
   });
 
@@ -459,7 +458,7 @@ describe("the callout", () => {
     expect(callouts()).toEqual(["limit-hold"]);
     const block = document.querySelector<HTMLElement>("[data-callout=limit-hold]")!;
     expect(block.querySelector("[data-field=limit-hold]")?.textContent).toBe("Held: 5-hour limit reached, resumes after 06:00");
-    expect(block.className).toContain("bg-sky-50");
+    expect(block.className).toContain("bg-state-ready-soft");
   });
 
   it("calls out a dropped task a held one waits for", () => {
