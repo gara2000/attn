@@ -2467,7 +2467,7 @@ describe("daemon and pull requests", () => {
       await approved();
       github({ [ONE]: "MERGED" });
       await until(() => stateOf(1).state === "done", "task 1 to be done");
-      expect(systemLines()).toEqual(["Approved acme/widgets#1 at abc1234"]);
+      expect(systemLines()).toEqual(["Approved acme/widgets#1 at abc1234", "Closed as Done: pull request merged"]);
     });
 
     describe("the merge (ADR 0009, decisions 1, 3 and 4)", () => {
@@ -2510,7 +2510,11 @@ describe("daemon and pull requests", () => {
         const calls = ghCalls();
         const [first, second] = [calls.findIndex((c) => c[1] === "merge"), calls.findLastIndex((c) => c[1] === "merge")];
         expect(calls.slice(first, second).some((c) => c[1] === "view" && c[2] === ONE)).toBe(true);
-        expect(linesOf(2)).toEqual(["Approved acme/widgets#2 at abc1234", "Merged acme/widgets#2 at abc1234, the commit approved"]);
+        expect(linesOf(2)).toEqual([
+          "Approved acme/widgets#2 at abc1234",
+          "Merged acme/widgets#2 at abc1234, the commit approved",
+          "Closed as Done: pull request merged",
+        ]);
         expect(said("Task 2: merged acme/widgets#2 at abc1234, the commit approved")).toHaveLength(1);
         expect(said(`Task 1: done — pull request merged (${ONE})`)).toHaveLength(1);
         expect(said("Task 1: acme/widgets#1 waits to merge")).toEqual([]); // Never said of one behind the head while it waited.
@@ -2734,9 +2738,9 @@ describe("daemon and pull requests", () => {
             [ONE, "--squash", HEAD],
           ].sort(),
         );
-        expect(linesOf(1).at(-1)).toBe("Merged acme/widgets#1 by squash at abc1234, the commit approved");
-        expect(linesOf(2).at(-1)).toBe("Merged acme/gadgets#1 by rebase at abc1234, the commit approved");
-        expect(linesOf(3).at(-1)).toBe("Merged acme/tools#1 at abc1234, the commit approved");
+        expect(linesOf(1).at(-2)).toBe("Merged acme/widgets#1 by squash at abc1234, the commit approved");
+        expect(linesOf(2).at(-2)).toBe("Merged acme/gadgets#1 by rebase at abc1234, the commit approved");
+        expect(linesOf(3).at(-2)).toBe("Merged acme/tools#1 at abc1234, the commit approved");
         expect(said("Task 1: merged acme/widgets#1 by squash at abc1234, the commit approved")).toHaveLength(1);
       });
 
@@ -3187,6 +3191,7 @@ describe("daemon and pull requests", () => {
     expect(said(`Task 1: done — pull request merged (${ONE})`)).toHaveLength(1);
     expect(pullRequests(1)).toEqual([[ONE, "merged"]]);
     const db = openDatabase();
+    expect(listConversation(db, 1).filter((m) => m.kind === "system").map((m) => m.body)).toContain("Closed as Done: pull request merged");
     expect(askRows(db, "q.task_id = 1").map(({ answer }) => ({ answer }))).toEqual([{ answer: null }]);
     db.close();
     // A merged pull request is not asked about again.

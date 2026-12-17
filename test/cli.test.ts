@@ -736,7 +736,7 @@ describe("cli", () => {
       run("task", "create", "--type", "investigator", "x");
       run("task", "close", "1", ...flag);
       expect(run("task", "tell", "1", "too late")).toMatchObject({ out: "", err: "default#1 is closed.\n", code: 1 });
-      expect(conversation()).toEqual([]);
+      expect(conversation().map((m) => m.kind)).toEqual(["system"]);
     });
 
     it("refuses an unknown task", () => {
@@ -1142,7 +1142,10 @@ describe("cli", () => {
           "x\n" +
           "\n" +
           "── Ask 1-1 · question (never answered) ──\n" +
-          "q?\n",
+          "q?\n" +
+          "\n" +
+          "── Attn ────────────────────────────────\n" +
+          "Closed as Dropped by you\n",
       );
     });
 
@@ -1179,6 +1182,7 @@ describe("cli", () => {
       ask("apples or pears?");
       expect(run("task", "close", "1")).toMatchObject({ out: "Closed task 1 (done).\n", err: "", code: 0 });
       expect(run("ask", "list").out).toBe("No open asks.\n");
+      expect(run("task", "show", "1").out).toContain("Closed as Done by you");
       expect(run("task", "list", "--all").out).toBe("default#1  done  [🕵️ investigator] pick a fruit\n");
     });
 
@@ -1190,6 +1194,7 @@ describe("cli", () => {
         err: "",
         code: 0,
       });
+      expect(run("task", "show", "1").out).toContain("Closed as Dropped by you");
       expect(run("task", "list", "--all").out).toBe("default#1  dropped  [🕵️ investigator] pick a colour\n");
     });
 
