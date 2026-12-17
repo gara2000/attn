@@ -67,6 +67,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `ask list|show`
   - `project add|list|rename|archive|restore|remove`
   - `doc add|list|show|edit|remove`
+  - `type add|list|show|edit|remove`
   - `config list|get|set|unset`, each with `--repo <owner/repo>` or `--project <name>` for that level
   - `stats`
   - `usage`
@@ -89,6 +90,10 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `designer`
   - `lead`
   An old name (`feature`, `bugfix`, `investigation`, `design`) is refused naming the new one (`RENAMED_TYPES`); the routine keys and files keep the old names, as they name the work.
+- The developer's own types of task are rows of the table `custom_types`, defined with `attn type add|list|show|edit|remove` (ADR 0016).
+  Their rules and limits (`MAX_TYPE_NAME`, `MAX_PHASES`, …) are `src/core/custom-types.ts`, and nowhere else.
+  The CLI reads each file given once and stores its text; no agent tool creates, changes or removes a type.
+  `type`'s options are parsed by `typeCommand` in `src/cli.ts`, which takes `--phase "<title>" <file>`'s two values out before `parseArgs`.
 - A task's directory changes with `task edit <task-id> --dir <path>` (and the ✎ beside Directory on its page) while no agent has worked on it: in the Backlog, or Ready and never started (`TaskDirFixedError` in `src/core/index.ts`).
 - A task's open pull request is approved with `task approve <task-id> [--pr <number>]` and the approval withdrawn with `task unapprove` (ADR 0009).
   The rule that says which tasks then no longer wait for the developer is `WAITS_TO_MERGE` in `src/core/index.ts`, and nowhere else.

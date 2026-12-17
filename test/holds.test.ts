@@ -52,7 +52,7 @@ describe("the table holds", () => {
     db.exec(BEFORE_HOLDS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 46 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 47 });
     expect(getTask(db, 1).description).toBe("kept");
     expect(rows()).toEqual([]);
     expect(readdirSync(join(home, "backups"))).toHaveLength(1);
