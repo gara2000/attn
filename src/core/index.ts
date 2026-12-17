@@ -5873,38 +5873,42 @@ export interface UsageSummary {
 const localDay = (d: Date): string =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
-/** Sums of the table `runs`: the store, per project, per local day (last 14), per model and per type. It only reads. */
-export function usageSummary(db: DatabaseSync, now: Date = new Date()): UsageSummary {
+/**
+ * Sums of the table `runs`: the store (or one project's tasks), per project, per local day (last 14), per model
+ * and per type. A task counts under its current project and type. It only reads.
+ */
+export function usageSummary(db: DatabaseSync, options: { now?: Date; project?: string } = {}): UsageSummary {
+  const now = options.now ?? new Date();
+  const projectId = options.project === undefined ? null : projectNamed(db, options.project).id;
+  const from = "FROM runs r JOIN tasks t ON t.id = r.task_id JOIN projects p ON p.id = t.project_id WHERE (? IS NULL OR t.project_id = ?)";
+  const args = [projectId, projectId];
   const sums = `COALESCE(SUM(r.input_tokens), 0) AS input, COALESCE(SUM(r.output_tokens), 0) AS output,
     COALESCE(SUM(r.cache_read_tokens), 0) AS cacheRead, COALESCE(SUM(r.cache_write_tokens), 0) AS cacheWrite,
     COALESCE(SUM(r.cost_usd), 0) AS costUsd`;
   const fix = <T extends UsageTotals>(r: T): T => ({ ...r, costUsd: roundCost(r.costUsd) });
-  const grouped = <K extends string>(key: K, select: string, join: string) =>
+  const grouped = <K extends string>(key: K, select: string) =>
     (
       db
-        .prepare(`SELECT ${select} AS ${key}, ${sums} FROM runs r ${join} GROUP BY 1 ORDER BY SUM(r.cost_usd) DESC, 1`)
-        .all() as unknown as ({ [P in K]: string } & UsageTotals)[]
+        .prepare(`SELECT ${select} AS ${key}, ${sums} ${from} GROUP BY 1 ORDER BY SUM(r.cost_usd) DESC, 1`)
+        .all(...args) as unknown as ({ [P in K]: string } & UsageTotals)[]
     ).map(fix);
   const total = fix(
-    db.prepare(`SELECT COUNT(*) AS n, ${sums} FROM runs r`).get() as unknown as { n: number } & UsageTotals,
+    db.prepare(`SELECT COUNT(*) AS n, ${sums} ${from}`).get(...args) as unknown as { n: number } & UsageTotals,
   );
   const first = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (USAGE_DAYS - 1));
   const days = (
     db
       .prepare(
-        `SELECT date(r.ended_at, 'localtime') AS day, ${sums} FROM runs r
-         WHERE date(r.ended_at, 'localtime') >= ? GROUP BY 1 ORDER BY 1 DESC`,
+        `SELECT date(r.ended_at, 'localtime') AS day, ${sums} ${from} AND date(r.ended_at, 'localtime') >= ?
+         GROUP BY 1 ORDER BY 1 DESC`,
       )
-      .all(localDay(first)) as unknown as ({ day: string } & UsageTotals)[]
+      .all(...args, localDay(first)) as unknown as ({ day: string } & UsageTotals)[]
   ).map(fix);
   const today = localDay(now);
   const zero: UsageTotals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0 };
   const perTask = db
-    .prepare(
-      `SELECT COALESCE(t.type, 'untyped') AS type, SUM(r.cost_usd) AS costUsd FROM runs r
-       JOIN tasks t ON t.id = r.task_id GROUP BY r.task_id`,
-    )
-    .all() as unknown as { type: string; costUsd: number }[];
+    .prepare(`SELECT COALESCE(t.type, 'untyped') AS type, SUM(r.cost_usd) AS costUsd ${from} GROUP BY r.task_id`)
+    .all(...args) as unknown as { type: string; costUsd: number }[];
   const types = new Map<string, number[]>();
   for (const t of perTask) types.set(t.type, [...(types.get(t.type) ?? []), roundCost(t.costUsd)]);
   const todayTotals = days.find((d) => d.day === today) ?? zero;
@@ -5913,9 +5917,9 @@ export function usageSummary(db: DatabaseSync, now: Date = new Date()): UsageSum
     empty: n === 0,
     total: totals,
     today: { day: today, totals: todayTotals, text: usageText(todayTotals) },
-    byProject: grouped("project", "p.name", "JOIN tasks t ON t.id = r.task_id JOIN projects p ON p.id = t.project_id"),
+    byProject: grouped("project", "p.name"),
     byDay: days,
-    byModel: grouped("model", "r.model", ""),
+    byModel: grouped("model", "r.model"),
     byType: [...types.entries()]
       .map(([type, costs]) => ({
         type,

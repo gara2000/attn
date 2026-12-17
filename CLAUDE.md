@@ -126,6 +126,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The names of the limits are `CLAUDE_LIMITS` there, and nowhere else; a key it does not name is shown as it is.
   The fake agent emits such a line when `FAKE_AGENT_LIMITS` is set.
 - What each turn consumed is read from the result line's cumulative `modelUsage` only in `src/daemon/channel.ts` (`usage`), recorded as the session's growth by `recordTurnUsage` in `src/core/index.ts` into the table `runs`, and worded by `usageText` there, and nowhere else (`task show`'s `Usage:` line).
+  The sums of the table `runs` (the store's total, per project, per local day, per model and per type) are made by `usageSummary` there, and nowhere else: `attn stats` and `GET /api/usage/totals` only show them.
   Never sum assistant lines' usage, nor `model_usage_since_last_result`.
   The fake agent emits `modelUsage` on its result lines, cumulative per session across resumes, when `FAKE_AGENT_USAGE` (or `usage` in a `FAKE_AGENT_RUNS` entry) gives a turn's growth.
 - `attn doctor` and the checks `start` and `daemon` run first are in `src/daemon/prerequisites.ts`; `start --skip-checks` and `daemon --skip-checks` skip them.

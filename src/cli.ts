@@ -2045,7 +2045,7 @@ async function main(argv: string[]): Promise<number> {
     try {
       const days = daysOption === undefined ? undefined : Number(daysOption);
       process.stdout.write(
-        `${statsText(flowStats(db, { days, project, isAutomatic: isAutomaticAnswer }))}\n${usageSection(usageSummary(db))}`,
+        `${statsText(flowStats(db, { days, project, isAutomatic: isAutomaticAnswer }))}\n${usageSection(usageSummary(db, { project }))}`,
       );
       return 0;
     } catch (err) {

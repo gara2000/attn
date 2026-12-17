@@ -111,7 +111,7 @@ export function Usage({ usage }: { usage: UsageResponse }) {
 
 /** Today's recorded usage, an estimate at API prices, in the wording of `usageText`. */
 export function UsageToday({ totals }: { totals: UsageTotalsResponse }) {
-  return <p className="mb-3 max-w-xl">Today: {totals.empty ? "no usage recorded yet" : totals.today.text}</p>;
+  return <p className="mb-3 max-w-xl">Today: {totals.today.totals.costUsd === 0 && totals.today.totals.output === 0 ? "no usage yet" : totals.today.text}</p>;
 }
 
 /** The Status screen: fetches the status and shows it. */

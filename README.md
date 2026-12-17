@@ -1602,7 +1602,7 @@ Usage: ≈ $4.69 at API prices · 38k out · 1.2M in · 11M cached
 ### What your tasks consumed in total
 
 `attn stats` ends with a section "Usage", whatever period or project it was given: the total of what the agents consumed, then the same per project, per day, per model and per type.
-It takes no option of its own.
+It has no option of its own: `--project` limits it to that project's tasks, and `--days` does not change it.
 
 ```
 Usage (estimated cost, at API prices)

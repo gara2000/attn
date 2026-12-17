@@ -3032,6 +3032,11 @@ ${NO_USAGE}`,
     // builder: two tasks, 1 and 6 dollars: median 3.50, total 7.00; investigator: one task of 3.
     expect(usage).toMatch(/^builder\s+2\s+≈ \$3\.50\s+≈ \$7\.00$/m);
     expect(usage).toMatch(/^investigator\s+1\s+≈ \$3\.00\s+≈ \$3\.00$/m);
+    // --project limits the section to that project's tasks.
+    const demo = run("stats", "--project", "demo").out;
+    expect(demo).toContain("Total: ≈ $7.00");
+    expect(demo).not.toMatch(/^default\s+≈/m);
+    expect(demo).not.toContain("investigator");
   });
 
   it.each(["0", "-1", "1.5", "week", ""])("refuses --days %j", (days) => {

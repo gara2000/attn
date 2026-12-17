@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { createTask, openDatabase, recordTurnUsage, taskUsage, tokenCount, usageSummary, usageText, type ModelUsageSeen } from "../src/core/index.js";
+import { addProject, createTask, openDatabase, recordTurnUsage, taskUsage, tokenCount, usageSummary, usageText, type ModelUsageSeen } from "../src/core/index.js";
 import { BEFORE_RUNS } from "./asks.js";
 import { RUN_HOME } from "./run-home.js";
 
@@ -146,7 +146,7 @@ describe("usage summary", () => {
     record(1, "s1", day(1), model("opus", 20, 2000, 6000, 100, 3), model("haiku", 1, 10, 0, 0, 0.5));
     record(2, "s2", day(13), model("haiku", 1, 10, 0, 0, 1));
     record(2, "s2b", day(14), model("haiku", 1, 10, 0, 0, 7));
-    const u = usageSummary(db, now);
+    const u = usageSummary(db, { now });
     expect(u.empty).toBe(false);
     expect(u.total.costUsd).toBe(11.5);
     expect(u.today).toEqual({ day: "2026-12-17", totals: expect.objectContaining({ costUsd: 2, output: 1000 }), text: expect.stringMatching(/^≈ \$2\.00 at API prices · 1k out/) });
@@ -154,5 +154,34 @@ describe("usage summary", () => {
     expect(u.byModel.map((m) => [m.model, m.costUsd])).toEqual([["haiku", 8.5], ["opus", 3]]);
     expect(u.byProject.map((p) => [p.project, p.costUsd])).toEqual([["default", 11.5]]);
     expect(u.byType).toEqual([{ type: "investigator", tasks: 2, medianUsd: 5.75, totalUsd: 11.5 }]);
+  });
+
+  it("puts a row near midnight UTC on the machine's local day, in the list and in today", () => {
+    const zone = process.env.TZ;
+    process.env.TZ = "Asia/Tokyo";
+    try {
+      record(1, "s1", at("2026-12-16T23:30:00Z"), model("opus", 1, 10, 0, 0, 2));
+      const u = usageSummary(db, { now: at("2026-12-17T01:00:00Z") });
+      expect(u.byDay.map((d) => [d.day, d.costUsd])).toEqual([["2026-12-17", 2]]);
+      expect(u.today.day).toBe("2026-12-17");
+      expect(u.today.totals.costUsd).toBe(2);
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+
+  it("limits every sum to one project's tasks when given one, and refuses an unknown project", () => {
+    addProject(db, "demo");
+    createTask(db, "in demo", home, "investigator", undefined, "ready", "demo");
+    record(1, "s1", new Date(), model("opus", 1, 10, 0, 0, 2));
+    record(3, "s3", new Date(), model("haiku", 1, 10, 0, 0, 5));
+    const u = usageSummary(db, { project: "demo" });
+    expect(u.total.costUsd).toBe(5);
+    expect(u.byProject.map((p) => p.project)).toEqual(["demo"]);
+    expect(u.byModel.map((m) => m.model)).toEqual(["haiku"]);
+    expect(u.byType).toEqual([{ type: "investigator", tasks: 1, medianUsd: 5, totalUsd: 5 }]);
+    expect(usageSummary(db).total.costUsd).toBe(7);
+    expect(() => usageSummary(db, { project: "nope" })).toThrow();
   });
 });
