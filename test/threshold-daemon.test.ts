@@ -1,0 +1,203 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import {
+  activeHold,
+  createTask,
+  getTask,
+  liftHold,
+  listConversation,
+  openDatabase,
+  recordClaudeUsage,
+  setSetting,
+  type Task,
+} from "../src/core/index.js";
+import { startDaemon, type Daemon } from "../src/daemon/index.js";
+import { answerQuestion } from "./asks.js";
+import { removeHome } from "./remove-home.js";
+
+// The daemon before a limit of the Claude subscription (S6 of cost-tracking#119, task 278): while a
+// window is at or over its threshold, no task never started starts; answers and retries go on.
+const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
+const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
+const ENV_KEYS = ["ATTN_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_RUNS", "ATTN_NOTIFY_CMD", "FAKE_NOTIFIER_RECORD"];
+
+let home: string;
+let work: string;
+let record: string;
+let notified: string;
+let lines: string[];
+let daemons: Daemon[];
+
+beforeEach(() => {
+  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-threshold-")));
+  record = join(home, "record.jsonl");
+  notified = join(home, "notified.jsonl");
+  work = join(home, "work");
+  mkdirSync(work);
+  lines = [];
+  daemons = [];
+  process.env.ATTN_HOME = home;
+  process.env.ATTN_CLAUDE_BIN = FAKE_AGENT;
+  process.env.FAKE_AGENT_RECORD = record;
+  delete process.env.ATTN_NOTIFY;
+  process.env.ATTN_NOTIFY_CMD = FAKE_NOTIFIER;
+  process.env.FAKE_NOTIFIER_RECORD = notified;
+});
+afterEach(async () => {
+  for (const d of daemons) await d.stop();
+  process.env.ATTN_NOTIFY = "off";
+  for (const k of ENV_KEYS) delete process.env[k];
+  removeHome(home);
+});
+
+async function start(options: { maxAgents?: number; noAskRetries?: number; interruptMs?: number } = {}): Promise<Daemon> {
+  const started = await startDaemon({ pollMs: 20, pullRequestCheckMs: 60_000, print: (l) => lines.push(l), maxAgents: options.maxAgents ?? 2, noAskRetries: options.noAskRetries ?? 0, interruptMs: options.interruptMs });
+  if ("alreadyRunning" in started) throw new Error("daemon already running");
+  daemons.push(started.daemon);
+  return started.daemon;
+}
+
+const withDb = <T,>(f: (db: DatabaseSync) => T): T => {
+  const db = openDatabase();
+  try {
+    return f(db);
+  } finally {
+    db.close();
+  }
+};
+// Each in a directory of its own: two tasks with no worktree never share one, so they run side by side.
+const addTask = (description: string) => {
+  const dir = join(work, description);
+  mkdirSync(dir);
+  return withDb((db) => createTask(db, description, dir, "investigator"));
+};
+const stateOf = (id: number): Task => withDb((db) => getTask(db, id));
+const runs = (...plans: object[]) => {
+  process.env.FAKE_AGENT_RUNS = JSON.stringify(plans);
+};
+const readJsonLines = <T,>(path: string): T[] =>
+  existsSync(path)
+    ? readFileSync(path, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .flatMap((l) => {
+          try {
+            return [JSON.parse(l) as T];
+          } catch {
+            return [];
+          }
+        })
+    : [];
+type AgentRecord = { event: string; pid: number; args: string[]; text?: string };
+const records = () => readJsonLines<AgentRecord>(record);
+const starts = () => records().filter((r) => r.event === "start");
+const promptOf = (s: AgentRecord) => records().find((r) => r.event === "prompt" && r.pid === s.pid)?.text;
+const arg = (r: AgentRecord, flag: string) => r.args[r.args.indexOf(flag) + 1];
+const notifications = () => readJsonLines<string[]>(notified);
+const systemLines = (id: number) =>
+  withDb((db) => listConversation(db, id))
+    .filter((m) => m.kind === "system")
+    .map((m) => m.body);
+const holds = () => withDb((db) => db.prepare("SELECT limit_key, until, told_at, lifted_at FROM holds ORDER BY id").all()) as { limit_key: string; until: string; told_at: string | null; lifted_at: string | null }[];
+const waitingFor = (id: number) => () => stateOf(id).state === "attention";
+
+async function until(check: () => boolean, what: string, ms = 10_000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const at = (used: number, resetsInS: number) => ({
+  limits: { five_hour: { utilization: used, resetsAt: Math.floor(Date.now() / 1000) + resetsInS, status: "allowed" } },
+});
+const thresholdNotes = () => notifications().filter((n) => n[0]?.startsWith("attn — 5-hour window"));
+
+describe("a threshold before the limit", () => {
+  it("holds a task never started until the window's reset, says it once, and lets an answer resume the task in hand", async () => {
+    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }));
+    runs({ ask: "go on?", ...at(0.6, 4) }, { ask: "done?" }, { ask: "done?" });
+    addTask("one");
+    await start();
+    await until(waitingFor(1), "the first task to ask");
+    await until(() => holds().length === 1, "the threshold hold");
+    expect(holds()[0]).toMatchObject({ limit_key: "five_hour", lifted_at: null });
+    expect(withDb((db) => db.prepare("SELECT kind FROM holds").get())).toEqual({ kind: "threshold" });
+    addTask("two");
+    await sleep(400);
+    expect(stateOf(2)).toMatchObject({ state: "ready", sessionId: null });
+    expect(starts()).toHaveLength(1);
+    // The answer to the task in hand is not held (decision 6).
+    withDb((db) => answerQuestion(db, 1, "yes"));
+    await until(() => starts().length === 2, "the first task to resume");
+    expect(starts()[1]!.args.includes("--resume")).toBe(true);
+    await until(waitingFor(1), "the first task to ask again");
+    expect(stateOf(2).state).toBe("ready");
+    // After the reset, the second starts by itself.
+    await until(waitingFor(2), "the second task to start after the reset", 10_000);
+    expect(lines.filter((l) => l.includes("The 5-hour window is at 60%"))).toHaveLength(1);
+    await sleep(200);
+    expect(thresholdNotes()).toEqual([["attn — 5-hour window at 60%", expect.stringMatching(/^No new task starts until \d\d:\d\d; answers and retries go on\.$/)]]);
+    expect(notifications().some((n) => n[0] === "attn — all quiet")).toBe(false);
+  }, 30_000);
+
+  it("never holds at the default thresholds below 90%, nor at 100 before a rejection", async () => {
+    withDb((db) => setSetting(db, "usage.hold-at-weekly", "100", { level: "user" }));
+    runs({ ask: "go on?", ...at(0.89, 3600) }, { ask: "done?" });
+    addTask("one");
+    await start();
+    await until(waitingFor(1), "the first task to ask");
+    addTask("two");
+    await until(waitingFor(2), "the second task to start");
+    expect(holds()).toEqual([]);
+  });
+
+  it("is lifted by the developer until the window's reset: the next poll starts the task, and holds nothing again", async () => {
+    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }));
+    runs({ ask: "go on?", ...at(0.6, 3600) }, { ask: "done?" });
+    addTask("one");
+    await start();
+    await until(() => holds().length === 1 && waitingFor(1)(), "the threshold hold");
+    addTask("two");
+    await sleep(300);
+    expect(stateOf(2).state).toBe("ready");
+    withDb((db) => liftHold(db));
+    await until(waitingFor(2), "the second task to start");
+    expect(holds()).toHaveLength(1);
+    expect(holds()[0]!.lifted_at).not.toBeNull();
+  });
+
+  it("reads the setting live: raised over the share, the held task starts with no restart", async () => {
+    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }));
+    runs({ ask: "go on?", ...at(0.6, 3600) }, { ask: "done?" });
+    addTask("one");
+    await start();
+    await until(() => holds().length === 1 && waitingFor(1)(), "the threshold hold");
+    addTask("two");
+    await sleep(300);
+    expect(stateOf(2).state).toBe("ready");
+    withDb((db) => setSetting(db, "usage.hold-at", "70", { level: "user" }));
+    await until(waitingFor(2), "the second task to start");
+  });
+
+  it("still holds everything when the limit is reached while it stands", async () => {
+    withDb((db) => {
+      setSetting(db, "usage.hold-at", "50", { level: "user" });
+      recordClaudeUsage(db, [{ key: "five_hour", used: 0.6, resetsAt: Date.now() / 1000 + 3600, status: "allowed" }]);
+    });
+    runs({ limitReached: { rateLimitType: "five_hour", resetsInS: 3600 } });
+    addTask("one");
+    withDb((db) => db.prepare("UPDATE tasks SET session_id = 'begun' WHERE id = 1").run());
+    await start();
+    await until(() => holds().length === 2, "the limit's hold beside the threshold's");
+    expect(stateOf(1).state).toBe("ready");
+    await sleep(300);
+    // The task begun is not resumed: the limit holds every start.
+    expect(starts()).toHaveLength(1);
+    expect(withDb((db) => activeHold(db))?.kind).toBe("limit");
+  });
+});

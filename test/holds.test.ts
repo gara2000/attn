@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -19,10 +19,15 @@ import {
   openDatabase,
   recordClaudeUsage,
   recordHold,
+  recordThresholdHolds,
+  setSetting,
   tellTask,
+  thresholdHold,
+  holdShare,
+  shownHold,
 } from "../src/core/index.js";
-import { heldLine, noAskHeldLine } from "../src/daemon/messages.js";
-import { BEFORE_HOLDS } from "./asks.js";
+import { heldLine, holdText, noAskHeldLine, thresholdLine, thresholdNotification } from "../src/daemon/messages.js";
+import { BEFORE_HOLDS, BEFORE_HOLD_KIND } from "./asks.js";
 import { RUN_HOME } from "./run-home.js";
 
 // The holds of every start on a limit of the Claude subscription (S5 of cost-tracking#119, task 277).
@@ -52,10 +57,26 @@ describe("the table holds", () => {
     db.exec(BEFORE_HOLDS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 46 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 47 });
     expect(getTask(db, 1).description).toBe("kept");
     expect(rows()).toEqual([]);
     expect(readdirSync(join(home, "backups"))).toHaveLength(1);
+  });
+});
+
+describe("the kind of a hold", () => {
+  it("is a schema step that keeps the holds before it as a limit's", () => {
+    recordHold(db, { key: "five_hour", resetsAt: seconds(later(HOUR)) }, NOW);
+    db.exec(BEFORE_HOLD_KIND);
+    db.close();
+    db = openDatabase();
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 47 });
+    expect(db.prepare("SELECT kind, limit_key FROM holds").all()).toEqual([{ kind: "limit", limit_key: "five_hour" }]);
+    expect(activeHold(db, NOW)).toMatchObject({ kind: "limit", key: "five_hour" });
+  });
+
+  it("refuses a kind it does not know", () => {
+    expect(() => db.prepare("INSERT INTO holds (kind, limit_key, since, until) VALUES ('other', 'five_hour', ?, ?)").run(NOW.toISOString(), NOW.toISOString())).toThrow(/CHECK/);
   });
 });
 
@@ -202,3 +223,134 @@ describe("holding a task", () => {
 function HOUR_FALLBACK(): number {
   return HOLD_FALLBACK_MS;
 }
+
+// Thresholds that hold tasks never started before the limit (S6 of cost-tracking#119, task 278).
+describe("a threshold hold", () => {
+  const usage = (key: string, used: number, resetsIn: number, status = "allowed") =>
+    recordClaudeUsage(db, [{ key, used, resetsAt: seconds(later(resetsIn)), status }], NOW);
+  const setAt = (key: string, value: number) => setSetting(db, key, String(value), { level: "user" });
+
+  it("holds the 5-hour window at or over usage.hold-at (default 90) until its reset, as a hold of its own kind", () => {
+    usage("five_hour", 0.89, HOUR);
+    expect(recordThresholdHolds(db, NOW)).toEqual([]);
+    usage("five_hour", 0.9, HOUR);
+    const [made] = recordThresholdHolds(db, NOW);
+    expect(made).toMatchObject({ created: true, hold: { kind: "threshold", key: "five_hour", name: "5-hour", until: later(HOUR).toISOString() } });
+    expect(thresholdHold(db, NOW)?.id).toBe(made!.hold.id);
+    // It holds no start of a begun task: the gate of everything stays the limit's.
+    expect(activeHold(db, NOW)).toBeUndefined();
+    expect(shownHold(db, NOW)?.kind).toBe("threshold");
+    expect(holdShare(db, made!.hold, NOW)).toBe(90);
+  });
+
+  it("is told once: later polls join it, and a reset seen later extends it", () => {
+    setAt("usage.hold-at", 50);
+    usage("five_hour", 0.6, HOUR);
+    const first = recordThresholdHolds(db, NOW)[0]!.hold;
+    expect(recordThresholdHolds(db, later(1000))).toEqual([{ created: false, hold: first }]);
+    usage("five_hour", 0.7, 2 * HOUR);
+    expect(recordThresholdHolds(db, later(2000))).toEqual([{ created: false, hold: { ...first, until: later(2 * HOUR).toISOString() } }]);
+    expect(rows()).toHaveLength(1);
+  });
+
+  it("never holds at a threshold of 100, the default of the weekly windows, before a rejection", () => {
+    usage("five_hour", 1, HOUR);
+    usage("seven_day", 1, 50 * HOUR);
+    setAt("usage.hold-at", 100);
+    expect(recordThresholdHolds(db, NOW)).toEqual([]);
+    expect(rows()).toEqual([]);
+  });
+
+  it("holds the weekly windows, weekly and Fable weekly, by usage.hold-at-weekly", () => {
+    setAt("usage.hold-at-weekly", 80);
+    usage("seven_day", 0.8, 50 * HOUR);
+    usage("seven_day_overage_included", 0.85, 60 * HOUR);
+    usage("five_hour", 0.85, HOUR);
+    expect(recordThresholdHolds(db, NOW).map((h) => [h.hold.key, h.hold.name])).toEqual([
+      ["seven_day", "Weekly"],
+      ["seven_day_overage_included", "Fable weekly"],
+    ]);
+    expect(thresholdHold(db, NOW)?.key).toBe("seven_day_overage_included");
+  });
+
+  it("ends by itself at the window's reset, and holds nothing on a window whose reset has passed", () => {
+    setAt("usage.hold-at", 50);
+    usage("five_hour", 0.6, HOUR);
+    recordThresholdHolds(db, NOW);
+    expect(thresholdHold(db, later(HOUR - 1))).toBeDefined();
+    expect(thresholdHold(db, later(HOUR))).toBeUndefined();
+    expect(recordThresholdHolds(db, later(HOUR))).toEqual([]);
+    expect(rows()).toHaveLength(1);
+  });
+
+  it("reads the setting live: raised over the share, it ends the hold at once; lowered again, a new one is told", () => {
+    setAt("usage.hold-at", 50);
+    usage("five_hour", 0.6, HOUR);
+    recordThresholdHolds(db, NOW);
+    setAt("usage.hold-at", 70);
+    expect(recordThresholdHolds(db, later(1000))).toEqual([]);
+    expect(thresholdHold(db, later(1000))).toBeUndefined();
+    setAt("usage.hold-at", 60);
+    expect(recordThresholdHolds(db, later(2000))).toMatchObject([{ created: true }]);
+  });
+
+  it("is lifted with every hold, and that window is not held again before its reset (m7)", () => {
+    setAt("usage.hold-at", 50);
+    usage("five_hour", 0.6, HOUR);
+    recordThresholdHolds(db, NOW);
+    expect(liftHold(db, later(1000)).map((h) => h.kind)).toEqual(["threshold"]);
+    usage("five_hour", 0.8, HOUR);
+    expect(recordThresholdHolds(db, later(2000))).toEqual([]);
+    expect(thresholdHold(db, later(2000))).toBeUndefined();
+    // The next window holds again.
+    recordClaudeUsage(db, [{ key: "five_hour", used: 0.7, resetsAt: seconds(later(6 * HOUR)), status: "allowed" }], later(HOUR + 1000));
+    expect(recordThresholdHolds(db, later(HOUR + 2000))).toMatchObject([{ created: true }]);
+  });
+
+  it("is not made while a limit hold acts on that window, nor after a lift of that limit's hold before its reset (m7)", () => {
+    setAt("usage.hold-at", 50);
+    usage("five_hour", 1, HOUR, "rejected");
+    recordHold(db, { key: "five_hour", resetsAt: seconds(later(HOUR)) }, NOW);
+    expect(recordThresholdHolds(db, NOW)).toEqual([]);
+    liftHold(db, later(1000));
+    expect(recordThresholdHolds(db, later(2000))).toEqual([]);
+  });
+
+  it("lets a limit reached while it stands hold everything, apart from it", () => {
+    setAt("usage.hold-at", 50);
+    usage("five_hour", 0.6, HOUR);
+    const threshold = recordThresholdHolds(db, NOW)[0]!.hold;
+    const { hold, created } = recordHold(db, { key: "five_hour", resetsAt: seconds(later(HOUR)) }, later(1000));
+    expect(created).toBe(true);
+    expect(hold.id).not.toBe(threshold.id);
+    expect(activeHold(db, later(2000))?.kind).toBe("limit");
+    expect(shownHold(db, later(2000))?.kind).toBe("limit");
+  });
+
+  it("stops the third pass of the pick only: answered, retried and interrupted tasks start, a task never started does not", () => {
+    const fresh = createTask(db, "never started", home, "investigator");
+    const busy = { dirs: [] };
+    mkdirSync(join(home, "b"));
+    const begun = createTask(db, "begun", join(home, "b"), "investigator");
+    claimNextReadyTask(db, { dirs: [home] });
+    interruptTask(db, begun.id);
+    expect(claimNextReadyTask(db, busy, { neverStarted: false })?.id).toBe(begun.id);
+    expect(claimNextReadyTask(db, busy, { neverStarted: false })).toBeUndefined();
+    expect(getTask(db, fresh.id).state).toBe("ready");
+    expect(claimNextReadyTask(db, busy)?.id).toBe(fresh.id);
+  });
+
+  it("is said `Held: <limit> at <n>%, starts after <time>`, with the share now rounded down", () => {
+    const until = new Date(2026, 11, 16, 14, 2).toISOString();
+    const now = new Date(2026, 11, 16, 12, 0);
+    expect(thresholdLine({ name: "5-hour", until }, 92, now)).toBe("Held: 5-hour at 92%, starts after 14:02");
+    expect(holdText({ kind: "threshold", name: "5-hour", until }, 92, now)).toBe("Held: 5-hour at 92%, starts after 14:02");
+    expect(holdText({ kind: "limit", name: "5-hour", until }, 92, now)).toBe(heldLine({ name: "5-hour", until }, now));
+    expect(thresholdNotification({ name: "5-hour", until }, 92, now)).toEqual({
+      title: "attn — 5-hour window at 92%",
+      message: "No new task starts until 14:02; answers and retries go on.",
+    });
+    usage("five_hour", 0.929, HOUR);
+    expect(holdShare(db, { key: "five_hour" } as never, NOW)).toBe(92);
+  });
+});

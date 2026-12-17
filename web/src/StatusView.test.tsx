@@ -116,7 +116,7 @@ describe("StatusView", () => {
   });
 
   it("says the hold on a limit, and its button lifts it (task 277)", async () => {
-    let hold: unknown = { key: "five_hour", name: "5-hour", since: "2026-12-16T01:45:10.000Z", until: "2026-12-16T05:00:00.000Z", text: "Held: 5-hour limit reached, resumes after 06:00" };
+    let hold: unknown = { key: "five_hour", kind: "limit", name: "5-hour", since: "2026-12-16T01:45:10.000Z", until: "2026-12-16T05:00:00.000Z", text: "Held: 5-hour limit reached, resumes after 06:00" };
     const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0 };
     const totals = { empty: true, today: { day: "2026-12-17", totals: zero, text: "" } };
     const posts: string[] = [];
@@ -140,5 +140,20 @@ describe("StatusView", () => {
     fireEvent.click(within(line).getByRole("button", { name: "Lift the hold" }));
     await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
     expect(posts).toEqual(["/api/hold/lift"]);
+  });
+
+  it("says a threshold's hold as holding new tasks only, with the same button (task 278)", async () => {
+    const hold = { key: "five_hour", kind: "threshold", name: "5-hour", since: "2026-12-16T01:45:10.000Z", until: "2026-12-16T05:00:00.000Z", text: "Held: 5-hour at 92%, starts after 06:00" };
+    const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0 };
+    const totals = { empty: true, today: { day: "2026-12-17", totals: zero, text: "" } };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === "/api/usage" ? usage : url === "/api/usage/totals" ? totals : url === "/api/hold" ? hold : status)));
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <StatusView />
+      </QueryClientProvider>,
+    );
+    const line = await screen.findByRole("status");
+    expect(line.textContent).toContain("Held: 5-hour at 92%, starts after 06:00. No new task starts until then; answers, retries and agents at work go on.");
+    expect(within(line).getByRole("button", { name: "Lift the hold" })).toBeTruthy();
   });
 });

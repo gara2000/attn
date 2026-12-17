@@ -25,8 +25,10 @@ import {
   recordTurnUsage,
   activeHold,
   holdTask,
+  holdShare,
   markHoldTold,
   recordHold,
+  recordThresholdHolds,
   type Hold,
   recordConversationSize,
   leadRenewal,
@@ -128,7 +130,7 @@ import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatu
 import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type LimitReached, type MessageContent, type Picture, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
-import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, heldLine, holdNotification, holdTime, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
+import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, heldLine, holdNotification, holdTime, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import type { NotifyKind } from "./notify.js";
@@ -1853,6 +1855,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
 
   // The hold the last poll saw, to say once when it begins and ends in the daemon's log.
   let heldOn: number | undefined;
+  let thresholdOn: number | undefined;
   async function poll(): Promise<void> {
     // The limit and keep-awake are read each time: lowering the limit stops no running agent,
     // fewer are started until the count is under it.
@@ -1876,18 +1879,39 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       else say("The hold has ended: tasks start again");
       heldOn = hold?.id;
     }
+    // While a window's share is at or over its threshold (`usage.hold-at`, `usage.hold-at-weekly`,
+    // read live), no task never started starts until the window resets; answers, retries and
+    // interrupted tasks go on (decision 6 of the Brief of cost-tracking#119). Each told once.
+    const thresholds = recordThresholdHolds(db);
+    for (const { hold: h, created } of thresholds) {
+      if (!created) continue;
+      const share = holdShare(db, h);
+      say(`The ${h.name} window is at ${share ?? "?"}%: no new task starts until ${h.until}`);
+      markHoldTold(db, h.id);
+      notify(plainNotification({ event: "hold", ...thresholdNotification(h, share), pageUrl: page?.url, screen: "/status" }));
+    }
+    const threshold = thresholds[0]?.hold;
+    if (threshold?.id !== thresholdOn) {
+      if (threshold === undefined) say("The threshold hold has ended: new tasks start again");
+      thresholdOn = threshold?.id;
+    }
     let nothingToClaim = false;
     while (!stopping && hold === undefined && agents.size + settingUp.size < maxAgents) {
       const dirs = [...agents.values()].flatMap((a) => (a.busyDir === undefined ? [] : [a.busyDir]));
       // A task whose agent has not exited yet, answered meanwhile, waits for it.
-      const task = claimNextReadyTask(db, { dirs, defaultDir: process.cwd(), running: [...agents.keys(), ...settingUp.keys()] });
+      const task = claimNextReadyTask(
+        db,
+        { dirs, defaultDir: process.cwd(), running: [...agents.keys(), ...settingUp.keys()] },
+        { neverStarted: threshold === undefined },
+      );
       if (task === undefined) {
         nothingToClaim = true;
         break;
       }
       await launch(task);
     }
-    checkQuiet(nothingToClaim);
+    // Tasks held by a threshold are no quiet either.
+    checkQuiet(nothingToClaim && threshold === undefined);
     if (!stopping) await cleanUpWorktrees();
   }
 

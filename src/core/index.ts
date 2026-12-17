@@ -593,6 +593,10 @@ const MIGRATIONS: string[] = [
      told_at   TEXT,
      lifted_at TEXT
    )`,
+  // What a hold is (task 278): `limit`, every start held on a limit reached (task 277), or
+  // `threshold`, tasks never started held while a window's share is at or over its setting
+  // (`usage.hold-at`, `usage.hold-at-weekly`). The rows before it were all on a limit.
+  `ALTER TABLE holds ADD COLUMN kind TEXT NOT NULL DEFAULT 'limit' CHECK (kind IN ('limit', 'threshold'))`,
 ];
 
 /**
@@ -1888,9 +1892,12 @@ const RESOLVING = `EXISTS (SELECT 1 FROM pull_requests r WHERE r.task_id = t.id 
 // A held task (HELD: never started, a task it depends on not Done) is passed over
 // too, and is taken by a later claim once every task it depends on is Done; only
 // tasks never started can be held, so the first two groups need no such check.
+// With `neverStarted: false` the third group is not taken at all: a threshold hold
+// (`thresholdHold`) holds tasks never started while answers, retries and interrupted tasks go on.
 export function claimNextReadyTask(
   db: DatabaseSync,
   busy: BusyDirectories = { dirs: [] },
+  options: { neverStarted?: boolean } = {},
 ): ClaimedTask | undefined {
   // '' matches no directory: stored ones are absolute.
   const free = `(t.worktree IS NOT NULL
@@ -1944,7 +1951,7 @@ export function claimNextReadyTask(
         .get(...busyArgs) as unknown as TaskRow | undefined;
       if (row !== undefined) claimed = { ...toTask(row), retry: true, kept: [] };
     }
-    if (claimed === undefined) {
+    if (claimed === undefined && options.neverStarted !== false) {
       const row = db
         .prepare(
           `UPDATE tasks SET ${CLAIM}, session_id = ?
@@ -5958,9 +5965,17 @@ export function usageSummary(db: DatabaseSync, options: { now?: Date; project?: 
 
 // ---- Holds on a limit of the Claude subscription (decision 5 of the Brief of cost-tracking#119, task 277) ----
 
-/** A hold of every start on a limit of the Claude subscription: a row of the table `holds`. */
+/**
+ * What a hold is: `limit`, every start held on a limit reached (task 277); `threshold`, tasks
+ * never started held while a window's share is at or over its setting (task 278).
+ */
+export type HoldKind = "limit" | "threshold";
+
+/** A hold on a limit of the Claude subscription: a row of the table `holds`. */
 export interface Hold {
   id: number;
+  /** A limit reached, holding every start, or a threshold passed, holding tasks never started. */
+  kind: HoldKind;
   /** Claude Code's key for the limit (`five_hour`, …), or `unknown` when the run's lines named none. */
   key: string;
   /** Its name: one of `CLAUDE_LIMITS`, else the key. */
@@ -5987,10 +6002,11 @@ export function limitName(key: string): string {
   return CLAUDE_LIMITS.find((l) => l.key === key)?.name ?? key;
 }
 
-type HoldRow = { id: number; limit_key: string; since: string; until: string; told_at: string | null; lifted_at: string | null };
-const HOLD_COLUMNS = "id, limit_key, since, until, told_at, lifted_at";
+type HoldRow = { id: number; kind: HoldKind; limit_key: string; since: string; until: string; told_at: string | null; lifted_at: string | null };
+const HOLD_COLUMNS = "id, kind, limit_key, since, until, told_at, lifted_at";
 const toHold = (r: HoldRow): Hold => ({
   id: r.id,
+  kind: r.kind,
   key: r.limit_key,
   name: limitName(r.limit_key),
   since: r.since,
@@ -5999,7 +6015,7 @@ const toHold = (r: HoldRow): Hold => ({
   liftedAt: r.lifted_at,
 });
 
-/** Every hold acting at `now` (not lifted, its `until` ahead), the one ending last first. */
+/** Every hold acting at `now` (not lifted, its `until` ahead), of either kind, the one ending last first. */
 export function activeHolds(db: DatabaseSync, now: Date = new Date()): Hold[] {
   const rows = db
     .prepare(`SELECT ${HOLD_COLUMNS} FROM holds WHERE lifted_at IS NULL AND until > ? ORDER BY until DESC, id DESC`)
@@ -6013,7 +6029,89 @@ export function activeHolds(db: DatabaseSync, now: Date = new Date()): Hold[] {
  * time, never on what `claude_usage` says of the limit now.
  */
 export function activeHold(db: DatabaseSync, now: Date = new Date()): Hold | undefined {
-  return activeHolds(db, now)[0];
+  return activeHolds(db, now).find((h) => h.kind === "limit");
+}
+
+/**
+ * The threshold hold acting at `now`, the one ending last when several windows are held, or
+ * undefined: while there is one the daemon starts no task never started (decision 6 of the
+ * Brief of cost-tracking#119, task 278). It is written by `recordThresholdHolds`.
+ */
+export function thresholdHold(db: DatabaseSync, now: Date = new Date()): Hold | undefined {
+  return activeHolds(db, now).find((h) => h.kind === "threshold");
+}
+
+/** The hold a place that says one shows: the limit's, which holds everything, else a threshold's. */
+export function shownHold(db: DatabaseSync, now: Date = new Date()): Hold | undefined {
+  return activeHold(db, now) ?? thresholdHold(db, now);
+}
+
+/**
+ * The windows a threshold holds and the setting that gives each its threshold (decisions 6 and
+ * 7): the 5-hour window by `usage.hold-at`, the weekly ones by `usage.hold-at-weekly`.
+ */
+export const HOLD_THRESHOLDS: readonly { key: string; setting: string }[] = [
+  { key: "five_hour", setting: "usage.hold-at" },
+  { key: "seven_day", setting: "usage.hold-at-weekly" },
+  { key: "seven_day_overage_included", setting: "usage.hold-at-weekly" },
+];
+
+/** A window's share as a whole percent, rounded down so that it never reads under a threshold it reached. */
+export function sharePercent(used: number): number {
+  return Math.floor(used * 100 + 1e-9);
+}
+
+/** The share of a hold's window `claude_usage` gives now, as a whole percent (0 once its reset passed), or undefined when never seen. */
+export function holdShare(db: DatabaseSync, hold: Hold, now: Date = new Date()): number | undefined {
+  const used = claudeUsage(db, now).find((l) => l.key === hold.key)?.used;
+  return used === undefined || used === null ? undefined : sharePercent(used);
+}
+
+/**
+ * Hold tasks never started on each window whose share in `claude_usage` is at or over its
+ * threshold, read live from the settings, while its reset time is ahead (decisions 6 and 7):
+ * one hold per window, until its reset time, joined by later polls and extended when the
+ * reset moved later. A threshold of 100 never holds: the limit itself is task 277's hold. No
+ * hold is made for a window that a limit hold acts on (everything is held already), nor for one
+ * whose hold was lifted by hand before its reset (m7: a lift lasts until the window's reset;
+ * a lifted hold's `until` is that reset). An acting threshold hold whose window is no longer
+ * over its threshold (the setting was raised) ends at `now`. Returns the acting threshold
+ * holds, each with whether it is new (to be told once).
+ */
+export function recordThresholdHolds(db: DatabaseSync, now: Date = new Date()): { hold: Hold; created: boolean }[] {
+  return inTransaction(db, () => {
+    const at = now.toISOString();
+    const out: { hold: Hold; created: boolean }[] = [];
+    for (const { key, setting } of HOLD_THRESHOLDS) {
+      const threshold = settingValue(db, setting, { level: "user" }).value as number;
+      const seen = db.prepare("SELECT used, resets_at FROM claude_usage WHERE key = ?").get(key) as { used: number; resets_at: string } | undefined;
+      const over = threshold < 100 && seen !== undefined && seen.resets_at > at && sharePercent(seen.used) >= threshold;
+      const acting = db
+        .prepare(`SELECT ${HOLD_COLUMNS} FROM holds WHERE kind = 'threshold' AND limit_key = ? AND lifted_at IS NULL AND until > ? ORDER BY until DESC, id DESC LIMIT 1`)
+        .get(key, at) as unknown as HoldRow | undefined;
+      if (!over || seen === undefined) {
+        if (acting !== undefined) db.prepare("UPDATE holds SET until = ? WHERE id = ?").run(at, acting.id);
+        continue;
+      }
+      if (acting !== undefined) {
+        if (seen.resets_at > acting.until) {
+          db.prepare("UPDATE holds SET until = ? WHERE id = ?").run(seen.resets_at, acting.id);
+          acting.until = seen.resets_at;
+        }
+        out.push({ hold: toHold(acting), created: false });
+        continue;
+      }
+      const passedOver = db
+        .prepare("SELECT 1 FROM holds WHERE limit_key = ? AND until > ? AND (lifted_at IS NOT NULL OR kind = 'limit') LIMIT 1")
+        .get(key, at);
+      if (passedOver !== undefined) continue;
+      const row = db
+        .prepare(`INSERT INTO holds (kind, limit_key, since, until) VALUES ('threshold', ?, ?, ?) RETURNING ${HOLD_COLUMNS}`)
+        .get(key, at, seen.resets_at) as unknown as HoldRow;
+      out.push({ hold: toHold(row), created: true });
+    }
+    return out;
+  });
 }
 
 /**
@@ -6039,7 +6137,7 @@ export function recordHold(
       .get(at) as { key: string; resets_at: string } | undefined;
     const key = reached.key ?? rejected?.key ?? UNKNOWN_LIMIT;
     const acting = db
-      .prepare(`SELECT ${HOLD_COLUMNS} FROM holds WHERE limit_key = ? AND lifted_at IS NULL AND until > ? ORDER BY until DESC, id DESC LIMIT 1`)
+      .prepare(`SELECT ${HOLD_COLUMNS} FROM holds WHERE kind = 'limit' AND limit_key = ? AND lifted_at IS NULL AND until > ? ORDER BY until DESC, id DESC LIMIT 1`)
       .get(key, at) as unknown as HoldRow | undefined;
     if (acting !== undefined) {
       if (read !== undefined && read > acting.until) {
@@ -6062,8 +6160,9 @@ export function markHoldTold(db: DatabaseSync, id: number, now: Date = new Date(
 }
 
 /**
- * Lift by hand every hold acting at `now` (m7): each ends there, until a new rejection holds
- * again. Returns the holds lifted, none when nothing was held.
+ * Lift by hand every hold acting at `now`, of either kind (m7): each ends there, until a new
+ * rejection holds again; a threshold does not hold that window again before its reset
+ * (`recordThresholdHolds`). Returns the holds lifted, none when nothing was held.
  */
 export function liftHold(db: DatabaseSync, now: Date = new Date()): Hold[] {
   return inTransaction(db, () => {

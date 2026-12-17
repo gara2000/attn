@@ -129,7 +129,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 46; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 47; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
@@ -2664,6 +2664,20 @@ describe("dependencies", () => {
     expect(run("task", "show", "1").out).not.toContain("Held");
   });
 
+  it("says a threshold's hold on a Ready task never started only, and the limit's when one is reached (task 278)", () => {
+    create("fresh");
+    create("begun");
+    sql(`UPDATE tasks SET session_id = 's' WHERE id = 2`);
+    sql(`INSERT INTO claude_usage (key, used, resets_at, status, seen_at) VALUES ('five_hour', 0.6, strftime('%Y-%m-%dT%H:%M:%fZ','now','+2 hours'), 'allowed', strftime('%Y-%m-%dT%H:%M:%fZ','now'))`);
+    sql(`INSERT INTO holds (kind, limit_key, since, until) VALUES ('threshold', 'five_hour', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now','+2 hours'))`);
+    expect(run("task", "show", "1").out.split("\n")).toContainEqual(expect.stringMatching(/^Held: 5-hour at 60%, starts after .+\.$/));
+    expect(run("task", "show", "2").out).not.toContain("Held");
+    sql(`INSERT INTO holds (limit_key, since, until) VALUES ('five_hour', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now','+2 hours'))`);
+    expect(run("task", "show", "1").out).toContain("Held: 5-hour limit reached");
+    expect(run("task", "show", "1").out).not.toContain("at 60%");
+    expect(run("task", "show", "2").out).toContain("Held: 5-hour limit reached");
+  });
+
   it("shows what a task depends on and what needs it, each with its state", () => {
     addProjectNamed("demo");
     create("--backlog", "--project", "demo", "one");
@@ -2946,6 +2960,22 @@ describe("usage", () => {
     expect(run("usage").out).not.toContain("Held");
     expect(run("status").out).not.toContain("Held");
     expect(run("usage", "--lift")).toEqual({ code: 0, err: "", out: "No hold to lift.\n" });
+  });
+
+  it("says a threshold's hold above the limits and in attn status, and --lift ends it (task 278)", () => {
+    sql(`INSERT INTO claude_usage (key, used, resets_at, status, seen_at) VALUES ('five_hour', 0.92, ${t(90)}, 'allowed', ${t(-1)})`);
+    sql(`INSERT INTO holds (kind, limit_key, since, until) VALUES ('threshold', 'five_hour', ${t(-5)}, ${t(90)})`);
+    const held = /^Held: 5-hour at 92%, starts after (\d\d:\d\d|\w{3} \d+ \w{3} \d\d:\d\d) \(since (\d\d:\d\d|\w{3} \d+ \w{3} \d\d:\d\d)\): no new task starts until then; answers and retries go on\. To lift it: attn usage --lift$/;
+    expect(run("usage").out.split("\n")[0]).toMatch(held);
+    expect(run("status").out.split("\n").filter((l) => l.startsWith("Held: "))).toEqual([expect.stringMatching(held)]);
+    expect(run("usage", "--lift")).toEqual({ code: 0, err: "", out: "Lifted the hold on the 5-hour window: tasks start again at the daemon's next poll.\n" });
+    expect(run("usage").out).not.toContain("Held");
+  });
+
+  it("sets usage.hold-at for the user only (task 278)", () => {
+    expect(run("config", "set", "usage.hold-at", "50")).toMatchObject({ code: 0 });
+    expect(run("config", "get", "usage.hold-at").out).toContain("50");
+    expect(run("config", "set", "usage.hold-at", "50", "--project", "default").code).toBe(1);
   });
 
   it("says nothing of a hold whose reset time has passed", () => {

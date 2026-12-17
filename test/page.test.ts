@@ -323,6 +323,7 @@ describe("page listener", () => {
     const { hold } = withDb((db) => core.recordHold(db, { key: "five_hour", resetsAt }));
     expect(await (await fetch(`${daemon.pageUrl}/api/hold`)).json()).toEqual({
       key: "five_hour",
+      kind: "limit",
       name: "5-hour",
       since: hold.since,
       until: hold.until,
@@ -355,6 +356,27 @@ describe("page listener", () => {
     expect((await detail(2)).limitHold).toMatch(/^Held: 5-hour limit reached, resumes after /);
     expect((await detail(3)).limitHold).toBeNull();
     expect((await detail(1)).limitHold).toBeNull();
+  });
+
+  it("answers GET /api/hold with a threshold's hold when no limit is held, and says it on a task never started (task 278)", async () => {
+    const daemon = await start();
+    withDb((db) => {
+      core.setSetting(db, "usage.hold-at", "50", { level: "user" });
+      core.recordClaudeUsage(db, [{ key: "five_hour", used: 0.6, resetsAt: Date.now() / 1000 + 7200, status: "allowed" }]);
+      core.recordThresholdHolds(db);
+      core.createTask(db, "fresh", work, "investigator", undefined, "backlog");
+      core.readyTask(db, 1);
+    });
+    expect(await (await fetch(`${daemon.pageUrl}/api/hold`)).json()).toMatchObject({
+      key: "five_hour",
+      kind: "threshold",
+      text: expect.stringMatching(/^Held: 5-hour at 60%, starts after /),
+    });
+    const detail = (await (await fetch(`${daemon.pageUrl}/api/tasks/1`)).json()) as { limitHold: string | null };
+    expect(detail.limitHold).toMatch(/^Held: 5-hour at 60%, starts after /);
+    // A limit reached while it stands is the one said.
+    withDb((db) => core.recordHold(db, { key: "five_hour", resetsAt: Date.now() / 1000 + 7200 }));
+    expect(await (await fetch(`${daemon.pageUrl}/api/hold`)).json()).toMatchObject({ kind: "limit" });
   });
 
   it("answers GET /api/usage/totals with the recorded usage in sums, and GET /api/usage as before", async () => {
