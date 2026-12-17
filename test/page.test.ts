@@ -1596,6 +1596,7 @@ describe("the attention queue's API", () => {
     });
     expect((await post(`${url}/api/tasks/${ids.backlog}/close`, {})).status).toBe(200);
     expect(snapshot().map((t) => t.state)).toEqual(["done", "done"]);
+    expect(withDb((db) => listConversation(db, ids.backlog).map((m) => [m.kind, m.body]))).toEqual([["system", "Closed as Done by you"]]);
     // Its ask leaves the queue, never answered.
     expect((await get(`${url}/api/asks`)).body).toEqual([]);
     expect(withDb((db) => listAsksForTask(db, ids.asking))[0]!.answer).toBeNull();

@@ -1461,7 +1461,7 @@ export class TaskAlreadyClosedError extends Error {
 // Dropped. Only the state changes: its asks, session id and failure reason stay. Its
 // lead, if it has one, is told (ADR 0010, decision 10): `merged` when the daemon closes
 // it for a merged pull request (`options.merged`), else `closed` or `dropped`.
-export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome, options: { merged?: boolean } = {}): Task {
+export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome, options: { merged?: boolean; by?: CloseActor } = {}): Task {
   db.exec("BEGIN IMMEDIATE");
   try {
     const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(id) as
@@ -1475,6 +1475,10 @@ export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome, o
     const row = db
       .prepare(`UPDATE tasks SET ${setState("?")} WHERE id = ? RETURNING ${COLUMNS}`)
       .get(outcome, id) as unknown as TaskRow;
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(
+      id,
+      closedLine(outcome, options.merged === true ? "merge" : (options.by ?? "you")),
+    );
     recordLeadEvent(db, id, outcome === "dropped" ? "dropped" : options.merged === true ? "merged" : "closed");
     db.exec("COMMIT");
     return toTask(row);
@@ -1642,7 +1646,11 @@ export function readyTaskForAgent(db: DatabaseSync, callerId: number, id: number
 export function closeTaskForAgent(db: DatabaseSync, callerId: number, id: number, outcome: CloseOutcome): Task {
   taskForAgent(db, callerId, id, "close");
   if (id === callerId) throw new OwnTaskError(id, "close");
-  return closeTask(db, id, outcome);
+  const creator = db.prepare("SELECT created_by FROM tasks WHERE id = ?").get(id) as { created_by: number | null };
+  const caller = db.prepare("SELECT type FROM tasks WHERE id = ?").get(callerId) as { type: string | null };
+  const label = taskLabelOf(db, callerId);
+  const name = `${label.project}#${label.id}`;
+  return closeTask(db, id, outcome, { by: creator.created_by === callerId && isLead(caller.type) ? `its lead ${name}` : name });
 }
 
 // The tasks of the caller's project (the task_list tool), oldest first: open ones, and
@@ -2054,6 +2062,11 @@ export function closedTasksWithWorktree(db: DatabaseSync): Task[] {
 export const FAILED_LINE_START = "Failed: ";
 
 /** The line attn writes in a task's conversation when the developer retries it. */
+// The system line a close writes: who closed it is "you" (the developer), "merge" (the
+// daemon, for a merged pull request) or an agent's name, `<project>#<n>`, as the caller says.
+export type CloseActor = string;
+export const closedLine = (outcome: CloseOutcome, by: CloseActor): string =>
+  by === "merge" ? `Closed as ${outcome === "done" ? "Done" : "Dropped"}: pull request merged` : `Closed as ${outcome === "done" ? "Done" : "Dropped"} by ${by}`;
 export const retriedLine = (fresh: boolean): string => (fresh ? "Retried by you, fresh" : "Retried by you");
 
 // Fail a task only if it is Doing, with attn's line in its conversation (from which
