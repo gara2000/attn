@@ -10,7 +10,7 @@ export function PermissionsMark({ permissions, className }: { permissions: TaskC
     <span
       data-field="full-permissions"
       title="Its agent runs with every permission check off and no sandbox"
-      className={`rounded bg-amber-100 text-amber-800 ${className}`}
+      className={`rounded-(--radius-badge) bg-warn-soft text-warn-ink ${className}`}
     >
       full permissions
     </span>

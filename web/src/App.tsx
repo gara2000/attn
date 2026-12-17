@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, NavLink, Route, Routes, useMatch, useNavigate } from "react-router";
+import { Activity, Bell, FileText, FolderGit2, KeyRound, Settings2, SquareKanban, type LucideIcon } from "lucide-react";
 import { asksQuery, isNoKey, taskQuery } from "./api.js";
 import { AttentionView } from "./AttentionView.js";
 import { BoardView } from "./BoardView.js";
@@ -17,9 +18,11 @@ import { TaskView } from "./TaskView.js";
 
 function NotFound() {
   return (
-    <p>
-      No such page. <Link className="underline" to="/">Back to the board</Link>
-    </p>
+    <div className="card mx-auto mt-10 max-w-xl px-6 py-5">
+      <p>
+        No such page. <Link className="text-link underline underline-offset-2" to="/">Back to the board</Link>
+      </p>
+    </div>
   );
 }
 
@@ -27,24 +30,29 @@ function NotFound() {
 function Locked() {
   return (
     <main className="mx-auto max-w-xl px-6 py-16" data-screen="locked">
-      <h1 className="text-lg font-bold">Attn</h1>
-      <p className="mt-4">This browser does not have the page's key.</p>
-      <p className="mt-2">
-        Run <code className="rounded bg-slate-100 px-1">attn status</code> in a terminal and open the address it prints, which ends in{" "}
-        <code className="rounded bg-slate-100 px-1">#key=…</code>. It is needed once per browser.
-      </p>
+      <div className="card px-7 py-6">
+        <h1 className="flex items-center gap-2 text-lg font-bold text-ink-strong">
+          <KeyRound aria-hidden="true" className="size-5 text-accent" strokeWidth={2} />
+          Attn
+        </h1>
+        <p className="mt-4">This browser does not have the page's key.</p>
+        <p className="mt-2 text-ink-muted">
+          Run <code className="rounded bg-sunken px-1 font-mono text-ink">attn status</code> in a terminal and open the address it prints, which ends in{" "}
+          <code className="rounded bg-sunken px-1 font-mono text-ink">#key=…</code>. It is needed once per browser.
+        </p>
+      </div>
     </main>
   );
 }
 
 // The header's navigation: one entry per screen, in order. Later screens are added here.
-const SCREENS = [
-  { to: "/", name: "Board" },
-  { to: "/attention", name: "Attention" },
-  { to: "/docs", name: "Docs" },
-  { to: "/projects", name: "Projects" },
-  { to: "/status", name: "Status" },
-  { to: "/settings", name: "Settings" },
+const SCREENS: { to: string; name: string; icon: LucideIcon }[] = [
+  { to: "/", name: "Board", icon: SquareKanban },
+  { to: "/attention", name: "Attention", icon: Bell },
+  { to: "/docs", name: "Docs", icon: FileText },
+  { to: "/projects", name: "Projects", icon: FolderGit2 },
+  { to: "/status", name: "Status", icon: Activity },
+  { to: "/settings", name: "Settings", icon: Settings2 },
 ];
 
 export function App() {
@@ -61,16 +69,19 @@ export function App() {
   useEffect(() => {
     document.title = waiting > 0 ? `(${waiting}) ${what}` : what;
   }, [waiting, what]);
-  if (isNoKey(asks.error)) return <div className="min-h-screen bg-white text-slate-900"><Locked /></div>;
+  if (isNoKey(asks.error)) return <div className="min-h-screen bg-canvas text-ink"><Locked /></div>;
   return (
-    <div className="min-h-screen bg-white text-slate-900">
-      <header className="flex items-center gap-8 border-b border-slate-200 px-6 py-3">
-        <span className="text-lg font-bold">Attn</span>
-        <nav className="flex flex-1 gap-4">
-          {SCREENS.map(({ to, name }) => (
-            <NavLink key={to} to={to} end={to !== "/docs"} className={({ isActive }) => (isActive ? "font-semibold" : "text-slate-600")}>
-              {name}
-              {to === "/attention" && waiting > 0 && <span data-field="waiting"> ({waiting})</span>}
+    <div className="min-h-screen bg-canvas text-ink">
+      <header className="header">
+        <span className="wordmark">Attn</span>
+        <nav className="flex flex-1 items-stretch gap-1">
+          {SCREENS.map(({ to, name, icon: Icon }) => (
+            <NavLink key={to} to={to} end={to !== "/docs"} className="nav-link">
+              <Icon aria-hidden="true" className="size-4 shrink-0" strokeWidth={2} />
+              <span>
+                {name}
+                {to === "/attention" && waiting > 0 && <span data-field="waiting" className="nav-count"> ({waiting})</span>}
+              </span>
             </NavLink>
           ))}
         </nav>

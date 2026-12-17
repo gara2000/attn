@@ -55,6 +55,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Browser flows: `npm run test:e2e` (Playwright, Chromium; build first, and `npx playwright install chromium` once).
   A failed flow leaves its trace in `test-results/<flow>/trace.zip` (`trace: "retain-on-failure"` in `e2e/playwright.config.ts`), opened with `npx playwright show-trace <path>`.
   `npm test` never needs a browser.
+- Pictures of the page: `npm run screenshots [-- <directory>]` (`scripts/screenshots.mjs`; build first): a daemon on throwaway sample data with the fake agent, one PNG per screen in light and in dark at 1440 wide, in `screenshots/` (ignored by git) unless a directory is given.
+  It also names every text below WCAG AA contrast, and is never part of `npm test` or `npm run verify`.
 - Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball).
   Agents never run it: upgrading the installed copy is the developer's action.
   `attn --version` says which build is installed.
@@ -184,6 +186,9 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A test stops no daemon by hand for safety's sake: `test/daemons.ts` (through `test/setup.ts`, `test/global-setup.ts` and `e2e/global-setup.ts`) finds and stops every daemon a run started, at the end of each test and of the run, however the run ends, and fails the run if one is left.
   A test that runs a process with an environment of its own keeps `process.env` in it, which is how its daemons are recognised.
 - The daemon runs `gh` only through `src/daemon/github.ts`, as it runs `git` only through `src/daemon/git.ts`.
+- The page's theme lives in `web/src/index.css` and nowhere else: its Tailwind theme variables (light, and dark under `prefers-color-scheme`), the shared looks (`btn`, `btn-primary`, `card`, `field`, `badge`) and the shell's classes.
+  Screens and marks name its tokens (`bg-surface`, `text-ink-muted`, `bg-state-done`, …) and never a colour, a font or a shadow of their own; one the theme lacks is added there.
+  Its bridge block maps Tailwind's `slate`, `sky` and `white` (and, in dark, mirrors the other scales) for the screens not yet converted, and goes when none names them.
 - Every route under `/api` of the page listener answers only a request carrying the page's key (`X-Attn-Key`, checked by `protection` in `src/daemon/page.ts`), `/api/events` alone left out, so it must never carry data.
   The key reaches a browser only through the home (`page.key`, `ensurePageKey` in `src/daemon/control.ts`) and the address the CLI prints (`keyedAddress`): never serve it, log it or write it to `daemon.json`.
   A confined run is refused the file by name (`hidden` of `readMachine`, `denyRead` in `src/daemon/confinement.ts`), since the read block hides only the home and the common mount points; a copy of the key anywhere else would not be.
