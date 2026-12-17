@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { fetchAttachment, isNotFound, type AttachmentSummary } from "./api.js";
 import { sizeText } from "./MessageBox.js";
+import { attachmentKindName } from "../../src/core/attachments.js";
 
 // An entry's attachments, under its text. Every /api route needs the page's key in a
 // header, which neither an <img> nor a link can send: the page fetches the file with it
@@ -108,8 +109,8 @@ export function Download({ attachment }: { attachment: AttachmentSummary }) {
         Download
       </button>
       {error !== undefined && (
-        <span role="alert" className="ml-1 text-xs text-red-700">
-          {attachment.name}: {error}
+        <span role="alert" className="ml-1 break-words text-xs text-red-700">
+          {error}
         </span>
       )}
     </>
@@ -135,11 +136,9 @@ function openInTab(attachment: AttachmentSummary, fail: (why: string) => void) {
   );
 }
 
-const kindName = (kind: AttachmentSummary["kind"]) => (kind === "application/pdf" ? "PDF" : kind.replace("image/", "").toUpperCase());
-
-/** A small preview of a picture: the file itself, fetched with the key and scaled by the browser. */
+/** A small preview of a picture: the file itself, fetched with the key and scaled by the browser; nothing when it cannot be had. */
 function Preview({ attachment }: { attachment: AttachmentSummary }) {
-  const [url, setUrl] = useState<string>();
+  const [state, setState] = useState<string | "failed">();
   useEffect(() => {
     let made: string | undefined;
     let gone = false;
@@ -147,26 +146,27 @@ function Preview({ attachment }: { attachment: AttachmentSummary }) {
       (blob) => {
         if (gone) return;
         made = URL.createObjectURL(blob);
-        setUrl(made);
+        setState(made);
       },
-      () => undefined,
+      () => !gone && setState("failed"),
     );
     return () => {
       gone = true;
       if (made !== undefined) URL.revokeObjectURL(made);
     };
   }, [attachment.id]);
-  if (url === undefined) return <span className="h-10 w-10 shrink-0 rounded bg-slate-100" />;
-  return <img src={url} alt="" className="h-10 w-10 shrink-0 rounded border border-slate-200 object-cover" />;
+  if (state === "failed") return null;
+  if (state === undefined) return <span className="h-10 w-10 shrink-0 rounded bg-slate-100" />;
+  return <img src={state} alt="" className="h-10 w-10 shrink-0 rounded border border-slate-200 object-cover" />;
 }
 
-/** One row of the rail: name (opens it), kind and size, a preview for a picture, a download. */
+/** One row of the rail: name (opens it), kind and size, a preview for a picture, a download; a failed open is said beside it. */
 function RailItem({ attachment }: { attachment: AttachmentSummary }) {
   const [error, setError] = useState<string>();
-  if (attachment.missing || error !== undefined) {
+  if (attachment.missing) {
     return (
-      <li data-attachment={attachment.id} data-missing className="text-sm text-slate-500">
-        {attachment.name}: {error ?? MISSING}
+      <li data-attachment={attachment.id} data-missing className="break-all text-sm text-slate-500">
+        {attachment.name}: {MISSING}
       </li>
     );
   }
@@ -176,18 +176,24 @@ function RailItem({ attachment }: { attachment: AttachmentSummary }) {
       <span className="flex min-w-0 flex-col">
         <a
           href={`#attachment-${attachment.id}`}
-          className="truncate font-medium text-sky-700 underline"
+          className="break-all font-medium text-sky-700 underline"
           title={`Open ${attachment.name} in a new tab`}
           onClick={(e) => {
             e.preventDefault();
+            setError(undefined);
             openInTab(attachment, setError);
           }}
         >
           {attachment.name}
         </a>
         <span className="text-xs text-slate-500">
-          {kindName(attachment.kind)} · {sizeText(attachment.size)} · <Download attachment={attachment} />
+          {attachmentKindName(attachment.kind)} · {sizeText(attachment.size)} · <Download attachment={attachment} />
         </span>
+        {error !== undefined && (
+          <span role="alert" className="break-words text-xs text-red-700">
+            {error}
+          </span>
+        )}
       </span>
     </li>
   );
@@ -217,15 +223,15 @@ export function RailAttachments({ messages }: { messages: readonly { kind: strin
   );
 }
 
-/** The attachments of an entry, in the order they were sent: pictures inline, PDFs as links; nothing when it has none. */
-export function Attachments({ attachments }: { attachments: readonly AttachmentSummary[] }) {
+/** The attachments of an entry, in the order they were sent: pictures inline, PDFs as links, each with a Download where `download` is asked for (the task page); nothing when it has none. */
+export function Attachments({ attachments, download = false }: { attachments: readonly AttachmentSummary[]; download?: boolean }) {
   if (attachments.length === 0) return null;
   return (
     <ul aria-label="Attached" className="mt-2 flex flex-col gap-2">
       {attachments.map((a) => (
         <li key={a.id} data-attachment={a.id}>
           {a.missing ? <Missing attachment={a} /> : a.kind === "application/pdf" ? <Pdf attachment={a} /> : <Picture attachment={a} />}
-          {!a.missing && (
+          {download && !a.missing && (
             <span className="ml-2">
               <Download attachment={a} />
             </span>

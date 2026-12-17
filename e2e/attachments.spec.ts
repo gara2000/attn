@@ -237,10 +237,15 @@ test.describe("an agent's attachment", () => {
     const preview = output.locator("img");
     await expect(preview).toHaveAttribute("src", /^blob:/);
 
-    // Opened from the rail: a new tab, from memory.
-    const [tab] = await Promise.all([page.context().waitForEvent("page"), output.getByRole("link", { name: "page.png" }).click()]);
-    await expect.poll(() => tab.url()).toMatch(/^blob:/);
-    await tab.close();
+    // Opened from the rail: a new tab, from memory, for a picture and for a PDF.
+    for (const [list, name] of [
+      [output, "page.png"],
+      [input, "brief.pdf"],
+    ] as const) {
+      const [tab] = await Promise.all([page.context().waitForEvent("page"), list.getByRole("link", { name }).click()]);
+      await expect.poll(() => tab.url()).toMatch(/^blob:/);
+      await tab.close();
+    }
 
     for (const [list, name, bytes] of [
       [input, "brief.pdf", PDF],

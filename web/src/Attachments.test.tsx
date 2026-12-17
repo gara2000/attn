@@ -112,8 +112,38 @@ describe("the rail's attachments", () => {
     click.mockRestore();
   });
 
-  it("puts the same download control on an attachment of the conversation", () => {
-    render(<Attachments attachments={[pdf]} />);
+  it("puts the same download control on an attachment of the conversation where asked, and none otherwise", () => {
+    render(<Attachments attachments={[pdf]} download />);
     expect(screen.getByRole("button", { name: "Download spec.pdf" })).toBeTruthy();
+    cleanup();
+    render(<Attachments attachments={[pdf]} />);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("names a WebP as the core does", () => {
+    render(<RailAttachments messages={[msg("note", { ...picture, kind: "image/webp" })]} />);
+    expect(screen.getByText(/WebP · 120 kB/)).toBeTruthy();
+  });
+
+  it("keeps the row and its Download when opening fails, saying why beside it", async () => {
+    vi.stubGlobal("open", vi.fn(() => null));
+    render(<RailAttachments messages={[msg("note", { ...pdf, id: 4 })]} />);
+    vi.stubGlobal("fetch", async () => {
+      throw new Error("network down");
+    });
+    fireEvent.click(screen.getByRole("link", { name: "spec.pdf" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("network down");
+    expect(screen.getByRole("button", { name: "Download spec.pdf" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "spec.pdf" })).toBeTruthy();
+  });
+
+  it("shows a picture without its preview when the preview cannot be fetched, keeping the row", async () => {
+    vi.stubGlobal("fetch", async () => {
+      throw new Error("network down");
+    });
+    const { container } = render(<RailAttachments messages={[msg("note", picture)]} />);
+    await waitFor(() => expect(container.querySelector("li > span.bg-slate-100")).toBeNull());
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByRole("button", { name: "Download shot.png" })).toBeTruthy();
   });
 });
