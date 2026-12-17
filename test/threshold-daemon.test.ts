@@ -184,6 +184,42 @@ describe("a threshold before the limit", () => {
     await until(waitingFor(2), "the second task to start");
   });
 
+  it("holds a window reported rejected by a run that did not end on it, said once, with no limit hold", async () => {
+    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }));
+    runs(
+      { ask: "go on?", limits: { five_hour: { utilization: 1, resetsAt: Math.floor(Date.now() / 1000) + 3600, status: "rejected" } } },
+      { ask: "done?" },
+    );
+    addTask("one");
+    await start();
+    await until(() => holds().length === 1 && waitingFor(1)(), "the threshold hold");
+    addTask("two");
+    await sleep(400);
+    expect(stateOf(2)).toMatchObject({ state: "ready", sessionId: null });
+    expect(withDb((db) => db.prepare("SELECT kind, limit_key FROM holds").all())).toEqual([{ kind: "threshold", limit_key: "five_hour" }]);
+    expect(thresholdNotes()).toEqual([["attn — 5-hour window at 100%", expect.any(String)]]);
+  });
+
+  it("holds a window over its threshold when the run ended on another window's limit", async () => {
+    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }));
+    runs({
+      limits: { five_hour: { utilization: 1, resetsAt: Math.floor(Date.now() / 1000) + 3600, status: "rejected" } },
+      limitReached: { rateLimitType: "seven_day", resetsInS: 2 },
+    }, { ask: "done?" }, { ask: "done?" });
+    addTask("one");
+    await start();
+    await until(() => holds().length === 2, "the limit's hold and the threshold's");
+    expect(withDb((db) => db.prepare("SELECT kind, limit_key FROM holds ORDER BY id").all())).toEqual([
+      { kind: "limit", limit_key: "seven_day" },
+      { kind: "threshold", limit_key: "five_hour" },
+    ]);
+    addTask("two");
+    // After the weekly limit's reset the held task resumes; the one never started stays held.
+    await until(waitingFor(1), "the first task to resume after the weekly reset", 10_000);
+    await sleep(300);
+    expect(stateOf(2)).toMatchObject({ state: "ready", sessionId: null });
+  }, 20_000);
+
   it("still holds everything when the limit is reached while it stands", async () => {
     withDb((db) => {
       setSetting(db, "usage.hold-at", "50", { level: "user" });

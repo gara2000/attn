@@ -140,6 +140,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Before the limit, the settings `usage.hold-at` (the 5-hour window, default 90) and `usage.hold-at-weekly` (the weekly windows, default 100), user level only, hold tasks never started while a window's share in `claude_usage` is at or over them (decisions 6 and 7 of ADR 0015, task 278).
   Such a hold is a row of `holds` with `kind = 'threshold'` (schema step 47), recorded at each poll by `recordThresholdHolds` in `src/core/index.ts` and read by `thresholdHold`, and nowhere else; the windows and their settings are `HOLD_THRESHOLDS` there.
   The daemon then claims with `neverStarted: false`; `activeHold` stays the limit's alone, which holds everything.
+  A window an agent still at work reported rejected is passed to it as `waiting` and left to that run's end, which records the limit's hold when it ends on it, so one window is told once.
   The wording is `thresholdLine` and `thresholdNotification` in `src/daemon/messages.ts`, and `holdText` chooses between it and `heldLine`.
   The fake agent ends its turn on the limit, with the same three lines, when `FAKE_AGENT_LIMIT_REACHED` (or `limitReached` in a `FAKE_AGENT_RUNS` entry) gives the limit and its reset time.
 - `attn doctor` and the checks `start` and `daemon` run first are in `src/daemon/prerequisites.ts`; `start --skip-checks` and `daemon --skip-checks` skip them.

@@ -421,6 +421,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     busyDir?: string;
     told: Set<number>;
     asked: boolean;
+    /** The windows its run reported rejected: until it ends, they are left to the limit's hold its end records. */
+    rejected: Set<string>;
     tell(message: KeptMessage): void;
     cutIn(messages: readonly KeptMessage[]): void;
     pause(): void;
@@ -1155,6 +1157,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       (limits) => {
         try {
           recordClaudeUsage(db, limits);
+          for (const l of limits) if (l.status === "rejected") agent.rejected.add(l.key);
         } catch (err) {
           say(`Task ${task.id}: could not record the Claude usage: ${(err as Error).message}`);
         }
@@ -1239,6 +1242,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       busyDir: place.worktree ? undefined : dir,
       told,
       asked: false,
+      rejected: new Set(),
       tell,
       cutIn,
       pause: pauseAgent,
@@ -1882,7 +1886,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // While a window's share is at or over its threshold (`usage.hold-at`, `usage.hold-at-weekly`,
     // read live), no task never started starts until the window resets; answers, retries and
     // interrupted tasks go on (decision 6 of the Brief of cost-tracking#119). Each told once.
-    const thresholds = recordThresholdHolds(db);
+    // A window an agent at work reported rejected waits for that run's end: ending on the limit,
+    // it records the limit's hold, told once; else the next poll holds it on its threshold.
+    const thresholds = recordThresholdHolds(db, new Date(), new Set([...agents.values()].flatMap((a) => [...a.rejected])));
     for (const { hold: h, created } of thresholds) {
       if (!created) continue;
       const share = holdShare(db, h);

@@ -316,10 +316,29 @@ describe("a threshold hold", () => {
     expect(recordThresholdHolds(db, later(2000))).toEqual([]);
   });
 
-  it("is not made for a window already rejected, which the run's end holds on the limit", () => {
+  it("holds a window rejected with no limit hold on it, unless an agent at work reported it, whose run's end decides", () => {
     setAt("usage.hold-at", 50);
     usage("five_hour", 1, HOUR, "rejected");
+    expect(recordThresholdHolds(db, NOW, new Set(["five_hour"]))).toEqual([]);
+    expect(recordThresholdHolds(db, later(1000))).toMatchObject([{ created: true, hold: { kind: "threshold", key: "five_hour" } }]);
+  });
+
+  it("holds a window over its threshold while a limit hold acts on another window", () => {
+    setAt("usage.hold-at", 50);
+    usage("five_hour", 1, HOUR, "rejected");
+    recordHold(db, { key: "seven_day", resetsAt: seconds(later(50 * HOUR)) }, NOW);
+    expect(recordThresholdHolds(db, NOW)).toMatchObject([{ created: true, hold: { key: "five_hour" } }]);
+  });
+
+  it("takes a lift of a limit hold under `unknown` as a lift of every window, until that hold's end (m7)", () => {
+    setAt("usage.hold-at", 50);
+    usage("five_hour", 0.6, 2 * HOUR);
+    recordHold(db, {}, NOW);
     expect(recordThresholdHolds(db, NOW)).toEqual([]);
+    liftHold(db, later(1000));
+    expect(recordThresholdHolds(db, later(2000))).toEqual([]);
+    // That hold's end (an hour, m6) passed, the window is held again before its own reset.
+    expect(recordThresholdHolds(db, later(HOUR + 1000))).toMatchObject([{ created: true }]);
   });
 
   it("lets a limit reached while it stands hold everything, apart from it", () => {

@@ -6086,13 +6086,18 @@ export function holdShare(db: DatabaseSync, hold: Hold, now: Date = new Date()):
  * one hold per window, until its reset time, joined by later polls and extended when the
  * reset moved later. A threshold of 100 never holds: the limit itself is task 277's hold. No
  * hold is made for a window that a limit hold acts on (everything is held already) or that
- * `claude_usage` says rejected (the run's end holds it on the limit), nor for one
+ * is in `waiting`, the windows an agent still at work reported rejected (its run's end holds it
+ * on the limit, or the next poll after it on the threshold), nor for one
  * whose hold was lifted by hand before its reset (m7: a lift lasts until the window's reset;
  * a lifted hold's `until` is that reset). An acting threshold hold whose window is no longer
  * over its threshold (the setting was raised) ends at `now`. Returns the acting threshold
  * holds, each with whether it is new (to be told once).
  */
-export function recordThresholdHolds(db: DatabaseSync, now: Date = new Date()): { hold: Hold; created: boolean }[] {
+export function recordThresholdHolds(
+  db: DatabaseSync,
+  now: Date = new Date(),
+  waiting: ReadonlySet<string> = new Set(),
+): { hold: Hold; created: boolean }[] {
   return inTransaction(db, () => {
     const at = now.toISOString();
     const out: { hold: Hold; created: boolean }[] = [];
@@ -6115,11 +6120,15 @@ export function recordThresholdHolds(db: DatabaseSync, now: Date = new Date()): 
         out.push({ hold: toHold(acting), created: false });
         continue;
       }
-      // A window already rejected is the limit's: its run's end records that hold (`recordHold`).
-      if (seen.status === "rejected") continue;
+      // A window an agent still at work reported rejected waits for that run's end, which
+      // records the limit's hold when the run ends on it (`recordHold`): one hold, told once.
+      if (waiting.has(key)) continue;
+      // A limit hold acting on the window holds everything already; a hold lifted before the
+      // window's reset leaves it alone until then (m7). A limit hold under `unknown`, whose
+      // window is not known, counts for every window.
       const passedOver = db
-        .prepare("SELECT 1 FROM holds WHERE limit_key = ? AND until > ? AND (lifted_at IS NOT NULL OR kind = 'limit') LIMIT 1")
-        .get(key, at);
+        .prepare("SELECT 1 FROM holds WHERE limit_key IN (?, ?) AND until > ? AND (lifted_at IS NOT NULL OR kind = 'limit') LIMIT 1")
+        .get(key, UNKNOWN_LIMIT, at);
       if (passedOver !== undefined) continue;
       const row = db
         .prepare(`INSERT INTO holds (kind, limit_key, since, until) VALUES ('threshold', ?, ?, ?) RETURNING ${HOLD_COLUMNS}`)
