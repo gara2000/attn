@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { addProject, createTask, openDatabase, recordTurnUsage, taskUsage, tokenCount, usageSummary, usageText, type ModelUsageSeen } from "../src/core/index.js";
+import { addProject, createTask, openDatabase, recordTurnUsage, taskUsage, taskUsageByModel, tokenCount, usageSummary, usageText, type ModelUsageSeen } from "../src/core/index.js";
 import { BEFORE_RUNS } from "./asks.js";
 import { RUN_HOME } from "./run-home.js";
 
@@ -183,5 +183,18 @@ describe("usage summary", () => {
     expect(u.byType).toEqual([{ type: "investigator", tasks: 1, medianUsd: 5, totalUsd: 5 }]);
     expect(usageSummary(db).total.costUsd).toBe(7);
     expect(() => usageSummary(db, { project: "nope" })).toThrow();
+  });
+});
+
+describe("taskUsageByModel", () => {
+  it("gives each model's estimate, the costliest first, summed over sessions, and nothing without a row", () => {
+    expect(taskUsageByModel(db, 1)).toEqual([]);
+    recordTurnUsage(db, 1, "s1", { models: [model("haiku", 1, 1, 1, 1, 0.02), model("opus", 1, 1, 1, 1, 0.5)] });
+    recordTurnUsage(db, 1, "s2", { models: [model("haiku", 1, 1, 1, 1, 0.02)] });
+    expect(taskUsageByModel(db, 1)).toEqual([
+      { model: "opus", estimate: "≈ $0.50" },
+      { model: "haiku", estimate: "≈ $0.04" },
+    ]);
+    expect(taskUsageByModel(db, 2)).toEqual([]);
   });
 });

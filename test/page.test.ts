@@ -1058,6 +1058,8 @@ describe("the task's API", () => {
       lead: null,
       slices: [],
       dismissal: null,
+      usage: null,
+      usageModels: [],
       createdAt: expect.any(String),
       title: "Fruit",
       givenTitle: null,

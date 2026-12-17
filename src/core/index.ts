@@ -5813,6 +5813,19 @@ export function taskUsage(db: DatabaseSync, taskId: number): UsageTotals | undef
   return { input: row.input, output: row.output, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite, costUsd: roundCost(row.costUsd) };
 }
 
+/** A cost estimate in the one wording used everywhere: `≈ $4.69`. */
+export function costText(usd: number): string {
+  return `≈ $${usd.toFixed(2)}`;
+}
+
+/** What a task consumed on each model, the costliest first, each with its estimate worded `≈ $1.20`. */
+export function taskUsageByModel(db: DatabaseSync, taskId: number): { model: string; estimate: string }[] {
+  const rows = db
+    .prepare(`SELECT model, SUM(cost_usd) AS costUsd FROM runs WHERE task_id = ? GROUP BY model ORDER BY costUsd DESC, model`)
+    .all(taskId) as unknown as { model: string; costUsd: number }[];
+  return rows.map((r) => ({ model: r.model, estimate: costText(roundCost(r.costUsd)) }));
+}
+
 const TOKEN_UNITS: readonly [number, string][] = [
   [1e3, "k"],
   [1e6, "M"],
@@ -5832,11 +5845,6 @@ export function tokenCount(n: number): string {
     return `${text}${unit}`;
   }
   return String(Math.round(n));
-}
-
-/** An estimated cost, marked as one: `≈ $4.69`. */
-export function costText(usd: number): string {
-  return `≈ $${usd.toFixed(2)}`;
 }
 
 /** The tokens of a sum of rows: `38k out · 1.2M in · 11M cached`, "in" being input plus cache write and "cached" cache read. */
