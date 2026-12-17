@@ -316,6 +316,47 @@ describe("page listener", () => {
     expect(body[1]).toEqual({ key: "seven_day", name: "Weekly", ...never });
   });
 
+  it("answers GET /api/hold with the hold on a limit, and POST /api/hold/lift lifts it (task 277)", async () => {
+    const daemon = await start();
+    expect(await (await fetch(`${daemon.pageUrl}/api/hold`)).json()).toBeNull();
+    const resetsAt = Date.now() / 1000 + 7200;
+    const { hold } = withDb((db) => core.recordHold(db, { key: "five_hour", resetsAt }));
+    expect(await (await fetch(`${daemon.pageUrl}/api/hold`)).json()).toEqual({
+      key: "five_hour",
+      name: "5-hour",
+      since: hold.since,
+      until: hold.until,
+      text: expect.stringMatching(/^Held: 5-hour limit reached, resumes after /),
+    });
+    const lifted = await fetch(`${daemon.pageUrl}/api/hold/lift`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
+      body: "{}",
+    });
+    expect(lifted.status).toBe(200);
+    expect(await lifted.json()).toBeNull();
+    expect(withDb((db) => core.activeHold(db))).toBeUndefined();
+    // As every route of /api, it answers no request without the page's key.
+    expect((await plainFetch(`${daemon.pageUrl}/api/hold`)).status).toBe(401);
+  });
+
+  it("says on a Ready task's detail that it waits for the hold, unless a dependency holds it", async () => {
+    const daemon = await start();
+    withDb((db) => {
+      core.createTask(db, "blocked", work, "investigator", undefined, "backlog");
+      core.createTask(db, "free", work, "investigator", undefined, "backlog");
+      core.createTask(db, "after blocked", work, "investigator", undefined, "backlog");
+      core.editTask(db, 3, { dependsOn: [1] });
+      core.recordHold(db, { key: "five_hour", resetsAt: Date.now() / 1000 + 7200 });
+      core.readyTask(db, 2);
+      core.readyTask(db, 3);
+    });
+    const detail = async (id: number) => (await (await fetch(`${daemon.pageUrl}/api/tasks/${id}`)).json()) as { limitHold: string | null };
+    expect((await detail(2)).limitHold).toMatch(/^Held: 5-hour limit reached, resumes after /);
+    expect((await detail(3)).limitHold).toBeNull();
+    expect((await detail(1)).limitHold).toBeNull();
+  });
+
   it("answers GET /api/status with what attn status shows", async () => {
     const daemon = await start();
     expect(daemon.pageUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
@@ -1058,6 +1099,7 @@ describe("the task's API", () => {
       // Claimed here with no level recorded, as a task started before confinement: full (m6).
       permissions: "full",
       failureReason: null,
+      limitHold: null,
       situation: "question",
       conversation: [
         {

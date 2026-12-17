@@ -1093,20 +1093,22 @@ Its message says what happened, then the first line of the question or the reaso
 - `Approval dismissed — <reason>` for an approval that was dismissed.
 - `Merged — <owner>/<repo>#<n>` when a task's pull request is seen merged, by attn or by hand, once for each pull request (off by default).
 - `attn — all quiet`, with how many tasks wait for you, when no agent is running and no Ready task can start, once each time that becomes true after an agent has run (off by default; a daemon that starts with nothing to run sends none, and it is judged on two polls in a row, so the moment between one agent ending and the next starting is not quiet).
+- `attn — 5-hour limit reached`, with the time tasks start again, once when a run reaches a limit of your Claude subscription and attn holds every start (below, in "When a limit is reached"); none when the hold ends.
+  While a hold acts attn is not quiet.
 
 On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default.
 With a tab of the page open in a browser that allows them, that tab shows them instead of `osascript`, and a click opens the task (below).
 Set these where you run `attn start`:
 
 - `attn config set notify.enabled off` sends nothing (`on`, the default, sends).
-- `attn config set notify.events ask,failure` chooses which events notify, from `ask`, `failure`, `dismissal`, `merged` and `quiet`; the default is `ask,failure,dismissal`, and an unknown event is refused.
+- `attn config set notify.events ask,failure` chooses which events notify, from `ask`, `failure`, `dismissal`, `merged`, `quiet` and `hold`; the default is `ask,failure,dismissal,hold`, and an unknown event is refused.
 - `attn config set notify.command <program>` runs your program instead, with two arguments: the title and the message.
 - Each acts at the next notification, with no restart.
 - `ATTN_NOTIFY=off` and `ATTN_NOTIFY_CMD=<program>` replace the stored `notify.enabled` and `notify.command` for the daemon that has them, and `attn config list` says so; an `ATTN_NOTIFY` that is neither `on` nor `off` does nothing.
 
 A `notify.command` also finds these variables in its environment:
 
-- `ATTN_NOTIFY_EVENT`: `ask`, `failure`, `dismissal`, `merged` or `quiet`, or `test` for the Settings screen's test notification.
+- `ATTN_NOTIFY_EVENT`: `ask`, `failure`, `dismissal`, `merged`, `quiet` or `hold`, or `test` for the Settings screen's test notification.
 - `ATTN_NOTIFY_TASK`: the task, `project#number`.
 - `ATTN_NOTIFY_TASK_NAME`: the task's name.
 - `ATTN_NOTIFY_KIND`: `question`, `plan` or `handback` for an ask (an ask passed on by its lead keeps its kind), empty for any other event.
@@ -1578,6 +1580,21 @@ attn reads these from its agents' output: they move only while an agent works.
 - A limit attn has no name for is shown under Claude Code's own name for it.
 
 The Status screen of the page shows the same, with a bar per limit, and follows without a reload.
+
+### When a limit is reached
+
+When an agent's run reaches a limit of your Claude subscription, attn fails no task: it holds every start until the limit resets, and then carries on by itself.
+
+- The task whose run reached it goes back to Ready on its session, with a line in its conversation: `Held: 5-hour limit reached, resumes after 06:00`.
+- Until that time the daemon starts and resumes nothing, whatever `agents.max` says; agents already at work go on, and each that reaches the limit is held the same way.
+- You are told once per hold: one notification (the event `hold`), a line in `attn status` and `attn usage`, at the top of the board and on the Status screen; `attn task show` and the task's page say `Held: 5-hour limit reached, resumes after 06:00` for each Ready task.
+- After the reset time the held tasks resume by themselves, in the usual order, each on its session with a prompt saying it was held; one that reaches the limit again is held again.
+- `attn usage --lift`, or the Lift the hold button on the Status screen, ends the hold at once: the daemon starts tasks at its next poll, and a run that reaches the limit again holds again.
+- The reset time is the one Claude Code gives; when it gives none, attn holds until the latest reset of a rejected limit it knows (`attn usage`), else for an hour.
+- The hold is kept in the store, so it survives a restart of the daemon.
+- A pause you asked for still wins: that task is paused, and the hold stops the others.
+- Every other failure still fails its task at once.
+  An expired login is not recognised yet, and fails as before.
 
 ### What a task consumed
 

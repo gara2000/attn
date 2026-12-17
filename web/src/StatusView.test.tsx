@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Status, StatusView, Usage } from "./StatusView.js";
 import type { StatusResponse, UsageResponse } from "./api.js";
@@ -90,7 +90,7 @@ describe("Usage", () => {
 
 describe("StatusView", () => {
   it("fetches /api/status and /api/usage and shows them", async () => {
-    const fetch = vi.fn(async (url: string) => Response.json(url === "/api/usage" ? usage : status));
+    const fetch = vi.fn(async (url: string) => Response.json(url === "/api/usage" ? usage : url === "/api/hold" ? null : status));
     vi.stubGlobal("fetch", fetch);
     render(
       <QueryClientProvider client={new QueryClient()}>
@@ -102,5 +102,31 @@ describe("StatusView", () => {
     expect(await screen.findByRole("heading", { name: "Claude usage" })).toBeTruthy();
     expect(fetch).toHaveBeenCalledWith("/api/usage", expect.anything());
     expect(screen.getByText("36%")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Lift the hold" })).toBeNull();
+  });
+
+  it("says the hold on a limit, and its button lifts it (task 277)", async () => {
+    let hold: unknown = { key: "five_hour", name: "5-hour", since: "2026-12-16T01:45:10.000Z", until: "2026-12-16T05:00:00.000Z", text: "Held: 5-hour limit reached, resumes after 06:00" };
+    const posts: string[] = [];
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        posts.push(url);
+        hold = null;
+        return Response.json(null);
+      }
+      return Response.json(url === "/api/usage" ? usage : url === "/api/hold" ? hold : status);
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <StatusView />
+      </QueryClientProvider>,
+    );
+    const line = await screen.findByRole("status");
+    expect(line.getAttribute("data-hold")).toBe("five_hour");
+    expect(line.textContent).toContain("Held: 5-hour limit reached, resumes after 06:00. No task starts or resumes until then");
+    fireEvent.click(within(line).getByRole("button", { name: "Lift the hold" }));
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    expect(posts).toEqual(["/api/hold/lift"]);
   });
 });

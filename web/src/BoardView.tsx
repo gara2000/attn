@@ -12,6 +12,7 @@ import {
   type TaskTypeSummary,
 } from "./api.js";
 import { HeldLine } from "./Dependencies.js";
+import { HoldBanner } from "./Hold.js";
 import { NewTaskDialog } from "./NewTaskForm.js";
 import { StateDot, stateEdge } from "./stateColour.js";
 import { TaskActions, useDismiss } from "./TaskActions.js";
@@ -390,6 +391,7 @@ export function BoardView() {
           New task
         </button>
       </div>
+      <HoldBanner />
       {creating && (
         <NewTaskDialog
           projects={projects.data ?? []}

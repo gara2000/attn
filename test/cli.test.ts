@@ -129,7 +129,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 45; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 46; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
@@ -2636,6 +2636,20 @@ describe("dependencies", () => {
     expect(run("task", "list").out).toBe("default#3  ready    [🕵️ investigator] three\ndefault#4  backlog  [🕵️ investigator] in the backlog\n");
   });
 
+  it("says a Ready task waits for the hold on a limit, and a task held by a dependency only that (task 277)", () => {
+    create("one");
+    create("--backlog", "two");
+    create("--depends-on", "2", "three");
+    sql(`INSERT INTO holds (limit_key, since, until) VALUES ('five_hour', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now','+2 hours'))`);
+    expect(run("task", "show", "1").out.split("\n")).toContainEqual(expect.stringMatching(/^Held: 5-hour limit reached, resumes after .+\.$/));
+    expect(run("task", "show", "2").out).not.toContain("Held");
+    const three = run("task", "show", "3").out;
+    expect(three).toContain("Held: waiting for default#2 to be Done.");
+    expect(three).not.toContain("limit reached");
+    run("usage", "--lift");
+    expect(run("task", "show", "1").out).not.toContain("Held");
+  });
+
   it("shows what a task depends on and what needs it, each with its state", () => {
     addProjectNamed("demo");
     create("--backlog", "--project", "demo", "one");
@@ -2906,8 +2920,27 @@ describe("usage", () => {
     expect(lines[7]).toBe("attn reads these from its agents' output: they move only while an agent works.");
   });
 
+  it("says the hold on a limit above the limits, and in attn status, and --lift ends it (task 277)", () => {
+    sql(`INSERT INTO holds (limit_key, since, until) VALUES ('five_hour', ${t(-5)}, ${t(90)})`);
+    const held = /^Held: 5-hour limit reached, resumes after (\d\d:\d\d|\w{3} \d+ \w{3} \d\d:\d\d) \(since (\d\d:\d\d|\w{3} \d+ \w{3} \d\d:\d\d)\): no task starts until then\. To lift it: attn usage --lift$/;
+    const usage = run("usage");
+    expect(usage).toMatchObject({ code: 0, err: "" });
+    expect(usage.out.split("\n")[0]).toMatch(held);
+    expect(usage.out.split("\n")[2]).toBe("No agent has reported your Claude usage yet.");
+    expect(run("status").out.split("\n").filter((l) => l.startsWith("Held: "))).toEqual([expect.stringMatching(held)]);
+    expect(run("usage", "--lift")).toEqual({ code: 0, err: "", out: "Lifted the hold on the 5-hour limit: tasks start again at the daemon's next poll.\n" });
+    expect(run("usage").out).not.toContain("Held");
+    expect(run("status").out).not.toContain("Held");
+    expect(run("usage", "--lift")).toEqual({ code: 0, err: "", out: "No hold to lift.\n" });
+  });
+
+  it("says nothing of a hold whose reset time has passed", () => {
+    sql(`INSERT INTO holds (limit_key, since, until) VALUES ('five_hour', ${t(-300)}, ${t(-1)})`);
+    expect(run("usage").out).not.toContain("Held");
+  });
+
   it("takes no argument", () => {
-    expect(run("usage", "now")).toEqual({ code: 1, out: "", err: "Usage: attn usage\n" });
+    expect(run("usage", "now")).toEqual({ code: 1, out: "", err: "Usage: attn usage [--lift]\n" });
   });
 });
 
@@ -3302,28 +3335,28 @@ describe("config", () => {
   it("lists every option of a level with its value and where it comes from", () => {
     expect(run("config", "list")).toEqual(
       ok(
-        "model                    Claude Code's default  default\n" +
-          "model.builder            the user's model       default\n" +
-          "model.fixer              the user's model       default\n" +
-          "model.investigator       the user's model       default\n" +
-          "model.designer           the user's model       default\n" +
-          "model.lead               the user's model       default\n" +
-          "plan.approval            when-needed            default\n" +
-          "lead.conversation-limit  300000                 default\n" +
-          "agents.max               10                     default\n" +
-          "keep-awake               on                     default\n" +
-          "notify.enabled           on                     default\n" +
-          "notify.events            ask,failure,dismissal  default\n" +
-          "notify.command           the system's notifier  default\n" +
-          "ci.nudges                3                      default\n" +
-          "review.comments          on                     default\n" +
-          "page.conversation-order  newest                 default\n" +
-          "permissions              confined               default\n" +
-          "permissions.hosts        none added             default\n" +
-          "permissions.read         none added             default\n" +
-          "permissions.write        none added             default\n" +
-          "permissions.mcp-servers  none                   default\n" +
-          "task.start               ready                  default\n",
+        "model                    Claude Code's default       default\n" +
+          "model.builder            the user's model            default\n" +
+          "model.fixer              the user's model            default\n" +
+          "model.investigator       the user's model            default\n" +
+          "model.designer           the user's model            default\n" +
+          "model.lead               the user's model            default\n" +
+          "plan.approval            when-needed                 default\n" +
+          "lead.conversation-limit  300000                      default\n" +
+          "agents.max               10                          default\n" +
+          "keep-awake               on                          default\n" +
+          "notify.enabled           on                          default\n" +
+          "notify.events            ask,failure,dismissal,hold  default\n" +
+          "notify.command           the system's notifier       default\n" +
+          "ci.nudges                3                           default\n" +
+          "review.comments          on                          default\n" +
+          "page.conversation-order  newest                      default\n" +
+          "permissions              confined                    default\n" +
+          "permissions.hosts        none added                  default\n" +
+          "permissions.read         none added                  default\n" +
+          "permissions.write        none added                  default\n" +
+          "permissions.mcp-servers  none                        default\n" +
+          "task.start               ready                       default\n",
       ),
     );
     run("project", "add", "demo");
@@ -3334,7 +3367,7 @@ describe("config", () => {
     expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    opus         project demo\nplan.approval            when-needed  default\nlead.conversation-limit  300000       default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
     expect(run("config", "get", "model", "--project", "demo")).toEqual(ok("opus (project demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("sonnet (user)\n"));
-    expect(run("config", "list").out).toContain("model.designer           opus                   user\n");
+    expect(run("config", "list").out).toContain("model.designer           opus                        user\n");
   });
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {

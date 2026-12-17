@@ -69,7 +69,17 @@
 //   together) and `costUSD`, Claude Code's estimate at list price. These are cumulative
 //   for the whole session, across resumes: a turn's share is their growth since the
 //   session's previous result line. `num_turns` and `duration_ms` are that turn's alone
-//   (doc `Facts` of cost-tracking#119, section 2; task 272).
+//   (doc `Facts` of cost-tracking#119, section 2; task 272);
+// - a run that reaches a limit of the Claude subscription ends with three lines: a
+//   `rate_limit_event` whose `rate_limit_info.status` is `rejected` (with the limit's
+//   `rateLimitType` and its `resetsAt` beside the windows), an assistant line of the model
+//   `<synthetic>` with `error: "rate_limit"`, `api_error: "usage_limit_reached"` and
+//   `api_error_params.rate_limit_info` (`rateLimitType`, `resetsAt` in seconds since 1970),
+//   then a result line with `is_error: true`, `api_error: "usage_limit_reached"` and no
+//   `rate_limit_info` of its own. The session is whole and can be resumed. The limit cannot
+//   be provoked on demand, so `npm run check:claude` does not check this: it rests on the
+//   real lines kept in `test/fixtures/limit/` (doc `Facts` of cost-tracking#119, section 3;
+//   task 277).
 import { randomUUID } from "node:crypto";
 import { writeSync } from "node:fs";
 import type { Readable, Writable } from "node:stream";
@@ -137,10 +147,11 @@ export function interruptLine(requestId: string): string {
  */
 export type OutputEvent =
   | { kind: "echo"; uuid: string }
-  | { kind: "result"; error?: string; cancelled?: true; usage?: TurnUsage }
+  | { kind: "result"; error?: string; cancelled?: true; usage?: TurnUsage; limit?: LimitReached }
   | { kind: "acknowledged"; requestId: string }
   | { kind: "size"; tokens: number }
-  | { kind: "limits"; limits: LimitSeen[] }
+  | { kind: "limits"; limits: LimitSeen[]; rejected?: LimitReached }
+  | { kind: "limitReached"; limit: LimitReached }
   | { kind: "compacted"; pre: number; post: number }
   | { kind: "compactEnd"; error?: string }
   | { kind: "synthetic"; text: string }
@@ -157,6 +168,18 @@ export interface LimitSeen {
   /** Claude Code's word for it, `allowed` while it is not reached. */
   status: string;
 }
+
+/**
+ * A limit of the Claude subscription a run ended on: its key (`five_hour`, …) and when it
+ * starts again, in seconds since 1970, each when it could be read.
+ */
+export interface LimitReached {
+  key?: string;
+  resetsAt?: number;
+}
+
+/** The `api_error` of the lines that end a run on a limit of the subscription. */
+export const LIMIT_REACHED_ERROR = "usage_limit_reached";
 
 /** What one model of a session consumed, as a result line's `modelUsage` gives it: cumulative for the session. */
 export interface ModelUsage {
@@ -207,6 +230,10 @@ export function readOutputLine(line: string): OutputEvent {
   if (typeof parsed !== "object" || parsed === null) return undefined;
   const m = parsed as { type?: unknown; isReplay?: unknown; uuid?: unknown; is_error?: unknown; result?: unknown; subtype?: unknown; response?: unknown; num_turns?: unknown; local_command?: unknown; compact_metadata?: unknown; origin?: { kind?: unknown } | null };
   if (m.type === "user" && m.isReplay === true && typeof m.uuid === "string") return { kind: "echo", uuid: m.uuid };
+  if (m.type === "assistant" && (parsed as { api_error?: unknown }).api_error === LIMIT_REACHED_ERROR) {
+    const params = (parsed as { api_error_params?: { rate_limit_info?: unknown } | null }).api_error_params;
+    return { kind: "limitReached", limit: limitInfo(params?.rate_limit_info) };
+  }
   if (m.type === "assistant") return syntheticText(parsed as { message?: unknown }) ?? sizeOf(parsed as { parent_tool_use_id?: unknown; message?: unknown });
   if (m.type === "rate_limit_event") return limitsOf(parsed as { rate_limit_info?: unknown });
   if (m.type === "system" && m.subtype === "compact_boundary") {
@@ -222,7 +249,9 @@ export function readOutputLine(line: string): OutputEvent {
     if (m.local_command === "compact") return { kind: "compactEnd", ...errorOf(m) };
     if (m.num_turns === 0 && m.is_error !== true && m.origin?.kind === "task-notification") return undefined;
     const usage = usageOf(parsed as { modelUsage?: unknown; num_turns?: unknown; duration_ms?: unknown });
-    const consumed = usage === undefined ? {} : { usage };
+    // On the limit: what it was is on the lines before it (the channel puts it in).
+    const limit = (parsed as { api_error?: unknown }).api_error === LIMIT_REACHED_ERROR ? { limit: {} } : {};
+    const consumed = { ...(usage === undefined ? {} : { usage }), ...limit };
     if (m.subtype === "error_during_execution") return { kind: "result", cancelled: true, ...errorOf(m), ...consumed };
     return { kind: "result", ...errorOf(m), ...consumed };
   }
@@ -255,11 +284,24 @@ function sizeOf(m: { parent_tool_use_id?: unknown; message?: unknown }): OutputE
   return tokens > 0 ? { kind: "size", tokens: Math.round(tokens) } : undefined;
 }
 
+// The limit a `rate_limit_info` names and when it starts again, each left out when unreadable.
+function limitInfo(info: unknown): LimitReached {
+  if (typeof info !== "object" || info === null) return {};
+  const { rateLimitType: key, resetsAt } = info as { rateLimitType?: unknown; resetsAt?: unknown };
+  return {
+    ...(typeof key === "string" && key !== "" ? { key } : {}),
+    ...(typeof resetsAt === "number" && Number.isFinite(resetsAt) && resetsAt > 0 ? { resetsAt } : {}),
+  };
+}
+
 // The limits a `rate_limit_event` names, each read alone: one that is not a share and a
-// time is left out, and a line with none says nothing.
+// time is left out, and a line with none says nothing. One whose own status is `rejected`
+// also says which limit was reached, and when it starts again.
 function limitsOf(m: { rate_limit_info?: unknown }): OutputEvent {
-  const windows = (m.rate_limit_info as { unifiedWindows?: unknown } | null | undefined)?.unifiedWindows;
-  if (typeof windows !== "object" || windows === null) return undefined;
+  const info = m.rate_limit_info as { unifiedWindows?: unknown; status?: unknown } | null | undefined;
+  const rejected = info?.status === "rejected" ? { rejected: limitInfo(info) } : {};
+  const windows = info?.unifiedWindows;
+  if (typeof windows !== "object" || windows === null) return info?.status === "rejected" ? { kind: "limits", limits: [], ...rejected } : undefined;
   const limits: LimitSeen[] = [];
   for (const [key, value] of Object.entries(windows as Record<string, unknown>)) {
     const w = value as { utilization?: unknown; resetsAt?: unknown; status?: unknown } | null;
@@ -269,7 +311,7 @@ function limitsOf(m: { rate_limit_info?: unknown }): OutputEvent {
     if (typeof resetsAt !== "number" || !Number.isFinite(resetsAt) || resetsAt <= 0) continue;
     limits.push({ key, used, resetsAt, status: typeof w.status === "string" ? w.status : "" });
   }
-  return limits.length > 0 ? { kind: "limits", limits } : undefined;
+  return limits.length > 0 || info?.status === "rejected" ? { kind: "limits", limits, ...rejected } : undefined;
 }
 
 // What a result line says was consumed: each model of its `modelUsage` whose five figures
@@ -309,6 +351,11 @@ export interface TurnResult {
    * would start a new turn with them: stop the process if that turn must not run.
    */
   pending: number;
+  /**
+   * Present when the run ended on a limit of the Claude subscription (`usage_limit_reached`):
+   * the limit and its reset time, as the lines before the result gave them, each when read.
+   */
+  limit?: LimitReached;
 }
 
 export interface Channel {
@@ -368,6 +415,10 @@ export function openChannel(
   // The size at the last main-thread reply, read even after the turn is over.
   let size: number | undefined;
   // The compaction asked for and not yet ended: what it said so far, and what waits for its end.
+  // The limit a line of this run said was reached, for a result that ends on it: the
+  // synthetic assistant line's, else the rejected `rate_limit_event`'s.
+  let reached: LimitReached | undefined;
+  let rejected: LimitReached | undefined;
   let compaction: { done: (outcome: Compaction) => void; sizes?: { pre: number; post: number }; synthetic?: string; held: (() => void)[] } | undefined;
 
   // A process that died leaves a broken pipe: the exit says what happened.
@@ -380,7 +431,12 @@ export function openChannel(
       return;
     }
     if (event?.kind === "limits") {
-      onLimits(event.limits);
+      if (event.rejected !== undefined) rejected = event.rejected;
+      if (event.limits.length > 0) onLimits(event.limits);
+      return;
+    }
+    if (event?.kind === "limitReached") {
+      reached = event.limit;
       return;
     }
     if (event?.kind === "result" && event.usage !== undefined) onUsage(event.usage);
@@ -419,7 +475,8 @@ export function openChannel(
     if (ours && onInterrupted()) return;
     open = false;
     input?.end();
-    onResult(event.error === undefined ? { pending: waiting.size } : { error: event.error, pending: waiting.size });
+    const limit = event.limit === undefined ? {} : { limit: { ...rejected, ...reached } };
+    onResult({ ...(event.error === undefined ? {} : { error: event.error }), pending: waiting.size, ...limit });
   };
 
   output?.setEncoding("utf8");

@@ -14,7 +14,7 @@ import { basename, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { AwakeState } from "./awake.js";
 import { PAGE_KEY_HEADER } from "./control.js";
-import { isAutomaticAnswer } from "./messages.js";
+import { heldLine, isAutomaticAnswer } from "./messages.js";
 import type { TestResult } from "./notify.js";
 import { BrowserNotices, type BrowserNotice } from "./browser-notices.js";
 export type { BrowserNotice };
@@ -43,6 +43,8 @@ import {
   closeTask,
   countOpenTasks,
   claudeUsage,
+  activeHold,
+  liftHold,
   type ClaudeLimit,
   approvePullRequest,
   withdrawApproval,
@@ -190,6 +192,13 @@ export interface StatusResponse {
 
 /** `GET /api/usage`: what `attn usage` shows, the limits of the Claude subscription as the agents last reported them. */
 export type UsageResponse = ClaudeLimit[];
+
+/**
+ * `GET /api/hold`: the hold acting on a limit of the Claude subscription, or null; `POST
+ * /api/hold/lift` lifts it and answers the same, null once lifted. `text` is the wording every
+ * place shows (`heldLine`): `Held: 5-hour limit reached, resumes after 06:00`.
+ */
+export type HoldResponse = { key: string; name: string; since: string; until: string; text: string } | null;
 
 /**
  * One option of `GET /api/settings` (the user's level, or the repository or project the
@@ -558,6 +567,8 @@ export interface TaskDetail {
   permissions: PermissionLevel;
   /** Why the task failed; null unless it is Failed. */
   failureReason: string | null;
+  /** The hold on a limit it waits for (`heldLine`), when it is Ready and held by no dependency; null otherwise. */
+  limitHold: string | null;
   /** What a message sent to it now would be: what the message box says sending does. */
   situation: Situation;
   /** Its conversation: every message, oldest first. */
@@ -1145,7 +1156,24 @@ export function pageApp(
     } satisfies StatusResponse),
   );
 
+  // The hold a Ready task waits for, unless a dependency holds it: that says its own line.
+  const limitHoldOf = (t: { id: number; state: string }): string | null => {
+    if (t.state !== "ready" || heldBy(db, t.id).length > 0) return null;
+    const hold = activeHold(db);
+    return hold === undefined ? null : heldLine(hold);
+  };
   app.get("/api/usage", (c) => c.json(claudeUsage(db) satisfies UsageResponse));
+
+  const holdShown = (): HoldResponse => {
+    const hold = activeHold(db);
+    return hold === undefined ? null : { key: hold.key, name: hold.name, since: hold.since, until: hold.until, text: heldLine(hold) };
+  };
+  app.get("/api/hold", (c) => c.json(holdShown() satisfies HoldResponse));
+  // The developer lifts the hold (m7 of the Brief of cost-tracking#119): the daemon's next poll starts tasks again.
+  app.post("/api/hold/lift", (c) => {
+    liftHold(db);
+    return c.json(holdShown() satisfies HoldResponse);
+  });
 
   /** A task's attachments by entry, each with whether its file is there. */
   const attachmentsOf = (taskId: number) =>
@@ -1278,6 +1306,7 @@ export function pageApp(
         ...modelShown(t),
         permissions: taskPermissions(db, t, variables()).level,
         failureReason: t.state === "failed" ? t.failureReason : null,
+        limitHold: limitHoldOf(t),
         situation,
         conversation: conversationOf(listConversation(db, id), t.state, situation, attachmentsOf(id)),
         docs: taskDocs(db, id),

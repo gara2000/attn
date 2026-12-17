@@ -67,6 +67,9 @@ import {
   type TaskRef,
   flowStats,
   claudeUsage,
+  activeHold,
+  liftHold,
+  type Hold,
   taskUsage,
   usageText,
   type ClaudeLimit,
@@ -169,6 +172,7 @@ import {
 import type { AwakeState } from "./daemon/awake.js";
 import { type DaemonEntry, listEntries, readEntry, sameStore } from "./daemon/registry.js";
 import { startDaemon } from "./daemon/index.js";
+import { heldLine, holdTime } from "./daemon/messages.js";
 import { attachedLine, confinementLines, isAutomaticAnswer, TRY_TASK_DESCRIPTION, TRY_TASK_TITLE } from "./daemon/messages.js";
 import { hasCommit, repositoryOf } from "./daemon/git.js";
 import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
@@ -381,8 +385,11 @@ const USAGE = `Usage:
                                   for every project or one. It only reads
   attn usage                    How much of your Claude subscription's limits is
                                   used (5-hour, weekly, Fable weekly) and when
-                                  each resets, as your agents last reported it.
+                                  each resets, as your agents last reported it,
+                                  and the hold on a limit reached, if any.
                                   It only reads
+  attn usage --lift             Lift the hold on a limit reached: tasks start
+                                  again at the daemon's next poll
   attn daemon [--max-agents <n>] [--skip-checks]
                                   Run the daemon in the foreground (until Ctrl-C)
   attn --version                Print the version and the commit it was built from
@@ -486,7 +493,13 @@ function table(rows: string[][]): string {
 
 const KIND_NAMES = { plan: "plan approval", handback: "hand-back", question: "question", waiting: "waiting" } as const;
 
-const USAGE_USAGE = `Usage: attn usage\n`;
+const USAGE_USAGE = `Usage: attn usage [--lift]\n`;
+
+/** The line that says a hold acts, for `attn status` and `attn usage`; empty with none. */
+function holdLines(hold: Hold | undefined, now: Date = new Date()): string {
+  if (hold === undefined) return "";
+  return `${heldLine(hold, now)} (since ${holdTime(hold.since, now)}): no task starts until then. To lift it: attn usage --lift\n`;
+}
 
 /** What `attn usage` prints. */
 function limitsText(limits: readonly ClaudeLimit[], now: Date = new Date()): string {
@@ -842,11 +855,12 @@ function showStatus(): number {
   );
   if (db === undefined) return 0;
   const counts = countOpenTasks(db);
+  const hold = activeHold(db);
   db.close();
   process.stdout.write(
-    counts.length === 0 ? "No open tasks.\n" : counts
+    (counts.length === 0 ? "No open tasks.\n" : counts
           .map((c) => `${c.state} ${c.count}${c.state === "doing" && limit !== undefined ? ` of ${limit}` : ""}`)
-          .join(", ") + "\n",
+          .join(", ") + "\n") + holdLines(hold),
   );
   return 0;
 }
@@ -1083,6 +1097,7 @@ async function main(argv: string[]): Promise<number> {
   let prOption: string | undefined;
   let repoOption: string | undefined;
   let yes: boolean;
+  let lift: boolean;
   try {
     const parsed = parseArgs({
       args: argv,
@@ -1126,6 +1141,7 @@ async function main(argv: string[]): Promise<number> {
         "no-open": { type: "boolean" },
         repo: { type: "string" },
         yes: { type: "boolean" },
+        lift: { type: "boolean" },
       },
     });
     positionals = parsed.positionals;
@@ -1167,6 +1183,7 @@ async function main(argv: string[]): Promise<number> {
     prOption = parsed.values.pr;
     repoOption = parsed.values.repo;
     yes = parsed.values.yes === true;
+    lift = parsed.values.lift === true;
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n${USAGE}`);
     return 1;
@@ -1479,9 +1496,11 @@ async function main(argv: string[]): Promise<number> {
     let added;
     let servers: ListEntry[] = [];
     let usage;
+    let hold: Hold | undefined;
     try {
       task = getTask(db, Number(id));
       usage = taskUsage(db, task.id);
+      hold = activeHold(db);
       permissions = taskPermissions(db, task, daemonVariables());
       added = addedPermissions(db, task);
       servers = taskMcpServers(db, task);
@@ -1522,6 +1541,8 @@ async function main(argv: string[]): Promise<number> {
     if (waiting.length > 0) {
       lines.push(`Held: waiting for ${waiting.map(label).join(", ")} to be Done.`);
     }
+    // Every other Ready task waits for the hold on a limit, if one acts.
+    if (task.state === "ready" && holders.length === 0 && hold !== undefined) lines.push(`${heldLine(hold)}.`);
     // A dropped task never becomes Done: said in words, with the two ways out, while it can still hold this task.
     const dropped = dependsOn.filter((d) => d.state === "dropped");
     if (dropped.length > 0 && (holders.length > 0 || task.state === "backlog")) {
@@ -2006,7 +2027,17 @@ async function main(argv: string[]): Promise<number> {
     }
     const db = openDatabase();
     try {
-      process.stdout.write(limitsText(claudeUsage(db)));
+      if (lift) {
+        const lifted = liftHold(db);
+        process.stdout.write(
+          lifted.length === 0
+            ? "No hold to lift.\n"
+            : `Lifted the hold on the ${lifted.map((h) => `${h.name} limit`).join(" and the ")}: tasks start again at the daemon's next poll.\n`,
+        );
+        return 0;
+      }
+      const hold = holdLines(activeHold(db));
+      process.stdout.write((hold === "" ? "" : `${hold}\n`) + limitsText(claudeUsage(db)));
       return 0;
     } finally {
       db.close();

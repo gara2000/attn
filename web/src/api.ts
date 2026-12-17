@@ -30,6 +30,7 @@ import type {
   RetryRequest,
   StatusResponse,
   UsageResponse,
+  HoldResponse,
   TaskCard,
   TaskChanged,
   TaskDetail,
@@ -65,6 +66,7 @@ export type {
   ProjectSummary,
   StatusResponse,
   UsageResponse,
+  HoldResponse,
   TaskCard,
   TaskChanged,
   TaskDetail,
@@ -133,6 +135,19 @@ export const usageQuery = {
   queryKey: ["usage"],
   queryFn: () => getJson<UsageResponse>("/api/usage"),
 };
+
+/**
+ * The hold on a limit of the Claude subscription, or null. Read again every half-minute as
+ * well as at each change: a hold ends at its reset time with nothing written.
+ */
+export const holdQuery = {
+  queryKey: ["hold"],
+  queryFn: () => getJson<HoldResponse>("/api/hold"),
+  refetchInterval: 30_000,
+};
+
+/** Lift the hold: the daemon's next poll starts tasks again. */
+export const liftHold = () => postJson<HoldResponse>("/api/hold/lift", {});
 
 /** The projects the board offers: active ones, in the order they were created. */
 export const projectsQuery = {
