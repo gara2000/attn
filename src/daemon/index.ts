@@ -29,6 +29,7 @@ import {
   markHoldTold,
   recordHold,
   recordThresholdHolds,
+  waitingOverThreshold,
   type Hold,
   recordConversationSize,
   leadRenewal,
@@ -1888,7 +1889,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // interrupted tasks go on (decision 6 of the Brief of cost-tracking#119). Each told once.
     // A window an agent at work reported rejected waits for that run's end: ending on the limit,
     // it records the limit's hold, told once; else the next poll holds it on its threshold.
-    const thresholds = recordThresholdHolds(db, new Date(), new Set([...agents.values()].flatMap((a) => [...a.rejected])));
+    const waiting = new Set([...agents.values()].flatMap((a) => [...a.rejected]));
+    const thresholds = recordThresholdHolds(db, new Date(), waiting);
     for (const { hold: h, created } of thresholds) {
       if (!created) continue;
       const share = holdShare(db, h);
@@ -1908,7 +1910,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       const task = claimNextReadyTask(
         db,
         { dirs, defaultDir: process.cwd(), running: [...agents.keys(), ...settingUp.keys()] },
-        { neverStarted: threshold === undefined },
+        // Nor while a window waiting for its run's end is over its threshold: no row, nothing told yet.
+        { neverStarted: threshold === undefined && !waitingOverThreshold(db, waiting) },
       );
       if (task === undefined) {
         nothingToClaim = true;

@@ -200,6 +200,45 @@ describe("a threshold before the limit", () => {
     expect(thresholdNotes()).toEqual([["attn — 5-hour window at 100%", expect.any(String)]]);
   });
 
+  it("starts no new task while the run that reported a window rejected is still at work, then holds it once when the run ends", async () => {
+    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }));
+    const rejected = { five_hour: { utilization: 1, resetsAt: Math.floor(Date.now() / 1000) + 3600, status: "rejected" } };
+    runs({ limits: rejected, limitsFirst: true, sleepMs: 1500, ask: "go on?" }, { ask: "done?" });
+    addTask("one");
+    await start();
+    await until(() => withDb((db) => db.prepare("SELECT status FROM claude_usage WHERE key = 'five_hour'").get()) !== undefined, "the rejection to be read");
+    addTask("two");
+    await sleep(500);
+    // The run is still at work: no row, nothing told, and the task never started waits.
+    // Its process still runs (it sleeps after its ask).
+    expect(() => process.kill(starts()[0]!.pid, 0)).not.toThrow();
+    expect(holds()).toEqual([]);
+    expect(stateOf(2)).toMatchObject({ state: "ready", sessionId: null });
+    await until(() => holds().length === 1 && waitingFor(1)(), "the run's end and the threshold hold");
+    await sleep(400);
+    expect(stateOf(2)).toMatchObject({ state: "ready", sessionId: null });
+    expect(starts()).toHaveLength(1);
+    expect(thresholdNotes()).toHaveLength(1);
+  });
+
+  it("starts no new task while the run that reported a window rejected is still at work, then the limit's hold when it ends on it", async () => {
+    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }));
+    const rejected = { five_hour: { utilization: 1, resetsAt: Math.floor(Date.now() / 1000) + 3600, status: "rejected" } };
+    runs({ limits: rejected, limitsFirst: true, sleepMs: 1500, limitReached: { rateLimitType: "five_hour", resetsInS: 3600 } });
+    addTask("one");
+    await start();
+    await until(() => withDb((db) => db.prepare("SELECT status FROM claude_usage WHERE key = 'five_hour'").get()) !== undefined, "the rejection to be read");
+    addTask("two");
+    await sleep(500);
+    expect(holds()).toEqual([]);
+    expect(stateOf(2)).toMatchObject({ state: "ready", sessionId: null });
+    await until(() => holds().length === 1 && stateOf(1).state === "ready", "the run's end on the limit");
+    await sleep(400);
+    expect(withDb((db) => db.prepare("SELECT kind FROM holds").all())).toEqual([{ kind: "limit" }]);
+    expect(starts()).toHaveLength(1);
+    expect(notifications().filter((n) => n[0]?.startsWith("attn — 5-hour"))).toEqual([["attn — 5-hour limit reached", expect.any(String)]]);
+  });
+
   it("holds a window over its threshold when the run ended on another window's limit", async () => {
     withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }));
     runs({

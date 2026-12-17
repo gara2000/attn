@@ -6093,6 +6093,36 @@ export function holdShare(db: DatabaseSync, hold: Hold, now: Date = new Date()):
  * over its threshold (the setting was raised) ends at `now`. Returns the acting threshold
  * holds, each with whether it is new (to be told once).
  */
+// Whether a window's share in `claude_usage` is at or over its threshold, read live, with its
+// reset ahead of `at`; a threshold of 100 is never passed before a rejection.
+function windowOver(db: DatabaseSync, key: string, setting: string, at: string): { over: boolean; seen?: { used: number; resets_at: string } } {
+  const threshold = settingValue(db, setting, { level: "user" }).value as number;
+  const seen = db.prepare("SELECT used, resets_at FROM claude_usage WHERE key = ?").get(key) as { used: number; resets_at: string } | undefined;
+  return { over: threshold < 100 && seen !== undefined && seen.resets_at > at && sharePercent(seen.used) >= threshold, seen };
+}
+
+/**
+ * Whether one of the windows in `waiting` (reported rejected by an agent still at work, which
+ * `recordThresholdHolds` leaves to that run's end) is at or over its threshold with its reset
+ * ahead: the daemon then starts no task never started either, with no row and nothing told,
+ * until the run's end records the limit's hold or the next poll the threshold's.
+ */
+export function waitingOverThreshold(db: DatabaseSync, waiting: ReadonlySet<string>, now: Date = new Date()): boolean {
+  const at = now.toISOString();
+  return HOLD_THRESHOLDS.some(({ key, setting }) => waiting.has(key) && windowOver(db, key, setting, at).over && !passedOver(db, key, at));
+}
+
+// Whether a window is left alone by its threshold: a limit hold acting on it, or a hold of it
+// lifted before its reset (m7); a limit hold under `unknown`, whose window is not known, counts
+// for every window.
+function passedOver(db: DatabaseSync, key: string, at: string): boolean {
+  return (
+    db
+      .prepare("SELECT 1 FROM holds WHERE limit_key IN (?, ?) AND until > ? AND (lifted_at IS NOT NULL OR kind = 'limit') LIMIT 1")
+      .get(key, UNKNOWN_LIMIT, at) !== undefined
+  );
+}
+
 export function recordThresholdHolds(
   db: DatabaseSync,
   now: Date = new Date(),
@@ -6102,9 +6132,7 @@ export function recordThresholdHolds(
     const at = now.toISOString();
     const out: { hold: Hold; created: boolean }[] = [];
     for (const { key, setting } of HOLD_THRESHOLDS) {
-      const threshold = settingValue(db, setting, { level: "user" }).value as number;
-      const seen = db.prepare("SELECT used, resets_at, status FROM claude_usage WHERE key = ?").get(key) as { used: number; resets_at: string; status: string } | undefined;
-      const over = threshold < 100 && seen !== undefined && seen.resets_at > at && sharePercent(seen.used) >= threshold;
+      const { over, seen } = windowOver(db, key, setting, at);
       const acting = db
         .prepare(`SELECT ${HOLD_COLUMNS} FROM holds WHERE kind = 'threshold' AND limit_key = ? AND lifted_at IS NULL AND until > ? ORDER BY until DESC, id DESC LIMIT 1`)
         .get(key, at) as unknown as HoldRow | undefined;
@@ -6126,10 +6154,7 @@ export function recordThresholdHolds(
       // A limit hold acting on the window holds everything already; a hold lifted before the
       // window's reset leaves it alone until then (m7). A limit hold under `unknown`, whose
       // window is not known, counts for every window.
-      const passedOver = db
-        .prepare("SELECT 1 FROM holds WHERE limit_key IN (?, ?) AND until > ? AND (lifted_at IS NOT NULL OR kind = 'limit') LIMIT 1")
-        .get(key, UNKNOWN_LIMIT, at);
-      if (passedOver !== undefined) continue;
+      if (passedOver(db, key, at)) continue;
       const row = db
         .prepare(`INSERT INTO holds (kind, limit_key, since, until) VALUES ('threshold', ?, ?, ?) RETURNING ${HOLD_COLUMNS}`)
         .get(key, at, seen.resets_at) as unknown as HoldRow;

@@ -20,6 +20,7 @@ import {
   recordClaudeUsage,
   recordHold,
   recordThresholdHolds,
+  waitingOverThreshold,
   setSetting,
   tellTask,
   thresholdHold,
@@ -321,6 +322,21 @@ describe("a threshold hold", () => {
     usage("five_hour", 1, HOUR, "rejected");
     expect(recordThresholdHolds(db, NOW, new Set(["five_hour"]))).toEqual([]);
     expect(recordThresholdHolds(db, later(1000))).toMatchObject([{ created: true, hold: { kind: "threshold", key: "five_hour" } }]);
+  });
+
+  it("says a waiting window over its threshold holds new tasks, with no row, unless lifted or under its threshold", () => {
+    setAt("usage.hold-at", 50);
+    usage("five_hour", 1, HOUR, "rejected");
+    const waiting = new Set(["five_hour"]);
+    expect(waitingOverThreshold(db, waiting, NOW)).toBe(true);
+    expect(waitingOverThreshold(db, new Set(), NOW)).toBe(false);
+    expect(rows()).toEqual([]);
+    setAt("usage.hold-at", 100);
+    expect(waitingOverThreshold(db, waiting, NOW)).toBe(false);
+    setAt("usage.hold-at", 50);
+    recordHold(db, { key: "five_hour", resetsAt: seconds(later(HOUR)) }, NOW);
+    liftHold(db, later(1000));
+    expect(waitingOverThreshold(db, waiting, later(2000))).toBe(false);
   });
 
   it("holds a window over its threshold while a limit hold acts on another window", () => {
