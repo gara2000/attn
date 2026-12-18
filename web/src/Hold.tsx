@@ -1,6 +1,7 @@
 // The hold on a limit of the Claude subscription (decision 5 of the Brief of cost-tracking#119):
 // while one acts no task starts. Said on the Status screen, with the button that lifts it, and
-// at the top of the board. The text is the server's (`heldLine`), the same everywhere.
+// at the top of the board. The text is the server's (`holdText`), the same everywhere. A
+// threshold's hold (task 278) holds only tasks never started: answers and retries go on.
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
@@ -23,7 +24,10 @@ export function HoldLine({ hold }: { hold: HoldResponse }) {
   return (
     <div data-hold={hold.key} role="status" className="mb-6 max-w-xl rounded border border-amber-300 bg-amber-50 px-3 py-2">
       <p>
-        <span className="font-semibold">{hold.text}</span>. No task starts or resumes until then; agents at work go on.
+        <span className="font-semibold">{hold.text}</span>.{" "}
+        {hold.kind === "threshold"
+          ? "No new task starts until then; answers, retries and agents at work go on."
+          : "No task starts or resumes until then; agents at work go on."}
       </p>
       <button
         type="button"
@@ -44,7 +48,7 @@ export function HoldBanner() {
   if (data === undefined || data === null) return null;
   return (
     <p data-hold={data.key} role="status" className="mb-4 rounded border border-amber-300 bg-amber-50 px-3 py-2">
-      <span className="font-semibold">{data.text}</span>: no task starts until then.{" "}
+      <span className="font-semibold">{data.text}</span>: {data.kind === "threshold" ? "no new task starts" : "no task starts"} until then.{" "}
       <Link to="/status" className="text-sky-700 underline">
         Status
       </Link>
