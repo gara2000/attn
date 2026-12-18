@@ -1047,6 +1047,8 @@ The options:
   The renewal itself comes with a later change: until then nothing is renewed.
 - `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.
 - `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
+- `usage.hold-at` (for you): a share in percent of the 5-hour window, 1 to 100, default 90; from it no task never started is started until the window resets (below, in "Before the limit").
+- `usage.hold-at-weekly` (for you): the same for the weekly windows, weekly and Fable weekly, default 100; 100 holds nothing before the limit.
 - `ci.nudges` (for you or a repository, the repository's wins): how many times attn sends an agent back for failed CI on one pull request, a whole number from 0 to 10, default 3; 0 never sends it back.
 - `review.comments` (for you or a repository, the repository's wins): `on` or `off`, default `on`; whether new comments on the lines and files of a task's pull request are sent to its agent, which answers each in its thread (see **Comments on a pull request** under the CI nudge below).
 - `merge.checks-time-limit` (for a repository): the minutes checks may run on a pull request at the head of its queue before its approval is dismissed, a whole number from 5 to 240, default 30.
@@ -1127,6 +1129,7 @@ Its message says what happened, then the first line of the question or the reaso
 - `attn — all quiet`, with how many tasks wait for you, when no agent is running and no Ready task can start, once each time that becomes true after an agent has run (off by default; a daemon that starts with nothing to run sends none, and it is judged on two polls in a row, so the moment between one agent ending and the next starting is not quiet).
 - `attn — 5-hour limit reached`, with the time tasks start again, once when a run reaches a limit of your Claude subscription and attn holds every start (below, in "When a limit is reached"); none when the hold ends.
   While a hold acts attn is not quiet.
+- `attn — 5-hour window at 92%`, with the time new tasks start again, once when a window passes its threshold and attn holds tasks never started (below, in "Before the limit").
 
 On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default.
 With a tab of the page open in a browser that allows them, that tab shows them instead of `osascript`, and a click opens the task (below).
@@ -1632,6 +1635,20 @@ When an agent's run reaches a limit of your Claude subscription, attn fails no t
 - A pause you asked for still wins: that task is paused, and the hold stops the others.
 - Every other failure still fails its task at once.
   An expired login is not recognised yet, and fails as before.
+
+### Before the limit
+
+To keep part of a window for your own use, attn can stop starting new tasks before the limit is reached.
+
+- `attn config set usage.hold-at 80` holds new tasks while the 5-hour window is at 80% or more (default 90); `usage.hold-at-weekly` does the same for the weekly windows, weekly and Fable weekly (default 100).
+- A threshold of 100 never holds: only the limit itself does, as above.
+- While a window is at or over its threshold and its reset time is ahead, the daemon starts no task never started; answers, retried and interrupted tasks start as before, and agents at work go on, so the headroom is not guaranteed.
+- You are told once per window held, as for the limit: one notification (the event `hold`), a line in `attn status` and `attn usage`, at the top of the board and on the Status screen.
+- `attn task show` and the task's page say `Held: 5-hour at 92%, starts after 14:00` for a Ready task never started, with the window's share as last reported.
+- The hold ends by itself at the window's reset time; `attn usage --lift`, or the Lift the hold button, ends it until that reset, and the window is not held again before it.
+- The settings are read at each poll: raising one over the window's share ends the hold, with no restart.
+- The share is the one your agents last reported: with no agent running it does not move, and your own use of Claude outside attn is not seen until an agent reports again.
+- A limit reached while a window is held still holds every start, as above.
 
 ### What a task consumed
 

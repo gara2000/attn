@@ -132,6 +132,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - `attn usage` prints the limits of the Claude subscription (`claudeUsage` in `src/core/index.ts`), which the daemon records from the `rate_limit_event` lines of its agents' output (read in `src/daemon/channel.ts`, kept by `recordClaudeUsage`).
   The names of the limits are `CLAUDE_LIMITS` there, and nowhere else; a key it does not name is shown as it is.
   The fake agent emits such a line when `FAKE_AGENT_LIMITS` is set.
+  With `FAKE_AGENT_LIMITS_FIRST=1` (or `limitsFirst` in a `FAKE_AGENT_RUNS` entry) that line comes at the start of its turn, before its sleep.
 - `attn usage --from-logs` is `fillUsageFromLogs` in `src/daemon/usage-logs.ts`: by hand only, it reads each `logs/task-<id>.log` through `readLog` in `src/daemon/channel.ts` and records, with `recordTurnUsage`, the turns of the sessions with no row yet, each at the last timestamp read before its result line, else the log file's time.
   It changes no log, and runs again adds nothing.
 - What each turn consumed is read from the result line's cumulative `modelUsage` only in `src/daemon/channel.ts` (`usage`), recorded as the session's growth by `recordTurnUsage` in `src/core/index.ts` into the table `runs`, and worded by `usageText` there, and nowhere else (`task show`'s `Usage:` line).
@@ -142,6 +143,12 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A run that ends on a limit of the Claude subscription (`api_error: "usage_limit_reached"`) is recognised only in `src/daemon/channel.ts` (`TurnResult.limit`), from the real lines kept in `test/fixtures/limit/` (the limit cannot be provoked, so `npm run check:claude` does not check it).
   The daemon then holds every start: the table `holds`, written and read only by `recordHold`, `activeHold`, `liftHold`, `holdTask` and `heldResumes` in `src/core/index.ts`; the wording of a hold is `heldLine` in `src/daemon/messages.ts`, and nowhere else.
   `attn usage --lift`, `POST /api/hold/lift` and the Status screen's button lift it.
+- Before the limit, the settings `usage.hold-at` (the 5-hour window, default 90) and `usage.hold-at-weekly` (the weekly windows, default 100), user level only, hold tasks never started while a window's share in `claude_usage` is at or over them (decisions 6 and 7 of ADR 0015, task 278).
+  Such a hold is a row of `holds` with `kind = 'threshold'` (schema step 47), recorded at each poll by `recordThresholdHolds` in `src/core/index.ts` and read by `thresholdHold`, and nowhere else; the windows and their settings are `HOLD_THRESHOLDS` there.
+  The daemon then claims with `neverStarted: false`; `activeHold` stays the limit's alone, which holds everything.
+  A window an agent still at work reported rejected is passed to it as `waiting` and left to that run's end, which records the limit's hold when it ends on it, so one window is told once.
+  Meanwhile, while such a window is over its threshold, `waitingOverThreshold` there keeps tasks never started from starting, with no row and nothing told.
+  The wording is `thresholdLine` and `thresholdNotification` in `src/daemon/messages.ts`, and `holdText` chooses between it and `heldLine`.
   The fake agent ends its turn on the limit, with the same three lines, when `FAKE_AGENT_LIMIT_REACHED` (or `limitReached` in a `FAKE_AGENT_RUNS` entry) gives the limit and its reset time.
 - `attn doctor` and the checks `start` and `daemon` run first are in `src/daemon/prerequisites.ts`; `start --skip-checks` and `daemon --skip-checks` skip them.
   `restart` runs them before it stops anything, and refuses without stopping on a blocking one; `restart --skip-checks` skips them.

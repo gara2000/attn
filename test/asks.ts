@@ -16,10 +16,12 @@ export const ASKS_TABLE = `CREATE TABLE asks (
     delivered_at TEXT
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
-/** Takes a database at the current version back to before step 47, which added the table `custom_types`, the developer's own types of task (task 299). */
-export const BEFORE_CUSTOM_TYPES = `DROP TABLE custom_types; PRAGMA user_version = 46;`;
+/** Takes a database at the current version back to before step 48, which added the table `custom_types`, the developer's own types of task (task 299). */
+export const BEFORE_CUSTOM_TYPES = `DROP TABLE custom_types; PRAGMA user_version = 47;`;
+/** Takes a database at the current version back to before step 47, which added the kind of a hold, a limit's or a threshold's (task 278). */
+export const BEFORE_HOLD_KIND = `${BEFORE_CUSTOM_TYPES} ALTER TABLE holds DROP COLUMN kind; PRAGMA user_version = 46;`;
 /** Takes a database at the current version back to before step 46, which added the table `holds`, the holds on a limit of the Claude subscription (task 277). */
-export const BEFORE_HOLDS = `${BEFORE_CUSTOM_TYPES} DROP TABLE holds; PRAGMA user_version = 45;`;
+export const BEFORE_HOLDS = `${BEFORE_HOLD_KIND} DROP TABLE holds; PRAGMA user_version = 45;`;
 /** Takes a database at the current version back to before step 45, which added the table `runs`, what each turn consumed (task 272). */
 export const BEFORE_RUNS = `${BEFORE_HOLDS} DROP TABLE runs; PRAGMA user_version = 44;`;
 /** Takes a database at the current version back to before step 44, which added when a reply to a comment was tried (task 266). */

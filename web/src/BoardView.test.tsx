@@ -467,7 +467,7 @@ describe("BoardView", () => {
     await screen.findByText("Waiting in the backlog");
     expect(document.querySelector("[data-hold]")).toBeNull();
     cleanup();
-    holdAnswer = { key: "five_hour", name: "5-hour", since: "2026-12-16T01:45:10.000Z", until: "2026-12-16T05:00:00.000Z", text: "Held: 5-hour limit reached, resumes after 06:00" };
+    holdAnswer = { key: "five_hour", kind: "limit", name: "5-hour", since: "2026-12-16T01:45:10.000Z", until: "2026-12-16T05:00:00.000Z", text: "Held: 5-hour limit reached, resumes after 06:00" };
     renderView("/", api);
     const banner = await waitFor(() => {
       const found = document.querySelector("[data-hold=five_hour]");
@@ -476,6 +476,17 @@ describe("BoardView", () => {
     });
     expect(banner.textContent).toBe("Held: 5-hour limit reached, resumes after 06:00: no task starts until then. Status");
     expect(within(banner as HTMLElement).getByRole("link", { name: "Status" }).getAttribute("href")).toBe("/status");
+  });
+
+  it("says a threshold's hold at its top as holding new tasks only (task 278)", async () => {
+    holdAnswer = { key: "five_hour", kind: "threshold", name: "5-hour", since: "2026-12-16T01:45:10.000Z", until: "2026-12-16T05:00:00.000Z", text: "Held: 5-hour at 92%, starts after 06:00" };
+    renderView("/", api);
+    const banner = await waitFor(() => {
+      const found = document.querySelector("[data-hold=five_hour]");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(banner.textContent).toBe("Held: 5-hour at 92%, starts after 06:00: no new task starts until then. Status");
   });
 
   it("shows every active project's open tasks by default, and offers the projects", async () => {
