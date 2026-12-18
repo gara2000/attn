@@ -64,7 +64,7 @@ describe("ConnectionMark", () => {
   it.each([
     ["connecting", "Connecting…"],
     ["connected", "Connected"],
-    ["disconnected", "Connection to the daemon lost, trying again"],
+    ["disconnected", "Connection lost, retrying"],
   ] as const)("says %s", (connection, text) => {
     vi.useRealTimers();
     render(<ConnectionMark connection={connection} />);

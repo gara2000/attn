@@ -202,6 +202,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   A test that runs a process with an environment of its own keeps `process.env` in it, which is how its daemons are recognised.
 - The daemon runs `gh` only through `src/daemon/github.ts`, as it runs `git` only through `src/daemon/git.ts`.
 - The page's theme lives in `web/src/index.css` and nowhere else: its Tailwind theme variables (light, and dark under `prefers-color-scheme`), the shared looks (`btn`, `btn-primary`, `card`, `field`, `badge`) and the shell's classes.
+  The shell is a sidebar, and its classes are `logo-mark`, `side-link`, `side-link-icon`, `project-swatch`, `project-swatch-all`, `count-pill`, `count-pill-warn` and `rail-dot`.
   Screens and marks name its tokens (`bg-surface`, `text-ink-muted`, `bg-state-done`, …) and never a colour, a font or a shadow of their own; one the theme lacks is added there.
   Its bridge block maps Tailwind's `slate`, `sky` and `white` (and, in dark, mirrors the other scales) for the screens not yet converted, and goes when none names them.
 - Every route under `/api` of the page listener answers only a request carrying the page's key (`X-Attn-Key`, checked by `protection` in `src/daemon/page.ts`), `/api/events` alone left out, so it must never carry data.

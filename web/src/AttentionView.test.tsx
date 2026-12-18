@@ -455,7 +455,8 @@ describe("the Attention screen", () => {
   it("says plainly when nothing is waiting", async () => {
     open();
     expect(await screen.findByText("Nothing is waiting for you.")).toBeTruthy();
-    expect(document.querySelector("form, button, textarea")).toBeNull();
+    // The screen has nothing to fill in (the sidebar's own button aside).
+    expect(document.querySelector("main")!.querySelector("form, button, textarea")).toBeNull();
   });
 
   it("sends the typed answer as JSON; the ask leaves and the next one is in place", async () => {
@@ -584,12 +585,14 @@ describe("the Attention screen", () => {
 
 describe("the number of asks waiting", () => {
   const entry = () => screen.getByRole("link", { name: /^Attention/ });
+  // The count is a pill beside the name, in the link.
+  const count = () => entry().querySelector("[data-field=waiting]")?.textContent ?? null;
 
-  it("is in the header and starts the tab's title, on every screen", async () => {
+  it("is in the sidebar and starts the tab's title, on every screen", async () => {
     asks = [ask(3), ask(7)];
     for (const address of ["/", "/status", "/attention", "/tasks/3", "/no/such/screen"]) {
       open(address);
-      await waitFor(() => expect(entry().textContent, address).toBe("Attention (2)"));
+      await waitFor(() => expect(count(), address).toBe("2"));
       // On a task's page the title names the task, the waiting count staying in front.
       if (address === "/tasks/3") await waitFor(() => expect(document.title).toMatch(/^\(2\) \S+#3 .+ · Attn$/));
       else expect(document.title, address).toBe("(2) Attn");
@@ -601,6 +604,7 @@ describe("the number of asks waiting", () => {
   it("is left out when nothing waits", async () => {
     open("/");
     await screen.findByText("No open tasks.");
+    expect(count()).toBeNull();
     expect(entry().textContent).toBe("Attention");
     expect(document.title).toBe("Attn");
   });
@@ -611,10 +615,10 @@ describe("the number of asks waiting", () => {
     await waitFor(() => expect(document.title).toBe("(2) Attn"));
     press("3-1", "Approve");
     await waitFor(() => expect(document.title).toBe("(1) Attn"));
-    expect(entry().textContent).toBe("Attention (1)");
+    expect(count()).toBe("1");
     press("7-1", "Approve");
     await waitFor(() => expect(document.title).toBe("Attn"));
-    expect(entry().textContent).toBe("Attention");
+    expect(count()).toBeNull();
     asks = [ask(9)];
     changed();
     await waitFor(() => expect(document.title).toBe("(1) Attn"));
@@ -671,7 +675,7 @@ describe("the Attention screen's choice of kind", () => {
     expect(shown()).toEqual(["3-1", "5-1"]);
   });
 
-  it("keeps the choice when an ask is answered; the counts follow and the header counts the whole queue", async () => {
+  it("keeps the choice when an ask is answered; the counts follow and the sidebar counts the whole queue", async () => {
     asks = mixed();
     open("/attention?kind=plan");
     await waitFor(() => expect(shown()).toEqual(["4-1", "6-1"]));
@@ -680,7 +684,7 @@ describe("the Attention screen's choice of kind", () => {
     expect(names()).toEqual(["All (3)", "Question (1)", "Plan (1)", "Handback (1)"]);
     expect(pressed()).toEqual(["Plan (1)"]);
     expect(address).toBe("/attention?kind=plan");
-    expect(screen.getByRole("link", { name: /^Attention/ }).textContent).toBe("Attention (3)");
+    expect(screen.getByRole("link", { name: /^Attention/ }).querySelector("[data-field=waiting]")?.textContent).toBe("3");
     expect(document.title).toBe("(3) Attn");
     // The last plan answered: the kind is empty, the rest still waits.
     press("6-1", "Approve");

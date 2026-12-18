@@ -486,7 +486,7 @@ Tasks created before attn recorded directories run where the daemon was started.
 ### The page
 
 The daemon serves a page in your browser at `http://127.0.0.1:4747`; `attn status` prints the address (`Page: …`).
-It has six screens named in its header:
+It has six screens named in its sidebar:
 
 - the board (below), which is the first one and leads to each task's own page
 - Attention (below), where you answer
@@ -497,7 +497,9 @@ It has six screens named in its header:
 - Settings (see [Settings in the page](#settings-in-the-page)), where you read and change every setting, yours, a repository's or a project's
 
 It keeps itself up to date: a task created or changed from the command line, or by an agent, shows within a few seconds without reloading.
-A mark in the header says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back.
+A mark at the foot of the sidebar says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back.
+Under the screens, the sidebar lists **Projects**: **All projects** and each project, with how many asks and paused tasks wait in it; picking one opens the board on it, keeping the board's other filters, and the one the board shows is highlighted.
+The button at the foot of the sidebar collapses it to its icons, each naming itself on hover, and expands it again; the browser keeps the choice across reloads.
 After an upgrade an open page reloads itself.
 
 - `ATTN_PORT=<port>` (set where you run `attn start`) serves the page on another port.
@@ -525,7 +527,7 @@ Every column lists its cards highest priority first, then the oldest first, Merg
 
 - **Project** chooses between all projects (the default) and one of them.
   Archived projects are not offered, and their tasks are not shown.
-  A project with asks or paused tasks waiting for you shows how many beside its name (`main (2)`), the count the header gives beside Attention, split by project.
+  A project with asks or paused tasks waiting for you shows how many beside its name (`main (2)`), the count the sidebar gives beside Attention, split by project.
 - **Type** chooses between all types (the default) and one type.
 - **Priority** is a row of five toggles, one per level, all pressed to begin with: a card shows only while its level's toggle is pressed, and with none pressed no card shows.
 - **Show closed** adds two columns, Done and Dropped.
@@ -686,13 +688,13 @@ A file gone from the disk is listed as missing, with no preview and no download.
 
 ### Answering from the page
 
-**Attention** in the header opens the queue (`http://127.0.0.1:4747/attention`): every ask waiting for you and every task you paused, oldest first, across all projects.
+**Attention** in the sidebar opens the queue (`http://127.0.0.1:4747/attention`): every ask waiting for you and every task you paused, oldest first, across all projects.
 Each ask shows its task (`demo#12`, its title as on the board, a link to the task page), the ask's kind as a small label, how long ago it was asked, and the question rendered from Markdown.
 Under the question come the task's docs (its plan, its findings), newest first, each named with who last wrote it and when: a click opens it in the viewer over the queue, as on a task page (see Docs in the page, below), so you can read what the ask is about and answer without leaving the queue.
 An empty queue says "Nothing is waiting for you."
 Above the queue, four choices narrow it to one kind of ask, each with how many wait: **All (5)**, **Question (2)**, **Plan (2)**, **Handback (1)**, so you can take the quick ones in a row (every plan approval, say).
 The queue stays oldest first, the choice is kept in the address (`/attention?kind=plan`), and a kind with nothing waiting says so ("No plan is waiting for you.").
-The count in the header is always of the whole queue.
+The count in the sidebar is always of the whole queue.
 A paused task shows `Paused by you` in place of a question, has no kind (it is under **All** only), and a box whose **Send** resumes its agent with your message, with **Close task** beside it; the task page has the same box.
 
 Under each ask:
@@ -724,7 +726,7 @@ The agent gets the same plain sentences as from `attn task tell --pick` (`1. How
 If the task has asked something else since your screen was drawn, the choices are refused and nothing is sent.
 
 After any of these the ask leaves the queue and the next one is in place, without reloading.
-The header shows how many asks and paused tasks wait on every screen, `Attention (2)`, and the browser tab's title starts with it, `(2) attn`, so a tab left in the background says when it is your turn.
+The sidebar shows how many asks and paused tasks wait on every screen, in a pill beside Attention, and the browser tab's title starts with it, `(2) attn`, so a tab left in the background says when it is your turn.
 A new ask appears within a few seconds; an ask answered from the command line disappears by itself.
 
 When the daemon refuses, the page says why under the box, in the words of the command line (`Ask 3-1 is already answered.`, `An agent is working on task 3; it can be closed once the agent hands it back.`), and what you typed stays.
@@ -761,7 +763,7 @@ The daemon runs Ready tasks from every project the same way; its log still says 
 
 ### Projects in the page
 
-**Projects** in the header opens `http://127.0.0.1:4747/projects`: every project, the active ones first (each with its number of open tasks and links to its board and its docs), then the archived ones.
+**Projects** in the sidebar opens `http://127.0.0.1:4747/projects`: every project, the active ones first (each with its number of open tasks and links to its board and its docs), then the archived ones.
 Each action is the `attn project` command of the same name, with the same rules and the same refusals, shown as said:
 
 - **Add project**, with a name typed in the box above the list: `attn project add`.
@@ -826,7 +828,7 @@ Agents are told to put long material in a doc and keep their asks short, and to 
 
 ### Docs in the page
 
-**Docs** in the header lists a project's docs (`http://127.0.0.1:4747/docs?project=demo`; without a project, the default project's) in two groups: **Project docs**, its own, grouped by folder as `attn doc list` orders them (those in no folder first, then each folder in alphabetical order, its docs shown as `adr/0001 Stack`), and **Task docs**, those of its tasks, each beside a link straight to its task (`demo#12` and the task's first line).
+**Docs** in the sidebar lists a project's docs (`http://127.0.0.1:4747/docs?project=demo`; without a project, the default project's) in two groups: **Project docs**, its own, grouped by folder as `attn doc list` orders them (those in no folder first, then each folder in alphabetical order, its docs shown as `adr/0001 Stack`), and **Task docs**, those of its tasks, each beside a link straight to its task (`demo#12` and the task's first line).
 Both are most recently written first, each with how long ago and whether you or an agent wrote it last.
 **Project** chooses another one.
 The list follows changes by itself: a doc written by an agent or from the command line appears within a few seconds.
@@ -1068,7 +1070,7 @@ A project's settings are kept when it is renamed and removed with it.
 
 ### Settings in the page
 
-**Settings** in the header opens `http://127.0.0.1:4747/settings`: what `attn config list` shows, for the level picked at the top.
+**Settings** in the sidebar opens `http://127.0.0.1:4747/settings`: what `attn config list` shows, for the level picked at the top.
 - **User** is yours; a repository is picked among those attn has seen (on tasks, in pull requests' links, with a setting); a project among the active ones.
 - The level is in the address: `/settings`, `/settings?repo=owner/repo`, `/settings?project=name`.
 
