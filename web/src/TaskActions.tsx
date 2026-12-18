@@ -73,6 +73,8 @@ const SAVE = `${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`;
 const DANGER = `${BUTTON} border-red-700 bg-red-700 text-white hover:bg-red-800`;
 /** The one filled button of the task page's rail: the state's next step. */
 const NEXT = `${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`;
+/** The filled button of the reopen confirm, in the theme's accent. */
+const REOPEN = `${BUTTON} border-accent bg-accent text-accent-ink hover:bg-accent-hover`;
 const FIELD = "rounded border border-slate-300 bg-white px-2 py-1 text-sm";
 
 type Task = { id: number; project: string; state: TaskState; model: string | null; type: string };
@@ -406,21 +408,21 @@ function ReopenConfirm(props: { task: Task; className: string; onReopened: (resu
     <div className="flex flex-col gap-2">
       <div role="group" aria-label="Confirm reopen" className={className}>
         <span className="text-sm">
-          Reopen {name}? It goes back to where its work stood: Attention if its agent has a session to resume, the Backlog if it never started.
+          Reopen {name}? With its last question still open, it goes back to Attention on that question; if that was answered and its agent has a session, it goes to Attention paused (write a message to resume it); if it never started, to the Backlog.
         </span>
         {held.length > 0 && (
           <span className="text-sm">
             Held again until {name} is Done: {heldAgainText(held)}.
           </span>
         )}
-        <button type="button" className={NEXT} disabled={reopen.isPending || preview.isPending} onClick={() => reopen.mutate()}>
+        <button type="button" className={REOPEN} disabled={reopen.isPending || preview.isPending || preview.isError} onClick={() => reopen.mutate()}>
           Yes, reopen
         </button>
         <button type="button" className={PLAIN} disabled={reopen.isPending} onClick={onCancel}>
           Cancel
         </button>
       </div>
-      <Refusal error={reopen.error} />
+      <Refusal error={preview.error ?? reopen.error} />
     </div>
   );
 }
@@ -458,7 +460,7 @@ export function RailActions({ task }: { task: Task }) {
           {reopening && (
             <ReopenConfirm
               task={task}
-              className="flex flex-wrap items-center gap-2 rounded border border-slate-200 bg-slate-50 p-2"
+              className="flex flex-wrap items-center gap-2 rounded border border-line bg-sunken p-2"
               onReopened={(result) => {
                 setReopening(false);
                 setReopened(result);

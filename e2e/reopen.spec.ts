@@ -6,7 +6,7 @@ import { startAttn, type Attn } from "./attn.js";
 
 let daemon: Attn;
 test.beforeAll(async () => {
-  daemon = await startAttn();
+  daemon = await startAttn({ FAKE_AGENT_ASK: "Which colour?" });
 });
 test.afterAll(() => daemon.stop());
 
@@ -32,4 +32,18 @@ test("a closed task is reopened from its page", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Reopen" })).toHaveCount(0);
   expect(daemon.sw("task", "list")).toContain(`default#${id}  backlog`);
   expect(problems).toEqual([]);
+});
+
+test("a task closed on its open question comes back to Attention on it, with its message box", async ({ page }) => {
+  const id = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--type", "investigator", "Ask me a colour"))![1]);
+  await expect.poll(() => daemon.sw("ask", "list"), { timeout: 30_000 }).toContain("Which colour?");
+  daemon.sw("task", "close", String(id));
+  await page.goto(`${daemon.url}/tasks/${id}`);
+  const box = page.getByRole("form", { name: `Message to default#${id}` });
+  await expect(box).toHaveCount(0);
+  await page.getByRole("button", { name: "Reopen" }).click();
+  await page.getByRole("button", { name: "Yes, reopen" }).click();
+  await expect(page.locator(`[data-ask="${id}-1"]`)).toContainText("Which colour?");
+  await expect(box).toBeVisible();
+  expect(daemon.sw("ask", "list")).toContain("Which colour?");
 });
