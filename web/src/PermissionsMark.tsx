@@ -1,3 +1,4 @@
+import { ShieldAlert } from "lucide-react";
 import type { TaskCard } from "./api.js";
 
 /**
@@ -10,8 +11,9 @@ export function PermissionsMark({ permissions, className }: { permissions: TaskC
     <span
       data-field="full-permissions"
       title="Its agent runs with every permission check off and no sandbox"
-      className={`rounded-(--radius-badge) bg-warn-soft text-warn-ink ${className}`}
+      className={`chip chip-warn ${className}`}
     >
+      <ShieldAlert aria-hidden="true" className="size-3 shrink-0" />
       full permissions
     </span>
   );

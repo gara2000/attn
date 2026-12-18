@@ -268,7 +268,7 @@ export function Recommendation({ lead, text }: { lead: { id: number; project: st
         ) : (
           <>
             Recommendation of lead{" "}
-            <Link to={`/tasks/${lead.id}`} className="font-mono underline">
+            <Link to={`/tasks/${lead.id}`} className="task-id underline">
               {lead.project}#{lead.id}
             </Link>
           </>
@@ -383,7 +383,7 @@ function Yours({ message, now }: { message: Kind<"developer">; now: number }) {
         ) : (
           <span data-field="answered-by" className="font-semibold text-slate-700">
             Answered by lead{" "}
-            <Link to={`/tasks/${lead.id}`} className="font-mono underline">
+            <Link to={`/tasks/${lead.id}`} className="task-id underline">
               {lead.project}#{lead.id}
             </Link>
           </span>
@@ -417,7 +417,7 @@ function Note({ message, now }: { message: Kind<"note">; now: number }) {
           // A sighting: another task's agent saw this triage task's problem again.
           <span data-field="seen-by">
             Seen again by{" "}
-            <Link to={`/tasks/${message.seenBy.id}`} className="font-mono underline">
+            <Link to={`/tasks/${message.seenBy.id}`} className="task-id underline">
               {message.seenBy.project}#{message.seenBy.id}
             </Link>
           </span>
@@ -513,7 +513,7 @@ function Callout({ task, now, draft }: { task: TaskDetail; now: number; draft: D
             ) : task.withLead !== null ? (
               <span data-field="with-lead">
                 With its lead{" "}
-                <Link to={`/tasks/${task.withLead.id}`} className="font-mono underline">
+                <Link to={`/tasks/${task.withLead.id}`} className="task-id underline">
                   {task.withLead.project}#{task.withLead.id}
                 </Link>
                 , not with you
@@ -1078,7 +1078,7 @@ function Slices({ slices }: { slices: TaskDetail["slices"] }) {
             <StatePill state={s.state} held={s.held} />
             {s.withLead && <span className="rounded-full bg-violet-100 px-2 text-xs font-medium text-violet-900">with its lead</span>}
             {s.approved && <span className="rounded-full bg-teal-100 px-2 text-xs font-medium text-teal-900">merging</span>}
-            <Link to={`/tasks/${s.id}`} className="font-mono text-sky-700 underline">
+            <Link to={`/tasks/${s.id}`} className="task-id text-sky-700 underline">
               {s.project}#{s.id}
             </Link>
             <span className="min-w-0 flex-1 break-words">{s.title}</span>
@@ -1139,7 +1139,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
           {/* A lead that waits for its slices is drawn as Doing, as on the board: it asks nothing of the developer. */}
           <div data-state-bar={drawn} className={`mb-2 h-1 rounded ${stateBar(drawn)}`} />
           <div className="flex flex-wrap items-baseline gap-3">
-            <h1 className="font-mono text-xl font-semibold">
+            <h1 className="task-id text-xl font-semibold">
               {task.project}#{task.id}
             </h1>
             <StatePill state={drawn} held={task.state === "ready" && (task.heldBy.length > 0 || task.limitHold !== null)} paused={task.situation === "paused"} />
@@ -1157,13 +1157,13 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
                 ✓ Approved
               </span>
             )}
-            <TypeBadge type={task.type} icon={iconOf(types, task.type)} className="px-2 py-0.5 text-sm font-medium" />
-            <TriageBadge filedBy={task.filedBy} seen={task.seen} className="px-2 py-0.5 text-sm font-medium" />
-            <PermissionsMark permissions={task.permissions} className="px-2 py-0.5 text-sm font-medium" />
+            <TypeBadge type={task.type} icon={iconOf(types, task.type)} className="text-sm" />
+            <TriageBadge filedBy={task.filedBy} seen={task.seen} className="" />
+            <PermissionsMark permissions={task.permissions} className="" />
             {task.lead !== null && (
               <span data-field="lead" className="text-sm text-slate-600">
                 slice of{" "}
-                <Link to={`/tasks/${task.lead.id}`} className="font-mono underline">
+                <Link to={`/tasks/${task.lead.id}`} className="task-id underline">
                   {task.lead.project}#{task.lead.id}
                 </Link>
               </span>

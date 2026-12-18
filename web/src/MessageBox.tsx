@@ -90,8 +90,8 @@ function PickedFiles({ files, disabled, onRemove }: { files: readonly File[]; di
 }
 
 /** Button styles shared by the screens that change something. */
-export const BUTTON = "rounded border px-3 py-1 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50";
-export const PLAIN = `${BUTTON} border-slate-300 bg-white text-slate-800 hover:bg-slate-50`;
+export const BUTTON = "btn";
+export const PLAIN = BUTTON;
 
 /**
  * One decision of an ask as a group to choose from: its title, then its options with

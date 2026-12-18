@@ -74,7 +74,7 @@ export function Doc({ doc, onDeleted }: { doc: DocDetail; onDeleted?: () => void
           ) : (
             <>
               task doc of{" "}
-              <Link className="font-mono text-sky-700 underline" to={`/tasks/${doc.taskId}`}>
+              <Link className="task-id text-sky-700 underline" to={`/tasks/${doc.taskId}`}>
                 {doc.project}#{doc.taskId}
               </Link>
             </>

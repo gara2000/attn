@@ -1,8 +1,9 @@
+import { Circle, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleSlash, CircleX, GitMerge, Users, type LucideIcon } from "lucide-react";
 import type { TaskState } from "./api.js";
 
 /**
  * The colour of each task state, in one place: the task page (bar and pill), the board
- * (dot by a column's title, edge of a card), the dependency links (a dot by a state) and the
+ * (icon by a column's title, edge of a card), the dependency links (an icon by a state) and the
  * task page's callout (its edge and background).
  * Change a colour here and all of them follow; the colours themselves are the theme's (`--color-state-*` in
  * index.css). Class names are written out in full so Tailwind finds them.
@@ -22,16 +23,32 @@ export const stateBar = (state: TaskState): string => STATE[state].bar;
 export const stateEdge = (state: TaskState): string => STATE[state].edge;
 export const stateCallout = (state: TaskState): string => STATE[state].callout;
 
-/** A small round dot of the state's colour. It stands for the colour only: the state's name goes beside it. */
-export function StateDot({ state, className = "" }: { state: TaskState; className?: string }) {
-  return <span aria-hidden data-state-dot={state} className={`inline-block h-2 w-2 rounded-full align-baseline ${STATE[state].dot} ${className}`} />;
+/** What a board column shows besides a task's states: the tasks merging, and the ones whose agent waits for its lead. */
+export type ColumnState = TaskState | "merging" | "withLead";
+
+const ICON: Record<ColumnState, { icon: LucideIcon; tone: string }> = {
+  backlog: { icon: CircleDashed, tone: "text-state-backlog" },
+  ready: { icon: Circle, tone: "text-state-ready" },
+  doing: { icon: CircleDot, tone: "text-state-doing" },
+  withLead: { icon: Users, tone: "text-lead" },
+  attention: { icon: CircleAlert, tone: "text-state-attention" },
+  merging: { icon: GitMerge, tone: "text-merge" },
+  failed: { icon: CircleX, tone: "text-state-failed" },
+  done: { icon: CircleCheck, tone: "text-state-done" },
+  dropped: { icon: CircleSlash, tone: "text-state-dropped" },
+};
+
+/** The state's icon, in its colour. It stands for the state only: the state's name goes beside it (or is the column's title). */
+export function StateIcon({ state, className = "size-4" }: { state: ColumnState; className?: string }) {
+  const { icon: Icon, tone } = ICON[state];
+  return <Icon aria-hidden="true" data-state-icon={state} strokeWidth={2.25} className={`shrink-0 ${tone} ${className}`} />;
 }
 
-/** The state's name after its dot: `● Done`. */
+/** The state's name after its icon: `✓ Done`. */
 export function StateRef({ state }: { state: TaskState }) {
   return (
-    <span className="whitespace-nowrap">
-      <StateDot state={state} className="mr-1" />{STATE[state].name}
+    <span className="inline-flex items-center gap-1 whitespace-nowrap align-bottom">
+      <StateIcon state={state} className="size-3.5" />{STATE[state].name}
     </span>
   );
 }
@@ -41,6 +58,7 @@ export function StatePill({ state, held = false, paused = false }: { state: Task
   const outline = held ? " border border-dashed border-state-ready-ink" : "";
   return (
     <span data-field="state" data-held={held || undefined} data-pill-paused={paused || undefined} className={`badge text-sm ${STATE[state].pill}${outline}`}>
+      <StateIcon state={state} className="size-3.5 text-current" />
       {STATE[state].name}
       {held && " · held"}
       {paused && " · paused"}

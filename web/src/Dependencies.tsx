@@ -33,7 +33,7 @@ export function TaskLink({ task }: { task: Ref }) {
   const { search } = useLocation();
   return (
     <>
-      <Link to={{ pathname: `/tasks/${task.id}`, search }} title={task.title} className="font-mono text-sky-700 underline">
+      <Link to={{ pathname: `/tasks/${task.id}`, search }} title={task.title} className="task-id text-sky-700 underline">
         {nameOf(task)}
       </Link>{" "}
       <StateRef state={task.state} />

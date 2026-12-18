@@ -244,11 +244,44 @@ async function main() {
       await page.waitForTimeout(200);
       return (after) => after.getByRole("button", { name: "Expand the sidebar" }).click();
     };
+    // Pictures only: the marks the sample data lacks (a lead's slices, full permissions, an approval, a held task, a triage task seen again, a model) are put into the API's answers in the browser.
+    const marks = async (page) => {
+      await page.route((u) => u.pathname === "/api/tasks", async (route) => {
+        const response = await route.fetch();
+        const tasks = await response.json();
+        const set = (title, values) => {
+          const task = tasks.find((t) => t.title === title);
+          if (task !== undefined) Object.assign(task, values);
+        };
+        set("Board load time", { permissions: "full", modelUsed: "opus", folder: "docs" });
+        set("Dev server port", { approved: true, mergeQueue: "2nd to merge", mergePlace: 2 });
+        set("Website typography", { modelUsed: "sonnet", filedBy: { id: 1, project: "attn" }, seen: 3 });
+        set("Event stream reconnects", { permissions: "full", priority: "highest" });
+        await route.fulfill({ response, json: tasks });
+      });
+      await page.reload();
+      await page.waitForLoadState("networkidle").catch(() => {});
+      await page.waitForTimeout(400);
+    };
+    // The same for a task's page.
+    const taskMarks = async (page) => {
+      await page.route((u) => u.pathname === `/api/tasks/${plan}`, async (route) => {
+        const response = await route.fetch();
+        const task = await response.json();
+        Object.assign(task, { permissions: "full", priority: "highest", filedBy: { id: 1, project: "attn" }, seen: 3 });
+        await route.fulfill({ response, json: task });
+      });
+      await page.reload();
+      await page.waitForLoadState("networkidle").catch(() => {});
+      await page.waitForTimeout(400);
+    };
     const screens = [
       ["board", "/"],
+      ["board-marks", "/", marks],
       ["board-closed", "/?closed=1"],
       ["attention", "/attention"],
       ["task", `/tasks/${plan}`],
+      ["task-marks", `/tasks/${plan}`, taskMarks],
       ["task-failed", `/tasks/${failing}`],
       ["docs", "/docs"],
       ["doc", `/docs/${docId}`],

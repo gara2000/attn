@@ -14,7 +14,7 @@ import {
 import { HeldLine } from "./Dependencies.js";
 import { HoldBanner } from "./Hold.js";
 import { NewTaskDialog } from "./NewTaskForm.js";
-import { StateDot, stateEdge } from "./stateColour.js";
+import { StateIcon, stateEdge } from "./stateColour.js";
 import { TaskActions, useDismiss } from "./TaskActions.js";
 import { PermissionsMark } from "./PermissionsMark.js";
 import { PRIORITY_CHOICES, PriorityMark } from "./PriorityMark.js";
@@ -75,7 +75,7 @@ function Card({ task, now, types }: { task: TaskCard; now: number; types?: TaskT
       className={`relative rounded border border-l-[3px] border-slate-200 bg-white p-3 shadow-sm hover:border-slate-400 ${stateEdge(task.leadWaiting ? "doing" : task.state)}`}
     >
       <div className="flex items-baseline justify-between gap-2 text-xs text-slate-500">
-        <span className="font-mono">{name}</span>
+        <span className="task-id">{name}</span>
         <span className="flex items-baseline gap-1">
           <time dateTime={task.stateSince} title={new Date(task.stateSince).toLocaleString()}>
             {age(task.stateSince, now)}
@@ -119,16 +119,16 @@ function Card({ task, now, types }: { task: TaskCard; now: number; types?: TaskT
       )}
       <div className="mt-2 flex flex-wrap gap-1 text-xs text-slate-600">
         {task.priority !== "medium" && <PriorityMark priority={task.priority} />}
-        <TypeBadge type={task.type} icon={iconOf(types, task.type)} className="px-1.5 py-0.5" />
-        <TriageBadge filedBy={task.filedBy} seen={task.seen} className="px-1.5 py-0.5" />
-        <PermissionsMark permissions={task.permissions} className="px-1.5 py-0.5" />
+        <TypeBadge type={task.type} icon={iconOf(types, task.type)} className="text-xs" />
+        <TriageBadge filedBy={task.filedBy} seen={task.seen} className="" />
+        <PermissionsMark permissions={task.permissions} className="" />
         {task.folder !== null && (
-          <span data-field="folder" className="rounded bg-slate-100 px-1.5 py-0.5 font-mono">
+          <span data-field="folder" className="chip font-mono">
             {task.folder}
           </span>
         )}
         {task.modelUsed !== null && (
-          <span data-field="model" className="rounded bg-indigo-50 px-1.5 py-0.5 text-indigo-700">
+          <span data-field="model" className="chip chip-plain">
             {task.modelUsed}
           </span>
         )}
@@ -145,7 +145,7 @@ function Card({ task, now, types }: { task: TaskCard; now: number; types?: TaskT
 /** A link to another task from inside a card, above the card's stretched link so that it is the one clicked. */
 function CardLink({ task }: { task: { id: number; project: string } }) {
   return (
-    <Link to={`/tasks/${task.id}`} className="relative z-10 font-mono underline">
+    <Link to={`/tasks/${task.id}`} className="relative z-10 task-id underline">
       {task.project}#{task.id}
     </Link>
   );
@@ -221,13 +221,7 @@ export function Board({
           <section key={state} aria-label={title} data-state={state} className="rounded bg-slate-50 p-2">
             <h2 className="mb-2 flex justify-between px-1 text-sm font-semibold text-slate-700">
               <span className="flex items-center gap-1.5">
-                {state === "merging" ? (
-                  <span aria-hidden className="inline-block h-2 w-2 rounded-full bg-teal-500" />
-                ) : state === "withLead" ? (
-                  <span aria-hidden className="inline-block h-2 w-2 rounded-full bg-violet-500" />
-                ) : (
-                  <StateDot state={state} />
-                )}
+                <StateIcon state={state} />
                 {title}
               </span>
               <span className="font-normal text-slate-500">{cards.length}</span>

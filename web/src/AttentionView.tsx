@@ -30,7 +30,7 @@ export function Attention({ asks, now }: { asks: WaitingSummary[]; now: number }
           className="rounded border border-amber-300"
         >
           <div className="flex flex-wrap items-baseline gap-2 rounded-t border-b border-amber-200 bg-amber-50 px-3 py-2 text-sm">
-            <Link className="font-mono font-semibold text-sky-700 underline" to={`/tasks/${ask.taskId}`}>
+            <Link className="task-id font-semibold text-sky-700 underline" to={`/tasks/${ask.taskId}`}>
               {ask.project}#{ask.taskId}
             </Link>
             {ask.label !== null && <AskKindBadge kind={ask.kind} />}
