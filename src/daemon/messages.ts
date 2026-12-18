@@ -133,6 +133,27 @@ export function holdNotification(hold: { name: string; until: string }, now: Dat
   };
 }
 
+// What a threshold hold is, in the one wording every place shows it (task show, attn status,
+// attn usage, the page), with the window's share now (`holdShare`), when known:
+// `Held: 5-hour at 92%, starts after 14:00`. Said only of tasks never started.
+export function thresholdLine(hold: { name: string; until: string }, share: number | undefined, now: Date = new Date()): string {
+  const at = share === undefined ? "" : ` at ${share}%`;
+  return `${HELD_LINE_START}${hold.name}${at}, starts after ${holdTime(hold.until, now)}`;
+}
+
+// The line of whichever hold a place shows (\`shownHold\`): a limit's (\`heldLine\`) or a threshold's.
+export function holdText(hold: { kind: "limit" | "threshold"; name: string; until: string }, share: number | undefined, now: Date = new Date()): string {
+  return hold.kind === "threshold" ? thresholdLine(hold, share, now) : heldLine(hold, now);
+}
+
+// The notification of a new threshold hold, told once (the event \`hold\`).
+export function thresholdNotification(hold: { name: string; until: string }, share: number | undefined, now: Date = new Date()): { title: string; message: string } {
+  return {
+    title: `attn — ${hold.name} window${share === undefined ? "" : ` at ${share}%`}`,
+    message: `No new task starts until ${holdTime(hold.until, now)}; answers and retries go on.`,
+  };
+}
+
 // The paragraph that opens the prompt of a run resumed after a hold on a limit, before the
 // answer it carries, if any.
 export const HELD_PARAGRAPH = `Your previous run on this task was stopped by the Claude subscription's usage limit, not by anything you did; the limit has reset and attn resumed you.`;

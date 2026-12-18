@@ -35,6 +35,8 @@
 //   FAKE_AGENT_LIMITS     the limits of the subscription it reports at the end of its turn, as JSON: the
 //                         `unifiedWindows` of a `rate_limit_event` line, e.g.
 //                         {"five_hour":{"utilization":0.36,"resetsAt":1797042600,"status":"allowed"}} (default: none)
+//   FAKE_AGENT_LIMITS_FIRST  1: that line comes at the start of its turn, before its sleep, not at its end
+//                         (`limitsFirst` in a FAKE_AGENT_RUNS entry)
 //   FAKE_AGENT_USAGE      what each turn consumes, per model, as JSON: the growth of a result line's
 //                         `modelUsage`, e.g. {"claude-haiku-4-5":{"inputTokens":12,"outputTokens":800,
 //                         "cacheReadInputTokens":40000,"cacheCreationInputTokens":9000,"costUSD":0.02}}. Each result
@@ -126,6 +128,7 @@ const plan = runs
       exit: process.env.FAKE_AGENT_EXIT,
       size: process.env.FAKE_AGENT_SIZE,
       limits: process.env.FAKE_AGENT_LIMITS ? JSON.parse(process.env.FAKE_AGENT_LIMITS) : undefined,
+      limitsFirst: process.env.FAKE_AGENT_LIMITS_FIRST === "1",
       usage: process.env.FAKE_AGENT_USAGE ? JSON.parse(process.env.FAKE_AGENT_USAGE) : undefined,
       limitReached: process.env.FAKE_AGENT_LIMIT_REACHED ? JSON.parse(process.env.FAKE_AGENT_LIMIT_REACHED) : undefined,
     };
@@ -394,6 +397,17 @@ if (plan.ask !== undefined || pullRequests.length > 0 || notes.length > 0 || cal
   });
 }
 
+// The limits of the subscription: one `rate_limit_event` line, at the end of the turn, or at its
+// start, before its sleep, with `limitsFirst`.
+function limitsLine() {
+  const first = Object.entries(plan.limits)[0];
+  emit({
+    type: "rate_limit_event",
+    rate_limit_info: { status: "allowed", resetsAt: first?.[1]?.resetsAt, rateLimitType: first?.[0], isUsingOverage: false, unifiedWindows: plan.limits },
+  });
+}
+if (plan.limits !== undefined && plan.limitsFirst) limitsLine();
+
 if (await action(Number(plan.sleepMs ?? 0))) {
   // A new turn, with every line there is, until one is not cut short.
   do {
@@ -420,13 +434,7 @@ if (plan.size !== undefined) {
   reply(null, "<synthetic>", { input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0 });
 }
 // The limits of the subscription, as Claude Code gives them several times in a run.
-if (plan.limits !== undefined) {
-  const first = Object.entries(plan.limits)[0];
-  emit({
-    type: "rate_limit_event",
-    rate_limit_info: { status: "allowed", resetsAt: first?.[1]?.resetsAt, rateLimitType: first?.[0], isUsingOverage: false, unifiedWindows: plan.limits },
-  });
-}
+if (plan.limits !== undefined && !plan.limitsFirst) limitsLine();
 // The end of a turn on the limit, as Claude Code writes it: the limit rejected, then its own reply saying so.
 if (reached !== undefined) {
   const windows = reached.rateLimitType !== undefined && reached.resetsAt !== undefined

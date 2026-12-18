@@ -14,7 +14,7 @@ import { basename, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { AwakeState } from "./awake.js";
 import { PAGE_KEY_HEADER } from "./control.js";
-import { heldLine, isAutomaticAnswer } from "./messages.js";
+import { heldLine, holdText, isAutomaticAnswer, thresholdLine } from "./messages.js";
 import type { TestResult } from "./notify.js";
 import { BrowserNotices, type BrowserNotice } from "./browser-notices.js";
 export type { BrowserNotice };
@@ -44,7 +44,10 @@ import {
   countOpenTasks,
   claudeUsage,
   activeHold,
+  holdShare,
   liftHold,
+  shownHold,
+  thresholdHold,
   usageSummary,
   type UsageSummary,
   taskUsage,
@@ -202,11 +205,13 @@ export type UsageResponse = ClaudeLimit[];
 export type UsageTotalsResponse = UsageSummary;
 
 /**
- * `GET /api/hold`: the hold acting on a limit of the Claude subscription, or null; `POST
- * /api/hold/lift` lifts it and answers the same, null once lifted. `text` is the wording every
- * place shows (`heldLine`): `Held: 5-hour limit reached, resumes after 06:00`.
+ * `GET /api/hold`: the hold acting on a limit of the Claude subscription, else a threshold's
+ * (`shownHold`), or null; `POST /api/hold/lift` lifts every one and answers the same, null once
+ * lifted. `text` is the wording every place shows (`holdText`): `Held: 5-hour limit reached,
+ * resumes after 06:00`, or for a threshold, holding only tasks never started, `Held: 5-hour at
+ * 92%, starts after 06:00`.
  */
-export type HoldResponse = { key: string; name: string; since: string; until: string; text: string } | null;
+export type HoldResponse = { key: string; kind: "limit" | "threshold"; name: string; since: string; until: string; text: string } | null;
 
 /**
  * One option of `GET /api/settings` (the user's level, or the repository or project the
@@ -1177,17 +1182,22 @@ export function pageApp(
   );
 
   // The hold a Ready task waits for, unless a dependency holds it: that says its own line.
-  const limitHoldOf = (t: { id: number; state: string }): string | null => {
+  // A limit's holds every task; a threshold's only tasks never started.
+  const limitHoldOf = (t: { id: number; state: string; sessionId: string | null }): string | null => {
     if (t.state !== "ready" || heldBy(db, t.id).length > 0) return null;
     const hold = activeHold(db);
-    return hold === undefined ? null : heldLine(hold);
+    if (hold !== undefined) return heldLine(hold);
+    const threshold = t.sessionId === null ? thresholdHold(db) : undefined;
+    return threshold === undefined ? null : thresholdLine(threshold, holdShare(db, threshold));
   };
   app.get("/api/usage", (c) => c.json(claudeUsage(db) satisfies UsageResponse));
   app.get("/api/usage/totals", (c) => c.json(usageSummary(db) satisfies UsageTotalsResponse));
 
   const holdShown = (): HoldResponse => {
-    const hold = activeHold(db);
-    return hold === undefined ? null : { key: hold.key, name: hold.name, since: hold.since, until: hold.until, text: heldLine(hold) };
+    const hold = shownHold(db);
+    if (hold === undefined) return null;
+    const text = holdText(hold, holdShare(db, hold));
+    return { key: hold.key, kind: hold.kind, name: hold.name, since: hold.since, until: hold.until, text };
   };
   app.get("/api/hold", (c) => c.json(holdShown() satisfies HoldResponse));
   // The developer lifts the hold (m7 of the Brief of cost-tracking#119): the daemon's next poll starts tasks again.
