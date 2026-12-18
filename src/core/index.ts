@@ -2033,6 +2033,34 @@ export class TaskNotClosedError extends Error {
 /** The recommendation a reopened slice's open ask is passed on to the developer with (decision 2 of the Brief of task-reopen#295). */
 export const REOPENED_RECOMMENDATION = "Reopened by the developer";
 
+// The tasks that depend on task `id` and are held now (`HELD`: Ready, never started, a task
+// they depend on not Done), by number.
+function heldDependents(db: DatabaseSync, id: number): RefRow[] {
+  return db
+    .prepare(
+      `SELECT ${REF_COLUMNS} FROM task_dependencies x JOIN tasks b ON b.id = x.task_id
+       WHERE x.depends_on = ? AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.id AND ${HELD}) ORDER BY b.id ASC`,
+    )
+    .all(id) as unknown as RefRow[];
+}
+
+// What `reopenTask` would hold again, read without changing anything: the same rule
+// (`heldDependents`), asked once with the task as it is and once with it back in Attention,
+// the change rolled back.
+export function reopenPreview(db: DatabaseSync, id: number): TaskRef[] {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(id) as { state: TaskState } | undefined;
+    if (task === undefined) throw new UnknownTaskError(id);
+    if (task.state !== "done" && task.state !== "dropped") throw new TaskNotClosedError(id, task.state);
+    const before = new Set(heldDependents(db, id).map((r) => r.id));
+    db.prepare("UPDATE tasks SET state = 'attention' WHERE id = ?").run(id);
+    return heldDependents(db, id).filter((r) => !before.has(r.id)).map(toRef);
+  } finally {
+    db.exec("ROLLBACK");
+  }
+}
+
 // Bring a Done or Dropped task back (decisions 1, 2, 3 and 5 of the Brief of
 // task-reopen#295), in one transaction: to Attention when its agent has a session to
 // resume, on its open ask when the close left one (else paused, the last ask only in the
@@ -2050,9 +2078,7 @@ export function reopenTask(db: DatabaseSync, id: number): { task: Task; heldAgai
       | undefined;
     if (task === undefined) throw new UnknownTaskError(id);
     if (task.state !== "done" && task.state !== "dropped") throw new TaskNotClosedError(id, task.state);
-    const dependents = `SELECT ${REF_COLUMNS} FROM task_dependencies x JOIN tasks b ON b.id = x.task_id
-                        WHERE x.depends_on = ? AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.id AND ${HELD}) ORDER BY b.id ASC`;
-    const heldBefore = new Set((db.prepare(dependents).all(id) as unknown as RefRow[]).map((r) => r.id));
+    const heldBefore = new Set(heldDependents(db, id).map((r) => r.id));
     const ask = openAskFor(db, id);
     const state = ask !== undefined || task.session_id !== null ? "attention" : "backlog";
     const row = db
@@ -2068,7 +2094,7 @@ export function reopenTask(db: DatabaseSync, id: number): { task: Task; heldAgai
       }
       recordLeadEvent(db, id, "reopened");
     }
-    const heldAgain = (db.prepare(dependents).all(id) as unknown as RefRow[]).filter((r) => !heldBefore.has(r.id)).map(toRef);
+    const heldAgain = heldDependents(db, id).filter((r) => !heldBefore.has(r.id)).map(toRef);
     return { task: toTask(row), heldAgain };
   });
 }

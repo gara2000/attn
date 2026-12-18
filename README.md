@@ -568,6 +568,8 @@ Each card's **⋯** menu opens the task's actions in the card, one under the oth
   On the task page: two quiet buttons under the next step, Drop in red text, each confirming under itself.
 - **Retry** and **Retry from scratch** (Failed): `attn task retry [--fresh]`.
   On the task page: Retry is the filled button at the top of the rail, Retry from scratch a quiet one beside it.
+- **Reopen** (Done or Dropped, on the task page only): `attn task reopen`, after a confirmation that names the tasks it holds again; once done the page says so, and the task is back in Attention, Paused or the Backlog, with "Reopened by you" in its conversation.
+  It is the quiet button at the top of the rail.
 - **Move to project…** (any state, when another active project exists): `attn task move`, choosing the project.
   On the task page: the ✎ beside **Project** in the details.
 - **Change model…** (any open state: Backlog, Ready, Doing, Attention, Failed): `attn task edit --model`, typing the model's name; an emptied field goes back to the default.

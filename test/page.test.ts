@@ -1606,6 +1606,29 @@ describe("the attention queue's API", () => {
     expect(snapshot()).toEqual(before);
   });
 
+  it("reopens a closed task on POST /api/tasks/<number>/reopen, previewing it first, refusing an open one and a request without the key", async () => {
+    const ids = withDb((db) => {
+      const base = createTask(db, "Base", work, "investigator", undefined, "backlog").id;
+      closeTask(db, base, "done");
+      const waits = createTask(db, "Waits", work, "investigator", undefined, "ready", undefined, [base]).id;
+      const open = createTask(db, "Open", work, "investigator", undefined, "backlog").id;
+      return { base, waits, open };
+    });
+    const url = await serve();
+    const keyless = { Accept: "application/json" };
+    expect((await fetch(`${url}/api/tasks/${ids.base}/reopen-preview`, { headers: { ...keyless, "X-Attn-Key": "another" } })).status).toBe(401);
+    expect((await fetch(`${url}/api/tasks/${ids.base}/reopen`, { method: "POST", headers: { ...keyless, "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", "X-Attn-Key": "another" }, body: "{}" })).status).toBe(401);
+    expect((await get(`${url}/api/tasks/${ids.base}/reopen-preview`)).body).toEqual({ heldAgain: [{ id: ids.waits, project: "default", title: "Waits" }] });
+    expect(snapshot().find((t) => t.id === ids.base)!.state).toBe("done");
+    expect(await post(`${url}/api/tasks/${ids.base}/reopen`, {})).toEqual({
+      status: 200,
+      body: { id: ids.base, project: "default", state: "backlog", heldAgain: [{ id: ids.waits, project: "default", title: "Waits" }] },
+    });
+    const refusal = { error: `Task ${ids.open} is in backlog, not closed; only a Done or Dropped task can be reopened.` };
+    expect(await post(`${url}/api/tasks/${ids.open}/reopen`, {})).toEqual({ status: 409, body: refusal });
+    expect(await get(`${url}/api/tasks/${ids.open}/reopen-preview`)).toEqual({ status: 409, body: refusal });
+  });
+
   it("closes a task as Done on POST /api/tasks/<number>/close, from Attention and from any state no agent works in", async () => {
     const ids = withDb((db) => ({
       asking: asking(db, "Done. Anything else?"),
