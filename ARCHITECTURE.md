@@ -236,6 +236,8 @@ Its actions are `POST`s to the API:
 - setting and resetting a user setting (`POST /api/settings`, `POST /api/settings/reset`), as a task page's order button does for `page.conversation-order`
 - setting and resetting any setting at a level from the Settings screen, through the same two routes
 
+Every screen but the one of a browser without the page's key sits beside a sidebar (`web/src/App.tsx`): the screens, the projects (each opening the board on it, from `GET /api/projects` and the asks' count per project) and the connection mark, collapsed or not as the browser keeps it in `localStorage` (`attn.nav`).
+
 Its screens:
 
 - the board (`/`, tasks as cards in a column per state, for one project or all, and a column `Merging`, after Attention, for the tasks that wait to merge)

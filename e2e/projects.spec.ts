@@ -27,7 +27,7 @@ test("a project is added, renamed, emptied by moving its task, archived, restore
   const row = (name: string) => page.locator(`[data-project="${name}"]`);
 
   await page.goto(url);
-  await page.getByRole("link", { name: "Projects" }).click();
+  await page.getByRole("link", { name: "Projects", exact: true }).click();
   await expect(row("default")).toBeVisible();
 
   // Add one, then give it another name.
@@ -62,7 +62,7 @@ test("a project is added, renamed, emptied by moving its task, archived, restore
   expect(sw("task", "list")).toContain("default#1  backlog");
 
   // Empty now: archive it, restore it, delete it.
-  await page.getByRole("link", { name: "Projects" }).click();
+  await page.getByRole("link", { name: "Projects", exact: true }).click();
   await row("shop").getByRole("button", { name: "Archive" }).click();
   await row("shop").getByRole("button", { name: "Yes, archive" }).click();
   await expect(page.getByRole("list", { name: "Archived projects" }).locator("[data-project=shop]")).toBeVisible();
