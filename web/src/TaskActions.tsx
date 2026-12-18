@@ -2,7 +2,7 @@ import { useEffect, useState, type RefObject } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BUTTON, PLAIN } from "./MessageBox.js";
 import { PRIORITY_CHOICES } from "./PriorityMark.js";
-import { closeTask, dirsQuery, editTask, moveTask, projectsQuery, readyTask, retryTask, typesQuery, type TaskState } from "./api.js";
+import { closeTask, dirsQuery, editTask, moveTask, projectsQuery, readyTask, reopenPreviewQuery, reopenTask, retryTask, typesQuery, type TaskReopened, type TaskState } from "./api.js";
 
 /** What can be done to a task from the page, each the same as a CLI command. */
 export type Action = "ready" | "done" | "drop" | "retry" | "fresh" | "move" | "model" | "type";
@@ -376,6 +376,55 @@ export function TaskActions(props: { task: Task; onDone?: () => void }) {
   );
 }
 
+/** Whether a task can be reopened from its page: it is Done or Dropped. */
+export function reopenable(state: TaskState): boolean {
+  return state === "done" || state === "dropped";
+}
+
+/** The tasks reopening held again, as the result message names them. */
+function heldAgainText(held: TaskReopened["heldAgain"]): string {
+  return held.map((t) => `${t.project}#${t.id}${t.title === "" ? "" : ` ${t.title}`}`).join(", ");
+}
+
+/** Asks to confirm reopening, saying what will happen and which dependents it holds again (read beforehand, from the same rule). */
+function ReopenConfirm(props: { task: Task; className: string; onReopened: (result: TaskReopened) => void; onCancel: () => void }) {
+  const { task, className, onReopened, onCancel } = props;
+  const queryClient = useQueryClient();
+  const preview = useQuery(reopenPreviewQuery(task.id));
+  const reopen = useMutation({
+    mutationFn: () => reopenTask(task.id),
+    onSuccess: (result) => {
+      onReopened(result);
+      // The preview is of a closed task: forget it, so that reading everything again does not ask for it of the open one.
+      queryClient.removeQueries({ queryKey: reopenPreviewQuery(task.id).queryKey });
+      return queryClient.invalidateQueries();
+    },
+  });
+  const name = `${task.project}#${task.id}`;
+  const held = preview.data?.heldAgain ?? [];
+  return (
+    <div className="flex flex-col gap-2">
+      <div role="group" aria-label="Confirm reopen" className={className}>
+        <span className="text-sm">
+          Reopen {name}? It goes back to where its work stood: Attention if its agent has a session to resume, the Backlog if it never started.
+        </span>
+        {held.length > 0 && (
+          <span className="text-sm">
+            Held again until {name} is Done: {heldAgainText(held)}.
+          </span>
+        )}
+        <button type="button" className={NEXT} disabled={reopen.isPending || preview.isPending} onClick={() => reopen.mutate()}>
+          Yes, reopen
+        </button>
+        <button type="button" className={PLAIN} disabled={reopen.isPending} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+      <Refusal error={reopen.error} />
+    </div>
+  );
+}
+
 /**
  * The top of the task page's rail, the actions grouped by what they do: the next step as one
  * filled button (Make ready in Backlog, Retry in Failed, with Retry from scratch beside it), then
@@ -386,13 +435,39 @@ export function RailActions({ task }: { task: Task }) {
   const offered = actionsFor(task.state);
   const next = useAction(task);
   const [confirming, setConfirming] = useState<"done" | "drop" | undefined>(undefined);
+  const [reopening, setReopening] = useState(false);
+  const [reopened, setReopened] = useState<TaskReopened | undefined>(undefined);
   const name = `${task.project}#${task.id}`;
   const busy = next.isPending;
   const stepping = offered.includes("ready") || offered.includes("retry");
   const closing = (["done", "drop"] as const).filter((a) => offered.includes(a));
-  if (!stepping && closing.length === 0) return null;
+  const canReopen = reopenable(task.state);
+  if (!stepping && closing.length === 0 && !canReopen && reopened === undefined) return null;
   return (
     <div className="flex flex-col gap-3">
+      {reopened !== undefined && (
+        <p role="status" className="text-sm">
+          Reopened {name}.{reopened.heldAgain.length > 0 && ` Held again until it is Done: ${heldAgainText(reopened.heldAgain)}.`}
+        </p>
+      )}
+      {canReopen && (
+        <div className="flex flex-col items-start gap-2">
+          <button type="button" className={PLAIN} aria-expanded={reopening} onClick={() => setReopening(!reopening)}>
+            Reopen
+          </button>
+          {reopening && (
+            <ReopenConfirm
+              task={task}
+              className="flex flex-wrap items-center gap-2 rounded border border-slate-200 bg-slate-50 p-2"
+              onReopened={(result) => {
+                setReopening(false);
+                setReopened(result);
+              }}
+              onCancel={() => setReopening(false)}
+            />
+          )}
+        </div>
+      )}
       {stepping && (
         <div className="flex flex-col gap-2">
           <div role="group" aria-label={`Next step for ${name}`} className="flex flex-wrap items-center gap-2">

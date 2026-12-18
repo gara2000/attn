@@ -23,6 +23,7 @@ import {
   recordPullRequestStatus,
   registerPullRequest,
   reopenTask,
+  reopenPreview,
   REOPENED_LINE,
   REOPENED_RECOMMENDATION,
   TaskNotClosedError,
@@ -149,6 +150,16 @@ describe("reopening a closed task", () => {
     expect(heldAgain).toEqual([{ id: waiting, project: "default", state: "ready", title: "waits" }]);
     expect(getTask(db, started).state).toBe("doing");
     expect(alreadyHeld).toBeGreaterThan(0);
+  });
+
+  it("previews what reopening holds again without changing anything, and is refused for an open task", () => {
+    const base = createTask(db, "base", work, "builder", undefined, "backlog").id;
+    closeTask(db, base, "done");
+    const waiting = createTask(db, "waits", work, "builder", undefined, "ready", undefined, [base]).id;
+    expect(reopenPreview(db, base)).toEqual([{ id: waiting, project: "default", state: "ready", title: "waits" }]);
+    expect(getTask(db, base).state).toBe("done");
+    expect(reopenTask(db, base).heldAgain.map((t) => t.id)).toEqual([waiting]);
+    expect(() => reopenPreview(db, base)).toThrow(TaskNotClosedError);
   });
 
   it("a Dropped task holds nobody again", () => {
