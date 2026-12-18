@@ -266,6 +266,8 @@ function leadEventText(event: LeadEvent): string {
         : `${task} failed, and was retried meanwhile.${now} Nothing to report.`;
     case "dropped":
       return `The developer dropped ${task}. Ask the developer with \`ask\` on your own task what to do with the slices that depend on it, if any.`;
+    case "reopened":
+      return `The developer reopened ${task}.${now} Its ask, if it has one, is with the developer: nothing to do but take it into account.`;
   }
   if (ask === null) return `${task}: ${event.kind}.${now}`;
   if (event.kind === "answered") {

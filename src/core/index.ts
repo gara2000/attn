@@ -597,6 +597,10 @@ const MIGRATIONS: string[] = [
   // `threshold`, tasks never started held while a window's share is at or over its setting
   // (`usage.hold-at`, `usage.hold-at-weekly`). The rows before it were all on a limit.
   `ALTER TABLE holds ADD COLUMN kind TEXT NOT NULL DEFAULT 'limit' CHECK (kind IN ('limit', 'threshold'))`,
+  // When a closed task was last reopened (decision 5 of the Brief of task-reopen#295,
+  // task 297): NULL when never. A merge closes a reopened task only for the pull requests
+  // registered after it (`tasksClosableByMerge`).
+  `ALTER TABLE tasks ADD COLUMN reopened_at TEXT`,
   // The developer's own types of task (ADR 0016, task 299): one row each, read and written
   // only by src/core/custom-types.ts, which holds their rules and limits. A type hands back
   // a pull request, or a doc titled `doc_title`; `opening` is its opening text ('' for none)
@@ -2035,6 +2039,56 @@ export function retryTask(db: DatabaseSync, id: number, options: { fresh?: boole
   }
 }
 
+export class TaskNotClosedError extends Error {
+  constructor(taskId: number, state: string) {
+    super(`Task ${taskId} is ${inState(state as TaskState)}, not closed; only a Done or Dropped task can be reopened.`);
+    this.name = "TaskNotClosedError";
+  }
+}
+
+/** The recommendation a reopened slice's open ask is passed on to the developer with (decision 2 of the Brief of task-reopen#295). */
+export const REOPENED_RECOMMENDATION = "Reopened by the developer";
+
+// Bring a Done or Dropped task back (decisions 1, 2, 3 and 5 of the Brief of
+// task-reopen#295), in one transaction: to Attention when its agent has a session to
+// resume, on its open ask when the close left one (else paused, the last ask only in the
+// conversation), or to the Backlog when it never started (no session). Its `reopened_at`
+// is set (the merge rule counts only pull requests registered from then on, its pull
+// requests still open re-dated to it so that they carry over), attn's line is
+// written in its conversation, and, for a slice of an open lead, its open ask is passed
+// on to the developer and the lead told, without being woken (kind `reopened`). Returns
+// the task and the tasks that depend on it and are held again by it (`HELD`): Ready,
+// never started, held now and not before.
+export function reopenTask(db: DatabaseSync, id: number): { task: Task; heldAgain: TaskRef[] } {
+  return inTransaction(db, () => {
+    const task = db.prepare("SELECT state, session_id FROM tasks WHERE id = ?").get(id) as
+      | { state: TaskState; session_id: string | null }
+      | undefined;
+    if (task === undefined) throw new UnknownTaskError(id);
+    if (task.state !== "done" && task.state !== "dropped") throw new TaskNotClosedError(id, task.state);
+    const dependents = `SELECT ${REF_COLUMNS} FROM task_dependencies x JOIN tasks b ON b.id = x.task_id
+                        WHERE x.depends_on = ? AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.id AND ${HELD}) ORDER BY b.id ASC`;
+    const heldBefore = new Set((db.prepare(dependents).all(id) as unknown as RefRow[]).map((r) => r.id));
+    const ask = openAskFor(db, id);
+    const state = ask !== undefined || task.session_id !== null ? "attention" : "backlog";
+    const row = db
+      .prepare(`UPDATE tasks SET ${setState("?")}, reopened_at = ${NOW} WHERE id = ? RETURNING ${COLUMNS}`)
+      .get(state, id) as unknown as TaskRow;
+    // Its pull requests still open carry over into the reopened work: re-dated to the
+    // reopen, they count for the merge rule; those merged or closed by then do not.
+    db.prepare("UPDATE pull_requests SET created_at = (SELECT reopened_at FROM tasks WHERE id = ?) WHERE task_id = ? AND state = 'open'").run(id, id);
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(id, REOPENED_LINE);
+    if (openLeadOf(db, id) !== undefined) {
+      if (ask !== undefined && ask.passedAt === null && ask.kind !== "waiting") {
+        db.prepare(`UPDATE messages SET passed_at = ${NOW}, recommendation = ? WHERE id = ?`).run(REOPENED_RECOMMENDATION, ask.id);
+      }
+      recordLeadEvent(db, id, "reopened");
+    }
+    const heldAgain = (db.prepare(dependents).all(id) as unknown as RefRow[]).filter((r) => !heldBefore.has(r.id)).map(toRef);
+    return { task: toTask(row), heldAgain };
+  });
+}
+
 // Record the git worktree and branch the task's agent works in.
 // A worktree with no branch (a type that hands back a doc) is recorded with a null branch.
 export function recordWorktree(db: DatabaseSync, id: number, worktree: string, branch: string | null): void {
@@ -2091,6 +2145,8 @@ export type CloseActor = string;
 export const closedLine = (outcome: CloseOutcome, by: CloseActor): string =>
   by === "merge" ? `Closed as ${outcome === "done" ? "Done" : "Dropped"}: pull request merged` : `Closed as ${outcome === "done" ? "Done" : "Dropped"} by ${by}`;
 export const retriedLine = (fresh: boolean): string => (fresh ? "Retried by you, fresh" : "Retried by you");
+/** The line attn writes in a task's conversation when the developer reopens it. */
+export const REOPENED_LINE = "Reopened by you";
 
 // Fail a task only if it is Doing, with attn's line in its conversation (from which
 // `flowStats` measures the time it spent Failed). Returns whether anything changed.
@@ -3498,9 +3554,9 @@ export function listSlices(db: DatabaseSync, leadId: number): Slice[] {
 /**
  * What a lead is told happened to a task it created: its agent asked, the developer
  * answered its ask themselves, its pull request was merged (the task closed Done by it),
- * it failed, or the developer closed it as Done or Dropped.
+ * it failed, the developer closed it as Done or Dropped, or reopened it (which never wakes the lead).
  */
-export type LeadEventKind = "asked" | "answered" | "merged" | "failed" | "closed" | "dropped";
+export type LeadEventKind = "asked" | "answered" | "merged" | "failed" | "closed" | "dropped" | "reopened";
 
 // Whether the untold event `e` (a row of lead_events) wakes its waiting lead, judged from
 // how things are now (D5 of business#195): only what the lead must act on. An ask still
@@ -3526,14 +3582,21 @@ const WAKES = `(
 // `messageId` is the question asked, or the answer given; none for the other kinds.
 // Inside the caller's transaction.
 function recordLeadEvent(db: DatabaseSync, sliceId: number, kind: LeadEventKind, messageId: number | null = null): void {
+  const lead = openLeadOf(db, sliceId);
+  if (lead === undefined) return;
+  db.prepare("INSERT INTO lead_events (lead_id, slice_id, kind, message_id) VALUES (?, ?, ?, ?)").run(lead.id, sliceId, kind, messageId);
+}
+
+// The lead of task `sliceId` that is told what happens to it: the task was created by a
+// lead, not filed as triage, and that lead is not closed. Undefined otherwise.
+function openLeadOf(db: DatabaseSync, sliceId: number): { id: number } | undefined {
   const lead = db
     .prepare(
       `SELECT l.id, l.type FROM tasks t JOIN tasks l ON l.id = t.created_by
        WHERE t.id = ? AND t.triage = 0 AND l.state NOT IN ('done', 'dropped')`,
     )
     .get(sliceId) as { id: number; type: string | null } | undefined;
-  if (lead === undefined || !isLead(lead.type)) return;
-  db.prepare("INSERT INTO lead_events (lead_id, slice_id, kind, message_id) VALUES (?, ?, ?, ?)").run(lead.id, sliceId, kind, messageId);
+  return lead === undefined || !isLead(lead.type) ? undefined : { id: lead.id };
 }
 
 // The tasks created by lead `leadId` whose open ask it was told of and has neither
@@ -4686,17 +4749,21 @@ export function replyTryEnded(db: DatabaseSync, target: ReplyTarget): void {
 
 // Open tasks a merge can close now: no agent is running on them (not Doing), at
 // least one of their pull requests is merged and none is still open. Each comes
-// with its first merged pull request. Closing is `closeTask`.
+// with its first merged pull request. Closing is `closeTask`. A task reopened
+// (`reopened_at`, decision 5 of the Brief of task-reopen#295) counts only the pull
+// requests registered from its last reopen on, for both conditions: those still open at
+// the reopen were re-dated to it (`reopenTask`), those merged or closed by then are not.
 export function tasksClosableByMerge(db: DatabaseSync): { taskId: number; url: string }[] {
+  const counted = "task_id = t.id AND (t.reopened_at IS NULL OR created_at >= t.reopened_at)";
   return db
     .prepare(
       `SELECT t.id AS taskId,
-              (SELECT url FROM pull_requests WHERE task_id = t.id AND state = 'merged'
+              (SELECT url FROM pull_requests WHERE ${counted} AND state = 'merged'
                ORDER BY id ASC LIMIT 1) AS url
        FROM tasks t
        WHERE t.state NOT IN ('doing','done','dropped')
-         AND EXISTS (SELECT 1 FROM pull_requests WHERE task_id = t.id AND state = 'merged')
-         AND NOT EXISTS (SELECT 1 FROM pull_requests WHERE task_id = t.id AND state = 'open')
+         AND EXISTS (SELECT 1 FROM pull_requests WHERE ${counted} AND state = 'merged')
+         AND NOT EXISTS (SELECT 1 FROM pull_requests WHERE ${counted} AND state = 'open')
        ORDER BY t.id ASC`,
     )
     .all() as unknown as { taskId: number; url: string }[];

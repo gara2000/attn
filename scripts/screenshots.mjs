@@ -238,6 +238,12 @@ async function main() {
     cli("doc", "add", "--title", "Plan", "--task", String(plan), "--file", docFile);
     const docId = Number(/(\d+)/.exec(cli("doc", "list", "--project", "attn"))[1]);
 
+    // A screen's action runs after it loads, before its picture, and may give back what undoes it.
+    const collapse = async (page) => {
+      await page.getByRole("button", { name: "Collapse the sidebar" }).click();
+      await page.waitForTimeout(200);
+      return (after) => after.getByRole("button", { name: "Expand the sidebar" }).click();
+    };
     const screens = [
       ["board", "/"],
       ["board-closed", "/?closed=1"],
@@ -251,6 +257,10 @@ async function main() {
       ["status", "/status"],
       ["settings", "/settings"],
       ["not-found", "/no-such-page"],
+      ["board-project", "/?project=attn"],
+      // The sidebar collapsed, by its button; it is expanded again after the picture, since the browser keeps the choice.
+      ["board-nav-collapsed", "/", collapse],
+      ["task-nav-collapsed", `/tasks/${plan}`, collapse],
     ];
     mkdirSync(OUT, { recursive: true });
     browser = await chromium.launch();
@@ -258,10 +268,11 @@ async function main() {
     for (const scheme of ["light", "dark"]) {
       const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme, extraHTTPHeaders: { [PAGE_KEY_HEADER]: KEY } });
       const page = await context.newPage();
-      for (const [name, path] of screens) {
+      for (const [name, path, act] of screens) {
         await page.goto(base + path);
         await page.waitForLoadState("networkidle").catch(() => {});
         await page.waitForTimeout(400);
+        const undo = act === undefined ? undefined : await act(page);
         await page.screenshot({ path: join(OUT, `${name}-${scheme}.png`), fullPage: true });
         for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme}: ${low}`);
         // A screen wider than the window (the board with its closed columns) is also taken scrolled to its right end.
@@ -279,6 +290,7 @@ async function main() {
           await page.waitForTimeout(200);
           await page.screenshot({ path: join(OUT, `${name}-end-${scheme}.png`), fullPage: true });
         }
+        await undo?.(page);
       }
       await context.close();
       // The screen of a browser without the key.

@@ -63,7 +63,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Run the CLI: `node dist/cli.js <command>`.
   Set `ATTN_HOME` to a throwaway directory to keep data out of `~/.attn`.
   The commands:
-  - `task create|list|show|tell|pause|approve|unapprove|ready|move|edit|close|retry|watch`
+  - `task create|list|show|tell|pause|approve|unapprove|ready|move|edit|close|retry|reopen|watch`
   - `ask list|show`
   - `project add|list|rename|archive|restore|remove`
   - `doc add|list|show|edit|remove`
@@ -95,6 +95,9 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The CLI reads each file given once and stores its text; no agent tool creates, changes or removes a type.
   `type`'s options are parsed by `typeCommand` in `src/cli.ts`, which takes `--phase "<title>" <file>`'s two values out before `parseArgs`.
 - A task's directory changes with `task edit <task-id> --dir <path>` (and the ✎ beside Directory on its page) while no agent has worked on it: in the Backlog, or Ready and never started (`TaskDirFixedError` in `src/core/index.ts`).
+- A Done or Dropped task is brought back with `task reopen <task-id>` (`reopenTask` in `src/core/index.ts`, which returns the dependents held again).
+  Its `tasks.reopened_at` makes `tasksClosableByMerge` count only the pull requests registered after it.
+  Its pull requests still open at the reopen are re-dated to it, so they carry over.
 - A task's open pull request is approved with `task approve <task-id> [--pr <number>]` and the approval withdrawn with `task unapprove` (ADR 0009).
   The rule that says which tasks then no longer wait for the developer is `WAITS_TO_MERGE` in `src/core/index.ts`, and nowhere else.
 - With `review.comments` on for its repository, the comments on the lines and files of a task's open pull request are read at the pull request check (`reviewThreads` in `src/daemon/github.ts`), recorded in the table `review_comments` (`recordReviewComments` in `src/core/index.ts`) and the new ones sent to its agent by an automatic answer (`sendReviewComments` there, the text `reviewCommentsAnswer` in `src/daemon/messages.ts`) once none has appeared for `REVIEW_QUIET_MS` in `src/daemon/index.ts`.
@@ -207,6 +210,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   A test that runs a process with an environment of its own keeps `process.env` in it, which is how its daemons are recognised.
 - The daemon runs `gh` only through `src/daemon/github.ts`, as it runs `git` only through `src/daemon/git.ts`.
 - The page's theme lives in `web/src/index.css` and nowhere else: its Tailwind theme variables (light, and dark under `prefers-color-scheme`), the shared looks (`btn`, `btn-primary`, `card`, `field`, `badge`) and the shell's classes.
+  The shell is a sidebar, and its classes are `logo-mark`, `side-link`, `side-link-icon`, `project-swatch`, `project-swatch-all`, `count-pill`, `count-pill-warn` and `rail-dot`.
   Screens and marks name its tokens (`bg-surface`, `text-ink-muted`, `bg-state-done`, …) and never a colour, a font or a shadow of their own; one the theme lacks is added there.
   Its bridge block maps Tailwind's `slate`, `sky` and `white` (and, in dark, mirrors the other scales) for the screens not yet converted, and goes when none names them.
 - Every route under `/api` of the page listener answers only a request carrying the page's key (`X-Attn-Key`, checked by `protection` in `src/daemon/page.ts`), `/api/events` alone left out, so it must never carry data.

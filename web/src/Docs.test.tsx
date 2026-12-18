@@ -198,7 +198,7 @@ const textBox = () => screen.getByRole("textbox", { name: "Text (Markdown)" });
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
 describe("the Docs screen", () => {
-  it("is in the header, and lists the default project's own docs when no project is chosen", async () => {
+  it("is in the sidebar, and lists the default project's own docs when no project is chosen", async () => {
     open("/");
     fireEvent.click(await screen.findByRole("link", { name: "Docs" }));
     await waitFor(() => expect(listed()).toEqual(["Elsewhere"]));

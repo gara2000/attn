@@ -61,7 +61,7 @@ Also settled (the Brief's minor decisions): a name of lower-case letters, digits
 
 ## Consequences
 
-- The table `custom_types` (schema step 48) and its rules live in `src/core/custom-types.ts`, and nowhere else; `TASK_TYPES` is unchanged.
+- The table `custom_types` (schema step 49) and its rules live in `src/core/custom-types.ts`, and nowhere else; `TASK_TYPES` is unchanged.
 - `attn type add|list|show|edit|remove` defines them; no agent tool creates, changes or removes a type.
 - Out, and staying out: changing a built-in type, a custom type that leads, tools or permissions per type, phases tracked or gated by attn, types read from a repository or set by an agent, import or export.
 - The built-in types' instruction text and the base instruction stay byte for byte as they are.

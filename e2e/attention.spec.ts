@@ -60,7 +60,7 @@ test("an answer typed in the page resumes the agent, and its next ask arrives", 
   await page.getByRole("button", { name: "All (1)" }).click();
   await expect(page).toHaveURL(/\/attention$/);
   await expect(page).toHaveTitle("(1) Attn");
-  await expect(page.getByRole("link", { name: "Attention (1)" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Attention/ }).locator("[data-field=waiting]")).toHaveText("1");
 
   await first.getByRole("textbox").fill("tea");
   await first.getByRole("button", { name: "Send" }).click();

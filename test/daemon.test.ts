@@ -14,6 +14,7 @@ import {
   readyTask,
   claimNextReadyTask,
   closeTask,
+  reopenTask,
   createTask,
   editTask,
   listOpenAsks,
@@ -1777,6 +1778,50 @@ describe("daemon and git worktrees", () => {
     expect(existsSync(worktreeOf(1))).toBe(false);
     expect(stateOf(1)).toMatchObject({ worktree: null, branch: "attn/task-1" });
     expect(git(repo, "log", "--format=%s", "-1", "attn/task-1")).toBe("note.txt");
+  });
+
+  describe("a reopened task (M5 of the Brief of task-reopen#295)", () => {
+    it("resumes the same session in a worktree recreated at the same path, on a new branch when its own was deleted", async () => {
+      repoWithoutRemote();
+      runs({ ask: "q" }, { ask: "again" });
+      addTask("x", repo);
+      await start();
+      await until(waitingOn(1, 1), "task 1 to wait");
+      const session = stateOf(1).sessionId;
+      withDb((db) => closeTask(db, 1, "dropped"));
+      await until(() => lines.some((l) => l.endsWith("branch attn/task-1 deleted")), "the worktree and branch to be removed");
+      withDb((db) => reopenTask(db, 1));
+      expect(stateOf(1).state).toBe("attention");
+      withDb((db) => answerQuestion(db, 1, "go on"));
+      await until(waitingOn(1, 2), "task 1 to ask again");
+      const [first, second] = starts();
+      expect(second!.cwd).toBe(worktreeOf(1));
+      expect(second!.cwd).toBe(first!.cwd);
+      expect(arg(second!, "--resume")).toBe(session);
+      expect(stateOf(1)).toMatchObject({ worktree: worktreeOf(1), branch: "attn/task-1", sessionId: session });
+      expect(git(worktreeOf(1), "branch", "--show-current")).toBe("attn/task-1");
+    });
+
+    it("reuses its own branch kept at the close, with its commits, rather than failing", async () => {
+      repoWithoutRemote();
+      runs({ ask: "q" }, { ask: "again" });
+      addTask("x", repo);
+      await start();
+      await until(waitingOn(1, 1), "task 1 to wait");
+      const session = stateOf(1).sessionId;
+      commit(worktreeOf(1), "note.txt", "hi\n");
+      withDb((db) => closeTask(db, 1, "done"));
+      await until(() => lines.some((l) => l.includes("branch attn/task-1 kept: ")), "the kept line");
+      expect(stateOf(1)).toMatchObject({ worktree: null, branch: "attn/task-1" });
+      withDb((db) => reopenTask(db, 1));
+      withDb((db) => answerQuestion(db, 1, "go on"));
+      await until(waitingOn(1, 2), "task 1 to ask again");
+      expect(arg(starts()[1]!, "--resume")).toBe(session);
+      expect(starts()[1]!.cwd).toBe(worktreeOf(1));
+      expect(git(worktreeOf(1), "branch", "--show-current")).toBe("attn/task-1");
+      expect(git(worktreeOf(1), "log", "--format=%s", "-1")).toBe("note.txt");
+      expect(stateOf(1)).toMatchObject({ state: "attention", worktree: worktreeOf(1), branch: "attn/task-1" });
+    });
   });
 
   const investigation = (dir = repo) =>
