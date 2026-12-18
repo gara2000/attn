@@ -163,6 +163,8 @@ describe("the merge rule after a reopen", () => {
   function mergedAndClosed(): { id: number; old: number } {
     const id = asked("done");
     const pr = registerPullRequest(db, id, "https://github.com/o/r/pull/1").pullRequest;
+    // Registered well before the reopen, not in its millisecond.
+    db.prepare("UPDATE pull_requests SET created_at = '2000-01-01T00:00:00.000Z' WHERE id = ?").run(pr.id);
     recordPullRequestStatus(db, pr.id, { state: "merged", head: "a".repeat(40), base: "main" });
     expect(tasksClosableByMerge(db)).toEqual([{ taskId: id, url: "https://github.com/o/r/pull/1" }]);
     closeTask(db, id, "done", { merged: true });
@@ -189,16 +191,27 @@ describe("the merge rule after a reopen", () => {
     expect(tasksClosableByMerge(db)).toEqual([{ taskId: id, url: "https://github.com/o/r/pull/2" }]);
   });
 
-  it("an old pull request still open does not keep a reopened task from closing on a new one's merge", () => {
+  it("carries a pull request still open at the reopen over: re-dated to it, it counts; one merged or closed by then does not", () => {
     const id = asked("done");
-    const old = registerPullRequest(db, id, "https://github.com/o/r/pull/1").pullRequest;
+    const merged = registerPullRequest(db, id, "https://github.com/o/r/pull/1").pullRequest;
+    const closed = registerPullRequest(db, id, "https://github.com/o/r/pull/2").pullRequest;
+    const open = registerPullRequest(db, id, "https://github.com/o/r/pull/3").pullRequest;
+    db.prepare("UPDATE pull_requests SET created_at = '2000-01-01T00:00:00.000Z' WHERE task_id = ?").run(id);
+    recordPullRequestStatus(db, merged.id, { state: "merged", head: "a".repeat(40), base: "main" });
+    recordPullRequestStatus(db, closed.id, { state: "closed", head: "b".repeat(40), base: "main" });
+    recordPullRequestStatus(db, open.id, { state: "open", head: "c".repeat(40), base: "main" });
     closeTask(db, id, "dropped");
     reopenTask(db, id);
-    db.prepare("UPDATE pull_requests SET created_at = '2000-01-01T00:00:00.000Z' WHERE id = ?").run(old.id);
-    db.prepare("UPDATE tasks SET reopened_at = '2001-01-01T00:00:00.000Z' WHERE id = ?").run(id);
-    const pr = registerPullRequest(db, id, "https://github.com/o/r/pull/2").pullRequest;
-    recordPullRequestStatus(db, pr.id, { state: "merged", head: "b".repeat(40), base: "main" });
-    expect(tasksClosableByMerge(db)).toEqual([{ taskId: id, url: "https://github.com/o/r/pull/2" }]);
+    const dates = db.prepare("SELECT id, created_at FROM pull_requests WHERE task_id = ? ORDER BY id").all(id);
+    expect(dates).toEqual([
+      { id: merged.id, created_at: "2000-01-01T00:00:00.000Z" },
+      { id: closed.id, created_at: "2000-01-01T00:00:00.000Z" },
+      { id: open.id, created_at: reopenedAt(id) },
+    ]);
+    // The carried-over one still open keeps the task open, though one before the reopen is merged.
+    expect(tasksClosableByMerge(db)).toEqual([]);
+    recordPullRequestStatus(db, open.id, { state: "merged", head: "c".repeat(40), base: "main" });
+    expect(tasksClosableByMerge(db)).toEqual([{ taskId: id, url: "https://github.com/o/r/pull/3" }]);
   });
 
   it("with reopened_at NULL is today's rule: an open pull request keeps a task with a merged one open", () => {

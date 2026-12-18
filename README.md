@@ -191,6 +191,7 @@ To abandon a task instead, `task close <task-id> --drop` ends it as Dropped.
 A task can be closed whenever no agent is working on it (Attention, Ready or Failed); closing a Doing task is refused.
 `task reopen <task-id>` brings a Done or Dropped task back: in Attention on the ask it was closed on, else paused (your next message resumes its session), or in the Backlog if its agent never ran.
 It names the tasks that depend on it and are held again, and its old merged pull request does not close it again: a pull request registered after the reopen does, once merged.
+A pull request still open at the reopen carries over into the reopened work, and closes the task when it is merged.
 
 To write a task down without starting it, create it in the backlog; `task ready` releases it for the daemon.
 Only a backlog task can be made ready, and a backlog task can be closed like any other:

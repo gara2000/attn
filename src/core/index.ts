@@ -2030,7 +2030,8 @@ export const REOPENED_RECOMMENDATION = "Reopened by the developer";
 // task-reopen#295), in one transaction: to Attention when its agent has a session to
 // resume, on its open ask when the close left one (else paused, the last ask only in the
 // conversation), or to the Backlog when it never started (no session). Its `reopened_at`
-// is set (the merge rule counts only pull requests registered after it), attn's line is
+// is set (the merge rule counts only pull requests registered from then on, its pull
+// requests still open re-dated to it so that they carry over), attn's line is
 // written in its conversation, and, for a slice of an open lead, its open ask is passed
 // on to the developer and the lead told, without being woken (kind `reopened`). Returns
 // the task and the tasks that depend on it and are held again by it (`HELD`): Ready,
@@ -2050,6 +2051,9 @@ export function reopenTask(db: DatabaseSync, id: number): { task: Task; heldAgai
     const row = db
       .prepare(`UPDATE tasks SET ${setState("?")}, reopened_at = ${NOW} WHERE id = ? RETURNING ${COLUMNS}`)
       .get(state, id) as unknown as TaskRow;
+    // Its pull requests still open carry over into the reopened work: re-dated to the
+    // reopen, they count for the merge rule; those merged or closed by then do not.
+    db.prepare("UPDATE pull_requests SET created_at = (SELECT reopened_at FROM tasks WHERE id = ?) WHERE task_id = ? AND state = 'open'").run(id, id);
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(id, REOPENED_LINE);
     if (openLeadOf(db, id) !== undefined) {
       if (ask !== undefined && ask.passedAt === null && ask.kind !== "waiting") {
@@ -4724,9 +4728,10 @@ export function replyTryEnded(db: DatabaseSync, target: ReplyTarget): void {
 // least one of their pull requests is merged and none is still open. Each comes
 // with its first merged pull request. Closing is `closeTask`. A task reopened
 // (`reopened_at`, decision 5 of the Brief of task-reopen#295) counts only the pull
-// requests registered after its last reopen, for both conditions.
+// requests registered from its last reopen on, for both conditions: those still open at
+// the reopen were re-dated to it (`reopenTask`), those merged or closed by then are not.
 export function tasksClosableByMerge(db: DatabaseSync): { taskId: number; url: string }[] {
-  const counted = "task_id = t.id AND (t.reopened_at IS NULL OR created_at > t.reopened_at)";
+  const counted = "task_id = t.id AND (t.reopened_at IS NULL OR created_at >= t.reopened_at)";
   return db
     .prepare(
       `SELECT t.id AS taskId,
