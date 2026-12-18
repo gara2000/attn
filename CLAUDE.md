@@ -63,7 +63,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Run the CLI: `node dist/cli.js <command>`.
   Set `ATTN_HOME` to a throwaway directory to keep data out of `~/.attn`.
   The commands:
-  - `task create|list|show|tell|pause|approve|unapprove|ready|move|edit|close|retry|watch`
+  - `task create|list|show|tell|pause|approve|unapprove|ready|move|edit|close|retry|reopen|watch`
   - `ask list|show`
   - `project add|list|rename|archive|restore|remove`
   - `doc add|list|show|edit|remove`
@@ -90,6 +90,9 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `lead`
   An old name (`feature`, `bugfix`, `investigation`, `design`) is refused naming the new one (`RENAMED_TYPES`); the routine keys and files keep the old names, as they name the work.
 - A task's directory changes with `task edit <task-id> --dir <path>` (and the ✎ beside Directory on its page) while no agent has worked on it: in the Backlog, or Ready and never started (`TaskDirFixedError` in `src/core/index.ts`).
+- A Done or Dropped task is brought back with `task reopen <task-id>` (`reopenTask` in `src/core/index.ts`, which returns the dependents held again).
+  Its `tasks.reopened_at` makes `tasksClosableByMerge` count only the pull requests registered after it.
+  Its pull requests still open at the reopen are re-dated to it, so they carry over.
 - A task's open pull request is approved with `task approve <task-id> [--pr <number>]` and the approval withdrawn with `task unapprove` (ADR 0009).
   The rule that says which tasks then no longer wait for the developer is `WAITS_TO_MERGE` in `src/core/index.ts`, and nowhere else.
 - With `review.comments` on for its repository, the comments on the lines and files of a task's open pull request are read at the pull request check (`reviewThreads` in `src/daemon/github.ts`), recorded in the table `review_comments` (`recordReviewComments` in `src/core/index.ts`) and the new ones sent to its agent by an automatic answer (`sendReviewComments` there, the text `reviewCommentsAnswer` in `src/daemon/messages.ts`) once none has appeared for `REVIEW_QUIET_MS` in `src/daemon/index.ts`.

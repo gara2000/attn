@@ -119,6 +119,8 @@ import {
   renameProject,
   restoreProject,
   retryTask,
+  reopenTask,
+  openAskFor,
   attnHome,
   databasePath,
   TaskAlreadyClosedError,
@@ -131,6 +133,7 @@ import {
   TaskAlreadyInProjectError,
   TaskDoingError,
   TaskNotFailedError,
+  TaskNotClosedError,
   TaskNotInBacklogError,
   TaskIsClosedError,
   UnknownAskError,
@@ -294,6 +297,12 @@ const USAGE = `Usage:
   attn task retry <task-id> [--fresh]
                                   Put a failed task back to work, resuming its
                                   session (--fresh: start over in a new one)
+  attn task reopen <task-id>
+                                  Bring a done or dropped task back: in
+                                  attention on the ask it was closed on, else
+                                  paused, to resume its session; in the Backlog
+                                  if its agent never ran. Names the tasks that
+                                  depend on it and are held again
   attn task watch <task-id> [--all] [--follow]
                                   Follow what a task's agent does, as it
                                   happens: its text, its actions, how each run
@@ -418,6 +427,7 @@ const UNAPPROVE_USAGE = `Usage: attn task unapprove <task-id> [--pr <number>]\n`
 const READY_USAGE = `Usage: attn task ready <task-id>\n`;
 const WATCH_USAGE = `Usage: attn task watch <task-id> [--all] [--follow]\n`;
 const RETRY_USAGE = `Usage: attn task retry <task-id> [--fresh]\n`;
+const REOPEN_USAGE = `Usage: attn task reopen <task-id>\n`;
 const MOVE_USAGE = `Usage: attn task move <task-id> <project>\n`;
 const EDIT_USAGE = `Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>] [--priority <level>]\n`;
 const DOC_USAGE = `Usage:
@@ -441,6 +451,7 @@ const TASK_USAGE = `Usage:
   attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>] [--priority <level>]
   attn task close <task-id> [--drop]
   attn task retry <task-id> [--fresh]
+  attn task reopen <task-id>
   attn task watch <task-id> [--all] [--follow]
 `;
 const ASK_USAGE = `Usage:
@@ -450,7 +461,7 @@ const ASK_USAGE = `Usage:
 
 // The subcommands of `attn task` and `attn ask`, with the usage printed for a missing or unknown one.
 const GROUPS: Record<string, { subcommands: string[]; usage: string }> = {
-  task: { subcommands: ["create", "list", "show", "tell", "pause", "approve", "unapprove", "ready", "move", "edit", "close", "retry", "watch"], usage: TASK_USAGE },
+  task: { subcommands: ["create", "list", "show", "tell", "pause", "approve", "unapprove", "ready", "move", "edit", "close", "retry", "reopen", "watch"], usage: TASK_USAGE },
   ask: { subcommands: ["list", "show"], usage: ASK_USAGE },
 };
 
@@ -1890,6 +1901,37 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     } catch (err) {
       const refused = err instanceof UnknownTaskError || err instanceof TaskNotFailedError;
+      if (!refused) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    } finally {
+      db.close();
+    }
+  }
+
+  if (command === "task reopen") {
+    const [id, ...extra] = rest;
+    if (id === undefined || !/^[1-9]\d*$/.test(id) || extra.length > 0) {
+      process.stderr.write(REOPEN_USAGE);
+      return 1;
+    }
+    const db = openDatabase();
+    try {
+      const { task, heldAgain } = reopenTask(db, Number(id));
+      const ask = task.state === "attention" ? openAskFor(db, task.id) : undefined;
+      process.stdout.write(
+        task.state === "backlog"
+          ? `Task ${task.id} is reopened, in the Backlog: its agent never ran. Release it with attn task ready ${task.id}.\n`
+          : ask === undefined
+            ? `Task ${task.id} is reopened, paused: write to it with attn task tell ${task.id} to resume its session.\n`
+            : `Task ${task.id} is reopened, in attention on ask ${task.id}-${ask.seq}: answer it with attn task tell ${task.id} to resume its session.\n`,
+      );
+      if (heldAgain.length > 0) {
+        process.stdout.write(`Held again until it is Done:\n${heldAgain.map((t) => `  ${t.project}#${t.id} ${t.title}\n`).join("")}`);
+      }
+      return 0;
+    } catch (err) {
+      const refused = err instanceof UnknownTaskError || err instanceof TaskNotClosedError;
       if (!refused) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;
