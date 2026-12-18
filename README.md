@@ -24,6 +24,7 @@ A pull request you approve in attn is merged by the daemon once its checks are g
 Each task records the directory its agent works in; in a git repository, the agent works in a worktree and branch of its own.
 A task can be closed whenever no agent is working on it.
 An agent that stops without asking ends Failed (`exited without asking`); `attn task retry` puts a Failed task back to work, continuing its session.
+`attn task reopen` brings a Done or Dropped task back, its agent resuming the same session.
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the plan.
 
 ## Install
@@ -188,6 +189,9 @@ attn task list --all  # closed tasks too: default#1  done  …
 
 To abandon a task instead, `task close <task-id> --drop` ends it as Dropped.
 A task can be closed whenever no agent is working on it (Attention, Ready or Failed); closing a Doing task is refused.
+`task reopen <task-id>` brings a Done or Dropped task back: in Attention on the ask it was closed on, else paused (your next message resumes its session), or in the Backlog if its agent never ran.
+It names the tasks that depend on it and are held again, and its old merged pull request does not close it again: a pull request registered after the reopen does, once merged.
+A pull request still open at the reopen carries over into the reopened work, and closes the task when it is merged.
 
 To write a task down without starting it, create it in the backlog; `task ready` releases it for the daemon.
 Only a backlog task can be made ready, and a backlog task can be closed like any other:

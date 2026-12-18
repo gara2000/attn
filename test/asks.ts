@@ -16,8 +16,10 @@ export const ASKS_TABLE = `CREATE TABLE asks (
     delivered_at TEXT
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
+/** Takes a database at the current version back to before step 48, which added when a closed task was last reopened (task 297). */
+export const BEFORE_REOPENED = `ALTER TABLE tasks DROP COLUMN reopened_at; PRAGMA user_version = 47;`;
 /** Takes a database at the current version back to before step 47, which added the kind of a hold, a limit's or a threshold's (task 278). */
-export const BEFORE_HOLD_KIND = `ALTER TABLE holds DROP COLUMN kind; PRAGMA user_version = 46;`;
+export const BEFORE_HOLD_KIND = `${BEFORE_REOPENED} ALTER TABLE holds DROP COLUMN kind; PRAGMA user_version = 46;`;
 /** Takes a database at the current version back to before step 46, which added the table `holds`, the holds on a limit of the Claude subscription (task 277). */
 export const BEFORE_HOLDS = `${BEFORE_HOLD_KIND} DROP TABLE holds; PRAGMA user_version = 45;`;
 /** Takes a database at the current version back to before step 45, which added the table `runs`, what each turn consumed (task 272). */
