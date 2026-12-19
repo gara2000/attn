@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, NavLink, Route, Routes, useMatch, useNavigate, useSearchParams } from "react-router";
-import { Activity, Bell, FileText, FolderGit2, KeyRound, PanelLeftClose, PanelLeftOpen, Settings2, SquareKanban, type LucideIcon } from "lucide-react";
+import { Activity, Bell, FileText, FolderGit2, KeyRound, PanelLeftClose, PanelLeftOpen, Settings2, Shapes, SquareKanban, type LucideIcon } from "lucide-react";
 import { asksQuery, isNoKey, projectsQuery, taskQuery } from "./api.js";
 import { AttentionView } from "./AttentionView.js";
 import { BoardView } from "./BoardView.js";
@@ -15,6 +15,7 @@ import { ProjectsView } from "./ProjectsView.js";
 import { SettingsView } from "./SettingsView.js";
 import { StatusView } from "./StatusView.js";
 import { TaskView } from "./TaskView.js";
+import { TypeFormView, TypesView } from "./TypesView.js";
 
 function NotFound() {
   return (
@@ -52,6 +53,7 @@ const SCREENS: { to: string; name: string; icon: LucideIcon }[] = [
   { to: "/docs", name: "Docs", icon: FileText },
   { to: "/projects", name: "Projects", icon: FolderGit2 },
   { to: "/status", name: "Status", icon: Activity },
+  { to: "/types", name: "Types", icon: Shapes },
   { to: "/settings", name: "Settings", icon: Settings2 },
 ];
 
@@ -124,7 +126,7 @@ function Sidebar(props: { connection: Connection; waiting: { project: string }[]
         </div>
         <nav aria-label="Screens" className={`flex w-full shrink-0 flex-col gap-px px-2 pt-1 ${collapsed ? "items-center" : ""}`}>
           {SCREENS.map(({ to, name, icon: Icon }) => (
-            <NavLink key={to} to={to} end={to !== "/docs"} title={collapsed ? name : undefined} className={link}>
+            <NavLink key={to} to={to} end={to !== "/docs" && to !== "/types"} title={collapsed ? name : undefined} className={link}>
               {/* Collapsed, the name comes first for a screen reader: "Attention 2", as expanded. */}
               {collapsed && label(name)}
               <span className="relative flex">
@@ -222,6 +224,9 @@ export function App() {
           <Route path="/attention" element={<AttentionView />} />
           <Route path="/projects" element={<ProjectsView />} />
           <Route path="/status" element={<StatusView />} />
+          <Route path="/types" element={<TypesView />} />
+          <Route path="/types/new" element={<TypeFormView />} />
+          <Route path="/types/:name" element={<TypeFormView />} />
           <Route path="/settings" element={<SettingsView />} />
           <Route path="/tasks/:id" element={<TaskView />} />
           <Route path="/docs" element={<DocsView />} />

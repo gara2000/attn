@@ -69,7 +69,7 @@ describe("the sidebar", () => {
   it("names every screen, the projects with what waits in each, and the connection", async () => {
     open("/status");
     const screens = within(screen.getByRole("navigation", { name: "Screens" }));
-    expect(screens.getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/", "/attention", "/docs", "/projects", "/status", "/settings"]);
+    expect(screens.getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/", "/attention", "/docs", "/projects", "/status", "/types", "/settings"]);
     await waitFor(() => expect(projects().getAllByRole("link").map((l) => l.textContent)).toEqual(["*All projects2", "Ddefault", "Ddemo2"]));
     expect(screen.getByRole("heading", { name: "Projects" })).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe("Connecting…");

@@ -184,7 +184,7 @@ import {
 import type { AwakeState } from "./daemon/awake.js";
 import { type DaemonEntry, listEntries, readEntry, sameStore } from "./daemon/registry.js";
 import { startDaemon } from "./daemon/index.js";
-import { agentInstructions } from "./daemon/instructions.js";
+import { previewInstructions } from "./daemon/instructions.js";
 import { heldLine, holdText, holdTime, thresholdLine } from "./daemon/messages.js";
 import { fillUsageFromLogs, type LogFill } from "./daemon/usage-logs.js";
 import { attachedLine, confinementLines, isAutomaticAnswer, TRY_TASK_DESCRIPTION, TRY_TASK_TITLE } from "./daemon/messages.js";
@@ -2773,12 +2773,9 @@ async function typeCommand(argv: string[]): Promise<number> {
       removeCustomType(db, name);
       process.stdout.write(`Removed the type ${name}.\n`);
     } else if (sub === "show" && showInstructions) {
-      // As an agent of the type gets them in a worktree; a branch type's branch written as a placeholder.
-      const custom = customType(db, name);
-      const builtIn = taskType(name);
-      if (custom === undefined && builtIn === undefined) return fail(`There is no type named "${name}".\n`);
-      const onBranch = custom !== undefined ? custom.handsBack === "pull-request" : builtIn!.worktree === "branch";
-      process.stdout.write(`${agentInstructions(name, onBranch ? "attn/task-<id>" : null, true, custom)}\n`);
+      const text = previewInstructions(name, customType(db, name));
+      if (text === undefined) return fail(`There is no type named "${name}".\n`);
+      process.stdout.write(`${text}\n`);
     } else if (sub === "show") {
       const builtIn = taskType(name);
       if (builtIn !== undefined) {
