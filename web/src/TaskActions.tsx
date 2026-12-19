@@ -69,12 +69,12 @@ function perform(id: number, request: Request) {
   }
 }
 
-const SAVE = `${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`;
-const DANGER = `${BUTTON} border-red-700 bg-red-700 text-white hover:bg-red-800`;
+const SAVE = `${BUTTON} btn-primary`;
+const DANGER = `${BUTTON} btn-danger-fill`;
 /** The one filled button of the task page's rail: the state's next step. */
-const NEXT = `${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`;
+const NEXT = `${BUTTON} btn-primary`;
 /** The filled button of the reopen confirm, in the theme's accent. */
-const REOPEN = `${BUTTON} border-accent bg-accent text-accent-ink hover:bg-accent-hover`;
+const REOPEN = `${BUTTON} btn-primary`;
 const FIELD = "rounded border border-slate-300 bg-white px-2 py-1 text-sm";
 
 type Task = { id: number; project: string; state: TaskState; model: string | null; type: string };

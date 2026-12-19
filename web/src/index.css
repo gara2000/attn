@@ -107,6 +107,9 @@
   --color-state-dropped: var(--color-quiet);
   --color-state-dropped-soft: var(--color-n-200);
   --color-state-dropped-ink: var(--color-n-600);
+  /* The two columns of the board that are no task state: tasks whose agent waits for its lead, and tasks merging. */
+  --color-lead: #7c3aed;
+  --color-merge: #0d9488;
 
   --shadow-card: 0 1px 2px 0 rgb(15 23 42 / 0.06), 0 1px 1px 0 rgb(15 23 42 / 0.04);
   --shadow-raised: 0 4px 12px -2px rgb(15 23 42 / 0.12), 0 2px 4px -2px rgb(15 23 42 / 0.08);
@@ -147,6 +150,8 @@
     --color-caution: #fb923c;
     --color-caution-soft: #46200c;
     --color-caution-ink: #fed7aa;
+    --color-lead: #a78bfa;
+    --color-merge: #2dd4bf;
     --color-danger: #f87171;
     --color-danger-soft: #4a1515;
     --color-danger-ink: #fecaca;
@@ -367,6 +372,29 @@
   border-radius: var(--radius-card);
   background: var(--color-surface);
 }
+/* The quiet kind: no border or background, for icon buttons and actions in rows and popovers. */
+@utility btn-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-ink-muted);
+  box-shadow: none;
+  &:hover:not(:disabled) {
+    background: var(--color-sunken);
+    color: var(--color-ink-strong);
+  }
+}
+/* The danger kind: the first step ("Drop") is the text in `danger-ink`; the confirmation ("Yes, drop") is filled. */
+@utility btn-danger {
+  color: var(--color-danger-ink);
+}
+@utility btn-danger-fill {
+  border-color: var(--color-danger-ink);
+  background: var(--color-danger-ink);
+  color: var(--color-canvas);
+  &:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--color-danger-ink) 85%, var(--color-ink-strong));
+  }
+}
 @utility field {
   border: 1px solid var(--color-line-strong);
   border-radius: var(--radius-control);
@@ -392,6 +420,32 @@
   font-weight: 500;
   line-height: 1.125rem;
   white-space: nowrap;
+}
+
+/* Marks: small chips (a folder, the model, a triage task, full permissions), and the id of a task in the text font with tabular figures. */
+@utility chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-badge);
+  background: var(--color-sunken);
+  color: var(--color-ink-muted);
+  padding: 0.0625rem 0.375rem;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1rem;
+}
+@utility chip-plain {
+  background: var(--color-surface);
+}
+@utility chip-warn {
+  border-color: color-mix(in oklab, var(--color-warn) 40%, transparent);
+  background: var(--color-warn-soft);
+  color: var(--color-warn-ink);
+}
+@utility task-id {
+  font-variant-numeric: tabular-nums;
 }
 
 /* The shell: a light sidebar of screens and projects, collapsing to a rail of icons (App.tsx). */

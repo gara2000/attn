@@ -79,13 +79,13 @@ describe("age", () => {
 });
 
 describe("Board", () => {
-  it("puts a dot of the state's colour by each column's title and a left edge of it on each card", () => {
+  it("puts an icon of the state's colour by each column's title and a left edge of it on each card", () => {
     const states = ["backlog", "ready", "doing", "attention", "failed", "done", "dropped"] as const;
     renderBoard(states.map((s, n) => card(n + 1, s)), true);
     for (const state of states) {
       const column = document.querySelector(`section[data-state="${state}"]`)!;
-      const dot = column.querySelector(`h2 [data-state-dot="${state}"]`)!;
-      const colour = dot.className.match(/bg-state-(\w+)/)![1];
+      const icon = column.querySelector(`h2 [data-state-icon="${state}"]`)!;
+      const colour = icon.getAttribute("class")!.match(/text-state-(\w+)/)![1];
       expect(colour).toBe(state);
       expect(column.querySelector("li")!.className).toContain(`border-l-state-${colour}`);
     }
@@ -242,8 +242,9 @@ describe("Board", () => {
 
   it("says on a triage task's card how often its problem was seen, once seen again", () => {
     renderBoard([card(1, "backlog", { triage: true, filedBy: { id: 41, project: "other" }, seen: 3 })], false);
-    expect(document.querySelector("[data-field=triage]")?.textContent).toBe("triage from other#41 · seen 3 times");
-    expect(document.querySelector("[data-field=seen]")?.textContent).toBe(" · seen 3 times");
+    expect(document.querySelector("[data-field=triage]")?.textContent).toBe("triage from other#41 ×3");
+    expect(document.querySelector("[data-field=seen]")?.textContent).toBe(" ×3");
+    expect(document.querySelector("[data-field=seen]")?.getAttribute("title")).toBe("Other agents saw this problem again and said so instead of filing it again");
   });
 
   it("keeps the board's choices in the link to the task that filed a triage task", () => {

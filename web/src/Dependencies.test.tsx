@@ -94,10 +94,10 @@ const startAdding = (text: string) => {
 };
 
 describe("a task's dependencies", () => {
-  it("shows a dot of the state's colour beside each dependency's state", async () => {
+  it("shows an icon of the state's colour beside each dependency's state", async () => {
     await open(detail(1, { dependsOn: [ref(3, "done")] }));
-    const dot = document.querySelector("[data-depends-on='3'] [data-state-dot='done']")!;
-    expect(dot.className).toContain("bg-state-done");
+    const icon = document.querySelector("[data-depends-on='3'] [data-state-icon='done']")!;
+    expect(icon.getAttribute("class")).toContain("text-state-done");
   });
 
   it("lists what it depends on and what needs it, each a link with its state, keeping the board's choices", async () => {

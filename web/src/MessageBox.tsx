@@ -90,8 +90,8 @@ function PickedFiles({ files, disabled, onRemove }: { files: readonly File[]; di
 }
 
 /** Button styles shared by the screens that change something. */
-export const BUTTON = "rounded border px-3 py-1 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50";
-export const PLAIN = `${BUTTON} border-slate-300 bg-white text-slate-800 hover:bg-slate-50`;
+export const BUTTON = "btn";
+export const PLAIN = BUTTON;
 
 /**
  * One decision of an ask as a group to choose from: its title, then its options with
@@ -386,7 +386,7 @@ export function MessageBox({
           <span className="text-sm">Close {name} as Done? Its agent will not be resumed.</span>
           <button
             type="button"
-            className={`${BUTTON} border-red-700 bg-red-700 text-white hover:bg-red-800`}
+            className={`${BUTTON} btn-danger-fill`}
             disabled={busy}
             onClick={() => {
               setConfirmingFor(undefined);
@@ -403,7 +403,7 @@ export function MessageBox({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="submit"
-            className={`${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`}
+            className={`${BUTTON} btn-primary`}
             disabled={busy || !sendable}
             title="Send (⌘↵ or Ctrl+Enter)"
           >

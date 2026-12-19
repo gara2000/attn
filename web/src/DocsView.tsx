@@ -22,7 +22,7 @@ export function DocList({ docs, project, now, label }: { docs: DocSummary[]; pro
           </Link>
           {doc.task !== null && (
             <Link data-field="task" className="min-w-0 break-words text-sm text-slate-600 hover:underline" to={`/tasks/${doc.task.id}`}>
-              <span className="font-mono">
+              <span className="task-id">
                 {project}#{doc.task.id}
               </span>{" "}
               {doc.task.title}
@@ -132,7 +132,7 @@ export function DocsView() {
         </label>
         {project !== undefined && (
           <Link
-            className={`${BUTTON} ml-auto border-sky-700 bg-sky-700 text-white hover:bg-sky-800`}
+            className={`${BUTTON} btn-primary ml-auto`}
             to={{ pathname: "/docs/new", search: `?project=${encodeURIComponent(project)}` }}
           >
             New doc

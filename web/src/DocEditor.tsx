@@ -82,7 +82,7 @@ export function DocEditor(props: {
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="submit"
-          className={`${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`}
+          className={`${BUTTON} btn-primary`}
           disabled={save.isPending || empty}
         >
           Save

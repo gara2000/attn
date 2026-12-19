@@ -213,7 +213,8 @@ describe("Task", () => {
         conversation: [{ id: 7, kind: "note", text: "Seen on main abc123.", createdAt: ago(5), seenBy: { id: 9, project: "web" }, attachments: [] }],
       }),
     );
-    expect(document.querySelector("header [data-field=triage]")?.textContent).toBe("triage from other#3 · seen 2 times");
+    expect(document.querySelector("header [data-field=triage]")?.textContent).toBe("triage from other#3 ×2");
+    expect(document.querySelector("header [data-field=seen]")?.getAttribute("title")).toBe("Other agents saw this problem again and said so instead of filing it again");
     const sighting = document.querySelector("[data-note='7']")!;
     expect(sighting.querySelector("[data-field=seen-by]")?.textContent).toBe("Seen again by web#9");
     expect(within(sighting as HTMLElement).getByRole("link", { name: "web#9" }).getAttribute("href")).toBe("/tasks/9");
