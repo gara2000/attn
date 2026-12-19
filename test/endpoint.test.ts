@@ -20,7 +20,6 @@ import {
   getTask,
   listDependencies,
   listDocs,
-  MAX_TASKS_CREATED_BY_TASK,
   recordWorktree,
   MAX_DOC_BODY,
   moveTask,
@@ -101,8 +100,11 @@ import { RUN_HOME } from "./run-home.js";
 import { TWO_DECISIONS } from "./asks.js";
 import { jsonLines } from "./json-lines.js";
 import { recordPullRequestStatus, recordReviewComments, registerPullRequest, sendReviewComments, REPLY_FOOTER } from "../src/core/index.js";
+import { setSetting } from "../src/core/settings.js";
 
 let home: string;
+/** The default of `agents.tasks-per-task`. */
+const DEFAULT_TASKS_PER_TASK = 20;
 let db: ReturnType<typeof openDatabase>;
 let endpoint: ToolEndpoint;
 let asked: Ask[];
@@ -259,7 +261,7 @@ describe("tool endpoint", () => {
     expect(tools[7]!.description).toBe(TRIAGE_LIST_DESCRIPTION);
     expect(Object.keys(tools[7]!.inputSchema.properties ?? {})).toEqual([]);
     expect(tools[7]!.inputSchema.additionalProperties).toBe(false);
-    expect(tools[6]!.description).toBe(fileTriageDescription(db));
+    expect(tools[6]!.description).toBe(fileTriageDescription(db, DEFAULT_TASKS_PER_TASK));
     expect(Object.keys(tools[6]!.inputSchema.properties ?? {})).toEqual(["title", "description", "type", "model", "priority", "confirm"]);
     expect(tools[6]!.inputSchema.properties!.title).toMatchObject({ type: "string", description: TITLE_ARGUMENT_DESCRIPTION });
     expect(tools[6]!.inputSchema.properties!.model).toMatchObject({ type: "string", description: MODEL_ARGUMENT_DESCRIPTION });
@@ -274,7 +276,7 @@ describe("tool endpoint", () => {
     }
     expect(tools[6]!.inputSchema.required).toEqual(["title", "description", "type"]);
     expect(tools[6]!.inputSchema.additionalProperties).toBe(false);
-    expect(tools[5]!.description).toBe(createTaskDescription(db, id));
+    expect(tools[5]!.description).toBe(createTaskDescription(db, id, DEFAULT_TASKS_PER_TASK));
     expect(Object.keys(tools[5]!.inputSchema.properties ?? {})).toEqual(["title", "description", "project", "dir", "model", "depends_on", "type", "priority"]);
     expect(tools[5]!.inputSchema.properties!.title).toMatchObject({ type: "string", description: TITLE_ARGUMENT_DESCRIPTION });
     expect(tools[5]!.inputSchema.properties!.model).toMatchObject({ type: "string", description: MODEL_ARGUMENT_DESCRIPTION });
@@ -872,16 +874,37 @@ describe("tool endpoint", () => {
       await client.close();
     });
 
-    it(`refuses the task after the ${MAX_TASKS_CREATED_BY_TASK}th, saying so`, async () => {
+    it(`refuses the task after the ${DEFAULT_TASKS_PER_TASK}th, saying so`, async () => {
       const client = await setUp();
-      for (let i = 0; i < MAX_TASKS_CREATED_BY_TASK; i++) {
+      for (let i = 0; i < DEFAULT_TASKS_PER_TASK; i++) {
         expect((await client.callTool({ name: "create_task", arguments: { type: "investigator", title: "A title", description: `t${i}` } })).isError).toBeFalsy();
       }
       const r = await client.callTool({ name: "create_task", arguments: { type: "investigator", title: "A title", description: "one more" } });
       expect(r.isError).toBe(true);
-      expect(text(r)).toMatch(`already created ${MAX_TASKS_CREATED_BY_TASK} tasks, the most one task may create`);
-      expect(listTasks(db)).toHaveLength(MAX_TASKS_CREATED_BY_TASK + 1);
+      expect(text(r)).toMatch(`already created ${DEFAULT_TASKS_PER_TASK} tasks, the most one task may create`);
+      expect(listTasks(db)).toHaveLength(DEFAULT_TASKS_PER_TASK + 1);
       await client.close();
+    });
+
+    it("creates the 21st when agents.tasks-per-task is raised during the run, and names the new limit in its description and refusal", async () => {
+      const client = await setUp();
+      for (let i = 0; i < DEFAULT_TASKS_PER_TASK; i++) {
+        expect((await client.callTool({ name: "create_task", arguments: { type: "investigator", title: "A title", description: `t${i}` } })).isError).toBeFalsy();
+      }
+      setSetting(db, "agents.tasks-per-task", "22", { level: "project", project: "demo" });
+      for (const d of ["21st", "22nd"]) {
+        expect((await client.callTool({ name: "create_task", arguments: { type: "investigator", title: "A title", description: d } })).isError).toBeFalsy();
+      }
+      const r = await client.callTool({ name: "create_task", arguments: { type: "investigator", title: "A title", description: "23rd" } });
+      expect(r.isError).toBe(true);
+      expect(text(r)).toMatch("already created 22 tasks, the most one task may create (agents.tasks-per-task)");
+      expect(listTasks(db)).toHaveLength(23);
+      await client.close();
+      const again = await connect(endpoint.issueToken(1));
+      const tools = (await again.listTools()).tools;
+      expect(tools.find((t) => t.name === "create_task")!.description).toMatch("At most 22 tasks per task (the setting agents.tasks-per-task");
+      expect(tools.find((t) => t.name === "file_triage")!.description).toMatch("Counts towards the 22 tasks one task may create (the setting agents.tasks-per-task)");
+      await again.close();
     });
   });
 
@@ -960,15 +983,15 @@ describe("tool endpoint", () => {
       await client.close();
     });
 
-    it(`counts towards the ${MAX_TASKS_CREATED_BY_TASK} tasks of one task, a refused call aside`, async () => {
+    it(`counts towards the ${DEFAULT_TASKS_PER_TASK} tasks of one task, a refused call aside`, async () => {
       const client = await setUp();
       expect((await create(client, { depends_on: [99] })).isError).toBe(true);
-      for (let i = 0; i < MAX_TASKS_CREATED_BY_TASK; i++) {
+      for (let i = 0; i < DEFAULT_TASKS_PER_TASK; i++) {
         expect((await create(client, { depends_on: [2] })).isError).toBeFalsy();
       }
       const r = await create(client, { depends_on: [2] });
       expect(r.isError).toBe(true);
-      expect(text(r)).toMatch(`already created ${MAX_TASKS_CREATED_BY_TASK} tasks, the most one task may create`);
+      expect(text(r)).toMatch(`already created ${DEFAULT_TASKS_PER_TASK} tasks, the most one task may create`);
       await client.close();
     });
 
@@ -1061,18 +1084,18 @@ describe("tool endpoint", () => {
       await client.close();
     });
 
-    it(`shares the ${MAX_TASKS_CREATED_BY_TASK} tasks of one task with create_task`, async () => {
+    it(`shares the ${DEFAULT_TASKS_PER_TASK} tasks of one task with create_task`, async () => {
       const client = await setUp();
-      for (let i = 0; i < MAX_TASKS_CREATED_BY_TASK; i++) {
+      for (let i = 0; i < DEFAULT_TASKS_PER_TASK; i++) {
         const name = i % 2 === 0 ? "create_task" : "file_triage";
         expect((await client.callTool({ name, arguments: { title: "A title", description: `t${i}`, type: "investigator" } })).isError).toBeFalsy();
       }
       for (const name of ["file_triage", "create_task"]) {
         const r = await client.callTool({ name, arguments: { title: "A title", description: "one more", type: "investigator" } });
         expect(r.isError).toBe(true);
-        expect(text(r)).toMatch(`already created ${MAX_TASKS_CREATED_BY_TASK} tasks, the most one task may create`);
+        expect(text(r)).toMatch(`already created ${DEFAULT_TASKS_PER_TASK} tasks, the most one task may create`);
       }
-      expect(listTasks(db)).toHaveLength(MAX_TASKS_CREATED_BY_TASK + 1);
+      expect(listTasks(db)).toHaveLength(DEFAULT_TASKS_PER_TASK + 1);
       await client.close();
     });
   });
@@ -1331,10 +1354,10 @@ describe("tool endpoint", () => {
         expect(description).toContain(ONLY_WHEN_ASKED);
         expect(description).toMatch(/never this task itself|this task itself: hand it back with ask/);
       }
-      expect(createTaskDescription(db, 1)).toMatch(/by you with ready_task when the developer asked for it/);
-      expect(fileTriageDescription(db)).toMatch(/by you with ready_task when the developer asked for it/);
-      expect(createTaskDescription(db, 1)).not.toMatch(/until the developer makes it ready/);
-      expect(fileTriageDescription(db)).not.toMatch(/until the developer makes it ready/);
+      expect(createTaskDescription(db, 1, DEFAULT_TASKS_PER_TASK)).toMatch(/by you with ready_task when the developer asked for it/);
+      expect(fileTriageDescription(db, DEFAULT_TASKS_PER_TASK)).toMatch(/by you with ready_task when the developer asked for it/);
+      expect(createTaskDescription(db, 1, DEFAULT_TASKS_PER_TASK)).not.toMatch(/until the developer makes it ready/);
+      expect(fileTriageDescription(db, DEFAULT_TASKS_PER_TASK)).not.toMatch(/until the developer makes it ready/);
     });
 
     it("make a Backlog task of the caller's project Ready, saying when it is held", async () => {
@@ -1948,8 +1971,8 @@ describe("tool endpoint", () => {
 describe("custom types in the agent tools (ADR 0016)", () => {
   it("leaves every text as it was while no custom type exists (pinned from main before slice C)", async () => {
     const old = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "tool-descriptions-no-custom-type.json"), "utf8")) as Record<string, string>;
-    expect(createTaskDescription(db, 7)).toBe(old.createTask);
-    expect(fileTriageDescription(db)).toBe(old.fileTriage);
+    expect(createTaskDescription(db, 7, DEFAULT_TASKS_PER_TASK)).toBe(old.createTask);
+    expect(fileTriageDescription(db, DEFAULT_TASKS_PER_TASK)).toBe(old.fileTriage);
     expect(editTaskDescription(db)).toBe(old.editTask);
     expect(typeArgumentDescription(db)).toBe(old.typeArgument);
     expect(editTaskTypeArgument(db)).toBe(old.editTaskType);

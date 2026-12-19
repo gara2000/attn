@@ -80,7 +80,8 @@ import {
   type TriageSummary,
   EmptyDescriptionError,
   EmptyModelError,
-  MAX_TASKS_CREATED_BY_TASK,
+  TASKS_PER_TASK_KEY,
+  taskCreationLimit,
   TaskLimitError,
   UnknownProjectError,
   WorkingDirectoryError,
@@ -282,7 +283,7 @@ const typeGuide = (db: DatabaseSync): string => [BUILT_IN_TYPE_GUIDE, customGuid
 export const typeArgumentDescription = (db: DatabaseSync): string => `The new task's type, required: one of ${typeList(db)} (${typeGuide(db)}).`;
 
 /** create_task's description for the agent of task `taskId`, which it names so that a new task can depend on it. */
-export const createTaskDescription = (db: DatabaseSync, taskId: number): string => `Create a new task for attn: the title names it in a few words, and the description says what its agent is to do. It is created in the developer's backlog and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. project and dir are optional: by default the new task is in this task's project and works in this task's directory; a relative dir is taken from this task's directory. Choose its model: ${MODEL_CHOICE} depends_on (optional) lists the numbers of existing tasks, this one (number ${taskId}) included, that must be Done before the new task starts: use it when the new task needs an earlier one merged. type (required) is one of ${typeList(db)}; it chooses the new task's routine and what it hands back (${typeGuide(db)}). priority (optional) is one of highest, high, medium, low, lowest; left out, a task created by a lead gets the lead's priority as it is now, and any other task is medium. To order several tasks, create them in order, naming in each call the numbers earlier replies gave you. At most ${MAX_TASKS_CREATED_BY_TASK} tasks per task. It does not reach the developer: report with ask as usual.`;
+export const createTaskDescription = (db: DatabaseSync, taskId: number, limit: number): string => `Create a new task for attn: the title names it in a few words, and the description says what its agent is to do. It is created in the developer's backlog and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. project and dir are optional: by default the new task is in this task's project and works in this task's directory; a relative dir is taken from this task's directory. Choose its model: ${MODEL_CHOICE} depends_on (optional) lists the numbers of existing tasks, this one (number ${taskId}) included, that must be Done before the new task starts: use it when the new task needs an earlier one merged. type (required) is one of ${typeList(db)}; it chooses the new task's routine and what it hands back (${typeGuide(db)}). priority (optional) is one of highest, high, medium, low, lowest; left out, a task created by a lead gets the lead's priority as it is now, and any other task is medium. To order several tasks, create them in order, naming in each call the numbers earlier replies gave you. At most ${limit} tasks per task (the setting ${TASKS_PER_TASK_KEY}, closed and dropped ones counted). It does not reach the developer: report with ask as usual.`;
 
 /** The reply to a task created by `create_task`; `label` is `<project>#<number>`, `dependsOn` the tasks it depends on. */
 export function taskCreatedReply(label: string, dependsOn: readonly TaskRef[] = []): string {
@@ -293,7 +294,7 @@ export function taskCreatedReply(label: string, dependsOn: readonly TaskRef[] = 
   return `Created task ${label}.${depends} It waits in the backlog until it is made ready (by the developer, or with ready_task when the developer asked for it); the developer has not been told, so mention it in your ask when it matters.`;
 }
 
-export const fileTriageDescription = (db: DatabaseSync): string => `File a problem you noticed that is outside your task (a bug, a wrong doc, something worth a look), for the developer to triage, instead of fixing it yourself. Look first: list the open triage tasks with triage_list, and when the problem is already there (the same cause, or the same symptom in the same place, not merely the same file), add what you saw to it with triage_seen instead of filing it again. Give the title, the problem in a few words, and the description: what is wrong, where, and how you saw it, written for someone without your context. Give its type, the kind of work it calls for: fixer for a bug, builder for something to build, investigator when the cause or the answer is still to be found, designer for a choice to weigh${customGuide(db) === "" ? "" : `; or one of the developer's own types (${customGuide(db)})`}. Choose its model: ${MODEL_CHOICE} priority (optional) is one of highest, high, medium, low, lowest; left out, it is medium. Attn does the rest: the task is created in the developer's backlog, marked as triage filed by this task, in this task's project and directory, and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. When the description is close to an open triage task, nothing is filed and the reply names that task: add a sighting with triage_seen if it is the same problem, or call file_triage again with confirm true if it is not. Counts towards the ${MAX_TASKS_CREATED_BY_TASK} tasks one task may create. It does not reach the developer: report with ask as usual.`;
+export const fileTriageDescription = (db: DatabaseSync, limit: number): string => `File a problem you noticed that is outside your task (a bug, a wrong doc, something worth a look), for the developer to triage, instead of fixing it yourself. Look first: list the open triage tasks with triage_list, and when the problem is already there (the same cause, or the same symptom in the same place, not merely the same file), add what you saw to it with triage_seen instead of filing it again. Give the title, the problem in a few words, and the description: what is wrong, where, and how you saw it, written for someone without your context. Give its type, the kind of work it calls for: fixer for a bug, builder for something to build, investigator when the cause or the answer is still to be found, designer for a choice to weigh${customGuide(db) === "" ? "" : `; or one of the developer's own types (${customGuide(db)})`}. Choose its model: ${MODEL_CHOICE} priority (optional) is one of highest, high, medium, low, lowest; left out, it is medium. Attn does the rest: the task is created in the developer's backlog, marked as triage filed by this task, in this task's project and directory, and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. When the description is close to an open triage task, nothing is filed and the reply names that task: add a sighting with triage_seen if it is the same problem, or call file_triage again with confirm true if it is not. Counts towards the ${limit} tasks one task may create (the setting ${TASKS_PER_TASK_KEY}). It does not reach the developer: report with ask as usual.`;
 
 /** What the agent is told about the `confirm` argument of `file_triage`. */
 export const FILE_TRIAGE_CONFIRM_DESCRIPTION =
@@ -808,7 +809,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
   server.registerTool(
     "create_task",
     {
-      description: createTaskDescription(db, taskId),
+      description: createTaskDescription(db, taskId, taskCreationLimit(db, getTask(db, taskId))),
       // Strict: a misspelt depends_on is refused rather than ignored, which would
       // create a task that does not wait.
       inputSchema: z
@@ -855,7 +856,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
     // Strict: the title, the description, the type, the model and confirm are all the agent gives, so a
     // state, a project or a directory is refused rather than ignored.
     {
-      description: fileTriageDescription(db),
+      description: fileTriageDescription(db, taskCreationLimit(db, getTask(db, taskId))),
       inputSchema: z
         .object({
           title: z.string().describe(TITLE_ARGUMENT_DESCRIPTION),

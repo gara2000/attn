@@ -133,7 +133,6 @@ import {
   createTaskForAgent,
   fileTriageTask,
   EmptyDescriptionError,
-  MAX_TASKS_CREATED_BY_TASK,
   TaskLimitError,
   type AskKind,
   UnknownAskKindError,
@@ -147,6 +146,8 @@ import { RUN_HOME } from "./run-home.js";
 import { answerQuestion, askRows, ASKS_TABLE, BACK_TO_ASKS, BEFORE_PAUSE, BEFORE_TITLE, BEFORE_URGENT, TWO_DECISIONS } from "./asks.js";
 
 let home: string;
+/** The default of `agents.tasks-per-task`. */
+const DEFAULT_TASKS_PER_TASK = 20;
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "attn-test-"));
   // Marked as a git repository (a look at the file system is all the core makes), so
@@ -2893,18 +2894,50 @@ describe("tasks created by agents", () => {
     db.close();
   });
 
-  it(`allows ${MAX_TASKS_CREATED_BY_TASK} tasks per caller, closed ones counted, and refuses the next`, () => {
+  it(`allows ${DEFAULT_TASKS_PER_TASK} tasks per caller, closed ones counted, and refuses the next`, () => {
     const db = setUp();
-    for (let i = 0; i < MAX_TASKS_CREATED_BY_TASK; i++) createTaskForAgent(db, 1, { type: "builder", description: `t${i}` });
+    for (let i = 0; i < DEFAULT_TASKS_PER_TASK; i++) createTaskForAgent(db, 1, { type: "builder", description: `t${i}` });
     closeTask(db, 2, "dropped");
-    expect(countTasksCreatedBy(db, 1)).toBe(MAX_TASKS_CREATED_BY_TASK);
+    expect(countTasksCreatedBy(db, 1)).toBe(DEFAULT_TASKS_PER_TASK);
     expect(() => createTaskForAgent(db, 1, { type: "builder", description: "one more" })).toThrow(TaskLimitError);
     expect(() => createTaskForAgent(db, 1, { type: "builder", description: "one more" })).toThrow(
-      `Task 1 has already created ${MAX_TASKS_CREATED_BY_TASK} tasks, the most one task may create; no task was created.`,
+      `Task 1 has already created ${DEFAULT_TASKS_PER_TASK} tasks, the most one task may create (agents.tasks-per-task); no task was created.`,
     );
-    expect(countTasksCreatedBy(db, 1)).toBe(MAX_TASKS_CREATED_BY_TASK);
+    expect(countTasksCreatedBy(db, 1)).toBe(DEFAULT_TASKS_PER_TASK);
     // The limit is per caller: a task created by the caller can create its own.
     expect(createTaskForAgent(db, 3, { type: "builder", description: "grandchild" }).createdBy).toBe(3);
+    db.close();
+  });
+
+  it("lets a caller create as many tasks as agents.tasks-per-task set for the user says, read at each call", () => {
+    const db = setUp();
+    for (let i = 0; i < DEFAULT_TASKS_PER_TASK; i++) createTaskForAgent(db, 1, { type: "builder", description: `t${i}` });
+    expect(() => createTaskForAgent(db, 1, { type: "builder", description: "21st" })).toThrow(TaskLimitError);
+    setSetting(db, "agents.tasks-per-task", "25", { level: "user" });
+    for (let i = DEFAULT_TASKS_PER_TASK; i < 24; i++) createTaskForAgent(db, 1, { type: "builder", description: `t${i}` });
+    fileTriageTask(db, 1, "the 25th, a triage task", "builder");
+    expect(() => createTaskForAgent(db, 1, { type: "builder", description: "26th" })).toThrow(
+      "Task 1 has already created 25 tasks, the most one task may create (agents.tasks-per-task); no task was created.",
+    );
+    expect(() => fileTriageTask(db, 1, "26th", "builder")).toThrow(TaskLimitError);
+    expect(countTasksCreatedBy(db, 1)).toBe(25);
+    db.close();
+  });
+
+  it("reads agents.tasks-per-task set for a project for that project's tasks only, over the user's", () => {
+    const db = setUp();
+    addProject(db, "other");
+    createTask(db, "other caller", join(home, "repo"), "builder", "opus", "ready", "other");
+    setSetting(db, "agents.tasks-per-task", "22", { level: "project", project: "demo" });
+    setSetting(db, "agents.tasks-per-task", "5", { level: "user" });
+    for (let i = 0; i < 22; i++) createTaskForAgent(db, 1, { type: "builder", description: `t${i}` });
+    expect(() => createTaskForAgent(db, 1, { type: "builder", description: "23rd" })).toThrow(
+      "Task 1 has already created 22 tasks, the most one task may create (agents.tasks-per-task); no task was created.",
+    );
+    for (let i = 0; i < 5; i++) createTaskForAgent(db, 2, { type: "builder", description: `o${i}` });
+    expect(() => fileTriageTask(db, 2, "6th", "builder")).toThrow(
+      "Task 2 has already created 5 tasks, the most one task may create (agents.tasks-per-task); no task was created.",
+    );
     db.close();
   });
 
@@ -2975,13 +3008,13 @@ describe("tasks created by agents", () => {
     db.close();
   });
 
-  it(`counts triage tasks and created tasks together towards the ${MAX_TASKS_CREATED_BY_TASK} of one caller`, () => {
+  it(`counts triage tasks and created tasks together towards the ${DEFAULT_TASKS_PER_TASK} of one caller`, () => {
     const db = setUp();
-    for (let i = 0; i < MAX_TASKS_CREATED_BY_TASK - 1; i++) createTaskForAgent(db, 1, { type: "builder", description: `t${i}` });
+    for (let i = 0; i < DEFAULT_TASKS_PER_TASK - 1; i++) createTaskForAgent(db, 1, { type: "builder", description: `t${i}` });
     fileTriageTask(db, 1, "the last one", "builder");
     expect(() => fileTriageTask(db, 1, "one more", "builder")).toThrow(TaskLimitError);
     expect(() => createTaskForAgent(db, 1, { type: "builder", description: "one more" })).toThrow(TaskLimitError);
-    expect(countTasksCreatedBy(db, 1)).toBe(MAX_TASKS_CREATED_BY_TASK);
+    expect(countTasksCreatedBy(db, 1)).toBe(DEFAULT_TASKS_PER_TASK);
     db.close();
   });
 

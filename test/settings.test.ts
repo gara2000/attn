@@ -90,12 +90,12 @@ describe("the list of options", () => {
   });
 
   it("has model and permissions at the user, repository and project levels, model with ATTN_MODEL, model.<type> for each type, agents.max, keep-awake and page.conversation-order at the user level", () => {
-    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "plan.approval", "lead.conversation-limit", "agents.max", "keep-awake", "usage.hold-at", "usage.hold-at-weekly", "notify.enabled", "notify.events", "notify.command", "ci.nudges", "review.comments", "merge.checks-time-limit", "merge.method", "worktree.base", "worktree.setup", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
+    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "plan.approval", "lead.conversation-limit", "agents.tasks-per-task", "agents.max", "keep-awake", "usage.hold-at", "usage.hold-at-weekly", "notify.enabled", "notify.events", "notify.command", "ci.nudges", "review.comments", "merge.checks-time-limit", "merge.method", "worktree.base", "worktree.setup", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
     expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "ATTN_MODEL", default: null });
     for (const o of SETTING_OPTIONS.slice(1, SETTING_OPTIONS.findIndex((o) => o.key === "permissions"))) {
       if (o.key === "ci.nudges" || o.key === "review.comments") expect(o.levels).toEqual(["user", "repository"]);
       else if (o.key === "merge.checks-time-limit" || o.key === "merge.method" || o.key === "worktree.base" || o.key === "worktree.setup") expect(o.levels).toEqual(["repository"]);
-      else if (o.key === "lead.conversation-limit") expect(o.levels).toEqual(["user", "project"]);
+      else if (o.key === "lead.conversation-limit" || o.key === "agents.tasks-per-task") expect(o.levels).toEqual(["user", "project"]);
       else if (o.key !== "plan.approval") expect(o.levels).toEqual(["user"]);
     }
     expect(settingOption("ci.nudges")).toMatchObject({ kind: "number", range: { min: 0, max: 10 }, default: 3 });
@@ -103,6 +103,11 @@ describe("the list of options", () => {
     expect(() => setSetting(db, "lead.conversation-limit", "49999", USER)).toThrow("must be a whole number from 50000 to 1000000");
     expect(() => setSetting(db, "lead.conversation-limit", "50000", { level: "repository", repository: "acme/demo" })).toThrow(SettingLevelError);
     expect(setSetting(db, "lead.conversation-limit", "1000000", DEMO)).toBe(1_000_000);
+    expect(settingOption("agents.tasks-per-task")).toMatchObject({ kind: "number", range: { min: 1, max: 1000 }, default: 20, group: "Agents" });
+    expect(() => setSetting(db, "agents.tasks-per-task", "0", USER)).toThrow("must be a whole number from 1 to 1000");
+    expect(() => setSetting(db, "agents.tasks-per-task", "1001", DEMO)).toThrow("must be a whole number from 1 to 1000");
+    expect(() => setSetting(db, "agents.tasks-per-task", "40", { level: "repository", repository: "acme/demo" })).toThrow(SettingLevelError);
+    expect(setSetting(db, "agents.tasks-per-task", "40", DEMO)).toBe(40);
     expect(settingOption("merge.checks-time-limit")).toMatchObject({ kind: "number", range: { min: 5, max: 240 }, default: 30 });
     expect(settingOption("worktree.base")).toMatchObject({ kind: "text", default: null, defaultText: "the remote's default branch" });
     expect(settingOption("worktree.setup")).toMatchObject({ kind: "text", default: null, defaultText: "none", notice: WORKTREE_SETUP_NOTICE });
@@ -347,7 +352,7 @@ describe("the value that acts", () => {
 
   it("lists every option of a level", () => {
     expect(listSettings(db, USER).map((s) => s.option.key)).toEqual(SETTING_OPTIONS.filter((o) => o.levels.includes("user")).map((o) => o.key));
-    expect(listSettings(db, DEMO).map((s) => s.option.key)).toEqual(["model", "plan.approval", "lead.conversation-limit", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "project.dir"]);
+    expect(listSettings(db, DEMO).map((s) => s.option.key)).toEqual(["model", "plan.approval", "lead.conversation-limit", "agents.tasks-per-task", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "project.dir"]);
     expect(() => listSettings(db, { level: "project", project: "nope" })).toThrow(UnknownProjectError);
   });
 });
