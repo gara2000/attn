@@ -233,7 +233,7 @@ describe("RailActions", () => {
 
   it("shows Drop in red text, and Close as done quiet", () => {
     renderRail("ready");
-    expect(screen.getByRole("button", { name: "Drop" }).className).toContain("text-red-700");
+    expect(screen.getByRole("button", { name: "Drop" }).className).toContain("btn-danger");
     expect(screen.getByRole("button", { name: "Close as done" }).className).not.toContain("bg-red");
   });
 

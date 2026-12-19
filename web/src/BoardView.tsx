@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useSearchParams } from "react-router";
 import {
@@ -16,7 +16,7 @@ import { StateIcon, type ColumnState } from "./stateColour.js";
 import { MoreHorizontal, Plus } from "lucide-react";
 import { TaskActions, useDismiss } from "./TaskActions.js";
 import { PermissionsMark } from "./PermissionsMark.js";
-import { PRIORITY_CHOICES, PriorityMark } from "./PriorityMark.js";
+import { PRIORITY_CHOICES, PRIORITY_MARK, PriorityMark } from "./PriorityMark.js";
 import { TriageBadge } from "./TriageBadge.js";
 import { iconOf, TypeBadge } from "./TypeBadge.js";
 import { PRIORITIES, priorityRank, type Priority } from "../../src/core/priority.js";
@@ -62,31 +62,115 @@ export function useNow(ms = 30_000): number {
   return now;
 }
 
-/** What both card anatomies share: the menu's state, its button and the actions it opens below the card's content. */
+/** The window, the ⋯ and the popover's natural height, in pixels, as `popoverPlace` reads them; `barBottom` is where the pinned bar ends. */
+export type PopoverRoom = { windowWidth: number; windowHeight: number; barBottom: number; buttonTop: number; buttonBottom: number; buttonRight: number; height: number };
+
+/**
+ * Where a card's popover goes, fixed beside its ⋯ (so that the In flight lanes' scrolling box never clips it): below it when it fits
+ * there, else above it when it fits between the pinned bar and the ⋯, else on the side with more room, scrolling inside itself.
+ */
+export function popoverPlace(room: PopoverRoom): CSSProperties {
+  const gap = 4;
+  const margin = 8;
+  const right = Math.max(margin, room.windowWidth - room.buttonRight);
+  const below = room.windowHeight - room.buttonBottom - gap - margin;
+  const above = room.buttonTop - room.barBottom - gap - margin;
+  if (room.height <= below) return { right, top: room.buttonBottom + gap };
+  if (room.height <= above) return { right, bottom: room.windowHeight - room.buttonTop + gap };
+  const scrolling = { right, overflowY: "auto" } as const;
+  return above > below
+    ? { ...scrolling, bottom: room.windowHeight - room.buttonTop + gap, maxHeight: above }
+    : { ...scrolling, top: room.buttonBottom + gap, maxHeight: below };
+}
+
+function usePopoverPlace(open: boolean, trigger: RefObject<HTMLElement | null>, popover: RefObject<HTMLElement | null>, close: () => void): CSSProperties | undefined {
+  const [place, setPlace] = useState<CSSProperties | undefined>(undefined);
+  useLayoutEffect(() => {
+    // Every opening is placed from scratch.
+    if (!open) {
+      setPlace(undefined);
+      return;
+    }
+    const element = popover.current;
+    const read = () => {
+      const button = trigger.current?.getBoundingClientRect();
+      if (button === undefined || element === null) return;
+      // The natural height: without the limit a previous placement set.
+      const limit = element.style.maxHeight;
+      const scrolled = element.scrollTop;
+      element.style.maxHeight = "none";
+      const height = element.offsetHeight;
+      element.style.maxHeight = limit;
+      element.scrollTop = scrolled;
+      const bar = document.querySelector("[data-board-bar]")?.getBoundingClientRect().bottom ?? 0;
+      const next = popoverPlace({
+        windowWidth: window.innerWidth,
+        windowHeight: window.innerHeight,
+        barBottom: Math.max(0, bar),
+        buttonTop: button.top,
+        buttonBottom: button.bottom,
+        buttonRight: button.right,
+        height,
+      });
+      setPlace((now) => (now !== undefined && JSON.stringify(now) === JSON.stringify(next) ? now : next));
+    };
+    read();
+    // A form that replaces the menu changes its height: it is placed again by the same rule.
+    const watching = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(read);
+    if (element !== null) watching?.observe(element);
+    // A popover that followed its card would slide over the pinned bar, and stay open when the card left the view.
+    // A scroll inside the popover (a long model name typed into its field) is not the page's: it keeps it open.
+    const scrolled = (e: Event) => !(e.target instanceof Node && element?.contains(e.target)) && close();
+    window.addEventListener("scroll", scrolled, true);
+    window.addEventListener("resize", close);
+    return () => {
+      watching?.disconnect();
+      window.removeEventListener("scroll", scrolled, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [open, trigger, popover, close]);
+  return open ? place : undefined;
+}
+
+/** What both card anatomies share: the ⋯ and the popover it opens, headed by the task's name and holding its actions. */
 function useCardMenu(task: TaskCard) {
-  // The card's menu opens inside the card, above its stretched link, and closes on Escape or a click elsewhere.
+  // The popover closes on Escape (the keyboard goes back to the ⋯) or a click elsewhere.
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
-  const root = useRef<HTMLLIElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const popover = useRef<HTMLDivElement>(null);
   useDismiss(open, close, root);
+  const place = usePopoverPlace(open, trigger, popover, close);
   const name = `${task.project}#${task.id}`;
+  // Above the card's stretched link; raised while open (above the other cards' ⋯, below the pinned bar's z-20) so that they do not paint over the popover.
   const button = (
-    <button
-      type="button"
-      aria-label={`Menu of ${name}`}
-      aria-expanded={open}
-      className={`relative z-10 -mr-1 -mt-0.5 grid size-6 shrink-0 place-items-center rounded-(--radius-control) text-ink-muted hover:bg-sunken hover:text-ink-strong ${open ? "bg-sunken text-ink-strong" : ""}`}
-      onClick={() => setOpen((o) => !o)}
+    <div
+      ref={root}
+      className={`relative -mr-1 -mt-0.5 shrink-0 ${open ? "z-[15]" : "z-10"}`}
+      onKeyDown={(e) => e.key === "Escape" && open && trigger.current?.focus()}
+      // Tab out of the popover (or of its ⋯) closes it; a click outside is `useDismiss`'s, and leaves no related target.
+      onBlur={(e) => e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget) && close()}
     >
-      <MoreHorizontal aria-hidden="true" className="size-4" />
-    </button>
-  );
-  const actions = open && (
-    <div data-menu className="relative z-10 mt-2.5 border-t border-line pt-2">
-      <TaskActions task={task} onDone={close} />
+      <button
+        ref={trigger}
+        type="button"
+        aria-label={`Menu of ${name}`}
+        aria-expanded={open}
+        className={`menu-btn grid size-6 place-items-center rounded-(--radius-control) text-ink-muted hover:bg-sunken hover:text-ink-strong ${open ? "bg-sunken text-ink-strong" : ""}`}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <MoreHorizontal aria-hidden="true" className="size-4" />
+      </button>
+      {open && (
+        <div ref={popover} data-menu style={place} className="popover fixed z-30 w-64 p-1.5 text-left">
+          <p className="px-2 pb-1.5 pt-1 text-xs text-ink-muted">Actions for {name}</p>
+          <TaskActions task={task} onDone={close} />
+        </div>
+      )}
     </div>
   );
-  return { root, name, button, actions };
+  return { name, button };
 }
 
 /** The card's title: a link whose box is stretched over the whole card, so a click anywhere opens the task. */
@@ -165,7 +249,7 @@ function Age({ task, now }: { task: TaskCard; now: number }) {
 function Card({ task, column, now, types }: { task: TaskCard; column: ColumnState; now: number; types?: TaskTypeSummary[] }) {
   const menu = useCardMenu(task);
   return (
-    <li ref={menu.root} data-task={task.id} className="task-card relative">
+    <li data-task={task.id} className="task-card group relative">
       <div className="flex items-start gap-2">
         <CardTitle task={task} className="text-sm" />
         {menu.button}
@@ -179,7 +263,6 @@ function Card({ task, column, now, types }: { task: TaskCard; column: ColumnStat
           <Age task={task} now={now} />
         </span>
       </div>
-      {menu.actions}
     </li>
   );
 }
@@ -188,7 +271,7 @@ function Card({ task, column, now, types }: { task: TaskCard; column: ColumnStat
 function NeedCard({ task, column, now, types }: { task: TaskCard; column: "attention" | "failed"; now: number; types?: TaskTypeSummary[] }) {
   const menu = useCardMenu(task);
   return (
-    <li ref={menu.root} data-task={task.id} className={`need-card relative need-${column}`}>
+    <li data-task={task.id} className={`need-card group relative need-${column}`}>
       <div className="flex items-start gap-3">
         <StateIcon state={column} className="mt-0.5 size-[1.125rem]" />
         <div className="min-w-0 flex-1">
@@ -204,7 +287,6 @@ function NeedCard({ task, column, now, types }: { task: TaskCard; column: "atten
         </div>
         {menu.button}
       </div>
-      {menu.actions}
     </li>
   );
 }
@@ -307,10 +389,13 @@ export function Board({
   showClosed,
   now,
   types,
+  closedRef,
 }: {
   tasks: TaskCard[];
   showClosed: boolean;
   now: number;
+  /** Set on the Closed section, which the Board scrolls to when "Show closed" is turned on. */
+  closedRef?: RefObject<HTMLElement | null>;
   /** The types known (`GET /api/types`), for their emoji; a badge without them shows the name alone. */
   types?: TaskTypeSummary[];
 }) {
@@ -357,7 +442,7 @@ export function Board({
         </div>
       </section>
       {showClosed && (
-        <section aria-label="Closed" className="mt-6">
+        <section ref={closedRef} aria-label="Closed" className="mt-6">
           <SectionHeading name="Closed" count={closed.reduce((n, { cards }) => n + cards.length, 0)} />
           <div className="grid grid-cols-4 gap-3 pb-4">
             {closed.map(({ column, cards }) => (
@@ -401,46 +486,45 @@ function Controls(props: {
   // A type named in the address but not known still shows as the choice.
   if (props.type !== undefined && !typeNames.includes(props.type)) typeNames.push(props.type);
   return (
-    <div className="mt-4 flex flex-wrap items-center gap-6 text-sm">
-      <label className="flex items-center gap-2">
-        Type
-        <select
-          className="rounded border border-slate-300 bg-white px-2 py-1"
-          value={props.type ?? ""}
-          onChange={(e) => props.onType(e.target.value === "" ? undefined : e.target.value)}
-        >
-          <option value="">All types</option>
-          {typeNames.map((name) => (
-            <option key={name} value={name}>
-              {iconOf(props.types, name) !== undefined ? `${iconOf(props.types, name)} ${name}` : name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div role="group" aria-label="Priority" className="flex items-center gap-2">
-        Priority
+    <div className="mt-4 flex flex-wrap items-center gap-2">
+      <select
+        aria-label="Type"
+        className="filter"
+        value={props.type ?? ""}
+        onChange={(e) => props.onType(e.target.value === "" ? undefined : e.target.value)}
+      >
+        <option value="">Type: all</option>
+        {typeNames.map((name) => (
+          <option key={name} value={name}>
+            {iconOf(props.types, name) !== undefined ? `Type: ${iconOf(props.types, name)} ${name}` : `Type: ${name}`}
+          </option>
+        ))}
+      </select>
+      <div role="group" aria-label="Priority" className="segmented">
         {PRIORITY_CHOICES.map(({ value, label }) => {
           const pressed = props.priorities.includes(value);
+          const { icon: Icon, tone } = PRIORITY_MARK[value];
           return (
             <button
               key={value}
               type="button"
               aria-pressed={pressed}
               data-priority={value}
-              className={`rounded border px-2 py-1 ${
-                pressed ? "border-sky-700 bg-sky-700 font-medium text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-              }`}
+              className="segment"
+              title={label}
               onClick={() =>
                 props.onPriorities(PRIORITY_CHOICES.map((c) => c.value).filter((p) => (p === value ? !pressed : props.priorities.includes(p))))
               }
             >
+              <Icon aria-hidden="true" className={`size-3.5 ${pressed ? tone : ""}`} strokeWidth={2.5} />
               {label}
             </button>
           );
         })}
       </div>
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={props.showClosed} onChange={(e) => props.onShowClosed(e.target.checked)} />
+      <span className="flex-1" />
+      <label className="flex cursor-pointer items-center gap-2 text-sm text-ink-muted">
+        <input type="checkbox" className="switch" checked={props.showClosed} onChange={(e) => props.onShowClosed(e.target.checked)} />
         Show closed
       </label>
     </div>
@@ -477,29 +561,46 @@ export function BoardView() {
   // What the Board shows, after its filters: the heading counts it.
   const shown = tasks.data === undefined ? undefined : byPriority(byType(tasks.data, type), priorities);
 
+  // Turning "Show closed" on (not loading `?closed=1`) brings Closed into view once its tasks have been read.
+  const closedRef = useRef<HTMLElement>(null);
+  const [jump, setJump] = useState(false);
+  const settled = tasks.data !== undefined && !tasks.isPlaceholderData;
+  useEffect(() => {
+    if (!jump || !showClosed || !settled || closedRef.current === null) return;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+    closedRef.current.scrollIntoView?.({ behavior: reduce ? "auto" : "smooth", block: "start" });
+    setJump(false);
+  }, [jump, showClosed, settled]);
+
   return (
     <section>
-      <div className="flex items-end gap-4">
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-2xl font-semibold tracking-tight text-ink-strong">{project ?? "All projects"}</h1>
-          <p data-field="board-count" className="mt-0.5 text-sm text-ink-muted">
-            Board{shown !== undefined && `, ${shown.length} ${showClosed ? "" : "open "}${shown.length === 1 ? "task" : "tasks"}`}
-          </p>
+      {/* The bar stays in view while the Board scrolls; the negative margins cancel the screen's padding, so that it spans the content. */}
+      <div data-board-bar className="sticky top-0 z-20 -mx-8 -mt-6 border-b border-line bg-canvas/95 px-8 pb-3 pt-6 backdrop-blur">
+        <div className="flex items-end gap-4">
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-2xl font-semibold tracking-tight text-ink-strong">{project ?? "All projects"}</h1>
+            <p data-field="board-count" className="mt-0.5 text-sm text-ink-muted">
+              Board{shown !== undefined && `, ${shown.length} ${showClosed ? "" : "open "}${shown.length === 1 ? "task" : "tasks"}`}
+            </p>
+          </div>
+          <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
+            <Plus aria-hidden="true" className="size-4" />
+            New task
+          </button>
         </div>
-        <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
-          <Plus aria-hidden="true" className="size-4" />
-          New task
-        </button>
+        <Controls
+          types={types.data ?? []}
+          type={type}
+          showClosed={showClosed}
+          priorities={priorities}
+          onPriorities={(levels) => set("priority", levels.length === PRIORITIES.length ? undefined : levels.join(","))}
+          onType={(name) => set("type", name)}
+          onShowClosed={(on) => {
+            set("closed", on ? "1" : undefined);
+            setJump(on);
+          }}
+        />
       </div>
-      <Controls
-        types={types.data ?? []}
-        type={type}
-        showClosed={showClosed}
-        priorities={priorities}
-        onPriorities={(levels) => set("priority", levels.length === PRIORITIES.length ? undefined : levels.join(","))}
-        onType={(name) => set("type", name)}
-        onShowClosed={(on) => set("closed", on ? "1" : undefined)}
-      />
       <div className="mt-4">
         <HoldBanner />
       </div>
@@ -523,7 +624,7 @@ export function BoardView() {
           {type !== undefined ? `${type} ` : ""}tasks{project !== undefined ? ` in ${project}` : ""}.
         </p>
       ) : (
-        <Board tasks={shown!} showClosed={showClosed} now={now} types={types.data} />
+        <Board tasks={shown!} showClosed={showClosed} now={now} types={types.data} closedRef={closedRef} />
       )}
     </section>
   );

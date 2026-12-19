@@ -55,7 +55,7 @@ test("a type added while the daemon runs is offered by the form after a reload, 
   await expect(card).toContainText("reviewer");
   await expect(page.locator("li", { hasText: "Other one" })).toBeVisible();
 
-  await page.locator("select", { has: page.locator("option", { hasText: "All types" }) }).selectOption("reviewer");
+  await page.locator("select", { has: page.locator("option", { hasText: "Type: all" }) }).selectOption("reviewer");
   await expect(card).toBeVisible();
   await expect(page.locator("li", { hasText: "Other one" })).toHaveCount(0);
 

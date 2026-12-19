@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router";
 import { App } from "./App.js";
-import { age, Board, BoardView } from "./BoardView.js";
+import { age, Board, BoardView, popoverPlace } from "./BoardView.js";
 import type { ProjectSummary, TaskCard } from "./api.js";
 
 afterEach(() => {
@@ -649,7 +649,7 @@ describe("BoardView", () => {
     const view = renderView("/", typed);
     await screen.findByText("Task 1");
     const select = screen.getByRole("combobox", { name: "Type" }) as HTMLSelectElement;
-    await waitFor(() => expect([...select.options].map((o) => o.textContent)).toEqual(["All types", "👷 builder"]));
+    await waitFor(() => expect([...select.options].map((o) => o.textContent)).toEqual(["Type: all", "Type: 👷 builder"]));
     expect(columns()).toMatchObject({ Backlog: [1], Ready: [2] });
     fireEvent.change(select, { target: { value: "builder" } });
     await waitFor(() => expect(columns()).toMatchObject({ Backlog: [1], Ready: [] }));
@@ -672,6 +672,168 @@ describe("BoardView", () => {
     expect(columns().Done).toEqual([7]);
     expect(columns().Dropped).toEqual([8]);
     expect(view.address()).toBe("/?closed=1");
+  });
+
+  it("opens a card's actions in a popover headed by the task's name, closed by Escape (the keyboard back on the ⋯) and by a click outside", async () => {
+    renderView("/", (url) => (url.pathname === "/api/projects" ? projects : [card(3, "ready")]));
+    const menu = await screen.findByRole("button", { name: "Menu of default#3" });
+    fireEvent.click(menu);
+    expect(menu.getAttribute("aria-expanded")).toBe("true");
+    const popover = document.querySelector("[data-menu]") as HTMLElement;
+    expect(popover.textContent).toContain("Actions for default#3");
+    expect(within(popover).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close as done", "Drop", "Move to project…", "Change model…"]);
+    // It follows the ⋯ in the page, so the keyboard reaches each action by Tab.
+    expect(menu.compareDocumentPosition(within(popover).getByRole("button", { name: "Close as done" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    menu.focus();
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(document.querySelector("[data-menu]")).toBeNull();
+    expect(document.activeElement).toBe(menu);
+    fireEvent.click(menu);
+    expect(document.querySelector("[data-menu]")).not.toBeNull();
+    fireEvent.mouseDown(document.body);
+    expect(document.querySelector("[data-menu]")).toBeNull();
+  });
+
+  it("closes a card's popover when the window scrolls or resizes, and when the keyboard leaves it, but not when a click leaves no related target", async () => {
+    renderView("/", (url) => (url.pathname === "/api/projects" ? projects : [card(3, "ready")]));
+    const menu = await screen.findByRole("button", { name: "Menu of default#3" });
+    const open = () => {
+      if (document.querySelector("[data-menu]") === null) fireEvent.click(menu);
+      expect(document.querySelector("[data-menu]")).not.toBeNull();
+    };
+    open();
+    fireEvent.scroll(window);
+    expect(document.querySelector("[data-menu]")).toBeNull();
+    open();
+    fireEvent(window, new Event("resize"));
+    expect(document.querySelector("[data-menu]")).toBeNull();
+    // Focus moving between the ⋯ and its actions keeps it open; moving to anything else closes it.
+    open();
+    const first = within(document.querySelector("[data-menu]") as HTMLElement).getAllByRole("button")[0]!;
+    fireEvent.blur(menu, { relatedTarget: first });
+    expect(document.querySelector("[data-menu]")).not.toBeNull();
+    fireEvent.blur(first, { relatedTarget: document.body.appendChild(document.createElement("button")) });
+    expect(document.querySelector("[data-menu]")).toBeNull();
+  });
+
+  it("keeps the popover open when something inside it scrolls (a long name typed in its form), whichever form it holds", async () => {
+    renderView("/", (url) => (url.pathname === "/api/projects" ? projects : [card(3, "backlog")]));
+    const menu = await screen.findByRole("button", { name: "Menu of default#3" });
+    for (const [action, field] of [["Change model…", "Model"], ["Move to project…", "Project to move to"], ["Change type…", "Type"]] as const) {
+      fireEvent.click(menu);
+      fireEvent.click(within(document.querySelector("[data-menu]") as HTMLElement).getByRole("button", { name: action }));
+      const input = await within(document.querySelector("[data-menu]") as HTMLElement).findByRole(field === "Model" ? "textbox" : "combobox", { name: field });
+      fireEvent.scroll(input);
+      expect(document.querySelector("[data-menu]")).not.toBeNull();
+      fireEvent.scroll(document);
+      expect(document.querySelector("[data-menu]")).toBeNull();
+    }
+  });
+
+  it("places a popover below its ⋯ when it fits, above it when it fits only between the 139 px bar and the ⋯, else on the larger side, scrolling inside", () => {
+    const room = { windowWidth: 1440, windowHeight: 600, barBottom: 139, buttonTop: 300, buttonBottom: 324, buttonRight: 1000 };
+    // Fits below (room 600 - 324 - 12 = 264).
+    expect(popoverPlace({ ...room, height: 250 })).toEqual({ right: 440, top: 328 });
+    // Fits only above: a ⋯ low in the window (room below 600 - 500 - 12 = 88, above 476 - 139 - 12 = 325).
+    expect(popoverPlace({ ...room, buttonTop: 476, buttonBottom: 500, height: 300 })).toEqual({ right: 440, bottom: 128 });
+    // Fits neither (room below 304, above 109): pinned to the larger room, below, and scrolling inside it, never under the bar.
+    expect(popoverPlace({ ...room, buttonTop: 260, buttonBottom: 284, height: 400 })).toEqual({ right: 440, top: 288, overflowY: "auto", maxHeight: 304 });
+    const tight = popoverPlace({ ...room, buttonTop: 400, buttonBottom: 424, height: 400 });
+    expect(tight).toEqual({ right: 440, bottom: 204, overflowY: "auto", maxHeight: 249 });
+    // Above, the top of the popover is 400 - 4 - 249 = 147 px or more: under the bar's 139 px edge never.
+    expect(600 - (tight.bottom as number) - (tight.maxHeight as number)).toBeGreaterThanOrEqual(139);
+  });
+
+  describe("a popover's placement in a window with little room", () => {
+    // jsdom has no layout: the ⋯ sits at a fixed place, and the popover's height follows `natural`, cut by the max-height it was given.
+    let natural = 300;
+    let callbacks: (() => void)[] = [];
+    const saved = { rect: Element.prototype.getBoundingClientRect, height: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight") };
+    afterEach(() => {
+      Element.prototype.getBoundingClientRect = saved.rect;
+      Object.defineProperty(HTMLElement.prototype, "offsetHeight", saved.height!);
+      vi.unstubAllGlobals();
+    });
+    const setUp = (windowHeight: number) => {
+      natural = 300;
+      callbacks = [];
+      Object.defineProperty(window, "innerHeight", { value: windowHeight, configurable: true });
+      Element.prototype.getBoundingClientRect = function (this: Element) {
+        const on = this.getAttribute("aria-label")?.startsWith("Menu of") === true;
+        return { top: on ? 300 : 0, bottom: on ? 324 : 0, right: on ? 1000 : 0, left: 0, x: 0, y: 0, width: 0, height: 0, toJSON: () => ({}) } as DOMRect;
+      };
+      Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+        configurable: true,
+        get(this: HTMLElement) {
+          const limit = parseFloat(this.style.maxHeight);
+          return this.hasAttribute("data-menu") ? (Number.isNaN(limit) ? natural : Math.min(natural, limit)) : 0;
+        },
+      });
+      vi.stubGlobal("ResizeObserver", class { constructor(cb: () => void) { callbacks.push(cb); } observe() {} disconnect() {} });
+    };
+    const styleOf = () => (document.querySelector("[data-menu]") as HTMLElement).getAttribute("style");
+
+    it("places every opening of the same ⋯ the same way, from scratch", async () => {
+      setUp(400);
+      renderView("/", (url) => (url.pathname === "/api/projects" ? projects : [card(3, "backlog")]));
+      const menu = await screen.findByRole("button", { name: "Menu of default#3" });
+      fireEvent.click(menu);
+      const first = styleOf();
+      expect(first).toContain("max-height: 288px");
+      for (let i = 0; i < 3; i++) {
+        fireEvent.click(menu);
+        expect(document.querySelector("[data-menu]")).toBeNull();
+        fireEvent.click(menu);
+        expect(styleOf()).toBe(first);
+      }
+    });
+
+    it("places the popover again when a form makes it taller", async () => {
+      setUp(900);
+      renderView("/", (url) => (url.pathname === "/api/projects" ? projects : [card(3, "backlog")]));
+      fireEvent.click(await screen.findByRole("button", { name: "Menu of default#3" }));
+      expect(styleOf()).toContain("top: 328px");
+      expect(styleOf()).not.toContain("max-height");
+      // A form of 700 px replaces the 300 px menu: it fits neither way, and goes to the larger room (564 px below).
+      natural = 700;
+      callbacks.forEach((cb) => cb());
+      await waitFor(() => expect(styleOf()).toContain("max-height: 564px"));
+      expect(styleOf()).toContain("overflow-y: auto");
+    });
+  });
+
+  it("opens the popover of a Needs-you card too, and offers Show closed as a checkbox, not a switch", async () => {
+    renderView("/", (url) => (url.pathname === "/api/projects" ? projects : [card(4, "attention")]));
+    fireEvent.click(await screen.findByRole("button", { name: "Menu of default#4" }));
+    const popover = document.querySelector("[data-task='4'] [data-menu]") as HTMLElement;
+    expect(popover.textContent).toContain("Actions for default#4");
+    expect(within(popover).getAllByRole("button").map((b) => b.textContent)).toContain("Close as done");
+    expect(screen.getByRole("checkbox", { name: "Show closed" }).getAttribute("role")).toBeNull();
+    expect(screen.queryByRole("switch")).toBeNull();
+  });
+
+  it("scrolls to Closed when Show closed is switched on, and not when the page opens with it on", async () => {
+    const scrolls: string[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolls.push(this.getAttribute("aria-label") ?? "");
+    };
+    try {
+      renderView("/?closed=1", api);
+      await screen.findByText("Task 7");
+      expect(scrolls).toEqual([]);
+      cleanup();
+      renderView("/", api);
+      await screen.findByText("Waiting in the backlog");
+      fireEvent.click(screen.getByRole("checkbox", { name: "Show closed" }));
+      await waitFor(() => expect(scrolls).toEqual(["Closed"]));
+      // Switching it off, and on the Board's other changes, scroll nowhere.
+      fireEvent.click(screen.getByRole("checkbox", { name: "Show closed" }));
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Closed" })).toBeNull());
+      expect(scrolls).toEqual(["Closed"]);
+    } finally {
+      // @ts-expect-error jsdom has none: the tests that do not set it must find it absent.
+      delete Element.prototype.scrollIntoView;
+    }
   });
 
   it("says so when there is no task to show", async () => {
