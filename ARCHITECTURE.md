@@ -246,8 +246,9 @@ Every screen but the one of a browser without the page's key sits beside a sideb
 
 Its screens:
 
-- the board (`/`, tasks as cards in a column per state, for one project or all, and a column `Merging`, after Attention, for the tasks that wait to merge)
-  A column `With lead`, between Doing and Attention and only when it has a card, holds the tasks whose ask is with their lead; a lead that waits for its slices is drawn in Doing with its count of slices Done; a slice's card names its lead.
+- the board (`/`, tasks as cards for one project or all, in three sections: Needs you (a region each for Attention and Failed), In flight (a lane per state: Backlog, Ready, Doing, With lead, Merging) and, with closed tasks shown, Closed (Done, Dropped))
+  The lane `Merging` holds the tasks that wait to merge.
+  The lane `With lead`, between Doing and Merging and only when it has a card, holds the tasks whose ask is with their lead; a lead that waits for its slices is drawn in Doing with its count of slices Done; a slice's card names its lead.
 - a task (`/tasks/<number>`, a callout under its heading saying where it stands, its whole conversation and its message box, in the callout or above the conversation, whose hint says what sending will do from the situation the API gives)
   An entry's attachments show under its text (`web/src/Attachments.tsx`): each fetched with the key from `GET /api/attachments/<id>`, served with its stored kind, and shown from a `blob:` address, a picture inline, a PDF opened in a new tab when its link is clicked.
   On a task's page only, each also has a Download (an `<a download>` on a `blob:` address the page makes), and the rail lists every attachment of the task in two parts, Input (the developer's) and Output (the rest), by `RailAttachments`; the Attention screen has no Download.

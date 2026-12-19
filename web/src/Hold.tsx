@@ -47,9 +47,9 @@ export function HoldBanner() {
   const { data } = useQuery(holdQuery);
   if (data === undefined || data === null) return null;
   return (
-    <p data-hold={data.key} role="status" className="mb-4 rounded border border-amber-300 bg-amber-50 px-3 py-2">
+    <p data-hold={data.key} role="status" className="rounded-(--radius-card) border border-warn/40 bg-warn-soft px-4 py-2.5 text-sm text-warn-ink">
       <span className="font-semibold">{data.text}</span>: {data.kind === "threshold" ? "no new task starts" : "no task starts"} until then.{" "}
-      <Link to="/status" className="text-sky-700 underline">
+      <Link to="/status" className="font-medium underline underline-offset-2">
         Status
       </Link>
     </p>

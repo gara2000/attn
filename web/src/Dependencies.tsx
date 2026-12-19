@@ -16,7 +16,7 @@ export function HeldLine({ heldBy }: { heldBy: TaskCard["heldBy"] }) {
     <p
       data-field="held"
       data-dropped={dropped || undefined}
-      className={`mt-2 break-words text-xs ${dropped ? "rounded bg-amber-100 px-1.5 py-0.5 text-amber-900" : "text-slate-500"}`}
+      className={`mt-1.5 break-words text-xs ${dropped ? "rounded-(--radius-badge) bg-warn-soft px-1.5 py-0.5 text-warn-ink" : "text-ink-muted"}`}
     >
       {dropped && "⚠ "}depends on {heldBy.map((t, i) => (
         <span key={t.id}>

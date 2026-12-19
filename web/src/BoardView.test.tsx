@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router";
+import { App } from "./App.js";
 import { age, Board, BoardView } from "./BoardView.js";
 import type { ProjectSummary, TaskCard } from "./api.js";
 
@@ -52,10 +53,10 @@ function renderBoard(shown: TaskCard[], showClosed: boolean, address = "/") {
   );
 }
 
-/** The cards of each column shown, by task id, in the order of the columns. */
+/** The cards of each lane or region of a state shown, by task id, in the order of the page (Needs you, In flight, Closed). */
 function columns(): Record<string, number[]> {
   return Object.fromEntries(
-    screen.getAllByRole("region").map((column) => [
+    [...document.querySelectorAll<HTMLElement>("section[data-state]")].map((column) => [
       column.getAttribute("aria-label")!,
       within(column)
         .queryAllByRole("listitem")
@@ -79,26 +80,63 @@ describe("age", () => {
 });
 
 describe("Board", () => {
-  it("puts an icon of the state's colour by each column's title and a left edge of it on each card", () => {
+  it("puts an icon of the state's colour by each lane's title and on each card", () => {
     const states = ["backlog", "ready", "doing", "attention", "failed", "done", "dropped"] as const;
     renderBoard(states.map((s, n) => card(n + 1, s)), true);
     for (const state of states) {
       const column = document.querySelector(`section[data-state="${state}"]`)!;
-      const icon = column.querySelector(`h2 [data-state-icon="${state}"]`)!;
-      const colour = icon.getAttribute("class")!.match(/text-state-(\w+)/)![1];
-      expect(colour).toBe(state);
-      expect(column.querySelector("li")!.className).toContain(`border-l-state-${colour}`);
+      const icon = column.querySelector(`h3 [data-state-icon="${state}"]`)!;
+      expect(icon.getAttribute("class")!.match(/text-state-(\w+)/)![1]).toBe(state);
+      const onCard = column.querySelector(`li [data-state-icon="${state}"]`)!;
+      expect(onCard.getAttribute("class")!.match(/text-state-(\w+)/)![1]).toBe(state);
     }
+    // Needs you's cards are also edged in their state's colour.
+    expect(document.querySelector("[data-task='4']")!.className).toContain("need-attention");
+    expect(document.querySelector("[data-task='5']")!.className).toContain("need-failed");
+  });
+
+  it("lays the board out by what needs the developer: Needs you, In flight and, with closed tasks, Closed", () => {
+    renderBoard(tasks, true);
+    const section = (name: string) => screen.getByRole("region", { name });
+    expect(within(section("Needs you")).getByRole("heading", { level: 2 }).textContent).toBe("Needs you3asks waiting and failed runs");
+    const regions = (name: string) => [...section(name).querySelectorAll("section[data-state]")].map((r) => r.getAttribute("aria-label"));
+    expect(regions("Needs you")).toEqual(["Attention", "Failed"]);
+    expect(regions("In flight")).toEqual(["Backlog", "Ready", "Doing", "Merging"]);
+    expect(regions("Closed")).toEqual(["Done", "Dropped"]);
+    cleanup();
+    renderBoard(tasks, false);
+    expect(screen.queryByRole("region", { name: "Closed" })).toBeNull();
+  });
+
+  it("says how long a card of Needs you has waited, and its id", () => {
+    renderBoard([card(4, "attention", { stateSince: ago(5) }), card(6, "failed", { stateSince: ago(180) })], false);
+    const attention = document.querySelector("[data-task='4']")!;
+    expect(attention.textContent).toContain("default#4Attention for 5 min");
+    expect(attention.querySelector("time")?.getAttribute("datetime")).toBe(ago(5));
+    expect(document.querySelector("[data-task='6']")!.textContent).toContain("Failed for 3 h");
+  });
+
+  it("says when nothing waits for the developer, and No tasks in an empty lane or region", () => {
+    renderBoard([card(1, "backlog")], false);
+    expect(within(screen.getByRole("region", { name: "Needs you" })).getByText("Nothing waits for you.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Attention" })).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Ready" })).getByText("No tasks")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Backlog" })).queryByText("No tasks")).toBeNull();
+    cleanup();
+    renderBoard([card(4, "attention")], false);
+    expect(within(screen.getByRole("region", { name: "Failed" })).getByText("No tasks")).toBeTruthy();
+    expect(screen.queryByText("Nothing waits for you.")).toBeNull();
   });
 
   it("puts each open task in the column of its state, columns in order", () => {
     renderBoard(tasks.filter((t) => t.state !== "done" && t.state !== "dropped"), false);
-    expect(Object.keys(columns())).toEqual(["Backlog", "Ready", "Doing", "Attention", "Merging", "Failed"]);
+    expect(Object.keys(columns())).toEqual(["Attention", "Failed", "Backlog", "Ready", "Doing", "Merging"]);
     expect(columns()).toEqual({ Backlog: [1], Ready: [2], Doing: [3], Attention: [4, 5], Merging: [], Failed: [6] });
   });
 
   it("adds Done and Dropped when closed tasks are shown", () => {
     renderBoard(tasks, true);
+    expect(Object.keys(columns())).toEqual(["Attention", "Failed", "Backlog", "Ready", "Doing", "Merging", "Done", "Dropped"]);
     expect(columns()).toEqual({
       Backlog: [1],
       Ready: [2],
@@ -126,20 +164,21 @@ describe("Board", () => {
     expect(backlog.querySelector("[data-field=model]")).toBeNull();
   });
 
-  it("draws a task that waits to merge in the Merging column, after Attention, and not in Attention", () => {
+  it("draws a task that waits to merge in the Merging lane, last of In flight, and not in Attention", () => {
     renderBoard([card(4, "attention", { approved: true, mergePlace: 1 }), card(5, "attention")], false);
-    const titles = screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"));
-    expect(titles.indexOf("Merging")).toBe(titles.indexOf("Attention") + 1);
+    const lanes = [...screen.getByRole("region", { name: "In flight" }).querySelectorAll("section[data-state]")].map((r) => r.getAttribute("aria-label"));
+    expect(lanes.at(-1)).toBe("Merging");
+    expect(screen.getByRole("region", { name: "Needs you" }).querySelector("section[data-state=attention]")).not.toBeNull();
     const attention = within(screen.getByRole("region", { name: "Attention" })).getAllByRole("listitem");
     expect(attention.map((c) => c.getAttribute("data-task"))).toEqual(["5"]);
     const merging = within(screen.getByRole("region", { name: "Merging" })).getAllByRole("listitem");
     expect(merging.map((c) => [c.getAttribute("data-task"), c.querySelector("[data-field=approved]")?.textContent])).toEqual([["4", "✓ Approved"]]);
   });
 
-  it("draws a task whose ask is with its lead in the With lead column, between Doing and Attention, its card naming the lead (task 139)", () => {
+  it("draws a task whose ask is with its lead in the With lead lane, between Doing and Merging, its card naming the lead (task 139)", () => {
     const lead = { id: 9, project: "demo" };
     renderBoard([card(3, "doing"), card(4, "attention", { withLead: lead, lead }), card(5, "attention")], false);
-    expect(Object.keys(columns())).toEqual(["Backlog", "Ready", "Doing", "With lead", "Attention", "Merging", "Failed"]);
+    expect(Object.keys(columns())).toEqual(["Attention", "Failed", "Backlog", "Ready", "Doing", "With lead", "Merging"]);
     expect(columns()).toMatchObject({ Doing: [3], "With lead": [4], Attention: [5] });
     const withLead = screen.getByRole("region", { name: "With lead" });
     expect(within(withLead).getByRole("heading").textContent).toContain("1");
@@ -264,7 +303,7 @@ describe("Board", () => {
     renderBoard([card(1, "ready", { heldBy: [ref(25, "dropped")] })], false);
     const warned = document.querySelector("[data-field=held][data-dropped]")!;
     expect(warned.textContent).toBe("⚠ depends on demo#25 Dropped");
-    expect(warned.className).toContain("amber");
+    expect(warned.className).toContain("warn");
   });
 
   it("shows a task's text as text, never as HTML, and a card offers its link and its menu, closed", () => {
@@ -323,6 +362,49 @@ function renderView(address: string, answer: (url: URL) => unknown) {
     address: () => location,
   };
 }
+
+/** Stands in for the browser's EventSource, which jsdom lacks. */
+class FakeEventSource {
+  onerror: (() => void) | null = null;
+  addEventListener() {}
+  close() {}
+}
+
+/** The whole page at `address`, its sidebar included, the API answered from `answer` by path (the types and the hold always). */
+function renderApp(address: string, answer: (url: URL) => unknown) {
+  localStorage.clear();
+  vi.stubGlobal("EventSource", FakeEventSource);
+  const fetch = vi.fn(async (path: string) => {
+    const url = new URL(path, "http://127.0.0.1");
+    if (url.pathname === "/api/types") return Response.json(TYPES);
+    if (url.pathname === "/api/hold") return Response.json(null);
+    const body = answer(url);
+    return body instanceof Response ? body : Response.json(body);
+  });
+  vi.stubGlobal("fetch", fetch);
+  let location = "";
+  function Address() {
+    const { pathname, search } = useLocation();
+    location = pathname + search;
+    return null;
+  }
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={[address]}>
+        <App />
+        <Address />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return {
+    requests: () => fetch.mock.calls.map(([path]) => path),
+    address: () => location,
+  };
+}
+
+/** The sidebar's projects, and those of them highlighted as the Board's. */
+const sidebar = () => within(screen.getByRole("navigation", { name: "Projects" }));
+const picked = () => sidebar().queryAllByRole("link").filter((l) => l.getAttribute("aria-current") === "page").map((l) => l.textContent);
 
 /** The API over the fixed data: the tasks of the project asked for, closed ones only when asked. */
 const api = (url: URL) => {
@@ -490,29 +572,75 @@ describe("BoardView", () => {
     expect(banner.textContent).toBe("Held: 5-hour at 92%, starts after 06:00: no new task starts until then. Status");
   });
 
-  it("shows every active project's open tasks by default, and offers the projects", async () => {
-    const view = renderView("/", api);
+  it("names the project shown in its heading, or All projects, with the count of the tasks it shows after its filters", async () => {
+    renderView("/", api);
+    await screen.findByText("Waiting in the backlog");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("All projects");
+    expect(document.querySelector("[data-field=board-count]")?.textContent).toBe("Board, 6 open tasks");
+    cleanup();
+    renderView("/?project=demo&closed=1", api);
+    await screen.findByText("Waiting in the backlog");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("demo");
+    expect(document.querySelector("[data-field=board-count]")?.textContent).toBe("Board, 2 tasks");
+    cleanup();
+    renderView("/?priority=", api);
+    await waitFor(() => expect(document.querySelector("[data-field=board-count]")?.textContent).toBe("Board, 0 open tasks"));
+    cleanup();
+    renderView("/?project=demo&type=builder&priority=medium", (url) => (url.pathname === "/api/tasks" ? [card(1, "backlog", { project: "demo" }), card(4, "attention", { project: "demo", priority: "high" })] : api(url)));
+    await waitFor(() => expect(document.querySelector("[data-field=board-count]")?.textContent).toBe("Board, 1 open task"));
+  });
+
+  it("shows every active project's open tasks by default, and offers the projects in the sidebar", async () => {
+    const view = renderApp("/", api);
     await screen.findByText("Waiting in the backlog");
     expect(columns()).toEqual({ Backlog: [1], Ready: [2], Doing: [3], Attention: [4, 5], Merging: [], Failed: [6] });
     expect(view.requests()).toContain("/api/tasks");
-    const select = screen.getByRole("combobox", { name: "Project" }) as HTMLSelectElement;
-    await waitFor(() =>
-      expect([...select.options].map((o) => o.textContent)).toEqual(["All projects", "default", "demo"]),
-    );
-    expect(select.value).toBe("");
+    await waitFor(() => expect(sidebar().getAllByRole("link").map((l) => l.textContent)).toEqual(["*All projects", "Ddefault", "Ddemo"]));
+    expect(picked()).toEqual(["*All projects"]);
+    expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
     expect((screen.getByRole("checkbox", { name: "Show closed" }) as HTMLInputElement).checked).toBe(false);
   });
 
-  it("says beside each project how many of its tasks wait for the developer, and keeps its name as the choice (task 237)", async () => {
+  it("says beside each project how many of its tasks wait for the developer, and picks it by its name (task 237)", async () => {
     const waiting = [{ project: "demo", taskId: 4 }, { project: "demo", taskId: 7 }, { project: "gone", taskId: 9 }];
-    const view = renderView("/", (url) => (url.pathname === "/api/asks" ? waiting : api(url)));
-    const select = screen.getByRole("combobox", { name: "Project" }) as HTMLSelectElement;
-    await waitFor(() =>
-      expect([...select.options].map((o) => o.textContent)).toEqual(["All projects", "default", "demo (2)"]),
-    );
-    expect([...select.options].map((o) => o.value)).toEqual(["", "default", "demo"]);
-    fireEvent.change(select, { target: { value: "demo" } });
+    const view = renderApp("/", (url) => (url.pathname === "/api/asks" ? waiting : api(url)));
+    await waitFor(() => expect(sidebar().getAllByRole("link").map((l) => l.textContent)).toEqual(["*All projects3", "Ddefault", "Ddemo2"]));
+    fireEvent.click(sidebar().getByRole("link", { name: /^demo/ }));
     await waitFor(() => expect(view.address()).toBe("/?project=demo"));
+  });
+
+  it("shows one project when picked in the sidebar, and keeps the choice in the address", async () => {
+    const view = renderApp("/", api);
+    await screen.findByText("Waiting in the backlog");
+    await waitFor(() => expect(sidebar().getByRole("link", { name: /^demo/ })).toBeTruthy());
+    fireEvent.click(sidebar().getByRole("link", { name: /^demo/ }));
+    await waitFor(() => expect(columns()).toEqual({ Backlog: [1], Ready: [], Doing: [], Attention: [4], Merging: [], Failed: [] }));
+    expect(view.address()).toBe("/?project=demo");
+    expect(view.requests()).toContain("/api/tasks?project=demo");
+    expect(picked()).toEqual(["Ddemo"]);
+
+    fireEvent.click(sidebar().getByRole("link", { name: /^All projects/ }));
+    await waitFor(() => expect(columns().Ready).toEqual([2]));
+    expect(view.address()).toBe("/");
+  });
+
+  it("opens on the project and the switch its address names", async () => {
+    const view = renderApp("/?project=default&closed=1", api);
+    await screen.findByText("Task 7");
+    expect(columns()).toEqual({
+      Backlog: [],
+      Ready: [2],
+      Doing: [3],
+      Attention: [5],
+      Merging: [],
+      Failed: [6],
+      Done: [7],
+      Dropped: [8],
+    });
+    expect(view.requests()).toContain("/api/tasks?project=default&closed=1");
+    await waitFor(() => expect(picked()).toEqual(["Ddefault"]));
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("default");
+    expect((screen.getByRole("checkbox", { name: "Show closed" }) as HTMLInputElement).checked).toBe(true);
   });
 
   it("filters by type beside the other filters: all, or one type, with no 'No type' choice, kept in the address", async () => {
@@ -534,40 +662,6 @@ describe("BoardView", () => {
   it("names the type in the empty state when the filter leaves no task", async () => {
     renderView("/?type=builder", (url) => (url.pathname === "/api/projects" ? projects : [card(2, "ready", { type: "fixer" })]));
     expect(await screen.findByText("No open builder tasks.")).toBeTruthy();
-  });
-
-  it("shows one project when chosen, and keeps the choice in the address", async () => {
-    const view = renderView("/", api);
-    await screen.findByText("Waiting in the backlog");
-    await waitFor(() => expect(screen.getByRole("option", { name: "demo" })).toBeTruthy());
-    fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "demo" } });
-    await waitFor(() => expect(columns()).toEqual({ Backlog: [1], Ready: [], Doing: [], Attention: [4], Merging: [], Failed: [] }));
-    expect(view.address()).toBe("/?project=demo");
-    expect(view.requests()).toContain("/api/tasks?project=demo");
-
-    fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "" } });
-    await waitFor(() => expect(columns().Ready).toEqual([2]));
-    expect(view.address()).toBe("/");
-  });
-
-  it("opens on the project and the switch its address names", async () => {
-    const view = renderView("/?project=default&closed=1", api);
-    await screen.findByText("Task 7");
-    expect(columns()).toEqual({
-      Backlog: [],
-      Ready: [2],
-      Doing: [3],
-      Attention: [5],
-      Merging: [],
-      Failed: [6],
-      Done: [7],
-      Dropped: [8],
-    });
-    expect(view.requests()).toContain("/api/tasks?project=default&closed=1");
-    await waitFor(() =>
-      expect((screen.getByRole("combobox", { name: "Project" }) as HTMLSelectElement).value).toBe("default"),
-    );
-    expect((screen.getByRole("checkbox", { name: "Show closed" }) as HTMLInputElement).checked).toBe(true);
   });
 
   it("adds the closed columns when Show closed is switched on, and keeps it in the address", async () => {
@@ -595,13 +689,15 @@ describe("BoardView", () => {
   });
 
   it("says why when the tasks cannot be read", async () => {
-    renderView("/?project=nope", (url) =>
+    renderApp("/?project=nope", (url) =>
       url.pathname === "/api/projects"
         ? projects
-        : Response.json({ error: 'There is no project named nope.' }, { status: 404 }),
+        : url.pathname === "/api/tasks"
+          ? Response.json({ error: 'There is no project named nope.' }, { status: 404 })
+          : api(url),
     );
     expect(await screen.findByText('Could not read the tasks: There is no project named nope.')).toBeTruthy();
-    // The address's project stays the choice shown, though it is not offered.
-    expect((screen.getByRole("combobox", { name: "Project" }) as HTMLSelectElement).value).toBe("nope");
+    // The address's project stays the one picked, though it is not listed.
+    await waitFor(() => expect(picked()).toEqual(["Nnope"]));
   });
 });

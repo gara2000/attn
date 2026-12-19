@@ -37,11 +37,12 @@ test("the page shows the board and the status, and follows changes made from the
   await expect(backlog.getByRole("listitem")).toContainText("Waiting in the backlog");
   expect(await kept()).toBe(true);
 
-  // The project chosen is part of the address.
-  await page.getByRole("combobox", { name: "Project" }).selectOption("default");
+  // The project picked in the sidebar is part of the address.
+  const projects = page.getByRole("navigation", { name: "Projects" });
+  await projects.getByRole("link", { name: "default", exact: true }).click();
   await expect(page).toHaveURL(`${url}/?project=default`);
   await expect(page.getByText("No open tasks in default.")).toBeVisible();
-  await page.getByRole("combobox", { name: "Project" }).selectOption("demo");
+  await projects.getByRole("link", { name: "demo", exact: true }).click();
   await expect(backlog.getByRole("listitem")).toHaveCount(1);
 
   // A closed task leaves the board; "Show closed" brings it back under Done.

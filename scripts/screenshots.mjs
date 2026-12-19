@@ -244,8 +244,22 @@ async function main() {
       await page.waitForTimeout(200);
       return (after) => after.getByRole("button", { name: "Expand the sidebar" }).click();
     };
-    // Pictures only: the marks the sample data lacks (a lead's slices, full permissions, an approval, a held task, a triage task seen again, a model) are put into the API's answers in the browser.
+    // Pictures only: every mark a card can carry, the sample data lacking most (a hold, a lead and its slices, a task with its lead,
+    // full permissions, approvals in the merge queue, a dependency on a dropped task, a triage task seen again, a folder, models),
+    // put into the API's answers in the browser.
     const marks = async (page) => {
+      await page.route((u) => u.pathname === "/api/hold", (route) =>
+        route.fulfill({
+          json: {
+            key: "five_hour",
+            kind: "limit",
+            name: "5-hour",
+            since: new Date().toISOString(),
+            until: new Date(Date.now() + 7_200_000).toISOString(),
+            text: "Held: 5-hour limit reached, resumes after 14:00",
+          },
+        }),
+      );
       await page.route((u) => u.pathname === "/api/tasks", async (route) => {
         const response = await route.fetch();
         const tasks = await response.json();
@@ -253,15 +267,22 @@ async function main() {
           const task = tasks.find((t) => t.title === title);
           if (task !== undefined) Object.assign(task, values);
         };
-        set("Board load time", { permissions: "full", modelUsed: "opus", folder: "docs" });
+        const lead = tasks.find((t) => t.title === "Board load time");
+        const ref = lead === undefined ? null : { id: lead.id, project: lead.project };
+        set("Board load time", { type: "lead", leadWaiting: true, slicesDone: { done: 2, total: 5 }, modelUsed: "opus", folder: "docs" });
+        set("Event stream reconnects", { lead: ref, permissions: "full", priority: "highest" });
         set("Dev server port", { approved: true, mergeQueue: "2nd to merge", mergePlace: 2 });
+        set("Attachment storage", { approved: true, mergeQueue: "next to merge", mergePlace: 1 });
+        set("Settings in the new theme", { withLead: ref, lead: ref });
+        set("Task page in the new theme", { heldBy: [{ id: 17, project: "attn", state: "dropped", title: "A sidebar navigation" }] });
         set("Website typography", { modelUsed: "sonnet", filedBy: { id: 1, project: "attn" }, seen: 3 });
-        set("Event stream reconnects", { permissions: "full", priority: "highest" });
         await route.fulfill({ response, json: tasks });
       });
       await page.reload();
       await page.waitForLoadState("networkidle").catch(() => {});
       await page.waitForTimeout(400);
+      // The answers are put back for the next screens.
+      return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
     };
     // The same for a task's page.
     const taskMarks = async (page) => {
@@ -274,6 +295,7 @@ async function main() {
       await page.reload();
       await page.waitForLoadState("networkidle").catch(() => {});
       await page.waitForTimeout(400);
+      return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
     };
     const screens = [
       ["board", "/"],
@@ -291,6 +313,8 @@ async function main() {
       ["settings", "/settings"],
       ["not-found", "/no-such-page"],
       ["board-project", "/?project=attn"],
+      ["board-website", "/?project=website"],
+      ["board-empty", "/?project=website&type=fixer"],
       // The sidebar collapsed, by its button; it is expanded again after the picture, since the browser keeps the choice.
       ["board-nav-collapsed", "/", collapse],
       ["task-nav-collapsed", `/tasks/${plan}`, collapse],
@@ -309,21 +333,6 @@ async function main() {
         const undo = act === undefined ? undefined : await act(page);
         await page.screenshot({ path: join(OUT, `${name}-${scheme}.png`), fullPage: true });
         for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme}: ${low}`);
-        // A screen wider than the window (the board with its closed columns) is also taken scrolled to its right end.
-        const scrolled = await page.evaluate(() => {
-          let any = false;
-          for (const el of document.querySelectorAll("body *")) {
-            if (el.scrollWidth > el.clientWidth + 1 && ["auto", "scroll"].includes(getComputedStyle(el).overflowX)) {
-              el.scrollLeft = el.scrollWidth;
-              any = true;
-            }
-          }
-          return any;
-        });
-        if (scrolled) {
-          await page.waitForTimeout(200);
-          await page.screenshot({ path: join(OUT, `${name}-end-${scheme}.png`), fullPage: true });
-        }
         await undo?.(page);
       }
       // The contrast above is measured at rest: the filled buttons (primary, danger) are measured again under the pointer.

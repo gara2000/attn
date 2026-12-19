@@ -43,6 +43,8 @@
   /* Surfaces, lines and text. */
   --color-canvas: #ffffff;
   --color-sidebar: var(--color-n-50);
+  /* The Board's lanes, a shade under the cards they hold. */
+  --color-lane: var(--color-n-50);
   --color-surface: #ffffff;
   --color-sunken: var(--color-n-100);
   --color-raised: #ffffff;
@@ -120,6 +122,7 @@
     color-scheme: dark;
     --color-canvas: var(--color-n-950);
     --color-sidebar: color-mix(in oklab, var(--color-n-950) 50%, var(--color-n-900));
+    --color-lane: color-mix(in oklab, var(--color-n-950) 40%, var(--color-n-900));
     --color-surface: var(--color-n-900);
     --color-sunken: color-mix(in oklab, var(--color-n-950) 55%, var(--color-n-900));
     --color-raised: var(--color-n-800);
@@ -539,6 +542,40 @@
   line-height: 1rem;
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+
+/* The Board (BoardView.tsx): a lane of In flight or Closed, its cards, and the cards of Needs you, edged in their state's colour. */
+@utility lane {
+  border-radius: var(--radius-card);
+  background: var(--color-lane);
+  border: 1px solid var(--color-line);
+  padding: 0.75rem 0.5rem 0.5rem;
+  min-height: 24rem;
+}
+@utility task-card {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  padding: 0.625rem 0.75rem 0.75rem;
+  &:hover {
+    border-color: var(--color-line-strong);
+  }
+}
+@utility need-card {
+  border: 1px solid var(--color-line);
+  border-left-width: 3px;
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  padding: 0.875rem 0.875rem 0.875rem 1rem;
+  &:hover {
+    border-color: var(--color-line-strong);
+  }
+}
+.need-card.need-attention {
+  border-left-color: var(--color-state-attention);
+}
+.need-card.need-failed {
+  border-left-color: var(--color-state-failed);
 }
 
 /*
