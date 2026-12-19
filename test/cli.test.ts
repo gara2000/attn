@@ -1507,6 +1507,16 @@ describe("cli", () => {
       expect(titles("--all", "--sort", "priority")).toEqual(["dHighest", "oHighest", "oHigh", "dHigh", "dLow", "oLow"]);
     });
 
+    it("sets agents.tasks-per-task for the user and a project, and refuses a value out of its range", () => {
+      expect(run("config", "set", "agents.tasks-per-task", "0")).toMatchObject({ code: 1 });
+      expect(run("config", "set", "agents.tasks-per-task", "0").err).toMatch("must be a whole number from 1 to 1000");
+      expect(run("config", "set", "agents.tasks-per-task", "1001", "--project", "default").code).toBe(1);
+      expect(run("config", "set", "agents.tasks-per-task", "40").code).toBe(0);
+      expect(run("config", "set", "agents.tasks-per-task", "30", "--project", "default").code).toBe(0);
+      expect(run("config", "get", "agents.tasks-per-task").out).toMatch("40");
+      expect(run("config", "get", "agents.tasks-per-task", "--project", "default").out).toMatch("30");
+    });
+
     it("starts a task where task.start says, unless --backlog or --ready says otherwise, and refuses both", () => {
       const dir = join(home, "w");
       mkdirSync(dir);
@@ -3509,6 +3519,7 @@ describe("config", () => {
           "model.lead               the user's model            default\n" +
           "plan.approval            when-needed                 default\n" +
           "lead.conversation-limit  300000                      default\n" +
+          "agents.tasks-per-task    20                          default\n" +
           "agents.max               10                          default\n" +
           "keep-awake               on                          default\n" +
           "usage.hold-at            90                          default\n" +
@@ -3529,10 +3540,10 @@ describe("config", () => {
     );
     run("project", "add", "demo");
     expect(run("config", "set", "model", "sonnet")).toEqual(ok("Set model to sonnet for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    sonnet       user\nplan.approval            when-needed  default\nlead.conversation-limit  300000       default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    sonnet       user\nplan.approval            when-needed  default\nlead.conversation-limit  300000       default\nagents.tasks-per-task    20           default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
     expect(run("config", "set", "model", "opus", "--project", "demo")).toEqual(ok("Set model to opus for project demo.\n"));
     expect(run("config", "set", "model.designer", "opus")).toEqual(ok("Set model.designer to opus for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    opus         project demo\nplan.approval            when-needed  default\nlead.conversation-limit  300000       default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    opus         project demo\nplan.approval            when-needed  default\nlead.conversation-limit  300000       default\nagents.tasks-per-task    20           default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
     expect(run("config", "get", "model", "--project", "demo")).toEqual(ok("opus (project demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("sonnet (user)\n"));
     expect(run("config", "list").out).toContain("model.designer           opus                        user\n");
@@ -3540,7 +3551,7 @@ describe("config", () => {
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, lead.conversation-limit, agents.max, keep-awake, usage.hold-at, usage.hold-at-weekly, notify.enabled, notify.events, notify.command, ci.nudges, review.comments, merge.checks-time-limit, merge.method, worktree.base, worktree.setup, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, lead.conversation-limit, agents.tasks-per-task, agents.max, keep-awake, usage.hold-at, usage.hold-at-weekly, notify.enabled, notify.events, notify.command, ci.nudges, review.comments, merge.checks-time-limit, merge.method, worktree.base, worktree.setup, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(

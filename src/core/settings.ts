@@ -139,6 +139,16 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     group: "Agents",
   },
   {
+    key: "agents.tasks-per-task",
+    kind: "number",
+    range: { min: 1, max: 1000 },
+    default: 20,
+    defaultText: "20",
+    levels: ["user", "project"],
+    about: "How many tasks one task's agent may create with create_task and file_triage, closed and dropped ones counted; read at each call",
+    group: "Agents",
+  },
+  {
     key: "agents.max",
     kind: "number",
     range: { min: 1, max: 1000 },

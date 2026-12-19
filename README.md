@@ -209,7 +209,7 @@ Tasks created by agents (`create_task`, `file_triage`) start in the backlog what
 An agent can open tasks too, with its `create_task` tool, when its task asks for follow-up work or a plan split into pieces.
 Such a task always waits in the backlog until you make it ready; it is in the same project and directory as the task that created it (the directory that task was created with, not its worktree), unless the agent names others, and runs on the model the agent chose for its work (its tool tells it to pick one, such as `haiku` for small mechanical work, `sonnet` for ordinary features and fixes, `opus` for hard design or investigation), or the default model if it names none.
 `attn task list` marks it `(from demo#1)` and `attn task show` says `Created by: demo#1`.
-One task can create at most 20.
+One task can create at most 20, closed and dropped ones counted; `agents.tasks-per-task` (below) raises it, for you or a project.
 The agent can give the tasks the new one depends on, its own task included (the tool's `depends_on`), so a plan split into pieces arrives in order: released together, the pieces run one after the other (dependencies, below).
 They are visible on the waiting tasks (`attn task show`, the page) before you release anything.
 
@@ -217,11 +217,11 @@ An agent that notices a problem outside its task (a bug, a wrong doc) files it w
 The agent gives a title, the description and the model suited to the fix (the default model if it names none); attn does the rest: the task is always in the backlog, in the same project and directory as the task that filed it, and marked as triage.
 `attn task list` marks it `(triage from demo#1)`, `attn task show` says `Triage: filed by demo#1`, and the page shows a `triage from demo#1` badge on its card and its screen, where `demo#1` is a link to the task that filed it.
 The mark stays when you make the task ready.
-Triage tasks count towards the same 20.
+Triage tasks count towards the same limit.
 
 Before filing, the agent looks at what is already filed: `triage_list` lists the open triage tasks of every project (the same problem may have been filed from any of them), with how many times each was seen, and `triage_read` reads one in full.
 When its problem is already there (the same cause, or the same symptom in the same place, not merely the same file), the agent adds a sighting with `triage_seen` instead of filing it again: a short note of what it saw, where and on which commit.
-The sighting lands in the triage task's conversation, starts nothing, notifies nobody and does not count towards the 20.
+The sighting lands in the triage task's conversation, starts nothing, notifies nobody and does not count towards that limit.
 You see how often the problem was seen: `(triage from demo#1, seen 3 times)` in `attn task list`, `Triage: filed by demo#1, seen 3 times` and each sighting under `Seen again by other#7` in `attn task show`, and `triage from demo#1 · seen 3 times` on the page, where each sighting is headed `Seen again by other#7` in the conversation.
 As a safety net, `file_triage` files nothing when the description is close to an open triage task (at least 3 significant words in common, making up at least 40% of the shorter description's); it names that task and the agent either adds a sighting or confirms (`confirm: true`) that it is a different problem.
 Nothing is merged or dropped for you.
@@ -1082,6 +1082,8 @@ The options:
 - `lead.conversation-limit` (for you or a project, the project's wins): the size in tokens, a whole number from 50000 to 1000000, default 300000, past which a lead's conversation is to be renewed.
   At the end of each run of a lead, attn keeps the size of its conversation; when it is over the limit at a wake for its slices, the lead is told once, after the events, to bring its Brief and its `In flight` up to date before the renewal, and a line in its conversation says so.
   The renewal itself comes with a later change: until then nothing is renewed.
+- `agents.tasks-per-task` (for you or a project, the project's wins): how many tasks one task's agent may create with `create_task` and `file_triage` together, closed and dropped ones counted, a whole number from 1 to 1000, default 20.
+  It is read at each call, so a change reaches an agent already at work; the refusal names the limit in force and this key.
 - `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.
 - `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
 - `usage.hold-at` (for you): a share in percent of the 5-hour window, 1 to 100, default 90; from it no task never started is started until the window resets (below, in "Before the limit").

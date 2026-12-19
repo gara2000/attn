@@ -1102,13 +1102,22 @@ export function createTask(
   });
 }
 
-/** How many tasks one task's agent may create. */
-export const MAX_TASKS_CREATED_BY_TASK = 20;
+/** The setting that says how many tasks one task's agent may create. */
+export const TASKS_PER_TASK_KEY = "agents.tasks-per-task";
+
+/** How many tasks the agent of `task` may create, read from the setting at each call. */
+export function taskCreationLimit(db: DatabaseSync, task: Pick<Task, "type" | "model" | "repository" | "project">): number {
+  return Number(
+    settingValue(db, TASKS_PER_TASK_KEY, {
+      task: { type: task.type, model: task.model, repository: task.repository, project: task.project },
+    }).value,
+  );
+}
 
 export class TaskLimitError extends Error {
-  constructor(taskId: number) {
+  constructor(taskId: number, limit: number) {
     super(
-      `Task ${taskId} has already created ${MAX_TASKS_CREATED_BY_TASK} tasks, the most one task may create; no task was created.`,
+      `Task ${taskId} has already created ${limit} tasks, the most one task may create (${TASKS_PER_TASK_KEY}); no task was created.`,
     );
     this.name = "TaskLimitError";
   }
@@ -1125,7 +1134,7 @@ export function countTasksCreatedBy(db: DatabaseSync, taskId: number): number {
 // caller: its project, its directory (the one it was created with, never its
 // worktree; a relative `dir` is taken against it), and no model. The same checks
 // as createTask apply, and a caller that has already created
-// MAX_TASKS_CREATED_BY_TASK tasks is refused. `dependsOn` lists the tasks it depends
+// as many tasks as `agents.tasks-per-task` allows it is refused. `dependsOn` lists the tasks it depends
 // on, in any project, the caller included, with the refusals of setDependencies; a
 // refusal creates nothing. `type` and `title` as for createTask, with their refusals.
 export function createTaskForAgent(
@@ -1144,7 +1153,8 @@ export function createTaskForAgent(
 ): Task {
   return inTransaction(db, () => {
     const caller = getTask(db, callerId);
-    if (countTasksCreatedBy(db, callerId) >= MAX_TASKS_CREATED_BY_TASK) throw new TaskLimitError(callerId);
+    const limit = taskCreationLimit(db, caller);
+    if (countTasksCreatedBy(db, callerId) >= limit) throw new TaskLimitError(callerId, limit);
     const base = caller.dir ?? process.cwd();
     const checked = checkNewTask(db, request.description, request.dir ?? base, request.model, base, request.type, request.title);
     // A priority given wins; else a lead's slice has its lead's priority now, any other task is Medium.
@@ -1169,7 +1179,7 @@ export function createTaskForAgent(
 // the caller's project and directory (the one it was created with, never its
 // worktree), and runs on `model` when the agent chose one (trimmed; undefined means
 // no choice, a blank one is refused). A blank description and an archived project
-// are refused, and the tasks count towards MAX_TASKS_CREATED_BY_TASK with those of
+// are refused, and the tasks count towards `agents.tasks-per-task` with those of
 // createTaskForAgent. `type` and `title` as for createTask, with their refusals.
 // `priority` is its level when the agent gave one (refused when unknown); else Medium.
 export function fileTriageTask(
@@ -1183,7 +1193,8 @@ export function fileTriageTask(
 ): Task {
   return inTransaction(db, () => {
     const caller = getTask(db, callerId);
-    if (countTasksCreatedBy(db, callerId) >= MAX_TASKS_CREATED_BY_TASK) throw new TaskLimitError(callerId);
+    const limit = taskCreationLimit(db, caller);
+    if (countTasksCreatedBy(db, callerId) >= limit) throw new TaskLimitError(callerId, limit);
     const checked = checkNewTask(db, description, caller.dir ?? process.cwd(), model, undefined, type, title);
     return insertTask(db, {
       ...checked,

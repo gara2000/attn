@@ -196,6 +196,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - the docs tools `doc_write`, `doc_read`, `doc_list` (`mcp__attn__doc_*`, reaching the calling task's project)
   - `doc_edit` (`mcp__attn__doc_edit`, replaces one exact text of a doc of the calling task, or of the project with `scope: project`; refused when the text is absent, found more than once, unchanged by it, or the result is over `doc_write`'s limit)
   - `create_task` (`mcp__attn__create_task`, creates a Backlog task recording the calling task as its creator; `title` names it, required; `depends_on` lists the numbers of the tasks it depends on, `type` its type, required)
+    How many tasks one task may create, with `file_triage` counted, is the setting `agents.tasks-per-task`, read for the creating task at each call by `taskCreationLimit` in `src/core/index.ts`, and nowhere else.
   - `priority` on `create_task`, `file_triage` and `edit_task` is a level's name in lower case (`PRIORITIES` in `src/core/priority.ts`), optional.
     Left out, a task `create_task` makes from a task whose type leads (`isLead`) has its creator's priority at that moment, and any other task, a triage task included, is Medium.
     A priority given wins, and a lead's later change does not reach its slices (`createTaskForAgent` in `src/core/index.ts`).
