@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { X } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BUTTON, PLAIN } from "./MessageBox.js";
 import { createTask, dirsQuery, levelSettingsQuery, settingsQuery, typesQuery, type ProjectSummary, type TaskChanged } from "./api.js";
@@ -6,7 +7,9 @@ import { DEFAULT_PRIORITY } from "../../src/core/priority.js";
 import { PRIORITY_CHOICES } from "./PriorityMark.js";
 import { taskNames, TaskNamesField } from "./TaskNamesField.js";
 
-const FIELD = "rounded border border-slate-300 bg-white px-2 py-1 text-sm";
+const FIELD = "field w-full";
+const LABEL = "flex flex-col gap-1.5 text-[13px] font-medium text-ink-strong";
+const HINT = "font-normal text-ink-muted";
 
 /**
  * The form behind the board's New task button, what `attn task create` takes:
@@ -79,126 +82,137 @@ export function NewTaskForm(props: {
   return (
     <form
       aria-label="New task"
-      className="flex flex-col gap-3"
+      className="flex min-h-0 flex-1 flex-col"
       onSubmit={(e) => {
         e.preventDefault();
         if (!busy && description.trim() !== "" && dir.trim() !== "") create.mutate();
       }}
     >
-      <label className="flex flex-col gap-1 text-sm">
-        Title (optional)
-        <input
-          className={FIELD}
-          placeholder="A short name for the board; default: the first line of the description"
-          value={title}
-          disabled={busy}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-      </label>
-      <label className="flex flex-col gap-1 text-sm">
-        Description (Markdown)
-        <textarea
-          className={`${FIELD} min-h-48 font-mono`}
-          value={description}
-          disabled={busy}
-          onChange={(e) => setDescription(e.target.value)}
-        />
-      </label>
-      <div className="flex flex-wrap gap-4">
-        <label className="flex flex-col gap-1 text-sm">
-          Project
-          <select className={FIELD} value={project} disabled={busy} onChange={(e) => setProject(e.target.value)}>
-            {names.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex min-w-80 flex-1 flex-col gap-1 text-sm">
-          Directory
+      <div className="flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain px-6 py-5">
+        <label className={LABEL}>
+          <span>
+            Title <span className={HINT}>(optional)</span>
+          </span>
           <input
-            className={`${FIELD} font-mono`}
-            list={listId}
-            placeholder="/path/to/the/work"
-            value={dir}
+            className={FIELD}
+            placeholder="A short name for the board; default: the first line of the description"
+            value={title}
             disabled={busy}
-            onChange={(e) => setDir(e.target.value)}
+            onChange={(e) => setTitle(e.target.value)}
           />
-          <datalist id={listId} data-field="dir-suggestions">
-            {suggestions.map((d) => (
-              <option key={d} value={d} />
-            ))}
-          </datalist>
         </label>
-        <label className="flex flex-col gap-1 text-sm">
-          Model (optional)
-          <input className={FIELD} placeholder="default" value={model} disabled={busy} onChange={(e) => setModel(e.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1 text-sm">
-          Priority
-          <select className={FIELD} value={priority} disabled={busy} onChange={(e) => setPriority(e.target.value)}>
-            {PRIORITY_CHOICES.map((p) => (
-              <option key={p.value} value={p.value}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-sm">
-          Type
-          <select className={FIELD} value={type} required disabled={busy} onChange={(e) => setType(e.target.value)}>
-            <option value="" disabled>
-              Choose a type
-            </option>
-            {types.map((t) => (
-              <option key={t.name} value={t.name}>
-                {t.icon} {t.name}{t.summary ? `: ${t.summary}` : ""} (hands back {t.handsBack})
-              </option>
-            ))}
-          </select>
-        </label>
-        {/* Not inside its label: a click on a suggestion would be a click on the label. */}
-        <div className="flex flex-col gap-1 text-sm">
-          <label htmlFor={dependsOnId}>Depends on (optional)</label>
-          <TaskNamesField
-            id={dependsOnId}
-            className={`${FIELD} font-mono`}
-            value={dependsOn}
-            onChange={setDependsOn}
-            project={project}
+        <label className={LABEL}>
+          <span>
+            Description <span className={HINT}>(Markdown)</span>
+          </span>
+          <textarea
+            className={`${FIELD} min-h-36 resize-y font-mono text-[13px] leading-relaxed`}
+            value={description}
             disabled={busy}
+            onChange={(e) => setDescription(e.target.value)}
           />
+        </label>
+        <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2">
+          <label className={LABEL}>
+            Project
+            <select className={FIELD} value={project} disabled={busy} onChange={(e) => setProject(e.target.value)}>
+              {names.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={LABEL}>
+            Type
+            <select className={FIELD} value={type} required disabled={busy} onChange={(e) => setType(e.target.value)}>
+              <option value="" disabled>
+                Choose a type
+              </option>
+              {types.map((t) => (
+                <option key={t.name} value={t.name}>
+                  {t.icon} {t.name}{t.summary ? `: ${t.summary}` : ""} (hands back {t.handsBack})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={`${LABEL} sm:col-span-2`}>
+            Directory
+            <input
+              className={`${FIELD} font-mono text-[13px]`}
+              list={listId}
+              placeholder="/path/to/the/work"
+              value={dir}
+              disabled={busy}
+              onChange={(e) => setDir(e.target.value)}
+            />
+            <datalist id={listId} data-field="dir-suggestions">
+              {suggestions.map((d) => (
+                <option key={d} value={d} />
+              ))}
+            </datalist>
+          </label>
+          <label className={LABEL}>
+            Priority
+            <select className={FIELD} value={priority} disabled={busy} onChange={(e) => setPriority(e.target.value)}>
+              {PRIORITY_CHOICES.map((p) => (
+                <option key={p.value} value={p.value}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={LABEL}>
+            <span>
+              Model <span className={HINT}>(optional)</span>
+            </span>
+            <input className={FIELD} placeholder="default" value={model} disabled={busy} onChange={(e) => setModel(e.target.value)} />
+          </label>
+          {/* Not inside its label: a click on a suggestion would be a click on the label. */}
+          <div className={`${LABEL} sm:col-span-2`}>
+            <label htmlFor={dependsOnId}>
+              Depends on <span className={HINT}>(optional)</span>
+            </label>
+            <TaskNamesField
+              id={dependsOnId}
+              className={`${FIELD} font-mono text-[13px]`}
+              value={dependsOn}
+              onChange={setDependsOn}
+              project={project}
+              disabled={busy}
+            />
+          </div>
         </div>
+        <fieldset className="flex flex-col gap-2 text-sm text-ink" disabled={busy}>
+          <legend className="mb-1.5 text-[13px] font-medium text-ink-strong">Starts in</legend>
+          <label className="flex items-center gap-2">
+            <input type="radio" name="state" className="size-4 accent-accent" checked={state === "backlog"} onChange={() => setState("backlog")} />
+            Backlog
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="radio" name="state" className="size-4 accent-accent" checked={state === "ready"} onChange={() => setState("ready")} />
+            Ready (an agent starts on it)
+          </label>
+        </fieldset>
       </div>
-      <fieldset className="flex gap-4 text-sm" disabled={busy}>
-        <legend className="mb-1">Starts in</legend>
-        <label className="flex items-center gap-1">
-          <input type="radio" name="state" checked={state === "backlog"} onChange={() => setState("backlog")} />
-          Backlog
-        </label>
-        <label className="flex items-center gap-1">
-          <input type="radio" name="state" checked={state === "ready"} onChange={() => setState("ready")} />
-          Ready (an agent starts on it)
-        </label>
-      </fieldset>
-      <div className="flex gap-2">
+      <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line px-6 py-3">
+        {/* In the pinned footer, so a refusal is seen however short the window and wherever the body is scrolled. */}
+        {create.error !== null && (
+          <p role="alert" className="mr-auto min-w-0 flex-1 text-[13px] text-danger-ink [overflow-wrap:anywhere]">
+            {create.error.message}
+          </p>
+        )}
+        <button type="button" className={`${PLAIN} shrink-0 whitespace-nowrap`} disabled={busy} onClick={props.onCancel}>
+          Cancel
+        </button>
         <button
           type="submit"
-          className={`${BUTTON} btn-primary`}
+          className={`${BUTTON} btn-primary shrink-0 whitespace-nowrap`}
           disabled={busy || description.trim() === "" || dir.trim() === "" || type === ""}
         >
           Create task
         </button>
-        <button type="button" className={PLAIN} disabled={busy} onClick={props.onCancel}>
-          Cancel
-        </button>
       </div>
-      {create.error !== null && (
-        <p role="alert" className="text-sm text-red-700">
-          {create.error.message}
-        </p>
-      )}
     </form>
   );
 }
@@ -215,9 +229,14 @@ export function NewTaskDialog(props: Parameters<typeof NewTaskForm>[0]) {
   useEffect(() => {
     const dialog = ref.current;
     if (dialog === null || dialog.open) return;
+    // What had the focus (the New task button) gets it back when the dialog goes.
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     // jsdom has no showModal: there the dialog is only marked open.
     if (typeof dialog.showModal === "function") dialog.showModal();
     else dialog.setAttribute("open", "");
+    // The focus goes in, to the first field, not to the Close button the browser would pick.
+    dialog.querySelector<HTMLElement>("form input")?.focus();
+    return () => opener?.focus();
   }, []);
   const close = () => {
     if (!busy) props.onCancel();
@@ -227,22 +246,20 @@ export function NewTaskDialog(props: Parameters<typeof NewTaskForm>[0]) {
       ref={ref}
       aria-label="New task"
       data-new-task
-      className="m-auto max-h-[90vh] w-[calc(100%-2rem)] max-w-3xl overflow-hidden rounded-lg border border-slate-300 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-900/50"
+      className="m-auto max-h-[90vh] w-[calc(100%-2rem)] max-w-3xl overflow-hidden rounded-(--radius-card) border border-line bg-raised p-0 text-ink shadow-raised backdrop:bg-ink-strong/50"
       onCancel={(e) => {
         e.preventDefault();
         close();
       }}
     >
       <div className="flex max-h-[90vh] flex-col">
-        <header className="flex shrink-0 items-center gap-3 border-b border-slate-200 px-5 py-3">
-          <h2 className="flex-1 text-lg font-semibold">New task</h2>
-          <button type="button" className={PLAIN} aria-label="Close" title="Close (Esc)" disabled={busy} onClick={close}>
-            ✕
+        <header className="flex shrink-0 items-center gap-3 px-6 pb-1 pt-4">
+          <h2 className="flex-1 text-lg font-semibold tracking-tight text-ink-strong">New task</h2>
+          <button type="button" className="btn btn-quiet size-7 p-0" aria-label="Close" title="Close (Esc)" disabled={busy} onClick={close}>
+            <X aria-hidden="true" className="size-4" />
           </button>
         </header>
-        <div className="min-h-0 overflow-y-auto overscroll-contain px-5 py-4">
-          <NewTaskForm {...props} onBusy={setBusy} />
-        </div>
+        <NewTaskForm {...props} onBusy={setBusy} />
       </div>
     </dialog>
   );
