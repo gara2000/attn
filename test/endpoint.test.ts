@@ -49,6 +49,7 @@ import {
   NO_PLACE_FOR_ATTACHMENTS,
   createTaskDescription,
   editTaskDescription,
+  editTaskTypeArgument,
   READY_TASK_DESCRIPTION,
   CLOSE_TASK_DESCRIPTION,
   ONLY_WHEN_ASKED,
@@ -1945,6 +1946,22 @@ describe("tool endpoint", () => {
 });
 
 describe("custom types in the agent tools (ADR 0016)", () => {
+  it("leaves every text as it was while no custom type exists (pinned from main before slice C)", async () => {
+    const old = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "tool-descriptions-no-custom-type.json"), "utf8")) as Record<string, string>;
+    expect(createTaskDescription(db, 7)).toBe(old.createTask);
+    expect(fileTriageDescription(db)).toBe(old.fileTriage);
+    expect(editTaskDescription(db)).toBe(old.editTask);
+    expect(typeArgumentDescription(db)).toBe(old.typeArgument);
+    expect(editTaskTypeArgument(db)).toBe(old.editTaskType);
+    const client = await connect(endpoint.issueToken(doingTask("x")));
+    const tools = (await client.listTools()).tools;
+    const arg = (tool: string) => (tools.find((t) => t.name === tool)!.inputSchema.properties!.type as { description: string }).description;
+    expect(arg("create_task")).toBe(old.typeArgument);
+    expect(arg("file_triage")).toBe(old.typeArgument);
+    expect(arg("edit_task")).toBe(old.editTaskType);
+    await client.close();
+  });
+
   const call = (client: Client, name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
   const description = async (client: Client, tool: string) => (await client.listTools()).tools.find((t) => t.name === tool)!;
 
@@ -1962,6 +1979,14 @@ describe("custom types in the agent tools (ADR 0016)", () => {
     }
     const edit = await description(client, "edit_task");
     expect(edit.description).toContain("reviewer: Reviews a pull request (hands back a doc titled Review)");
+    const editType = (edit.inputSchema.properties!.type as { description: string }).description;
+    expect(editType).toContain("reviewer: Reviews a pull request (hands back a doc titled Review)");
+    expect(editType).toContain("releaser: Prepares a release (hands back a pull request)");
+    expect(editType).not.toContain("builder:");
+    // Only the custom types are "the developer's own".
+    const triage = (await description(client, "file_triage")).description!;
+    expect(triage).toContain("or one of the developer's own types (releaser: Prepares a release (hands back a pull request); reviewer: Reviews a pull request (hands back a doc titled Review))");
+    expect(triage).not.toMatch(/developer's own types \(builder/);
     await client.close();
   });
 

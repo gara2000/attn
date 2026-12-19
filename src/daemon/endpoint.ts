@@ -271,9 +271,12 @@ const BUILT_IN_TYPE_GUIDE =
 /** The names of every type, built in and the developer's, as the store has them now: read each time a server is built, so a type added meanwhile is offered. */
 const typeList = (db: DatabaseSync): string => typeNames(db).join(", ");
 
+/** The developer's own types, each with its summary and what it hands back; "" when there is none. */
+const customGuide = (db: DatabaseSync): string =>
+  customTypes(db).map((t) => `${t.name}: ${t.summary} (hands back ${customHandsBackText(t)})`).join("; ");
+
 /** What each type is for: the built-in guide, then each custom type with its summary and what it hands back. */
-const typeGuide = (db: DatabaseSync): string =>
-  [BUILT_IN_TYPE_GUIDE, ...customTypes(db).map((t) => `${t.name}: ${t.summary} (hands back ${customHandsBackText(t)})`)].join("; ");
+const typeGuide = (db: DatabaseSync): string => [BUILT_IN_TYPE_GUIDE, customGuide(db)].filter((g) => g !== "").join("; ");
 
 /** What the agent is told about the `type` argument of create_task and file_triage. */
 export const typeArgumentDescription = (db: DatabaseSync): string => `The new task's type, required: one of ${typeList(db)} (${typeGuide(db)}).`;
@@ -290,7 +293,7 @@ export function taskCreatedReply(label: string, dependsOn: readonly TaskRef[] = 
   return `Created task ${label}.${depends} It waits in the backlog until it is made ready (by the developer, or with ready_task when the developer asked for it); the developer has not been told, so mention it in your ask when it matters.`;
 }
 
-export const fileTriageDescription = (db: DatabaseSync): string => `File a problem you noticed that is outside your task (a bug, a wrong doc, something worth a look), for the developer to triage, instead of fixing it yourself. Look first: list the open triage tasks with triage_list, and when the problem is already there (the same cause, or the same symptom in the same place, not merely the same file), add what you saw to it with triage_seen instead of filing it again. Give the title, the problem in a few words, and the description: what is wrong, where, and how you saw it, written for someone without your context. Give its type, the kind of work it calls for: fixer for a bug, builder for something to build, investigator when the cause or the answer is still to be found, designer for a choice to weigh${customTypes(db).length === 0 ? "" : `; or one of the developer's own types (${typeGuide(db)})`}. Choose its model: ${MODEL_CHOICE} priority (optional) is one of highest, high, medium, low, lowest; left out, it is medium. Attn does the rest: the task is created in the developer's backlog, marked as triage filed by this task, in this task's project and directory, and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. When the description is close to an open triage task, nothing is filed and the reply names that task: add a sighting with triage_seen if it is the same problem, or call file_triage again with confirm true if it is not. Counts towards the ${MAX_TASKS_CREATED_BY_TASK} tasks one task may create. It does not reach the developer: report with ask as usual.`;
+export const fileTriageDescription = (db: DatabaseSync): string => `File a problem you noticed that is outside your task (a bug, a wrong doc, something worth a look), for the developer to triage, instead of fixing it yourself. Look first: list the open triage tasks with triage_list, and when the problem is already there (the same cause, or the same symptom in the same place, not merely the same file), add what you saw to it with triage_seen instead of filing it again. Give the title, the problem in a few words, and the description: what is wrong, where, and how you saw it, written for someone without your context. Give its type, the kind of work it calls for: fixer for a bug, builder for something to build, investigator when the cause or the answer is still to be found, designer for a choice to weigh${customGuide(db) === "" ? "" : `; or one of the developer's own types (${customGuide(db)})`}. Choose its model: ${MODEL_CHOICE} priority (optional) is one of highest, high, medium, low, lowest; left out, it is medium. Attn does the rest: the task is created in the developer's backlog, marked as triage filed by this task, in this task's project and directory, and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. When the description is close to an open triage task, nothing is filed and the reply names that task: add a sighting with triage_seen if it is the same problem, or call file_triage again with confirm true if it is not. Counts towards the ${MAX_TASKS_CREATED_BY_TASK} tasks one task may create. It does not reach the developer: report with ask as usual.`;
 
 /** What the agent is told about the `confirm` argument of `file_triage`. */
 export const FILE_TRIAGE_CONFIRM_DESCRIPTION =
@@ -332,7 +335,7 @@ export function triageText(t: TriageDetail): string {
   return [head, t.description, ...sightings].join("\n\n");
 }
 
-export const editTaskDescription = (db: DatabaseSync): string => `Change a task of this task's project, this one included, by its number: give at least one of description, title, model, type, priority and depends_on; what you leave out is kept. Only an open task (not Done or Dropped). description replaces the old one whole; its agent reads it when the task first starts, so a task that has started keeps the one it started with. title is its short name (one line, at most ${MAX_TASK_TITLE} characters), null to remove it. model is the model its agent runs on (an alias or a full id), null for the default; a working agent keeps its model until its next run. type is one of ${typeList(db)} (${typeGuide(db)}; a task always has one), and can change only until the task first starts. priority is one of highest, high, medium, low, lowest. depends_on replaces the list of the tasks it depends on (their numbers; [] clears it); a task never started waits until each is Done, and a list that would close a circle is refused. A refused call changes nothing. It does not reach the developer: report with ask as usual.`;
+export const editTaskDescription = (db: DatabaseSync): string => `Change a task of this task's project, this one included, by its number: give at least one of description, title, model, type, priority and depends_on; what you leave out is kept. Only an open task (not Done or Dropped). description replaces the old one whole; its agent reads it when the task first starts, so a task that has started keeps the one it started with. title is its short name (one line, at most ${MAX_TASK_TITLE} characters), null to remove it. model is the model its agent runs on (an alias or a full id), null for the default; a working agent keeps its model until its next run. type is one of ${typeList(db)} (a task always has one${customGuide(db) === "" ? "" : `; the developer's own types: ${customGuide(db)}`}), and can change only until the task first starts. priority is one of highest, high, medium, low, lowest. depends_on replaces the list of the tasks it depends on (their numbers; [] clears it); a task never started waits until each is Done, and a list that would close a circle is refused. A refused call changes nothing. It does not reach the developer: report with ask as usual.`;
 
 /** What the agent is told about the arguments of `edit_task`. */
 export const EDIT_TASK_ARGUMENTS = {
@@ -342,6 +345,10 @@ export const EDIT_TASK_ARGUMENTS = {
   depends_on: "The numbers of the tasks it is to depend on, replacing the list; [] clears it.",
   priority: "Its new priority: highest, high, medium, low or lowest.",
 };
+
+/** What the agent is told about the `type` argument of `edit_task`: with the developer's own types, each named with its summary and what it hands back. */
+export const editTaskTypeArgument = (db: DatabaseSync): string =>
+  customGuide(db) === "" ? EDIT_TASK_ARGUMENTS.type : `${EDIT_TASK_ARGUMENTS.type} The developer's own types: ${customGuide(db)}.`;
 
 /** What the agent is told about the `priority` argument of `create_task` and `file_triage`. */
 export const PRIORITY_ARGUMENT_DESCRIPTION = "highest, high, medium, low or lowest; see the tool's description for what it is when left out.";
@@ -975,7 +982,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           description: z.string().optional(),
           title: z.string().nullable().optional().describe(EDIT_TASK_ARGUMENTS.title),
           model: z.string().nullable().optional().describe(EDIT_TASK_ARGUMENTS.model),
-          type: z.string().optional().describe(EDIT_TASK_ARGUMENTS.type),
+          type: z.string().optional().describe(editTaskTypeArgument(db)),
           depends_on: z.array(z.number().int()).optional().describe(EDIT_TASK_ARGUMENTS.depends_on),
           priority: z.string().optional().describe(EDIT_TASK_ARGUMENTS.priority),
         })
