@@ -298,6 +298,7 @@ async function main() {
     mkdirSync(OUT, { recursive: true });
     browser = await chromium.launch();
     const lows = [];
+    let hovered = 0;
     for (const scheme of ["light", "dark"]) {
       const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme, extraHTTPHeaders: { [PAGE_KEY_HEADER]: KEY } });
       const page = await context.newPage();
@@ -325,6 +326,31 @@ async function main() {
         }
         await undo?.(page);
       }
+      // The contrast above is measured at rest: the filled buttons (primary, danger) are measured again under the pointer.
+      for (const [name, path, open] of [
+        ["attention", "/attention", async () => page.locator("textarea").first().fill("Yes.")],
+        ["new-task", "/", async () => {
+          await page.getByRole("button", { name: "New task" }).click();
+          const dialog = page.locator("dialog");
+          await dialog.locator("textarea").first().fill("A task to look at.");
+          await dialog.getByLabel("Directory").fill(ROOT);
+          await dialog.getByLabel("Type").selectOption({ index: 1 });
+        }],
+      ]) {
+        await page.goto(base + path);
+        await page.waitForLoadState("networkidle").catch(() => {});
+        await open();
+        await page.waitForTimeout(300);
+        const buttons = page.locator("button.btn-primary:not(:disabled), button.btn-danger-fill:not(:disabled), a.btn-primary, button[class*=\"bg-sky-700\"]:not(:disabled), button[class*=\"bg-red-700\"]:not(:disabled)");
+        for (let i = 0; i < (await buttons.count()); i++) {
+          if (!(await buttons.nth(i).isVisible())) continue;
+          // A button behind an open dialog cannot be pointed at.
+          if (!(await buttons.nth(i).hover({ timeout: 1500 }).then(() => true, () => false))) continue;
+          hovered++;
+          await page.waitForTimeout(200);
+          for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme} (hover on button ${i}): ${low}`);
+        }
+      }
       await context.close();
       // The screen of a browser without the key.
       const locked = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme });
@@ -336,6 +362,7 @@ async function main() {
       await locked.close();
     }
     console.log(`Pictures of ${screens.length + 1} screens, light and dark, in ${OUT}`);
+    console.log(`${hovered} filled buttons measured under the pointer.`);
     console.log(lows.length === 0 ? "Every text meets WCAG AA contrast." : `Texts below WCAG AA contrast:\n${lows.join("\n")}`);
   } finally {
     await browser?.close();

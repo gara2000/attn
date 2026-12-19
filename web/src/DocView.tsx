@@ -31,7 +31,7 @@ export function DeleteDoc({ doc, onDeleted }: { doc: { id: number; title: string
           <span className="text-sm">Delete “{doc.title}” for good?</span>
           <button
             type="button"
-            className={`${BUTTON} border-red-700 bg-red-700 text-white hover:bg-red-800`}
+            className={`${BUTTON} btn-danger-fill`}
             disabled={remove.isPending}
             onClick={() => {
               setConfirming(false);

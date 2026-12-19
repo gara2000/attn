@@ -8,14 +8,14 @@ import type { TaskState } from "./api.js";
  * Change a colour here and all of them follow; the colours themselves are the theme's (`--color-state-*` in
  * index.css). Class names are written out in full so Tailwind finds them.
  */
-const STATE: Record<TaskState, { name: string; dot: string; bar: string; edge: string; pill: string; callout: string }> = {
-  backlog: { name: "Backlog", dot: "bg-state-backlog", bar: "bg-state-backlog", edge: "border-l-state-backlog", pill: "bg-state-backlog-soft text-state-backlog-ink", callout: "border-state-backlog/45 bg-state-backlog-soft/45" },
-  ready: { name: "Ready", dot: "bg-state-ready", bar: "bg-state-ready", edge: "border-l-state-ready", pill: "bg-state-ready-soft text-state-ready-ink", callout: "border-state-ready/45 bg-state-ready-soft/45" },
-  doing: { name: "Doing", dot: "bg-state-doing", bar: "bg-state-doing", edge: "border-l-state-doing", pill: "bg-state-doing-soft text-state-doing-ink", callout: "border-state-doing/45 bg-state-doing-soft/45" },
-  attention: { name: "Attention", dot: "bg-state-attention", bar: "bg-state-attention", edge: "border-l-state-attention", pill: "bg-state-attention-soft text-state-attention-ink", callout: "border-state-attention/45 bg-state-attention-soft/45" },
-  failed: { name: "Failed", dot: "bg-state-failed", bar: "bg-state-failed", edge: "border-l-state-failed", pill: "bg-state-failed-soft text-state-failed-ink", callout: "border-state-failed/45 bg-state-failed-soft/45" },
-  done: { name: "Done", dot: "bg-state-done", bar: "bg-state-done", edge: "border-l-state-done", pill: "bg-state-done-soft text-state-done-ink", callout: "border-state-done/45 bg-state-done-soft/45" },
-  dropped: { name: "Dropped", dot: "bg-state-dropped", bar: "bg-state-dropped", edge: "border-l-state-dropped", pill: "bg-state-dropped-soft text-state-dropped-ink line-through", callout: "border-state-dropped/45 bg-state-dropped-soft/45" },
+const STATE: Record<TaskState, { name: string; bar: string; edge: string; pill: string; callout: string }> = {
+  backlog: { name: "Backlog", bar: "bg-state-backlog", edge: "border-l-state-backlog", pill: "bg-state-backlog-soft text-state-backlog-ink", callout: "border-state-backlog/45 bg-state-backlog-soft/45" },
+  ready: { name: "Ready", bar: "bg-state-ready", edge: "border-l-state-ready", pill: "bg-state-ready-soft text-state-ready-ink", callout: "border-state-ready/45 bg-state-ready-soft/45" },
+  doing: { name: "Doing", bar: "bg-state-doing", edge: "border-l-state-doing", pill: "bg-state-doing-soft text-state-doing-ink", callout: "border-state-doing/45 bg-state-doing-soft/45" },
+  attention: { name: "Attention", bar: "bg-state-attention", edge: "border-l-state-attention", pill: "bg-state-attention-soft text-state-attention-ink", callout: "border-state-attention/45 bg-state-attention-soft/45" },
+  failed: { name: "Failed", bar: "bg-state-failed", edge: "border-l-state-failed", pill: "bg-state-failed-soft text-state-failed-ink", callout: "border-state-failed/45 bg-state-failed-soft/45" },
+  done: { name: "Done", bar: "bg-state-done", edge: "border-l-state-done", pill: "bg-state-done-soft text-state-done-ink", callout: "border-state-done/45 bg-state-done-soft/45" },
+  dropped: { name: "Dropped", bar: "bg-state-dropped", edge: "border-l-state-dropped", pill: "bg-state-dropped-soft text-state-dropped-ink line-through", callout: "border-state-dropped/45 bg-state-dropped-soft/45" },
 };
 
 export const stateName = (state: TaskState): string => STATE[state].name;
@@ -58,7 +58,7 @@ export function StatePill({ state, held = false, paused = false }: { state: Task
   const outline = held ? " border border-dashed border-state-ready-ink" : "";
   return (
     <span data-field="state" data-held={held || undefined} data-pill-paused={paused || undefined} className={`badge text-sm ${STATE[state].pill}${outline}`}>
-      <StateIcon state={state} className="size-3.5 text-current" />
+      <StateIcon state={state} className="size-3.5" />
       {STATE[state].name}
       {held && " · held"}
       {paused && " · paused"}

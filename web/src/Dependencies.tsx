@@ -152,7 +152,7 @@ export function AddDependency({ task }: { task: TaskDetail }) {
         />
         <button
           type="submit"
-          className={`${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`}
+          className={`${BUTTON} btn-primary`}
           disabled={busy || names.length === 0}
         >
           Add

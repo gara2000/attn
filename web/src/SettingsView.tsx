@@ -15,8 +15,8 @@ import {
 } from "./api.js";
 import { PERMISSION_EVENT, permissionState, useListening, type Listening, type PermissionState } from "./notifications.js";
 
-const PRIMARY = `${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`;
-const DANGER = `${BUTTON} border-red-700 bg-red-700 text-white hover:bg-red-800`;
+const PRIMARY = `${BUTTON} btn-primary`;
+const DANGER = `${BUTTON} btn-danger-fill`;
 const INPUT = "rounded border border-slate-300 bg-white px-2 py-1 font-mono text-sm";
 const SMALL = "rounded border border-slate-300 bg-white px-1.5 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50";
 

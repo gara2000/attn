@@ -156,7 +156,7 @@ export function TaskNamesField(props: {
               className={`flex cursor-pointer gap-2 px-2 py-1 ${t.id === active ? "bg-sky-100" : "hover:bg-slate-100"}`}
               onClick={() => take(t)}
             >
-              <span className="shrink-0 font-mono">{nameOf(t)}</span>
+              <span className="shrink-0 task-id">{nameOf(t)}</span>
               <span className="shrink-0 text-slate-500">({t.state})</span>
               <span className="truncate" title={t.title}>
                 {t.title}

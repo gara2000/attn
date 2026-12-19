@@ -386,7 +386,7 @@ export function MessageBox({
           <span className="text-sm">Close {name} as Done? Its agent will not be resumed.</span>
           <button
             type="button"
-            className={`${BUTTON} border-red-700 bg-red-700 text-white hover:bg-red-800`}
+            className={`${BUTTON} btn-danger-fill`}
             disabled={busy}
             onClick={() => {
               setConfirmingFor(undefined);
@@ -403,7 +403,7 @@ export function MessageBox({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="submit"
-            className={`${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`}
+            className={`${BUTTON} btn-primary`}
             disabled={busy || !sendable}
             title="Send (⌘↵ or Ctrl+Enter)"
           >

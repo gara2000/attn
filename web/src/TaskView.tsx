@@ -875,7 +875,7 @@ function Title({ task }: { task: TaskDetail }) {
           autoFocus
           onChange={(e) => setText(e.target.value)}
         />
-        <button type="submit" className={`${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`} disabled={busy}>
+        <button type="submit" className={`${BUTTON} btn-primary`} disabled={busy}>
           Save
         </button>
         <button type="button" className={PLAIN} disabled={busy} onClick={() => setEditing(false)}>
@@ -946,7 +946,7 @@ function Description({ task }: { task: TaskDetail }) {
             onChange={(e) => setText(e.target.value)}
           />
           <div className="flex flex-wrap items-center gap-2">
-            <button type="submit" className={`${BUTTON} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`} disabled={busy}>
+            <button type="submit" className={`${BUTTON} btn-primary`} disabled={busy}>
               Save
             </button>
             <button type="button" className={PLAIN} disabled={busy} onClick={() => setEditing(false)}>
