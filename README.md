@@ -576,9 +576,11 @@ Every lane and each part of Needs you lists its cards highest priority first, th
 
 - The project is picked in the sidebar's **Projects** (see above): all projects (the default) or one of them.
   Archived projects are not offered, and their tasks are not shown.
+- The bar with the title, **New task** and these controls stays in view while the board scrolls.
 - **Type** chooses between all types (the default) and one type.
 - **Priority** is a row of five toggles, one per level, all pressed to begin with: a card shows only while its level's toggle is pressed, and with none pressed no card shows.
 - **Show closed** adds a third section, **Closed**, with a lane for Done and one for Dropped.
+  Turning it on scrolls the board to Closed.
 - The choices are part of the address (`http://127.0.0.1:4747/?project=demo&type=builder&closed=1`), so a view can be bookmarked.
   The priority toggles are part of it as `priority=highest,high`, the levels pressed, highest first, the parameter absent when all five are pressed.
 
@@ -604,7 +606,7 @@ Every lane and each part of Needs you lists its cards highest priority first, th
 A refusal is shown as the daemon said it and what you typed stays.
 Once created, the task is on the board.
 
-Each card's **⋯** menu opens the task's actions in the card, one under the other, only those that apply to its state; the task page (below) has the same actions, grouped by what they do, and where each is there is said after it:
+Each card's **⋯** opens a popover headed "Actions for demo#3", with the task's actions one under the other, only those that apply to its state (Esc, a click outside, scrolling or resizing the page, or moving the keyboard out of it close it); the task page (below) has the same actions, grouped by what they do, and where each is there is said after it:
 
 - **Make ready** (Backlog): `attn task ready`.
   On the task page: the filled button at the top of the rail.

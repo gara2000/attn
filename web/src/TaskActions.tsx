@@ -75,7 +75,9 @@ const DANGER = `${BUTTON} btn-danger-fill`;
 const NEXT = `${BUTTON} btn-primary`;
 /** The filled button of the reopen confirm, in the theme's accent. */
 const REOPEN = `${BUTTON} btn-primary`;
-const FIELD = "rounded border border-slate-300 bg-white px-2 py-1 text-sm";
+const FIELD = "field";
+/** A row of the card's popover: a quiet button the width of the popover; Drop, the first step of a closing, in `danger-ink`. */
+const ROW = `${BUTTON} btn-quiet menu-row`;
 
 type Task = { id: number; project: string; state: TaskState; model: string | null; type: string };
 
@@ -140,7 +142,7 @@ export function useOtherProjects(project: string): string[] {
 
 function Refusal({ error }: { error: Error | null }) {
   return error === null ? null : (
-    <p role="alert" className="text-sm text-red-700">
+    <p role="alert" className="text-sm text-danger-ink">
       {error.message}
     </p>
   );
@@ -235,7 +237,7 @@ export function ModelForm(props: { task: Task; className: string; onDone?: () =>
         <button type="button" className={PLAIN} disabled={busy} onClick={onCancel}>
           Cancel
         </button>
-        <span className="text-xs text-slate-500">
+        <span className="text-xs text-ink-muted">
           {task.state === "doing"
             ? "The agent at work keeps its model; the new one applies from the next run."
             : "Used from the next run. Empty: the default model."}
@@ -353,7 +355,7 @@ export function TaskActions(props: { task: Task; onDone?: () => void }) {
   if (open === "move") return <MoveForm task={task} className={MENU} onDone={done} onCancel={cancel} />;
   if (open === "model") return <ModelForm task={task} className={MENU} onDone={done} onCancel={cancel} />;
   if (open === "type") return <TypeForm task={task} className={MENU} onDone={done} onCancel={cancel} />;
-  if (offered.length === 0) return <p className="text-sm text-slate-500">No action applies to it now.</p>;
+  if (offered.length === 0) return <p className="px-2 py-1 text-sm text-ink-muted">No action applies to it now.</p>;
   return (
     <div className="flex flex-col gap-2">
       <div role="group" aria-label={`Actions for ${name}`} className={MENU}>
@@ -361,7 +363,7 @@ export function TaskActions(props: { task: Task; onDone?: () => void }) {
           <button
             key={a}
             type="button"
-            className={PLAIN}
+            className={a === "drop" ? `${ROW} btn-danger` : ROW}
             disabled={action.isPending}
             onClick={() => {
               action.reset();
@@ -498,7 +500,7 @@ export function RailActions({ task }: { task: Task }) {
             <div key={a} data-closing={a} className="flex w-full flex-col items-start gap-2">
               <button
                 type="button"
-                className={a === "drop" ? `${PLAIN} text-red-700` : PLAIN}
+                className={a === "drop" ? `${PLAIN} btn-danger` : PLAIN}
                 aria-expanded={confirming === a}
                 onClick={() => setConfirming(confirming === a ? undefined : a)}
               >
@@ -508,7 +510,7 @@ export function RailActions({ task }: { task: Task }) {
                 <Confirm
                   task={task}
                   what={a}
-                  className="flex flex-wrap items-center gap-2 rounded border border-slate-200 bg-slate-50 p-2"
+                  className="flex flex-wrap items-center gap-2 rounded border border-line bg-sunken p-2"
                   onCancel={() => setConfirming(undefined)}
                 />
               )}

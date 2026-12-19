@@ -301,6 +301,45 @@ async function main() {
       ["board", "/"],
       ["board-marks", "/", marks],
       ["board-closed", "/?closed=1"],
+      // Taken the size of the window, not the whole page: the bar is pinned at the top of what is seen.
+      ["board-scrolled", "/", async (page) => {
+        await page.evaluate(() => window.scrollTo(0, 650));
+        await page.waitForTimeout(300);
+      }, "window"],
+      // "Show closed" ticked by a click: the Board scrolls to Closed (a moment for the smooth scroll). Ticked off again after.
+      ["board-closed-jump", "/", async (page) => {
+        await page.getByRole("checkbox", { name: "Show closed" }).click();
+        await page.waitForTimeout(1500);
+        return async (after) => {
+          await after.evaluate(() => window.scrollTo(0, 0));
+          await after.getByRole("checkbox", { name: "Show closed" }).click();
+        };
+      }, "window"],
+      // A card's ⋯ opened by a click: its popover, headed by the task's name.
+      ["board-menu", "/", async (page) => {
+        await page.getByRole("button", { name: "Menu of attn#3" }).click();
+        await page.getByText("Actions for attn#3").waitFor();
+      }, "window"],
+      // The keyboard on a card's ⋯ of Needs you, the page scrolled: the browser brings it below the pinned bar, and its focus ring shows.
+      ["board-focus", "/", async (page) => {
+        await page.evaluate(() => window.scrollTo(0, 650));
+        await page.getByRole("button", { name: "Menu of attn#9" }).focus();
+        // Shift+Tab out of In flight reaches the cards of Needs you, hidden under the bar before it was cleared by scroll-padding.
+        for (let i = 0; i < 16; i++) await page.keyboard.press("Shift+Tab");
+        await page.waitForTimeout(300);
+        const box = await page.evaluate(() => {
+          const r = document.activeElement.getBoundingClientRect();
+          return { top: r.top, bar: document.querySelector("[data-board-bar]").getBoundingClientRect().bottom };
+        });
+        if (box.top < box.bar) throw new Error(`The focused control is under the pinned bar: ${JSON.stringify(box)}`);
+      }, "window"],
+      // The same on a card low in a lane, which opens upward when the window has no room below.
+      ["board-menu-lane", "/", async (page) => {
+        await page.evaluate(() => window.scrollTo(0, 650));
+        await page.getByRole("button", { name: "Menu of attn#11" }).click();
+        await page.getByText("Actions for attn#11").waitFor();
+        await page.waitForTimeout(200);
+      }, "window"],
       ["attention", "/attention"],
       ["task", `/tasks/${plan}`],
       ["task-marks", `/tasks/${plan}`, taskMarks],
@@ -326,12 +365,12 @@ async function main() {
     for (const scheme of ["light", "dark"]) {
       const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme, extraHTTPHeaders: { [PAGE_KEY_HEADER]: KEY } });
       const page = await context.newPage();
-      for (const [name, path, act] of screens) {
+      for (const [name, path, act, size] of screens) {
         await page.goto(base + path);
         await page.waitForLoadState("networkidle").catch(() => {});
         await page.waitForTimeout(400);
         const undo = act === undefined ? undefined : await act(page);
-        await page.screenshot({ path: join(OUT, `${name}-${scheme}.png`), fullPage: true });
+        await page.screenshot({ path: join(OUT, `${name}-${scheme}.png`), fullPage: size !== "window" });
         for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme}: ${low}`);
         await undo?.(page);
       }
