@@ -94,7 +94,6 @@ import {
   type Attachment,
   listAttachments,
   type Task,
-  taskType,
   settingValue,
   mergeMethod,
   taskMcpServers,
@@ -133,6 +132,7 @@ import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatu
 import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type LimitReached, type MessageContent, type Picture, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
+import { customType, typeRules } from "../core/custom-types.js";
 import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, heldLine, holdNotification, holdTime, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
@@ -550,7 +550,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     let branch = task.branch;
     let setup: Setup | undefined;
     if (worktree === null) {
-      const type = taskType(task.type);
+      // Built in or the developer's (ADR 0016): a custom pull request type on a branch, a doc type with none.
+      const type = typeRules(db, task.type);
       if (repo === undefined) {
         if (type?.worktree !== "branch") return { place: { cwd: dir, worktree: false, branch: null } };
         fail(task.id, `a ${type.name} task needs a git repository: ${dir} is not in one`);
@@ -1069,8 +1070,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // PDFs the developer attached are copied (decision 2 of media-support#128 as applied).
     if (confinement !== undefined) args.push("--settings", confinement.settings, "--strict-mcp-config", "--add-dir", attachmentsHomeOf(task.id));
     if (model) args.push("--model", model);
-    // Its type's routine as it is at this run.
-    args.push("--append-system-prompt", agentInstructions(task.type, place.branch, place.worktree), "--mcp-config", mcpConfig);
+    // Its type's routine as it is at this run: a custom type's text read from the store now, so an edit reaches the next run.
+    args.push("--append-system-prompt", agentInstructions(task.type, place.branch, place.worktree, customType(db, task.type)), "--mcp-config", mcpConfig);
     args.push(continues ? "--resume" : "--session-id", sessionId);
     // A resumed agent reads its routine as it is now, not as its first run had it.
     if (continues) args.push(...RESUME_ARGS);

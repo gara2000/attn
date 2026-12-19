@@ -31,7 +31,9 @@ Core owns:
 - The old paths and their move (`src/core/old-store.ts`): which are in use, the warning of `attn status`, and `attn move-store`, refused while a daemon runs or a task has a worktree in the old home.
 - The types a task can have (`src/core/task-types.ts`: each one's name, routine, deliverable and kind of worktree).
 - The developer's own types of task (`src/core/custom-types.ts`, ADR 0016): the table `custom_types`, one row each (name, icon, summary, hand-back, doc title, opening text, phases as JSON), and their rules and limits, there and nowhere else.
-  Only the CLI writes them (`attn type …`); no agent tool reaches them, and no task uses one yet.
+  Only the CLI writes them (`attn type …`); no agent tool reaches them.
+  What a task's type decides, built in or custom (its hand-back and its kind of worktree), is read through `typeRules` there, by the core's type check, hand-back check and `pull_request` refusal and by the daemon's choice of worktree.
+  The guards of decision 6 are there too: a type with open tasks is not removed, and what it hands back does not change while an open task of it has started; `reopenTask` refuses a task whose custom type is gone (decision 6a).
 - The check of a typed task's hand-back (a registered pull request, a task doc `Findings`, or a task doc `Decision` or titled `ADR…`) and of a pull request registered on a type that hands back none.
   A `lead`'s hand-back needs a task doc `Brief`.
 - How many notes a task's agent may write: 50, or 500 for a `lead` (`maxNotes`).
@@ -133,6 +135,7 @@ The daemon owns:
   It also reads from each result line of a turn what the session consumed so far, per model (`modelUsage`), with the turn's `num_turns` and `duration_ms` (`readOutputLine`'s `usage`, `onUsage`), which the daemon hands to the core's `recordTurnUsage` with the run's session.
   It writes the compaction that renews a lead (`Channel.compact`: the line `/compact <instructions>`, what is sent meanwhile held until its result line, which does not end the turn), and reads how it ended: the sizes of its `compact_boundary` line, or the error of a `<synthetic>` reply when there is none.
   It also owns the arguments of a resumed run (`RESUME_ARGS`, `--system-prompt-snapshot off`), so that a resumed agent reads its routine as it is now, not as its first run had it.
+- The routine of a custom type (`src/daemon/instructions/routines/custom.ts`): attn's frame around the type's text, read from the store by the daemon at every launch, a resume included, and passed to `agentInstructions`.
 - The agent tool endpoint (MCP over HTTP, twenty-one tools):
   - `ask`
   - `pull_request`

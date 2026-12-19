@@ -1,0 +1,1 @@
+- 2026-12-19 — A closed task whose custom type no longer exists is not reopened (`task reopen`, the page's Reopen): the refusal names the type and says to add it again first, because no open task may run without its type's text (decision 6a of the Brief of custom-agents#281, extending decision 6 of ADR 0016).

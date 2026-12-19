@@ -42,6 +42,8 @@ import {
   readyTask,
   FULL_PERMISSIONS_WARNING,
 } from "../src/core/index.js";
+import { removeCustomType } from "../src/core/custom-types.js";
+import { addReviewer } from "./custom-type-samples.js";
 import * as core from "../src/core/index.js";
 import { answerQuestion, TWO_DECISIONS } from "./asks.js";
 import { DEFAULT_PAGE_PORT, PagePortError, pagePortFrom } from "../src/daemon/control.js";
@@ -1627,6 +1629,21 @@ describe("the attention queue's API", () => {
     const refusal = { error: `Task ${ids.open} is in backlog, not closed; only a Done or Dropped task can be reopened.` };
     expect(await post(`${url}/api/tasks/${ids.open}/reopen`, {})).toEqual({ status: 409, body: refusal });
     expect(await get(`${url}/api/tasks/${ids.open}/reopen-preview`)).toEqual({ status: 409, body: refusal });
+  });
+
+  it("refuses to reopen a closed task whose custom type was removed, from the preview and the reopen, naming the type (ADR 0016, decision 6a)", async () => {
+    const id = withDb((db) => {
+      addReviewer(db);
+      const task = createTask(db, "Review", work, "reviewer", undefined, "backlog").id;
+      closeTask(db, task, "dropped");
+      removeCustomType(db, "reviewer");
+      return task;
+    });
+    const url = await serve();
+    const refusal = { error: `Task ${id} cannot be reopened: its type "reviewer" no longer exists. Add it again with attn type add, then reopen the task.` };
+    expect(await get(`${url}/api/tasks/${id}/reopen-preview`)).toEqual({ status: 409, body: refusal });
+    expect(await post(`${url}/api/tasks/${id}/reopen`, {})).toEqual({ status: 409, body: refusal });
+    expect(snapshot().find((t) => t.id === id)!.state).toBe("dropped");
   });
 
   it("closes a task as Done on POST /api/tasks/<number>/close, from Attention and from any state no agent works in", async () => {

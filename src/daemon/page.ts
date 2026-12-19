@@ -104,6 +104,7 @@ import {
   TaskDoingError,
   TaskNotFailedError,
   TaskNotClosedError,
+  TypeGoneError,
   reopenTask,
   reopenPreview,
   TaskIsClosedError,
@@ -1075,6 +1076,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof TaskNotInBacklogError ||
     err instanceof TaskNotFailedError ||
     err instanceof TaskNotClosedError ||
+    err instanceof TypeGoneError ||
     err instanceof TaskAlreadyInProjectError ||
     err instanceof ProjectArchivedError ||
     err instanceof ProjectExistsError ||

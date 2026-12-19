@@ -134,6 +134,7 @@ import {
   TaskDoingError,
   TaskNotFailedError,
   TaskNotClosedError,
+  TypeGoneError,
   TaskNotInBacklogError,
   TaskIsClosedError,
   UnknownAskError,
@@ -184,6 +185,7 @@ import {
 import type { AwakeState } from "./daemon/awake.js";
 import { type DaemonEntry, listEntries, readEntry, sameStore } from "./daemon/registry.js";
 import { startDaemon } from "./daemon/index.js";
+import { agentInstructions } from "./daemon/instructions.js";
 import { heldLine, holdText, holdTime, thresholdLine } from "./daemon/messages.js";
 import { fillUsageFromLogs, type LogFill } from "./daemon/usage-logs.js";
 import { attachedLine, confinementLines, isAutomaticAnswer, TRY_TASK_DESCRIPTION, TRY_TASK_TITLE } from "./daemon/messages.js";
@@ -361,6 +363,9 @@ const USAGE = `Usage:
   attn type list                List the types: the built-in ones, then yours
   attn type show <name>         Show a type: its icon, summary, hand-back, and
                                   its opening text and phases in full
+  attn type show <name> --instructions
+                                  The instructions its agent gets, exactly, as
+                                  in a worktree (a branch written attn/task-<id>)
   attn type edit <name> [--instructions <file>] [--phase "<title>" <file> …] [--hands-back pull-request|doc] [--doc-title "<title>"] [--summary "<line>"] [--icon <emoji>]
                                   Change what is given of a type of yours; the
                                   phases given replace them all
@@ -505,7 +510,7 @@ const MOVED: Record<string, string> = {
 const TYPE_USAGE = `Usage:
   attn type add <name> [--instructions <file>] --phase "<title>" <file> [--phase "<title>" <file> …] --hands-back pull-request|doc [--doc-title "<title>"] --summary "<line>" [--icon <emoji>]
   attn type list
-  attn type show <name>
+  attn type show <name> [--instructions]
   attn type edit <name> [--instructions <file>] [--phase "<title>" <file> …] [--hands-back pull-request|doc] [--doc-title "<title>"] [--summary "<line>"] [--icon <emoji>]
   attn type remove <name>
 `;
@@ -1974,7 +1979,7 @@ async function main(argv: string[]): Promise<number> {
       }
       return 0;
     } catch (err) {
-      const refused = err instanceof UnknownTaskError || err instanceof TaskNotClosedError;
+      const refused = err instanceof UnknownTaskError || err instanceof TaskNotClosedError || err instanceof TypeGoneError;
       if (!refused) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;
@@ -2663,8 +2668,12 @@ async function typeCommand(argv: string[]): Promise<number> {
   // `--phase "<title>" <file>`, in the order given, taken out before the rest is parsed.
   const phaseFiles: { title: string; file: string }[] = [];
   const rest: string[] = [];
+  // On `type show`, `--instructions` is a flag with no value: the assembled instructions.
+  let showInstructions = false;
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--phase") {
+    if (argv[0] === "show" && argv[i] === "--instructions") {
+      showInstructions = true;
+    } else if (argv[i] === "--phase") {
       const title = argv[i + 1];
       const file = argv[i + 2];
       if (title === undefined || file === undefined) return fail(`--phase takes a title and a file: --phase "<title>" <file>\n${TYPE_USAGE}`);
@@ -2742,6 +2751,13 @@ async function typeCommand(argv: string[]): Promise<number> {
     } else if (sub === "remove") {
       removeCustomType(db, name);
       process.stdout.write(`Removed the type ${name}.\n`);
+    } else if (sub === "show" && showInstructions) {
+      // As an agent of the type gets them in a worktree; a branch type's branch written as a placeholder.
+      const custom = customType(db, name);
+      const builtIn = taskType(name);
+      if (custom === undefined && builtIn === undefined) return fail(`There is no type named "${name}".\n`);
+      const onBranch = custom !== undefined ? custom.handsBack === "pull-request" : builtIn!.worktree === "branch";
+      process.stdout.write(`${agentInstructions(name, onBranch ? "attn/task-<id>" : null, true, custom)}\n`);
     } else if (sub === "show") {
       const builtIn = taskType(name);
       if (builtIn !== undefined) {
