@@ -289,6 +289,8 @@ describe("the New task form", () => {
     expect((await within(form()).findByRole("alert")).textContent).toBe(
       "/nope does not exist; a task's directory must be an existing directory.",
     );
+    // In the pinned footer, not in the scrolling body, so a short window never hides it.
+    expect(within(form()).getByRole("alert").parentElement!.closest(".overflow-y-auto")).toBeNull();
     expect(field("Description (Markdown)").value).toBe("Keep me");
     expect(field("Directory").value).toBe("/nope");
     expect(field("Depends on (optional)").value).toBe("99");
@@ -315,5 +317,15 @@ describe("the New task form", () => {
     fireEvent(form().closest("dialog")!, new Event("cancel", { cancelable: true }));
     expect(screen.queryByRole("form", { name: "New task" })).toBeNull();
     expect(posts).toEqual([]);
+  });
+
+  it("takes the focus in on opening and gives it back to the New task button on closing", () => {
+    renderBoard();
+    const button = screen.getByRole("button", { name: "New task" });
+    button.focus();
+    fireEvent.click(button);
+    expect(form().contains(document.activeElement)).toBe(true);
+    fireEvent.click(within(form().closest("dialog")!).getByRole("button", { name: "Close" }));
+    expect(document.activeElement).toBe(button);
   });
 });

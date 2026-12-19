@@ -358,6 +358,35 @@ async function main() {
       ["type-new", "/types/new"],
       ["settings", "/settings"],
       ["not-found", "/no-such-page"],
+      // New task opened by a click, a little typed in it: the dialog, the project preset, the Create button still disabled for lack of a type.
+      ["board-new-task", "/", async (page) => {
+        await page.getByRole("button", { name: "New task" }).click();
+        const dialog = page.locator("dialog[data-new-task]");
+        await dialog.getByLabel("Title (optional)").fill("Show the board's load time");
+        await dialog.locator("textarea").fill("Measure how long the board takes to draw with 200 tasks, and say where the time goes.");
+        await page.waitForTimeout(400);
+        return async (after) => {
+          await after.keyboard.press("Escape");
+        };
+      }, "window"],
+      // The same, the Depends on field suggesting open tasks as a number is typed.
+      ["board-new-task-depends", "/", async (page) => {
+        await page.getByRole("button", { name: "New task" }).click();
+        const dialog = page.locator("dialog[data-new-task]");
+        await dialog.getByLabel("Depends on (optional)").pressSequentially("1");
+        await dialog.getByRole("listbox", { name: "Suggested tasks" }).waitFor();
+        return async (after) => {
+          await after.keyboard.press("Escape");
+          await after.keyboard.press("Escape");
+        };
+      }, "window"],
+      // The Task page's Add dependency: the same field as the New task form's, its suggestions open.
+      ["task-add-dependency", `/tasks/${plan}`, async (page) => {
+        await page.getByRole("button", { name: "Add dependency" }).click();
+        await page.getByRole("combobox", { name: "Depends on" }).pressSequentially("1");
+        await page.getByRole("listbox", { name: "Suggested tasks" }).waitFor();
+        await page.waitForTimeout(300);
+      }, "window"],
       ["board-project", "/?project=attn"],
       ["board-website", "/?project=website"],
       ["board-empty", "/?project=website&type=fixer"],

@@ -70,6 +70,36 @@ export function TaskNamesField(props: {
   const options = open && !props.disabled ? matching(offered, typed, props.project) : [];
   const activeAt = options.findIndex((t) => t.id === active);
 
+  // Where the list goes: on the side of the field with more room inside the scrolling body it is in (else the window),
+  // as tall as that room allows (at most 13 rem), recomputed when the body scrolls or the window changes.
+  const box = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ above: boolean; room: number }>({ above: true, room: 208 });
+  const listed = options.length > 0;
+  useLayoutEffect(() => {
+    const field = box.current;
+    if (!listed || field === null) return;
+    const body = field.closest<HTMLElement>(".overflow-y-auto");
+    const measure = () => {
+      const at = field.getBoundingClientRect();
+      const top = Math.max(body?.getBoundingClientRect().top ?? 0, 0);
+      const bottom = Math.min(body?.getBoundingClientRect().bottom ?? window.innerHeight, window.innerHeight);
+      const above = at.top - top - 8;
+      const below = bottom - at.bottom - 8;
+      const up = above >= below || above >= 208;
+      setPlace((old) => {
+        const next = { above: up, room: Math.max(Math.min(up ? above : below, 208), 64) };
+        return old.above === next.above && old.room === next.room ? old : next;
+      });
+    };
+    measure();
+    body?.addEventListener("scroll", measure);
+    window.addEventListener("resize", measure);
+    return () => {
+      body?.removeEventListener("scroll", measure);
+      window.removeEventListener("resize", measure);
+    };
+  }, [listed, value]);
+
   const close = () => {
     setOpen(false);
     setActive(undefined);
@@ -93,7 +123,7 @@ export function TaskNamesField(props: {
   };
 
   return (
-    <div className="relative">
+    <div className="relative" ref={box}>
       <input
         ref={input}
         id={props.id}
@@ -145,7 +175,8 @@ export function TaskNamesField(props: {
           aria-label="Suggested tasks"
           // The field keeps the focus, also while the list is scrolled.
           onMouseDown={(e) => e.preventDefault()}
-          className="absolute left-0 top-full z-10 mt-1 max-h-60 w-96 max-w-[80vw] overflow-y-auto rounded border border-slate-300 bg-white py-1 text-sm shadow-lg"
+          style={{ maxHeight: place.room }}
+          className={`absolute left-0 z-10 w-96 max-w-[80vw] overflow-y-auto popover py-1 text-sm text-ink ${place.above ? "bottom-full mb-1" : "top-full mt-1"}`}
         >
           {options.map((t) => (
             <li
@@ -153,11 +184,11 @@ export function TaskNamesField(props: {
               id={`${listId}-${t.id}`}
               role="option"
               aria-selected={t.id === active}
-              className={`flex cursor-pointer gap-2 px-2 py-1 ${t.id === active ? "bg-sky-100" : "hover:bg-slate-100"}`}
+              className={`flex cursor-pointer gap-2 px-2 py-1 ${t.id === active ? "bg-accent-soft text-accent-soft-ink" : "hover:bg-sunken"}`}
               onClick={() => take(t)}
             >
               <span className="shrink-0 task-id">{nameOf(t)}</span>
-              <span className="shrink-0 text-slate-500">({t.state})</span>
+              <span className="shrink-0 text-ink-muted">({t.state})</span>
               <span className="truncate" title={t.title}>
                 {t.title}
               </span>
