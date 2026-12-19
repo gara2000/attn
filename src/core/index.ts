@@ -601,6 +601,22 @@ const MIGRATIONS: string[] = [
   // task 297): NULL when never. A merge closes a reopened task only for the pull requests
   // registered after it (`tasksClosableByMerge`).
   `ALTER TABLE tasks ADD COLUMN reopened_at TEXT`,
+  // The developer's own types of task (ADR 0016, task 299): one row each, read and written
+  // only by src/core/custom-types.ts, which holds their rules and limits. A type hands back
+  // a pull request, or a doc titled `doc_title`; `opening` is its opening text ('' for none)
+  // and `phases` a JSON array of {title, text}, in order. Nothing on a task refers to a row.
+  `CREATE TABLE custom_types (
+     name       TEXT PRIMARY KEY CHECK (length(name) > 0),
+     icon       TEXT NOT NULL CHECK (length(icon) > 0),
+     summary    TEXT NOT NULL CHECK (length(summary) > 0),
+     hands_back TEXT NOT NULL CHECK (hands_back IN ('pull-request', 'doc')),
+     doc_title  TEXT,
+     opening    TEXT NOT NULL DEFAULT '',
+     phases     TEXT NOT NULL,
+     created_at TEXT NOT NULL,
+     updated_at TEXT NOT NULL,
+     CHECK ((hands_back = 'doc') = (doc_title IS NOT NULL))
+   )`,
 ];
 
 /**
@@ -5473,7 +5489,8 @@ function checkFolder(folder: string): string {
   return folder;
 }
 
-function checkTitle(title: string): string {
+/** A doc's title checked and trimmed: the docs' rule, also a custom type's doc title's (src/core/custom-types.ts). */
+export function checkDocTitle(title: string): string {
   const t = title.trim();
   if (t === "") throw new DocTitleError("empty");
   if (/[\r\n]/.test(t)) throw new DocTitleError("multiline");
@@ -5573,7 +5590,7 @@ export function addDoc(
   body: string,
   folder?: string,
 ): Doc {
-  const t = checkTitle(title);
+  const t = checkDocTitle(title);
   const b = checkBody(body);
   const f = folder === undefined ? null : checkFolder(folder);
   if (f !== null && target.task !== undefined) throw new TaskDocFolderError();
@@ -5597,7 +5614,7 @@ export function writeAgentDoc(
   body: string,
   folder?: string,
 ): { doc: Doc; replaced: boolean } {
-  const t = checkTitle(title);
+  const t = checkDocTitle(title);
   const b = checkBody(body);
   const f = folder === undefined ? undefined : checkFolder(folder);
   if (f !== undefined && scope === "task") throw new TaskDocFolderError();
@@ -5622,7 +5639,7 @@ export function editAgentDoc(
   oldText: string,
   newText: string,
 ): Doc {
-  const t = checkTitle(title);
+  const t = checkDocTitle(title);
   if (oldText === "") throw new DocEditError("old_text is empty. Give the exact text to replace.");
   if (oldText === newText) throw new DocEditError("old_text and new_text are the same: nothing to change.");
   return inTransaction(db, () => {
@@ -5739,7 +5756,7 @@ export function editDoc(
   id: number,
   change: { title?: string; body?: string; folder?: string | null; since?: string },
 ): Doc {
-  const t = change.title === undefined ? undefined : checkTitle(change.title);
+  const t = change.title === undefined ? undefined : checkDocTitle(change.title);
   const b = change.body === undefined ? undefined : checkBody(change.body);
   const f = change.folder === undefined || change.folder === null ? change.folder : checkFolder(change.folder);
   return inTransaction(db, () => {

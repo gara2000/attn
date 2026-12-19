@@ -12,6 +12,7 @@ Every agent gets the same base instruction, and a task that runs in a git worktr
 2. **A type decides three things**: the agent's routine, what the agent must hand back, and the kind of worktree the task gets. Nothing else: not the model, not the tools.
    Extended on 6 Dec 2026 (ADR 0010, decision 11): a type decides a fourth thing, the tools its agent may call. A `lead` alone may call `answer_task` and `pass_to_developer` and ask with kind `waiting`; the type's entry says so in one field, `leads`.
 3. **Types are built into Switch, one file per type**, changed by pull request like any code. There is no user-defined type.
+   Superseded on 18 Dec 2026 by ADR 0016: the developer defines types of their own, kept in attn's store; the built-in types stay in code.
 4. **The first four types.**
 
    | Type | Routine in one line | Hands back | Works in |
