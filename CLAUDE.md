@@ -93,6 +93,9 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - The developer's own types of task are rows of the table `custom_types`, defined with `attn type add|list|show|edit|remove` (ADR 0016).
   Their rules and limits (`MAX_TYPE_NAME`, `MAX_PHASES`, …) are `src/core/custom-types.ts`, and nowhere else.
   The CLI reads each file given once and stores its text; no agent tool creates, changes or removes a type.
+  The page's Types screen (`web/src/TypesView.tsx`, `/types`, `/types/new`, `/types/<name>`) writes them through `POST /api/types`, `PATCH` and `DELETE /api/types/<name>` in `src/daemon/page.ts`, under the page's key, calling the same core functions; it copies no rule, and shows the core's message.
+  The assembled instructions of a type are `previewInstructions` in `src/daemon/instructions.ts`, called by `type show --instructions` and by `GET /api/types/<name>`.
+  The guards of a type in use are `CustomTypeInUseError` (409); `new` is refused as a name.
   `type`'s options are parsed by `typeCommand` in `src/cli.ts`, which takes `--phase "<title>" <file>`'s two values out before `parseArgs`.
   On `type show` it also takes out `--instructions`, a flag there (the assembled text), while on `add` and `edit` it names the opening-text file.
   What a type decides for a task, built in or custom (its hand-back, its kind of worktree), is read through `typeRules` there, never `taskType` alone.

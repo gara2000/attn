@@ -72,6 +72,14 @@ export class CustomTypeError extends Error {
   }
 }
 
+/** A change refused because open tasks have the type (removal, or what it hands back): its message names them. */
+export class CustomTypeInUseError extends CustomTypeError {
+  constructor(message: string) {
+    super(message);
+    this.name = "CustomTypeInUseError";
+  }
+}
+
 /** A name that names no custom type. */
 export class UnknownCustomTypeError extends CustomTypeError {
   constructor(name: string) {
@@ -81,6 +89,8 @@ export class UnknownCustomTypeError extends CustomTypeError {
 }
 
 const NAME = /^[a-z][a-z0-9-]*$/;
+/** The name the page's form that adds a type takes its address from (`/types/new`): no type has it. */
+const RESERVED_NAME = "new";
 
 /**
  * Checks a new type's name: lower-case letters, digits and dashes, starting with a letter,
@@ -91,6 +101,7 @@ function checkName(name: string): string {
   if (Object.hasOwn(RENAMED_TYPES, name)) {
     throw new CustomTypeError(`"${name}" is an old name of the built-in type "${RENAMED_TYPES[name]}": choose another name.`);
   }
+  if (name === RESERVED_NAME) throw new CustomTypeError(`"${name}" is kept for the page's form that adds a type: choose another name.`);
   if (name.length > MAX_TYPE_NAME) throw new CustomTypeError(`A type's name is at most ${MAX_TYPE_NAME} characters.`);
   if (!NAME.test(name)) {
     throw new CustomTypeError(`"${name}" is not a type's name: use lower-case letters, digits and dashes, starting with a letter.`);
@@ -247,7 +258,7 @@ export function editCustomType(db: DatabaseSync, name: string, change: CustomTyp
   if (handsBack !== old.handsBack || docTitle !== old.docTitle) {
     const started = openTasksOf(db, name, { started: true });
     if (started.length > 0) {
-      throw new CustomTypeError(
+      throw new CustomTypeInUseError(
         `What "${name}" hands back cannot change: open tasks of it have started (${started.join(", ")}). Change it once they are closed.`,
       );
     }
@@ -274,7 +285,7 @@ export function removeCustomType(db: DatabaseSync, name: string): void {
   existing(db, name, "removed");
   const open = openTasksOf(db, name);
   if (open.length > 0) {
-    throw new CustomTypeError(`The type "${name}" cannot be removed: open tasks have it (${open.join(", ")}). Close them first.`);
+    throw new CustomTypeInUseError(`The type "${name}" cannot be removed: open tasks have it (${open.join(", ")}). Close them first.`);
   }
   db.prepare("DELETE FROM custom_types WHERE name = ?").run(name);
 }

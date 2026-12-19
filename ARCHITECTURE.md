@@ -31,7 +31,7 @@ Core owns:
 - The old paths and their move (`src/core/old-store.ts`): which are in use, the warning of `attn status`, and `attn move-store`, refused while a daemon runs or a task has a worktree in the old home.
 - The types a task can have (`src/core/task-types.ts`: each one's name, routine, deliverable and kind of worktree).
 - The developer's own types of task (`src/core/custom-types.ts`, ADR 0016): the table `custom_types`, one row each (name, icon, summary, hand-back, doc title, opening text, phases as JSON), and their rules and limits, there and nowhere else.
-  Only the CLI writes them (`attn type …`); no agent tool reaches them.
+  The CLI (`attn type …`) and the page's Types screen write them, through the same functions; no agent tool reaches them.
   What a task's type decides, built in or custom (its hand-back and its kind of worktree), is read through `typeRules` there, by the core's type check, hand-back check and `pull_request` refusal and by the daemon's choice of worktree.
   `listTypes`, `typeNames` and `typeLabelFor` there are the one list of every type, built in then custom, that `GET /api/types`, the CLI's lists, help and refusals and the agent tools' descriptions read from the store each time (no restart).
   The guards of decision 6 are there too: a type with open tasks is not removed, and what it hands back does not change while an open task of it has started; `reopenTask` refuses a task whose custom type is gone (decision 6a).
@@ -245,6 +245,7 @@ Its actions are `POST`s to the API:
 - adding, renaming, archiving, restoring and deleting a project
 - setting and resetting a user setting (`POST /api/settings`, `POST /api/settings/reset`), as a task page's order button does for `page.conversation-order`
 - setting and resetting any setting at a level from the Settings screen, through the same two routes
+- adding, changing and removing a custom type (`POST /api/types`, `PATCH` and `DELETE /api/types/<name>`, keyed like every `/api` route), and reading one with the instructions its agent gets (`GET /api/types/<name>`, from `previewInstructions` in `src/daemon/instructions.ts`, which `type show --instructions` calls too)
 
 Every screen but the one of a browser without the page's key sits beside a sidebar (`web/src/App.tsx`): the screens, the projects (each opening the board on it, from `GET /api/projects` and the asks' count per project) and the connection mark, collapsed or not as the browser keeps it in `localStorage` (`attn.nav`).
 
@@ -265,6 +266,7 @@ Its screens:
 - Docs (`/docs?project=<name>`, a project's docs in two groups, its own (grouped by folder) and its tasks', a task doc linking to its task; a doc at `/docs/<number>`, written at `/docs/new` and `/docs/<number>/edit`)
 - Projects (`/projects`, every project, active then archived, each with its actions)
 - Status (`/status`)
+- Types (`/types`: the built-in types read only and the developer's own; `/types/new` adds one and `/types/<name>` changes or removes it and shows the instructions its agent gets; the form shows the core's refusal as said and copies no rule)
 - Settings (`/settings`, the level in the address, `?repo=owner/repo` or `?project=name`; the options of that level in their groups, as `GET /api/settings` lists them, so an option added to the core shows with no change to the page)
 
 ## How they connect

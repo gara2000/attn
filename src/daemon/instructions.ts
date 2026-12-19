@@ -53,3 +53,15 @@ export function hasPlanStep(type: string): boolean {
   const known = taskType(type);
   return known !== undefined && ROUTINES[known.routine].steps.includes(PLAN);
 }
+
+/**
+ * The instructions an agent of the type named gets, as `type show <name> --instructions` and the
+ * page's Types screen show them: in a worktree, a type on a branch with its branch written as a
+ * placeholder. Undefined for a name no type has.
+ */
+export function previewInstructions(type: string, custom: CustomType | undefined): string | undefined {
+  const known = taskType(type);
+  if (custom === undefined && known === undefined) return undefined;
+  const onBranch = custom !== undefined ? custom.handsBack === "pull-request" : known!.worktree === "branch";
+  return agentInstructions(type, onBranch ? "attn/task-<id>" : null, true, custom);
+}

@@ -349,6 +349,9 @@ The icon is one emoji, 🧩 when none is given.
 The limits: a summary of 200 characters, an opening text of 10 000, a phase's title of 80 on one line and its text of 10 000.
 A type that hands back a doc needs `--doc-title`; one that hands back a pull request takes none, and a change to a pull request drops it.
 What breaks a rule is refused with the reason, and nothing is stored.
+The name `new` is refused too: `/types/new` is the page's form.
+The page does the same from its Types screen (`/types`, "Types" in the sidebar): the built-in types read only, your own with a form for the same fields, phases added, removed and moved up or down, a removal that asks first, and the instructions an agent of the type gets.
+A refusal is shown with its reason and nothing is saved.
 
 A task can have a type of yours, given to `task create --type` and `task edit --type` as a built-in one is:
 

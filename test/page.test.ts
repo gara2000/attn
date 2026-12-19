@@ -42,8 +42,9 @@ import {
   readyTask,
   FULL_PERMISSIONS_WARNING,
 } from "../src/core/index.js";
-import { removeCustomType } from "../src/core/custom-types.js";
+import { customType, customTypes, removeCustomType } from "../src/core/custom-types.js";
 import { addReviewer } from "./custom-type-samples.js";
+import { previewInstructions } from "../src/daemon/instructions.js";
 import * as core from "../src/core/index.js";
 import { answerQuestion, TWO_DECISIONS } from "./asks.js";
 import { DEFAULT_PAGE_PORT, PagePortError, pagePortFrom } from "../src/daemon/control.js";
@@ -667,6 +668,7 @@ describe("page listener", () => {
         "/api/settings",
         "/api/repositories",
         "/api/types",
+        "/api/types/reviewer",
         "/api/projects",
         "/api/tasks",
         "/api/tasks/1",
@@ -1983,6 +1985,74 @@ describe("the actions' API", () => {
           { name: "lead", icon: "🧑‍✈️", handsBack: "a doc titled Brief", summary: null, custom: false },
         ],
       });
+    });
+
+    it("reads, adds, changes and removes a custom type as `attn type` does, with the core's refusals as they are said", async () => {
+      const url = await serve();
+      const send = async (method: string, path: string, body?: unknown) => {
+        const response = await fetch(`${url}${path}`, {
+          method,
+          headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
+          ...(body !== undefined && { body: JSON.stringify(body) }),
+        });
+        return { status: response.status, body: await response.json() };
+      };
+      const definition = {
+        name: "writer",
+        summary: "Writes a draft",
+        handsBack: "doc",
+        docTitle: "Draft",
+        phases: [{ title: "Write", text: "Write it.\n" }],
+      };
+      const added = await send("POST", "/api/types", definition);
+      expect(added.status).toBe(201);
+      expect(added.body).toMatchObject({ name: "writer", icon: "🧩", handsBack: "doc", docTitle: "Draft", opening: "" });
+      // The text an agent gets is the one `type show --instructions` prints: one function.
+      const stored = withDb((db) => customType(db, "writer"));
+      expect(added.body.instructions).toBe(previewInstructions("writer", stored));
+      expect((await send("GET", "/api/types/writer")).body).toEqual(added.body);
+      expect((await get(`${url}/api/types`)).body.at(-1)).toMatchObject({ name: "writer", custom: true });
+
+      for (const [name, why] of [
+        ["new", `"new" is kept for the page's form that adds a type`],
+        ["builder", `"builder" is built into attn`],
+        ["writer", `A type named "writer" already exists.`],
+      ] as const) {
+        expect(await send("POST", "/api/types", { ...definition, name })).toEqual({ status: 400, body: { error: expect.stringContaining(why) } });
+      }
+      expect((await send("POST", "/api/types", { ...definition, name: "empty", phases: [] })).body.error).toBe("A type needs one phase at least.");
+      expect((await send("POST", "/api/types", { name: "x" })).status).toBe(400);
+      expect(withDb((db) => customTypes(db).map((t) => t.name))).toEqual(["writer"]);
+
+      const changed = await send("PATCH", "/api/types/writer", { summary: "Drafts", phases: [{ title: "B", text: "b" }, { title: "A", text: "a" }] });
+      expect(changed.body).toMatchObject({ summary: "Drafts", phases: [{ title: "B", text: "b" }, { title: "A", text: "a" }] });
+      expect((await send("PATCH", "/api/types/nosuch", { summary: "x" })).status).toBe(404);
+      expect((await send("GET", "/api/types/builder")).status).toBe(404);
+
+      withDb((db) => createTask(db, "x", work, "writer"));
+      const open = await send("DELETE", "/api/types/writer");
+      expect(open.status).toBe(409);
+      expect(open.body.error).toContain("open tasks have it (default#1)");
+      expect(withDb((db) => customTypes(db))).toHaveLength(1);
+      withDb((db) => db.exec("UPDATE tasks SET state = 'dropped'"));
+      expect(await send("DELETE", "/api/types/writer")).toEqual({ status: 200, body: { removed: "writer" } });
+      expect(withDb((db) => customTypes(db))).toEqual([]);
+    });
+
+    it("answers the routes that write a type only with the page's key, a JSON body and the page's origin", async () => {
+      const url = await serve();
+      const host = new URL(url).host;
+      withDb((db) => addReviewer(db));
+      for (const method of ["POST", "PATCH", "DELETE"]) {
+        const path = method === "POST" ? "/api/types" : "/api/types/reviewer";
+        const keyless = await send(`${url}${path}`, { method, keyless: true, headers: { Host: host, "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: "{}" });
+        expect(keyless.status, method).toBe(401);
+        const text = await send(`${url}${path}`, { method, headers: { Host: host, "Content-Type": "text/plain", "Sec-Fetch-Site": "same-origin" }, body: "{}" });
+        expect(text.status, method).toBe(415);
+        const cross = await send(`${url}${path}`, { method, headers: { Host: host, "Content-Type": "application/json", "Sec-Fetch-Site": "cross-site" }, body: "{}" });
+        expect(cross.status, method).toBe(403);
+      }
+      expect(withDb((db) => customTypes(db).map((t) => t.name))).toEqual(["reviewer"]);
     });
 
     it("lists the custom types after the built-in ones, marked, and one added while it serves at once", async () => {
