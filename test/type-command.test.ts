@@ -249,3 +249,22 @@ describe("a custom type on a task (slice B, task 300)", () => {
     expect(attn("task", "reopen", "1").code).toBe(0);
   });
 });
+
+describe("custom types wherever a type is listed (slice C)", () => {
+  it("shows the icon and name in task list and task show, and names the type in the refusal and the help", () => {
+    expect(attn(...ADD_REVIEWER).code).toBe(0);
+    expect(attn("task", "create", "--type", "reviewer", "--title", "Review X", "Look").code).toBe(0);
+    expect(attn("task", "list").out).toContain("[\u{1F50E} reviewer] ");
+    expect(attn("task", "show", "1").out).toContain("Type: \u{1F50E} reviewer\n");
+    const refused = attn("task", "create", "--type", "nosuch", "x");
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("The types are: builder, fixer, investigator, designer, lead, reviewer.");
+    expect(attn("task", "create", "x").err).toContain("lead, reviewer.");
+    expect(attn("--help").out).toContain("(builder, fixer, investigator, designer, lead, reviewer; builder");
+    // Removed, the type is gone from the help, and a closed task shows its name alone.
+    expect(attn("task", "close", "1").code).toBe(0);
+    expect(attn("type", "remove", "reviewer").code).toBe(0);
+    expect(attn("--help").out).toContain("(builder, fixer, investigator, designer, lead; builder");
+    expect(attn("task", "show", "1").out).toContain("Type: reviewer\n");
+  });
+});

@@ -359,6 +359,12 @@ attn type remove reviewer                       # refused: open tasks have it (d
 attn task reopen 7                              # once closed and the type removed: refused, add the type again first
 ```
 
+A type of yours is offered wherever a built-in one is.
+The New task form lists it with its summary and what it hands back, its badge shows its icon on the board and on the task's page, and the board's Type filter lists it.
+`task list` and `task show` show its icon and name, and `--help` and the refusal of an unknown type name it.
+Agents see it in the `type` argument of `create_task`, `file_triage` and `edit_task`, with its summary and what it hands back, and a lead may give it to a slice.
+A type added while attn runs is offered by the page after a reload, and to the agents started after it.
+
 Its agent gets attn's base instruction, then attn's opening (where it works), your opening text, step 1 reading the repository's rules, your phases in order, each a numbered step under its title, and the steps of its hand-back.
 Your text goes in as you wrote it: only its ends are trimmed and a phase's further lines indented under its step.
 A type that hands back a pull request works on the branch `attn/task-<id>` in a git repository, opens and registers its pull request, makes it green and hands back, as a builder does, without the builder's plan step (`plan.approval` does not act on it).

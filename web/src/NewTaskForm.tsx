@@ -153,7 +153,7 @@ export function NewTaskForm(props: {
             </option>
             {types.map((t) => (
               <option key={t.name} value={t.name}>
-                {t.icon} {t.name} (hands back {t.handsBack})
+                {t.icon} {t.name}{t.summary ? `: ${t.summary}` : ""} (hands back {t.handsBack})
               </option>
             ))}
           </select>
