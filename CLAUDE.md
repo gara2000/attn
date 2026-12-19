@@ -98,6 +98,9 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   What a type decides for a task, built in or custom (its hand-back, its kind of worktree), is read through `typeRules` there, never `taskType` alone.
   A custom type's agent text is `customRoutine` in `src/daemon/instructions/routines/custom.ts`, around the developer's text put in as it is (ends trimmed, a phase's further lines indented); `test/fixtures/instructions/custom-doc-routine.txt` and `custom-pull-request-routine.txt` pin it for the types of `test/custom-type-samples.ts`.
   The daemon reads the type from the store at every launch and passes it to `agentInstructions`.
+  Every list of types (`GET /api/types`, `type list`, the help and refusals naming the types, `task list` and `task show`'s label) reads `listTypes`, `typeNames` or `typeLabelFor` in `src/core/custom-types.ts`, never `TASK_TYPES` alone.
+  The agent tools' descriptions of `type` (`typeArgumentDescription`, `createTaskDescription`, `fileTriageDescription`, `editTaskDescription` in `src/daemon/endpoint.ts`) take the store and are built in `buildServer`, so a type added meanwhile is named for the agents started after it.
+  The instruction text of built-in types lists only built-in slice types (`SLICE_TYPES`).
 - A task's directory changes with `task edit <task-id> --dir <path>` (and the ✎ beside Directory on its page) while no agent has worked on it: in the Backlog, or Ready and never started (`TaskDirFixedError` in `src/core/index.ts`).
 - A Done or Dropped task is brought back with `task reopen <task-id>` (`reopenTask` in `src/core/index.ts`, which returns the dependents held again).
   Its `tasks.reopened_at` makes `tasksClosableByMerge` count only the pull requests registered after it.

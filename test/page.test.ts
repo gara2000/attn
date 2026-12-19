@@ -1976,13 +1976,27 @@ describe("the actions' API", () => {
     it("lists the types on GET /api/types", async () => {
       const url = await serve();
       expect(await get(`${url}/api/types`)).toEqual({ status: 200, body: [
-          { name: "builder", icon: "👷", handsBack: "a pull request" },
-          { name: "fixer", icon: "🧑‍🚒", handsBack: "a pull request" },
-          { name: "investigator", icon: "🕵️", handsBack: "a doc titled Findings" },
-          { name: "designer", icon: "🧙", handsBack: "a doc titled Decision (or one whose title starts with ADR)" },
-          { name: "lead", icon: "🧑‍✈️", handsBack: "a doc titled Brief" },
+          { name: "builder", icon: "👷", handsBack: "a pull request", summary: null, custom: false },
+          { name: "fixer", icon: "🧑‍🚒", handsBack: "a pull request", summary: null, custom: false },
+          { name: "investigator", icon: "🕵️", handsBack: "a doc titled Findings", summary: null, custom: false },
+          { name: "designer", icon: "🧙", handsBack: "a doc titled Decision (or one whose title starts with ADR)", summary: null, custom: false },
+          { name: "lead", icon: "🧑‍✈️", handsBack: "a doc titled Brief", summary: null, custom: false },
         ],
       });
+    });
+
+    it("lists the custom types after the built-in ones, marked, and one added while it serves at once", async () => {
+      const url = await serve();
+      expect((await get(`${url}/api/types`)).body).toHaveLength(5);
+      const db = openDatabase();
+      addReviewer(db);
+      db.close();
+      const types = (await get(`${url}/api/types`)).body;
+      expect(types).toHaveLength(6);
+      expect(types[5]).toEqual({ name: "reviewer", icon: "🔎", handsBack: "a doc titled Review", summary: "Reviews a pull request", custom: true });
+      // A task of it is created like any other.
+      expect((await post(`${url}/api/tasks`, { description: "look", dir: work, type: "reviewer" })).status).toBe(200);
+      expect((await get(`${url}/api/tasks/1`)).body.type).toBe("reviewer");
     });
 
     it("creates a typed task, shows the type on its card and page, and changes it until it starts", async () => {

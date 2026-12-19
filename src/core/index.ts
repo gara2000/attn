@@ -12,7 +12,7 @@ import { versionString } from "../version.js";
 import { checkDecisions, composeAnswer, PicksError, type Decision, type Picks } from "./decisions.js";
 import { ADR_PREFIX, BRIEF_DOC, DECISION_DOC, deliverableName, FINDINGS_DOC, isLead, LEAD_TYPES, RENAMED_TYPES, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
 import type { MergeMethod } from "./settings.js";
-import { customType, handsBackName, typeRules, type TypeRules } from "./custom-types.js";
+import { customType, handsBackName, typeNames, typeRules, type TypeRules } from "./custom-types.js";
 
 export * from "./decisions.js";
 export * from "./task-types.js";
@@ -917,32 +917,32 @@ export class EmptyDescriptionError extends Error {
 }
 
 export class UnknownTaskTypeError extends Error {
-  constructor(name: string, why = "is not a type of task") {
-    super(`"${name}" ${why}. The types are: ${TASK_TYPES.map((t) => t.name).join(", ")}.`);
+  constructor(name: string, names: readonly string[], why = "is not a type of task") {
+    super(`"${name}" ${why}. The types are: ${names.join(", ")}.`);
     this.name = "UnknownTaskTypeError";
   }
 }
 
 /** An old name of a type (RENAMED_TYPES), refused with its new name: there is no alias. */
 export class RenamedTaskTypeError extends UnknownTaskTypeError {
-  constructor(name: string, renamed: string) {
-    super(name, `is no longer a type of task: it was renamed "${renamed}"`);
+  constructor(name: string, names: readonly string[], renamed: string) {
+    super(name, names, `is no longer a type of task: it was renamed "${renamed}"`);
     this.name = "RenamedTaskTypeError";
   }
 }
 
 export class TypeNeedsRepositoryError extends Error {
-  constructor(type: string, dir: string) {
+  constructor(type: string, dir: string, detached: readonly string[]) {
     super(
-      `A ${type} task works in a git worktree on its own branch, and ${dir} is not in a git repository. Create it in a directory of a repository, or give it a type that works without a branch (${TASK_TYPES.filter((t) => t.worktree === "detached").map((t) => t.name).join(", ")}).`,
+      `A ${type} task works in a git worktree on its own branch, and ${dir} is not in a git repository. Create it in a directory of a repository, or give it a type that works without a branch (${detached.join(", ")}).`,
     );
     this.name = "TypeNeedsRepositoryError";
   }
 }
 
 export class TaskTypeRequiredError extends Error {
-  constructor() {
-    super(`A task needs a type. The types are: ${TASK_TYPES.map((t) => t.name).join(", ")}.`);
+  constructor(names: readonly string[]) {
+    super(`A task needs a type. The types are: ${names.join(", ")}.`);
     this.name = "TaskTypeRequiredError";
   }
 }
@@ -994,15 +994,16 @@ export function inGitRepository(dir: string): boolean {
 // developer's (ADR 0016), and a type that works on a branch needs `dir` to be in a git
 // repository.
 function checkType(db: DatabaseSync, type: string | null | undefined, dir: string | null): string {
-  if (type === undefined || type === null || type.trim() === "") throw new TaskTypeRequiredError();
+  if (type === undefined || type === null || type.trim() === "") throw new TaskTypeRequiredError(typeNames(db));
   const known = typeRules(db, type.trim());
   if (known === undefined) {
     const renamed = Object.hasOwn(RENAMED_TYPES, type.trim()) ? RENAMED_TYPES[type.trim()] : undefined;
-    if (renamed !== undefined) throw new RenamedTaskTypeError(type.trim(), renamed);
-    throw new UnknownTaskTypeError(type.trim());
+    if (renamed !== undefined) throw new RenamedTaskTypeError(type.trim(), typeNames(db), renamed);
+    throw new UnknownTaskTypeError(type.trim(), typeNames(db));
   }
   if (known.worktree === "branch" && (dir === null || !inGitRepository(dir))) {
-    throw new TypeNeedsRepositoryError(known.name, dir ?? process.cwd());
+    const detached = typeNames(db).filter((n) => typeRules(db, n)?.worktree === "detached");
+    throw new TypeNeedsRepositoryError(known.name, dir ?? process.cwd(), detached);
   }
   return known.name;
 }

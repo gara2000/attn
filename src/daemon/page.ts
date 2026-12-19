@@ -145,8 +145,6 @@ import {
   type Situation,
   type TaskState,
   type TaskRef,
-  TASK_TYPES,
-  deliverableName,
   TaskTypeFixedError,
   TaskDirFixedError,
   dirChangeable,
@@ -180,6 +178,7 @@ import {
   type SettingPlace,
   type SettingValue,
 } from "../core/index.js";
+import { listTypes } from "../core/custom-types.js";
 
 // The page listener: the web page's files, its JSON API under /api, and the event
 // stream that tells the page to fetch again. Separate from the agent tool endpoint.
@@ -314,6 +313,10 @@ export interface TaskTypeSummary {
   icon: string;
   /** What the type's agent must hand back, in words: "a pull request". */
   handsBack: string;
+  /** What the type is for, in one line: a custom type's; null for a built-in type. */
+  summary?: string | null;
+  /** Whether it is one of the developer's own (ADR 0016) and not built into attn. */
+  custom?: boolean;
 }
 
 /** One entry of `GET /api/projects`: an active project, as the board offers it. */
@@ -1260,7 +1263,7 @@ export function pageApp(
 
   // The types a task can have, in the order they are offered.
   app.get("/api/types", (c) =>
-    c.json(TASK_TYPES.map((t) => ({ name: t.name, icon: t.icon, handsBack: deliverableName(t.handsBack) })) satisfies TaskTypeSummary[]),
+    c.json(listTypes(db).map((t) => ({ name: t.name, icon: t.icon, handsBack: t.handsBack, summary: t.summary, custom: t.custom })) satisfies TaskTypeSummary[]),
   );
 
   // Active projects, in the order they were created; `?all=1` adds the archived ones, each with when it was archived.

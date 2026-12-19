@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
+import { addReleaser, addReviewer } from "./custom-type-samples.js";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,7 +48,7 @@ import {
   ATTACHMENTS_DESCRIPTION,
   NO_PLACE_FOR_ATTACHMENTS,
   createTaskDescription,
-  EDIT_TASK_DESCRIPTION,
+  editTaskDescription,
   READY_TASK_DESCRIPTION,
   CLOSE_TASK_DESCRIPTION,
   ONLY_WHEN_ASKED,
@@ -56,10 +57,10 @@ import {
   TASK_LIST_DESCRIPTION,
   TASK_READ_DESCRIPTION,
   noTasksReply,
-  FILE_TRIAGE_DESCRIPTION,
+  fileTriageDescription,
   MODEL_ARGUMENT_DESCRIPTION,
   TITLE_ARGUMENT_DESCRIPTION,
-  TYPE_ARGUMENT_DESCRIPTION,
+  typeArgumentDescription,
   MODEL_CHOICE,
   TRIAGE_LIST_DESCRIPTION,
   TRIAGE_READ_DESCRIPTION,
@@ -234,7 +235,7 @@ describe("tool endpoint", () => {
     expect(tools[14]!.inputSchema.required).toEqual(["task"]);
     expect(tools[14]!.inputSchema.additionalProperties).toBe(false);
     // edit_task's task is the task to change, not the caller, which the token says.
-    expect(tools[12]!.description).toBe(EDIT_TASK_DESCRIPTION);
+    expect(tools[12]!.description).toBe(editTaskDescription(db));
     expect(Object.keys(tools[12]!.inputSchema.properties ?? {})).toEqual(["task", "description", "title", "model", "type", "depends_on", "priority"]);
     expect(tools[12]!.inputSchema.required).toEqual(["task"]);
     expect(tools[12]!.inputSchema.additionalProperties).toBe(false);
@@ -257,14 +258,14 @@ describe("tool endpoint", () => {
     expect(tools[7]!.description).toBe(TRIAGE_LIST_DESCRIPTION);
     expect(Object.keys(tools[7]!.inputSchema.properties ?? {})).toEqual([]);
     expect(tools[7]!.inputSchema.additionalProperties).toBe(false);
-    expect(tools[6]!.description).toBe(FILE_TRIAGE_DESCRIPTION);
+    expect(tools[6]!.description).toBe(fileTriageDescription(db));
     expect(Object.keys(tools[6]!.inputSchema.properties ?? {})).toEqual(["title", "description", "type", "model", "priority", "confirm"]);
     expect(tools[6]!.inputSchema.properties!.title).toMatchObject({ type: "string", description: TITLE_ARGUMENT_DESCRIPTION });
     expect(tools[6]!.inputSchema.properties!.model).toMatchObject({ type: "string", description: MODEL_ARGUMENT_DESCRIPTION });
     // Both tools ask the agent to choose the new task's model rather than keep the default.
     // Both take a type, required: there is no task without one.
     for (const t of [tools[5]!, tools[6]!]) {
-      expect(t.inputSchema.properties!.type).toMatchObject({ type: "string", description: TYPE_ARGUMENT_DESCRIPTION });
+      expect(t.inputSchema.properties!.type).toMatchObject({ type: "string", description: typeArgumentDescription(db) });
     }
     for (const t of [tools[5]!, tools[6]!]) {
       expect(t.description).toContain(MODEL_CHOICE);
@@ -272,7 +273,7 @@ describe("tool endpoint", () => {
     }
     expect(tools[6]!.inputSchema.required).toEqual(["title", "description", "type"]);
     expect(tools[6]!.inputSchema.additionalProperties).toBe(false);
-    expect(tools[5]!.description).toBe(createTaskDescription(id));
+    expect(tools[5]!.description).toBe(createTaskDescription(db, id));
     expect(Object.keys(tools[5]!.inputSchema.properties ?? {})).toEqual(["title", "description", "project", "dir", "model", "depends_on", "type", "priority"]);
     expect(tools[5]!.inputSchema.properties!.title).toMatchObject({ type: "string", description: TITLE_ARGUMENT_DESCRIPTION });
     expect(tools[5]!.inputSchema.properties!.model).toMatchObject({ type: "string", description: MODEL_ARGUMENT_DESCRIPTION });
@@ -1329,10 +1330,10 @@ describe("tool endpoint", () => {
         expect(description).toContain(ONLY_WHEN_ASKED);
         expect(description).toMatch(/never this task itself|this task itself: hand it back with ask/);
       }
-      expect(createTaskDescription(1)).toMatch(/by you with ready_task when the developer asked for it/);
-      expect(FILE_TRIAGE_DESCRIPTION).toMatch(/by you with ready_task when the developer asked for it/);
-      expect(createTaskDescription(1)).not.toMatch(/until the developer makes it ready/);
-      expect(FILE_TRIAGE_DESCRIPTION).not.toMatch(/until the developer makes it ready/);
+      expect(createTaskDescription(db, 1)).toMatch(/by you with ready_task when the developer asked for it/);
+      expect(fileTriageDescription(db)).toMatch(/by you with ready_task when the developer asked for it/);
+      expect(createTaskDescription(db, 1)).not.toMatch(/until the developer makes it ready/);
+      expect(fileTriageDescription(db)).not.toMatch(/until the developer makes it ready/);
     });
 
     it("make a Backlog task of the caller's project Ready, saying when it is held", async () => {
@@ -1940,5 +1941,59 @@ describe("tool endpoint", () => {
       );
       await client.close();
     });
+  });
+});
+
+describe("custom types in the agent tools (ADR 0016)", () => {
+  const call = (client: Client, name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
+  const description = async (client: Client, tool: string) => (await client.listTools()).tools.find((t) => t.name === tool)!;
+
+  it("names each custom type with its summary and what it hands back in the type argument and the tools' descriptions", async () => {
+    addReviewer(db);
+    addReleaser(db);
+    const client = await connect(endpoint.issueToken(doingTask("x")));
+    for (const tool of ["create_task", "file_triage"]) {
+      const t = await description(client, tool);
+      const type = (t.inputSchema.properties!.type as { description: string }).description;
+      expect(type).toContain("builder, fixer, investigator, designer, lead, releaser, reviewer");
+      expect(type).toContain("reviewer: Reviews a pull request (hands back a doc titled Review)");
+      expect(type).toContain("releaser: Prepares a release (hands back a pull request)");
+      expect(t.description).toContain("reviewer: Reviews a pull request (hands back a doc titled Review)");
+    }
+    const edit = await description(client, "edit_task");
+    expect(edit.description).toContain("reviewer: Reviews a pull request (hands back a doc titled Review)");
+    await client.close();
+  });
+
+  it("offers a type added while the daemon runs to the agents started after it, with no restart", async () => {
+    const id = doingTask("x");
+    const before = await connect(endpoint.issueToken(id));
+    expect((await description(before, "create_task")).description).not.toContain("reviewer");
+    await before.close();
+    addReviewer(db);
+    const after = await connect(endpoint.issueToken(id));
+    expect((await description(after, "create_task")).description).toContain("reviewer: Reviews a pull request");
+    await after.close();
+  });
+
+  it("accepts a custom type in create_task from a lead (its slice), file_triage and edit_task", async () => {
+    mkdirSync(join(home, "repo"));
+    execFileSync("git", ["init", "-q", join(home, "repo")]);
+    addReviewer(db);
+    addReleaser(db);
+    createTask(db, "lead", join(home, "repo"), "lead", undefined, "ready");
+    const lead = claimNextReadyTask(db)!.id;
+    const client = await connect(endpoint.issueToken(lead));
+    expect(text(await call(client, "create_task", { type: "reviewer", title: "Review it", description: "d" }))).toContain("Created");
+    expect(getTask(db, 2)).toMatchObject({ type: "reviewer", createdBy: lead });
+    expect(text(await call(client, "file_triage", { type: "releaser", title: "Release", description: "a unique release problem zzz" }))).toContain("Filed triage task");
+    expect(getTask(db, 3)).toMatchObject({ type: "releaser", triage: true });
+    expect(text(await call(client, "edit_task", { task: 2, type: "releaser" }))).not.toMatch(/not a type/);
+    expect(getTask(db, 2).type).toBe("releaser");
+    // An unknown type is refused naming the custom ones too.
+    const bad = await call(client, "create_task", { type: "nosuch", title: "t", description: "d" });
+    expect(bad.isError).toBe(true);
+    expect(text(bad)).toContain("releaser, reviewer");
+    await client.close();
   });
 });

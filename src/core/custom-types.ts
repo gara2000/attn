@@ -9,7 +9,7 @@
 
 import type { DatabaseSync } from "node:sqlite";
 import { checkDocTitle } from "./index.js";
-import { deliverableName, RENAMED_TYPES, taskType, type Deliverable, type WorktreeKind } from "./task-types.js";
+import { deliverableName, RENAMED_TYPES, TASK_TYPES, taskType, typeLabel, type Deliverable, type WorktreeKind } from "./task-types.js";
 
 /** The longest name of a custom type, in characters. */
 export const MAX_TYPE_NAME = 30;
@@ -312,4 +312,34 @@ export function typeRules(db: DatabaseSync, name: string): TypeRules | undefined
 /** What a type's task hands back, in words. */
 export function handsBackName(rules: TypeRules): string {
   return typeof rules.handsBack === "string" ? deliverableName(rules.handsBack) : `a doc titled ${rules.handsBack.doc}`;
+}
+
+/** One type a task can have, built in or the developer's, as every list of types shows it. */
+export interface TypeEntry {
+  name: string;
+  icon: string;
+  /** What its task hands back, in words: "a pull request", "a doc titled Review". */
+  handsBack: string;
+  /** What it is for, in one line: a custom type's; a built-in type has none. */
+  summary: string | null;
+  custom: boolean;
+}
+
+/** Every type, the built-in ones in their order, then the developer's by name: the one list the page, the CLI and the agent tools share. */
+export function listTypes(db: DatabaseSync): TypeEntry[] {
+  return [
+    ...TASK_TYPES.map((t) => ({ name: t.name, icon: t.icon, handsBack: deliverableName(t.handsBack), summary: null, custom: false })),
+    ...customTypes(db).map((t) => ({ name: t.name, icon: t.icon, handsBack: customHandsBackText(t), summary: t.summary, custom: true })),
+  ];
+}
+
+/** The names of every type, built in then custom. */
+export function typeNames(db: DatabaseSync): string[] {
+  return listTypes(db).map((t) => t.name);
+}
+
+/** A type's name with its icon before it ("🔎 reviewer"); the name alone for a type no one has (a custom type removed). */
+export function typeLabelFor(db: DatabaseSync, name: string): string {
+  const custom = customType(db, name);
+  return custom === undefined ? typeLabel(name) : `${custom.icon} ${name}`;
 }

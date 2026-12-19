@@ -33,6 +33,7 @@ Core owns:
 - The developer's own types of task (`src/core/custom-types.ts`, ADR 0016): the table `custom_types`, one row each (name, icon, summary, hand-back, doc title, opening text, phases as JSON), and their rules and limits, there and nowhere else.
   Only the CLI writes them (`attn type …`); no agent tool reaches them.
   What a task's type decides, built in or custom (its hand-back and its kind of worktree), is read through `typeRules` there, by the core's type check, hand-back check and `pull_request` refusal and by the daemon's choice of worktree.
+  `listTypes`, `typeNames` and `typeLabelFor` there are the one list of every type, built in then custom, that `GET /api/types`, the CLI's lists, help and refusals and the agent tools' descriptions read from the store each time (no restart).
   The guards of decision 6 are there too: a type with open tasks is not removed, and what it hands back does not change while an open task of it has started; `reopenTask` refuses a task whose custom type is gone (decision 6a).
 - The check of a typed task's hand-back (a registered pull request, a task doc `Findings`, or a task doc `Decision` or titled `ADR…`) and of a pull request registered on a type that hands back none.
   A `lead`'s hand-back needs a task doc `Brief`.
