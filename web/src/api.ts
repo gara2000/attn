@@ -28,6 +28,9 @@ import type {
   RenameProjectRequest,
   ReadyRequest,
   RetryRequest,
+  ReopenRequest,
+  ReopenPreview,
+  TaskReopened,
   StatusResponse,
   UsageResponse,
   HoldResponse,
@@ -71,6 +74,7 @@ export type {
   UsageTotalsResponse,
   TaskCard,
   TaskChanged,
+  TaskReopened,
   TaskDetail,
   TaskDocSummary,
   TaskTypeSummary,
@@ -302,6 +306,14 @@ export const closeTask = (id: number, drop = false) =>
 /** Put a Failed task back to work, continuing its session, or starting over with `fresh`. */
 export const retryTask = (id: number, fresh = false) =>
   postJson<TaskChanged>(`/api/tasks/${id}/retry`, (fresh ? { fresh } : {}) satisfies RetryRequest);
+
+/** Bring a Done or Dropped task back; the answer names the tasks it holds again. */
+export const reopenTask = (id: number) => postJson<TaskReopened>(`/api/tasks/${id}/reopen`, {} satisfies ReopenRequest);
+
+/** The tasks reopening would hold again, read without changing anything. */
+export function reopenPreviewQuery(id: number) {
+  return { queryKey: ["reopen-preview", id], queryFn: () => getJson<ReopenPreview>(`/api/tasks/${id}/reopen-preview`) };
+}
 
 /** Move a task to another active project. */
 export const moveTask = (id: number, project: string) =>

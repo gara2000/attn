@@ -15,6 +15,7 @@ const TYPES = [
   { name: "fixer", icon: "🔧", handsBack: "a pull request" },
   { name: "investigator", icon: "🕵️", handsBack: "a doc" },
 ];
+const HELD_AGAIN = [{ id: 9, project: "demo", title: "Next step" }];
 let refuseNext: { status: number; error: string } | undefined;
 
 beforeEach(() => {
@@ -35,8 +36,10 @@ beforeEach(() => {
       const refusal = refuseNext;
       refuseNext = undefined;
       if (refusal !== undefined) return Response.json({ error: refusal.error }, { status: refusal.status });
+      if (path === "/api/tasks/7/reopen") return Response.json({ id: 7, project: "demo", state: "attention", heldAgain: HELD_AGAIN });
       return Response.json({ id: 7, project: "demo", state: "ready" });
     }
+    if (path === "/api/tasks/7/reopen-preview") return Response.json({ heldAgain: HELD_AGAIN });
     if (path === "/api/projects") return Response.json(projects);
     if (path === "/api/types") return Response.json(TYPES);
     return Response.json([]);
@@ -220,8 +223,8 @@ describe("RailActions", () => {
     ["doing", [], []],
     ["attention", [], ["Close as done", "Drop"]],
     ["failed", ["Retry"], ["Retry", "Retry from scratch", "Close as done", "Drop"]],
-    ["done", [], []],
-    ["dropped", [], []],
+    ["done", [], ["Reopen"]],
+    ["dropped", [], ["Reopen"]],
   ] as const)("in %s shows the filled %j, among %j", (state, next, all) => {
     renderRail(state);
     expect(filled()).toEqual(next);
@@ -249,6 +252,23 @@ describe("RailActions", () => {
       ["/api/tasks/7/retry", {}],
       ["/api/tasks/7/retry", { fresh: true }],
     ]);
+  });
+
+  it("reopens a closed task only after a confirmation naming the tasks held again, then says so once", async () => {
+    renderRail("done");
+    click("Reopen");
+    const confirm = await screen.findByRole("group", { name: "Confirm reopen" });
+    await waitFor(() => expect(within(confirm).getByText(/demo#9 Next step/)).toBeTruthy());
+    expect(posts).toEqual([]);
+    click("Yes, reopen");
+    const status = await screen.findByRole("status");
+    expect(posts.map((p) => [p.path, p.body])).toEqual([["/api/tasks/7/reopen", {}]]);
+    expect(status.textContent).toBe("Reopened demo#7. Held again until it is Done: demo#9 Next step.");
+  });
+
+  it("offers no Reopen on an open task", () => {
+    renderRail("attention");
+    expect(screen.queryByRole("button", { name: "Reopen" })).toBeNull();
   });
 
   it("confirms closing under the button pressed, the buttons staying in place", async () => {

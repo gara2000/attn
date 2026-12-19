@@ -103,6 +103,9 @@ import {
   TaskAlreadyInProjectError,
   TaskDoingError,
   TaskNotFailedError,
+  TaskNotClosedError,
+  reopenTask,
+  reopenPreview,
   TaskIsClosedError,
   tellTask,
   TaskNotInBacklogError,
@@ -757,6 +760,20 @@ export interface TaskChanged {
   state: TaskState;
 }
 
+/** The body of `POST /api/tasks/<number>/reopen`. */
+export const ReopenRequest = z.object({});
+export type ReopenRequest = z.infer<typeof ReopenRequest>;
+
+/** What reopening answers: the task as it is now, and the tasks it holds again (`reopenTask`). */
+export interface TaskReopened extends TaskChanged {
+  heldAgain: { id: number; project: string; title: string }[];
+}
+
+/** `GET /api/tasks/<number>/reopen-preview`: the tasks reopening would hold again, read without changing anything. */
+export interface ReopenPreview {
+  heldAgain: { id: number; project: string; title: string }[];
+}
+
 /** One entry of `GET /api/projects/<name>/docs`: a doc of the project (its own, or one of its tasks') as the Docs screen lists it. */
 export interface DocSummary {
   id: number;
@@ -1057,6 +1074,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof DocTitleTakenError ||
     err instanceof TaskNotInBacklogError ||
     err instanceof TaskNotFailedError ||
+    err instanceof TaskNotClosedError ||
     err instanceof TaskAlreadyInProjectError ||
     err instanceof ProjectArchivedError ||
     err instanceof ProjectExistsError ||
@@ -1576,6 +1594,33 @@ export function pageApp(
         return refused(err);
       }
     });
+
+  // Bring a Done or Dropped task back, as `attn task reopen` does, saying which tasks it holds again.
+  app.post("/api/tasks/:id/reopen", async (c) => {
+    if (!ReopenRequest.safeParse(await body(c)).success) return badBody();
+    const text = c.req.param("id");
+    const id = taskNumber(text);
+    if (id === undefined) return c.json({ error: `No such task: ${text}` } satisfies ErrorResponse, 404);
+    try {
+      const { task, heldAgain } = reopenTask(db, id);
+      const refs = heldAgain.map((r) => ({ id: r.id, project: r.project, title: r.title }));
+      return c.json({ id: task.id, project: task.project, state: task.state, heldAgain: refs } satisfies TaskReopened);
+    } catch (err) {
+      return refused(err);
+    }
+  });
+  // What reopening would hold again, for the page's confirm.
+  app.get("/api/tasks/:id/reopen-preview", (c) => {
+    const text = c.req.param("id");
+    const id = taskNumber(text);
+    if (id === undefined) return c.json({ error: `No such task: ${text}` } satisfies ErrorResponse, 404);
+    try {
+      const heldAgain = reopenPreview(db, id).map((r) => ({ id: r.id, project: r.project, title: r.title }));
+      return c.json({ heldAgain } satisfies ReopenPreview);
+    } catch (err) {
+      return refused(err);
+    }
+  });
 
   // Release a Backlog task, as `attn task ready` does.
   taskAction("ready", ReadyRequest, (id) => readyTask(db, id));

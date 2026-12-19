@@ -194,6 +194,19 @@ import { checkPrerequisites, line as checkLine, type Check } from "./daemon/prer
 import { env, ignoredOldVariables } from "./core/env.js";
 import { moveStore, MoveStoreRefusedError, oldPaths, oldPathsWarning } from "./core/old-store.js";
 import { confirmByTyping } from "./confirm.js";
+import {
+  addCustomType,
+  customHandsBackText,
+  customType,
+  customTypes,
+  CustomTypeError,
+  editCustomType,
+  removeCustomType,
+  type CustomType,
+  type CustomTypeChange,
+  type Phase,
+} from "./core/custom-types.js";
+import { deliverableName, taskType } from "./core/task-types.js";
 
 const WELCOME = `attn runs coding agents on your tasks and asks you only when it needs you.
   attn try       in a git repository: a first task, and the page it runs on
@@ -340,6 +353,18 @@ const USAGE = `Usage:
                                   Change a doc's title, its text, its folder
                                   (--no-folder: out of its folder), or several
   attn doc remove <doc-id>      Delete a doc
+  attn type add <name> [--instructions <file>] --phase "<title>" <file> [--phase "<title>" <file> …] --hands-back pull-request|doc [--doc-title "<title>"] --summary "<line>" [--icon <emoji>]
+                                  Define a type of task of your own: its opening
+                                  text and its phases, in the order given, each
+                                  read once from its file; it hands back a pull
+                                  request or a doc titled --doc-title
+  attn type list                List the types: the built-in ones, then yours
+  attn type show <name>         Show a type: its icon, summary, hand-back, and
+                                  its opening text and phases in full
+  attn type edit <name> [--instructions <file>] [--phase "<title>" <file> …] [--hands-back pull-request|doc] [--doc-title "<title>"] [--summary "<line>"] [--icon <emoji>]
+                                  Change what is given of a type of yours; the
+                                  phases given replace them all
+  attn type remove <name>       Delete a type of yours
   attn config list [--project <name>]
                                   Every option you can set for yourself (--project:
                                   for that project), with the value that acts
@@ -477,6 +502,13 @@ const MOVED: Record<string, string> = {
   asks: "ask list",
   answer: "task tell",
 };
+const TYPE_USAGE = `Usage:
+  attn type add <name> [--instructions <file>] --phase "<title>" <file> [--phase "<title>" <file> …] --hands-back pull-request|doc [--doc-title "<title>"] --summary "<line>" [--icon <emoji>]
+  attn type list
+  attn type show <name>
+  attn type edit <name> [--instructions <file>] [--phase "<title>" <file> …] [--hands-back pull-request|doc] [--doc-title "<title>"] [--summary "<line>"] [--icon <emoji>]
+  attn type remove <name>
+`;
 const PROJECT_USAGE = `Usage:
   attn project add <name>
   attn project list [--all]
@@ -495,6 +527,11 @@ For a list (permissions.hosts, permissions.read, permissions.write), set adds on
 entry to the level's list and unset <key> <entry> removes one.
 `;
 const STATS_USAGE = `Usage: attn stats [--days <n>] [--project <name>]\n`;
+
+/** The refusal of a command that opens the store when SWITCH_HOME is set without ATTN_HOME. */
+function oldHomeRefusal(): string {
+  return `SWITCH_HOME is no longer read: this command would use ${attnHome()} instead of ${process.env.SWITCH_HOME}; set ATTN_HOME to the same value (export ATTN_HOME=${shellWord(process.env.SWITCH_HOME!)}).\n`;
+}
 
 /** A length of time in its two largest units, down to seconds: `3 h 12 min`, `4 min`, `42 s`. */
 function duration(ms: number): string {
@@ -1115,6 +1152,14 @@ async function main(argv: string[]): Promise<number> {
     );
     return 1;
   }
+  // `type` parses its own options: `--phase` takes two values, which parseArgs cannot.
+  if (argv[0] === "type") {
+    if (oldHomeOnly) {
+      process.stderr.write(oldHomeRefusal());
+      return 1;
+    }
+    return typeCommand(argv.slice(1));
+  }
   let positionals: string[];
   let help: boolean;
   let all: boolean;
@@ -1267,9 +1312,7 @@ async function main(argv: string[]): Promise<number> {
     if (command === "doctor" || (command === "status" && all)) {
       process.stderr.write("SWITCH_HOME is ignored; use ATTN_HOME.\n");
     } else {
-      process.stderr.write(
-        `SWITCH_HOME is no longer read: this command would use ${attnHome()} instead of ${process.env.SWITCH_HOME}; set ATTN_HOME to the same value (export ATTN_HOME=${shellWord(process.env.SWITCH_HOME!)}).\n`,
-      );
+      process.stderr.write(oldHomeRefusal());
       return 1;
     }
   }
@@ -2582,4 +2625,145 @@ try {
   const said = err instanceof BackupFailedError || err instanceof SchemaStepRefusedError || err instanceof NewerStoreError;
   process.stderr.write(said ? `${message}\n` : `attn: ${message}\n`);
   process.exitCode = 1;
+}
+
+/** A text printed as it was given: a line break added only when it ends without one. */
+function verbatim(text: string): string {
+  return text.endsWith("\n") ? text : `${text}\n`;
+}
+
+/** What `type show` prints of a custom type: its heading, then its texts in full, each under a rule. */
+function customTypeText(type: CustomType): string {
+  const lines = [
+    `${type.icon} ${type.name}`,
+    `Summary: ${type.summary}`,
+    `Hands back: ${customHandsBackText(type)}`,
+    `Phases: ${type.phases.length}`,
+    ...(type.opening === "" ? ["Opening text: none"] : []),
+    `Added: ${localMinute(type.createdAt)}${type.updatedAt === type.createdAt ? "" : `, changed: ${localMinute(type.updatedAt)}`}`,
+  ];
+  let out = lines.map((l) => `${l}\n`).join("");
+  if (type.opening !== "") out += `\n${rule("Opening text")}\n${verbatim(type.opening)}`;
+  type.phases.forEach((phase, i) => {
+    out += `\n${rule(`Phase ${i + 1}: ${phase.title}`)}\n${verbatim(phase.text)}`;
+  });
+  return out;
+}
+
+/**
+ * `attn type add|list|show|edit|remove`: the developer's own types of task (ADR 0016).
+ * Its files are read once, here, and their text stored; the rules are the core's
+ * (src/core/custom-types.ts), which refuses with the reason and stores nothing.
+ */
+async function typeCommand(argv: string[]): Promise<number> {
+  const fail = (message: string) => {
+    process.stderr.write(message);
+    return 1;
+  };
+  // `--phase "<title>" <file>`, in the order given, taken out before the rest is parsed.
+  const phaseFiles: { title: string; file: string }[] = [];
+  const rest: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--phase") {
+      const title = argv[i + 1];
+      const file = argv[i + 2];
+      if (title === undefined || file === undefined) return fail(`--phase takes a title and a file: --phase "<title>" <file>\n${TYPE_USAGE}`);
+      phaseFiles.push({ title, file });
+      i += 2;
+    } else {
+      rest.push(argv[i]!);
+    }
+  }
+  let values: { instructions?: string; "hands-back"?: string; "doc-title"?: string; summary?: string; icon?: string; help?: boolean };
+  let positionals: string[];
+  try {
+    ({ values, positionals } = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: {
+        instructions: { type: "string" },
+        "hands-back": { type: "string" },
+        "doc-title": { type: "string" },
+        summary: { type: "string" },
+        icon: { type: "string" },
+        help: { type: "boolean", short: "h" },
+      },
+    }));
+  } catch (err) {
+    return fail(`${(err as Error).message}\n${TYPE_USAGE}`);
+  }
+  if (values.help === true) {
+    process.stdout.write(TYPE_USAGE);
+    return 0;
+  }
+  const [sub, ...names] = positionals;
+  const arity: Record<string, number> = { add: 1, list: 0, show: 1, edit: 1, remove: 1 };
+  if (sub === undefined || !Object.hasOwn(arity, sub) || names.length !== arity[sub]) return fail(TYPE_USAGE);
+  const defines = sub === "add" || sub === "edit";
+  const { help: _help, ...given } = values;
+  if (!defines && (phaseFiles.length > 0 || Object.values(given).some((v) => v !== undefined))) return fail(TYPE_USAGE);
+  const name = names[0]!;
+
+  // Every file is read before anything is stored: one that cannot be read refuses the whole command.
+  let opening: string | undefined;
+  if (values.instructions !== undefined) {
+    const read = await readSource(values.instructions);
+    if ("error" in read) return fail(`${read.error}\n`);
+    opening = read.text;
+  }
+  const phases: Phase[] = [];
+  for (const { title, file } of phaseFiles) {
+    const read = await readSource(file);
+    if ("error" in read) return fail(`${read.error}\n`);
+    phases.push({ title, text: read.text });
+  }
+  const definition: CustomTypeChange = {
+    icon: values.icon,
+    summary: values.summary,
+    handsBack: values["hands-back"],
+    docTitle: values["doc-title"],
+    opening,
+    phases: phaseFiles.length === 0 ? undefined : phases,
+  };
+
+  const db = openDatabase();
+  try {
+    if (sub === "add") {
+      if (definition.summary === undefined) return fail(`A type needs a summary: --summary "<line>".\n`);
+      if (definition.handsBack === undefined) return fail("A type needs what it hands back: --hands-back pull-request|doc.\n");
+      const type = addCustomType(db, name, { ...definition, summary: definition.summary, handsBack: definition.handsBack, phases });
+      process.stdout.write(`Added the type ${type.icon} ${type.name}.\n`);
+    } else if (sub === "edit") {
+      if (Object.values(definition).every((v) => v === undefined)) {
+        return fail("Nothing to change: give --icon, --summary, --hands-back, --doc-title, --instructions or --phase.\n");
+      }
+      const type = editCustomType(db, name, definition);
+      process.stdout.write(`Changed the type ${type.icon} ${type.name}.\n`);
+    } else if (sub === "remove") {
+      removeCustomType(db, name);
+      process.stdout.write(`Removed the type ${name}.\n`);
+    } else if (sub === "show") {
+      const builtIn = taskType(name);
+      if (builtIn !== undefined) {
+        process.stdout.write(`${builtIn.icon} ${builtIn.name}\nHands back: ${deliverableName(builtIn.handsBack)}\nBuilt into attn: its instructions are attn's own.\n`);
+        return 0;
+      }
+      const type = customType(db, name);
+      if (type === undefined) return fail(`There is no type named "${name}".\n`);
+      process.stdout.write(customTypeText(type));
+    } else {
+      const builtIn = TASK_TYPES.map((t) => ({ icon: t.icon, row: [t.name, deliverableName(t.handsBack), "built in"] }));
+      const custom = customTypes(db).map((t) => ({ icon: t.icon, row: [t.name, customHandsBackText(t), t.summary] }));
+      const all = [...builtIn, ...custom];
+      // The icon is put before the table: its length in code units is not its width.
+      const lines = table(all.map((t) => t.row)).split("\n");
+      process.stdout.write(all.map((t, i) => `${t.icon} ${lines[i]}\n`).join(""));
+    }
+    return 0;
+  } catch (err) {
+    if (err instanceof CustomTypeError) return fail(`${err.message}\n`);
+    throw err;
+  } finally {
+    db.close();
+  }
 }

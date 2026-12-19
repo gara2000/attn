@@ -325,6 +325,32 @@ A lead's is refused too.
 An agent that cannot deliver says why (the `ask` tool's `impossible`), and its reason is shown with the hand-back, `Handed back without a pull request: <why>`.
 Questions and plans are never refused.
 
+### Types of your own
+
+You can define types of task of your own, beside the five built in (ADR 0016).
+A type of yours has a name, an icon, a one-line summary, what it hands back (a pull request, or a doc whose title you choose), an optional opening text and one to twenty phases, each a title and a text, in the order of the options.
+Each text is read once from its file when the command runs and kept in attn's store; the file is never read again.
+No agent can create, change or remove a type.
+A task cannot have a type of yours yet: that comes next.
+
+```bash
+attn type add reviewer --instructions opening.txt --phase "Read the change" read.txt --phase "Write the review" write.txt --hands-back doc --doc-title Review --summary "Reviews a pull request" --icon 🔎
+                                     # Added the type 🔎 reviewer.
+attn type list                       # 👷 builder       a pull request       built in
+                                     # …
+                                     # 🔎 reviewer      a doc titled Review  Reviews a pull request
+attn type show reviewer              # its icon, summary and hand-back, then its opening text and each phase, numbered, in full
+attn type edit reviewer --summary "Reviews a change"     # only what is given changes; --phase options replace all the phases
+attn type remove reviewer            # Removed the type reviewer.
+attn type edit builder --summary x   # "builder" is built into attn: it cannot be changed.
+```
+
+A name is lower-case letters, digits and dashes, starting with a letter, at most 30 characters, and never a built-in type's name or an old one (`feature`, …); a type is never renamed.
+The icon is one emoji, 🧩 when none is given.
+The limits: a summary of 200 characters, an opening text of 10 000, a phase's title of 80 on one line and its text of 10 000.
+A type that hands back a doc needs `--doc-title`; one that hands back a pull request takes none, and a change to a pull request drops it.
+What breaks a rule is refused with the reason, and nothing is stored.
+
 A task's directory can be changed while no agent has worked on it, in the Backlog or Ready and never started:
 
 ```bash
@@ -568,6 +594,8 @@ Each card's **⋯** menu opens the task's actions in the card, one under the oth
   On the task page: two quiet buttons under the next step, Drop in red text, each confirming under itself.
 - **Retry** and **Retry from scratch** (Failed): `attn task retry [--fresh]`.
   On the task page: Retry is the filled button at the top of the rail, Retry from scratch a quiet one beside it.
+- **Reopen** (Done or Dropped, on the task page only): `attn task reopen`, after a confirmation that names the tasks it holds again; once done the page says so, and the task is back in Attention, Paused or the Backlog, with "Reopened by you" in its conversation.
+  It is the quiet button at the top of the rail.
 - **Move to project…** (any state, when another active project exists): `attn task move`, choosing the project.
   On the task page: the ✎ beside **Project** in the details.
 - **Change model…** (any open state: Backlog, Ready, Doing, Attention, Failed): `attn task edit --model`, typing the model's name; an emptied field goes back to the default.
