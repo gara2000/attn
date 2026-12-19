@@ -1,3 +1,4 @@
+import type { CustomType } from "../core/custom-types.js";
 import { taskType, type TaskType } from "../core/task-types.js";
 import { assembleRoutine, type Routine } from "./instructions/assemble.js";
 import { AGENT_INSTRUCTIONS } from "./instructions/base.js";
@@ -7,6 +8,7 @@ import { DESIGN_ROUTINE } from "./instructions/routines/design.js";
 import { INVESTIGATION_ROUTINE } from "./instructions/routines/investigation.js";
 import { LEAD_ROUTINE } from "./instructions/routines/lead.js";
 import { PLAN } from "./instructions/blocks/plan.js";
+import { customRoutine } from "./instructions/routines/custom.js";
 
 /** Each routine a type can name, by its key. */
 const ROUTINES: Record<TaskType["routine"], Routine> = {
@@ -23,11 +25,21 @@ const ROUTINES: Record<TaskType["routine"], Routine> = {
 // no branch gets it always, in a worktree (`worktree`) or in its directory. A name no
 // type has any more is taken as the code routine. The text itself lives in
 // instructions/: the base, the blocks, and one file per routine.
+// A custom type (ADR 0016), given as `custom` by a caller that read it from the store, gets
+// attn's frame around its own text (routines/custom.ts): a pull request type on its branch,
+// the base alone without one, as a built-in type on a branch; a doc type always.
 export function agentInstructions(
   type: string,
   branch: string | null,
   worktree: boolean = Boolean(branch),
+  custom?: CustomType,
 ): string {
+  if (custom !== undefined && custom.name === type && taskType(type) === undefined) {
+    if (custom.handsBack === "doc") {
+      return `${AGENT_INSTRUCTIONS}\n\n${assembleRoutine(customRoutine(custom), { worktree, branch: null })}`;
+    }
+    return branch ? `${AGENT_INSTRUCTIONS}\n\n${assembleRoutine(customRoutine(custom), branch)}` : AGENT_INSTRUCTIONS;
+  }
   const known = taskType(type);
   if (known?.worktree === "detached") {
     return `${AGENT_INSTRUCTIONS}\n\n${assembleRoutine(ROUTINES[known.routine], { worktree, branch: null })}`;

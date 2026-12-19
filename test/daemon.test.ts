@@ -47,7 +47,10 @@ import { firstLine } from "../src/daemon/notify.js";
 import { pageKey } from "./page-key.js";
 import { answerQuestion, askRows, TWO_DECISIONS } from "./asks.js";
 import { removeHome } from "./remove-home.js";
-import { agentInstructions } from "../src/daemon/instructions.js";
+import { agentInstructions, hasPlanStep } from "../src/daemon/instructions.js";
+import { customType, editCustomType } from "../src/core/custom-types.js";
+import { phaseBlock } from "../src/daemon/instructions/routines/custom.js";
+import { addReleaser, addReviewer, asStored, RELEASER, REVIEWER } from "./custom-type-samples.js";
 import { assembleRoutine, type Block, type Routine } from "../src/daemon/instructions/assemble.js";
 import { AGENT_INSTRUCTIONS } from "../src/daemon/instructions/base.js";
 import { BUGFIX_ROUTINE } from "../src/daemon/instructions/routines/bugfix.js";
@@ -662,6 +665,28 @@ describe("daemon resume", () => {
     expect(prompts()[2]!.text).toBe(`${resumePrompt("and now?", "later")}\n\n${lostPdfsLine(["spec.pdf"])}`);
     expect(prompts()[2]!.attachments).toBeUndefined();
     expect(lines.some((l) => l.includes('Task 1: could not copy the PDF "spec.pdf" (attachment 2) for its agent'))).toBe(true);
+  });
+
+  it("gives a custom type's task its type's text as it is at each run: an edit reaches the resume (ADR 0016, decision 6)", async () => {
+    runs({ ask: "first" }, { ask: "second" });
+    withDb((db) => {
+      addReviewer(db);
+      createTask(db, "review it", work, "reviewer", undefined, "ready");
+    });
+    await start();
+    await until(waitingOn(1, 1), "task 1 to wait on ask 1");
+    withDb((db) => {
+      editCustomType(db, "reviewer", { opening: "Review the tests first.", phases: [{ title: "Read the tests", text: "Read them." }] });
+    });
+    answer(1, "go on");
+    await until(waitingOn(1, 2), "task 1 to wait on ask 2");
+    const [first, second] = starts();
+    expect(arg(first!, "--append-system-prompt")).toContain("You review a pull request and change no code.");
+    const resumed = arg(second!, "--append-system-prompt");
+    expect(second!.args).toContain("--resume");
+    expect(resumed).toContain("\n\nReview the tests first.\n\n1. **Read the rules.**");
+    expect(resumed).toContain("\n2. **Read the tests.** Read them.\n3. **Hand it back.**");
+    expect(resumed).not.toContain("You review a pull request");
   });
 
   it("resumes the same session with the question and answer as the prompt", async () => {
@@ -1871,6 +1896,55 @@ describe("daemon and git worktrees", () => {
     expect(text).toContain("You are in the task's directory, which is the developer's own");
   });
 
+  it("starts a custom doc type's task in a worktree with no branch, with its type's text framed by attn (ADR 0016)", async () => {
+    repoWithRemote();
+    const branches = git(repo, "branch", "--list");
+    withDb((db) => {
+      addReviewer(db);
+      createTask(db, "review it", repo, "reviewer", undefined, "ready");
+    });
+    await start();
+    await until(settled(1), "task 1 to fail");
+    const worktree = worktreeOf(1);
+    expect(starts()[0]!.cwd).toBe(worktree);
+    expect(stateOf(1)).toMatchObject({ worktree, branch: null });
+    expect(git(worktree, "branch", "--show-current")).toBe("");
+    expect(git(repo, "branch", "--list")).toBe(branches);
+    const text = arg(starts()[0]!, "--append-system-prompt");
+    expect(text).toBe(readFileSync(join(import.meta.dirname, "fixtures", "instructions", "custom-doc-routine.txt"), "utf8"));
+  });
+
+  it("runs a custom doc type's task outside a repository in its directory", async () => {
+    withDb((db) => {
+      addReviewer(db);
+      createTask(db, "review it", work, "reviewer", undefined, "ready");
+    });
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(starts()[0]!.cwd).toBe(work);
+    expect(stateOf(1)).toMatchObject({ worktree: null, branch: null });
+    const text = arg(starts()[0]!, "--append-system-prompt");
+    expect(text).toBe(withDb((db) => agentInstructions("reviewer", null, false, customType(db, "reviewer"))));
+    expect(text).toContain("You are in the task's directory, which is the developer's own: change no file in it.");
+  });
+
+  it("starts a custom pull request type's task on attn/task-<id>, its first prompt without plan.approval's sentence", async () => {
+    repoWithRemote();
+    withDb((db) => {
+      addReleaser(db);
+      setSetting(db, "plan.approval", "always", { level: "user" });
+      createTask(db, "release 2.0", repo, "releaser", undefined, "ready");
+    });
+    await start();
+    await until(settled(1), "task 1 to fail");
+    expect(stateOf(1)).toMatchObject({ worktree: worktreeOf(1), branch: "attn/task-1" });
+    expect(git(worktreeOf(1), "branch", "--show-current")).toBe("attn/task-1");
+    const text = arg(starts()[0]!, "--append-system-prompt");
+    const pinned = readFileSync(join(import.meta.dirname, "fixtures", "instructions", "custom-pull-request-routine.txt"), "utf8");
+    expect(text).toBe(pinned.replaceAll("attn/task-<id>", "attn/task-1"));
+    expect(records().filter((r) => r.event === "prompt").map((r) => r.text)).toEqual(["release 2.0"]);
+  });
+
   it("starts a design in a worktree with no branch, with the design routine", async () => {
     repoWithRemote();
     const branches = git(repo, "branch", "--list");
@@ -1942,11 +2016,65 @@ describe("agent instructions", () => {
     ["design-routine-directory.txt", () => agentInstructions("designer", null, false)],
     ["lead-routine.txt", () => agentInstructions("lead", null, true)],
     ["lead-routine-directory.txt", () => agentInstructions("lead", null, false)],
+    ["custom-doc-routine.txt", () => agentInstructions("reviewer", null, true, asStored("reviewer", REVIEWER))],
+    ["custom-pull-request-routine.txt", () => agentInstructions("releaser", "attn/task-<id>", true, asStored("releaser", RELEASER))],
   ])("is exactly the text of test/fixtures/instructions/%s", (file, instructions) => {
     const expected = readFileSync(join(import.meta.dirname, "fixtures", "instructions", file));
     const text = instructions();
     expect(text).toBe(expected.toString("utf8")); // first: it shows where they differ
     expect(Buffer.from(text, "utf8").equals(expected)).toBe(true);
+  });
+
+  describe("of a custom type (ADR 0016)", () => {
+    const reviewer = asStored("reviewer", REVIEWER);
+    const releaser = asStored("releaser", RELEASER);
+
+    it("frames a doc type in the task's directory as an investigation's: change no file in it", () => {
+      const text = agentInstructions("reviewer", null, false, reviewer);
+      expect(text.startsWith(`${AGENT_INSTRUCTIONS}\n\n**A task of the type \`reviewer\`.**`)).toBe(true);
+      expect(text).toContain("You are in the task's directory, which is the developer's own: change no file in it.");
+      expect(text).not.toContain("git worktree");
+      expect(text).toContain("4. **Hand it back.** Write the doc with `doc_write` as a doc of this task titled `Review`");
+    });
+
+    it("gives a pull request type the base alone without a branch, as a built-in type on a branch", () => {
+      expect(agentInstructions("releaser", null, false, releaser)).toBe(AGENT_INSTRUCTIONS);
+    });
+
+    it("puts the developer's text in as it is: no step number, block name or variable of its own is read", () => {
+      const odd = asStored("odd", {
+        summary: "x",
+        handsBack: "doc",
+        docTitle: "Out",
+        opening: "Step ${stepOf} and {{branch}} stay as written.",
+        phases: [{ title: "Is it done?", text: "1. not a step\n\nsee step 9: hand-back" }],
+      });
+      const text = agentInstructions("odd", null, true, odd);
+      expect(text).toContain("\n\nStep ${stepOf} and {{branch}} stay as written.\n\n1. **Read the rules.**");
+      expect(text).toContain("\n2. **Is it done?** 1. not a step\n\n   see step 9: hand-back\n3. **Hand it back.**");
+    });
+
+    it("leaves the opening paragraph alone when the type has no opening text", () => {
+      const text = agentInstructions("bare", null, true, asStored("bare", { ...REVIEWER, opening: "" }));
+      expect(text).toContain("follow its instructions and its steps, in order.\n\n1. **Read the rules.**");
+    });
+
+    it("adds a period after a phase's title unless it ends with one of .?!:, and indents its further lines", () => {
+      const text = (title: string, body = "x") => phaseBlock({ title, text: body }).text({} as never);
+      expect(text("Read")).toBe("**Read.** x");
+      expect(["Read.", "Ready?", "Go!", "Then:"].map((t) => text(t))).toEqual(["**Read.** x", "**Ready?** x", "**Go!** x", "**Then:** x"]);
+      expect(text("Read", "\n  one\ntwo\n\nthree\n\n")).toBe("**Read.** one\n   two\n\n   three");
+    });
+
+    it("has no plan step, so plan.approval does not act on it", () => {
+      expect(hasPlanStep("reviewer")).toBe(false);
+      expect(hasPlanStep("releaser")).toBe(false);
+      expect(agentInstructions("releaser", "b", true, releaser)).not.toContain("**Plan first.**");
+    });
+
+    it("is taken for a built-in name only when it is that type: a built-in type's text never changes", () => {
+      expect(agentInstructions("builder", "attn/task-1", true, asStored("builder", RELEASER))).toBe(agentInstructions("builder", "attn/task-1"));
+    });
   });
 
   it("gives the bugfix routine the code routine's shared blocks unchanged and its own steps in order", () => {

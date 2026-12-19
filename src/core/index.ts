@@ -12,6 +12,7 @@ import { versionString } from "../version.js";
 import { checkDecisions, composeAnswer, PicksError, type Decision, type Picks } from "./decisions.js";
 import { ADR_PREFIX, BRIEF_DOC, DECISION_DOC, deliverableName, FINDINGS_DOC, isLead, LEAD_TYPES, RENAMED_TYPES, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
 import type { MergeMethod } from "./settings.js";
+import { customType, handsBackName, typeRules, type TypeRules } from "./custom-types.js";
 
 export * from "./decisions.js";
 export * from "./task-types.js";
@@ -958,6 +959,14 @@ export class TaskDirFixedError extends Error {
   }
 }
 
+/** A closed task whose type no longer exists (a custom type removed since), refused a reopen. */
+export class TypeGoneError extends Error {
+  constructor(taskId: number, type: string) {
+    super(`Task ${taskId} cannot be reopened: its type "${type}" no longer exists. Add it again with attn type add, then reopen the task.`);
+    this.name = "TypeGoneError";
+  }
+}
+
 export class TaskTypeFixedError extends Error {
   constructor(taskId: number) {
     super(`Task ${taskId} has started, so its type can no longer change: its agent follows the routine the type chose.`);
@@ -981,11 +990,12 @@ export function inGitRepository(dir: string): boolean {
 }
 
 // Check a type given for a task working in `dir` (absolute): every task has one, so
-// undefined, null or blank is refused; a name must be a known type, and a type that
-// works on a branch needs `dir` to be in a git repository.
-function checkType(type: string | null | undefined, dir: string | null): string {
+// undefined, null or blank is refused; a name must be a known type, built in or the
+// developer's (ADR 0016), and a type that works on a branch needs `dir` to be in a git
+// repository.
+function checkType(db: DatabaseSync, type: string | null | undefined, dir: string | null): string {
   if (type === undefined || type === null || type.trim() === "") throw new TaskTypeRequiredError();
-  const known = taskType(type.trim());
+  const known = typeRules(db, type.trim());
   if (known === undefined) {
     const renamed = Object.hasOwn(RENAMED_TYPES, type.trim()) ? RENAMED_TYPES[type.trim()] : undefined;
     if (renamed !== undefined) throw new RenamedTaskTypeError(type.trim(), renamed);
@@ -1026,6 +1036,7 @@ function checkDirectory(dir: string, base?: string): string {
 // refused; undefined model means no choice), the directory is made absolute against
 // `base` and must be an existing directory.
 function checkNewTask(
+  db: DatabaseSync,
   description: string,
   dir: string,
   model: string | undefined,
@@ -1039,7 +1050,7 @@ function checkNewTask(
   const chosen = model === undefined ? null : model.trim();
   if (chosen === "") throw new EmptyModelError();
   const absolute = checkDirectory(dir, base);
-  return { title: named, description: trimmed, dir: absolute, model: chosen, type: checkType(type, absolute) };
+  return { title: named, description: trimmed, dir: absolute, model: chosen, type: checkType(db, type, absolute) };
 }
 
 // Insert a checked task; inside a transaction. An unknown or archived project is refused.
@@ -1081,7 +1092,7 @@ export function createTask(
   title?: string,
   priority?: Priority,
 ): Task {
-  const checked = checkNewTask(description, dir, model, undefined, type, title);
+  const checked = checkNewTask(db, description, dir, model, undefined, type, title);
   if (priority !== undefined) checkPriority(priority);
   return inTransaction(db, () => {
     const task = insertTask(db, { ...checked, state, project, createdBy: null, triage: false, priority });
@@ -1134,7 +1145,7 @@ export function createTaskForAgent(
     const caller = getTask(db, callerId);
     if (countTasksCreatedBy(db, callerId) >= MAX_TASKS_CREATED_BY_TASK) throw new TaskLimitError(callerId);
     const base = caller.dir ?? process.cwd();
-    const checked = checkNewTask(request.description, request.dir ?? base, request.model, base, request.type, request.title);
+    const checked = checkNewTask(db, request.description, request.dir ?? base, request.model, base, request.type, request.title);
     // A priority given wins; else a lead's slice has its lead's priority now, any other task is Medium.
     const priority =
       request.priority !== undefined ? checkPriority(request.priority) : isLead(caller.type) ? caller.priority : DEFAULT_PRIORITY;
@@ -1172,7 +1183,7 @@ export function fileTriageTask(
   return inTransaction(db, () => {
     const caller = getTask(db, callerId);
     if (countTasksCreatedBy(db, callerId) >= MAX_TASKS_CREATED_BY_TASK) throw new TaskLimitError(callerId);
-    const checked = checkNewTask(description, caller.dir ?? process.cwd(), model, undefined, type, title);
+    const checked = checkNewTask(db, description, caller.dir ?? process.cwd(), model, undefined, type, title);
     return insertTask(db, {
       ...checked,
       priority: priority === undefined ? DEFAULT_PRIORITY : checkPriority(priority),
@@ -1567,9 +1578,9 @@ function changeTask(
       started_at: string | null;
     };
     if (started_at !== null) throw new TaskTypeFixedError(current.id);
-    type = checkType(changes.type, dir);
+    type = checkType(db, changes.type, dir);
   } else if (changes.dir !== undefined) {
-    type = checkType(current.type, dir);
+    type = checkType(db, current.type, dir);
   }
   const priority = changes.priority === undefined ? current.priority : priorityRank(checkPriority(changes.priority));
   const previous = { previousModel: current.model, previousDescription: current.description };
@@ -2066,9 +2077,10 @@ function heldDependents(db: DatabaseSync, id: number): RefRow[] {
 export function reopenPreview(db: DatabaseSync, id: number): TaskRef[] {
   db.exec("BEGIN IMMEDIATE");
   try {
-    const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(id) as { state: TaskState } | undefined;
+    const task = db.prepare("SELECT state, type FROM tasks WHERE id = ?").get(id) as { state: TaskState; type: string } | undefined;
     if (task === undefined) throw new UnknownTaskError(id);
     if (task.state !== "done" && task.state !== "dropped") throw new TaskNotClosedError(id, task.state);
+    if (taskType(task.type) === undefined && customType(db, task.type) === undefined) throw new TypeGoneError(id, task.type);
     const before = new Set(heldDependents(db, id).map((r) => r.id));
     db.prepare("UPDATE tasks SET state = 'attention' WHERE id = ?").run(id);
     return heldDependents(db, id).filter((r) => !before.has(r.id)).map(toRef);
@@ -2089,11 +2101,13 @@ export function reopenPreview(db: DatabaseSync, id: number): TaskRef[] {
 // never started, held now and not before.
 export function reopenTask(db: DatabaseSync, id: number): { task: Task; heldAgain: TaskRef[] } {
   return inTransaction(db, () => {
-    const task = db.prepare("SELECT state, session_id FROM tasks WHERE id = ?").get(id) as
-      | { state: TaskState; session_id: string | null }
+    const task = db.prepare("SELECT state, session_id, type FROM tasks WHERE id = ?").get(id) as
+      | { state: TaskState; session_id: string | null; type: string }
       | undefined;
     if (task === undefined) throw new UnknownTaskError(id);
     if (task.state !== "done" && task.state !== "dropped") throw new TaskNotClosedError(id, task.state);
+    // No open task without its type's text (decision 6a of ADR 0016): a custom type removed since the close is added again first.
+    if (taskType(task.type) === undefined && customType(db, task.type) === undefined) throw new TypeGoneError(id, task.type);
     const heldBefore = new Set(heldDependents(db, id).map((r) => r.id));
     const ask = openAskFor(db, id);
     const state = ask !== undefined || task.session_id !== null ? "attention" : "backlog";
@@ -2476,11 +2490,12 @@ export function article(word: string): string {
 }
 
 export class HandBackMissingError extends Error {
-  constructor(type: string, deliverable: Deliverable) {
+  constructor(type: string, deliverable: TypeRules["handsBack"]) {
+    const what = handsBackName({ name: type, worktree: "branch", handsBack: deliverable });
     const missing =
       deliverable === "pull-request"
-        ? `${deliverableName(deliverable)}, registered with the pull_request tool, and none is. Register it`
-        : `${deliverableName(deliverable)} on the task, written with doc_write, and there is none. Write it`;
+        ? `${what}, registered with the pull_request tool, and none is. Register it`
+        : `${what} on the task, written with doc_write, and there is none. Write it`;
     super(
       `Not recorded: this is ${article(type)} ${type} task, and its hand-back needs ${missing}, then hand back again. ` +
         `If it cannot be delivered, hand back with impossible set to why, and the developer will read it.`,
@@ -2627,12 +2642,12 @@ export function askDeveloper(
       const unhandled = eventsLeftUnhandled(db, taskId);
       if (unhandled.length > 0) throw new SlicesLeftWaitingError(unhandled);
     }
-    const type = kind === "handback" ? taskType(task.type) : undefined;
+    const type = kind === "handback" ? typeRules(db, task.type) : undefined;
     if (type !== undefined && reason === undefined && !delivered(db, taskId, type.handsBack)) {
       throw new HandBackMissingError(type.name, type.handsBack);
     }
     // The reason, whenever given, is shown with the hand-back rather than dropped.
-    const what = type !== undefined ? deliverableName(type.handsBack) : "what was asked";
+    const what = type !== undefined ? handsBackName(type) : "what was asked";
     const body = reason === undefined ? question.trim() : `${question.trim()}\n\nHanded back without ${what}: ${reason}`;
     let row: AskRow;
     try {
@@ -2679,8 +2694,12 @@ export const WAITING_NO_ATTACHMENTS = "An ask of kind waiting carries no attachm
 // Whether task `taskId` has what a type hands back: for a pull request, one registered on
 // it, in any state; for findings, a doc of the task titled `Findings`; for a decision, a
 // doc of the task titled `Decision`, or whose title starts with `ADR` (case counts); for
-// a brief, a doc of the task titled `Brief`.
-function delivered(db: DatabaseSync, taskId: number, deliverable: Deliverable): boolean {
+// a brief, a doc of the task titled `Brief`; for a custom type's doc, a doc of the task
+// titled exactly as the type says (case counts).
+function delivered(db: DatabaseSync, taskId: number, deliverable: TypeRules["handsBack"]): boolean {
+  if (typeof deliverable !== "string") {
+    return db.prepare("SELECT 1 FROM docs WHERE task_id = ? AND title = ? LIMIT 1").get(taskId, deliverable.doc) !== undefined;
+  }
   switch (deliverable) {
     case "pull-request":
       return db.prepare("SELECT 1 FROM pull_requests WHERE task_id = ? LIMIT 1").get(taskId) !== undefined;
@@ -3349,9 +3368,9 @@ export class TaskClosedError extends Error {
 }
 
 export class PullRequestNotExpectedError extends Error {
-  constructor(type: string, deliverable: Deliverable) {
+  constructor(type: string, deliverable: TypeRules["handsBack"]) {
     super(
-      `Not registered: this is ${article(type)} ${type} task, which hands back ${deliverableName(deliverable)}, not a pull request. ` +
+      `Not registered: this is ${article(type)} ${type} task, which hands back ${handsBackName({ name: type, worktree: "branch", handsBack: deliverable })}, not a pull request. ` +
         `It does not commit, push or open pull requests; if answering needs a change to the code, ask the developer.`,
     );
     this.name = "PullRequestNotExpectedError";
@@ -3375,7 +3394,7 @@ export function registerPullRequest(
     if (task === undefined) throw new UnknownTaskError(taskId);
     if (task.state === "done" || task.state === "dropped") throw new TaskClosedError(taskId, task.state);
     // A type that hands back something else never has a pull request to watch.
-    const type = taskType(task.type);
+    const type = typeRules(db, task.type);
     if (type !== undefined && type.handsBack !== "pull-request") throw new PullRequestNotExpectedError(type.name, type.handsBack);
     const inserted = db
       .prepare(
