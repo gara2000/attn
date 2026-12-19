@@ -9,7 +9,7 @@
 
 import type { DatabaseSync } from "node:sqlite";
 import { checkDocTitle } from "./index.js";
-import { RENAMED_TYPES, taskType } from "./task-types.js";
+import { deliverableName, RENAMED_TYPES, taskType, type Deliverable, type WorktreeKind } from "./task-types.js";
 
 /** The longest name of a custom type, in characters. */
 export const MAX_TYPE_NAME = 30;
@@ -243,19 +243,73 @@ export function editCustomType(db: DatabaseSync, name: string, change: CustomTyp
   );
   const opening = change.opening === undefined ? old.opening : checkOpening(change.opening);
   const phases = change.phases === undefined ? old.phases : checkPhases(change.phases);
+  // What it hands back is what attn checks of a task's hand-back: fixed while a task of it works (decision 6).
+  if (handsBack !== old.handsBack || docTitle !== old.docTitle) {
+    const started = openTasksOf(db, name, { started: true });
+    if (started.length > 0) {
+      throw new CustomTypeError(
+        `What "${name}" hands back cannot change: open tasks of it have started (${started.join(", ")}). Change it once they are closed.`,
+      );
+    }
+  }
   db.prepare(
     "UPDATE custom_types SET icon = ?, summary = ?, hands_back = ?, doc_title = ?, opening = ?, phases = ?, updated_at = ? WHERE name = ?",
   ).run(icon, summary, handsBack, docTitle, opening, JSON.stringify(phases), now.toISOString(), name);
   return customType(db, name)!;
 }
 
-/** Removes a custom type; refused for a built-in type and for a name no type has. */
+/** The open tasks of type `name` (`project#id`), those started alone with `started`, by id. */
+function openTasksOf(db: DatabaseSync, name: string, { started = false }: { started?: boolean } = {}): string[] {
+  const rows = db
+    .prepare(
+      `SELECT t.id, p.name AS project FROM tasks t JOIN projects p ON p.id = t.project_id
+       WHERE t.type = ? AND t.state NOT IN ('done', 'dropped')${started ? " AND t.started_at IS NOT NULL" : ""} ORDER BY t.id`,
+    )
+    .all(name) as { id: number; project: string }[];
+  return rows.map((r) => `${r.project}#${r.id}`);
+}
+
+/** Removes a custom type; refused for a built-in type, for a name no type has, and while an open task has it (decision 6). */
 export function removeCustomType(db: DatabaseSync, name: string): void {
   existing(db, name, "removed");
+  const open = openTasksOf(db, name);
+  if (open.length > 0) {
+    throw new CustomTypeError(`The type "${name}" cannot be removed: open tasks have it (${open.join(", ")}). Close them first.`);
+  }
   db.prepare("DELETE FROM custom_types WHERE name = ?").run(name);
 }
 
 /** What a custom type hands back, in words: "a pull request", "a doc titled Review". */
 export function customHandsBackText(type: Pick<CustomType, "handsBack" | "docTitle">): string {
   return type.handsBack === "pull-request" ? "a pull request" : `a doc titled ${type.docTitle}`;
+}
+
+/**
+ * What a task's type decides that the core and the daemon check, whether the type is built
+ * in or the developer's: what its task hands back, in words and as attn checks it, and its
+ * kind of worktree (a custom pull request type on a branch, a doc type with none).
+ */
+export interface TypeRules {
+  name: string;
+  worktree: WorktreeKind;
+  /** A built-in deliverable, or a custom type's doc. */
+  handsBack: Deliverable | { doc: string };
+  /** The custom type, when it is one. */
+  custom?: CustomType;
+}
+
+/** The rules of the type named `name`, built in or custom; undefined for a name no type has. */
+export function typeRules(db: DatabaseSync, name: string): TypeRules | undefined {
+  const builtIn = taskType(name);
+  if (builtIn !== undefined) return { name, worktree: builtIn.worktree, handsBack: builtIn.handsBack };
+  const custom = customType(db, name);
+  if (custom === undefined) return undefined;
+  return custom.handsBack === "pull-request"
+    ? { name, worktree: "branch", handsBack: "pull-request", custom }
+    : { name, worktree: "detached", handsBack: { doc: custom.docTitle! }, custom };
+}
+
+/** What a type's task hands back, in words. */
+export function handsBackName(rules: TypeRules): string {
+  return typeof rules.handsBack === "string" ? deliverableName(rules.handsBack) : `a doc titled ${rules.handsBack.doc}`;
 }

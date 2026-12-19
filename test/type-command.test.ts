@@ -193,12 +193,59 @@ describe("what is refused, with the reason, storing nothing", () => {
   });
 });
 
-describe("a custom type on a task", () => {
-  it("is still refused by task create in this slice", () => {
+describe("a custom type on a task (slice B, task 300)", () => {
+  const repo = () => {
+    const dir = join(home, "repo");
+    mkdirSync(join(dir, ".git"), { recursive: true });
+    return dir;
+  };
+
+  it("is accepted by task create and task edit; a pull request type is refused outside a repository", () => {
     attn(...ADD_REVIEWER);
-    const repo = join(home, "repo");
-    mkdirSync(join(repo, ".git"), { recursive: true });
-    const r = attn("task", "create", "--dir", repo, "--type", "reviewer", "Review it");
-    expect(r).toMatchObject({ code: 1, err: expect.stringContaining(`"reviewer" is not a type of task`) });
+    const dir = repo();
+    expect(attn("task", "create", "--dir", dir, "--type", "reviewer", "--title", "Review X", "Review it")).toMatchObject({
+      code: 0,
+      out: `Created task default#1 (ready, reviewer) in ${dir}\n`,
+    });
+    expect(attn("task", "create", "--dir", files, "--backlog", "--type", "builder", "x").code).toBe(1);
+    expect(attn("task", "create", "--dir", dir, "--backlog", "--type", "builder", "x").code).toBe(0);
+    expect(attn("task", "edit", "2", "--type", "reviewer")).toMatchObject({ code: 0 });
+    expect(attn("type", "add", "releaser", "--phase", "Do", "read.txt", "--hands-back", "pull-request", "--summary", "x").code).toBe(0);
+    expect(attn("task", "create", "--dir", files, "--type", "releaser", "x")).toMatchObject({
+      code: 1,
+      err: expect.stringContaining("A releaser task works in a git worktree on its own branch"),
+    });
+  });
+
+  it("type show --instructions prints the instructions its agent gets, exactly; on add and edit --instructions is still the file", () => {
+    attn(...ADD_REVIEWER);
+    const r = attn("type", "show", "reviewer", "--instructions");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("**A task of the type `reviewer`.** It hands back a doc titled `Review`");
+    expect(r.out).toContain("2. **Read the change.** Read the diff of the pull request the task names.\n\n     - an indented line, kept\n3.");
+    expect(r.out.startsWith(readFileSync(join(import.meta.dirname, "fixtures", "instructions", "base.txt"), "utf8"))).toBe(true);
+    write("other.txt", "Be brief.\n");
+    expect(attn("type", "edit", "reviewer", "--instructions", "other.txt").code).toBe(0);
+    expect(attn("type", "show", "reviewer", "--instructions").out).toContain("in order.\n\nBe brief.\n\n1. **Read the rules.**");
+    expect(attn("type", "show", "nosuch", "--instructions")).toMatchObject({ code: 1, err: 'There is no type named "nosuch".\n' });
+  });
+
+  it("type remove is refused while the task is open; closed, the type goes, and task reopen is refused naming it", () => {
+    attn(...ADD_REVIEWER);
+    attn("task", "create", "--dir", repo(), "--type", "reviewer", "Review it");
+    expect(attn("type", "remove", "reviewer")).toMatchObject({
+      code: 1,
+      err: expect.stringContaining('The type "reviewer" cannot be removed: open tasks have it (default#1).'),
+    });
+    expect(attn("task", "close", "1").code).toBe(0);
+    expect(attn("type", "remove", "reviewer").code).toBe(0);
+    expect(attn("task", "reopen", "1")).toMatchObject({
+      code: 1,
+      out: "",
+      err: 'Task 1 cannot be reopened: its type "reviewer" no longer exists. Add it again with attn type add, then reopen the task.\n',
+    });
+    expect(attn("task", "show", "1").out).toContain("Type: reviewer\n");
+    expect(attn(...ADD_REVIEWER).code).toBe(0);
+    expect(attn("task", "reopen", "1").code).toBe(0);
   });
 });

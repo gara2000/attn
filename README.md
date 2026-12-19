@@ -331,7 +331,6 @@ You can define types of task of your own, beside the five built in (ADR 0016).
 A type of yours has a name, an icon, a one-line summary, what it hands back (a pull request, or a doc whose title you choose), an optional opening text and one to twenty phases, each a title and a text, in the order of the options.
 Each text is read once from its file when the command runs and kept in attn's store; the file is never read again.
 No agent can create, change or remove a type.
-A task cannot have a type of yours yet: that comes next.
 
 ```bash
 attn type add reviewer --instructions opening.txt --phase "Read the change" read.txt --phase "Write the review" write.txt --hands-back doc --doc-title Review --summary "Reviews a pull request" --icon 🔎
@@ -350,6 +349,23 @@ The icon is one emoji, 🧩 when none is given.
 The limits: a summary of 200 characters, an opening text of 10 000, a phase's title of 80 on one line and its text of 10 000.
 A type that hands back a doc needs `--doc-title`; one that hands back a pull request takes none, and a change to a pull request drops it.
 What breaks a rule is refused with the reason, and nothing is stored.
+
+A task can have a type of yours, given to `task create --type` and `task edit --type` as a built-in one is:
+
+```bash
+attn type show reviewer --instructions          # the instructions its agent gets, exactly (as in a worktree)
+attn task create --type reviewer --title "Review X" "Review the last commit"
+attn type remove reviewer                       # refused: open tasks have it (default#7)
+attn task reopen 7                              # once closed and the type removed: refused, add the type again first
+```
+
+Its agent gets attn's base instruction, then attn's opening (where it works), your opening text, step 1 reading the repository's rules, your phases in order, each a numbered step under its title, and the steps of its hand-back.
+Your text goes in as you wrote it: only its ends are trimmed and a phase's further lines indented under its step.
+A type that hands back a pull request works on the branch `attn/task-<id>` in a git repository, opens and registers its pull request, makes it green and hands back, as a builder does, without the builder's plan step (`plan.approval` does not act on it).
+A type that hands back a doc works in a worktree with no branch, or in the task's directory outside a repository, cannot register a pull request, and its hand-back is refused until the task has a doc titled exactly as the type says.
+A change to a type reaches each of its tasks at its next start or resume.
+A type cannot be removed while an open task has it, and what it hands back (a doc's title included) cannot change while an open task of it has started.
+A closed task keeps its type's name once the type is removed, and cannot be reopened until a type of that name is added again.
 
 A task's directory can be changed while no agent has worked on it, in the Backlog or Ready and never started:
 
