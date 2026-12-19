@@ -561,22 +561,24 @@ After an upgrade an open page reloads itself.
 
 ### The board
 
-The page's first screen shows every open task as a card in the column of its state: Backlog, Ready, Doing, Attention, Merging, Failed.
+The page's first screen shows every open task as a card, in three sections laid out by what needs you.
+Its heading names the project picked in the sidebar, or **All projects**, with the count of the tasks it shows under it (`Board, 14 open tasks`).
+**Needs you** holds the tasks in Attention, then those in Failed, as wide cards edged in their state's colour, each saying how long it has waited (`Attention for 5 min`); with none, it says `Nothing waits for you.`
+**In flight** holds a lane per state of the work under way: Backlog, Ready, Doing, With lead (only when it has a card) and Merging; an empty lane says `No tasks`.
 A card moves by itself as its task goes on.
 It shows the task's name (`demo#12`), its title (or, when it has none, the first line of its description, cut at 80 characters), its type, the last folder name of its directory, its model when one was given, and how long it has been in its state (`5 min`, `3 h`, `2 d`).
 A held task's card stays in Ready and names the tasks it waits for, `depends on demo#3 (doing)`, as a warning when one was dropped; the line goes when they are Done.
-A task whose pull requests you approved is in the Merging column with the mark **✓ Approved** on its card: it waits to merge, not for you (see Approving a pull request, below).
+A task whose pull requests you approved is in the Merging lane with the mark **✓ Approved** on its card: it waits to merge, not for you (see Approving a pull request, below).
 The card of a task with an approved pull request also says where it is in its merge queue, **✓ Approved · 2nd to merge** or **✓ Approved · waiting for CI** (see The merge queue, below), and follows the queue as it moves.
 The card of a task at full permissions carries the mark **full permissions**; a confined task's carries none (see Agents run confined, below).
 A card shows its task's priority as a label (`Highest`, `High`, `Low`, `Lowest`); a Medium task's carries none.
-Every column lists its cards highest priority first, then the oldest first, Merging aside, which keeps the order of the merge queue.
+Every lane and each part of Needs you lists its cards highest priority first, then the oldest first, Merging aside, which keeps the order of the merge queue.
 
-- **Project** chooses between all projects (the default) and one of them.
+- The project is picked in the sidebar's **Projects** (see above): all projects (the default) or one of them.
   Archived projects are not offered, and their tasks are not shown.
-  A project with asks or paused tasks waiting for you shows how many beside its name (`main (2)`), the count the sidebar gives beside Attention, split by project.
 - **Type** chooses between all types (the default) and one type.
 - **Priority** is a row of five toggles, one per level, all pressed to begin with: a card shows only while its level's toggle is pressed, and with none pressed no card shows.
-- **Show closed** adds two columns, Done and Dropped.
+- **Show closed** adds a third section, **Closed**, with a lane for Done and one for Dropped.
 - The choices are part of the address (`http://127.0.0.1:4747/?project=demo&type=builder&closed=1`), so a view can be bookmarked.
   The priority toggles are part of it as `priority=highest,high`, the levels pressed, highest first, the parameter absent when all five are pressed.
 
@@ -620,8 +622,8 @@ Each card's **⋯** menu opens the task's actions in the card, one under the oth
   On the task page: the ✎ beside **Type** in the details.
 
 After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said.
-Each column's title has a dot of its state's colour and each card a 3px left edge of it.
-Dragging cards between columns stays out of the page.
+Each lane's title and each card carry the icon of its state, in the state's colour.
+Dragging cards between lanes stays out of the page.
 
 ### The task page
 
@@ -1358,10 +1360,10 @@ You answer the slice directly, as any task (`attn task tell 9 …`), and the lea
 
 On the page (task 139):
 
-- The board draws a slice whose ask is with its lead in a column of its own, **With lead**, between Doing and Attention, shown only when it has a card; the card says `with its lead default#8`, a link to the lead.
+- The board draws a slice whose ask is with its lead in a lane of its own, **With lead**, between Doing and Merging in In flight, shown only when it has a card; the card says `with its lead default#8`, a link to the lead.
   When the lead answers, the card goes back to Ready or Doing; when it passes the ask on, the card moves to Attention and the Attention count goes up, without a reload.
 - A lead that waits for its slices is drawn in Doing, its card saying `leading: 2 of 5 slices done` (Dropped slices left out of the count).
-- Every slice's card says `slice of default#8`, whatever its column.
+- Every slice's card says `slice of default#8`, whatever its lane.
 - On a slice's page, an answer of the lead's is headed `Answered by lead default#8`, in violet, never `You`.
 - While a slice's ask is with its lead, its callout says `With its lead default#8, not with you`, and the message box's hint says `Answers the slice in its lead's place`.
 - An ask passed on shows `Recommendation of lead default#8` and the recommendation above the question, in the callout, in the conversation and on the Attention screen.
@@ -1478,7 +1480,7 @@ attn task unapprove 4          # Approval of acme/widgets#12 withdrawn.
 - It is refused, with the reason, when no head is known yet (the daemon has not asked GitHub since the pull request was registered), when the pull request is not open, and while the task's agent is working, since it may be about to push.
 - The approval belongs to the pull request, and the task keeps its state.
   A task in Attention on a hand-back, or paused, whose open pull requests are all approved no longer waits for you: it is left out of `attn ask list`, of the Attention screen and its count, and `attn status` counts it as `approved`, not `attention`.
-  Its card stays in the Attention column, marked **✓ Approved**, and its page and `attn task show` say Approved.
+  Its card is in the board's Merging lane, not in Needs you, marked **✓ Approved**, and its page and `attn task show` say Approved.
   A task waiting on a question or a plan stays listed, whatever is approved.
 - Telling the task anything withdraws the approval, since the agent may push: the reply says so (`Approval of acme/widgets#12 withdrawn.`), and the page's message box warns before you send.
 - The daemon dismisses the approval when the head is no longer the commit you approved, or when the pull request was closed without merging.

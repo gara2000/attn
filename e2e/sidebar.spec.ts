@@ -16,7 +16,7 @@ test("the sidebar opens the Board on a project picked from Status, and stays col
   await projects.getByRole("link", { name: "demo", exact: true }).click();
   await expect(page).toHaveURL(/\/\?project=demo$/);
   await expect(projects.getByRole("link", { name: "demo", exact: true })).toHaveAttribute("aria-current", "page");
-  await expect(page.getByRole("combobox", { name: "Project" })).toHaveValue("demo");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("demo");
 
   await page.getByRole("button", { name: "Collapse the sidebar" }).click();
   expect(await page.evaluate(() => localStorage.getItem("attn.nav"))).toBe("collapsed");

@@ -1424,9 +1424,8 @@ describe("TaskView", () => {
 
     fireEvent.click(screen.getByRole("link", { name: /Back to the board/ }));
     await waitFor(() => expect(view.address()).toBe("/?project=demo&closed=1"));
-    await waitFor(() =>
-      expect((screen.getByRole("combobox", { name: "Project" }) as HTMLSelectElement).value).toBe("demo"),
-    );
+    // The Board is back on the project picked (named in its heading, as the sidebar highlights it from the address).
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("demo"));
     expect((screen.getByRole("checkbox", { name: "Show closed" }) as HTMLInputElement).checked).toBe(true);
   });
 });

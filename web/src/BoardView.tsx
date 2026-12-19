@@ -2,11 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useSearchParams } from "react-router";
 import {
-  asksQuery,
   projectsQuery,
   tasksQuery,
   typesQuery,
-  type ProjectSummary,
   type TaskCard,
   type TaskState,
   type TaskTypeSummary,
@@ -14,7 +12,8 @@ import {
 import { HeldLine } from "./Dependencies.js";
 import { HoldBanner } from "./Hold.js";
 import { NewTaskDialog } from "./NewTaskForm.js";
-import { StateIcon, stateEdge } from "./stateColour.js";
+import { StateIcon, type ColumnState } from "./stateColour.js";
+import { MoreHorizontal, Plus } from "lucide-react";
 import { TaskActions, useDismiss } from "./TaskActions.js";
 import { PermissionsMark } from "./PermissionsMark.js";
 import { PRIORITY_CHOICES, PriorityMark } from "./PriorityMark.js";
@@ -22,18 +21,22 @@ import { TriageBadge } from "./TriageBadge.js";
 import { iconOf, TypeBadge } from "./TypeBadge.js";
 import { PRIORITIES, priorityRank, type Priority } from "../../src/core/priority.js";
 
-// `merging` and `withLead` are conditions drawn as columns, not states: the tasks that wait to merge, which the API
+// `merging` and `withLead` are conditions drawn as lanes, not states: the tasks that wait to merge, which the API
 // marks `approved` (ADR 0009, decision 2, as reversed), and the tasks whose ask is with their lead (`withLead`, ADR 0010,
 // decision 13). `withLead` is drawn only when it has a card.
-type Column = { state: TaskState | "merging" | "withLead"; title: string };
-const OPEN_COLUMNS: Column[] = [
+type Column = { state: ColumnState; title: string };
+/** Needs you: what waits for the developer, each state a region of its own. */
+const NEED_COLUMNS: Column[] = [
+  { state: "attention", title: "Attention" },
+  { state: "failed", title: "Failed" },
+];
+/** In flight: the lanes of the work under way. */
+const FLOW_COLUMNS: Column[] = [
   { state: "backlog", title: "Backlog" },
   { state: "ready", title: "Ready" },
   { state: "doing", title: "Doing" },
   { state: "withLead", title: "With lead" },
-  { state: "attention", title: "Attention" },
   { state: "merging", title: "Merging" },
-  { state: "failed", title: "Failed" },
 ];
 const CLOSED_COLUMNS: Column[] = [
   { state: "done", title: "Done" },
@@ -59,50 +62,56 @@ export function useNow(ms = 30_000): number {
   return now;
 }
 
-function Card({ task, now, types }: { task: TaskCard; now: number; types?: TaskTypeSummary[] }) {
-  // The board's own choices (project, closed) ride along in the task's address, so the way back keeps them.
-  const { search } = useLocation();
+/** What both card anatomies share: the menu's state, its button and the actions it opens below the card's content. */
+function useCardMenu(task: TaskCard) {
   // The card's menu opens inside the card, above its stretched link, and closes on Escape or a click elsewhere.
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   const root = useRef<HTMLLIElement>(null);
   useDismiss(open, close, root);
   const name = `${task.project}#${task.id}`;
-  return (
-    <li
-      ref={root}
-      data-task={task.id}
-      className={`relative rounded border border-l-[3px] border-slate-200 bg-white p-3 shadow-sm hover:border-slate-400 ${stateEdge(task.leadWaiting ? "doing" : task.state)}`}
+  const button = (
+    <button
+      type="button"
+      aria-label={`Menu of ${name}`}
+      aria-expanded={open}
+      className={`relative z-10 -mr-1 -mt-0.5 grid size-6 shrink-0 place-items-center rounded-(--radius-control) text-ink-muted hover:bg-sunken hover:text-ink-strong ${open ? "bg-sunken text-ink-strong" : ""}`}
+      onClick={() => setOpen((o) => !o)}
     >
-      <div className="flex items-baseline justify-between gap-2 text-xs text-slate-500">
-        <span className="task-id">{name}</span>
-        <span className="flex items-baseline gap-1">
-          <time dateTime={task.stateSince} title={new Date(task.stateSince).toLocaleString()}>
-            {age(task.stateSince, now)}
-          </time>
-          <button
-            type="button"
-            aria-label={`Menu of ${name}`}
-            aria-expanded={open}
-            className="relative z-10 rounded px-1 leading-none text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-            onClick={() => setOpen((o) => !o)}
-          >
-            ⋯
-          </button>
-        </span>
-      </div>
-      <p className="mt-1 break-words text-sm">
-        {/* The link's box is stretched over the whole card, so a click anywhere opens the task. */}
-        <Link to={{ pathname: `/tasks/${task.id}`, search }} className="after:absolute after:inset-0">
-          {task.title}
-        </Link>
-      </p>
+      <MoreHorizontal aria-hidden="true" className="size-4" />
+    </button>
+  );
+  const actions = open && (
+    <div data-menu className="relative z-10 mt-2.5 border-t border-line pt-2">
+      <TaskActions task={task} onDone={close} />
+    </div>
+  );
+  return { root, name, button, actions };
+}
+
+/** The card's title: a link whose box is stretched over the whole card, so a click anywhere opens the task. */
+function CardTitle({ task, className }: { task: TaskCard; className: string }) {
+  // The board's own choices (project, closed) ride along in the task's address, so the way back keeps them.
+  const { search } = useLocation();
+  return (
+    <p className={`min-w-0 flex-1 break-words font-semibold leading-snug text-ink-strong ${className}`}>
+      <Link to={{ pathname: `/tasks/${task.id}`, search }} className="after:absolute after:inset-0 hover:underline">
+        {task.title}
+      </Link>
+    </p>
+  );
+}
+
+/** The lines under a card's title: what it depends on, its lead or slices, its approval and place in the merge queue. */
+function CardLines({ task }: { task: TaskCard }) {
+  return (
+    <>
       <HeldLine heldBy={task.heldBy} />
       <LeadLines task={task} />
       {/* An approval still recorded puts the pull request in its merge queue, whatever the task's state: */}
       {/* a task whose agent resolves conflicts, in Doing, is approved too. */}
       {(task.approved || task.mergeQueue !== null) && (
-        <p className="mt-1 text-xs font-medium text-emerald-800">
+        <p className="mt-1 text-xs font-medium text-ok-ink">
           <span
             data-field="approved"
             title={task.approved ? "Its pull request is approved: it waits to merge, not for you" : "Its pull request is approved"}
@@ -117,27 +126,85 @@ function Card({ task, now, types }: { task: TaskCard; now: number; types?: TaskT
           )}
         </p>
       )}
-      <div className="mt-2 flex flex-wrap gap-1 text-xs text-slate-600">
-        {task.priority !== "medium" && <PriorityMark priority={task.priority} />}
-        <TypeBadge type={task.type} icon={iconOf(types, task.type)} className="text-xs" />
-        <TriageBadge filedBy={task.filedBy} seen={task.seen} className="" />
-        <PermissionsMark permissions={task.permissions} className="" />
-        {task.folder !== null && (
-          <span data-field="folder" className="chip font-mono">
-            {task.folder}
-          </span>
-        )}
-        {task.modelUsed !== null && (
-          <span data-field="model" className="chip chip-plain">
-            {task.modelUsed}
-          </span>
-        )}
-      </div>
-      {open && (
-        <div data-menu className="relative z-10 mt-2 border-t border-slate-200 pt-2">
-          <TaskActions task={task} onDone={close} />
-        </div>
+    </>
+  );
+}
+
+/** A card's marks: priority (not Medium), type, triage, full permissions, folder, model. */
+function CardMarks({ task, types, className }: { task: TaskCard; types?: TaskTypeSummary[]; className: string }) {
+  return (
+    <div className={`flex flex-wrap items-center gap-x-2.5 gap-y-1.5 ${className}`}>
+      {task.priority !== "medium" && <PriorityMark priority={task.priority} />}
+      <TypeBadge type={task.type} icon={iconOf(types, task.type)} className="text-xs" />
+      <TriageBadge filedBy={task.filedBy} seen={task.seen} className="" />
+      <PermissionsMark permissions={task.permissions} className="" />
+      {task.folder !== null && (
+        <span data-field="folder" className="chip">
+          {task.folder}
+        </span>
       )}
+      {task.modelUsed !== null && (
+        <span data-field="model" className="chip chip-plain">
+          {task.modelUsed}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** How long the task has been in its state, the full date on hover. */
+function Age({ task, now }: { task: TaskCard; now: number }) {
+  return (
+    <time className="tabular-nums" dateTime={task.stateSince} title={new Date(task.stateSince).toLocaleString()}>
+      {age(task.stateSince, now)}
+    </time>
+  );
+}
+
+/** A card of In flight and Closed: title and ⋯, the lines, the marks, then a footer with the state's icon, the id and the age. */
+function Card({ task, column, now, types }: { task: TaskCard; column: ColumnState; now: number; types?: TaskTypeSummary[] }) {
+  const menu = useCardMenu(task);
+  return (
+    <li ref={menu.root} data-task={task.id} className="task-card relative">
+      <div className="flex items-start gap-2">
+        <CardTitle task={task} className="text-sm" />
+        {menu.button}
+      </div>
+      <CardLines task={task} />
+      <CardMarks task={task} types={types} className="mt-2" />
+      <div className="mt-2.5 flex items-center gap-1.5 border-t border-line pt-2 text-xs text-ink-muted">
+        <StateIcon state={column} className="size-3.5" />
+        <span className="task-id">{menu.name}</span>
+        <span className="ml-auto">
+          <Age task={task} now={now} />
+        </span>
+      </div>
+      {menu.actions}
+    </li>
+  );
+}
+
+/** A card of Needs you: the state's icon, the title with the id and how long it has waited, the lines and marks; ⋯ at the right. */
+function NeedCard({ task, column, now, types }: { task: TaskCard; column: "attention" | "failed"; now: number; types?: TaskTypeSummary[] }) {
+  const menu = useCardMenu(task);
+  return (
+    <li ref={menu.root} data-task={task.id} className={`need-card relative need-${column}`}>
+      <div className="flex items-start gap-3">
+        <StateIcon state={column} className="mt-0.5 size-[1.125rem]" />
+        <div className="min-w-0 flex-1">
+          <CardTitle task={task} className="text-[15px]" />
+          <p className="mt-1 flex flex-wrap items-center gap-x-3 text-xs text-ink-muted">
+            <span className="task-id">{menu.name}</span>
+            <span>
+              {column === "failed" ? "Failed" : "Attention"} for <Age task={task} now={now} />
+            </span>
+          </p>
+          <CardLines task={task} />
+          <CardMarks task={task} types={types} className="mt-2.5" />
+        </div>
+        {menu.button}
+      </div>
+      {menu.actions}
     </li>
   );
 }
@@ -156,18 +223,18 @@ function LeadLines({ task }: { task: TaskCard }) {
   return (
     <>
       {task.withLead !== null ? (
-        <p data-field="with-lead" className="mt-1 text-xs font-medium text-violet-800" title="Its ask is with its lead, not with you">
+        <p data-field="with-lead" className="mt-1 text-xs font-medium text-lead" title="Its ask is with its lead, not with you">
           with its lead <CardLink task={task.withLead} />
         </p>
       ) : (
         task.lead !== null && (
-          <p data-field="lead" className="mt-1 text-xs text-slate-600">
+          <p data-field="lead" className="mt-1 text-xs text-ink-muted">
             slice of <CardLink task={task.lead} />
           </p>
         )
       )}
       {task.slicesDone !== null && (
-        <p data-field="leading" className="mt-1 text-xs font-medium text-violet-800">
+        <p data-field="leading" className="mt-1 text-xs font-medium text-lead">
           leading: {task.slicesDone.done} of {task.slicesDone.total} slices done
         </p>
       )}
@@ -198,7 +265,43 @@ function plainCardsOf(tasks: TaskCard[], column: Column["state"]): TaskCard[] {
   return tasks.filter((t) => t.state === column && !t.approved && t.withLead === null && !t.leadWaiting);
 }
 
-/** The tasks given, each as a card in the column of its state. */
+/** A lane of In flight or Closed: its icon, name and count, then its cards, or "No tasks". */
+function Lane({ column, cards, now, types }: { column: Column; cards: TaskCard[]; now: number; types?: TaskTypeSummary[] }) {
+  return (
+    <section aria-label={column.title} data-state={column.state} className="lane">
+      <h3 className="flex items-center gap-2 px-1 pb-2 text-sm font-semibold text-ink-strong">
+        <StateIcon state={column.state} />
+        <span className="flex-1">{column.title}</span>
+        <span className="count-pill">{cards.length}</span>
+      </h3>
+      {cards.length === 0 ? (
+        <p className="rounded-(--radius-card) border border-dashed border-line-strong px-3 py-6 text-center text-xs text-ink-muted">No tasks</p>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {cards.map((task) => (
+            <Card key={task.id} task={task} column={column.state} now={now} types={types} />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** A section's heading: its name, a count pill when it has one, and a short muted line. */
+function SectionHeading({ name, count, warn = false, about }: { name: string; count?: number; warn?: boolean; about?: string }) {
+  return (
+    <h2 className="mb-3 flex items-baseline gap-2 text-base font-semibold text-ink-strong">
+      {name}
+      {count !== undefined && <span className={`count-pill ${warn && count > 0 ? "count-pill-warn" : ""}`}>{count}</span>}
+      {about !== undefined && <span className="text-sm font-normal text-ink-muted">{about}</span>}
+    </h2>
+  );
+}
+
+/**
+ * The tasks given, by what needs the developer: Needs you (Attention's cards, then Failed's), In flight (Backlog,
+ * Ready, Doing, With lead when it has a card, Merging) and, when closed tasks are shown, Closed (Done, Dropped).
+ */
 export function Board({
   tasks,
   showClosed,
@@ -211,30 +314,59 @@ export function Board({
   /** The types known (`GET /api/types`), for their emoji; a badge without them shows the name alone. */
   types?: TaskTypeSummary[];
 }) {
-  const columns = showClosed ? [...OPEN_COLUMNS, ...CLOSED_COLUMNS] : OPEN_COLUMNS;
+  const of = (columns: Column[]) =>
+    columns.map((column) => ({ column, cards: cardsOf(tasks, column.state) })).filter(({ column, cards }) => column.state !== "withLead" || cards.length > 0);
+  const need = of(NEED_COLUMNS);
+  const needCount = need.reduce((n, { cards }) => n + cards.length, 0);
+  const closed = of(CLOSED_COLUMNS);
   return (
-    <div className="grid grid-flow-col auto-cols-[minmax(11rem,1fr)] gap-4 overflow-x-auto pb-2">
-      {columns.map(({ state, title }) => {
-        const cards = cardsOf(tasks, state);
-        if (state === "withLead" && cards.length === 0) return null;
-        return (
-          <section key={state} aria-label={title} data-state={state} className="rounded bg-slate-50 p-2">
-            <h2 className="mb-2 flex justify-between px-1 text-sm font-semibold text-slate-700">
-              <span className="flex items-center gap-1.5">
-                <StateIcon state={state} />
-                {title}
-              </span>
-              <span className="font-normal text-slate-500">{cards.length}</span>
-            </h2>
-            <ul className="flex flex-col gap-2">
-              {cards.map((task) => (
-                <Card key={task.id} task={task} now={now} types={types} />
-              ))}
-            </ul>
-          </section>
-        );
-      })}
-    </div>
+    <>
+      <section aria-label="Needs you" className="mt-6">
+        <SectionHeading name="Needs you" count={needCount} warn about="asks waiting and failed runs" />
+        {needCount === 0 ? (
+          <p className="rounded-(--radius-card) border border-dashed border-line-strong px-4 py-5 text-sm text-ink-muted">Nothing waits for you.</p>
+        ) : (
+          <div className="flex flex-col gap-4">
+            {need.map(({ column, cards }) => (
+              <section key={column.state} aria-label={column.title} data-state={column.state}>
+                <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-ink-strong">
+                  <StateIcon state={column.state} />
+                  {column.title}
+                  <span className="count-pill">{cards.length}</span>
+                </h3>
+                {cards.length === 0 ? (
+                  <p className="rounded-(--radius-card) border border-dashed border-line-strong px-3 py-3 text-xs text-ink-muted">No tasks</p>
+                ) : (
+                  <ul className="grid grid-cols-3 gap-3">
+                    {cards.map((task) => (
+                      <NeedCard key={task.id} task={task} column={column.state as "attention" | "failed"} now={now} types={types} />
+                    ))}
+                  </ul>
+                )}
+              </section>
+            ))}
+          </div>
+        )}
+      </section>
+      <section aria-label="In flight" className="mt-8">
+        <SectionHeading name="In flight" />
+        <div className="grid grid-flow-col auto-cols-[minmax(12rem,1fr)] gap-3 overflow-x-auto pb-4">
+          {of(FLOW_COLUMNS).map(({ column, cards }) => (
+            <Lane key={column.state} column={column} cards={cards} now={now} types={types} />
+          ))}
+        </div>
+      </section>
+      {showClosed && (
+        <section aria-label="Closed" className="mt-6">
+          <SectionHeading name="Closed" count={closed.reduce((n, { cards }) => n + cards.length, 0)} />
+          <div className="grid grid-cols-4 gap-3 pb-4">
+            {closed.map(({ column, cards }) => (
+              <Lane key={column.state} column={column} cards={cards} now={now} types={types} />
+            ))}
+          </div>
+        </section>
+      )}
+    </>
   );
 }
 
@@ -256,49 +388,20 @@ export function shownPriorities(param: string | null): Priority[] {
   return PRIORITIES.filter((p) => named.includes(p));
 }
 
-/** How many asks and paused tasks wait for the developer in each project: the Attention screen's queue, counted per project. */
-function waitingByProject(asks: { project: string }[]): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const ask of asks) counts.set(ask.project, (counts.get(ask.project) ?? 0) + 1);
-  return counts;
-}
-
 function Controls(props: {
-  projects: ProjectSummary[];
-  project: string | undefined;
-  waiting: Map<string, number>;
   types: TaskTypeSummary[];
   type: string | undefined;
   showClosed: boolean;
   priorities: Priority[];
   onPriorities: (levels: Priority[]) => void;
-  onProject: (name: string | undefined) => void;
   onType: (name: string | undefined) => void;
   onShowClosed: (on: boolean) => void;
 }) {
   const typeNames = props.types.map((t) => t.name);
   // A type named in the address but not known still shows as the choice.
   if (props.type !== undefined && !typeNames.includes(props.type)) typeNames.push(props.type);
-  const names = props.projects.map((p) => p.name);
-  // A project named in the address but not offered (archived, or unknown) still shows as the choice.
-  if (props.project !== undefined && !names.includes(props.project)) names.push(props.project);
   return (
-    <div className="mb-4 flex flex-wrap items-center gap-6 text-sm">
-      <label className="flex items-center gap-2">
-        Project
-        <select
-          className="rounded border border-slate-300 bg-white px-2 py-1"
-          value={props.project ?? ""}
-          onChange={(e) => props.onProject(e.target.value === "" ? undefined : e.target.value)}
-        >
-          <option value="">All projects</option>
-          {names.map((name) => (
-            <option key={name} value={name}>
-              {(props.waiting.get(name) ?? 0) > 0 ? `${name} (${props.waiting.get(name)})` : name}
-            </option>
-          ))}
-        </select>
-      </label>
+    <div className="mt-4 flex flex-wrap items-center gap-6 text-sm">
       <label className="flex items-center gap-2">
         Type
         <select
@@ -345,8 +448,8 @@ function Controls(props: {
 }
 
 /**
- * The Board screen: every task as a card in the column of its state. The project
- * shown, the type shown and whether closed tasks show are kept in the address
+ * The Board screen: the tasks by what needs the developer (Needs you, In flight, Closed), each card in the lane
+ * of its state. The project (picked in the sidebar), the type shown and whether closed tasks show are kept in the address
  * (`?project=demo&type=builder&closed=1&priority=highest,high`).
  */
 export function BoardView() {
@@ -365,27 +468,41 @@ export function BoardView() {
     });
 
   const projects = useQuery(projectsQuery);
-  // What waits for the developer in each project, beside its name in the Project choice.
-  const asks = useQuery(asksQuery);
   const tasks = useQuery({ ...tasksQuery({ project, closed: showClosed }), placeholderData: keepPreviousData });
   const now = useNow();
   const [creating, setCreating] = useState(false);
   // The form starts on the project the board shows, else the default project.
   const formProject = project ?? projects.data?.find((p) => p.isDefault)?.name ?? "default";
 
+  // What the Board shows, after its filters: the heading counts it.
+  const shown = tasks.data === undefined ? undefined : byPriority(byType(tasks.data, type), priorities);
+
   return (
     <section>
-      <div className="mb-4 flex items-center gap-4">
-        <h1 className="text-xl font-semibold">Board</h1>
-        <button
-          type="button"
-          className="rounded border border-sky-700 bg-sky-700 px-3 py-1 text-sm font-medium text-white hover:bg-sky-800"
-          onClick={() => setCreating(true)}
-        >
+      <div className="flex items-end gap-4">
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-2xl font-semibold tracking-tight text-ink-strong">{project ?? "All projects"}</h1>
+          <p data-field="board-count" className="mt-0.5 text-sm text-ink-muted">
+            Board{shown !== undefined && `, ${shown.length} ${showClosed ? "" : "open "}${shown.length === 1 ? "task" : "tasks"}`}
+          </p>
+        </div>
+        <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
+          <Plus aria-hidden="true" className="size-4" />
           New task
         </button>
       </div>
-      <HoldBanner />
+      <Controls
+        types={types.data ?? []}
+        type={type}
+        showClosed={showClosed}
+        priorities={priorities}
+        onPriorities={(levels) => set("priority", levels.length === PRIORITIES.length ? undefined : levels.join(","))}
+        onType={(name) => set("type", name)}
+        onShowClosed={(on) => set("closed", on ? "1" : undefined)}
+      />
+      <div className="mt-4">
+        <HoldBanner />
+      </div>
       {creating && (
         <NewTaskDialog
           projects={projects.data ?? []}
@@ -394,30 +511,19 @@ export function BoardView() {
           onCancel={() => setCreating(false)}
         />
       )}
-      <Controls
-        projects={projects.data ?? []}
-        project={project}
-        waiting={waitingByProject(asks.data ?? [])}
-        types={types.data ?? []}
-        type={type}
-        showClosed={showClosed}
-        priorities={priorities}
-        onPriorities={(levels) => set("priority", levels.length === PRIORITIES.length ? undefined : levels.join(","))}
-        onProject={(name) => set("project", name)}
-        onType={(name) => set("type", name)}
-        onShowClosed={(on) => set("closed", on ? "1" : undefined)}
-      />
       {tasks.error !== null ? (
-        <p className="text-red-600">Could not read the tasks: {tasks.error.message}</p>
+        <p className="mt-6 rounded-(--radius-card) border border-danger/40 bg-danger-soft px-4 py-3 text-sm text-danger-ink">
+          Could not read the tasks: {tasks.error.message}
+        </p>
       ) : tasks.data === undefined ? (
-        <p className="text-slate-500">Loading…</p>
+        <p className="mt-6 rounded-(--radius-card) border border-dashed border-line-strong px-4 py-5 text-sm text-ink-muted">Loading…</p>
       ) : byType(tasks.data, type).length === 0 ? (
-        <p className="text-slate-500">
+        <p className="mt-6 rounded-(--radius-card) border border-dashed border-line-strong px-4 py-5 text-sm text-ink-muted">
           No {showClosed ? "" : "open "}
           {type !== undefined ? `${type} ` : ""}tasks{project !== undefined ? ` in ${project}` : ""}.
         </p>
       ) : (
-        <Board tasks={byPriority(byType(tasks.data, type), priorities)} showClosed={showClosed} now={now} types={types.data} />
+        <Board tasks={shown!} showClosed={showClosed} now={now} types={types.data} />
       )}
     </section>
   );
