@@ -200,6 +200,10 @@ async function main() {
 
     cli("project", "add", "attn");
     cli("project", "add", "website");
+    // A type of the developer's own, for the Types screen.
+    const phaseFile = join(home, "phase.txt");
+    writeFileSync(phaseFile, "Read the diff of the pull request the task names.\n");
+    cli("type", "add", "reviewer", "--phase", "Read the change", phaseFile, "--hands-back", "doc", "--doc-title", "Review", "--summary", "Reviews a pull request", "--icon", "\u{1F50E}");
     // The runs, in RUNS' order.
     const plan = create(LONG, "--type", "builder", "--title", "Theme: light and dark, the header and the shared marks", "--priority", "high");
     await run(plan, (s) => s === "attention");
@@ -349,6 +353,9 @@ async function main() {
       ["doc-new", "/docs/new"],
       ["projects", "/projects"],
       ["status", "/status"],
+      ["types", "/types"],
+      ["type", "/types/reviewer"],
+      ["type-new", "/types/new"],
       ["settings", "/settings"],
       ["not-found", "/no-such-page"],
       ["board-project", "/?project=attn"],

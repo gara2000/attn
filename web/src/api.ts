@@ -40,6 +40,9 @@ import type {
   TaskDetail,
   TaskDocSummary,
   TaskTypeSummary,
+  TypeDefinition,
+  NewTypeBody,
+  ChangeTypeBody,
   WaitingSummary,
   ApprovalRequest,
   ApprovalResponse,
@@ -54,6 +57,7 @@ import type {
 import { keyHeader } from "./key.js";
 
 export type {
+  TypeDefinition,
   BrowserNotice,
   AttachmentSummary,
   SettingRow,
@@ -131,6 +135,18 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
   );
 }
 
+/** A POST's kin, `PATCH` and `DELETE`: the same checks (JSON, same origin, the page's key). */
+async function sendJson<T>(method: "PATCH" | "DELETE", path: string, body: unknown): Promise<T> {
+  return readJson<T>(
+    path,
+    await fetch(path, {
+      method,
+      headers: { Accept: "application/json", "Content-Type": "application/json", ...keyHeader() },
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
 export const statusQuery = {
   queryKey: ["status"],
   queryFn: () => getJson<StatusResponse>("/api/status"),
@@ -173,6 +189,17 @@ export const typesQuery = {
   queryFn: () => getJson<TaskTypeSummary[]>("/api/types"),
   staleTime: Infinity,
 };
+
+/** One custom type: its definition and the instructions its agent gets (`GET /api/types/<name>`). */
+export const typeDefinitionQuery = (name: string) => ({
+  queryKey: ["types", name],
+  queryFn: () => getJson<TypeDefinition>(`/api/types/${encodeURIComponent(name)}`),
+});
+
+export const addType = (type: NewTypeBody) => postJson<TypeDefinition>("/api/types", type);
+export const changeType = (name: string, change: ChangeTypeBody) =>
+  sendJson<TypeDefinition>("PATCH", `/api/types/${encodeURIComponent(name)}`, change);
+export const removeType = (name: string) => sendJson<{ removed: string }>("DELETE", `/api/types/${encodeURIComponent(name)}`, {});
 
 /** Every project, archived ones too, in the order they were created: what the Projects screen lists. */
 export const allProjectsQuery = {

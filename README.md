@@ -349,6 +349,9 @@ The icon is one emoji, 🧩 when none is given.
 The limits: a summary of 200 characters, an opening text of 10 000, a phase's title of 80 on one line and its text of 10 000.
 A type that hands back a doc needs `--doc-title`; one that hands back a pull request takes none, and a change to a pull request drops it.
 What breaks a rule is refused with the reason, and nothing is stored.
+The name `new` is refused too: `/types/new` is the page's form.
+The page does the same from its Types screen (`/types`, "Types" in the sidebar): the built-in types read only, your own with a form for the same fields, phases added, removed and moved up or down, a removal that asks first, and the instructions an agent of the type gets.
+A refusal is shown with its reason and nothing is saved.
 
 A task can have a type of yours, given to `task create --type` and `task edit --type` as a built-in one is:
 
@@ -358,6 +361,12 @@ attn task create --type reviewer --title "Review X" "Review the last commit"
 attn type remove reviewer                       # refused: open tasks have it (default#7)
 attn task reopen 7                              # once closed and the type removed: refused, add the type again first
 ```
+
+A type of yours is offered wherever a built-in one is.
+The New task form lists it with its summary and what it hands back, its badge shows its icon on the board and on the task's page, and the board's Type filter lists it.
+`task list` and `task show` show its icon and name, and `--help` and the refusal of an unknown type name it.
+Agents see it in the `type` argument of `create_task`, `file_triage` and `edit_task`, with its summary and what it hands back, and a lead may give it to a slice.
+A type added while attn runs is offered by the page after a reload, and to the agents started after it.
 
 Its agent gets attn's base instruction, then attn's opening (where it works), your opening text, step 1 reading the repository's rules, your phases in order, each a numbered step under its title, and the steps of its hand-back.
 Your text goes in as you wrote it: only its ends are trimmed and a phase's further lines indented under its step.

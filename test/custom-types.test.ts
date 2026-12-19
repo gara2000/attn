@@ -110,6 +110,11 @@ describe("adding a custom type", () => {
     for (const t of TASK_TYPES) refused(() => addCustomType(db, t.name, REVIEWER), `"${t.name}" is built into attn`);
   });
 
+  it("refuses the name `new`, which is the page's form that adds a type, with a message of its own", () => {
+    refused(() => addCustomType(db, "new", REVIEWER), `"new" is kept for the page's form that adds a type`);
+    expect(customTypes(db)).toEqual([]);
+  });
+
   it("refuses an old name of a built-in type, naming the new one", () => {
     for (const [old, renamed] of Object.entries(RENAMED_TYPES)) {
       refused(() => addCustomType(db, old, REVIEWER), `"${old}" is an old name of the built-in type "${renamed}"`);

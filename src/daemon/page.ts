@@ -145,8 +145,6 @@ import {
   type Situation,
   type TaskState,
   type TaskRef,
-  TASK_TYPES,
-  deliverableName,
   TaskTypeFixedError,
   TaskDirFixedError,
   dirChangeable,
@@ -180,6 +178,17 @@ import {
   type SettingPlace,
   type SettingValue,
 } from "../core/index.js";
+import {
+  addCustomType,
+  customType,
+  CustomTypeError,
+  CustomTypeInUseError,
+  editCustomType,
+  listTypes,
+  removeCustomType,
+  UnknownCustomTypeError,
+} from "../core/custom-types.js";
+import { previewInstructions } from "./instructions.js";
 
 // The page listener: the web page's files, its JSON API under /api, and the event
 // stream that tells the page to fetch again. Separate from the agent tool endpoint.
@@ -314,7 +323,48 @@ export interface TaskTypeSummary {
   icon: string;
   /** What the type's agent must hand back, in words: "a pull request". */
   handsBack: string;
+  /** What the type is for, in one line: a custom type's; null for a built-in type. */
+  summary?: string | null;
+  /** Whether it is one of the developer's own (ADR 0016) and not built into attn. */
+  custom?: boolean;
 }
+
+/** One phase of a custom type, as the page's form reads and writes it. */
+export interface TypePhase {
+  title: string;
+  text: string;
+}
+
+/** `GET /api/types/<name>`: a custom type's definition as stored, and the instructions its agent gets. */
+export interface TypeDefinition {
+  name: string;
+  icon: string;
+  summary: string;
+  /** What it hands back, as the core takes it: `pull-request` or `doc`. */
+  handsBack: "pull-request" | "doc";
+  /** The title of the doc a doc type hands back; null for a pull request type. */
+  docTitle: string | null;
+  opening: string;
+  phases: TypePhase[];
+  /** Exactly what `attn type show <name> --instructions` prints. */
+  instructions: string;
+}
+
+/** The body of `POST /api/types`: what `attn type add` takes. The core checks every rule. */
+export const NewTypeRequest = z.object({
+  name: z.string(),
+  icon: z.string().optional(),
+  summary: z.string(),
+  handsBack: z.string(),
+  docTitle: z.string().optional(),
+  opening: z.string().optional(),
+  phases: z.array(z.object({ title: z.string(), text: z.string() })),
+});
+
+/** The body of `PATCH /api/types/<name>`: what `attn type edit` takes; what is given changes. */
+export const ChangeTypeRequest = NewTypeRequest.omit({ name: true }).partial();
+export type NewTypeBody = z.infer<typeof NewTypeRequest>;
+export type ChangeTypeBody = z.infer<typeof ChangeTypeRequest>;
 
 /** One entry of `GET /api/projects`: an active project, as the board offers it. */
 export interface ProjectSummary {
@@ -1058,6 +1108,7 @@ function protection(port: () => number, key: string): MiddlewareHandler {
  */
 function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
   if (
+    err instanceof UnknownCustomTypeError ||
     err instanceof UnknownTaskError ||
     err instanceof UnknownDocError ||
     err instanceof UnknownProjectError
@@ -1088,12 +1139,14 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof ProjectHasDocsError ||
     err instanceof DependencyCircleError ||
     err instanceof TaskTypeFixedError ||
+    err instanceof CustomTypeInUseError ||
     err instanceof TaskDirFixedError
   ) {
     return 409;
   }
   if (
     err instanceof EmptyMessageError ||
+    err instanceof CustomTypeError ||
     err instanceof AttachmentError ||
     err instanceof PicksError ||
     err instanceof EmptyDescriptionError ||
@@ -1260,8 +1313,61 @@ export function pageApp(
 
   // The types a task can have, in the order they are offered.
   app.get("/api/types", (c) =>
-    c.json(TASK_TYPES.map((t) => ({ name: t.name, icon: t.icon, handsBack: deliverableName(t.handsBack) })) satisfies TaskTypeSummary[]),
+    c.json(listTypes(db).map((t) => ({ name: t.name, icon: t.icon, handsBack: t.handsBack, summary: t.summary, custom: t.custom })) satisfies TaskTypeSummary[]),
   );
+
+  // The developer's own types (ADR 0016), written by the page as `attn type …` does: the core's rules and refusals, nothing else.
+  // Under the page's key like every route; no agent tool reaches them.
+  const typeDefinition = (name: string): TypeDefinition => {
+    const type = customType(db, name);
+    if (type === undefined) throw new UnknownCustomTypeError(name);
+    return {
+      name: type.name,
+      icon: type.icon,
+      summary: type.summary,
+      handsBack: type.handsBack,
+      docTitle: type.docTitle,
+      opening: type.opening,
+      phases: type.phases,
+      instructions: previewInstructions(name, type)!,
+    };
+  };
+  app.get("/api/types/:name", (c) => {
+    try {
+      return c.json(typeDefinition(c.req.param("name")));
+    } catch (err) {
+      return refused(err);
+    }
+  });
+  app.post("/api/types", async (c) => {
+    const parsed = NewTypeRequest.safeParse(await body(c));
+    if (!parsed.success) return badBody();
+    try {
+      const { name, ...input } = parsed.data;
+      addCustomType(db, name, input);
+      return c.json(typeDefinition(name), 201);
+    } catch (err) {
+      return refused(err);
+    }
+  });
+  app.patch("/api/types/:name", async (c) => {
+    const parsed = ChangeTypeRequest.safeParse(await body(c));
+    if (!parsed.success) return badBody();
+    try {
+      editCustomType(db, c.req.param("name"), parsed.data);
+      return c.json(typeDefinition(c.req.param("name")));
+    } catch (err) {
+      return refused(err);
+    }
+  });
+  app.delete("/api/types/:name", (c) => {
+    try {
+      removeCustomType(db, c.req.param("name"));
+      return c.json({ removed: c.req.param("name") });
+    } catch (err) {
+      return refused(err);
+    }
+  });
 
   // Active projects, in the order they were created; `?all=1` adds the archived ones, each with when it was archived.
   app.get("/api/projects", (c) =>

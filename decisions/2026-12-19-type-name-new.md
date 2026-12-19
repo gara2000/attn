@@ -1,0 +1,1 @@
+- 2026-12-19 — A custom type cannot be named `new`: `/types/new` is the page's form that adds a type, so the core's name rule refuses it from the CLI and the page alike (m1 of the Brief of custom-agents#281, extended; no stored row is changed).

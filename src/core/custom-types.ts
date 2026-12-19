@@ -9,7 +9,7 @@
 
 import type { DatabaseSync } from "node:sqlite";
 import { checkDocTitle } from "./index.js";
-import { deliverableName, RENAMED_TYPES, taskType, type Deliverable, type WorktreeKind } from "./task-types.js";
+import { deliverableName, RENAMED_TYPES, TASK_TYPES, taskType, typeLabel, type Deliverable, type WorktreeKind } from "./task-types.js";
 
 /** The longest name of a custom type, in characters. */
 export const MAX_TYPE_NAME = 30;
@@ -72,6 +72,14 @@ export class CustomTypeError extends Error {
   }
 }
 
+/** A change refused because open tasks have the type (removal, or what it hands back): its message names them. */
+export class CustomTypeInUseError extends CustomTypeError {
+  constructor(message: string) {
+    super(message);
+    this.name = "CustomTypeInUseError";
+  }
+}
+
 /** A name that names no custom type. */
 export class UnknownCustomTypeError extends CustomTypeError {
   constructor(name: string) {
@@ -81,6 +89,8 @@ export class UnknownCustomTypeError extends CustomTypeError {
 }
 
 const NAME = /^[a-z][a-z0-9-]*$/;
+/** The name the page's form that adds a type takes its address from (`/types/new`): no type has it. */
+const RESERVED_NAME = "new";
 
 /**
  * Checks a new type's name: lower-case letters, digits and dashes, starting with a letter,
@@ -91,6 +101,7 @@ function checkName(name: string): string {
   if (Object.hasOwn(RENAMED_TYPES, name)) {
     throw new CustomTypeError(`"${name}" is an old name of the built-in type "${RENAMED_TYPES[name]}": choose another name.`);
   }
+  if (name === RESERVED_NAME) throw new CustomTypeError(`"${name}" is kept for the page's form that adds a type: choose another name.`);
   if (name.length > MAX_TYPE_NAME) throw new CustomTypeError(`A type's name is at most ${MAX_TYPE_NAME} characters.`);
   if (!NAME.test(name)) {
     throw new CustomTypeError(`"${name}" is not a type's name: use lower-case letters, digits and dashes, starting with a letter.`);
@@ -247,7 +258,7 @@ export function editCustomType(db: DatabaseSync, name: string, change: CustomTyp
   if (handsBack !== old.handsBack || docTitle !== old.docTitle) {
     const started = openTasksOf(db, name, { started: true });
     if (started.length > 0) {
-      throw new CustomTypeError(
+      throw new CustomTypeInUseError(
         `What "${name}" hands back cannot change: open tasks of it have started (${started.join(", ")}). Change it once they are closed.`,
       );
     }
@@ -274,7 +285,7 @@ export function removeCustomType(db: DatabaseSync, name: string): void {
   existing(db, name, "removed");
   const open = openTasksOf(db, name);
   if (open.length > 0) {
-    throw new CustomTypeError(`The type "${name}" cannot be removed: open tasks have it (${open.join(", ")}). Close them first.`);
+    throw new CustomTypeInUseError(`The type "${name}" cannot be removed: open tasks have it (${open.join(", ")}). Close them first.`);
   }
   db.prepare("DELETE FROM custom_types WHERE name = ?").run(name);
 }
@@ -312,4 +323,34 @@ export function typeRules(db: DatabaseSync, name: string): TypeRules | undefined
 /** What a type's task hands back, in words. */
 export function handsBackName(rules: TypeRules): string {
   return typeof rules.handsBack === "string" ? deliverableName(rules.handsBack) : `a doc titled ${rules.handsBack.doc}`;
+}
+
+/** One type a task can have, built in or the developer's, as every list of types shows it. */
+export interface TypeEntry {
+  name: string;
+  icon: string;
+  /** What its task hands back, in words: "a pull request", "a doc titled Review". */
+  handsBack: string;
+  /** What it is for, in one line: a custom type's; a built-in type has none. */
+  summary: string | null;
+  custom: boolean;
+}
+
+/** Every type, the built-in ones in their order, then the developer's by name: the one list the page, the CLI and the agent tools share. */
+export function listTypes(db: DatabaseSync): TypeEntry[] {
+  return [
+    ...TASK_TYPES.map((t) => ({ name: t.name, icon: t.icon, handsBack: deliverableName(t.handsBack), summary: null, custom: false })),
+    ...customTypes(db).map((t) => ({ name: t.name, icon: t.icon, handsBack: customHandsBackText(t), summary: t.summary, custom: true })),
+  ];
+}
+
+/** The names of every type, built in then custom. */
+export function typeNames(db: DatabaseSync): string[] {
+  return listTypes(db).map((t) => t.name);
+}
+
+/** A type's name with its icon before it ("🔎 reviewer"); the name alone for a type no one has (a custom type removed). */
+export function typeLabelFor(db: DatabaseSync, name: string): string {
+  const custom = customType(db, name);
+  return custom === undefined ? typeLabel(name) : `${custom.icon} ${name}`;
 }

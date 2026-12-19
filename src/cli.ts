@@ -63,7 +63,6 @@ import {
   TypeNeedsRepositoryError,
   UnknownTaskTypeError,
   TASK_TYPES,
-  typeLabel,
   type TaskRef,
   flowStats,
   claudeUsage,
@@ -185,7 +184,7 @@ import {
 import type { AwakeState } from "./daemon/awake.js";
 import { type DaemonEntry, listEntries, readEntry, sameStore } from "./daemon/registry.js";
 import { startDaemon } from "./daemon/index.js";
-import { agentInstructions } from "./daemon/instructions.js";
+import { previewInstructions } from "./daemon/instructions.js";
 import { heldLine, holdText, holdTime, thresholdLine } from "./daemon/messages.js";
 import { fillUsageFromLogs, type LogFill } from "./daemon/usage-logs.js";
 import { attachedLine, confinementLines, isAutomaticAnswer, TRY_TASK_DESCRIPTION, TRY_TASK_TITLE } from "./daemon/messages.js";
@@ -200,9 +199,11 @@ import {
   addCustomType,
   customHandsBackText,
   customType,
-  customTypes,
   CustomTypeError,
   editCustomType,
+  listTypes,
+  typeLabelFor,
+  typeNames,
   removeCustomType,
   type CustomType,
   type CustomTypeChange,
@@ -217,7 +218,7 @@ const WELCOME = `attn runs coding agents on your tasks and asks you only when it
 ${confinementLines("")}`;
 const TRY_USAGE = "Usage: attn try [--no-open] [--model <name>] [--skip-checks]\n";
 
-const USAGE = `Usage:
+const helpText = (types: string): string => `Usage:
   attn try [--no-open] [--model <name>] [--skip-checks]
                                   In a git repository: check what attn needs,
                                   start the daemon if none runs, and create one
@@ -242,7 +243,7 @@ const USAGE = `Usage:
                                   them is Done, then starts by itself.
                                   --type gives it its type, required, which
                                   chooses its agent's routine and what it hands
-                                  back (${TASK_TYPES.map((t) => t.name).join(", ")}; builder: a pull request,
+                                  back (${types}; builder: a pull request,
                                   in a git repository).
                                   --title names it on the board and in lists
                                   (one line, at most ${MAX_TASK_TITLE} characters); default:
@@ -1144,6 +1145,22 @@ function decisionLines(decisions: readonly Decision[]): string[] {
   ]);
 }
 
+/** The names of the types for the help: the store's (the developer's own too) when there is one to read, else the built-in ones. */
+function typeNamesForHelp(): string {
+  const builtIn = TASK_TYPES.map((t) => t.name);
+  if (!existsSync(databasePath(attnHome()))) return builtIn.join(", ");
+  try {
+    const db = openDatabase();
+    try {
+      return typeNames(db).join(", ");
+    } finally {
+      db.close();
+    }
+  } catch {
+    return builtIn.join(", ");
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   // SWITCH_HOME alone is not merely ignored: the command would work on another store,
   // so a command that opens one refuses (below), and the others name it with the rest.
@@ -1295,7 +1312,7 @@ async function main(argv: string[]): Promise<number> {
     yes = parsed.values.yes === true;
     lift = parsed.values.lift === true;
   } catch (err) {
-    process.stderr.write(`${(err as Error).message}\n${USAGE}`);
+    process.stderr.write(`${(err as Error).message}\n${helpText(typeNamesForHelp())}`);
     return 1;
   }
 
@@ -1309,7 +1326,7 @@ async function main(argv: string[]): Promise<number> {
   if (command === undefined || help) {
     if (oldHomeOnly) process.stderr.write("SWITCH_HOME is ignored; use ATTN_HOME.\n");
     // A fresh store (no database yet): a welcome, which opens nothing and creates nothing.
-    process.stdout.write(command === undefined && !help && !existsSync(databasePath(attnHome())) ? WELCOME : USAGE);
+    process.stdout.write(command === undefined && !help && !existsSync(databasePath(attnHome())) ? WELCOME : helpText(typeNamesForHelp()));
     return 0;
   }
 
@@ -1437,6 +1454,7 @@ async function main(argv: string[]): Promise<number> {
     let anyClosed;
     // Each creator's label; a creator may be outside the list (another project, closed).
     const creators = new Map<number, string>();
+    const typeTexts = new Map<string, string>();
     let held;
     let seen = new Map<number, number>();
     let withLead = new Map<number, { id: number; project: string }>();
@@ -1456,6 +1474,7 @@ async function main(argv: string[]): Promise<number> {
       const variables = daemonVariables();
       for (const t of tasks) if (taskPermissions(db, t, variables).level === "full") full.add(t.id);
       anyClosed = !all && tasks.length === 0 && listTasks(db, { all: true, project }).some((t) => priorityRank(t.priority) >= floor);
+      for (const t of tasks) typeTexts.set(t.type, typeLabelFor(db, t.type));
       for (const t of tasks) {
         if (t.createdBy !== null && !creators.has(t.createdBy)) creators.set(t.createdBy, label(getTask(db, t.createdBy)));
       }
@@ -1482,7 +1501,7 @@ async function main(argv: string[]): Promise<number> {
       // A held task: Ready, not started until the tasks named here are Done.
       const holders = held.get(t.id);
       const depends = holders ? `  (depends on ${holders.map(label).join(", ")})` : "";
-      const type = `[${typeLabel(t.type)}] `;
+      const type = `[${typeTexts.get(t.type)}] `;
       // In Attention, but not waiting for the developer: its ask is with its lead, or it is a lead waiting for its slices.
       const its = withLead.get(t.id);
       const lead = its !== undefined ? `  (with its lead ${label(its)})` : leading.has(t.id) ? "  (waiting for its slices)" : "";
@@ -1607,6 +1626,7 @@ async function main(argv: string[]): Promise<number> {
     let hold: Hold | undefined;
     let threshold: Hold | undefined;
     let thresholdShare: number | undefined;
+    let typeText = "";
     try {
       task = getTask(db, Number(id));
       usage = taskUsage(db, task.id);
@@ -1630,6 +1650,7 @@ async function main(argv: string[]): Promise<number> {
       leads = leadWaits(db, task.id);
       places = mergeQueuePlaces(db);
       docs = listDocs(db, { task: task.id });
+      typeText = typeLabelFor(db, task.type);
     } catch (err) {
       if (!(err instanceof UnknownTaskError)) throw err;
       process.stderr.write(`${err.message}\n`);
@@ -1640,7 +1661,7 @@ async function main(argv: string[]): Promise<number> {
     const lines = [`Task ${label(task)} · ${task.state} · created ${localMinute(task.createdAt)}`];
     lines.push(`Project: ${task.project}`);
     if (task.title !== null) lines.push(`Title: ${task.title}`);
-    lines.push(`Type: ${typeLabel(task.type)}`);
+    lines.push(`Type: ${typeText}`);
     lines.push(`Priority: ${priorityLabel(task.priority)}`);
     const sightings = conversation.filter((m) => m.seenBy !== null).length;
     const seenTimes = sightings > 0 ? `, seen ${sightings + 1} times` : "";
@@ -2337,7 +2358,7 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  process.stderr.write(`Unknown command: ${command}\n${USAGE}`);
+  process.stderr.write(`Unknown command: ${command}\n${helpText(typeNamesForHelp())}`);
   return 1;
 }
 
@@ -2752,12 +2773,9 @@ async function typeCommand(argv: string[]): Promise<number> {
       removeCustomType(db, name);
       process.stdout.write(`Removed the type ${name}.\n`);
     } else if (sub === "show" && showInstructions) {
-      // As an agent of the type gets them in a worktree; a branch type's branch written as a placeholder.
-      const custom = customType(db, name);
-      const builtIn = taskType(name);
-      if (custom === undefined && builtIn === undefined) return fail(`There is no type named "${name}".\n`);
-      const onBranch = custom !== undefined ? custom.handsBack === "pull-request" : builtIn!.worktree === "branch";
-      process.stdout.write(`${agentInstructions(name, onBranch ? "attn/task-<id>" : null, true, custom)}\n`);
+      const text = previewInstructions(name, customType(db, name));
+      if (text === undefined) return fail(`There is no type named "${name}".\n`);
+      process.stdout.write(`${text}\n`);
     } else if (sub === "show") {
       const builtIn = taskType(name);
       if (builtIn !== undefined) {
@@ -2768,9 +2786,7 @@ async function typeCommand(argv: string[]): Promise<number> {
       if (type === undefined) return fail(`There is no type named "${name}".\n`);
       process.stdout.write(customTypeText(type));
     } else {
-      const builtIn = TASK_TYPES.map((t) => ({ icon: t.icon, row: [t.name, deliverableName(t.handsBack), "built in"] }));
-      const custom = customTypes(db).map((t) => ({ icon: t.icon, row: [t.name, customHandsBackText(t), t.summary] }));
-      const all = [...builtIn, ...custom];
+      const all = listTypes(db).map((t) => ({ icon: t.icon, row: [t.name, t.handsBack, t.summary ?? "built in"] }));
       // The icon is put before the table: its length in code units is not its width.
       const lines = table(all.map((t) => t.row)).split("\n");
       process.stdout.write(all.map((t, i) => `${t.icon} ${lines[i]}\n`).join(""));
