@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { FileText } from "lucide-react";
 import { fetchAttachment, isNotFound, type AttachmentSummary } from "./api.js";
 import { sizeText } from "./MessageBox.js";
 import { attachmentKindName } from "../../src/core/attachments.js";
@@ -83,13 +84,13 @@ function Pdf({ attachment }: { attachment: AttachmentSummary }) {
  * A button that saves an attachment under the name in its row: the file is fetched with the page's key,
  * then saved from a blob: address the page makes (an <a download>), so nothing is served without the key.
  */
-export function Download({ attachment }: { attachment: AttachmentSummary }) {
+export function Download({ attachment, inRow = false }: { attachment: AttachmentSummary; inRow?: boolean }) {
   const [error, setError] = useState<string>();
   return (
     <>
       <button
         type="button"
-        className="text-xs font-medium text-sky-700 underline"
+        className={inRow ? "rounded-(--radius-control) text-xs font-medium text-link hover:underline" : "text-xs font-medium text-sky-700 underline"}
         aria-label={`Download ${attachment.name}`}
         onClick={() => {
           setError(undefined);
@@ -109,7 +110,7 @@ export function Download({ attachment }: { attachment: AttachmentSummary }) {
         Download
       </button>
       {error !== undefined && (
-        <span role="alert" className="ml-1 break-words text-xs text-red-700">
+        <span role="alert" className={`ml-1 break-words text-xs ${inRow ? "text-danger-ink" : "text-red-700"}`}>
           {error}
         </span>
       )}
@@ -156,51 +157,50 @@ function Preview({ attachment }: { attachment: AttachmentSummary }) {
     };
   }, [attachment.id]);
   if (state === "failed") return null;
-  if (state === undefined) return <span className="h-10 w-10 shrink-0 rounded bg-slate-100" />;
-  return <img src={state} alt="" className="h-10 w-10 shrink-0 rounded border border-slate-200 object-cover" />;
+  if (state === undefined) return <span className="size-6 shrink-0 rounded-(--radius-badge) bg-sunken" />;
+  return <img src={state} alt="" className="size-6 shrink-0 rounded-(--radius-badge) border border-line object-cover" />;
 }
 
-/** One row of the rail: name (opens it), kind and size, a preview for a picture, a download; a failed open is said beside it. */
-function RailItem({ attachment }: { attachment: AttachmentSummary }) {
+/** One row of the left column: an icon (a 24 px preview for a picture), the name (opens it), kind and size, Download; a failed open is said under the row. */
+function AttachmentRow({ attachment }: { attachment: AttachmentSummary }) {
   const [error, setError] = useState<string>();
   if (attachment.missing) {
     return (
-      <li data-attachment={attachment.id} data-missing className="break-all text-sm text-slate-500">
+      <li data-attachment={attachment.id} data-missing className="flex min-h-8 items-center px-2 text-[13px] break-all text-ink-muted">
         {attachment.name}: {MISSING}
       </li>
     );
   }
   return (
-    <li data-attachment={attachment.id} className="flex items-center gap-2 text-sm">
-      {attachment.kind !== "application/pdf" && <Preview attachment={attachment} />}
-      <span className="flex min-w-0 flex-col">
-        <a
-          href={`#attachment-${attachment.id}`}
-          className="break-all font-medium text-sky-700 underline"
-          title={`Open ${attachment.name} in a new tab`}
-          onClick={(e) => {
-            e.preventDefault();
-            setError(undefined);
-            openInTab(attachment, setError);
-          }}
-        >
-          {attachment.name}
-        </a>
-        <span className="text-xs text-slate-500">
-          {attachmentKindName(attachment.kind)} · {sizeText(attachment.size)} · <Download attachment={attachment} />
-        </span>
-        {error !== undefined && (
-          <span role="alert" className="break-words text-xs text-red-700">
-            {error}
-          </span>
-        )}
+    <li data-attachment={attachment.id} className="flex min-h-8 flex-wrap items-center gap-x-2 rounded-(--radius-control) px-2 py-1 text-[13px] hover:bg-sunken/70">
+      {attachment.kind === "application/pdf" ? <FileText aria-hidden="true" className="size-4 shrink-0 text-ink-muted" /> : <Preview attachment={attachment} />}
+      <a
+        href={`#attachment-${attachment.id}`}
+        className="min-w-0 flex-1 truncate font-medium text-link hover:underline"
+        title={`Open ${attachment.name} in a new tab`}
+        onClick={(e) => {
+          e.preventDefault();
+          setError(undefined);
+          openInTab(attachment, setError);
+        }}
+      >
+        {attachment.name}
+      </a>
+      <span className="shrink-0 text-xs text-ink-muted">
+        {attachmentKindName(attachment.kind)}, {sizeText(attachment.size)}
       </span>
+      <Download attachment={attachment} inRow />
+      {error !== undefined && (
+        <span role="alert" className="basis-full break-words text-xs text-danger-ink">
+          {error}
+        </span>
+      )}
     </li>
   );
 }
 
-/** The rail's list of a task's attachments in two parts, Input and Output, newest first; nothing when there are none. */
-export function RailAttachments({ messages }: { messages: readonly { kind: string; attachments: readonly AttachmentSummary[] }[] }) {
+/** The left column's list of a task's attachments in two parts, Input and Output, newest first, as rows; nothing when there are none. */
+export function AttachmentRows({ messages }: { messages: readonly { kind: string; attachments: readonly AttachmentSummary[] }[] }) {
   const newest = [...messages].reverse();
   const parts = [
     { title: "Input", items: newest.filter((m) => m.kind === "developer").flatMap((m) => [...m.attachments].reverse()) },
@@ -210,11 +210,11 @@ export function RailAttachments({ messages }: { messages: readonly { kind: strin
   return (
     <>
       {parts.map((p) => (
-        <div key={p.title} className="mb-3">
-          <h3 className="mb-1 text-xs font-semibold text-slate-500">{p.title}</h3>
-          <ul aria-label={p.title} className="flex flex-col gap-2">
+        <div key={p.title}>
+          <h3 className="px-2 pb-0.5 pt-1.5 text-xs font-medium text-ink-muted">{p.title}</h3>
+          <ul aria-label={p.title}>
             {p.items.map((a) => (
-              <RailItem key={a.id} attachment={a} />
+              <AttachmentRow key={a.id} attachment={a} />
             ))}
           </ul>
         </div>

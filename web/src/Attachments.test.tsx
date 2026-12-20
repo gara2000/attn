@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { Attachments, RailAttachments } from "./Attachments.js";
+import { Attachments, AttachmentRows } from "./Attachments.js";
 import type { AttachmentSummary } from "./api.js";
 
 /** Every attachment fetched, by path, with the key header it carried. */
@@ -71,30 +71,30 @@ describe("an entry's attachments", () => {
   });
 });
 
-describe("the rail's attachments", () => {
+describe("the left column's attachments", () => {
   const msg = (kind: string, ...attachments: AttachmentSummary[]) => ({ kind, attachments });
 
   it("shows nothing when there are none", () => {
-    const { container } = render(<RailAttachments messages={[msg("question"), msg("developer")]} />);
+    const { container } = render(<AttachmentRows messages={[msg("question"), msg("developer")]} />);
     expect(container.innerHTML).toBe("");
   });
 
   it("splits Input from Output, newest first, leaving out an empty part, each with name, kind and size", async () => {
     const other = { ...picture, id: 3, name: "later.png" };
-    render(<RailAttachments messages={[msg("developer", pdf), msg("question", picture), msg("note", other)]} />);
+    render(<AttachmentRows messages={[msg("developer", pdf), msg("question", picture), msg("note", other)]} />);
     const input = screen.getByRole("list", { name: "Input" });
     expect(input.textContent).toContain("spec.pdf");
-    expect(input.textContent).toContain("PDF · 2.4 MB");
+    expect(input.textContent).toContain("PDF, 2.4 MB");
     const output = screen.getByRole("list", { name: "Output" });
     expect([...output.querySelectorAll("a")].map((a) => a.textContent)).toEqual(["later.png", "shot.png"]);
-    expect(output.textContent).toContain("PNG · 120 kB");
+    expect(output.textContent).toContain("PNG, 120 kB");
     cleanup();
-    render(<RailAttachments messages={[msg("developer", pdf)]} />);
+    render(<AttachmentRows messages={[msg("developer", pdf)]} />);
     expect(screen.queryByRole("list", { name: "Output" })).toBeNull();
   });
 
   it("lists a missing file as missing, with no preview and no download", () => {
-    render(<RailAttachments messages={[msg("note", { ...picture, missing: true })]} />);
+    render(<AttachmentRows messages={[msg("note", { ...picture, missing: true })]} />);
     expect(screen.getByText("shot.png: the file is missing")).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
     expect(fetched).toEqual([]);
@@ -105,7 +105,7 @@ describe("the rail's attachments", () => {
       expect(this.download).toBe("spec.pdf");
       expect(this.href).toMatch(/^blob:/);
     });
-    render(<RailAttachments messages={[msg("developer", pdf)]} />);
+    render(<AttachmentRows messages={[msg("developer", pdf)]} />);
     fireEvent.click(screen.getByRole("button", { name: "Download spec.pdf" }));
     await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
     expect(fetched).toEqual([{ path: "/api/attachments/2", key: "the-key" }]);
@@ -121,13 +121,13 @@ describe("the rail's attachments", () => {
   });
 
   it("names a WebP as the core does", () => {
-    render(<RailAttachments messages={[msg("note", { ...picture, kind: "image/webp" })]} />);
-    expect(screen.getByText(/WebP · 120 kB/)).toBeTruthy();
+    render(<AttachmentRows messages={[msg("note", { ...picture, kind: "image/webp" })]} />);
+    expect(screen.getByText(/WebP, 120 kB/)).toBeTruthy();
   });
 
   it("keeps the row and its Download when opening fails, saying why beside it", async () => {
     vi.stubGlobal("open", vi.fn(() => null));
-    render(<RailAttachments messages={[msg("note", { ...pdf, id: 4 })]} />);
+    render(<AttachmentRows messages={[msg("note", { ...pdf, id: 4 })]} />);
     vi.stubGlobal("fetch", async () => {
       throw new Error("network down");
     });
@@ -141,8 +141,8 @@ describe("the rail's attachments", () => {
     vi.stubGlobal("fetch", async () => {
       throw new Error("network down");
     });
-    const { container } = render(<RailAttachments messages={[msg("note", picture)]} />);
-    await waitFor(() => expect(container.querySelector("li > span.bg-slate-100")).toBeNull());
+    const { container } = render(<AttachmentRows messages={[msg("note", picture)]} />);
+    await waitFor(() => expect(container.querySelector("li > span.bg-sunken")).toBeNull());
     expect(container.querySelector("img")).toBeNull();
     expect(screen.getByRole("button", { name: "Download shot.png" })).toBeTruthy();
   });

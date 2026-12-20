@@ -706,6 +706,54 @@
   opacity: 1;
 }
 
+/* A pull request's approval, a quiet toggle at its row's right, like GitHub's "Viewed": a hollow circle and "Approve" before, a green pill after. */
+@utility approve-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  height: 1.625rem;
+  padding: 0 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--color-ink-muted);
+  white-space: nowrap;
+  &:is(:hover, :focus-visible):not(:disabled) {
+    background: var(--color-surface);
+    color: var(--color-ok-ink);
+    box-shadow: inset 0 0 0 1px var(--color-line-strong);
+  }
+  &:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+}
+/* Approved: the pill is green, and says "Withdraw" while pointed at or focused (a press opens a confirmation, it does not withdraw). */
+.approve-toggle.is-approved {
+  color: var(--color-ok-ink);
+  background: var(--color-ok-soft);
+}
+.approve-toggle .withdraw-word {
+  display: none;
+}
+.approve-toggle.is-approved:is(:hover, :focus-visible) .approve-word {
+  display: none;
+}
+.approve-toggle.is-approved:is(:hover, :focus-visible) .withdraw-word {
+  display: inline;
+}
+.approve-toggle.is-approved:is(:hover, :focus-visible):not(:disabled) {
+  color: var(--color-ink-strong);
+  background: var(--color-surface);
+}
+/* A folding section of the Task page's left column: its chevron turns when it is open. */
+.ctx-group > summary::-webkit-details-marker {
+  display: none;
+}
+.ctx-group[open] > summary .ctx-chevron {
+  transform: rotate(90deg);
+}
+
 /*
  * Rendered Markdown (web/src/Markdown.tsx): descriptions, asks, answers and docs.
  * Tailwind's reset removes the browser's own styling of these elements, so it is

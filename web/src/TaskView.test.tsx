@@ -357,6 +357,49 @@ describe("Task", () => {
     expect(fold.open).toBe(true);
   });
 
+  it("makes Dependencies, Pull requests, Docs, Attachments and Slices folding sections with a count, open by default, a click on the summary folding one", async () => {
+    const attached = { id: 31, name: "spec.pdf", kind: "application/pdf" as const, size: 2000, missing: false };
+    renderTask(
+      detail({
+        dependsOn: [{ id: 2, project: "demo", state: "doing", title: "Two" }],
+        neededBy: [{ id: 3, project: "demo", state: "ready", title: "Three" }],
+        conversation: [{ ...yours(2, "See the file.", { createdAt: ago(50) }), attachments: [attached] }],
+        slices: [{ id: 10, project: "demo", state: "done", title: "Ten", withLead: false, approved: false, held: false }],
+      }),
+    );
+    const groups = ["Dependencies", "Pull requests", "Docs", "Attachments", "Slices"];
+    const counts = groups.map((name) => {
+      const fold = section(name).querySelector<HTMLDetailsElement>(":scope > details.ctx-group")!;
+      expect(fold.open).toBe(true);
+      return [name, fold.querySelector("summary")!.textContent];
+    });
+    expect(counts).toEqual([
+      ["Dependencies", "Dependencies2"],
+      ["Pull requests", "Pull requests3"],
+      ["Docs", "Docs2"],
+      ["Attachments", "Attachments1"],
+      ["Slices", "Slices1/1" + "1 of 1 done"],
+    ]);
+    const fold = section("Docs").querySelector<HTMLDetailsElement>("details")!;
+    fireEvent.click(fold.querySelector("summary")!);
+    await waitFor(() => expect(fold.open).toBe(false));
+    expect(section("Pull requests").querySelector<HTMLDetailsElement>("details")!.open).toBe(true);
+  });
+
+  it("keeps the sections open below 1024px, as on a wide window, where only the details are closed", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    renderTask(detail());
+    for (const name of ["Dependencies", "Pull requests", "Docs"]) expect(section(name).querySelector<HTMLDetailsElement>("details")!.open).toBe(true);
+    expect(screen.getByRole("complementary", { name: "Task rail" }).querySelector<HTMLDetailsElement>(":scope > details")!.open).toBe(false);
+  });
+
+  it("names each section by a heading as well as a region, for those who jump by heading, and gives a doc's exact time on its row", () => {
+    renderTask(detail());
+    const rail = within(screen.getByRole("complementary", { name: "Task rail" }));
+    expect(rail.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Dependencies", "Pull requests", "Docs"]);
+    expect(section("Docs").querySelector("[data-doc='6']")?.getAttribute("title")).toBe(new Date(ago(20)).toLocaleString());
+  });
+
   it("renders the description from Markdown: heading, bold, table, code block, and a script tag as harmless text", () => {
     renderTask(detail());
     const description = section("Description");
@@ -372,11 +415,17 @@ describe("Task", () => {
     renderTask(detail());
     const docs = within(section("Docs")).getAllByRole("listitem").filter((li) => li.hasAttribute("data-doc"));
     expect(docs.map((li) => li.querySelector("a")?.textContent)).toEqual(["Notes", "Plan"]);
-    expect(docs[0]!.textContent).toContain("you · 20 min ago");
-    expect(docs[1]!.textContent).toContain("agent · 55 min ago");
+    expect(docs[0]!.textContent).toContain("you, 20 min ago");
+    expect(docs[1]!.textContent).toContain("agent, 55 min ago");
+    expect(docs[0]!.querySelector("svg")).not.toBeNull();
     expect(docs[1]!.querySelector("a")?.getAttribute("href")).toBe("/?doc=4");
     expect(docs[1]!.querySelector("details")).toBeNull();
     expect(screen.queryByText("Write the file")).toBeNull();
+  });
+
+  it("says a doc written this minute was written \"just now\", not \"now ago\"", () => {
+    renderTask(detail({ docs: [{ id: 4, title: "Plan", body: "", writtenBy: "developer", updatedAt: ago(0) }] }));
+    expect(within(section("Docs")).getByRole("listitem").textContent).toContain("you, just now");
   });
 
   it("names the task's docs beside the box while a question is open, and nothing when it has none or no question waits", () => {
@@ -394,29 +443,35 @@ describe("Task", () => {
     expect(document.querySelector("[data-field=docs-to-read]")).toBeNull();
   });
 
-  it("lists the pull requests as owner/repo#number links that open in a new tab, each with its state as GitHub shows it", () => {
+  it("lists the pull requests as owner/repo#number links that open in a new tab, each with an icon and its state in its colour", () => {
     renderTask(detail());
     const rows = within(section("Pull requests")).getAllByRole("listitem");
     expect(
       rows.map((li) => {
-        const badge = li.querySelector("[data-field=pr-state]")!;
+        const state = li.querySelector("[data-field=pr-state]")!;
         return [
           li.querySelector("a")?.textContent,
           li.querySelector("a")?.getAttribute("href"),
-          badge.textContent,
-          badge.className.match(/bg-\[#[0-9a-f]+\]/)?.[0],
-          badge.querySelector("svg path") !== null,
+          state.textContent,
+          state.className.match(/text-[a-z]+-ink/)?.[0],
+          li.querySelector(":scope > svg")?.getAttribute("class")?.match(/text-(ok|lead|danger)\b/)?.[0],
         ];
       }),
     ).toEqual([
-      ["acme/fruit#7", "https://github.com/acme/fruit/pull/7", "Merged", "bg-[#8250df]", true],
-      ["acme/fruit#8", "https://github.com/acme/fruit/pull/8", "Open", "bg-[#1f883d]", true],
-      ["acme/fruit#9", "https://github.com/acme/fruit/pull/9", "Closed", "bg-[#cf222e]", true],
+      ["acme/fruit#7", "https://github.com/acme/fruit/pull/7", "Merged", "text-lead-ink", "text-lead"],
+      ["acme/fruit#8", "https://github.com/acme/fruit/pull/8", "Open", "text-ok-ink", "text-ok"],
+      ["acme/fruit#9", "https://github.com/acme/fruit/pull/9", "Closed", "text-danger-ink", "text-danger"],
     ]);
     for (const a of section("Pull requests").querySelectorAll("a")) {
       expect(a.target).toBe("_blank");
       expect(a.rel).toBe("noopener noreferrer");
     }
+  });
+
+  it("says under a pull request's name its state and, while open, its head: \"Open, head abc1234\"", () => {
+    renderTask(detail());
+    const lines = within(section("Pull requests")).getAllByRole("listitem").map((li) => li.querySelector("p")?.textContent);
+    expect(lines).toEqual(["Merged", "Open, head abc1234", "Closed"]);
   });
 
   it("shows a pull request link that is not a GitHub pull request as it is", () => {
@@ -839,14 +894,17 @@ describe("led work (ADR 0010, task 139)", () => {
     );
     const slices = section("Slices");
     expect(slices.querySelector("[data-field=slices-done]")?.textContent).toBe("1 of 4 done");
+    expect(slices.querySelector("summary .count-pill")?.textContent).toBe("1/4");
     const rows = [...slices.querySelectorAll<HTMLElement>("[data-slice]")];
     expect(rows.map((r) => r.textContent)).toEqual([
-      "Attentionwith its leaddemo#10Asks",
-      "Attentionmergingdemo#11Approved",
-      "Ready · helddemo#13Held",
-      "Donedemo#14Done",
-      "Droppeddemo#15Dropped",
+      "demo#10Askswith its leadAttention",
+      "demo#11ApprovedmergingAttention",
+      "demo#13HeldheldReady",
+      "demo#14DoneDone",
+      "demo#15DroppedDropped",
     ]);
+    expect(rows.map((r) => r.querySelector("[data-state-icon]")?.getAttribute("data-state-icon"))).toEqual(["attention", "attention", "ready", "done", "dropped"]);
+    expect(rows[4]!.querySelector(".line-through")?.textContent).toBe("Dropped");
     expect(within(rows[0]!).getByRole("link").getAttribute("href")).toBe("/tasks/10");
     expect(slices.closest("aside")?.getAttribute("aria-label")).toBe("Task rail");
   });
@@ -973,7 +1031,9 @@ describe("the rail's actions and the details' edits", () => {
         [],
       ]);
       const approve = within(prs()).getByRole("button", { name: "Approve acme/fruit#8 at abc1234" });
-      expect(approve.textContent).toBe("Approve at abc1234");
+      expect(approve.textContent).toBe("Approve");
+      expect(approve.className).toContain("approve-toggle");
+      expect(approve.className).not.toContain("is-approved");
       expect(document.querySelector("[data-field=approved]")).toBeNull();
       expect(document.querySelector("[data-field=withdraws]")).toBeNull();
       fireEvent.click(approve);
@@ -992,19 +1052,83 @@ describe("the rail's actions and the details' edits", () => {
       }
     });
 
-    it("shows an approved pull request with its commit and Withdraw, the task as Approved, and that a message withdraws it", async () => {
-      const posts = renderWithPosts(
+    it("shows an approved pull request with its commit and the green Approved pill, the task as Approved, and that a message withdraws it", () => {
+      renderWithPosts(
         detail({ approved: true, pullRequests: [pr(8, "open", { approvedHead: HEAD, approvedAt: ago(2) })] }),
       );
-      expect(prs().querySelector("[data-field=pr-approved]")?.textContent).toBe("✓ Approved at abc1234");
+      expect(prs().querySelector("p")?.textContent).toBe("Open, approved at abc1234");
+      expect(prs().querySelector("[data-field=pr-approved]")?.textContent).toBe("approved at abc1234");
       expect(within(prs()).queryByRole("button", { name: /^Approve / })).toBeNull();
+      const pill = within(prs()).getByRole("button", { name: "Approved, withdraw approval of acme/fruit#8" });
+      expect(pill.className).toContain("approve-toggle");
+      expect(pill.className).toContain("is-approved");
+      expect(pill.textContent).toBe("ApprovedWithdraw");
+      // Its hover text does not say a press withdraws: it asks first.
+      expect(pill.title).toBe(`You approved commit ${HEAD}. Withdrawing it asks you first.`);
       expect(document.querySelector("header [data-field=approved]")?.textContent).toBe("✓ Approved");
       expect(document.querySelector("[data-waiting]")?.textContent).toBe("Approved: waits to merge, not for you");
       expect(document.querySelector("[data-field=withdraws]")?.textContent).toBe(
         "Sending withdraws your approval of acme/fruit#8: the agent may push.",
       );
-      fireEvent.click(within(prs()).getByRole("button", { name: "Withdraw approval of acme/fruit#8" }));
-      await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/unapprove", body: { pr: 8 } }]));
+    });
+
+    describe("withdrawing asks first", () => {
+      const approved = () => detail({ approved: true, pullRequests: [pr(8, "open", { approvedHead: HEAD, approvedAt: ago(2) })] });
+      const pill = () => within(prs()).getByRole("button", { name: "Approved, withdraw approval of acme/fruit#8" });
+      const confirmation = () => within(prs()).queryByRole("group", { name: "Confirm withdraw approval of acme/fruit#8" });
+
+      it("opens a confirmation under the row with a press on the pill, asking nothing of the daemon, and withdraws only with Yes, withdraw", async () => {
+        const posts = renderWithPosts(approved());
+        expect(confirmation()).toBeNull();
+        expect(pill().getAttribute("aria-expanded")).toBe("false");
+        fireEvent.click(pill());
+        const box = confirmation()!;
+        expect(pill().getAttribute("aria-expanded")).toBe("true");
+        expect(box.querySelector("p")?.textContent).toBe(
+          "Withdraw your approval of acme/fruit#8? The task comes back to you, and its agent may push again.",
+        );
+        expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Yes, withdraw", "Keep it"]);
+        expect(posts).toEqual([]);
+        fireEvent.click(within(box).getByRole("button", { name: "Yes, withdraw" }));
+        await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/unapprove", body: { pr: 8 } }]));
+      });
+
+      it("gives the focus to Keep it, which closes the confirmation, withdraws nothing, and gives the focus back to the pill", () => {
+        const posts = renderWithPosts(approved());
+        fireEvent.click(pill());
+        const keep = within(confirmation()!).getByRole("button", { name: "Keep it" });
+        expect(document.activeElement).toBe(keep);
+        fireEvent.click(keep);
+        expect(confirmation()).toBeNull();
+        expect(document.activeElement).toBe(pill());
+        expect(posts).toEqual([]);
+      });
+
+      it("is closed by Escape, from Keep it or from the pill, withdrawing nothing and leaving the focus on the pill", () => {
+        const posts = renderWithPosts(approved());
+        fireEvent.click(pill());
+        fireEvent.keyDown(within(confirmation()!).getByRole("button", { name: "Keep it" }), { key: "Escape" });
+        expect(confirmation()).toBeNull();
+        expect(document.activeElement).toBe(pill());
+        fireEvent.click(pill());
+        pill().focus();
+        fireEvent.keyDown(pill(), { key: "Escape" });
+        expect(confirmation()).toBeNull();
+        expect(document.activeElement).toBe(pill());
+        expect(posts).toEqual([]);
+      });
+
+      it("is closed by a second press on the pill, and shows a refusal under the list as the daemon said it", async () => {
+        renderWithPosts(approved(), () => Response.json({ error: "Task 12 is already closed (done)." }, { status: 409 }));
+        fireEvent.click(pill());
+        fireEvent.click(pill());
+        expect(confirmation()).toBeNull();
+        fireEvent.click(pill());
+        fireEvent.click(within(confirmation()!).getByRole("button", { name: "Yes, withdraw" }));
+        const alert = await within(prs()).findByRole("alert");
+        expect(alert.textContent).toBe("Task 12 is already closed (done).");
+        expect(alert.closest("ul")).toBeNull();
+      });
     });
 
     it("says where each approved pull request is in its merge queue, and nothing of one not approved", () => {
@@ -1019,6 +1143,7 @@ describe("the rail's actions and the details' edits", () => {
       );
       const items = prs().querySelectorAll("[data-pr]");
       expect([...items].map((li) => li.querySelector("[data-field=pr-queue]")?.textContent ?? null)).toEqual(["2nd to merge", null]);
+      expect([...items].map((li) => li.querySelector("p")?.textContent)).toEqual(["Open, approved at abc1234, 2nd to merge", "Open, head abc1234"]);
     });
 
     it("shows a refusal as the daemon said it", async () => {

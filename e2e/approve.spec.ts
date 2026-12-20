@@ -55,7 +55,9 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
   const approve = prs.getByRole("button", { name: "Approve acme/widgets#1 at abc1234" });
   await expect(approve).toBeVisible({ timeout: 30_000 });
   await approve.click();
-  await expect(prs.locator("[data-field=pr-approved]")).toHaveText("✓ Approved at abc1234");
+  await expect(prs.locator("[data-field=pr-approved]")).toHaveText("approved at abc1234");
+  await expect(prs.locator("li p")).toHaveText(/^Open, approved at abc1234(, .+)?$/);
+  await expect(prs.getByRole("button", { name: "Approved, withdraw approval of acme/widgets#1" })).toContainText("Approved");
   await expect(page.locator("header [data-field=approved]")).toHaveText("✓ Approved");
   await expect(page.locator("[data-waiting]")).toHaveText("Approved: waits to merge, not for you");
   await expect(page.locator("[data-message=system]").first()).toContainText("Approved acme/widgets#1 at abc1234");
@@ -89,9 +91,26 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
 
   // Approved again at the new head, then withdrawn.
   await prs.getByRole("button", { name: "Approve acme/widgets#1 at def5678" }).click();
-  await expect(prs.locator("[data-field=pr-approved]")).toHaveText("✓ Approved at def5678");
+  await expect(prs.locator("[data-field=pr-approved]")).toHaveText("approved at def5678");
   await expect(page.locator("[data-callout=attention] [data-field=dismissal]")).toHaveCount(0);
-  await prs.getByRole("button", { name: "Withdraw approval of acme/widgets#1" }).click();
+  // Withdrawing asks first: Keep it (focused) and Escape withdraw nothing, with the keyboard as with the pointer.
+  const pill = prs.getByRole("button", { name: "Approved, withdraw approval of acme/widgets#1" });
+  const confirm = prs.getByRole("group", { name: "Confirm withdraw approval of acme/widgets#1" });
+  await pill.click();
+  await expect(confirm).toContainText("Withdraw your approval of acme/widgets#1? The task comes back to you, and its agent may push again.");
+  await expect(confirm.getByRole("button", { name: "Keep it" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(confirm).toHaveCount(0);
+  await expect(pill).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(confirm.getByRole("button", { name: "Keep it" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(confirm).toHaveCount(0);
+  await expect(pill).toBeFocused();
+  expect(sw("task", "show", String(id))).not.toContain("withdrawn by you");
+  await expect(page.locator("header [data-field=approved]")).toHaveText("✓ Approved");
+  await pill.click();
+  await confirm.getByRole("button", { name: "Yes, withdraw" }).click();
   await expect(prs.getByRole("button", { name: "Approve acme/widgets#1 at def5678" })).toBeVisible();
   await expect(page.locator("header [data-field=approved]")).toHaveCount(0);
   expect(sw("task", "show", String(id))).toContain("Approval of acme/widgets#1 withdrawn by you");

@@ -1,14 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
-import { CalendarClock, ChevronRight, Folder, FolderGit2, FolderTree, Gauge, GitBranch, Pencil, Shapes, Shield, SignalHigh, Sparkles, Users } from "lucide-react";
+import { CalendarClock, ChevronRight, Circle, CircleCheck, FileText, Folder, FolderGit2, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Pencil, Shapes, Shield, SignalHigh, Sparkles, Users } from "lucide-react";
 import { approvePullRequest, editTask, isNotFound, taskQuery, typesQuery, withdrawApproval, type ConversationMessage, type TaskDetail } from "./api.js";
 import { age, useNow } from "./BoardView.js";
-import { AddDependency, DependsOn, NeededBy, TaskLink } from "./Dependencies.js";
+import { DependencyList, TaskLink, TaskRow } from "./Dependencies.js";
 import { AskKindBadge, BUTTON, Dismissal, MessageBox, PLAIN } from "./MessageBox.js";
 import { DocLink, DocViewer } from "./DocViewer.js";
 import { Markdown } from "./Markdown.js";
-import { Attachments, RailAttachments } from "./Attachments.js";
+import { Attachments, AttachmentRows } from "./Attachments.js";
 import { StatePill, stateCallout } from "./stateColour.js";
 import { PRIORITY_CHOICES, PRIORITY_MARK, PriorityMark } from "./PriorityMark.js";
 import { actionsFor, DirForm, InView, ModelForm, priorityChangeable, RailActions, useAction, useOtherProjects } from "./TaskActions.js";
@@ -190,32 +190,27 @@ function Details({ task }: { task: TaskDetail }) {
   );
 }
 
-function Dependencies({ task }: { task: TaskDetail }) {
-  const isOpen = open(task);
+/**
+ * A folding section of the left column, its name its region's: a summary with a chevron, its name and a count, and what it holds.
+ * Open when the page is opened, on any width, and not remembered after. The name is a heading too, for those who jump by heading.
+ */
+function Group({ title, count, children }: { title: string; count?: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(true);
   return (
-    <>
-      <dl className="flex flex-col gap-2 text-sm">
-        {task.dependsOn.length > 0 && (
-          <div>
-            <dt className="text-slate-500">Depends on</dt>
-            <dd>
-              <DependsOn task={task} open={isOpen} />
-            </dd>
-          </div>
-        )}
-        {task.neededBy.length > 0 && (
-          <div>
-            <dt className="text-slate-500">Needed by</dt>
-            <dd>
-              <NeededBy task={task} />
-            </dd>
-          </div>
-        )}
-      </dl>
-      {isOpen && <AddDependency task={task} />}
-    </>
+    <section aria-label={title} className="mt-3 border-t border-line pt-3">
+      <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className="ctx-group">
+        <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-(--radius-control) px-2 py-1 text-[13px] font-semibold text-ink-strong hover:bg-sunken/70">
+          <ChevronRight aria-hidden="true" className="ctx-chevron size-3.5 shrink-0 text-ink-muted transition-transform" />
+          <h2 className="text-[13px] font-semibold">{title}</h2>
+          {count}
+        </summary>
+        <div className="mt-1.5">{children}</div>
+      </details>
+    </section>
   );
 }
+
+const Count = ({ n }: { n: number }) => <span className="count-pill">{n}</span>;
 
 type Kind<K extends ConversationMessage["kind"]> = Extract<ConversationMessage, { kind: K }>;
 
@@ -679,20 +674,22 @@ function Conversation({ task, now, draft }: { task: TaskDetail; now: number; dra
 function Docs({ task, now }: { task: TaskDetail; now: number }) {
   const docs = [...task.docs].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   return (
-    <ul className="flex flex-col gap-2">
-      {docs.map((doc) => (
-        <li key={doc.id} data-doc={doc.id} className="text-sm">
-          <DocLink doc={doc} className="font-medium text-sky-700 underline">
-            {doc.title}
-          </DocLink>{" "}
-          <span className="text-xs text-slate-500">
-            {doc.writtenBy === "agent" ? "agent" : "you"} ·{" "}
-            <time dateTime={doc.updatedAt} title={local(doc.updatedAt)}>
-              {age(doc.updatedAt, now)} ago
+    <ul>
+      {docs.map((doc) => {
+        const ago = age(doc.updatedAt, now);
+        return (
+          <li key={doc.id} data-doc={doc.id} title={local(doc.updatedAt)} className="relative flex min-h-8 items-center gap-2 rounded-(--radius-control) px-2 text-[13px] hover:bg-sunken/70">
+            <FileText aria-hidden="true" className="size-4 shrink-0 text-ink-muted" />
+            {/* The link is the title, so its name stays the doc's; it is stretched over the row, whose writer and age are beside it. */}
+            <DocLink doc={doc} className="min-w-0 flex-1 truncate rounded-(--radius-badge) font-medium text-link after:absolute after:inset-0 after:content-[''] hover:underline">
+              {doc.title}
+            </DocLink>
+            <time dateTime={doc.updatedAt} className="shrink-0 text-xs text-ink-muted">
+              {doc.writtenBy === "agent" ? "agent" : "you"}, {ago === "now" ? "just now" : `${ago} ago`}
             </time>
-          </span>
-        </li>
-      ))}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -716,42 +713,12 @@ function DocsToRead({ task }: { task: TaskDetail }) {
   );
 }
 
-/**
- * A pull request's state as GitHub shows it: a pill in GitHub's colour, with
- * GitHub's Octicon (16px paths from github.com/primer/octicons, MIT licence).
- */
-const PR_STATE: Record<TaskDetail["pullRequests"][number]["state"], { label: string; colour: string; icon: string }> = {
-  open: {
-    label: "Open",
-    colour: "bg-[#1f883d]",
-    icon: "M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z",
-  },
-  merged: {
-    label: "Merged",
-    colour: "bg-[#8250df]",
-    icon: "M5.45 5.154A4.25 4.25 0 0 0 9.25 7.5h1.378a2.251 2.251 0 1 1 0 1.5H9.25A5.734 5.734 0 0 1 5 7.123v3.505a2.25 2.25 0 1 1-1.5 0V5.372a2.25 2.25 0 1 1 1.95-.218ZM4.25 13.5a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5Zm8.5-4.5a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5ZM5 3.25a.75.75 0 1 0 0 .005V3.25Z",
-  },
-  closed: {
-    label: "Closed",
-    colour: "bg-[#cf222e]",
-    icon: "M3.25 1A2.25 2.25 0 0 1 4 5.372v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.251 2.251 0 0 1 3.25 1Zm9.5 5.5a.75.75 0 0 1 .75.75v3.378a2.251 2.251 0 1 1-1.5 0V7.25a.75.75 0 0 1 .75-.75Zm-2.03-5.273a.75.75 0 0 1 1.06 0l.97.97.97-.97a.748.748 0 0 1 1.265.332.75.75 0 0 1-.205.729l-.97.97.97.97a.751.751 0 0 1-.018 1.042.751.751 0 0 1-1.042.018l-.97-.97-.97.97a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734l.97-.97-.97-.97a.75.75 0 0 1 0-1.06ZM2.5 12.25a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Zm0-9a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Zm9.5 9a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z",
-  },
-};
-
-function PullRequestState({ state }: { state: TaskDetail["pullRequests"][number]["state"] }) {
-  const { label, colour, icon } = PR_STATE[state];
-  return (
-    <span
-      data-field="pr-state"
-      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium text-white ${colour}`}
-    >
-      <svg aria-hidden="true" viewBox="0 0 16 16" width="12" height="12" fill="currentColor">
-        <path d={icon} />
-      </svg>
-      {label}
-    </span>
-  );
-}
+/** A pull request's state: lucide's icon in its colour, and its name in the colour's ink. */
+const PR_LOOK = {
+  open: { icon: GitPullRequest, tone: "text-ok", ink: "text-ok-ink", label: "Open" },
+  merged: { icon: GitMerge, tone: "text-lead", ink: "text-lead-ink", label: "Merged" },
+  closed: { icon: GitPullRequestClosed, tone: "text-danger", ink: "text-danger-ink", label: "Closed" },
+} as const;
 
 /** About twelve lines of the description's text: taller than this, it can be clipped to it. */
 const CLIP_REM = 18;
@@ -969,9 +936,12 @@ export function pullRequestLabel(url: string): string {
 }
 
 /**
- * A task's pull requests. An open one can be approved at the head commit the daemon last saw, whose short
- * hash the button shows, to compare with what was reviewed; an approved one says so and can have it withdrawn.
- * While the agent works, or before a head is known, there is no button: the core would refuse.
+ * A task's pull requests, each a row: its state's icon, its name, a line ("Open, head 98b7b32", or "Open, approved at 98b7b32,
+ * 2nd to merge") and at the right the approval, a quiet toggle. An open one can be approved at the head commit the daemon last
+ * saw, whose short hash the button's name carries, to compare with what was reviewed; one click approves. An approved one shows
+ * the green "Approved" pill, which opens a confirmation under the row: withdrawing asks first, "Keep it" has the focus, and Escape
+ * or "Keep it" closes it, the focus back on the pill. While the agent works, or before a head is known, there is no toggle:
+ * the core would refuse. A refusal is said under the list.
  */
 function PullRequests({ task }: { task: TaskDetail }) {
   const queryClient = useQueryClient();
@@ -980,64 +950,133 @@ function PullRequests({ task }: { task: TaskDetail }) {
     onSuccess: () => queryClient.invalidateQueries(),
   });
   const busy = action.isPending;
+  // The pull request whose withdrawal is being confirmed.
+  const [confirming, setConfirming] = useState<number | null>(null);
+  const close = (row: HTMLElement | null) => {
+    setConfirming(null);
+    row?.querySelector<HTMLElement>("[data-approve-toggle]")?.focus();
+  };
   return (
     <>
-      <ul className="flex flex-col gap-2 text-sm">
+      <ul className="flex flex-col gap-0.5">
         {task.pullRequests.map((pr) => {
           const name = pullRequestLabel(pr.url);
+          const { icon: Icon, tone, ink, label } = PR_LOOK[pr.state];
+          const asking = confirming === pr.number;
           return (
-            <li key={pr.url} data-pr={pr.number} className="flex flex-wrap items-baseline gap-2">
-              <a className="break-all text-sky-700 underline" title={pr.url} href={pr.url} target="_blank" rel="noopener noreferrer">
-                {name}
-              </a>
-              <PullRequestState state={pr.state} />
-              {pr.approvedHead !== null && (
-                <>
-                  <span
-                    data-field="pr-approved"
-                    className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-900"
-                    title={`You approved commit ${pr.approvedHead}`}
-                  >
-                    ✓ Approved at <span className="font-mono">{pr.approvedHead.slice(0, 7)}</span>
+            <li
+              key={pr.url}
+              data-pr={pr.number}
+              className="flex flex-wrap items-start gap-x-2 gap-y-1 rounded-(--radius-control) px-2 py-1.5 text-[13px] hover:bg-sunken/70"
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && asking) {
+                  e.stopPropagation();
+                  close(e.currentTarget);
+                }
+              }}
+            >
+              <Icon aria-hidden="true" className={`mt-0.5 size-4 shrink-0 ${tone}`} />
+              <div className="min-w-0 flex-1">
+                <a className="block truncate font-medium text-link hover:underline" title={pr.url} href={pr.url} target="_blank" rel="noopener noreferrer">
+                  {name}
+                </a>
+                <p className="text-xs text-ink-muted">
+                  <span data-field="pr-state" className={`font-medium ${ink}`}>
+                    {label}
                   </span>
-                  {pr.queue !== null && (
-                    <span
-                      data-field="pr-queue"
-                      className="text-xs font-medium text-emerald-800"
-                      title="Its place in the merge queue of its repository and base branch, oldest approval first"
-                    >
-                      {pr.queue.words}
-                    </span>
+                  {pr.approvedHead !== null ? (
+                    <>
+                      ,{" "}
+                      <span data-field="pr-approved" title={`You approved commit ${pr.approvedHead}`}>
+                        approved at <span className="tabular-nums">{pr.approvedHead.slice(0, 7)}</span>
+                      </span>
+                    </>
+                  ) : (
+                    pr.state === "open" &&
+                    pr.head !== null && (
+                      <>
+                        ,{" "}
+                        <span title={pr.head}>
+                          head <span className="tabular-nums">{pr.head.slice(0, 7)}</span>
+                        </span>
+                      </>
+                    )
                   )}
-                  <button
-                    type="button"
-                    className={PLAIN}
-                    disabled={busy}
-                    aria-label={`Withdraw approval of ${name}`}
-                    onClick={() => action.mutate(() => withdrawApproval(task.id, pr.number))}
-                  >
-                    Withdraw
-                  </button>
-                </>
-              )}
-              {pr.approvedHead === null && pr.state === "open" && pr.head !== null && task.state !== "doing" && open(task) && (
+                  {pr.approvedHead !== null && pr.queue !== null && (
+                    <>
+                      ,{" "}
+                      <span data-field="pr-queue" className="text-ok-ink" title="Its place in the merge queue of its repository and base branch, oldest approval first">
+                        {pr.queue.words}
+                      </span>
+                    </>
+                  )}
+                </p>
+              </div>
+              {pr.approvedHead !== null ? (
                 <button
                   type="button"
-                  className={PLAIN}
+                  data-approve-toggle
+                  className="approve-toggle is-approved"
                   disabled={busy}
-                  aria-label={`Approve ${name} at ${pr.head.slice(0, 7)}`}
-                  title={`Approve commit ${pr.head}: it may then merge without waiting for you`}
-                  onClick={() => action.mutate(() => approvePullRequest(task.id, pr.number))}
+                  aria-label={`Approved, withdraw approval of ${name}`}
+                  aria-expanded={asking}
+                  title={`You approved commit ${pr.approvedHead}. Withdrawing it asks you first.`}
+                  onClick={() => setConfirming(asking ? null : pr.number)}
                 >
-                  Approve at <span className="font-mono">{pr.head.slice(0, 7)}</span>
+                  <CircleCheck aria-hidden="true" className="size-4" />
+                  <span className="approve-word">Approved</span>
+                  <span className="withdraw-word">Withdraw</span>
                 </button>
+              ) : (
+                pr.state === "open" &&
+                pr.head !== null &&
+                task.state !== "doing" &&
+                open(task) && (
+                  <button
+                    type="button"
+                    data-approve-toggle
+                    className="approve-toggle"
+                    disabled={busy}
+                    aria-label={`Approve ${name} at ${pr.head.slice(0, 7)}`}
+                    title={`Approve commit ${pr.head}: it may then merge without waiting for you`}
+                    onClick={() => action.mutate(() => approvePullRequest(task.id, pr.number))}
+                  >
+                    <Circle aria-hidden="true" className="size-4" />
+                    Approve
+                  </button>
+                )
+              )}
+              {asking && (
+                <InView className="basis-full">
+                  <div role="group" aria-label={`Confirm withdraw approval of ${name}`} className="rounded-(--radius-control) border border-line bg-lane px-3 py-2 text-xs">
+                    <p className="text-ink">Withdraw your approval of {name}? The task comes back to you, and its agent may push again.</p>
+                    <div className="mt-2 flex gap-2">
+                      <button
+                        type="button"
+                        className="btn btn-danger h-7 px-2.5 text-xs"
+                        disabled={busy}
+                        onClick={() => action.mutate(() => withdrawApproval(task.id, pr.number), { onSuccess: () => setConfirming(null) })}
+                      >
+                        Yes, withdraw
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-quiet h-7 px-2 text-xs"
+                        autoFocus
+                        onClick={(e) => close(e.currentTarget.closest("li"))}
+                      >
+                        Keep it
+                      </button>
+                    </div>
+                  </div>
+                </InView>
               )}
             </li>
           );
         })}
       </ul>
       {action.error !== null && (
-        <p role="alert" className="mt-1 text-sm text-red-700">
+        <p role="alert" className="mt-1 px-2 text-xs text-danger-ink">
           {action.error.message}
         </p>
       )}
@@ -1058,29 +1097,58 @@ function useWide(): boolean {
   );
 }
 
-/** A lead's slices (ADR 0010), each a link with its state and the condition it is in, and how many are Done of those not Dropped. */
+/** A lead's slices (ADR 0010), each a row with its state, and the conditions it is in: with its lead, merging, held. */
 function Slices({ slices }: { slices: TaskDetail["slices"] }) {
+  return (
+    <ul aria-label="Slices">
+      {slices.map((s) => (
+        <TaskRow
+          key={s.id}
+          task={s}
+          handle="data-slice"
+          extra={
+            <>
+              {s.withLead && (
+                <span className="chip shrink-0 border-lead/30 bg-lead-soft text-lead-ink">
+                  <Users aria-hidden="true" className="size-3" />
+                  with its lead
+                </span>
+              )}
+              {s.approved && (
+                <span className="chip shrink-0">
+                  <GitMerge aria-hidden="true" className="size-3 text-merge" />
+                  merging
+                </span>
+              )}
+              {s.held && <span className="chip chip-warn shrink-0">held</span>}
+            </>
+          }
+        />
+      ))}
+    </ul>
+  );
+}
+
+/** The Slices section: its count is the slices Done of those not Dropped, "2/5", said "2 of 5 done" to a screen reader. */
+function SliceGroup({ slices }: { slices: TaskDetail["slices"] }) {
   const counted = slices.filter((s) => s.state !== "dropped");
   const done = counted.filter((s) => s.state === "done").length;
   return (
-    <>
-      <p data-field="slices-done" className="mb-2 text-sm text-slate-600">
-        {done} of {counted.length} done
-      </p>
-      <ul aria-label="Slices" className="flex flex-col gap-1 text-sm">
-        {slices.map((s) => (
-          <li key={s.id} data-slice={s.id} className="flex flex-wrap items-baseline gap-2">
-            <StatePill state={s.state} held={s.held} />
-            {s.withLead && <span className="rounded-full bg-violet-100 px-2 text-xs font-medium text-violet-900">with its lead</span>}
-            {s.approved && <span className="rounded-full bg-teal-100 px-2 text-xs font-medium text-teal-900">merging</span>}
-            <Link to={`/tasks/${s.id}`} className="task-id text-sky-700 underline">
-              {s.project}#{s.id}
-            </Link>
-            <span className="min-w-0 flex-1 break-words">{s.title}</span>
-          </li>
-        ))}
-      </ul>
-    </>
+    <Group
+      title="Slices"
+      count={
+        <>
+          <span aria-hidden="true" className="count-pill">
+            {done}/{counted.length}
+          </span>
+          <span data-field="slices-done" className="sr-only">
+            {done} of {counted.length} done
+          </span>
+        </>
+      }
+    >
+      <Slices slices={slices} />
+    </Group>
   );
 }
 
@@ -1194,30 +1262,26 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
           </section>
         </details>
         {(task.dependsOn.length > 0 || task.neededBy.length > 0 || open(task)) && (
-          <Section title="Dependencies">
-            <Dependencies task={task} />
-          </Section>
+          <Group title="Dependencies" count={<Count n={task.dependsOn.length + task.neededBy.length} />}>
+            <DependencyList task={task} open={open(task)} />
+          </Group>
         )}
         {task.pullRequests.length > 0 && (
-          <Section title="Pull requests">
+          <Group title="Pull requests" count={<Count n={task.pullRequests.length} />}>
             <PullRequests task={task} />
-          </Section>
+          </Group>
         )}
         {task.docs.length > 0 && (
-          <Section title="Docs">
+          <Group title="Docs" count={<Count n={task.docs.length} />}>
             <Docs task={task} now={now} />
-          </Section>
+          </Group>
         )}
         {task.conversation.some((m) => m.attachments.length > 0) && (
-          <Section title="Attachments">
-            <RailAttachments messages={task.conversation} />
-          </Section>
+          <Group title="Attachments" count={<Count n={task.conversation.reduce((n, m) => n + m.attachments.length, 0)} />}>
+            <AttachmentRows messages={task.conversation} />
+          </Group>
         )}
-        {task.slices.length > 0 && (
-          <Section title="Slices">
-            <Slices slices={task.slices} />
-          </Section>
-        )}
+        {task.slices.length > 0 && <SliceGroup slices={task.slices} />}
       </aside>
       {/* The first of it starts level with the breadcrumb. */}
       <div className="min-w-0 [&>:first-child]:mt-0">
