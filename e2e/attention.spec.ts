@@ -117,3 +117,24 @@ test("an ask answered from the CLI disappears from the page by itself", async ({
   sw("task", "close", String(id));
   await expect(page.getByText("Nothing is waiting for you.")).toBeVisible({ timeout: 30_000 });
 });
+
+test("opening Close task's confirmation in a low window puts the focus on Cancel without moving the page", async ({ page }) => {
+  const id = create("Ask me once");
+  // Opened once it waits: a task nothing was said on opens on its description.
+  await expect.poll(() => sw("task", "list"), { timeout: 30_000 }).toContain(`default#${id}  attention`);
+  // Low enough for this short page to scroll, Close task at the window's foot.
+  await page.setViewportSize({ width: 1440, height: 300 });
+  await page.goto(`${daemon.url}/tasks/${id}`);
+  const box = page.getByRole("form", { name: `Message to default#${id}` });
+  const close = box.getByRole("button", { name: "Close task" });
+  await expect(close).toBeVisible({ timeout: 30_000 });
+  // The button at the window's foot, where the taller confirmation would be scrolled to.
+  await close.evaluate((el) => el.scrollIntoView({ block: "end" }));
+  const before = await page.evaluate(() => window.scrollY);
+  await close.click();
+  await page.waitForTimeout(300);
+  await expect(box.getByRole("button", { name: "Cancel" })).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(before);
+  await page.keyboard.press("Escape");
+  await expect(close).toBeFocused();
+});

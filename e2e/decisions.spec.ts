@@ -81,8 +81,10 @@ test("an ask with two decisions is answered with clicks, and the agent resumes w
   await expect(first.getByRole("radio", { checked: true })).toHaveCount(0);
   await expect(first.getByRole("button", { name: "Approve" })).toHaveCount(0);
 
+  // Nothing chosen: no Send, which could send nothing; Accept all recommended is the primary.
   const send = first.getByRole("button", { name: "Send" });
-  await expect(send).toBeDisabled();
+  await expect(send).toHaveCount(0);
+  await expect(first.getByRole("button", { name: "Accept all recommended" })).toHaveClass(/\bbtn-primary\b/);
   await first.getByRole("radio", { name: /^A new nudge concept/ }).check();
   await expect(send).toBeDisabled();
   await first.getByRole("radio", { name: /^As soon as any one check fails/ }).check();
