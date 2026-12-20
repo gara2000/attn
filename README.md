@@ -700,14 +700,15 @@ While the task is open, its message box is in the panel of what waits or under i
 
 ### Talking to a task from the page
 
-A task's page shows its whole conversation, newest first (**Newest first ↓** above it reverses it to oldest first and back, and the choice is kept as the setting `page.conversation-order`; a task page opens newest first until you choose otherwise), each kind of message recognisable:
+A task's page shows its whole conversation, newest first (**Newest first ↓** above it reverses it to oldest first and back, and the choice is kept as the setting `page.conversation-order`; a task page opens newest first until you choose otherwise), each message a card with a header bar (an icon, who, what, when) over its text and attachments:
 
-- the agent's questions, on white, with their kind as a small label; the open one is in the panel headed "Waiting for you", under the switch; one the task left without an answer says "Never answered";
-- the agent's notes, lighter, with nothing to answer;
-- your messages, on a tinted background with a left edge: "answer to ask 3-1" when one answered a question, "sent now" when it cut in, and whether the agent has it: "not handed over yet", or "handed over at 14:02" (an answer says "handed over" with no time, as attn knows only that the run carrying it has started);
-- Attn's lines, such as "Paused by you".
+- the agent's questions, headed "Agent asked 3-1" with their kind as a small label; the open one is in the panel headed "Waiting for you", under the switch; one the task left without an answer says "Never answered";
+- the agent's notes, headed "Agent noted", with nothing to answer (a sighting is headed "Seen again by other#7");
+- your messages, tinted and set apart from the agent's cards: headed "You answered ask 3-1" when one answered a question, "You wrote" otherwise, "sent now" when it cut in, and whether the agent has it: "not handed over yet", or "handed over at 14:02" (an answer says "handed over" with no time, as attn knows only that the run carrying it has started);
+- an automatic answer of attn's, headed "Attn wrote", and an answer your task's lead wrote, headed "Answered by lead demo#9";
+- attn's lines, such as "Paused by you", centred between two rules.
 
-The latest question is shown in full; older answered ones are one line each (kind, the question's first line, when), their answers folded with them: a click opens one (**Fold** closes it again), **Expand all** opens them all and **Collapse** folds them again.
+The latest question is shown in full; older answered ones are folded to their header and the question's first line, their answers folded with them: **Show** at the right of the header opens one (**Fold** closes it again), **Expand all** opens them all and **Collapse** folds them again.
 Times are relative ("2 h ago"), the exact time on hover.
 
 Every open task has one message box, the same as `attn task tell`: in the panel under the switch while a question waits or the task is paused, in a card above the conversation otherwise.
@@ -1385,7 +1386,7 @@ On the page (task 139):
   When the lead answers, the card goes back to Ready or Doing; when it passes the ask on, the card moves to Attention and the Attention count goes up, without a reload.
 - A lead that waits for its slices is drawn in Doing, its card saying `leading: 2 of 5 slices done` (Dropped slices left out of the count).
 - Every slice's card says `slice of default#8`, whatever its lane.
-- On a slice's page, an answer of the lead's is headed `Answered by lead default#8`, in violet, never `You`.
+- On a slice's page, an answer of the lead's is headed `Answered by lead default#8`, with the lead's icon in its colour, never `You`.
 - While a slice's ask is with its lead, its panel says `With its lead default#8, not with you`, and the message box's hint says `Answers the slice in its lead's place`.
 - An ask passed on shows `Recommendation of lead default#8` and the recommendation above the question, in the panel, in the conversation and on the Attention screen.
 - A lead's page lists its slices under **Slices**, each a row with its state's icon and name and the chips `with its lead`, `merging` or `held` when so; the section's count says `2/5` (`2 of 5 done` to a screen reader), and the list follows the slices as they move.

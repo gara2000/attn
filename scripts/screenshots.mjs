@@ -373,6 +373,36 @@ async function main() {
         { url: "https://github.com/gara2000/attn/pull/251", number: 251, state: "closed", head: "7a1be90", approvedHead: null, approvedAt: null, queue: null },
       ];
     });
+    // A long conversation of comment cards, one of each kind (pictures only): an older answered ask folded, with a recommendation,
+    // an answer of the developer's, of the task's lead and of attn's, an urgent message, a sighting, a note with a PDF, attn's lines.
+    const cards = changed(plan, (t) => {
+      const at = (min) => new Date(Date.now() - min * 60_000).toISOString();
+      const said = (id, min, fields) => ({ id, createdAt: at(min), attachments: [], ...fields });
+      const answer = (id, min, to, text, fields = {}) => said(id, min, { kind: "developer", answers: to, answeredBy: null, automatic: false, urgent: false, handedOver: true, handedOverAt: at(min - 1), text, ...fields });
+      const ask = (id, min, label, text, fields = {}) => said(id, min, { kind: "question", label, askKind: "question", decisions: [], status: "answered", passedAt: null, recommendation: null, text, ...fields });
+      const shift = (l) => l?.replace(/-(\d+)$/, (_, n) => `-${Number(n) + 5}`) ?? l;
+      for (const m of t.conversation) {
+        if (m.kind === "question") m.label = shift(m.label);
+        if (m.kind === "developer" && m.answers) m.answers = shift(m.answers);
+      }
+      t.lead = { id: 2, project: "attn" };
+      t.conversation = [
+        said(9100, 200, { kind: "note", seenBy: null, text: "Read the Brief and the ADRs; the theme lives in `web/src/index.css`." }),
+        ask(9101, 190, `${plan}-1`, "# Which font?\n\nShould the headings use the same family as the text?"),
+        answer(9102, 185, `${plan}-1`, "Yes, one family."),
+        ask(9103, 150, `${plan}-2`, "# Dark header?\n\nShould the header stay dark in light mode?", { recommendation: "Keep it dark: it frames the page and the sidebar already carries the colour." }),
+        answer(9104, 140, `${plan}-2`, "Keep it dark: it frames the page.\n\nAnd **say so** in the plan.", { urgent: true }),
+        said(9105, 120, { kind: "note", seenBy: null, text: "Fonts are self-hosted through `@fontsource-variable/ibm-plex-sans`; nothing comes from a CDN.", attachments: [{ id: 9901, name: "board-before.pdf", kind: "application/pdf", size: 182000, missing: false }] }),
+        said(9106, 100, { kind: "note", seenBy: { id: 9, project: "web" }, text: "Seen on main abc123." }),
+        ask(9107, 80, `${plan}-3`, "# Plan\n\nI will build the cards in `TaskView.tsx` only.", { askKind: "plan", passedAt: at(79) }),
+        answer(9108, 70, `${plan}-3`, "Approved.", { answeredBy: { id: 2, project: "attn" } }),
+        answer(9109, 40, null, "The checks of pull request #263 failed: `npm run verify` stopped at the typecheck.", { automatic: true }),
+        said(9110, 30, { kind: "system", text: "Paused by you" }),
+        answer(9111, 20, null, "Go on, and show me the pictures first.", { handedOver: false, handedOverAt: null }),
+        ask(9112, 10, `${plan}-4`, "# Pictures\n\nHere they are. Which of the two do you prefer?"),
+      ];
+      t.pullRequests = [];
+    });
     // An open pull request approved at its head, second to merge, beside a merged one.
     const approvedTask = changed(plan, (t) => {
       const approvedAt = new Date().toISOString();
@@ -427,6 +457,13 @@ async function main() {
       }, "window"],
       ["attention", "/attention"],
       ["task", `/tasks/${plan}`, enrich(plan), "tall"],
+      ["task-cards", `/tasks/${plan}`, async (page) => {
+        const undo = await cards(page);
+        // Two older asks opened by a click on Show: the lead's answer, and the urgent one under a recommendation.
+        for (let i = 0; i < 2; i++) await page.getByRole("button", { name: /^Show ask / }).first().click();
+        await page.waitForTimeout(200);
+        return undo;
+      }, "tall"],
       ["task-marks", `/tasks/${plan}`, taskMarks],
       ["task-failed", `/tasks/${failing}`, enrich(failing)],
       // The priority's list opened by a click on its value.
