@@ -629,18 +629,19 @@ describe("the conversation", () => {
       "developer", "question", "developer", "system", "developer", "note", "developer",
     ]);
     const [answer, answered, resume, paused, urgent, theNote, context] = entries() as HTMLElement[];
-    // Questions: who, which ask, its kind, on white.
+    // Questions: who, which ask, its kind, on the page's surface.
     // The open one's panel heads it: who it waits for, which ask, its kind.
     expect(document.querySelector("[data-callout] header")!.textContent).toBe("Waiting for youask 12-2plan5 min ago");
-    expect(answered!.textContent).toContain("Agentask 12-1question");
-    expect(answered!.className).toContain("bg-white");
+    expect(answered!.textContent).toContain("Agentasked 12-1 question");
+    expect(answered!.className).toContain("bg-surface");
     expect(answered!.querySelector("[data-waiting], [data-unanswered]")).toBeNull();
     // Your messages: an answer says so; each says whether the agent has it.
     expect(answer!.getAttribute("data-answer")).toBe("12-1");
-    // Yours are tinted, with a left edge.
-    expect(answer!.className).toContain("bg-sky-50");
-    expect(answer!.className).toContain("border-l-4");
-    expect(answer!.textContent).toContain("Youanswer to ask 12-1");
+    // Yours are tinted and set apart, indented from the left; the agent's are indented from the right.
+    expect(answer!.firstElementChild!.className).toContain("bg-accent-soft");
+    expect(answer!.className).toContain("ml-10");
+    expect(answered!.className).toContain("mr-10");
+    expect(answer!.textContent).toContain("Youanswered ask 12-1");
     expect(answer!.hasAttribute("data-automatic")).toBe(false);
     expect(answer!.querySelector("[data-field=handed-over]")?.textContent).toBe("not handed over yet");
     expect(resume!.querySelector("[data-field=handed-over]")?.textContent).toBe("handed over");
@@ -650,8 +651,8 @@ describe("the conversation", () => {
     expect(at.getAttribute("datetime")).toBe(ago(88));
     expect(at.textContent).toBe(new Date(ago(88)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
     expect(context!.querySelector("strong")?.textContent).toBe("pears");
-    // A note is lighter, attn's line plainer still, and neither has anything to answer.
-    expect(theNote!.className).toContain("border-dashed");
+    // A note is a card of the agent's, attn's line plainer still, and neither has anything to answer.
+    expect(theNote!.textContent).toContain("Agentnoted");
     expect(theNote!.querySelector("em")?.textContent).toBe("pears");
     expect(paused!.textContent).toContain("Paused by you");
     for (const li of [theNote!, paused!]) expect(li.querySelector("[data-waiting], button, form")).toBeNull();
@@ -667,7 +668,7 @@ describe("the conversation", () => {
     );
     const [auto] = entries() as HTMLElement[];
     expect(auto!.hasAttribute("data-automatic")).toBe(true);
-    expect(auto!.textContent).toContain("Attnanswer to ask 12-1");
+    expect(auto!.textContent).toContain("Attnwrote answer to ask 12-1");
     expect(auto!.textContent).not.toContain("You");
   });
 
@@ -784,12 +785,12 @@ describe("the conversation", () => {
     expect(folded()).toEqual(["12-3", "12-2", "12-1"]);
     expect(entries()[0]!.textContent).toContain("Answer 4");
     const line = conversation.querySelector<HTMLElement>("[data-ask='12-3']")!;
-    expect(line.textContent).toBe("questionQuestion 3just now".replace("just now", "40 min ago"));
+    expect(line.textContent).toBe("Agentasked 12-3 question40 min agoShowQuestion 3");
 
-    fireEvent.click(within(line).getByRole("button"));
+    fireEvent.click(within(line).getByRole("button", { name: "Show ask 12-3" }));
     expect(folded()).toEqual(["12-2", "12-1"]);
     expect(conversation.querySelector("[data-answer='12-3']")?.textContent).toContain("Answer 3");
-    fireEvent.click(within(conversation).getByRole("button", { name: "Fold" }));
+    fireEvent.click(within(conversation).getByRole("button", { name: "Fold ask 12-3" }));
     expect(folded()).toEqual(["12-3", "12-2", "12-1"]);
     expect(conversation.querySelector("[data-answer='12-3']")).toBeNull();
 
@@ -865,7 +866,8 @@ describe("led work (ADR 0010, task 139)", () => {
     const byLead = document.querySelector<HTMLElement>("[data-answered-by='9']")!;
     expect(byLead.querySelector("[data-field=answered-by]")?.textContent).toBe("Answered by lead demo#9");
     expect(byLead.textContent).not.toContain("You");
-    expect(byLead.className).toContain("bg-violet-50");
+    expect(byLead.firstElementChild!.className).toContain("bg-lane"); // not tinted as yours (bg-accent-soft)
+    expect(byLead.className).toContain("mr-10");
     const mine = [...document.querySelectorAll<HTMLElement>("[data-message=developer]")].find((m) => !m.hasAttribute("data-answered-by"))!;
     expect(mine.textContent).toContain("You");
   });
@@ -1256,7 +1258,7 @@ describe("the rail's actions and the details' edits", () => {
       const callout = document.querySelector("[data-field=dismissal]")!;
       expect(callout.textContent).toBe(`Approval dismissed: ${reason}`);
       expect(callout.className).toContain("whitespace-pre-wrap");
-      const system = document.querySelector("[data-message=system] span")!;
+      const system = document.querySelector("[data-message=system] span.whitespace-pre-wrap")!;
       expect(system.textContent).toBe(`Approval dismissed: ${reason}`);
       expect(system.className).toContain("whitespace-pre-wrap");
     });

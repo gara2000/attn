@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
-import { CalendarClock, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, CirclePause, CircleX, MessageSquareText, TriangleAlert, FileText, Folder, FolderGit2, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Pencil, Shapes, Shield, SignalHigh, Sparkles, Users } from "lucide-react";
+import { CalendarClock, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, CirclePause, CircleX, Bot, MessageSquareText, TriangleAlert, FileText, Folder, FolderGit2, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Pencil, Shapes, Shield, SignalHigh, Sparkles, User, Users, Zap, type LucideIcon } from "lucide-react";
 import { approvePullRequest, editTask, isNotFound, taskQuery, typesQuery, withdrawApproval, type ConversationMessage, type TaskDetail } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { DependencyList, TaskLink, TaskRow } from "./Dependencies.js";
@@ -225,27 +225,11 @@ const waitingQuestion = (task: TaskDetail) =>
     ? (task.conversation.find((m) => m.kind === "question" && m.status === "waiting") as Kind<"question"> | undefined)
     : undefined;
 
-/** The agent's part of a question: who, which ask, its kind and when, then the question itself. */
-function QuestionText({ message, now }: { message: Kind<"question">; now: number }) {
-  return (
-    <>
-      <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
-        <span className="font-semibold text-slate-700">Agent</span>
-        <span className="font-mono">ask {message.label}</span>
-        <AskKindBadge kind={message.askKind} />
-        <Ago iso={message.createdAt} now={now} />
-      </div>
-      <Markdown text={message.text} />
-      <Attachments attachments={message.attachments} download />
-    </>
-  );
-}
-
 /** The recommendation of the lead that passed a question on (ADR 0010), shown above the question, so it is answered with it in view. */
 export function Recommendation({ lead, text }: { lead: { id: number; project: string } | null; text: string | null }) {
   if (text === null) return null;
   return (
-    <div data-field="recommendation" className="mb-2 rounded border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-950">
+    <div data-field="recommendation" className="mb-2 rounded-md border border-lead/30 bg-lead-soft px-3 py-2 text-sm text-lead-ink">
       <p className="mb-1 text-xs font-semibold">
         {lead === null ? (
           "Recommendation of its lead"
@@ -260,66 +244,6 @@ export function Recommendation({ lead, text }: { lead: { id: number; project: st
       </p>
       <Markdown text={text} />
     </div>
-  );
-}
-
-/**
- * A question in its box, on white, with whether it was left without an answer. An older answered one is
- * folded to one line (kind, the question's first line, when) until a click opens it; opened, it has Fold.
- */
-function Question({
-  message,
-  now,
-  folded,
-  onToggle,
-  lead,
-}: {
-  message: Kind<"question">;
-  now: number;
-  folded: boolean | null;
-  onToggle: () => void;
-  /** The task's lead, who wrote the recommendation of a question passed on. */
-  lead: TaskDetail["lead"];
-}) {
-  if (folded === true) {
-    return (
-      <li data-message="question" data-ask={message.label} data-folded="">
-        <button
-          type="button"
-          aria-expanded={false}
-          className="flex w-full items-baseline gap-2 rounded border border-slate-200 bg-white px-3 py-1.5 text-left text-sm hover:bg-slate-50"
-          onClick={onToggle}
-        >
-          <AskKindBadge kind={message.askKind} />
-          <span className="min-w-0 flex-1 truncate">{firstLine(message.text)}</span>
-          <Ago iso={message.createdAt} now={now} className="shrink-0 text-xs text-slate-500" />
-        </button>
-      </li>
-    );
-  }
-  return (
-    <li data-message="question" data-ask={message.label} className="rounded border border-slate-200 bg-white">
-      {folded === false && (
-        <button
-          type="button"
-          aria-expanded={true}
-          className="block w-full border-b border-slate-100 px-3 py-1 text-left text-xs text-slate-500 hover:bg-slate-50"
-          onClick={onToggle}
-        >
-          Fold
-        </button>
-      )}
-      <div className="p-3">
-        <Recommendation lead={lead} text={message.recommendation} />
-        <QuestionText message={message} now={now} />
-      </div>
-      {message.status === "unanswered" && (
-        // The task left Attention with this ask open (closed, or failed): nothing to answer any more.
-        <p data-unanswered className="rounded-b border-t border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
-          Never answered
-        </p>
-      )}
-    </li>
   );
 }
 
@@ -339,90 +263,170 @@ function HandedOver({ message }: { message: Kind<"developer"> }) {
   );
 }
 
+/** Who wrote a message, as the card's header says it: a name, its icon and the colour of the icon. */
+function who(m: Exclude<ConversationMessage, { kind: "system" }>): { name: ReactNode; icon: LucideIcon; tone: string } {
+  switch (m.kind) {
+    case "question":
+      return { name: "Agent", icon: MessageSquareText, tone: "text-state-attention-ink" };
+    case "note":
+      return m.seenBy === null
+        ? { name: "Agent", icon: Bot, tone: "text-ink-muted" }
+        : {
+            // A sighting: another task's agent saw this triage task's problem again.
+            name: (
+              <span data-field="seen-by">
+                Seen again by{" "}
+                <Link to={`/tasks/${m.seenBy.id}`} className="task-id underline">
+                  {m.seenBy.project}#{m.seenBy.id}
+                </Link>
+              </span>
+            ),
+            icon: Bot,
+            tone: "text-ink-muted",
+          };
+    case "developer":
+      if (m.automatic) return { name: "Attn", icon: Zap, tone: "text-warn-ink" };
+      // An answer the task's lead wrote (ADR 0010) is headed with the lead, in the lead's colour, never as the developer's.
+      if (m.answeredBy !== null) {
+        return {
+          name: (
+            <span data-field="answered-by">
+              Answered by lead{" "}
+              <Link to={`/tasks/${m.answeredBy.id}`} className="task-id underline">
+                {m.answeredBy.project}#{m.answeredBy.id}
+              </Link>
+            </span>
+          ),
+          icon: Users,
+          tone: "text-lead",
+        };
+      }
+      return { name: "You", icon: User, tone: "text-accent" };
+  }
+}
+
+/** What the writer did, after the name: "asked 12-1 plan", "answered ask 12-1", "noted", "wrote". */
+function verb(m: Exclude<ConversationMessage, { kind: "system" }>): ReactNode {
+  switch (m.kind) {
+    case "question":
+      return (
+        <>
+          asked <span className="tabular-nums">{m.label}</span> <AskKindBadge kind={m.askKind} />
+        </>
+      );
+    case "note":
+      return m.seenBy === null ? "noted" : null;
+    case "developer":
+      if (m.automatic) {
+        return (
+          <>
+            wrote
+            {m.answers !== null && (
+              <>
+                {" "}
+                <span className="text-ink-muted">answer to ask {m.answers}</span>
+              </>
+            )}
+          </>
+        );
+      }
+      if (m.answeredBy !== null) return m.answers !== null ? <>answer to ask {m.answers}</> : null;
+      return m.answers !== null ? <>answered ask <span className="tabular-nums">{m.answers}</span></> : "wrote";
+  }
+}
+
 /**
- * What the developer said, and what became of it: tinted, with a left edge, so it is told apart from the agent's at a glance.
- * An answer the task's lead wrote (ADR 0010) is headed with the lead, in the lead's colour, never as the developer's.
+ * One entry of the conversation as a comment card: a header bar (icon, who, what, when) over the text and its attachments.
+ * The developer's own are tinted and indented from the left, the agent's and attn's from the right; attn's lines sit centred
+ * between rules. An older answered ask folds to its header with Show / Fold and its first line under it.
  */
-function Yours({ message, now }: { message: Kind<"developer">; now: number }) {
-  const lead = message.answeredBy;
+function CommentCard({
+  message: m,
+  now,
+  folded,
+  onToggle,
+  lead,
+}: {
+  message: ConversationMessage;
+  now: number;
+  /** Whether the ask is folded, or null for a message that cannot be. */
+  folded: boolean | null;
+  onToggle: () => void;
+  /** The task's lead, who wrote the recommendation of a question passed on. */
+  lead: TaskDetail["lead"];
+}) {
+  if (m.kind === "system") {
+    return (
+      <li data-message="system" className="flex items-center justify-center gap-2 py-1 text-[13px] text-ink-muted">
+        <span aria-hidden="true" className="h-px w-10 bg-line" />
+        {/* Its line breaks kept: a dismissal can hold a diff (task 104). */}
+        <span className="whitespace-pre-wrap break-words">{m.text}</span>
+        <Ago iso={m.createdAt} now={now} className="text-xs text-ink-muted" />
+        <span aria-hidden="true" className="h-px w-10 bg-line" />
+      </li>
+    );
+  }
+  const { name, icon: Icon, tone } = who(m);
+  const yours = m.kind === "developer" && !m.automatic && m.answeredBy === null;
+  const handles =
+    m.kind === "question"
+      ? { "data-ask": m.label, ...(folded === true && { "data-folded": "" }) }
+      : m.kind === "note"
+        ? { "data-note": m.id }
+        : {
+            ...(m.answers !== null && { "data-answer": m.answers }),
+            ...(m.answeredBy !== null && { "data-answered-by": m.answeredBy.id }),
+            ...(m.automatic && { "data-automatic": "" }),
+          };
   return (
     <li
-      data-message="developer"
-      {...(message.answers !== null && { "data-answer": message.answers })}
-      {...(lead !== null && { "data-answered-by": lead.id })}
-      {...(message.automatic && { "data-automatic": "" })}
-      className={`rounded border border-l-4 p-3 ${
-        message.automatic
-          ? "border-amber-200 border-l-amber-400 bg-amber-50"
-          : lead === null
-            ? "border-sky-200 border-l-sky-400 bg-sky-50"
-            : "border-violet-200 border-l-violet-400 bg-violet-50"
-      }`}
+      data-message={m.kind}
+      {...handles}
+      className={`overflow-hidden rounded-(--radius-card) border bg-surface ${yours ? "ml-10 border-accent/40" : "mr-10 border-line"}`}
     >
-      <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
-        {message.automatic ? (
-          <span className="font-semibold text-slate-700">Attn</span>
-        ) : lead === null ? (
-          <span className="font-semibold text-slate-700">You</span>
-        ) : (
-          <span data-field="answered-by" className="font-semibold text-slate-700">
-            Answered by lead{" "}
-            <Link to={`/tasks/${lead.id}`} className="task-id underline">
-              {lead.project}#{lead.id}
-            </Link>
+      <div
+        className={`flex flex-wrap items-center gap-x-2 gap-y-1 px-3.5 py-2 text-[13px] ${yours ? "bg-accent-soft" : "bg-lane"} ${folded === true ? "" : yours ? "border-b border-accent/30" : "border-b border-line"}`}
+      >
+        <span className={`grid size-5 shrink-0 place-items-center rounded-full bg-surface ${tone}`}>
+          <Icon aria-hidden="true" className="size-3.5" />
+        </span>
+        <span className="font-semibold text-ink-strong">{name}</span>
+        <span className="text-ink-muted">{verb(m)}</span>
+        {m.kind === "developer" && m.urgent && (
+          <span data-field="urgent" className="text-ink-muted">
+            sent now
           </span>
         )}
-        {message.answers !== null && (
-          <span>
-            answer to <span className="font-mono">ask {message.answers}</span>
-          </span>
+        <span className="flex-1" />
+        {m.kind === "developer" && <span className="text-xs text-ink-muted"><HandedOver message={m} /></span>}
+        <Ago iso={m.createdAt} now={now} className="text-xs text-ink-muted" />
+        {folded !== null && (
+          <button
+            type="button"
+            aria-label={`${folded ? "Show" : "Fold"} ask ${m.kind === "question" ? m.label : ""}`}
+            aria-expanded={folded === false}
+            className="btn-quiet h-6 px-1.5 text-xs"
+            onClick={onToggle}
+          >
+            {folded ? "Show" : "Fold"}
+          </button>
         )}
-        {message.urgent && <span data-field="urgent">sent now</span>}
-        <Ago iso={message.createdAt} now={now} />
-        <HandedOver message={message} />
       </div>
-      <Markdown text={message.text} />
-      <Attachments attachments={message.attachments} download />
-    </li>
-  );
-}
-
-/** Something the agent said without stopping: no box and nothing to answer, so it is not taken for a question. */
-function Note({ message, now }: { message: Kind<"note">; now: number }) {
-  return (
-    <li data-message="note" data-note={message.id} className="border-l-2 border-dashed border-slate-300 pl-3 text-sm text-slate-600">
-      <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-slate-500">
-        {message.seenBy === null ? (
-          <>
-            <span>Agent</span>
-            <span>note</span>
-          </>
-        ) : (
-          // A sighting: another task's agent saw this triage task's problem again.
-          <span data-field="seen-by">
-            Seen again by{" "}
-            <Link to={`/tasks/${message.seenBy.id}`} className="task-id underline">
-              {message.seenBy.project}#{message.seenBy.id}
-            </Link>
-          </span>
-        )}
-        <Ago iso={message.createdAt} now={now} />
-      </div>
-      <Markdown text={message.text} />
-      <Attachments attachments={message.attachments} download />
-    </li>
-  );
-}
-
-/** A line attn wrote, such as a pause. */
-function Line({ message, now }: { message: Kind<"system">; now: number }) {
-  return (
-    <li data-message="system" className="flex flex-wrap items-baseline justify-center gap-2 text-sm text-slate-600">
-      {/* Its line breaks kept: a dismissal can hold a diff (task 104). */}
-      <span className="whitespace-pre-wrap break-words">{message.text}</span>
-      <span className="text-xs text-slate-500">
-        <Ago iso={message.createdAt} now={now} />
-      </span>
+      {folded === true ? (
+        m.kind === "question" && <p className="truncate px-3.5 py-2 text-sm text-ink-muted">{firstLine(m.text)}</p>
+      ) : (
+        <div className="px-3.5 py-3">
+          {m.kind === "question" && <Recommendation lead={lead} text={m.recommendation} />}
+          <Markdown text={m.text} />
+          <Attachments attachments={m.attachments} download />
+          {m.kind === "question" && m.status === "unanswered" && (
+            // The task left Attention with this ask open (closed, or failed): nothing to answer any more.
+            <p data-unanswered className="mt-2 text-[13px] text-ink-muted">
+              Never answered
+            </p>
+          )}
+        </div>
+      )}
     </li>
   );
 }
@@ -658,27 +662,19 @@ function Conversation({ task, now, folding, newestFirst }: { task: TaskDetail; n
     );
   }
   return (
-    <ol aria-label="Messages" className="flex flex-col gap-4">
+    <ol aria-label="Messages" className="flex flex-col gap-3">
       {(newestFirst ? shown.toReversed() : shown).map((message) => {
-        switch (message.kind) {
-          case "question":
-            return (
-              <Question
-                key={message.id}
-                message={message}
-                now={now}
-                folded={foldable.includes(message.label) ? folded(message.label) : null}
-                onToggle={() => toggle(message.label)}
-                lead={task.lead}
-              />
-            );
-          case "developer":
-            return <Yours key={message.id} message={message} now={now} />;
-          case "note":
-            return <Note key={message.id} message={message} now={now} />;
-          case "system":
-            return <Line key={message.id} message={message} now={now} />;
-        }
+        const label = message.kind === "question" && foldable.includes(message.label) ? message.label : null;
+        return (
+          <CommentCard
+            key={message.id}
+            message={message}
+            now={now}
+            folded={label === null ? null : folded(label)}
+            onToggle={() => label !== null && toggle(label)}
+            lead={task.lead}
+          />
+        );
       })}
     </ol>
   );
