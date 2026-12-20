@@ -618,19 +618,19 @@ Once created, the task is on the board.
 Each card's **⋯** opens a popover headed "Actions for demo#3", with the task's actions one under the other, only those that apply to its state (Esc, a click outside, scrolling or resizing the page, or moving the keyboard out of it close it); the task page (below) has the same actions, grouped by what they do, and where each is there is said after it:
 
 - **Make ready** (Backlog): `attn task ready`.
-  On the task page: the filled button at the top of the rail.
+  On the task page: the filled button across the actions' grid, under the heading.
 - **Close as done** and **Drop** (any state no agent works in: Backlog, Ready, Attention, Failed): `attn task close [--drop]`, each after a confirmation.
-  On the task page: two quiet buttons under the next step, Drop in red text, each confirming under itself.
+  On the task page: two equal buttons side by side under the next step, Drop in red text, each confirming under them, across the grid.
 - **Retry** and **Retry from scratch** (Failed): `attn task retry [--fresh]`.
-  On the task page: Retry is the filled button at the top of the rail, Retry from scratch a quiet one beside it.
+  On the task page: Retry is the filled button at the top of the actions' grid, Retry from scratch beside it.
 - **Reopen** (Done or Dropped, on the task page only): `attn task reopen`, after a confirmation that names the tasks it holds again; once done the page says so, and the task is back in Attention, Paused or the Backlog, with "Reopened by you" in its conversation.
-  It is the quiet button at the top of the rail.
+  It is the button at the top of the actions, under the heading.
 - **Move to project…** (any state, when another active project exists): `attn task move`, choosing the project.
-  On the task page: the ✎ beside **Project** in the details.
+  On the task page: a click on **Project**'s value in the details, then on the project, moves it at once.
 - **Change model…** (any open state: Backlog, Ready, Doing, Attention, Failed): `attn task edit --model`, typing the model's name; an emptied field goes back to the default.
   On the task page: the ✎ beside **Model** in the details.
 - **Change type…** (Backlog): `attn task edit --type`, choosing one of the types; a task that has already started once is refused as the daemon says.
-  On the task page: the ✎ beside **Type** in the details.
+  On the task page: a click on **Type**'s value in the details, then on the type, changes it at once.
 
 After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said.
 Each lane's title and each card carry the icon of its state, in the state's colour.
@@ -639,29 +639,33 @@ Dragging cards between lanes stays out of the page.
 ### The task page
 
 Each state has one colour, the same on the board and on the task page: Backlog slate, Ready sky, Doing indigo, Attention amber, Failed red, Done emerald, Dropped slate and struck through.
-The task page has a bar of it across the top of its heading, a pill of it, and its callout (below) in it; a Ready task that waits for its dependencies says "held" in its pill, outlined with a dashed line, and a paused task says "paused".
+The task page has a round pill of it, with its icon, under the title, and its callout (below) in it; a Ready task that waits for its dependencies says "held" in its pill, outlined with a dashed line, and a paused task says "paused".
 The state's name is always beside the colour.
 
 Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`).
 On a window at least 1024px wide the page has two columns.
-The main column, on the left, holds the heading (the task's name, state, the mark **✓ Approved** when its pull requests are approved, its type when it has one, the triage badge, time in that state, and under them the task's title, as on the board, with a ✎ beside it while the task is open, which opens a box to change it, emptied to remove it), the callout, the description and the conversation.
-The heading of a task at full permissions also carries the mark **full permissions**.
-A rail about 20rem wide on the right stays in view while the page scrolls (and scrolls by itself when taller than the window), and holds the actions, the details, the dependencies (while the task is open, or when it has any), the pull requests and the docs (each when it has any).
+The left one, about 23rem wide, stays in view while the page scrolls (and scrolls by itself when taller than the window).
+It holds the heading: the breadcrumb **Board › demo › demo#12**, the task's title, as on the board, with a ✎ beside it while the task is open, which opens a box to change it, emptied to remove it, then the state's pill and the time in that state on one line, then the task's conditions (the mark **✓ Approved** when its pull requests are approved, **leading** while a lead waits for its slices, **slice of** its lead, the triage badge, **full permissions**).
+Under the heading come the actions, the details, the dependencies (while the task is open, or when it has any), the pull requests and the docs (each when it has any).
+The right column holds the callout, the description and the conversation.
 The browser tab's title names the task too: `(2) demo#12 Fruit · attn` (the number of asks waiting stays in front; other screens say `attn`).
-Below 1024px there is one column: heading and callout, the actions, then everything else of the rail folded in one closed **Details**, then the description and the conversation.
+Below 1024px there is one column: the left one first, full width, its details closed under **Details** until opened, then the callout, the description and the conversation.
 
-The details show:
+The details are rows of an icon, a name and a value, those that can change first, then a hairline and the facts of the run:
 
-- the project, a ✎ beside it opening, under it, the list of the other active projects
+- the project: a click on it, when another active project exists, opens the list of the projects, and a click on one moves the task at once
+- the type, with its emoji: a click on it, while the task is in the Backlog, opens the list of the types, and a click on one changes it at once
+- the priority, always (`Medium` too): a click on it, while the task is open, opens the five levels, and a click on one changes it at once
 - the model (`default` when none was given), a ✎ beside it opening, under it, the model's text field
-- the priority, always (`Medium` too), a ✎ beside it while the task is open opening, under it, the five levels
-- the type, with its emoji, a ✎ beside it while the task is in the Backlog opening, under it, the list of the types
 - the permissions its agent runs with, or would start with: `confined` or `full`, as `attn task show` says them
 - the branch
-- the creation time
-- the directory and the worktree, folded under a closed **Directory, Worktree**
+- what it consumed, and the part of each model
+- the creation time, short (`Dec 18, 06:50 PM`), the full date on hover
+- the directory, with a ✎ while it can change, and the worktree; a long path shows its end, the whole path on hover
 
-The branch, directory and worktree each have a **Copy** button that puts the value on the clipboard.
+A list opens with the keyboard too (Enter or Space on the value), on the current choice: ↑ and ↓ move, Home and End go to the ends, Enter or Space picks, Escape or Tab close it without saving, and the focus goes back to the value; a click outside closes it.
+A refusal is shown under the details.
+The branch, directory and worktree each have a **Copy** icon, shown when the pointer or the keyboard is on its row, that puts the value on the clipboard and says "Copied".
 Under them, the tasks it depends on and those that need it (each a link, with its state; a dropped one is called out).
 The pull requests show as `owner/repo#91`, a link to the pull request that opens in a new tab, with its state as GitHub shows it: a green **Open**, purple **Merged** or red **Closed** badge with GitHub's icon.
 An open one has the button **Approve at 1a2b3c4**, and an approved one says **✓ Approved at 1a2b3c4** beside **Withdraw** (see Approving a pull request, below).
@@ -680,9 +684,9 @@ Descriptions, asks, answers and docs are rendered from Markdown (GitHub flavour:
 HTML written in them is shown as text, never run, and links open in a new tab.
 Images from other sites do not show: the page loads images only from its own address.
 The page follows the task like the board does: a new ask, an answer or a change of state shows within a few seconds.
-"Back to the board" returns to the board with the project you had chosen.
-A number that is not a task says "No such task".
-At the top of the rail are the task's actions, grouped: the next step as one filled button (**Make ready** in Backlog, **Retry** with **Retry from scratch** beside it when Failed; the other states have none), then **Close as done** and **Drop** where they apply; the confirmation opens under the button pressed, and a refusal shows beside what was attempted.
+The breadcrumb's **Board** returns to the board with the choices you had made, and its project opens the board on the task's project.
+A number that is not a task says "No such task", with "← Back to the board".
+Under the heading are the task's actions, a grid of equal buttons in two columns: the next step first (**Make ready** across the grid in Backlog, **Retry**, filled, with **Retry from scratch** beside it when Failed; the other states have none), then **Close as done** and **Drop** where they apply; the confirmation opens under the grid, across it, and a refusal shows beside what was attempted.
 A description taller than about twelve lines can be clipped to that height, with a fade at its lower edge and **Show all** (open, the button says **Show less**); a shorter one has neither.
 It is open while the task is in Backlog or Ready and nothing has been said on it yet, and clipped once the task has a conversation (an ask, or a pause) or is in any other state; the button's choice holds while the page stays open and is not remembered.
 While the task is open, **Edit**, at the right of the Description heading (so a long description need not be scrolled), opens the whole text in a box, saved as `attn task edit --description` does; a blank one is refused and what you typed stays.
@@ -741,7 +745,7 @@ An agent can attach pictures and PDFs too, to its ask (a hand-back included) or 
 It names files inside its worktree or the task's directory, and attn copies them into `$ATTN_HOME/attachments/` with the entry; the same kinds and limits apply, and a file outside that directory (through `..` or a link too) is refused.
 They show under the entry in the task's conversation, and under the question on the Attention screen.
 
-On a task's page, the rail has a section **Attachments** listing every picture and PDF of its conversation, in two parts: **Input**, what you attached, and **Output**, what the agent attached to its asks and notes.
+On a task's page, the left column has a section **Attachments** listing every picture and PDF of its conversation, in two parts: **Input**, what you attached, and **Output**, what the agent attached to its asks and notes.
 A part with nothing is left out, and a task with no attachment has no section.
 Each item says its name, kind and size, newest first; a picture has a small preview, and a click opens the file in a new tab.
 **Download** beside an item, and beside each attachment in the conversation, saves the file under its own name.
@@ -830,7 +834,7 @@ Each action is the `attn project` command of the same name, with the same rules 
 - **Add project**, with a name typed in the box above the list: `attn project add`.
 - **Rename…**: `attn project rename`, also for the default project and for an archived one.
 - **Archive** (asks you to confirm): `attn project archive`; refused while the project has an open task.
-  Close its tasks or move them first, with **Move to project…** on a card's menu or the ✎ beside Project on the task page.
+  Close its tasks or move them first, with **Move to project…** on a card's menu or the list of **Project** on the task page.
 - **Restore**, on an archived project: `attn project restore`.
 - **Delete** (asks you to confirm): `attn project remove`; only a project with no task and no doc can be deleted, any other is refused and can be archived instead.
 

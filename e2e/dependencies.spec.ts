@@ -61,7 +61,7 @@ test("a task created with a dependency is held until it is Done, and a dependenc
   await expect(page.locator("header [data-field=state]")).toHaveText("Attention", { timeout: 30_000 });
 
   // The base released, then Done: the line goes and task 2 starts, with no reload.
-  await page.getByRole("link", { name: /Back to the board/ }).click();
+  await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: "Board" }).click();
   await page.getByRole("button", { name: "Menu of default#1" }).click();
   await page.getByRole("button", { name: "Make ready" }).click();
   await expect(attention.locator("[data-task='1']")).toBeVisible({ timeout: 30_000 });

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
+import { CalendarClock, ChevronRight, Folder, FolderGit2, FolderTree, Gauge, GitBranch, Pencil, Shapes, Shield, SignalHigh, Sparkles, Users } from "lucide-react";
 import { approvePullRequest, editTask, isNotFound, taskQuery, typesQuery, withdrawApproval, type ConversationMessage, type TaskDetail } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { AddDependency, DependsOn, NeededBy, TaskLink } from "./Dependencies.js";
@@ -8,13 +9,15 @@ import { AskKindBadge, BUTTON, Dismissal, MessageBox, PLAIN } from "./MessageBox
 import { DocLink, DocViewer } from "./DocViewer.js";
 import { Markdown } from "./Markdown.js";
 import { Attachments, RailAttachments } from "./Attachments.js";
-import { StatePill, stateBar, stateCallout } from "./stateColour.js";
-import { PriorityMark } from "./PriorityMark.js";
-import { actionsFor, DirForm, ModelForm, MoveForm, priorityChangeable, PriorityForm, RailActions, TypeForm, useOtherProjects } from "./TaskActions.js";
+import { StatePill, stateCallout } from "./stateColour.js";
+import { PRIORITY_CHOICES, PRIORITY_MARK, PriorityMark } from "./PriorityMark.js";
+import { actionsFor, DirForm, InView, ModelForm, priorityChangeable, RailActions, useAction, useOtherProjects } from "./TaskActions.js";
+import { Properties, type Fact } from "./Properties.js";
 import { usePageSetting } from "./pageSetting.js";
 import { PermissionsMark } from "./PermissionsMark.js";
 import { TriageBadge } from "./TriageBadge.js";
 import { iconOf, TypeBadge } from "./TypeBadge.js";
+import type { Priority } from "../../src/core/priority.js";
 
 const local = (iso: string) => new Date(iso).toLocaleString();
 
@@ -33,117 +36,112 @@ function Section({ title, action, children }: { title: string; action?: ReactNod
 
 const open = (task: TaskDetail) => task.state !== "done" && task.state !== "dropped";
 
-/** A value that can be put on the clipboard with one click. */
-function CopyButton({ what, value }: { what: string; value: string }) {
-  const [copied, setCopied] = useState(false);
+/** A level in the priority's list: its chevron and its name, as `PriorityMark` draws them, without the mark's handle. */
+function PriorityLevel({ priority }: { priority: Priority }) {
+  const { icon: Icon, tone } = PRIORITY_MARK[priority];
   return (
-    <button
-      type="button"
-      aria-label={`Copy the ${what}`}
-      title={`Copy the ${what}`}
-      className="ml-2 rounded border border-slate-300 px-1 text-xs text-slate-600 hover:bg-slate-100"
-      onClick={() => {
-        void navigator.clipboard?.writeText(value).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        });
-      }}
-    >
-      {copied ? "Copied" : "Copy"}
-    </button>
+    <span className={`inline-flex items-center gap-1 font-medium ${tone}`}>
+      <Icon aria-hidden="true" className="size-3.5" strokeWidth={2.5} />
+      {PRIORITY_CHOICES.find((c) => c.value === priority)?.label}
+    </span>
   );
 }
 
-/** A fact that can be edited where it is shown: `edit` is the ✎ beside it, `editor` what it opens under it. */
-type Fact = { name: string; value: ReactNode; mono?: boolean; copy?: string; edit?: () => void; editor?: ReactNode };
-
-function FactList({ facts }: { facts: Fact[] }) {
-  return (
-    <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-      {facts.map(({ name, value, mono, copy, edit, editor }) => (
-        <div key={name} className="contents">
-          <dt className="text-slate-500">{name}</dt>
-          <dd className={`break-all ${mono ? "font-mono text-xs leading-5" : ""}`}>
-            {value}
-            {copy !== undefined && <CopyButton what={name.toLowerCase()} value={copy} />}
-            {edit !== undefined && editor === undefined && (
-              <button
-                type="button"
-                aria-label={`Change the ${name.toLowerCase()}`}
-                title={`Change the ${name.toLowerCase()}`}
-                className="ml-2 rounded px-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-                onClick={edit}
-              >
-                ✎
-              </button>
-            )}
-            {editor !== undefined && <div className="mt-1 mb-2">{editor}</div>}
-          </dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
+/** A moment short, "Dec 18, 06:50 PM", the full date on hover. */
+const short = (iso: string) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 /**
- * Sorted by use: project, model, type, permissions, branch and creation time show; directory and worktree are folded.
- * A ✎ beside Project moves the task (when there is another active project), beside Model changes
- * its model (while the task is open), beside Type changes its type (while it is in the Backlog),
- * beside Directory changes its directory (in the Backlog, or Ready and never started),
- * each opening its form under the value.
+ * The task's properties: those that can change first (Project, Type, Priority, Model), then the run's
+ * facts (Permissions, Branch, Usage, Created, Directory, Worktree), each a row with its icon.
+ * Project (when there is another active project), Type (in the Backlog) and Priority (while open) are changed in two clicks,
+ * saved at once; Model (while open) and Directory (in the Backlog, or Ready and never started) by a ✎ opening a form under the row.
+ * A refusal of a pick is shown under the properties.
  */
 function Details({ task }: { task: TaskDetail }) {
-  const [editing, setEditing] = useState<"move" | "model" | "priority" | "type" | "dir" | undefined>(undefined);
-  const icon = iconOf(useQuery(typesQuery).data, task.type);
+  const [editing, setEditing] = useState<"model" | "dir" | undefined>(undefined);
+  const types = useQuery(typesQuery).data;
+  const icon = iconOf(types, task.type);
   const others = useOtherProjects(task.project);
   const offered = actionsFor(task.state);
+  const picked = useAction(task);
+  const busy = picked.isPending;
   const stop = () => setEditing(undefined);
   const editForm = "flex flex-wrap items-center gap-2";
-  const shown: Fact[] = [
+  const choose = (pick: (value: string) => void) => ({
+    pick: (value: string) => {
+      picked.reset();
+      pick(value);
+    },
+    busy,
+  });
+  const typeChoices = [...(types?.some((t) => t.name === task.type) === true ? [] : [{ name: task.type, icon: "" }]), ...(types ?? [])];
+  const first: Fact[] = [
     {
       name: "Project",
+      icon: FolderGit2,
       value: task.project,
-      ...(offered.includes("move") && others.length > 0 ? { edit: () => setEditing("move") } : {}),
-      ...(editing === "move" ? { editor: <MoveForm task={task} className={editForm} onDone={stop} onCancel={stop} /> } : {}),
+      ...(offered.includes("move") && others.length > 0
+        ? {
+            choices: [task.project, ...others].map((p) => ({ value: p, label: p })),
+            current: task.project,
+            ...choose((project) => picked.mutate({ action: "move", project })),
+          }
+        : {}),
+    },
+    {
+      name: "Type",
+      icon: Shapes,
+      value: <TypeBadge type={task.type} icon={icon} tone="text-ink-strong" />,
+      ...(offered.includes("type")
+        ? {
+            choices: typeChoices.map((t) => ({ value: t.name, label: t.icon === "" ? t.name : `${t.icon} ${t.name}` })),
+            current: task.type,
+            ...choose((type) => picked.mutate({ action: "type", type })),
+          }
+        : {}),
+    },
+    {
+      name: "Priority",
+      icon: SignalHigh,
+      value: <PriorityMark priority={task.priority} />,
+      ...(priorityChangeable(task.state)
+        ? {
+            choices: PRIORITY_CHOICES.map((p) => ({ value: p.value, label: <PriorityLevel priority={p.value as Priority} /> })),
+            current: task.priority,
+            ...choose((priority) => picked.mutate({ action: "priority", priority })),
+          }
+        : {}),
     },
     {
       name: "Model",
+      icon: Sparkles,
       value:
         task.modelUsed === null ? (
-          <span className="text-slate-500">default</span>
+          <span className="text-ink-muted">default</span>
         ) : (
           <>
             {task.modelUsed}
-            {task.modelFrom !== null && <span className="text-slate-500"> ({task.modelFrom})</span>}
+            {task.modelFrom !== null && <span className="text-ink-muted"> ({task.modelFrom})</span>}
           </>
         ),
       ...(offered.includes("model") ? { edit: () => setEditing("model") } : {}),
       ...(editing === "model" ? { editor: <ModelForm task={task} className={editForm} onDone={stop} onCancel={stop} /> } : {}),
     },
-    {
-      name: "Priority",
-      value: <PriorityMark priority={task.priority} />,
-      ...(priorityChangeable(task.state) ? { edit: () => setEditing("priority") } : {}),
-      ...(editing === "priority" ? { editor: <PriorityForm task={task} className={editForm} onDone={stop} onCancel={stop} /> } : {}),
-    },
-    {
-      name: "Type",
-      value: icon === undefined ? task.type : `${icon} ${task.type}`,
-      ...(offered.includes("type") ? { edit: () => setEditing("type") } : {}),
-      ...(editing === "type" ? { editor: <TypeForm task={task} className={editForm} onDone={stop} onCancel={stop} /> } : {}),
-    },
+  ];
+  const rest: Fact[] = [
     // The level its agent runs or would start at, as `attn task show` says it.
-    { name: "Permissions", value: <span data-field="permissions">{task.permissions}</span> },
-    ...(task.branch !== null ? [{ name: "Branch", value: task.branch, mono: true, copy: task.branch }] : []),
+    { name: "Permissions", icon: Shield, value: <span data-field="permissions">{task.permissions}</span> },
+    ...(task.branch !== null ? [{ name: "Branch", icon: GitBranch, value: task.branch, path: task.branch, copy: task.branch }] : []),
     ...(task.usage !== null
       ? [
           {
             name: "Usage",
+            icon: Gauge,
             value: (
-              <div data-field="usage">
+              <span data-field="usage" className="block">
                 {task.usage}
                 {task.usageModels.length > 0 && (
-                  <ul aria-label="Usage per model" className="text-slate-600">
+                  <ul aria-label="Usage per model" className="text-xs text-ink-muted">
                     {task.usageModels.map((m) => (
                       <li key={m.model}>
                         {m.model} {m.estimate}
@@ -151,38 +149,42 @@ function Details({ task }: { task: TaskDetail }) {
                     ))}
                   </ul>
                 )}
-              </div>
+              </span>
             ),
           },
         ]
       : []),
-    { name: "Created", value: <time dateTime={task.createdAt}>{local(task.createdAt)}</time> },
-  ];
-  const folded: Fact[] = [
+    {
+      name: "Created",
+      icon: CalendarClock,
+      value: (
+        <time dateTime={task.createdAt} title={local(task.createdAt)}>
+          {short(task.createdAt)}
+        </time>
+      ),
+    },
     ...(task.dir !== null || task.dirChangeable
       ? [
           {
             name: "Directory",
-            value: task.dir ?? <span className="text-slate-500">none</span>,
-            mono: true,
-            ...(task.dir !== null ? { copy: task.dir } : {}),
+            icon: Folder,
+            ...(task.dir !== null ? { value: task.dir, path: task.dir, copy: task.dir } : { value: <span className="text-ink-muted">none</span> }),
             ...(task.dirChangeable ? { edit: () => setEditing("dir") } : {}),
             ...(editing === "dir" ? { editor: <DirForm task={task} className={editForm} onDone={stop} onCancel={stop} /> } : {}),
           },
         ]
       : []),
-    ...(task.worktree !== null ? [{ name: "Worktree", value: task.worktree, mono: true, copy: task.worktree }] : []),
+    ...(task.worktree !== null ? [{ name: "Worktree", icon: FolderTree, value: task.worktree, path: task.worktree, copy: task.worktree }] : []),
   ];
   return (
     <>
-      <FactList facts={shown} />
-      {folded.length > 0 && (
-        <details className="mt-2 text-sm">
-          <summary className="cursor-pointer text-slate-600">{folded.map((f) => f.name).join(", ")}</summary>
-          <div className="mt-1">
-            <FactList facts={folded} />
-          </div>
-        </details>
+      <Properties first={first} rest={rest} />
+      {picked.error !== null && (
+        <InView>
+          <p role="alert" className="mx-2 mt-1 mb-1 text-sm [overflow-wrap:anywhere] text-danger-ink">
+            {picked.error.message}
+          </p>
+        </InView>
       )}
     </>
   );
@@ -835,8 +837,8 @@ function Title({ task }: { task: TaskDetail }) {
   const busy = save.isPending;
   if (!editing) {
     return (
-      <div className="mt-1 flex items-baseline">
-        <p data-field="title" className="text-lg">
+      <div className="mt-3 flex items-start gap-2">
+        <p data-field="title" className="min-w-0 text-[22px] leading-7 font-semibold tracking-tight break-words text-ink-strong">
           {task.title}
         </p>
         {open(task) && (
@@ -844,14 +846,14 @@ function Title({ task }: { task: TaskDetail }) {
             type="button"
             aria-label="Change the title"
             title="Change the title"
-            className="ml-2 rounded px-1 text-sm text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-(--radius-control) text-ink-muted hover:bg-sunken hover:text-ink-strong"
             onClick={() => {
               save.reset();
               setText(task.givenTitle ?? "");
               setEditing(true);
             }}
           >
-            ✎
+            <Pencil aria-hidden="true" className="size-3.5" />
           </button>
         )}
       </div>
@@ -860,31 +862,24 @@ function Title({ task }: { task: TaskDetail }) {
   return (
     <form
       aria-label={`Change the title of ${task.project}#${task.id}`}
-      className="mt-1 flex flex-col gap-2"
+      className="mt-3 flex flex-col gap-2"
       onSubmit={(e) => {
         e.preventDefault();
         save.mutate(text);
       }}
     >
+      <input aria-label="Title" className="field w-full" value={text} disabled={busy} autoFocus onChange={(e) => setText(e.target.value)} />
       <div className="flex flex-wrap items-center gap-2">
-        <input
-          aria-label="Title"
-          className="min-w-80 flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-sm"
-          value={text}
-          disabled={busy}
-          autoFocus
-          onChange={(e) => setText(e.target.value)}
-        />
         <button type="submit" className={`${BUTTON} btn-primary`} disabled={busy}>
           Save
         </button>
-        <button type="button" className={PLAIN} disabled={busy} onClick={() => setEditing(false)}>
+        <button type="button" className={`${BUTTON} btn-quiet`} disabled={busy} onClick={() => setEditing(false)}>
           Cancel
         </button>
       </div>
-      <span className="text-xs text-slate-500">Empty: the first line of the description, cut.</span>
+      <span className="text-xs text-ink-muted">Empty: the first line of the description, cut.</span>
       {save.error !== null && (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-sm [overflow-wrap:anywhere] text-danger-ink">
           {save.error.message}
         </p>
       )}
@@ -1089,108 +1084,144 @@ function Slices({ slices }: { slices: TaskDetail["slices"] }) {
   );
 }
 
+/** Where the task is: the Board (with its choices), the Board of its project, then its id. */
+function Crumbs({ task, search }: { task: TaskDetail; search: string }) {
+  const inProject = new URLSearchParams(search);
+  inProject.set("project", task.project);
+  const crumb = "rounded-(--radius-badge) hover:text-ink-strong hover:underline";
+  return (
+    <nav aria-label="Breadcrumb" className="flex min-w-0 flex-wrap items-center gap-1.5 text-[13px] text-ink-muted">
+      {/* The Board's choices ride along, as the way back always did. */}
+      <Link to={{ pathname: "/", search }} className={crumb}>
+        Board
+      </Link>
+      <ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
+      <Link to={{ pathname: "/", search: `?${inProject.toString()}` }} className={`${crumb} break-all`}>
+        {task.project}
+      </Link>
+      <ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
+      <span aria-current="page" className="task-id break-all text-ink">
+        {task.project}#{task.id}
+      </span>
+    </nav>
+  );
+}
+
+/** The task's conditions under its state: approved, leading, slice of, triage, full permissions. Its type and priority are in the details. */
+function Conditions({ task }: { task: TaskDetail }) {
+  return (
+    <>
+      {task.approved && (
+        <span data-field="approved" className="chip border-ok/40 bg-ok-soft text-ok-ink" title="Every open pull request of the task is approved: it waits to merge, not for you">
+          ✓ Approved
+        </span>
+      )}
+      {task.leadWaiting && (
+        <span data-field="lead-waiting" className="chip border-lead/30 bg-lead-soft text-lead-ink">
+          <Users aria-hidden="true" className="size-3" />
+          leading: waits for its slices
+        </span>
+      )}
+      {task.lead !== null && (
+        <span data-field="lead" className="text-[13px] text-ink-muted">
+          slice of{" "}
+          <Link to={`/tasks/${task.lead.id}`} className="task-id text-link underline">
+            {task.lead.project}#{task.lead.id}
+          </Link>
+        </span>
+      )}
+      <TriageBadge filedBy={task.filedBy} seen={task.seen} className="" />
+      <PermissionsMark permissions={task.permissions} className="" />
+    </>
+  );
+}
+
 /**
- * Everything about one task, in two columns on a wide window: the main column (heading, description,
- * conversation) and a rail that stays in view (actions, details, dependencies, pull requests, docs, attachments, slices).
- * Below 1024px the rail comes above the main column, its details folded in one `<details>`.
+ * Everything about one task, in two columns on a wide window: at the left what the task is (its heading, its actions,
+ * its details and what it links to), staying in view and scrolling by itself when taller than the window; at the right
+ * what is happening (the callout, the description and the conversation).
+ * Below 1024px the left column comes first, full width, its details closed until opened.
  */
 export function Task({ task, now }: { task: TaskDetail; now: number }) {
   const wide = useWide();
-  const types = useQuery(typesQuery).data;
+  const { search } = useLocation();
   const draft = useState("");
+  // A lead that waits for its slices is drawn as Doing, as on the board: it asks nothing of the developer.
   const drawn = task.leadWaiting ? "doing" : task.state;
-  const rest = (
-    <>
-      <Section title="Details">
-        <Details task={task} />
-      </Section>
-      {(task.dependsOn.length > 0 || task.neededBy.length > 0 || open(task)) && (
-        <Section title="Dependencies">
-          <Dependencies task={task} />
-        </Section>
-      )}
-      {task.pullRequests.length > 0 && (
-        <Section title="Pull requests">
-          <PullRequests task={task} />
-        </Section>
-      )}
-      {task.docs.length > 0 && (
-        <Section title="Docs">
-          <Docs task={task} now={now} />
-        </Section>
-      )}
-      {task.conversation.some((m) => m.attachments.length > 0) && (
-        <Section title="Attachments">
-          <RailAttachments messages={task.conversation} />
-        </Section>
-      )}
-      {task.slices.length > 0 && (
-        <Section title="Slices">
-          <Slices slices={task.slices} />
-        </Section>
-      )}
-    </>
-  );
+  // Below 1024px the details are closed until their summary opens them; on a wide window always open, the summary hidden.
+  // One tree for both, so what is being edited in them survives a change of width.
+  const [detailsOpen, setDetailsOpen] = useState(false);
   return (
-    <article className="grid grid-cols-1 gap-x-8 lg:max-w-[76rem] lg:grid-cols-[minmax(0,56rem)_20rem]">
-      {/* The heading and the callout together, so the callout is directly under the heading on a narrow window too. */}
-      <div className="lg:col-start-1 lg:row-start-1">
+    <article className="grid grid-cols-1 gap-8 lg:max-w-[80rem] lg:grid-cols-[23rem_minmax(0,1fr)] lg:gap-10">
+      <aside
+        aria-label="Task rail"
+        data-scroll-column
+        className="min-w-0 self-start lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-2 lg:pb-4 lg:[scrollbar-gutter:stable]"
+      >
         <header>
-          {/* A lead that waits for its slices is drawn as Doing, as on the board: it asks nothing of the developer. */}
-          <div data-state-bar={drawn} className={`mb-2 h-1 rounded ${stateBar(drawn)}`} />
-          <div className="flex flex-wrap items-baseline gap-3">
-            <h1 className="task-id text-xl font-semibold">
-              {task.project}#{task.id}
-            </h1>
-            <StatePill state={drawn} held={task.state === "ready" && (task.heldBy.length > 0 || task.limitHold !== null)} paused={task.situation === "paused"} />
-            {task.leadWaiting && (
-              <span data-field="lead-waiting" className="text-sm text-violet-900">
-                leading: waits for its slices
-              </span>
-            )}
-            {task.approved && (
-              <span
-                data-field="approved"
-                className="rounded-full bg-emerald-100 px-2 py-0.5 text-sm font-medium text-emerald-900"
-                title="Every open pull request of the task is approved: it waits to merge, not for you"
-              >
-                ✓ Approved
-              </span>
-            )}
-            <TypeBadge type={task.type} icon={iconOf(types, task.type)} className="text-sm" />
-            <TriageBadge filedBy={task.filedBy} seen={task.seen} className="" />
-            <PermissionsMark permissions={task.permissions} className="" />
-            {task.lead !== null && (
-              <span data-field="lead" className="text-sm text-slate-600">
-                slice of{" "}
-                <Link to={`/tasks/${task.lead.id}`} className="task-id underline">
-                  {task.lead.project}#{task.lead.id}
-                </Link>
-              </span>
-            )}
-            <time className="text-sm text-slate-500" dateTime={task.stateSince} title={local(task.stateSince)}>
+          <Crumbs task={task} search={search} />
+          {/* The id, for screen readers and the tests: the breadcrumb shows it. */}
+          <h1 className="sr-only">
+            {task.project}#{task.id}
+          </h1>
+          <Title task={task} />
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <StatePill
+              state={drawn}
+              held={task.state === "ready" && (task.heldBy.length > 0 || task.limitHold !== null)}
+              paused={task.situation === "paused"}
+              className="state-pill"
+            />
+            <time className="text-[13px] text-ink-muted" dateTime={task.stateSince} title={local(task.stateSince)}>
               for {age(task.stateSince, now)}
             </time>
           </div>
-          <Title task={task} />
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 empty:hidden">
+            <Conditions task={task} />
+          </div>
         </header>
-        <Callout task={task} now={now} draft={draft} />
-      </div>
-      <aside
-        aria-label="Task rail"
-        className="mt-3 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-0 lg:max-h-[calc(100vh-2rem)] lg:self-start lg:overflow-y-auto lg:sticky lg:top-4"
-      >
-        <RailActions task={task} />
-        {wide ? (
-          rest
-        ) : (
-          <details className="mt-3 rounded border border-slate-200 px-3 py-2">
-            <summary className="cursor-pointer text-sm font-medium">Details</summary>
-            {rest}
-          </details>
+        <div className="mt-4 empty:hidden">
+          <RailActions task={task} />
+        </div>
+        <details
+          open={wide || detailsOpen}
+          onToggle={(e) => wide || setDetailsOpen(e.currentTarget.open)}
+          className="mt-5 max-lg:rounded-(--radius-card) max-lg:border max-lg:border-line max-lg:px-3 max-lg:py-2"
+        >
+          <summary className="cursor-pointer text-sm font-medium text-ink-strong lg:hidden">Details</summary>
+          <section aria-label="Details" className="card p-1.5 max-lg:mt-2 max-lg:border-0 max-lg:p-0">
+            <Details task={task} />
+          </section>
+        </details>
+        {(task.dependsOn.length > 0 || task.neededBy.length > 0 || open(task)) && (
+          <Section title="Dependencies">
+            <Dependencies task={task} />
+          </Section>
+        )}
+        {task.pullRequests.length > 0 && (
+          <Section title="Pull requests">
+            <PullRequests task={task} />
+          </Section>
+        )}
+        {task.docs.length > 0 && (
+          <Section title="Docs">
+            <Docs task={task} now={now} />
+          </Section>
+        )}
+        {task.conversation.some((m) => m.attachments.length > 0) && (
+          <Section title="Attachments">
+            <RailAttachments messages={task.conversation} />
+          </Section>
+        )}
+        {task.slices.length > 0 && (
+          <Section title="Slices">
+            <Slices slices={task.slices} />
+          </Section>
         )}
       </aside>
-      <div className="lg:col-start-1 lg:row-start-2">
+      {/* The first of it starts level with the breadcrumb. */}
+      <div className="min-w-0 [&>:first-child]:mt-0">
+        <Callout task={task} now={now} draft={draft} />
         <Description task={task} />
         <Section title="Conversation">
           <Conversation task={task} now={now} draft={draft} />
@@ -1210,27 +1241,31 @@ export function TaskView() {
   const { search } = useLocation();
   const task = useQuery(taskQuery(id));
   const now = useNow();
+  // No task to name: the way back is a link of its own, where a task's page has its breadcrumb.
+  const back = (
+    <p className="mb-4 text-sm">
+      <Link className="text-link underline" to={{ pathname: "/", search }}>
+        ← Back to the board
+      </Link>
+    </p>
+  );
   return (
     <section>
-      <p className="mb-4 text-sm">
-        <Link className="text-sky-700 underline" to={{ pathname: "/", search }}>
-          ← Back to the board
-        </Link>
-      </p>
+      {task.data === undefined && back}
       {task.data !== undefined ? (
         // A task reached from another one starts afresh: nothing typed on the other is carried over.
         <Task key={task.data.id} task={task.data} now={now} />
       ) : task.error === null ? (
-        <p className="text-slate-500">Loading…</p>
+        <p className="text-ink-muted">Loading…</p>
       ) : isNotFound(task.error) ? (
         <>
-          <h1 className="mb-2 text-xl font-semibold">No such task</h1>
-          <p className="text-slate-600">
+          <h1 className="mb-2 text-xl font-semibold text-ink-strong">No such task</h1>
+          <p className="text-ink-muted">
             There is no task numbered <span className="font-mono">{id}</span>.
           </p>
         </>
       ) : (
-        <p className="text-red-600">Could not read the task: {task.error.message}</p>
+        <p className="text-danger-ink">Could not read the task: {task.error.message}</p>
       )}
     </section>
   );

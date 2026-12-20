@@ -1,7 +1,6 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BUTTON, PLAIN } from "./MessageBox.js";
-import { PRIORITY_CHOICES } from "./PriorityMark.js";
 import { closeTask, dirsQuery, editTask, moveTask, projectsQuery, readyTask, reopenPreviewQuery, reopenTask, retryTask, typesQuery, type TaskReopened, type TaskState } from "./api.js";
 
 /** What can be done to a task from the page, each the same as a CLI command. */
@@ -41,7 +40,7 @@ export function actionsFor(state: TaskState): Action[] {
   }
 }
 
-type Request = { action: "ready" | "done" | "drop" | "retry" | "fresh" } | { action: "move"; project: string }
+export type Request = { action: "ready" | "done" | "drop" | "retry" | "fresh" } | { action: "move"; project: string }
   | { action: "model"; model: string | null } | { action: "type"; type: string } | { action: "dir"; dir: string } | { action: "priority"; priority: string };
 
 function perform(id: number, request: Request) {
@@ -82,7 +81,7 @@ const ROW = `${BUTTON} btn-quiet menu-row`;
 type Task = { id: number; project: string; state: TaskState; model: string | null; type: string };
 
 /** One request to the daemon about `task`; the board and the page read again once it succeeded. */
-function useAction(task: { id: number }, onSuccess?: () => void) {
+export function useAction(task: { id: number }, onSuccess?: () => void) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (request: Request) => perform(task.id, request),
@@ -99,41 +98,6 @@ export function priorityChangeable(state: TaskState): boolean {
   return state !== "done" && state !== "dropped";
 }
 
-/** Chooses one of the five levels for the task. */
-export function PriorityForm(props: { task: { id: number; project: string; state: TaskState; priority: string }; className: string; onDone?: () => void; onCancel: () => void }) {
-  const { task, className, onDone, onCancel } = props;
-  const [priority, setPriority] = useState(task.priority);
-  const action = useAction(task, onDone);
-  const busy = action.isPending;
-  return (
-    <div className="flex flex-col gap-2">
-      <form
-        aria-label={`Change the priority of ${task.project}#${task.id}`}
-        className={className}
-        onSubmit={(e) => {
-          e.preventDefault();
-          action.mutate({ action: "priority", priority });
-        }}
-      >
-        <select aria-label="Priority" className={FIELD} value={priority} disabled={busy} autoFocus onChange={(e) => setPriority(e.target.value)}>
-          {PRIORITY_CHOICES.map((p) => (
-            <option key={p.value} value={p.value}>
-              {p.label}
-            </option>
-          ))}
-        </select>
-        <button type="submit" className={SAVE} disabled={busy}>
-          Save
-        </button>
-        <button type="button" className={PLAIN} disabled={busy} onClick={onCancel}>
-          Cancel
-        </button>
-      </form>
-      <Refusal error={action.error} />
-    </div>
-  );
-}
-
 /** The other active projects, those a task of `project` can move to. */
 export function useOtherProjects(project: string): string[] {
   const projects = useQuery(projectsQuery);
@@ -142,7 +106,7 @@ export function useOtherProjects(project: string): string[] {
 
 function Refusal({ error }: { error: Error | null }) {
   return error === null ? null : (
-    <p role="alert" className="text-sm text-danger-ink">
+    <p role="alert" className="text-sm [overflow-wrap:anywhere] text-danger-ink">
       {error.message}
     </p>
   );
@@ -305,7 +269,7 @@ export function DirForm(props: { task: Task & { dir: string | null }; className:
       >
         <input
           aria-label="Directory"
-          className={`${FIELD} min-w-80 flex-1 font-mono`}
+          className={`${FIELD} min-w-0 flex-1 basis-60 font-mono`}
           list={listId}
           placeholder="/path/to/the/work"
           value={dir}
@@ -430,10 +394,10 @@ function ReopenConfirm(props: { task: Task; className: string; onReopened: (resu
 }
 
 /**
- * The top of the task page's rail, the actions grouped by what they do: the next step as one
- * filled button (Make ready in Backlog, Retry in Failed, with Retry from scratch beside it), then
- * closing as two quiet buttons, each confirming under itself. Moving and changing the model and the type are
- * edited in the details. A refusal by the daemon is shown under the group it came from.
+ * The task page's actions, under its heading, as a grid of equal buttons grouped by what they do: the next step first
+ * (Make ready across the width in Backlog; Retry, filled, and Retry from scratch in Failed), then Close as done and Drop,
+ * Drop in red. A closing's confirmation opens under the grid, across it, so the buttons stay where they are.
+ * Moving and changing the model, the type and the priority are done in the details. A refusal by the daemon is shown under the group it came from.
  */
 export function RailActions({ task }: { task: Task }) {
   const offered = actionsFor(task.state);
@@ -447,72 +411,78 @@ export function RailActions({ task }: { task: Task }) {
   const closing = (["done", "drop"] as const).filter((a) => offered.includes(a));
   const canReopen = reopenable(task.state);
   if (!stepping && closing.length === 0 && !canReopen && reopened === undefined) return null;
+  const cell = `${BUTTON} h-8 w-full px-2`;
+  const confirmBox = "flex flex-wrap items-center gap-2 rounded-(--radius-control) border border-line bg-lane p-2";
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-2">
       {reopened !== undefined && (
         <p role="status" className="text-sm">
           Reopened {name}.{reopened.heldAgain.length > 0 && ` Held again until it is Done: ${heldAgainText(reopened.heldAgain)}.`}
         </p>
       )}
       {canReopen && (
-        <div className="flex flex-col items-start gap-2">
-          <button type="button" className={PLAIN} aria-expanded={reopening} onClick={() => setReopening(!reopening)}>
+        <div className="flex flex-col gap-2">
+          <button type="button" className={cell} aria-expanded={reopening} onClick={() => setReopening(!reopening)}>
             Reopen
           </button>
           {reopening && (
+            <InView>
             <ReopenConfirm
               task={task}
-              className="flex flex-wrap items-center gap-2 rounded border border-line bg-sunken p-2"
+              className={confirmBox}
               onReopened={(result) => {
                 setReopening(false);
                 setReopened(result);
               }}
               onCancel={() => setReopening(false)}
             />
+            </InView>
           )}
         </div>
       )}
       {stepping && (
         <div className="flex flex-col gap-2">
-          <div role="group" aria-label={`Next step for ${name}`} className="flex flex-wrap items-center gap-2">
+          <div role="group" aria-label={`Next step for ${name}`} className="grid grid-cols-2 gap-2">
             {offered.includes("ready") && (
-              <button type="button" data-next className={NEXT} disabled={busy} onClick={() => next.mutate({ action: "ready" })}>
+              <button type="button" data-next className={`${NEXT} col-span-2 h-8 w-full`} disabled={busy} onClick={() => next.mutate({ action: "ready" })}>
                 {LABEL.ready}
               </button>
             )}
             {offered.includes("retry") && (
               <>
-                <button type="button" data-next className={NEXT} disabled={busy} onClick={() => next.mutate({ action: "retry" })}>
+                <button type="button" data-next className={`${NEXT} h-8 w-full px-2`} disabled={busy} onClick={() => next.mutate({ action: "retry" })}>
                   {LABEL.retry}
                 </button>
-                <button type="button" className={PLAIN} disabled={busy} onClick={() => next.mutate({ action: "fresh" })}>
+                <button type="button" className={cell} disabled={busy} onClick={() => next.mutate({ action: "fresh" })}>
                   {LABEL.fresh}
                 </button>
               </>
             )}
           </div>
-          <Refusal error={next.error} />
+          {next.error !== null && (
+            <InView>
+              <Refusal error={next.error} />
+            </InView>
+          )}
         </div>
       )}
       {closing.length > 0 && (
-        <div role="group" aria-label={`Close ${name}`} className="flex flex-col items-start gap-2">
+        <div role="group" aria-label={`Close ${name}`} className="grid grid-cols-2 gap-2">
           {closing.map((a) => (
-            <div key={a} data-closing={a} className="flex w-full flex-col items-start gap-2">
+            // Each closing's button is a cell of the grid, its confirmation a row of its own after both buttons.
+            <div key={a} data-closing={a} className="contents">
               <button
                 type="button"
-                className={a === "drop" ? `${PLAIN} btn-danger` : PLAIN}
+                className={a === "drop" ? `${cell} btn-danger` : cell}
                 aria-expanded={confirming === a}
                 onClick={() => setConfirming(confirming === a ? undefined : a)}
               >
                 {LABEL[a]}
               </button>
               {confirming === a && (
-                <Confirm
-                  task={task}
-                  what={a}
-                  className="flex flex-wrap items-center gap-2 rounded border border-line bg-sunken p-2"
-                  onCancel={() => setConfirming(undefined)}
-                />
+                <InView className="order-last col-span-2">
+                  <Confirm task={task} what={a} className={confirmBox} onCancel={() => setConfirming(undefined)} />
+                </InView>
               )}
             </div>
           ))}
@@ -520,6 +490,65 @@ export function RailActions({ task }: { task: Task }) {
       )}
     </div>
   );
+}
+
+/** A block brought wholly into view when it appears or grows (`useIntoView`). */
+export function InView({ className, children }: { className?: string; children: ReactNode }) {
+  const ref = useIntoView<HTMLDivElement>();
+  return (
+    <div ref={ref} className={className}>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * Brings `element` wholly into view inside the Task page's left column (`[data-scroll-column]`).
+ * Where the column is pinned (sticky, from 1024px), only the column's own box is scrolled, by the measured amount, so the
+ * window never moves; elsewhere (below 1024px, or outside the column) the browser brings it into view, moving the window.
+ * The control that has the focus in the column is kept in view with it when both fit; something taller than the column shows its top.
+ */
+export function bringIntoView(element: HTMLElement) {
+  const column = element.closest<HTMLElement>("[data-scroll-column]");
+  if (column === null || getComputedStyle(column).position !== "sticky") {
+    element.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    return;
+  }
+  const box = column.getBoundingClientRect();
+  const top = Math.max(box.top, 0);
+  const bottom = Math.min(box.bottom, window.innerHeight);
+  const room = bottom - top;
+  const own = element.getBoundingClientRect();
+  let low = own.top;
+  let high = own.bottom;
+  const focused = document.activeElement;
+  if (focused instanceof HTMLElement && focused !== element && !element.contains(focused) && column.contains(focused)) {
+    const f = focused.getBoundingClientRect();
+    if (Math.max(high, f.bottom) - Math.min(low, f.top) <= room) {
+      low = Math.min(low, f.top);
+      high = Math.max(high, f.bottom);
+    }
+  }
+  if (high - low > room || low < top) column.scrollTop += low - top;
+  else if (high > bottom) column.scrollTop += high - bottom;
+}
+
+/**
+ * A ref for something that opens inside the Task page's left column (a confirmation, a form, a refusal): brought wholly into
+ * view when it appears, and again when something is added to it (a refusal shown), never on a resize of the window.
+ */
+export function useIntoView<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (element === null) return;
+    bringIntoView(element);
+    if (typeof MutationObserver !== "function") return;
+    const observer = new MutationObserver(() => bringIntoView(element));
+    observer.observe(element, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
+  return ref;
 }
 
 /** Calls `close` on Escape and on a mouse press outside `root`, while `open`. */
