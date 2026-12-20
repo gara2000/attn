@@ -555,6 +555,7 @@ It keeps itself up to date: a task created or changed from the command line, or 
 A mark at the foot of the sidebar says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back.
 Under the screens, the sidebar lists **Projects**: **All projects** and each project, with how many asks and paused tasks wait in it; picking one opens the board on it, keeping the board's other filters, and the one the board shows is highlighted.
 The button at the foot of the sidebar collapses it to its icons, each naming itself on hover, and expands it again; the browser keeps the choice across reloads.
+Collapsed, a project with asks waiting shows their count in a small badge on its letter.
 After an upgrade an open page reloads itself.
 
 - `ATTN_PORT=<port>` (set where you run `attn start`) serves the page on another port.

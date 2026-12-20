@@ -173,10 +173,18 @@ function Sidebar(props: { connection: Connection; waiting: { project: string }[]
                 aria-current={onBoard && picked === name ? "page" : undefined}
                 className={link}
               >
-                <span aria-hidden="true" className="project-swatch">
-                  {name.slice(0, 1).toUpperCase()}
+                {collapsed && label(name)}
+                <span className="relative flex">
+                  <span aria-hidden="true" className="project-swatch">
+                    {name.slice(0, 1).toUpperCase()}
+                  </span>
+                  {collapsed && count > 0 && (
+                    <span data-field="waiting" className="rail-dot rail-dot-swatch">
+                      {count}
+                    </span>
+                  )}
                 </span>
-                {label(name)}
+                {!collapsed && label(name)}
                 {!collapsed && count > 0 && <span className="count-pill">{count}</span>}
               </Link>
             );

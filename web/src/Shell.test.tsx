@@ -111,6 +111,8 @@ describe("the sidebar", () => {
     expect(board.querySelector(".sr-only")?.textContent).toBe("Board");
     expect(entry("demo").getAttribute("title")).toBe("demo");
     expect(screen.getByRole("link", { name: /^Attention/ }).querySelector("[data-field=waiting]")?.textContent).toBe("2");
+    expect(entry("demo").querySelector("[data-field=waiting]")?.textContent).toBe("2");
+    expect(entry("default").querySelector("[data-field=waiting]")).toBeNull();
     expect(screen.getByRole("status").getAttribute("title")).toBe("Connecting…");
     expect(screen.getByRole("button", { name: "Expand the sidebar" }).getAttribute("aria-expanded")).toBe("false");
 
