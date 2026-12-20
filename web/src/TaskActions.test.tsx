@@ -271,11 +271,22 @@ describe("RailActions", () => {
     expect(screen.queryByRole("button", { name: "Reopen" })).toBeNull();
   });
 
-  it("confirms closing under the button pressed, the buttons staying in place", async () => {
+  it("puts the actions in a grid of two columns, Make ready across it", () => {
+    renderRail("backlog");
+    expect(screen.getByRole("group", { name: "Next step for demo#7" }).className).toContain("grid-cols-2");
+    expect(screen.getByRole("button", { name: "Make ready" }).className).toContain("col-span-2");
+    expect(screen.getByRole("group", { name: "Close demo#7" }).className).toContain("grid-cols-2");
+  });
+
+  it("confirms closing under the grid, across it, the buttons staying in place", async () => {
     renderRail("attention");
     click("Drop");
     const drop = document.querySelector("[data-closing=drop]") as HTMLElement;
     expect(within(drop).getByText("Drop demo#7? It closes as Dropped.")).toBeTruthy();
+    // The confirmation is a row of the grid after both buttons, so neither button moves.
+    const row = within(drop).getByRole("group", { name: "Confirm drop" }).parentElement!.parentElement!;
+    expect(row.className).toContain("col-span-2");
+    expect(row.className).toContain("order-last");
     expect(screen.getByRole("button", { name: "Close as done" })).toBeTruthy();
     expect(within(document.querySelector("[data-closing=done]") as HTMLElement).queryByRole("group")).toBeNull();
     click("Cancel");

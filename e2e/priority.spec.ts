@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startAttn, type Attn } from "./attn.js";
 
-// The priority from the page: chosen in the New task form, changed with the ✎ on the task's page.
+// The priority from the page: chosen in the New task form, changed in two clicks on the task's page.
 
 let daemon: Attn;
 let dir: string;
@@ -18,7 +18,7 @@ test.afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("a High task is created in the form and changed to Low on its page", async ({ page }) => {
+test("a High task is created in the form and changed to Low on its page, with the mouse, then with the keyboard", async ({ page }) => {
   await page.goto(daemon.url);
   await page.getByRole("button", { name: "New task" }).click();
   const form = page.getByRole("form", { name: "New task" });
@@ -35,9 +35,28 @@ test("a High task is created in the form and changed to Low on its page", async 
   await page.goto(`${daemon.url}/tasks/1`);
   const details = page.getByRole("region", { name: "Details" });
   await expect(details.locator("[data-field=priority]")).toHaveText("High");
+  // With the mouse: the value, then the level, saved at once.
   await details.getByRole("button", { name: "Change the priority" }).click();
-  await details.getByRole("combobox", { name: "Priority" }).selectOption("low");
-  await details.getByRole("button", { name: "Save" }).click();
+  await details.getByRole("listbox", { name: "Priority" }).getByRole("option", { name: "Low", exact: true }).click();
   await expect(details.locator("[data-field=priority]")).toHaveText("Low");
   expect(daemon.sw("task", "show", "1")).toContain("Priority: Low");
+
+  // With the keyboard only: Enter opens on the current level, ↑ moves, Enter picks, the focus back on the value.
+  const value = details.getByRole("button", { name: "Change the priority" });
+  await value.focus();
+  await page.keyboard.press("Enter");
+  await expect(details.getByRole("option", { name: "Low", exact: true })).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(details.getByRole("option", { name: "Medium", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(value).toBeFocused();
+  await expect(details.locator("[data-field=priority]")).toHaveText("Medium");
+  expect(daemon.sw("task", "show", "1")).toContain("Priority: Medium");
+  // Escape closes it unsaved.
+  await page.keyboard.press("Space");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Escape");
+  await expect(details.getByRole("listbox")).toHaveCount(0);
+  await expect(value).toBeFocused();
+  expect(daemon.sw("task", "show", "1")).toContain("Priority: Medium");
 });

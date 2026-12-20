@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { startAttn, type Attn } from "./attn.js";
 
-// The task page's layout: two columns with a rail on a wide window, one column on a narrow one.
+// The task page's layout: two columns on a wide window, the rail at the left; one column on a narrow one, the rail first.
 
 let daemon: Attn;
 let id: number;
@@ -17,7 +17,7 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => daemon.stop());
 
-test("on a wide window the rail stays in view beside the main column, scrolled to the end", async ({ page }) => {
+test("on a wide window the rail stays in view at the left of the main column, scrolled to the end", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${daemon.url}/tasks/${id}`);
   await expect(page).toHaveTitle(`default#${id} Long task · Attn`);
@@ -25,33 +25,36 @@ test("on a wide window the rail stays in view beside the main column, scrolled t
   const rail = page.getByRole("complementary", { name: "Task rail" });
   const description = page.getByRole("region", { name: "Description" });
   const [r, d] = [await rail.boundingBox(), await description.boundingBox()];
-  expect(r!.x).toBeGreaterThan(d!.x + d!.width - 1);
+  expect(d!.x).toBeGreaterThan(r!.x + r!.width - 1);
 
   await page.getByText("Line 120 of a long description.").scrollIntoViewIfNeeded();
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await expect(page.getByRole("region", { name: "Details" })).toBeInViewport();
   await expect(rail.getByRole("button", { name: "Make ready" })).toBeInViewport();
 
-  // Directory is folded until opened.
-  const dir = rail.locator("details", { hasText: "Directory" });
-  await expect(dir.locator("dd").first()).toBeHidden();
-  await dir.locator("summary").click();
-  await expect(dir.locator("dd").first()).toBeVisible();
+  // Directory and Worktree are shown with their values, not folded.
+  const details = page.getByRole("region", { name: "Details" });
+  const directory = details.locator("dt", { hasText: "Directory" }).locator("+ dd");
+  await expect(directory).toBeVisible();
+  await expect(directory.locator("[dir=rtl]")).toHaveAttribute("title", /^\//);
 });
 
-test("on a narrow window there is one column: heading, actions, folded details, description", async ({ page }) => {
+test("on a narrow window there is one column: heading, actions, the details closed, description", async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 900 });
   await page.goto(`${daemon.url}/tasks/${id}`);
   const y = async (l: ReturnType<typeof page.locator>) => (await l.boundingBox())!.y;
-  const heading = await y(page.locator("header h1"));
+  const heading = await y(page.locator("header [data-field=title]"));
   const actions = await y(page.getByRole("button", { name: "Make ready" }));
   const fold = page.locator("aside > details");
   await expect(fold).not.toHaveAttribute("open", "");
   const details = await y(fold);
   const description = await y(page.getByRole("region", { name: "Description" }));
   expect([heading, actions, details, description]).toEqual([heading, actions, details, description].sort((a, b) => a - b));
+  // The left column is the window's width, less the page's margins.
+  const rail = (await page.getByRole("complementary", { name: "Task rail" }).boundingBox())!;
+  expect(rail.width).toBeGreaterThan((await page.getByRole("region", { name: "Description" }).boundingBox())!.width - 1);
   await expect(page.getByRole("region", { name: "Details" })).toBeHidden();
-  await fold.locator("summary").first().click();
+  await fold.getByText("Details", { exact: true }).click();
   await expect(page.getByRole("region", { name: "Details" })).toBeVisible();
 });
 
@@ -122,22 +125,64 @@ test("actions are grouped: one filled next step, closing under it, project and m
   await details.getByRole("button", { name: "Save" }).click();
   await expect(model).toHaveText(/^default/);
 
-  // The project: ✎, chosen, moved.
+  // The project: two clicks, moved at once.
   await details.getByRole("button", { name: "Change the project" }).click();
-  await details.getByLabel("Project to move to").selectOption("elsewhere");
-  await details.getByRole("button", { name: "Move", exact: true }).click();
+  await details.getByRole("listbox", { name: "Project" }).getByRole("option", { name: "elsewhere" }).click();
   await expect(page.locator("header h1")).toHaveText(`elsewhere#${n}`);
   expect(daemon.sw("task", "list", "--all")).toContain(`elsewhere#${n}`);
 });
 
-test("a Backlog task's type is changed with the ✎ beside Type in the details", async ({ page }) => {
+test("a Backlog task's type is changed in two clicks on Type in the details", async ({ page }) => {
   const n = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--type", "investigator", "--backlog", "Change my type"))![1]);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${daemon.url}/tasks/${n}`);
   const details = page.getByRole("region", { name: "Details" });
   await details.getByRole("button", { name: "Change the type" }).click();
-  await details.getByRole("combobox", { name: "Type" }).selectOption("designer");
-  await details.getByRole("button", { name: "Save" }).click();
-  await expect(page.locator("header [data-field=type]")).toContainText("designer");
+  await details.getByRole("listbox", { name: "Type" }).getByRole("option", { name: /designer/ }).click();
+  await expect(details.locator("[data-field=type]")).toContainText("designer");
   expect(daemon.sw("task", "show", String(n))).toContain("designer");
+});
+
+test("acting in the pinned left column never moves the window: the title's form, a list, Escape, Tab, a refusal", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await page.goto(`${daemon.url}/tasks/${id}`);
+  await expect(page.locator("header [data-field=title]")).toHaveText("Long task");
+  await page.evaluate(() => window.scrollTo(0, 2000));
+  const y = () => page.evaluate(() => window.scrollY);
+  const at = await y();
+  expect(at).toBe(2000);
+  const rail = page.getByRole("complementary", { name: "Task rail" });
+
+  // The title's form, at the column's top, opens and closes in place.
+  await rail.getByRole("button", { name: "Change the title" }).click();
+  await expect(rail.getByRole("textbox", { name: "Title" })).toBeFocused();
+  expect(await y()).toBe(at);
+  await rail.getByRole("button", { name: "Cancel" }).click();
+  expect(await y()).toBe(at);
+
+  // A list: opened, walked, closed with Escape, the focus back on its value.
+  const value = rail.getByRole("button", { name: "Change the priority" });
+  await value.click();
+  await expect(rail.getByRole("listbox", { name: "Priority" })).toBeVisible();
+  expect(await y()).toBe(at);
+  await page.keyboard.press("End");
+  await page.keyboard.press("Escape");
+  await expect(value).toBeFocused();
+  expect(await y()).toBe(at);
+
+  // Tab through the column, from its breadcrumb.
+  await rail.getByRole("link", { name: "Board" }).focus();
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press("Tab");
+    expect(await y()).toBe(at);
+  }
+
+  // A refusal of a long unbroken path: shown in the column, which neither scrolls sideways nor moves the window.
+  await rail.getByRole("button", { name: "Change the directory" }).click();
+  await rail.getByRole("combobox", { name: "Directory" }).fill(`/no/such/${"x".repeat(300)}`);
+  await rail.getByRole("button", { name: "Save" }).click();
+  await expect(rail.getByRole("alert")).toBeVisible();
+  await expect(rail.getByRole("alert")).toBeInViewport({ ratio: 1 });
+  expect(await y()).toBe(at);
+  expect(await rail.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
 });

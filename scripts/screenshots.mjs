@@ -301,6 +301,42 @@ async function main() {
       await page.waitForTimeout(400);
       return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
     };
+    // The Task page with a fuller conversation (pictures only, put into the API's answer in the browser): two notes, an answered
+    // question and its answer, an automatic answer, "Paused by you", a pull request, a usage line and a branch; the real asks'
+    // labels are shifted by one so the injected one comes first. `scroll` scrolls the window after loading.
+    const enrich = (id, scroll = 0) => async (page) => {
+      await page.route((u) => u.pathname === `/api/tasks/${id}`, async (route) => {
+        const response = await route.fetch();
+        const t = await response.json();
+        const at = (min) => new Date(Date.now() - min * 60_000).toISOString();
+        const extra = [
+          { id: 9001, kind: "note", seenBy: null, text: "Read the Brief and the ADRs; the theme lives in `web/src/index.css`.", createdAt: at(95), attachments: [] },
+          { id: 9002, kind: "question", label: `${id}-1`, askKind: "question", decisions: [], status: "answered", passedAt: null, recommendation: null, text: "Should the header stay dark in light mode, or follow the page?", createdAt: at(80), attachments: [] },
+          { id: 9003, kind: "developer", answers: `${id}-1`, answeredBy: null, automatic: false, urgent: false, handedOver: true, handedOverAt: at(70), text: "Keep it dark: it frames the page.", createdAt: at(72), attachments: [] },
+          { id: 9004, kind: "note", seenBy: null, text: "Fonts self-hosted through `@fontsource-variable/ibm-plex-sans`; nothing from a CDN.", createdAt: at(50), attachments: [] },
+          { id: 9005, kind: "developer", answers: null, answeredBy: null, automatic: true, urgent: false, handedOver: true, handedOverAt: at(30), text: "The checks of pull request #263 failed: `npm run verify` stopped at the typecheck.", createdAt: at(31), attachments: [] },
+          { id: 9006, kind: "system", text: "Paused by you", createdAt: at(25), attachments: [] },
+        ];
+        const bump = (l) => l?.replace(/-(\d+)$/, (_, n) => `-${Number(n) + 1}`) ?? l;
+        for (const m of t.conversation) {
+          if (m.kind === "question") m.label = bump(m.label);
+          if (m.kind === "developer" && m.answers) m.answers = bump(m.answers);
+        }
+        t.conversation = [...extra, ...t.conversation];
+        if (t.state !== "failed") t.pullRequests = [{ url: "https://github.com/gara2000/attn/pull/263", number: 263, state: "open", head: "98b7b32c0ffee", approvedHead: null, approvedAt: null, queue: null }];
+        t.usage = t.usage ?? "1.2M tokens, about $4.10";
+        t.branch = t.branch ?? `attn/task-${id}`;
+        await route.fulfill({ response, json: t });
+      });
+      await page.reload();
+      await page.waitForLoadState("networkidle").catch(() => {});
+      await page.waitForTimeout(400);
+      if (scroll) {
+        await page.evaluate((y) => window.scrollTo(0, y), scroll);
+        await page.waitForTimeout(300);
+      }
+      return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
+    };
     const screens = [
       ["board", "/"],
       ["board-marks", "/", marks],
@@ -345,9 +381,23 @@ async function main() {
         await page.waitForTimeout(200);
       }, "window"],
       ["attention", "/attention"],
-      ["task", `/tasks/${plan}`],
+      ["task", `/tasks/${plan}`, enrich(plan)],
       ["task-marks", `/tasks/${plan}`, taskMarks],
-      ["task-failed", `/tasks/${failing}`],
+      ["task-failed", `/tasks/${failing}`, enrich(failing)],
+      // The priority's list opened by a click on its value.
+      ["task-priority", `/tasks/${plan}`, async (page) => {
+        const undo = await enrich(plan)(page);
+        await page.getByRole("button", { name: "Change the priority" }).click();
+        await page.getByRole("listbox", { name: "Priority" }).waitFor();
+        return undo;
+      }],
+      // The model's ✎ opened: its form under the row.
+      ["task-model-edit", `/tasks/${plan}`, async (page) => {
+        await page.getByRole("button", { name: "Change the model" }).click();
+        await page.getByRole("textbox", { name: "Model" }).waitFor();
+      }],
+      // Taken the size of the window, the page scrolled: the left column stays in view.
+      ["task-scrolled", `/tasks/${plan}`, enrich(plan, 900), "window"],
       ["docs", "/docs"],
       ["doc", `/docs/${docId}`],
       ["doc-new", "/docs/new"],
@@ -398,6 +448,8 @@ async function main() {
     browser = await chromium.launch();
     const lows = [];
     let hovered = 0;
+    let focused = 0;
+    const unfocused = [];
     for (const scheme of ["light", "dark"]) {
       const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme, extraHTTPHeaders: { [PAGE_KEY_HEADER]: KEY } });
       const page = await context.newPage();
@@ -435,6 +487,60 @@ async function main() {
           for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme} (hover on button ${i}): ${low}`);
         }
       }
+      // The Task page's left column: every control measured under the pointer and walked with the keyboard, each needing a visible focus.
+      for (const [name, path, open] of [
+        ["task", `/tasks/${plan}`, async () => {}],
+        ["task-failed", `/tasks/${failing}`, async () => {}],
+        ["task-priority", `/tasks/${plan}`, async () => page.getByRole("button", { name: "Change the priority" }).click()],
+      ]) {
+        await page.goto(base + path);
+        await page.waitForLoadState("networkidle").catch(() => {});
+        await open();
+        await page.waitForTimeout(300);
+        const controls = page.locator("aside[aria-label='Task rail'] :is(a, button, [role=option]):visible");
+        for (let i = 0; i < (await controls.count()); i++) {
+          if (!(await controls.nth(i).hover({ timeout: 1500 }).then(() => true, () => false))) continue;
+          hovered++;
+          await page.waitForTimeout(150);
+          for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme} (hover on control ${i}): ${low}`);
+        }
+        await page.mouse.move(0, 0);
+        // The keyboard: from the breadcrumb through the left column, each focus outlined, a Copy shown while its row has the focus.
+        // Focused through the keyboard, so the browser shows the focus as it does for Tab.
+        await page.locator("aside[aria-label='Task rail'] nav a").first().focus();
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Tab");
+        for (let i = 0; i < 40; i++) {
+          const seen = await page.evaluate(() => {
+            const el = document.activeElement;
+            if (el === null || el.closest("aside[aria-label='Task rail']") === null) return null;
+            const style = getComputedStyle(el);
+            return { name: el.getAttribute("aria-label") ?? el.textContent.trim().slice(0, 30), outline: style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0, opacity: Number(style.opacity) };
+          });
+          if (seen === null) break;
+          focused++;
+          if (!seen.outline || seen.opacity < 1) unfocused.push(`${name}-${scheme}: "${seen.name}" ${seen.outline ? "" : "shows no focus outline"}${seen.opacity < 1 ? " is not shown while focused" : ""}`);
+          for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme} (focus on "${seen.name}"): ${low}`);
+          await page.keyboard.press("Tab");
+        }
+      }
+      // A list opened from the keyboard: each choice reached with the arrows shows its focus.
+      await page.goto(base + `/tasks/${plan}`);
+      await page.waitForLoadState("networkidle").catch(() => {});
+      await page.getByRole("button", { name: "Change the priority" }).focus();
+      await page.keyboard.press("Enter");
+      for (let i = 0; i < 5; i++) {
+        const seen = await page.evaluate(() => {
+          const el = document.activeElement;
+          const style = getComputedStyle(el);
+          return { name: el.textContent.trim(), role: el.getAttribute("role"), outline: style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0 };
+        });
+        focused++;
+        if (seen.role !== "option" || !seen.outline) unfocused.push(`task-priority-${scheme}: "${seen.name}" (${seen.role}) shows no focus outline`);
+        for (const low of await page.evaluate(lowContrast)) lows.push(`task-priority-${scheme} (focus on "${seen.name}"): ${low}`);
+        await page.keyboard.press(i < 2 ? "ArrowUp" : "ArrowDown");
+      }
+      await page.keyboard.press("Escape");
       await context.close();
       // The screen of a browser without the key.
       const locked = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme });
@@ -446,7 +552,8 @@ async function main() {
       await locked.close();
     }
     console.log(`Pictures of ${screens.length + 1} screens, light and dark, in ${OUT}`);
-    console.log(`${hovered} filled buttons measured under the pointer.`);
+    console.log(`${hovered} filled buttons and Task page controls measured under the pointer; ${focused} Task page controls reached with Tab.`);
+    console.log(unfocused.length === 0 ? "Every Task page control shows its keyboard focus." : `Controls without a visible focus:\n${unfocused.join("\n")}`);
     console.log(lows.length === 0 ? "Every text meets WCAG AA contrast." : `Texts below WCAG AA contrast:\n${lows.join("\n")}`);
   } finally {
     await browser?.close();

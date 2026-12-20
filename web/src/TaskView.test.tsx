@@ -163,14 +163,16 @@ describe("Task", () => {
 
   const STATES = ["backlog", "ready", "doing", "attention", "failed", "done", "dropped"] as const;
 
-  it("shows a bar and a pill of the state's colour, with its name, for each of the seven states", () => {
+  it("shows a round pill of the state's colour, with its icon and its name, for each of the seven states, and no bar", () => {
     for (const state of STATES) {
       renderTask(bare({ state }));
-      const bar = document.querySelector(`[data-state-bar="${state}"]`)!;
-      const pill = document.querySelector("[data-field='state']")!;
-      expect(bar.className).toContain(`bg-state-${state}`);
-      expect(pill.className).toContain(`bg-state-${state}`);
+      const pill = document.querySelector("header [data-field='state']")!;
+      expect(pill.className).toContain("state-pill");
+      expect(pill.className).toContain(`bg-state-${state}-soft`);
+      expect(pill.className).toContain(`text-state-${state}-ink`);
+      expect(pill.querySelector(`[data-state-icon="${state}"]`)).not.toBeNull();
       expect(pill.textContent).toBe(state[0]!.toUpperCase() + state.slice(1));
+      expect(document.querySelector("[data-state-bar]")).toBeNull();
       cleanup();
     }
   });
@@ -190,9 +192,10 @@ describe("Task", () => {
     expect(document.querySelector("[data-field='state']")!.textContent).toContain("paused");
   });
 
-  it("shows the task's type beside its state", () => {
+  it("shows the task's type in the details, not in the heading", () => {
     renderTask(detail({ type: "designer" }));
-    expect(document.querySelector("header [data-field=type]")?.textContent).toBe("designer");
+    expect(section("Details").querySelector("[data-field=type]")?.textContent).toBe("designer");
+    expect(document.querySelector("header [data-field=type]")).toBeNull();
   });
 
   it("marks a triage task beside its state with a link to the task that filed it, and no other", () => {
@@ -257,25 +260,33 @@ describe("Task", () => {
     expect(section("Details").querySelector("[data-field=permissions]")?.textContent).toBe("confined");
   });
 
-  it("lists the details sorted by use: project, model, permissions, branch, created; directory and worktree are folded", () => {
+  it("lists the details, those that can change first, then a hairline and the run's facts; directory and worktree are shown with their values", () => {
     renderTask(detail());
-    const shown = Object.fromEntries(
-      [...section("Details").querySelectorAll(":scope > dl dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent?.replace(/(Copy|✎)$/, "")]),
-    );
+    const rows = [...section("Details").querySelectorAll(":scope > dl dt")];
+    const shown = Object.fromEntries(rows.map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]));
     expect(shown).toEqual({
       Project: "demo",
-      Model: "haiku",
-      Priority: "Medium",
       Type: "builder",
+      Priority: "Medium",
+      Model: "haiku",
       Permissions: "confined",
       Branch: "switch/task-12",
-      Created: new Date(ago(600)).toLocaleString(),
+      Created: new Date(ago(600)).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }),
+      Directory: "/Users/me/work/fruit",
+      Worktree: "/Users/me/.attn/worktrees/task-12",
     });
-    const fold = section("Details").querySelector("details")!;
-    expect(fold.open).toBe(false);
-    expect(fold.querySelector("summary")?.textContent).toBe("Directory, Worktree");
-    expect(fold.textContent).toContain("/Users/me/work/fruit");
-    expect(fold.textContent).toContain("/Users/me/.attn/worktrees/task-12");
+    // Each row has its icon; the hairline is above the first of the run's facts.
+    expect(rows.every((dt) => dt.querySelector("svg") !== null)).toBe(true);
+    const row = (name: string) => rows.find((dt) => dt.textContent === name)!.closest(".group\\/prop")!;
+    expect(row("Permissions").className).toContain("border-t");
+    expect(row("Model").className).not.toContain("border-t");
+    // Nothing folded: the paths are visible, each keeping its end in view, the whole path on hover.
+    expect(section("Details").querySelector("details")).toBeNull();
+    for (const path of ["/Users/me/work/fruit", "/Users/me/.attn/worktrees/task-12"]) {
+      expect(section("Details").querySelector(`[title="${path}"]`)?.getAttribute("dir")).toBe("rtl");
+    }
+    // Created is short, its full date on hover.
+    expect(section("Details").querySelector("time")?.getAttribute("title")).toBe(new Date(ago(600)).toLocaleString());
   });
 
   it("copies the branch, directory and worktree to the clipboard", async () => {
@@ -290,33 +301,60 @@ describe("Task", () => {
       fireEvent.click(screen.getByRole("button", { name: `Copy the ${what}` }));
       expect(writeText).toHaveBeenLastCalledWith(value);
     }
+    // Each Copy becomes a check named and announced "Copied"; Copy shows with its row's hover or focus.
     expect(await screen.findAllByText("Copied")).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: "Copied" })).toHaveLength(3);
+    expect(document.querySelectorAll("[aria-live=polite]").length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("shows each Copy with its row's hover or keyboard focus", () => {
+    renderTask(detail());
+    const copy = screen.getByRole("button", { name: "Copy the branch" });
+    expect(copy.className).toContain("reveal");
+    expect(copy.closest(".group\\/prop")).not.toBeNull();
   });
 
   it("leaves out the details not recorded", () => {
     renderTask(bare());
     expect(section("Details").querySelector("details")).toBeNull();
-    expect([...section("Details").querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["Project", "Model", "Priority", "Type", "Permissions", "Created"]);
-    // No model given: the default, said so.
-    expect(section("Details").querySelectorAll("dd")[1]?.textContent).toBe("default✎");
+    expect([...section("Details").querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["Project", "Type", "Priority", "Model", "Permissions", "Created"]);
+    // No model given: the default, said so, with its ✎.
+    expect(facts().Model).toBe("default");
+    expect(screen.getByRole("button", { name: "Change the model" })).toBeTruthy();
   });
 
-  it("puts the rail on one side of the main column, and folds the rail's details on a narrow window", () => {
+  it("puts the rail as the left column, holding the heading, the actions and the details, staying in view and scrolling by itself", () => {
     renderTask(detail());
     const rail = screen.getByRole("complementary", { name: "Task rail" });
     expect(rail.className).toContain("lg:sticky");
+    expect(rail.className).toContain("lg:overflow-y-auto");
+    expect(rail.className).toContain("lg:max-h-[calc(100vh-3rem)]");
+    expect(rail.querySelector("header")).not.toBeNull();
     expect(within(rail).getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Details", "Dependencies", "Pull requests", "Docs"]);
     expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual([
       "Details", "Dependencies", "Pull requests", "Docs", "Description", "Conversation",
     ]);
-    expect(rail.querySelector(":scope > details")).toBeNull();
-    cleanup();
+    // The rail comes first, so on a narrow window it is above the description and the conversation.
+    expect(before(rail, section("Description"))).toBe(true);
+    // On a wide window the details are open, their summary hidden.
+    const fold = rail.querySelector<HTMLDetailsElement>(":scope > details")!;
+    expect(fold.open).toBe(true);
+    expect(fold.querySelector("summary")?.className).toContain("lg:hidden");
+  });
+
+  it("below 1024px puts the heading, the actions, then the details closed until their summary opens them, then the description", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-    renderTask(detail());
-    const fold = screen.getByRole("complementary", { name: "Task rail" }).querySelector<HTMLDetailsElement>(":scope > details")!;
+    renderTask(bare({ state: "backlog" }));
+    const rail = screen.getByRole("complementary", { name: "Task rail" });
+    const heading = rail.querySelector("header h1")!;
+    const actions = screen.getByRole("button", { name: "Make ready" });
+    const fold = rail.querySelector<HTMLDetailsElement>(":scope > details")!;
+    expect([before(heading, actions), before(actions, fold), before(fold, section("Description"))]).toEqual([true, true, true]);
     expect(fold.open).toBe(false);
     expect(fold.querySelector("summary")?.textContent).toBe("Details");
-    expect(within(fold as HTMLElement).getByRole("region", { name: "Pull requests" })).toBeTruthy();
+    expect(within(fold).getByRole("region", { name: "Details" })).toBeTruthy();
+    fireEvent.click(fold.querySelector("summary")!);
+    expect(fold.open).toBe(true);
   });
 
   it("renders the description from Markdown: heading, bold, table, code block, and a script tag as harmless text", () => {
@@ -774,7 +812,8 @@ describe("led work (ADR 0010, task 139)", () => {
         conversation: [question(1, { askKind: "waiting", text: "Waiting for demo#10." })],
       }),
     );
-    expect(document.querySelector("[data-state-bar]")?.getAttribute("data-state-bar")).toBe("doing");
+    expect(document.querySelector("header [data-field=state] [data-state-icon]")?.getAttribute("data-state-icon")).toBe("doing");
+    expect(document.querySelector("header [data-field=state]")?.className).toContain("bg-state-doing-soft");
     expect(document.querySelector("header [data-field=state]")?.textContent).toBe("Doing");
     expect(callouts()).toEqual(["leading"]);
     const block = document.querySelector<HTMLElement>("[data-callout=leading]")!;
@@ -1012,10 +1051,10 @@ describe("the rail's actions and the details' edits", () => {
     });
   });
 
-  it("puts Make ready at the top of the rail, then Close as done and Drop; Move and Change model are not buttons", async () => {
+  it("puts Make ready first in the rail under its heading, then Close as done and Drop; Move and Change model are not buttons", async () => {
     renderWithPosts(bare({ state: "backlog" }));
     await screen.findByRole("button", { name: "Change the project" });
-    const buttons = [...rail().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    const buttons = [...rail().querySelectorAll("button")].filter((b) => b.closest("header") === null).map((b) => b.getAttribute("aria-label") ?? b.textContent);
     expect(buttons.slice(0, 3)).toEqual(["Make ready", "Close as done", "Drop"]);
     expect(screen.queryByRole("button", { name: "Move to project…" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Change model…" })).toBeNull();
@@ -1051,19 +1090,68 @@ describe("the rail's actions and the details' edits", () => {
     expect(screen.queryByRole("button", { name: "Change the model" })).toBeNull();
   });
 
-  it("names the priority always, Medium too, and changes it with the ✎ while the task is open", async () => {
+  it("names the priority always, Medium too, and changes it in two clicks while the task is open, saved at once", async () => {
     const posts = renderWithPosts(bare({ state: "attention", priority: "medium" }));
     const dd = () => [...section("Details").querySelectorAll("dt")].find((dt) => dt.textContent === "Priority")!.nextElementSibling!;
     expect(dd().textContent).toContain("Medium");
-    fireEvent.click(screen.getByRole("button", { name: "Change the priority" }));
-    const field = within(section("Details")).getByRole("combobox", { name: "Priority" }) as HTMLSelectElement;
-    expect(field.value).toBe("medium");
-    fireEvent.change(field, { target: { value: "low" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const value = screen.getByRole("button", { name: "Change the priority" });
+    fireEvent.click(value);
+    const list = within(section("Details")).getByRole("listbox", { name: "Priority" });
+    expect(within(list).getAllByRole("option").map((o) => o.textContent)).toEqual(["Highest", "High", "Medium", "Low", "Lowest"]);
+    // It opens on the current choice.
+    expect(document.activeElement?.textContent).toBe("Medium");
+    expect(within(list).getByRole("option", { name: "Medium" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(within(list).getByRole("option", { name: "Low" }));
     await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/edit", body: { priority: "low" } }]));
+    expect(screen.queryByRole("listbox")).toBeNull();
   });
 
-  it("has no ✎ for the priority of a closed task, and one in the Backlog and while doing", () => {
+  it("works the priority's list from the keyboard: arrows, Home and End move, Enter picks, Escape and Tab close unsaved, focus back on the value", async () => {
+    const posts = renderWithPosts(bare({ state: "attention", priority: "medium" }));
+    const value = screen.getByRole("button", { name: "Change the priority" });
+    const focused = () => document.activeElement?.textContent;
+    const key = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+    for (const close of ["Escape", "Tab"]) {
+      fireEvent.click(value);
+      expect(value.getAttribute("aria-expanded")).toBe("true");
+      key("ArrowDown");
+      expect(focused()).toBe("Low");
+      key(close);
+      expect(screen.queryByRole("listbox")).toBeNull();
+      expect(document.activeElement).toBe(value);
+    }
+    fireEvent.click(value);
+    key("End");
+    expect(focused()).toBe("Lowest");
+    key("ArrowDown");
+    expect(focused()).toBe("Lowest");
+    key("Home");
+    expect(focused()).toBe("Highest");
+    key("ArrowUp");
+    expect(focused()).toBe("Highest");
+    key("ArrowDown");
+    expect(focused()).toBe("High");
+    key("Enter");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(document.activeElement).toBe(value);
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/edit", body: { priority: "high" } }]));
+    // Space picks too; picking the current choice sends nothing.
+    fireEvent.click(value);
+    key(" ");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(posts).toHaveLength(1);
+  });
+
+  it("closes the priority's list on a click outside, unsaved", () => {
+    const posts = renderWithPosts(bare({ state: "attention", priority: "medium" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change the priority" }));
+    expect(screen.getByRole("listbox", { name: "Priority" })).toBeTruthy();
+    fireEvent.mouseDown(section("Description"));
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(posts).toEqual([]);
+  });
+
+  it("has no list for the priority of a closed task, and one in the Backlog and while doing", () => {
     for (const state of ["done", "dropped"] as const) {
       renderWithPosts(bare({ state }));
       expect(screen.queryByRole("button", { name: "Change the priority" })).toBeNull();
@@ -1076,14 +1164,13 @@ describe("the rail's actions and the details' edits", () => {
     }
   });
 
-  it("changes the type of a Backlog task with the ✎ beside it; in any other state there is no ✎ for it", async () => {
+  it("changes the type of a Backlog task in two clicks, saved at once; in any other state there is no list for it", async () => {
     const posts = renderWithPosts(bare({ state: "backlog" }));
+    await waitFor(() => expect(facts().Type).toBe("👷builder"));
     fireEvent.click(screen.getByRole("button", { name: "Change the type" }));
-    const field = within(section("Details")).getByRole("combobox", { name: "Type" }) as HTMLSelectElement;
-    expect(field.value).toBe("builder");
-    await within(field).findByRole("option", { name: "🔧 fixer" });
-    fireEvent.change(field, { target: { value: "fixer" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const list = within(section("Details")).getByRole("listbox", { name: "Type" });
+    expect(within(list).getByRole("option", { name: "👷 builder" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(within(list).getByRole("option", { name: "🔧 fixer" }));
     await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/edit", body: { type: "fixer" } }]));
     for (const state of ["ready", "doing", "attention", "failed", "done", "dropped"] as const) {
       cleanup();
@@ -1105,12 +1192,15 @@ describe("the rail's actions and the details' edits", () => {
     expect(screen.queryByRole("button", { name: "Change the directory" })).toBeNull();
   });
 
-  it("moves the task with the ✎ beside Project, to one of the other active projects", async () => {
+  it("moves the task in two clicks on Project, to one of the other active projects, saved at once", async () => {
     const posts = renderWithPosts(bare({ state: "done" }));
     fireEvent.click(await screen.findByRole("button", { name: "Change the project" }));
-    const select = within(section("Details")).getByRole("combobox", { name: "Project to move to" });
-    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["default"]);
-    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    const list = within(section("Details")).getByRole("listbox", { name: "Project" });
+    expect(within(list).getAllByRole("option").map((o) => [o.textContent, o.getAttribute("aria-selected")])).toEqual([
+      ["demo", "true"],
+      ["default", "false"],
+    ]);
+    fireEvent.click(within(list).getByRole("option", { name: "default" }));
     await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/move", body: { project: "default" } }]));
   });
 
@@ -1128,13 +1218,23 @@ describe("the rail's actions and the details' edits", () => {
     expect(screen.getByRole("button", { name: "Change the model" })).toBeTruthy();
   });
 
-  it("shows a refusal beside the edit that was attempted, keeping the form open", async () => {
+  it("shows a refusal of a pick under the details, the value unchanged", async () => {
     renderWithPosts(bare({ state: "backlog" }), () => Response.json({ error: "Project default is archived." }, { status: 409 }));
     fireEvent.click(await screen.findByRole("button", { name: "Change the project" }));
-    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    fireEvent.click(within(screen.getByRole("listbox", { name: "Project" })).getByRole("option", { name: "default" }));
     const alert = await within(section("Details")).findByRole("alert");
     expect(alert.textContent).toBe("Project default is archived.");
-    expect(screen.getByRole("combobox", { name: "Project to move to" })).toBeTruthy();
+    expect(facts().Project).toBe("demo");
+  });
+
+  it("shows a refusal of a typed edit beside it, keeping the form open", async () => {
+    renderWithPosts(bare({ state: "backlog" }), () => Response.json({ error: "No such model." }, { status: 400 }));
+    fireEvent.click(screen.getByRole("button", { name: "Change the model" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Model" }), { target: { value: "nope" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const alert = await within(section("Details")).findByRole("alert");
+    expect(alert.textContent).toBe("No such model.");
+    expect(screen.getByRole("textbox", { name: "Model" })).toBeTruthy();
   });
 });
 
@@ -1264,10 +1364,10 @@ describe("TaskView", () => {
     expect(view.requests().filter((p) => p !== "/api/projects" && p !== "/api/types" && p !== "/api/settings")).toEqual(["/api/tasks/12"]);
   });
 
-  it("puts the type's emoji before its name in the header", async () => {
+  it("puts the type's emoji before its name in the details", async () => {
     renderAt("/tasks/12", () => detail({ type: "builder" }));
     await screen.findByRole("heading", { level: 1, name: "demo#12" });
-    await waitFor(() => expect(document.querySelector("header [data-field=type]")?.textContent).toBe("👷builder"));
+    await waitFor(() => expect(document.querySelector("[aria-label=Details] [data-field=type]")?.textContent).toBe("👷builder"));
   });
 
   it("says clearly that there is no such task, without asking again, and still offers the way back", async () => {
@@ -1422,7 +1522,12 @@ describe("TaskView", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "demo#12" })).toBeTruthy();
     expect(view.address()).toBe("/tasks/12?project=demo&closed=1");
 
-    fireEvent.click(screen.getByRole("link", { name: /Back to the board/ }));
+    // The breadcrumb's Board goes back with the Board's choices; there is no other way back on a task's page.
+    expect(screen.queryByRole("link", { name: /Back to the board/ })).toBeNull();
+    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(crumbs.textContent).toBe("Boarddemodemo#12");
+    expect(within(crumbs).getByRole("link", { name: "demo" }).getAttribute("href")).toBe("/?project=demo&closed=1");
+    fireEvent.click(within(crumbs).getByRole("link", { name: "Board" }));
     await waitFor(() => expect(view.address()).toBe("/?project=demo&closed=1"));
     // The Board is back on the project picked (named in its heading, as the sidebar highlights it from the address).
     await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("demo"));

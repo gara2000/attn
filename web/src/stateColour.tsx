@@ -2,24 +2,23 @@ import { Circle, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleSlash,
 import type { TaskState } from "./api.js";
 
 /**
- * The colour of each task state, in one place: the task page (bar and pill), the board
+ * The colour of each task state, in one place: the task page (its pill), the board
  * (icon by a lane's title and on each card), the dependency links (an icon by a state) and the
  * task page's callout (its edge and background).
  * Change a colour here and all of them follow; the colours themselves are the theme's (`--color-state-*` in
  * index.css). Class names are written out in full so Tailwind finds them.
  */
-const STATE: Record<TaskState, { name: string; bar: string; pill: string; callout: string }> = {
-  backlog: { name: "Backlog", bar: "bg-state-backlog", pill: "bg-state-backlog-soft text-state-backlog-ink", callout: "border-state-backlog/45 bg-state-backlog-soft/45" },
-  ready: { name: "Ready", bar: "bg-state-ready", pill: "bg-state-ready-soft text-state-ready-ink", callout: "border-state-ready/45 bg-state-ready-soft/45" },
-  doing: { name: "Doing", bar: "bg-state-doing", pill: "bg-state-doing-soft text-state-doing-ink", callout: "border-state-doing/45 bg-state-doing-soft/45" },
-  attention: { name: "Attention", bar: "bg-state-attention", pill: "bg-state-attention-soft text-state-attention-ink", callout: "border-state-attention/45 bg-state-attention-soft/45" },
-  failed: { name: "Failed", bar: "bg-state-failed", pill: "bg-state-failed-soft text-state-failed-ink", callout: "border-state-failed/45 bg-state-failed-soft/45" },
-  done: { name: "Done", bar: "bg-state-done", pill: "bg-state-done-soft text-state-done-ink", callout: "border-state-done/45 bg-state-done-soft/45" },
-  dropped: { name: "Dropped", bar: "bg-state-dropped", pill: "bg-state-dropped-soft text-state-dropped-ink line-through", callout: "border-state-dropped/45 bg-state-dropped-soft/45" },
+const STATE: Record<TaskState, { name: string; pill: string; callout: string }> = {
+  backlog: { name: "Backlog", pill: "bg-state-backlog-soft text-state-backlog-ink", callout: "border-state-backlog/45 bg-state-backlog-soft/45" },
+  ready: { name: "Ready", pill: "bg-state-ready-soft text-state-ready-ink", callout: "border-state-ready/45 bg-state-ready-soft/45" },
+  doing: { name: "Doing", pill: "bg-state-doing-soft text-state-doing-ink", callout: "border-state-doing/45 bg-state-doing-soft/45" },
+  attention: { name: "Attention", pill: "bg-state-attention-soft text-state-attention-ink", callout: "border-state-attention/45 bg-state-attention-soft/45" },
+  failed: { name: "Failed", pill: "bg-state-failed-soft text-state-failed-ink", callout: "border-state-failed/45 bg-state-failed-soft/45" },
+  done: { name: "Done", pill: "bg-state-done-soft text-state-done-ink", callout: "border-state-done/45 bg-state-done-soft/45" },
+  dropped: { name: "Dropped", pill: "bg-state-dropped-soft text-state-dropped-ink line-through", callout: "border-state-dropped/45 bg-state-dropped-soft/45" },
 };
 
 export const stateName = (state: TaskState): string => STATE[state].name;
-export const stateBar = (state: TaskState): string => STATE[state].bar;
 export const stateCallout = (state: TaskState): string => STATE[state].callout;
 
 /** What a board column shows besides a task's states: the tasks merging, and the ones whose agent waits for its lead. */
@@ -52,11 +51,14 @@ export function StateRef({ state }: { state: TaskState }) {
   );
 }
 
-/** The state's pill on the task page. A Ready task that is held says "held" and is outlined; a paused one (Attention) says "paused". */
-export function StatePill({ state, held = false, paused = false }: { state: TaskState; held?: boolean; paused?: boolean }) {
+/**
+ * The state's pill on the task page. A Ready task that is held says "held" and is outlined; a paused one (Attention) says "paused".
+ * `className` is its shape: a `badge` unless given (the Task page's heading gives `state-pill`).
+ */
+export function StatePill({ state, held = false, paused = false, className = "badge text-sm" }: { state: TaskState; held?: boolean; paused?: boolean; className?: string }) {
   const outline = held ? " border border-dashed border-state-ready-ink" : "";
   return (
-    <span data-field="state" data-held={held || undefined} data-pill-paused={paused || undefined} className={`badge text-sm ${STATE[state].pill}${outline}`}>
+    <span data-field="state" data-held={held || undefined} data-pill-paused={paused || undefined} className={`${className} ${STATE[state].pill}${outline}`}>
       <StateIcon state={state} className="size-3.5" />
       {STATE[state].name}
       {held && " · held"}
