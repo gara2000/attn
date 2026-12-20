@@ -7,6 +7,10 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   AskNotWaitingError,
   addDoc,
+  approvePullRequest,
+  listPullRequests,
+  recordPullRequestStatus,
+  registerPullRequest,
   askDeveloper,
   claimNextReadyTask,
   closeTask,
@@ -192,6 +196,33 @@ describe("a reply to an ask's message", () => {
   });
 });
 
+describe("bot commands", () => {
+  it("takes a reply that is one command (with digits, with @bot) as the command, and answers with any other reply", () => {
+    const id = working();
+    sentAsk(id, "Q?", "question", [570]);
+    for (const body of ["/asks", "/help@attn_test_bot", "/help2", "/start"]) {
+      expect(handleUpdate(db, reply(PHONE, body, 570)).log.join()).not.toContain("answer to");
+    }
+    expect(handleUpdate(db, reply(PHONE, "/help2", 570)).replies).toEqual([{ chatId: PHONE, text: HELP_TEXT }]);
+    expect(answersOf(id)).toEqual([]);
+    // `/asks` started the row over: its older copy is a plain text now, so use a fresh ask for the answer.
+    const other = sentAsk(working("Other"), "Q2?", "question", [571]);
+    expect(handleUpdate(db, reply(PHONE, "/asks now", 571)).replies[0]!.text).toBe(`Sent to default#${other.taskId}. Its agent resumes.`);
+    expect(answersOf(other.taskId)).toEqual(["/asks now"]);
+  });
+
+  it("keeps a message that is no reply and begins with a command a command, whatever follows, never answering the one ask open", () => {
+    const id = working();
+    sentAsk(id, "Q?", "question", [580]);
+    expect(handleUpdate(db, text(PHONE, "/help me")).replies).toEqual([{ chatId: PHONE, text: HELP_TEXT }]);
+    expect(handleUpdate(db, text(PHONE, "/start some payload")).replies).toEqual([{ chatId: PHONE, text: HELP_TEXT }]);
+    expect(handleUpdate(db, text(PHONE, "/help2")).replies).toEqual([{ chatId: PHONE, text: HELP_TEXT }]);
+    expect(handleUpdate(db, text(PHONE, "/asks now")).log[0]).toContain("/asks");
+    expect(answersOf(id)).toEqual([]);
+    expect(openAskFor(db, id)).toBeDefined();
+  });
+});
+
 describe("a plain text", () => {
   it("answers the one ask sent and open, saying so", () => {
     const id = working();
@@ -322,6 +353,70 @@ describe("Approve", () => {
     expect(answersOf(question.taskId)).toEqual([]);
     expect(handleUpdate(db, tap(PHONE, 611, "whatever")).toast!.text).toBe(BUTTON_OUT_OF_DATE);
     expect(handleUpdate(db, tap(PHONE, 611, "ok:99999")).toast!.text).toBe(BUTTON_OUT_OF_DATE);
+  });
+});
+
+describe("a tap on an ask that no longer waits", () => {
+  function takenBack(kind: "plan" | "question") {
+    const lead = createTask(db, "lead it", work, "lead").id;
+    claimNextReadyTask(db);
+    const slice = createTaskForAgent(db, lead, { title: "The slice", description: "do it", type: "investigator" }).id;
+    readyTask(db, slice);
+    claimNextReadyTask(db);
+    db.prepare("UPDATE tasks SET state = 'failed' WHERE id = ?").run(lead);
+    const sent = sentAsk(slice, "Back?", kind, [700]);
+    db.prepare("UPDATE tasks SET state = 'doing' WHERE id = ?").run(lead);
+    return sent;
+  }
+  const tapData = (sent: { ask: { id: number } }, kind: "ok" | "k") => (kind === "ok" ? `ok:${sent.ask.id}` : `k:${sent.ask.id}:${Date.parse(phonePairing(db)!.keptTextAt!)}`);
+
+  it("refuses Approve and a kept text's button on an ask taken back by its lead, the task's entries unchanged", () => {
+    const sent = takenBack("plan");
+    const before = entries(sent.taskId);
+    const approve = handleUpdate(db, tap(PHONE, 700, tapData(sent, "ok")));
+    expect(approve.replies[0]!.text).toBe(`default#${sent.taskId}: this ask is with its lead again. Nothing was sent.`);
+    expect(entries(sent.taskId)).toEqual(before);
+    db.prepare("UPDATE phone_pairing SET kept_text = 'words', kept_text_at = ? WHERE id = 1").run(new Date().toISOString());
+    const kept = handleUpdate(db, tap(PHONE, 701, tapData(sent, "k")));
+    expect(kept.replies[0]!.text).toContain("this ask is with its lead again");
+    expect(entries(sent.taskId)).toEqual(before);
+  });
+
+  it("refuses them on an ask whose task is closed, the entries unchanged", () => {
+    const sent = sentAsk(working("Closed"), "Plan?", "plan", [710]);
+    closeTask(db, sent.taskId, "dropped");
+    const before = entries(sent.taskId);
+    expect(handleUpdate(db, tap(PHONE, 710, `ok:${sent.ask.id}`)).replies[0]!.text).toBe(`default#${sent.taskId} is closed.`);
+    db.prepare("UPDATE phone_pairing SET kept_text = 'words', kept_text_at = ? WHERE id = 1").run(new Date().toISOString());
+    const kept = handleUpdate(db, tap(PHONE, 711, `k:${sent.ask.id}:${Date.parse(phonePairing(db)!.keptTextAt!)}`));
+    expect(kept.replies[0]!.text).toBe(`default#${sent.taskId} is closed.`);
+    expect(entries(sent.taskId)).toEqual(before);
+  });
+
+  it("says already answered, not out of date, to Approve on a part that has no copy once the ask has ended", () => {
+    const sent = sentAsk(working("Plan"), "Plan?", "plan", [720]);
+    handleUpdate(db, reply(PHONE, "in words", 720));
+    const stale = handleUpdate(db, tap(PHONE, 5555, `ok:${sent.ask.id}`));
+    expect(stale.replies[0]!.text).toBe(`default#${sent.taskId}: this ask was already answered. Nothing was sent.`);
+    expect(stale.replies[0]!.text).not.toBe(COPY_OUT_OF_DATE);
+    expect(answersOf(sent.taskId)).toEqual(["in words"]);
+  });
+});
+
+describe("an answer from the phone and a pull request's approval", () => {
+  it("withdraws it as an answer from the page does, in the same transaction", () => {
+    const id = createTask(db, "Widgets", work, "builder").id;
+    claimNextReadyTask(db);
+    const link = "https://github.com/acme/widgets/pull/1";
+    const { pullRequest } = registerPullRequest(db, id, link);
+    recordPullRequestStatus(db, pullRequest.id, { state: "open", head: "abc1234" + "0".repeat(33), base: "main" });
+    sentAsk(id, "A question about it?", "question", [730]);
+    approvePullRequest(db, id);
+    expect(listPullRequests(db, id)[0]!.approvedHead).not.toBeNull();
+    handleUpdate(db, reply(PHONE, "change the colour", 730));
+    expect(listPullRequests(db, id)[0]!.approvedHead).toBeNull();
+    const lines = (db.prepare("SELECT body FROM messages WHERE task_id = ? AND kind = 'system'").all(id) as { body: string }[]).map((m) => m.body);
+    expect(lines.at(-1)).toBe("Approval of acme/widgets#1 withdrawn: you sent a message");
   });
 });
 

@@ -188,12 +188,7 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
     if (method === "setMyCommands" || method === "deleteMyCommands") {
       const scope = params.scope;
       if (!scope || scope.type !== "chat") return answer(400, { ok: false, error_code: 400, description: "Bad Request: the fake takes a chat scope only" });
-      if (method === "answerCallbackQuery") {
-      if (typeof params.callback_query_id !== "string" || params.callback_query_id === "") return answer(400, { ok: false, error_code: 400, description: "Bad Request: query is too old or query ID is invalid" });
-      fake.callbackAnswers.push({ token, callback_query_id: params.callback_query_id, text: params.text });
-      return answer(200, { ok: true, result: true });
-    }
-    if (method === "setMyCommands") fake.commands.set(scope.chat_id, params.commands);
+      if (method === "setMyCommands") fake.commands.set(scope.chat_id, params.commands);
       else fake.commands.delete(scope.chat_id);
       return answer(200, { ok: true, result: true });
     }

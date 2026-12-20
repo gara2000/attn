@@ -26,6 +26,8 @@ const RETRY_FIRST_MS = 5000;
 const RETRY_MOST_MS = 5 * 60_000;
 /** How many times an edit is tried in all, the first included. */
 const EDIT_TRIES = 4;
+/** How many times an edit waits out a 429's `retry_after` before it counts as a failed try. */
+const EDIT_RATE_WAITS = 10;
 /** After a 409 (another getUpdates on the same bot, or a webhook). */
 const CONFLICT_WAIT_MS = 60_000;
 /** The gap between two calls to the paired chat (F9). */
@@ -317,7 +319,7 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
   /** The calls an update led to besides its replies; best effort, each said once if it fails. */
   // An edit that Telegram refused or could not be reached for is tried again, paced, a few times: the
   // mark of an answer from the phone has no other copy (a crash leaves the Approve button, whose tap is refused).
-  const redo: { token: string; action: Extract<PhoneAction, { kind: "edit" | "unbutton" }>; tries: number }[] = [];
+  const redo: { token: string; action: Extract<PhoneAction, { kind: "edit" | "unbutton" }>; tries: number; waits: number; waitMs?: number }[] = [];
   let redoing = false;
   let redoRun: Promise<void> = Promise.resolve();
   const redoWait = waiter();
@@ -326,13 +328,19 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
     redoing = true;
     try {
       while (redo.length > 0 && !closed) {
-        await redoWait.pause(retryFirst);
+        const head = redo[0]!;
+        await redoWait.pause(head.waitMs ?? retryFirst);
         const item = redo.shift()!;
+        item.waitMs = undefined;
         if (closed || token !== item.token) continue;
         try {
           await doAction(item.token, item.action);
         } catch (err) {
-          if (++item.tries < EDIT_TRIES) redo.push(item);
+          if (err instanceof TelegramError && err.kind === "slow-down" && item.waits++ < EDIT_RATE_WAITS) {
+            // Telegram said how long to wait: it is waited, and the try is not used.
+            item.waitMs = (err.retryAfter ?? 5) * 1000 * (retryFirst / RETRY_FIRST_MS);
+            redo.unshift(item);
+          } else if (++item.tries < EDIT_TRIES) redo.push(item);
           else say(`Telegram: a message could not be edited (${hideToken((err as Error).message, item.token)})`);
         }
       }
@@ -352,7 +360,7 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
         await doAction(t, action);
       } catch (err) {
         if (action.kind !== "no-commands") {
-          redo.push({ token: t, action, tries: 1 });
+          redo.push({ token: t, action, tries: 1, waits: 0, waitMs: err instanceof TelegramError && err.kind === "slow-down" ? (err.retryAfter ?? 5) * 1000 * (retryFirst / RETRY_FIRST_MS) : undefined });
           if (!redoing) redoRun = redoEdits();
         } else say(`Telegram: a call could not be made (${hideToken((err as Error).message, t)})`);
       }

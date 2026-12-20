@@ -148,8 +148,11 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The fake agent emits such a line when `FAKE_AGENT_LIMITS` is set.
   With `FAKE_AGENT_LIMITS_FIRST=1` (or `limitsFirst` in a `FAKE_AGENT_RUNS` entry) that line comes at the start of its turn, before its sleep.
 - `attn phone pair|status|test|remove` pairs the developer's phone with a Telegram bot of their own (ADR 0017), in `src/phone-command.ts`.
-  What the pairing means (the one-row table `phone_pairing`, the code and its attempts, the texts) is `src/core/phone.ts`, and nowhere else.
-  What an update from the paired chat means as an answer (a reply, a plain text, a tap on Approve or on a kept text's button, a message that is not text) is `src/core/phone-answers.ts`, and nowhere else; `APPROVED` is `src/core/approval.ts`, which the page imports.
+  What the pairing means (the one-row table `phone_pairing`, the code and its attempts, what an update means, the texts) is `src/core/phone.ts`, and nowhere else.
+  Of what an update means, `phone.ts` decides the pairing attempts, the date rule and the bot commands, and hands every answer to `src/core/phone-answers.ts`.
+  What an update from the paired chat means as an answer (a reply, a plain text, a tap on Approve or on a kept text's button, a message that is not text) is `src/core/phone-answers.ts`, and nowhere else.
+  A message that is no reply and begins with a bot command is that command, a reply that is one command alone is that command, and any other reply answers.
+  `APPROVED` is `src/core/approval.ts`, which the page imports.
   An answer is `tellTaskWithin` (the rules of `tellTask`, which wraps it) inside `handleUpdate`'s transaction, which also records the update's id, so it is neither lost nor given twice; the row of its ask ends as `phone` there, and the message is edited after the commit.
   The asks on the phone (the table `phone_asks`, which asks are chosen, their messages and parts, the outbox and the marks) are `src/core/phone-asks.ts`, and nowhere else; an ask is chosen only by `queueAskForPhone`, called from `choose`'s destination in `createNotifier`, and the developer's asks are `listOpenAsks`'s.
   Only `phone.asks` (`phoneAsksOn`) governs the phone; `notify.enabled` and `notify.events` never do.

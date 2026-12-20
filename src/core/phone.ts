@@ -5,7 +5,7 @@
 import { randomInt } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { PhoneButton } from "./phone-asks.js";
-import { answerPlain, answerReply, failedUpdate, isBotCommand, notText, replyTarget, tapEffect } from "./phone-answers.js";
+import { answerPlain, answerReply, failedUpdate, isBotCommand, notText, replyTarget, startsWithBotCommand, tapEffect } from "./phone-answers.js";
 import { forgetAllAsks, forgetChatAsks, NO_ASK_WAITS, openMessagesOf, resendOpenAsks, type PhoneEdit } from "./phone-asks.js";
 
 /** How long a pairing code stays valid. */
@@ -248,7 +248,7 @@ function effectOf(db: DatabaseSync, row: PhonePairing, update: TelegramUpdate, n
   // A pending code makes a 6-digit text an attempt; any other text of the paired chat is a command or an answer; any other chat gets nothing.
   if (attempt === undefined || code.kind !== "waiting") {
     if (!fromPaired) return none;
-    return isBotCommand(message.text) ? commandEffect(db, chatId, message.text, now) : answerPlain(db, chatId, message.text, now);
+    return startsWithBotCommand(message.text) ? commandEffect(db, chatId, message.text, now) : answerPlain(db, chatId, message.text, now);
   }
   if (attempt === row.code) {
     const name = message.chat.first_name?.trim() || "an unnamed account";
@@ -283,7 +283,7 @@ function effectOf(db: DatabaseSync, row: PhonePairing, update: TelegramUpdate, n
 
 /** What a bot command of the paired chat means: `/asks` sends the open asks again, any other gets the help text. */
 function commandEffect(db: DatabaseSync, chatId: number, text: string, now: Date): UpdateEffect {
-  const command = /^\/([A-Za-z_]+)(?:@\S+)?(?:\s|$)/.exec(text.trim())?.[1]?.toLowerCase();
+  const command = /^\/([A-Za-z0-9_]+)(?:@\S+)?(?:\s|$)/.exec(text.trim())?.[1]?.toLowerCase();
   if (command !== "asks") return { replies: [{ chatId, text: HELP_TEXT }], actions: [], log: [] };
   const { edits, sending } = resendOpenAsks(db, chatId, now);
   return {

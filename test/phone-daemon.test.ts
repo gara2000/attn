@@ -231,4 +231,17 @@ describe("answering from the phone, through a daemon", () => {
     await until(() => fake.edits.length === 1, "the mark");
     expect(fake.edits[0].text).toContain("✔️ Answered from this phone.");
   });
+
+  it("waits out Telegram's 429 for the mark without using up its tries", async () => {
+    process.env.FAKE_AGENT_ASK = "Rate limited mark?";
+    await startPhoneDaemon();
+    await until(() => fake.sent.length === 1, "the ask");
+    fake.refuseMethod("editMessageText", 429);
+    fake.push(phoneMessage("Yes", 1));
+    await until(() => answers().length === 1, "the answer");
+    // More refusals than the 4 tries of an edit that is refused for another reason.
+    await until(() => fake.requests.filter((r: { method: string }) => r.method === "editMessageText").length >= 6, "six tries", 15_000);
+    fake.allowMethod("editMessageText");
+    await until(() => fake.edits.length === 1, "the mark");
+  });
 });

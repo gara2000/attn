@@ -30,6 +30,7 @@ export const COPY_OUT_OF_DATE = "This message is out of date: use the copy below
 // The texts of the bot that the ADR does not give (task 322; listed in the pull request).
 export const BUTTON_OUT_OF_DATE = "This button is out of date.";
 export const UPDATE_FAILED = "Something went wrong with that message: nothing was sent to any ask.";
+export const ASK_GONE = "That ask no longer exists. Nothing was sent.";
 export const NOT_APPROVABLE = "is not a plan or a hand-back: reply to its message to answer it.";
 
 /** `attn#312`: the task's label in the bot's lines. */
@@ -88,9 +89,14 @@ function answer(db: DatabaseSync, chatId: number, ask: OpenAsk, text: string, no
   };
 }
 
-/** Whether a text is one bot command and nothing else (`/asks`, `/help@attn_bot`): it answers no ask, even as a reply. */
+/** Whether a text is one bot command and nothing else (`/asks`, `/help2`, `/help@attn_bot`): a reply that is one answers no ask. */
 export function isBotCommand(text: string): boolean {
-  return /^\/[A-Za-z_]+(?:@\S+)?$/.test(text.trim());
+  return /^\/[A-Za-z0-9_]+(?:@\S+)?$/.test(text.trim());
+}
+
+/** Whether a text begins with a bot command, whatever follows (`/asks now`, `/start payload`): a message that is no reply and does is that command. */
+export function startsWithBotCommand(text: string): boolean {
+  return /^\/[A-Za-z0-9_]+(?:@\S+)?(?:\s|$)/.test(text.trim());
 }
 
 /** The row of the ask a message replies to, if the message it replies to is one of an ask's. */
@@ -101,7 +107,7 @@ export function replyTarget(db: DatabaseSync, chatId: number, replyToMessageId: 
 /** A reply to an ask's message (any part): that ask is answered, or refused saying why. */
 export function answerReply(db: DatabaseSync, chatId: number, row: PhoneAskRow, text: string, now: Date): UpdateEffect {
   const ask = askById(db, row.messageId);
-  return ask === undefined ? nothing() : answer(db, chatId, ask, text, now, sentLine(ask, false));
+  return ask === undefined ? say(chatId, ASK_GONE) : answer(db, chatId, ask, text, now, sentLine(ask, false));
 }
 
 /** A text that replies to no ask: the only ask sent and open takes it; several offer a button each, the text kept; none says so. */
@@ -163,9 +169,10 @@ export function tapEffect(db: DatabaseSync, row: PhonePairing, update: TelegramU
   if (ask === undefined || phoneRow === undefined || phoneRow.chatId !== chatId) return toast(BUTTON_OUT_OF_DATE);
   const open = listOpenAsks(db).some((a) => a.id === ask.id);
   if (ok !== null) {
+    // An ask that no longer waits is refused as that, whichever message was tapped (a part sent while the answer committed has no copy).
+    if (!open) return toast("Not sent.", say(chatId, refusalLine(db, ask)));
     // The message tapped must be one of this ask's own, else it is an old copy.
     if (tapped === undefined || !phoneRow.telegramIds.includes(tapped)) return toast(COPY_OUT_OF_DATE, say(chatId, COPY_OUT_OF_DATE));
-    if (!open) return toast("Not sent.", say(chatId, refusalLine(db, ask)));
     if (ask.kind !== "plan" && ask.kind !== "handback") return toast("Not sent.", say(chatId, `${taskLabel(ask)} ${NOT_APPROVABLE}`));
     const effect = answer(db, chatId, ask, APPROVED, now, sentLine(ask, false));
     return toast(effect.log.length > 0 ? `Sent to ${taskLabel(ask)}.` : "Not sent.", effect);
