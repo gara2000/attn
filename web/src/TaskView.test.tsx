@@ -529,9 +529,25 @@ describe("the callout", () => {
     expect(block.querySelector("header [data-waiting]")?.textContent).toBe("Waiting for you");
     const box = within(block).getByRole("form", { name: "Message to demo#12" });
     expect(box.querySelector("[data-field=hint]")?.textContent).toBe("Answers the question above");
-    expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Send", "Approve", "Close task"]);
+    expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close task", "Approve"]);
     expect(document.querySelectorAll("[data-ask='12-2']")).toHaveLength(1);
     expect(screen.getAllByRole("form", { name: "Message to demo#12" })).toHaveLength(1);
+  });
+
+  it.each([
+    ["plan", ["Close task", "Approve"], "Approve"],
+    ["handback", ["Close task", "Approve"], "Approve"],
+    ["question", ["Close task", "Approve", "Send"], "Send"],
+  ] as const)("gives the box the ask's kind, not the message's: on a %s, the primary is right before anything is typed", (askKind, buttons, primary) => {
+    renderTask(detail({ conversation: [question(3, { label: "12-2", askKind, text: "Look.", createdAt: ago(5) })] }));
+    const box = screen.getByRole("form", { name: "Message to demo#12" });
+    expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(buttons);
+    expect(within(box).getByRole("button", { name: primary }).classList.contains("btn-primary")).toBe(true);
+    // Typed: Send leads, the quick answer beside it.
+    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "A remark." } });
+    expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close task", "Approve", "Send"]);
+    expect(within(box).getByRole("button", { name: "Send" }).classList.contains("btn-primary")).toBe(true);
+    expect(within(box).getByRole("button", { name: "Approve" }).classList.contains("btn-primary")).toBe(false);
   });
 
   it("shows a paused task's panel headed Paused by you, with the box that resumes it, first in the conversation, in amber", () => {
@@ -810,9 +826,9 @@ describe("the conversation", () => {
     ["backlog", "notRunning", "Kept until the agent next runs", ["Send"]],
     ["ready", "notRunning", "Kept until the agent next runs", ["Send"]],
     ["failed", "notRunning", "Kept until the agent next runs", ["Send"]],
-    ["doing", "working", "The agent gets this when its current action ends", ["Send", "Send now", "Pause"]],
+    ["doing", "working", "The agent gets this when its current action ends", ["Pause", "Send now", "Send"]],
     ["doing", "pausing", "Kept until the agent next runs", ["Send"]],
-    ["attention", "paused", "Resumes the paused agent", ["Send", "Close task"]],
+    ["attention", "paused", "Resumes the paused agent", ["Close task", "Send"]],
   ] as const)("has the box on a %s task (%s), saying what sending does", (state, situation, hint, buttons) => {
     renderTask(bare({ state, situation }));
     // A Backlog or Ready task nothing has been said on opens on its description: the box is on the conversation's side.
@@ -908,7 +924,7 @@ describe("led work (ADR 0010, task 139)", () => {
     expect(block.textContent).not.toContain("Waiting for you");
     const box = within(block).getByRole("form", { name: "Message to demo#12" });
     expect(box.querySelector("[data-field=hint]")?.textContent).toBe("Resumes the lead with your message");
-    expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Send", "Close task"]);
+    expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close task", "Send"]);
   });
 
   it("lists a lead's slices, each a link with its state and condition, and how many are Done", () => {

@@ -553,6 +553,11 @@
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+/* Added to `rail-dot` on a project's swatch: a project's asks, the sidebar collapsed. */
+@utility rail-dot-swatch {
+  top: -0.4rem;
+  right: -0.5rem;
+}
 
 /* The Board (BoardView.tsx): a lane of In flight or Closed, its cards, and the cards of Needs you, edged in their state's colour. */
 @utility lane {
