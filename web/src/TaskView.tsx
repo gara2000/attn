@@ -1,15 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
-import { CalendarClock, ChevronRight, Circle, CircleCheck, FileText, Folder, FolderGit2, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Pencil, Shapes, Shield, SignalHigh, Sparkles, Users } from "lucide-react";
+import { CalendarClock, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, CirclePause, CircleX, MessageSquareText, TriangleAlert, FileText, Folder, FolderGit2, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Pencil, Shapes, Shield, SignalHigh, Sparkles, Users } from "lucide-react";
 import { approvePullRequest, editTask, isNotFound, taskQuery, typesQuery, withdrawApproval, type ConversationMessage, type TaskDetail } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { DependencyList, TaskLink, TaskRow } from "./Dependencies.js";
-import { AskKindBadge, BUTTON, Dismissal, MessageBox, PLAIN } from "./MessageBox.js";
+import { AskKindBadge, BUTTON, Dismissal, MessageBox } from "./MessageBox.js";
 import { DocLink, DocViewer } from "./DocViewer.js";
 import { Markdown } from "./Markdown.js";
 import { Attachments, AttachmentRows } from "./Attachments.js";
-import { StatePill, stateCallout } from "./stateColour.js";
+import { StatePill } from "./stateColour.js";
 import { PRIORITY_CHOICES, PRIORITY_MARK, PriorityMark } from "./PriorityMark.js";
 import { actionsFor, DirForm, InView, ModelForm, priorityChangeable, RailActions, useAction, useOtherProjects } from "./TaskActions.js";
 import { Properties, type Fact } from "./Properties.js";
@@ -20,19 +20,6 @@ import { iconOf, TypeBadge } from "./TypeBadge.js";
 import type { Priority } from "../../src/core/priority.js";
 
 const local = (iso: string) => new Date(iso).toLocaleString();
-
-/** A titled part of the page; `action`, when given, sits at the right of its heading. */
-function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
-  return (
-    <section aria-label={title} className="mt-8">
-      <div className="mb-3 flex items-end justify-between gap-2 border-b border-slate-200 pb-1">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-600">{title}</h2>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 const open = (task: TaskDetail) => task.state !== "done" && task.state !== "dropped";
 
@@ -454,34 +441,44 @@ function HeldBy({ heldBy }: { heldBy: TaskDetail["heldBy"] }) {
   );
 }
 
-const CALLOUT = "mt-4 rounded border p-3";
-
 /** The task's approved pull requests, by name: what a message to it would withdraw. */
 const approvedNames = (task: TaskDetail): string[] =>
   task.pullRequests.filter((pr) => pr.approvedHead !== null).map((pr) => pullRequestLabel(pr.url));
 
-/** What is typed in the message box, kept by the page because the box moves between the callout and the conversation. */
+/** What is typed in the message box, kept by the page because the box moves between the panels, the views and the conversation. */
 type Draft = [string, (text: string) => void];
 
+/** A panel's header: its state's icon, what waits, then what more there is to say, its age at the right. */
+function PanelHeader({ children, border = true }: { children: ReactNode; border?: boolean }) {
+  return <header className={`flex flex-wrap items-center gap-x-2 gap-y-1 px-4 py-2.5 ${border ? "border-b border-line" : ""}`}>{children}</header>;
+}
+
+const PANEL_TITLE = "text-sm font-semibold text-ink-strong";
+/** The pale band at a panel's foot holding the box that answers or resumes. */
+const PANEL_BOX = "rounded-b-(--radius-card) border-t border-line bg-lane px-4 py-3";
+
 /**
- * Where the task stands, under the heading, in its state's colour, only when there is something to say: the
- * open question with the box that answers it, the box that resumes a paused task, the failure reason, or the
- * tasks a held one waits for.
+ * What waits, under the switch on the conversation's side: one panel edged in its state's colour, only when there is something
+ * to say: the open question with the box that answers it, a lead waiting for its slices, the box that resumes a paused task, or the
+ * failure reason. A hold has its panel above both views (`HoldPanel`).
  */
-function Callout({ task, now, draft }: { task: TaskDetail; now: number; draft: Draft }) {
+function WhatWaits({ task, now, draft }: { task: TaskDetail; now: number; draft: Draft }) {
   const question = waitingQuestion(task);
   if (question !== undefined && task.leadWaiting) {
     // A lead's `waiting` ask (ADR 0010): attn answers it when a slice needs the lead; nothing is asked of the developer.
     return (
-      <div data-callout="leading" className={`${CALLOUT} ${stateCallout("doing")}`}>
-        <p data-field="leading" className="mb-1 flex flex-wrap items-baseline gap-2 text-sm font-medium text-violet-950">
-          Waits for its slices: nothing is asked of you
-          <Ago iso={question.createdAt} now={now} className="text-xs font-normal text-slate-500" />
-        </p>
-        <div className="mb-2 text-sm text-slate-700">
+      <div data-callout="leading" className="ask-panel ask-lead">
+        <PanelHeader>
+          <Users aria-hidden="true" className="size-4 shrink-0 text-lead" strokeWidth={2.5} />
+          <span data-field="leading" className={PANEL_TITLE}>
+            Waits for its slices: nothing is asked of you
+          </span>
+          <Ago iso={question.createdAt} now={now} className="ml-auto text-xs text-ink-muted" />
+        </PanelHeader>
+        <div className="px-4 py-3 text-sm text-ink">
           <Markdown text={question.text} />
         </div>
-        <div data-box>
+        <div data-box className={PANEL_BOX}>
           <MessageBox
             task={task}
             situation="question"
@@ -497,20 +494,17 @@ function Callout({ task, now, draft }: { task: TaskDetail; now: number; draft: D
   }
   if (question !== undefined) {
     return (
-      <div data-callout="attention" className={`${CALLOUT} ${stateCallout("attention")}`}>
-        <Dismissal reason={task.dismissal} />
-        <div data-message="question" data-ask={question.label} className="rounded border border-amber-200 bg-white">
-          <div className="p-3">
-            <Recommendation lead={task.lead} text={question.recommendation} />
-            <QuestionText message={question} now={now} />
-          </div>
-          <p data-waiting className="rounded-b border-t border-amber-200 bg-amber-100 px-3 py-2 text-sm font-medium text-amber-900">
+      // The whole panel is the question's entry, its header included, as the open ask was before it had one.
+      <div data-callout="attention" data-message="question" data-ask={question.label} className="ask-panel">
+        <PanelHeader>
+          <CircleAlert aria-hidden="true" className="size-4 shrink-0 text-state-attention" strokeWidth={2.5} />
+          <span data-waiting className={PANEL_TITLE}>
             {task.approved ? (
               "Approved: waits to merge, not for you"
             ) : task.withLead !== null ? (
               <span data-field="with-lead">
                 With its lead{" "}
-                <Link to={`/tasks/${task.withLead.id}`} className="task-id underline">
+                <Link to={`/tasks/${task.withLead.id}`} className="task-id text-link underline">
                   {task.withLead.project}#{task.withLead.id}
                 </Link>
                 , not with you
@@ -518,9 +512,18 @@ function Callout({ task, now, draft }: { task: TaskDetail; now: number; draft: D
             ) : (
               "Waiting for you"
             )}
-          </p>
+          </span>
+          <span className="text-[13px] text-ink-muted">ask {question.label}</span>
+          <AskKindBadge kind={question.askKind} />
+          <Ago iso={question.createdAt} now={now} className="ml-auto text-xs text-ink-muted" />
+        </PanelHeader>
+        <div data-field="question" className="px-4 py-3">
+          <Dismissal reason={task.dismissal} />
+          <Recommendation lead={task.lead} text={question.recommendation} />
+          <Markdown text={question.text} />
+          <Attachments attachments={question.attachments} download />
         </div>
-        <div data-box className="mt-3">
+        <div data-box className={PANEL_BOX}>
           {/* An open question often needs a doc read first: the task's docs, one click from the box. */}
           <DocsToRead task={task} />
           <MessageBox
@@ -538,13 +541,14 @@ function Callout({ task, now, draft }: { task: TaskDetail; now: number; draft: D
   }
   if (task.situation === "paused") {
     return (
-      <div data-callout="paused" data-paused className={`${CALLOUT} ${stateCallout("attention")}`}>
-        <Dismissal reason={task.dismissal} />
-        <p className="mb-2 flex flex-wrap items-baseline gap-2 text-sm font-medium text-amber-900">
-          Paused by you
-          <Ago iso={task.stateSince} now={now} className="text-xs font-normal text-slate-500" />
-        </p>
-        <div data-box>
+      <div data-callout="paused" data-paused className="ask-panel">
+        <PanelHeader border={false}>
+          <CirclePause aria-hidden="true" className="size-4 shrink-0 text-state-attention" strokeWidth={2.5} />
+          <span className={PANEL_TITLE}>Paused by you</span>
+          <Ago iso={task.stateSince} now={now} className="ml-auto text-xs text-ink-muted" />
+        </PanelHeader>
+        <div data-box className={PANEL_BOX}>
+          <Dismissal reason={task.dismissal} />
           <MessageBox task={task} situation="paused" where="above" draft={draft} withdraws={approvedNames(task)} />
         </div>
       </div>
@@ -552,33 +556,14 @@ function Callout({ task, now, draft }: { task: TaskDetail; now: number; draft: D
   }
   if (task.state === "failed" && task.failureReason !== null) {
     return (
-      <div data-callout="failed" className={`${CALLOUT} ${stateCallout("failed")} text-red-900`}>
-        <p data-field="failed" className="whitespace-pre-wrap break-words text-sm">
-          <span className="font-semibold">Failed:</span> {task.failureReason}
-        </p>
-      </div>
-    );
-  }
-  if (task.state === "ready" && task.heldBy.length > 0) {
-    const dropped = task.heldBy.some((t) => t.state === "dropped");
-    return (
-      <div data-callout="held" data-dropped={dropped || undefined} className={`${CALLOUT} ${stateCallout("ready")} border-dashed text-sm text-sky-950`}>
-        <p data-field="held" className="break-words">
-          {dropped && "⚠ "}
-          <span className="font-semibold">Held:</span> waits for <HeldBy heldBy={task.heldBy} />
-        </p>
-        {dropped && (
-          <p className="mt-1 text-amber-900">A task it waits for was dropped, so it will not start: remove that dependency or drop this task.</p>
-        )}
-      </div>
-    );
-  }
-  // Held on a limit of the Claude subscription, not by a dependency: a callout of its own.
-  if (task.state === "ready" && task.limitHold !== null) {
-    return (
-      <div data-callout="limit-hold" className={`${CALLOUT} ${stateCallout("ready")} border-dashed text-sm text-sky-950`}>
-        <p data-field="limit-hold" className="break-words">
-          <span className="font-semibold">Held:</span> {task.limitHold.replace(/^Held: /, "")}
+      <div data-callout="failed" className="ask-panel ask-failed">
+        <PanelHeader>
+          <CircleX aria-hidden="true" className="size-4 shrink-0 text-state-failed" strokeWidth={2.5} />
+          <span className={PANEL_TITLE}>Failed</span>
+          <Ago iso={task.stateSince} now={now} className="ml-auto text-xs text-ink-muted" />
+        </PanelHeader>
+        <p data-field="failed" className="px-4 py-3 font-mono text-[13px] whitespace-pre-wrap break-words text-danger-ink">
+          {task.failureReason}
         </p>
       </div>
     );
@@ -586,17 +571,61 @@ function Callout({ task, now, draft }: { task: TaskDetail; now: number; draft: D
   return null;
 }
 
-/**
- * The message box of a task whose agent works or has not run (a waiting question and a pause have theirs in
- * the callout), then the conversation, in the order of the setting `page.conversation-order` (newest first unless set), which the button
- * writes. The question waiting is in the callout, not here. The latest question here is in full; the
- * older answered ones are one line each, their answers folded with them, until opened.
- */
-function Conversation({ task, now, draft }: { task: TaskDetail; now: number; draft: Draft }) {
-  const order = usePageSetting("page.conversation-order", "newest");
-  const newestFirst = order.value !== "oldest";
-  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+/** Why a Ready task does not start: the tasks it waits for (a dropped one in bold, with its warning), or a limit of the subscription. */
+function HoldPanel({ task }: { task: TaskDetail }) {
+  if (task.state !== "ready" || (task.heldBy.length === 0 && task.limitHold === null)) return null;
+  const dropped = task.heldBy.some((t) => t.state === "dropped");
+  const title = <strong className="font-semibold text-ink-strong">Held</strong>;
+  return (
+    <div
+      data-callout={task.heldBy.length > 0 ? "held" : "limit-hold"}
+      data-dropped={dropped || undefined}
+      className="ask-panel ask-held"
+    >
+      <PanelHeader border={false}>
+        {dropped ? (
+          <TriangleAlert aria-hidden="true" className="size-4 shrink-0 text-warn" strokeWidth={2.5} />
+        ) : (
+          <CircleDashed aria-hidden="true" className="size-4 shrink-0 text-state-ready" strokeWidth={2.5} />
+        )}
+        {/* "Held: " stays in the field's own text, as it reads aloud and as the flows read it. */}
+        {task.heldBy.length > 0 ? (
+          <span data-field="held" className="min-w-0 text-sm break-words text-ink-muted">
+            {/* The icon is the warning on screen; screen readers read it from the text, as before. */}
+            {dropped && <span className="sr-only">⚠ </span>}
+            {title}: waits for <HeldBy heldBy={task.heldBy} />
+          </span>
+        ) : (
+          <span data-field="limit-hold" className="min-w-0 text-sm break-words text-ink-muted">
+            {title}: {task.limitHold!.replace(/^Held: /, "")}
+          </span>
+        )}
+      </PanelHeader>
+      {dropped && (
+        <p className="rounded-b-(--radius-card) border-t border-line bg-warn-soft px-4 py-2 text-[13px] text-warn-ink">
+          A task it waits for was dropped, so it will not start: remove that dependency or drop this task.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The box of a task whose agent works or has not run, in a card under what waits (a question and a pause have theirs in their panel). */
+function WorkingBox({ task, draft }: { task: TaskDetail; draft: Draft }) {
   const { situation } = task;
+  if (situation === "closed" || situation === "question" || situation === "paused") return null;
+  return (
+    <div data-box className="card p-3">
+      <MessageBox task={task} situation={situation} where="below" draft={draft} withdraws={approvedNames(task)} />
+    </div>
+  );
+}
+
+type Folding = ReturnType<typeof useFolding>;
+
+/** Today's folding: the waiting question left out (it is in its panel), older answered asks folded with their answers until opened. */
+function useFolding(task: TaskDetail) {
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const waiting = waitingQuestion(task);
   const conversation = task.conversation.filter((m) => m !== waiting);
   const questions = conversation.filter((m): m is Kind<"question"> => m.kind === "question");
@@ -610,64 +639,48 @@ function Conversation({ task, now, draft }: { task: TaskDetail; now: number; dra
     if (!next.delete(label)) next.add(label);
     setOpened(next);
   };
+  const toggleAll = () => setOpened(allOpen ? new Set() : new Set(foldable));
+  return { waiting, shown, foldable, folded, allOpen, toggle, toggleAll };
+}
+
+/**
+ * The conversation, in the order of the setting `page.conversation-order` (newest first unless set), which its button in the
+ * switch's row writes. The question waiting is in its panel, not here. The latest question here is in full; the
+ * older answered ones are one line each, their answers folded with them, until opened.
+ */
+function Conversation({ task, now, folding, newestFirst }: { task: TaskDetail; now: number; folding: Folding; newestFirst: boolean }) {
+  const { shown, foldable, folded, toggle, waiting } = folding;
+  if (shown.length === 0) {
+    return (
+      <p className="rounded-(--radius-card) border border-dashed border-line-strong px-4 py-5 text-sm text-ink-muted">
+        {waiting !== undefined ? "Nothing before the question above." : "No messages yet."}
+      </p>
+    );
+  }
   return (
-    <>
-      {situation !== "closed" && situation !== "question" && situation !== "paused" && (
-        <div data-box className="mb-4 rounded border border-slate-200 bg-slate-50 p-3">
-          <MessageBox task={task} situation={situation} where="below" draft={draft} withdraws={approvedNames(task)} />
-        </div>
-      )}
-      {shown.length === 0 ? (
-        <p className="text-sm text-slate-500">{waiting !== undefined ? "Nothing before the question above." : "No messages yet."}</p>
-      ) : (
-        <>
-          <div className="mb-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              data-order={newestFirst ? "newest" : "oldest"}
-              className={PLAIN}
-              title="Reverse the order"
-              onClick={() => order.choose(newestFirst ? "oldest" : "newest")}
-            >
-              {newestFirst ? "Newest first ↓" : "Oldest first ↑"}
-            </button>
-            {order.error !== null && (
-              <span role="alert" className="self-center text-xs text-red-700">
-                The order could not be saved: {order.error}
-              </span>
-            )}
-            {foldable.length > 0 && (
-              <button type="button" className={PLAIN} onClick={() => setOpened(allOpen ? new Set() : new Set(foldable))}>
-                {allOpen ? "Collapse" : "Expand all"}
-              </button>
-            )}
-          </div>
-          <ol aria-label="Messages" className="flex flex-col gap-4">
-            {(newestFirst ? shown.toReversed() : shown).map((message) => {
-              switch (message.kind) {
-                case "question":
-                  return (
-                    <Question
-                      key={message.id}
-                      message={message}
-                      now={now}
-                      folded={foldable.includes(message.label) ? folded(message.label) : null}
-                      onToggle={() => toggle(message.label)}
-                      lead={task.lead}
-                    />
-                  );
-                case "developer":
-                  return <Yours key={message.id} message={message} now={now} />;
-                case "note":
-                  return <Note key={message.id} message={message} now={now} />;
-                case "system":
-                  return <Line key={message.id} message={message} now={now} />;
-              }
-            })}
-          </ol>
-        </>
-      )}
-    </>
+    <ol aria-label="Messages" className="flex flex-col gap-4">
+      {(newestFirst ? shown.toReversed() : shown).map((message) => {
+        switch (message.kind) {
+          case "question":
+            return (
+              <Question
+                key={message.id}
+                message={message}
+                now={now}
+                folded={foldable.includes(message.label) ? folded(message.label) : null}
+                onToggle={() => toggle(message.label)}
+                lead={task.lead}
+              />
+            );
+          case "developer":
+            return <Yours key={message.id} message={message} now={now} />;
+          case "note":
+            return <Note key={message.id} message={message} now={now} />;
+          case "system":
+            return <Line key={message.id} message={message} now={now} />;
+        }
+      })}
+    </ol>
   );
 }
 
@@ -699,12 +712,12 @@ function DocsToRead({ task }: { task: TaskDetail }) {
   if (task.docs.length === 0) return null;
   const docs = [...task.docs].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   return (
-    <p data-field="docs-to-read" className="mb-2 text-sm text-slate-700">
+    <p data-field="docs-to-read" className="mb-2 text-sm text-ink">
       Docs:{" "}
       {docs.map((doc, i) => (
         <span key={doc.id}>
           {i > 0 && " · "}
-          <DocLink doc={doc} className="text-sky-700 underline">
+          <DocLink doc={doc} className="rounded-(--radius-badge) text-link underline">
             {doc.title}
           </DocLink>
         </span>
@@ -720,70 +733,15 @@ const PR_LOOK = {
   closed: { icon: GitPullRequestClosed, tone: "text-danger", ink: "text-danger-ink", label: "Closed" },
 } as const;
 
-/** About twelve lines of the description's text: taller than this, it can be clipped to it. */
-const CLIP_REM = 18;
-
 /**
- * Whether the description starts open: while the task is in Backlog or Ready and nothing has
+ * Whether the page opens on the description: while the task is in Backlog or Ready and nothing has
  * been said yet (no ask, no pause: attn's only line is "Paused by you"), it is the subject of the page; once there is a conversation,
- * or in any other state, it is clipped so the conversation comes up the page.
+ * or in any other state, the page opens on the conversation.
  */
 export const descriptionOpenByDefault = (task: TaskDetail) =>
   (task.state === "backlog" || task.state === "ready") &&
   task.situation !== "paused" &&
   !task.conversation.some((m) => m.kind === "question" || m.kind === "system");
-
-/** The rendered description: clipped with a fade and Show all when taller than the clip, whole otherwise. */
-function ClippedText({ task }: { task: TaskDetail }) {
-  const body = useRef<HTMLDivElement>(null);
-  const [tall, setTall] = useState(false);
-  // Null until the button is used: until then the default follows the task as it changes.
-  const [chosen, setChosen] = useState<boolean | null>(null);
-  useLayoutEffect(() => {
-    const element = body.current;
-    if (element === null) return;
-    const measure = () => {
-      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-      setTall(element.scrollHeight > CLIP_REM * rem);
-    };
-    measure();
-    if (typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [task.description]);
-  const shown = chosen ?? descriptionOpenByDefault(task);
-  const clipped = tall && !shown;
-  return (
-    <>
-      <div className="relative">
-        <div
-          ref={body}
-          data-field="description"
-          data-clipped={clipped ? "" : undefined}
-          className={clipped ? "overflow-hidden" : undefined}
-          style={clipped ? { maxHeight: `${CLIP_REM}rem` } : undefined}
-        >
-          <Markdown text={task.description} />
-        </div>
-        {clipped && (
-          <div
-            data-field="fade"
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-white to-transparent"
-          />
-        )}
-      </div>
-      {tall && (
-        <div className="mt-2">
-          <button type="button" className={PLAIN} aria-expanded={shown} onClick={() => setChosen(!shown)}>
-            {shown ? "Show less" : "Show all"}
-          </button>
-        </div>
-      )}
-    </>
-  );
-}
 
 /**
  * The task's name under its heading, with a ✎ while the task is open: a box holding its title
@@ -855,9 +813,9 @@ function Title({ task }: { task: TaskDetail }) {
 }
 
 /**
- * The Description section: the description, clipped when long, with Edit in the section's heading
- * while the task is open: a text box holding the whole text, saved as `attn task edit --description`
- * does. A refusal is shown as the daemon said it, and what was typed is kept.
+ * The Description view: the whole description, never clipped, with Edit at its top right while the task is open: a text box
+ * holding the whole text, saved as `attn task edit --description` does. A refusal is shown as the daemon said it, and what
+ * was typed is kept. Its heading is for screen readers: the switch names it on screen.
  */
 function Description({ task }: { task: TaskDetail }) {
   const queryClient = useQueryClient();
@@ -871,29 +829,34 @@ function Description({ task }: { task: TaskDetail }) {
     },
   });
   const started = task.state !== "backlog" && task.state !== "ready";
-  const edit = open(task) && !editing && (
-    <button
-      type="button"
-      aria-label="Edit description"
-      className={PLAIN}
-      onClick={() => {
-        save.reset();
-        setText(task.description);
-        setEditing(true);
-      }}
-    >
-      Edit
-    </button>
-  );
   const busy = save.isPending;
   return (
-    <Section title="Description" action={edit || undefined}>
+    <section aria-label="Description" className="card relative">
+      <h2 className="sr-only">Description</h2>
       {!editing ? (
-        <ClippedText task={task} />
+        <>
+          {open(task) && (
+            <button
+              type="button"
+              aria-label="Edit description"
+              className={`${BUTTON} absolute top-3 right-3`}
+              onClick={() => {
+                save.reset();
+                setText(task.description);
+                setEditing(true);
+              }}
+            >
+              Edit
+            </button>
+          )}
+          <div data-field="description" className={`py-4 pl-5 ${open(task) ? "pr-24" : "pr-5"}`}>
+            <Markdown text={task.description} />
+          </div>
+        </>
       ) : (
         <form
           aria-label={`Edit the description of ${task.project}#${task.id}`}
-          className="flex flex-col gap-2"
+          className="flex flex-col gap-2 p-4"
           onSubmit={(e) => {
             e.preventDefault();
             save.mutate(text);
@@ -901,7 +864,7 @@ function Description({ task }: { task: TaskDetail }) {
         >
           <textarea
             aria-label="Description"
-            className="min-h-60 w-full rounded border border-slate-300 bg-white p-2 font-mono text-sm"
+            className="field min-h-60 w-full py-2 font-mono text-sm"
             value={text}
             disabled={busy}
             autoFocus
@@ -911,21 +874,19 @@ function Description({ task }: { task: TaskDetail }) {
             <button type="submit" className={`${BUTTON} btn-primary`} disabled={busy}>
               Save
             </button>
-            <button type="button" className={PLAIN} disabled={busy} onClick={() => setEditing(false)}>
+            <button type="button" className={`${BUTTON} btn-quiet`} disabled={busy} onClick={() => setEditing(false)}>
               Cancel
             </button>
-            {started && (
-              <span className="text-xs text-slate-500">Its agent has started and keeps the description it started with.</span>
-            )}
+            {started && <span className="text-xs text-ink-muted">Its agent has started and keeps the description it started with.</span>}
           </div>
           {save.error !== null && (
-            <p role="alert" className="text-sm text-red-700">
+            <p role="alert" className="text-sm [overflow-wrap:anywhere] text-danger-ink">
               {save.error.message}
             </p>
           )}
         </form>
       )}
-    </Section>
+    </section>
   );
 }
 
@@ -1205,9 +1166,82 @@ function Conditions({ task }: { task: TaskDetail }) {
 }
 
 /**
+ * What is happening, at the right: one switch between the conversation and the description, then a hold if any, then both views,
+ * the one not picked hidden but kept, so what is typed or chosen in either (the message box, the description's form) stays.
+ * The view is settled when the page opens for a task (the description only while nothing has been said in Backlog or Ready)
+ * and changes only by the switch; it is not remembered.
+ * The order and Expand all are the conversation's own controls, inside its region, drawn in the switch's row on a wide column.
+ */
+function RightColumn({ task, now, draft }: { task: TaskDetail; now: number; draft: Draft }) {
+  const [view, setView] = useState<"conversation" | "description">(() => (descriptionOpenByDefault(task) ? "description" : "conversation"));
+  const order = usePageSetting("page.conversation-order", "newest");
+  const newestFirst = order.value !== "oldest";
+  const folding = useFolding(task);
+  const conversation = view === "conversation";
+  return (
+    <div className="@container relative min-w-0">
+      <div className="mb-4 flex min-h-11 items-start border-b border-line pb-3">
+        <div role="group" aria-label="View" className="segmented">
+          <button type="button" aria-pressed={conversation} className="segment" onClick={() => setView("conversation")}>
+            <MessageSquareText aria-hidden="true" className="size-3.5" />
+            Conversation <span className="count-pill">{task.conversation.length}</span>
+          </button>
+          <button type="button" aria-pressed={!conversation} className="segment" onClick={() => setView("description")}>
+            <FileText aria-hidden="true" className="size-3.5" />
+            Description
+          </button>
+        </div>
+      </div>
+      {/* A hold is about the task not starting, not about the conversation: it shows above both views. */}
+      {task.state === "ready" && (task.heldBy.length > 0 || task.limitHold !== null) && (
+        <div className="mb-4">
+          <HoldPanel task={task} />
+        </div>
+      )}
+      <section aria-label="Conversation" hidden={!conversation}>
+        <h2 className="sr-only">Conversation</h2>
+        {(folding.foldable.length > 0 || folding.shown.length > 0) && (
+          <div className="mb-3 flex flex-wrap items-center justify-end gap-2 @lg:absolute @lg:top-0 @lg:right-0 @lg:mb-0">
+            {folding.foldable.length > 0 && (
+              <button type="button" className={`${BUTTON} btn-quiet`} onClick={folding.toggleAll}>
+                {folding.allOpen ? "Collapse" : "Expand all"}
+              </button>
+            )}
+            {folding.shown.length > 0 && (
+              <button
+                type="button"
+                data-order={newestFirst ? "newest" : "oldest"}
+                className={`${BUTTON} btn-quiet`}
+                title="Reverse the order"
+                onClick={() => order.choose(newestFirst ? "oldest" : "newest")}
+              >
+                {newestFirst ? "Newest first ↓" : "Oldest first ↑"}
+              </button>
+            )}
+          </div>
+        )}
+        {order.error !== null && (
+          <p role="alert" className="mb-3 text-right text-xs text-danger-ink">
+            The order could not be saved: {order.error}
+          </p>
+        )}
+        <div className="flex flex-col gap-4">
+          <WhatWaits task={task} now={now} draft={draft} />
+          <WorkingBox task={task} draft={draft} />
+          <Conversation task={task} now={now} folding={folding} newestFirst={newestFirst} />
+        </div>
+      </section>
+      <div hidden={conversation}>
+        <Description task={task} />
+      </div>
+    </div>
+  );
+}
+
+/**
  * Everything about one task, in two columns on a wide window: at the left what the task is (its heading, its actions,
  * its details and what it links to), staying in view and scrolling by itself when taller than the window; at the right
- * what is happening (the callout, the description and the conversation).
+ * what is happening (the conversation or the description, and what waits).
  * Below 1024px the left column comes first, full width, its details closed until opened.
  */
 export function Task({ task, now }: { task: TaskDetail; now: number }) {
@@ -1283,14 +1317,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
         )}
         {task.slices.length > 0 && <SliceGroup slices={task.slices} />}
       </aside>
-      {/* The first of it starts level with the breadcrumb. */}
-      <div className="min-w-0 [&>:first-child]:mt-0">
-        <Callout task={task} now={now} draft={draft} />
-        <Description task={task} />
-        <Section title="Conversation">
-          <Conversation task={task} now={now} draft={draft} />
-        </Section>
-      </div>
+      <RightColumn task={task} now={now} draft={draft} />
       <DocViewer docs={task.docs} />
     </article>
   );

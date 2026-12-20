@@ -20,6 +20,8 @@ test("the open ask is under the heading, once; a failure says why there; older a
   await page.setViewportSize({ width: 1280, height: 800 });
   const long = Array.from({ length: 80 }, (_, i) => `Line ${i + 1} of a long description.`).join("\n\n");
   const id = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--type", "investigator", `# Four asks\n\n${long}`))![1]);
+  // The view is settled when the page opens: opened once the agent has asked, it opens on the conversation.
+  await expect.poll(() => daemon.sw("task", "show", String(id)), { timeout: 30_000 }).toMatch(/^Task default#\d+ · attention/);
   await page.goto(`${daemon.url}/tasks/${id}`);
 
   for (const [n, question] of ["First?", "Second?", "Third?", "Fourth?"].entries()) {
@@ -34,11 +36,20 @@ test("the open ask is under the heading, once; a failure says why there; older a
 
   await expect(state(page)).toHaveText("Failed", { timeout: 30_000 });
   const failed = page.locator("[data-callout=failed]");
-  await expect(failed).toContainText("Failed: exited without asking");
+  // A panel headed "Failed" over the reason.
+  await expect(failed.locator("header")).toContainText("Failed");
+  await expect(failed.locator("[data-field=failed]")).toHaveText(/^exited without asking/);
   await expect(failed).toBeInViewport();
   await expect(page.getByRole("complementary", { name: "Task rail" })).not.toContainText("exited without asking");
 
   const conversation = page.getByRole("region", { name: "Conversation" });
+  // The conversation's Expand all and order sit in the switch's row, at its right, inside the conversation's region.
+  const views = (await page.getByRole("group", { name: "View" }).boundingBox())!;
+  for (const name of ["Expand all", "Newest first ↓"]) {
+    const b = (await conversation.getByRole("button", { name }).boundingBox())!;
+    expect(Math.abs(b.y + b.height / 2 - (views.y + views.height / 2)), name).toBeLessThan(4);
+    expect(b.x, name).toBeGreaterThan(views.x + views.width);
+  }
   await expect(conversation.locator(`[data-answer="${id}-4"]`)).toContainText("Answer 4");
   const folded = conversation.locator("[data-folded]");
   await expect(folded).toHaveCount(3);

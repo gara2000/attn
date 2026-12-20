@@ -44,6 +44,9 @@ test("a paused task waits in the queue and is resumed from there, then from its 
   const box = page.getByRole("form", { name: `Message to default#${id}` });
   await expect(page.locator("[data-message=system]").first()).toContainText("Paused by you", { timeout: 30_000 });
   await expect(box.locator("[data-field=hint]")).toHaveText("Resumes the paused agent");
+  // The box is in the panel headed "Paused by you", under the switch; attn's line stays in the conversation too.
+  await expect(page.locator("[data-callout=paused] header")).toContainText("Paused by you");
+  await expect(page.locator("[data-callout=paused]").getByRole("form", { name: `Message to default#${id}` })).toHaveCount(1);
   await box.getByRole("textbox").fill("and again");
   await box.getByRole("button", { name: "Send" }).click();
   await expect(box.locator("[data-field=hint]")).not.toHaveText("Resumes the paused agent");

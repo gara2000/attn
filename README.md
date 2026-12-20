@@ -226,7 +226,7 @@ You see how often the problem was seen: `(triage from demo#1, seen 3 times)` in 
 As a safety net, `file_triage` files nothing when the description is close to an open triage task (at least 3 significant words in common, making up at least 40% of the shorter description's); it names that task and the agent either adds a sighting or confirms (`confirm: true`) that it is a different problem.
 Nothing is merged or dropped for you.
 
-A task's description can be changed while it is open (not Done or Dropped), from the command line, from the page (**Edit** in the Description heading of the task page) or by an agent with its `edit_task` tool (only for tasks of its own project).
+A task's description can be changed while it is open (not Done or Dropped), from the command line, from the page (**Edit** in the Description view of the task page) or by an agent with its `edit_task` tool (only for tasks of its own project).
 An agent reads the description when its task first starts, so change it before the task is made ready: a task that has started keeps the description it started with, and attn says so.
 The same tool changes the title, the model, the type and the dependencies of a task of the agent's project, under the rules of `attn task edit` (the type only until the task first starts, the title's limit, no circle of dependencies).
 An agent reads its project's tasks with its `task_list` tool (the open ones, or all with `closed`) and one in full with `task_read`, as `attn task list` and `attn task show` print them: it never needs the `attn` command for them.
@@ -639,7 +639,7 @@ Dragging cards between lanes stays out of the page.
 ### The task page
 
 Each state has one colour, the same on the board and on the task page: Backlog slate, Ready sky, Doing indigo, Attention amber, Failed red, Done emerald, Dropped slate and struck through.
-The task page has a round pill of it, with its icon, under the title, and its callout (below) in it; a Ready task that waits for its dependencies says "held" in its pill, outlined with a dashed line, and a paused task says "paused".
+The task page has a round pill of it, with its icon, under the title, and its panel of what waits (below) edged in it; a Ready task that waits for its dependencies says "held" in its pill, outlined with a dashed line, and a paused task says "paused".
 The state's name is always beside the colour.
 
 Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/tasks/12`).
@@ -647,9 +647,10 @@ On a window at least 1024px wide the page has two columns.
 The left one, about 23rem wide, stays in view while the page scrolls (and scrolls by itself when taller than the window).
 It holds the heading: the breadcrumb **Board › demo › demo#12**, the task's title, as on the board, with a ✎ beside it while the task is open, which opens a box to change it, emptied to remove it, then the state's pill and the time in that state on one line, then the task's conditions (the mark **✓ Approved** when its pull requests are approved, **leading** while a lead waits for its slices, **slice of** its lead, the triage badge, **full permissions**).
 Under the heading come the actions, the details, the dependencies (while the task is open, or when it has any), the pull requests and the docs (each when it has any).
-The right column holds the callout, the description and the conversation.
+The right column starts with a switch, **Conversation (n) | Description** (n counts the conversation's messages), with **Expand all** and **Newest first ↓** in its row while the conversation is shown.
+The page opens on the conversation, except a Backlog or Ready task nothing has been said on yet (no ask, no pause), which opens on its description; the view then changes only by the switch, is not remembered, and what you typed, chose or attached in the message box (or typed in the description's box) stays across a switch.
 The browser tab's title names the task too: `(2) demo#12 Fruit · attn` (the number of asks waiting stays in front; other screens say `attn`).
-Below 1024px there is one column: the left one first, full width, its details closed under **Details** until opened, then the callout, the description and the conversation.
+Below 1024px there is one column: the left one first, full width, its details closed under **Details** until opened, then the right column, its switch first.
 
 The details are rows of an icon, a name and a value, those that can change first, then a hairline and the facts of the run:
 
@@ -673,15 +674,17 @@ The pull requests show as `owner/repo#91`, a row with an icon in its state's col
 An open one has at its right the toggle **Approve** (see Approving a pull request, below); an approved one says **Open, approved at 1a2b3c4** and has the green pill **Approved**, which asks before withdrawing (below).
 An approved open one also says where it is in its merge queue, **Open, approved at 1a2b3c4, 2nd to merge** or **waiting for CI**, and the words change by themselves as the queue moves (see The merge queue, below).
 The docs are rows with a file icon, their title and who wrote last (the agent or you) and when, newest first (`you, 20 min ago`); a click on a row opens the doc in a viewer over the page (see Docs in the page, below).
-Directly under the heading, a callout says where the task stands, in the colour of its state, when there is something to say:
+Under the switch, on the conversation's side, what waits is one panel with a header, edged in the colour of its state, when there is something to say:
 
-- in Attention, the open question with the message box that answers it, marked "Waiting for you" (amber; the question is not shown a second time in the conversation)
-- a paused task's "Paused by you" with the box that resumes it (amber)
-- a Failed task's reason, in full (red)
-- a held task's "Held: waits for demo#3 ● Doing", each a link with its state, a dropped one called out with ⚠ (sky; the line goes once they are Done)
+- in Attention, a panel headed "Waiting for you", the ask's label, its kind and its age, then the open question, the docs to read and the message box that answers it (amber; the question is not shown a second time in the conversation)
+- a paused task's panel headed "Paused by you", with the box that resumes it (amber)
+- a Failed task's panel headed "Failed", over its reason, in full (red); attn's line "Failed: …" stays in the conversation
+- a lead's panel headed "Waits for its slices: nothing is asked of you", with its box (violet)
+- a held task's "Held: waits for demo#3 ● Doing", each a link with its state, a dropped one called out with a warning sign (sky; the panel goes once they are Done), or "Held:" and the limit of the subscription; a hold shows above both views, under the switch
 
 Doing, Backlog, a Ready task not held, Done and Dropped have none.
-The conversation shows every message newest first, with the message box of a task that has no callout above it (see Talking to a task from the page, below).
+The conversation shows every message newest first, under the message box of a task at work or not run, in a card under the switch (see Talking to a task from the page, below).
+With no message it says "No messages yet.", or under an open ask "Nothing before the question above.".
 Descriptions, asks, answers and docs are rendered from Markdown (GitHub flavour: tables, code blocks, task lists).
 HTML written in them is shown as text, never run, and links open in a new tab.
 Images from other sites do not show: the page loads images only from its own address.
@@ -689,18 +692,17 @@ The page follows the task like the board does: a new ask, an answer or a change 
 The breadcrumb's **Board** returns to the board with the choices you had made, and its project opens the board on the task's project.
 A number that is not a task says "No such task", with "← Back to the board".
 Under the heading are the task's actions, a grid of equal buttons in two columns: the next step first (**Make ready** across the grid in Backlog, **Retry**, filled, with **Retry from scratch** beside it when Failed; the other states have none), then **Close as done** and **Drop** where they apply; the confirmation opens under the grid, across it, and a refusal shows beside what was attempted.
-A description taller than about twelve lines can be clipped to that height, with a fade at its lower edge and **Show all** (open, the button says **Show less**); a shorter one has neither.
-It is open while the task is in Backlog or Ready and nothing has been said on it yet, and clipped once the task has a conversation (an ask, or a pause) or is in any other state; the button's choice holds while the page stays open and is not remembered.
-While the task is open, **Edit**, at the right of the Description heading (so a long description need not be scrolled), opens the whole text in a box, saved as `attn task edit --description` does; a blank one is refused and what you typed stays.
+The Description view shows the whole description, never clipped.
+While the task is open, **Edit**, at the view's top right (so a long description need not be scrolled), opens the whole text in a box, saved as `attn task edit --description` does; a blank one is refused and what you typed stays.
 **+ Add dependency**, under the dependencies, takes task names as the New task form does, with the same suggestions (without the task itself and those it already depends on), and the **×** at the right of a dependency's row, shown when the pointer or the keyboard is on the row, takes it off at once, without a confirmation: a Ready task held by it alone starts.
 Each changes only the tasks it names, so a dependency set meanwhile in the terminal stays; a refusal (an unknown task, itself, a circle) is shown as said.
-While the task is open, its message box is in the callout or above the conversation (below).
+While the task is open, its message box is in the panel of what waits or under it, on the conversation's side (below).
 
 ### Talking to a task from the page
 
 A task's page shows its whole conversation, newest first (**Newest first ↓** above it reverses it to oldest first and back, and the choice is kept as the setting `page.conversation-order`; a task page opens newest first until you choose otherwise), each kind of message recognisable:
 
-- the agent's questions, on white, with their kind as a small label; the open one is in the callout, under the heading, marked "Waiting for you"; one the task left without an answer says "Never answered";
+- the agent's questions, on white, with their kind as a small label; the open one is in the panel headed "Waiting for you", under the switch; one the task left without an answer says "Never answered";
 - the agent's notes, lighter, with nothing to answer;
 - your messages, on a tinted background with a left edge: "answer to ask 3-1" when one answered a question, "sent now" when it cut in, and whether the agent has it: "not handed over yet", or "handed over at 14:02" (an answer says "handed over" with no time, as attn knows only that the run carrying it has started);
 - Attn's lines, such as "Paused by you".
@@ -708,7 +710,7 @@ A task's page shows its whole conversation, newest first (**Newest first ↓** a
 The latest question is shown in full; older answered ones are one line each (kind, the question's first line, when), their answers folded with them: a click opens one (**Fold** closes it again), **Expand all** opens them all and **Collapse** folds them again.
 Times are relative ("2 h ago"), the exact time on hover.
 
-Every open task has one message box, the same as `attn task tell`: in the callout under the heading while a question waits or the task is paused, above the conversation otherwise.
+Every open task has one message box, the same as `attn task tell`: in the panel under the switch while a question waits or the task is paused, in a card above the conversation otherwise.
 Its hint says what sending will do, from the task's situation as the daemon reads it:
 
 | The task is … | The hint says |
@@ -720,7 +722,7 @@ Its hint says what sending will do, from the task's situation as the daemon read
 
 **Send** (or Cmd+Enter, Ctrl+Enter) sends it.
 While the agent works, two more buttons, neither asking for confirmation: **Send now**, which is `attn task tell --now` (the agent's action is stopped and it gets your message at once; the task stays Doing), and **Pause**, which is `attn task pause` (the box says "Pausing…" until the agent has stopped, then "Paused by you" appears and the task waits under Attention).
-With a question open, the task's docs are named above the box, in the callout, as links ("Docs: Plan · Findings"; nothing when it has none), each opening the doc in the viewer over the page, and what you typed in the box is still there when you close it.
+With a question open, the task's docs are named above the box, in the panel, as links ("Docs: Plan · Findings"; nothing when it has none), each opening the doc in the viewer over the page, and what you typed in the box is still there when you close it.
 With a question open, **Approve** and **Close task** are there, and the question's decisions, as on the Attention screen (below); a paused task has **Close task** too.
 What you type stays in the box while the page follows the task, even when its situation changes under it and the box moves; it is emptied only once sent (Approve sends `Approved.` and leaves it).
 A Done or Dropped task shows its conversation and no box.
@@ -1384,10 +1386,10 @@ On the page (task 139):
 - A lead that waits for its slices is drawn in Doing, its card saying `leading: 2 of 5 slices done` (Dropped slices left out of the count).
 - Every slice's card says `slice of default#8`, whatever its lane.
 - On a slice's page, an answer of the lead's is headed `Answered by lead default#8`, in violet, never `You`.
-- While a slice's ask is with its lead, its callout says `With its lead default#8, not with you`, and the message box's hint says `Answers the slice in its lead's place`.
-- An ask passed on shows `Recommendation of lead default#8` and the recommendation above the question, in the callout, in the conversation and on the Attention screen.
+- While a slice's ask is with its lead, its panel says `With its lead default#8, not with you`, and the message box's hint says `Answers the slice in its lead's place`.
+- An ask passed on shows `Recommendation of lead default#8` and the recommendation above the question, in the panel, in the conversation and on the Attention screen.
 - A lead's page lists its slices under **Slices**, each a row with its state's icon and name and the chips `with its lead`, `merging` or `held` when so; the section's count says `2/5` (`2 of 5 done` to a screen reader), and the list follows the slices as they move.
-- A lead that waits for its slices shows as Doing on its page too, with a callout saying `Waits for its slices: nothing is asked of you`; its message box has no Approve, and its hint says `Resumes the lead with your message`.
+- A lead that waits for its slices shows as Doing on its page too, with a panel headed `Waits for its slices: nothing is asked of you`; its message box has no Approve, and its hint says `Resumes the lead with your message`.
 
 ### A lead follows its slices to the end
 
