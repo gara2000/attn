@@ -87,6 +87,8 @@ Core owns:
 - The guards on the schema (`openDatabase`): a store of a newer schema than the build knows is refused before anything is written (`NewerStoreError`), and no schema step is applied while a daemon runs on the store (`SchemaStepRefusedError`), which the core learns from the store's `daemon.json` (`runningDaemon`).
 - The phone's pairing with a Telegram bot (`src/core/phone.ts`, ADR 0017): the one-row table `phone_pairing` (the chat paired, the bot's username, the pending code and its wrong attempts, the last update read, when the token was refused, the text kept for decision 8), the one-time code and its rules, what an incoming update means (`handleUpdate`, which returns the replies to send), and the texts the bot and the `attn phone` commands say.
   It makes no network call.
+- The asks on the phone (`src/core/phone-asks.ts`, ADR 0017, task 321): the table `phone_asks` (one row per ask sent: its chat, its Telegram message ids, how it ended), which asks are chosen for the phone (`listOpenAsks` and `phone.asks`, at the ask's event), the messages and their parts, the outbox (`nextToSend`, `recordPartSent`) and the marking of an ask that stopped waiting (`pendingMarks`).
+  It makes no network call.
 - The one reading of the system's table of processes (`processInfo` in `src/core/processes.ts`: a process's owner, start time and command line, from `/proc` on Linux and the kernel's `sysctl` through the system's perl on macOS, never the setuid `ps`, which a confined agent's sandbox refuses).
   Also whether the process holding the pid of a `daemon.json` or `daemon.pid` can be the daemon that wrote it (`isDaemonProcess`: this user's, and started no later than the file says), which every reading of either file asks.
 
@@ -128,6 +130,8 @@ The daemon owns:
 - Its entry in the user's list of running daemons (`src/daemon/registry.ts`: one file per daemon, outside every store, in `~/.local/state/attn/daemons`).
 - The calls to Telegram's Bot API (`src/daemon/telegram.ts`, ADR 0017), and nothing else calls it: the token's file, `fetch` with time limits, Telegram's errors turned into kinds with the token kept out of every text, and the loop that long-polls `getUpdates` while a token is kept, acts on each update through the core and sends its replies.
   The loop watches the store's `PRAGMA data_version` on a connection of its own and reads the token's file again at each change, so `phone remove` stops its calls within about a second; with no token kept it makes no call.
+  A second loop, the sender, never waits behind the poll: it registers the command list for the paired chat, marks the asks that stopped waiting for the developer and sends the asks chosen for the phone, one message a second at most, each recorded as Telegram answers it; `close` waits for a send in flight.
+  `choose` in `src/daemon/notify.ts` names the phone as a destination of the `ask` event, before the filters of `notify.enabled` and `notify.events`.
   The token's file is named in the confined runs' hidden list beside `page.key`.
 - The polling loop.
 - The agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`.
@@ -290,7 +294,7 @@ Its screens:
 - `Daemon → notifier program` depends on that: with no `notify.command`, `osascript` runs only when no tab is connected or the one given the notification did not acknowledge it within 5 seconds; a `notify.command` runs whatever a tab does.
 - `Daemon → sh` (a repository's worktree set-up command, the developer's text from the settings, run unconfined with the developer's permissions in each new worktree, through `src/daemon/setup.ts`)
 - `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`)
-- `Daemon → Telegram's Bot API` (HTTPS to `api.telegram.org` or `ATTN_TELEGRAM_API`, through `src/daemon/telegram.ts`, only while a bot's token is kept: `getUpdates` long-polled for what the phone sends, `sendMessage` for the bot's replies; outbound only, nothing listens for the outside)
+- `Daemon → Telegram's Bot API` (HTTPS to `api.telegram.org` or `ATTN_TELEGRAM_API`, through `src/daemon/telegram.ts`, only while a bot's token is kept: `getUpdates` long-polled for what the phone sends, `sendMessage` for the bot's replies and the asks, `editMessageText` and `editMessageReplyMarkup` to mark them, `setMyCommands` and `deleteMyCommands`; outbound only, nothing listens for the outside)
 - `Telegram → Daemon` (the phone's messages, read by that long poll, never pushed: no webhook)
 - `CLI → Telegram's Bot API` (`attn phone pair` checks the token with `getMe`, `phone test` sends the test message, `phone remove` tells the chat; through `src/daemon/telegram.ts` too)
 - `Daemon → ssh, npm, uv, go` (read at a confined launch for the settings, through `src/daemon/confinement.ts`)

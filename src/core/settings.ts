@@ -211,6 +211,15 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     about: "Which events notify: ask (a task asks), failure (a task fails), dismissal (an approval is dismissed), merged (a pull request is merged), quiet (no agent runs and none can start), hold (a limit of the Claude subscription is reached: no task starts until it resets)",
   },
   {
+    key: "phone.asks",
+    group: "Notifications",
+    kind: "onoff",
+    default: true,
+    defaultText: "on",
+    levels: ["user", "project"],
+    about: "Send the asks that wait for you to the paired phone (no effect until a phone is paired with attn phone pair); notify.enabled and notify.events do not govern it",
+  },
+  {
     key: "notify.command",
     group: "Notifications",
     kind: "text",

@@ -16,8 +16,10 @@ export const ASKS_TABLE = `CREATE TABLE asks (
     delivered_at TEXT
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
+/** Takes a database at the current version back to before step 51, which added the table `phone_asks`, what was sent to the phone (task 321). */
+export const BEFORE_PHONE_ASKS = `DROP TABLE phone_asks; PRAGMA user_version = 50;`;
 /** Takes a database at the current version back to before step 50, which added the table `phone_pairing`, the phone's pairing with a Telegram bot (task 320). */
-export const BEFORE_PHONE_PAIRING = `DROP TABLE phone_pairing; PRAGMA user_version = 49;`;
+export const BEFORE_PHONE_PAIRING = `${BEFORE_PHONE_ASKS} DROP TABLE phone_pairing; PRAGMA user_version = 49;`;
 /** Takes a database at the current version back to before step 49, which added the table `custom_types`, the developer's own types of task (task 299). */
 export const BEFORE_CUSTOM_TYPES = `${BEFORE_PHONE_PAIRING} DROP TABLE custom_types; PRAGMA user_version = 48;`;
 /** Takes a database at the current version back to before step 48, which added when a closed task was last reopened (task 297). */

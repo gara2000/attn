@@ -1251,20 +1251,20 @@ Tested with Chrome and Chromium; other browsers may differ.
 ### Your phone, through Telegram
 
 attn can reach your phone through a Telegram bot of your own (ADR 0017).
-For now you pair the phone and receive a test message; sending asks to it comes next.
+Each ask that waits for you arrives on the phone at once, whole, beside today's notification; answering from the phone comes next.
 
 What passes through Telegram: the bot's chat is a cloud chat, encrypted between each device and Telegram's servers and stored on them, readable by Telegram, not end-to-end encrypted.
-Once asks are sent there, the whole text of each ask sent, its choices, the names of its task and project, the titles of its docs and the text of each doc you read on the phone pass through and are stored on Telegram's servers, as do your answers and the pairing code.
+The whole text of each ask sent, its choices, the names of its task and project, the titles of its docs and the text of each doc you read on the phone pass through and are stored on Telegram's servers, as do your answers and the pairing code.
 Attachments, the page's key or address, your settings and the bot's token are never sent.
 
 To set it up:
 
 1. On the phone, in Telegram, open @BotFather, send `/newbot`, give it a name and a username ending in `bot`, and copy the token it answers with.
-2. Open the bot's chat from BotFather's link (`t.me/<username>`) and tap **Start**; the bot answers nothing yet.
+2. Open the bot's chat from BotFather's link (`t.me/<username>`) and tap **Start**; the bot answers nothing until the chat is paired.
 3. On the Mac, with the daemon running (`attn start`), run `attn phone pair` and paste the token when it asks (nothing is shown as you paste).
    It checks the token with Telegram, keeps it as `telegram.token` in attn's home, readable by you only, and prints the bot's name and a 6-digit code, valid 10 minutes, used once.
 4. Send the code to the bot from the phone (spaces are ignored).
-   The bot answers `Paired with attn on this Mac.` and the command says which chat it paired.
+   The bot answers `Paired with attn on this Mac. Asks that wait for you will arrive here. Reply to an ask to answer it; /asks shows the open ones, /help says the rest.` and the command says which chat it paired.
 5. `attn phone test` sends a test message to the phone.
 
 The commands:
@@ -1275,7 +1275,19 @@ The commands:
   Run again while a phone is paired, it pairs the chat that sends the new code and tells the old one it is no longer paired.
 - `attn phone status` says whether a bot is set up, which chat is paired and since when, the last code's state, and whether Telegram refused the token; it never prints the token.
 - `attn phone test` sends `attn: test message. Asks that wait for you arrive in this chat.` to the paired chat.
-- `attn phone remove` tells the paired chat, then forgets the token and the pairing; the daemon stops calling Telegram within about a second.
+- `attn phone remove` tells the paired chat, removes the buttons of the asks sent to it and its command list, then forgets the token and the pairing, all within 5 seconds; the daemon stops calling Telegram within about a second.
+
+What arrives on the phone:
+
+- Each ask that waits for you, as one message or, when it is long, several marked `(1/3)`: the task (`project#n name`), the kind of ask, the whole question, each decision with its options and the recommended one marked ★, how many files are attached (the files stay on the Mac), the names of the task's docs, and a hand-back's pull request links.
+- An ask that is with its task's lead is not sent, nor is a lead's own waiting; one the lead passes on is sent, saying so and giving the lead's recommendation.
+- Asks already open when you pair are not sent by themselves: `/asks` sends them.
+- An ask answered at the desk (the page or the CLI), taken back by its lead or no longer waiting for you is marked so on the phone and its buttons removed; the answer's text is not sent.
+- `/asks` sends the open asks again, the older copies marked `↓ Sent again below.`, or says `No ask waits for you.`; `/help`, `/start`, any other command and any other text from the paired chat get the help text.
+- `attn config set phone.asks off` stops it for everything, `--project <name>` for that project alone; `attn phone status` says when it is off.
+  Only `phone.asks` governs the phone: with `notify.enabled` off or `ask` out of `notify.events` the ask still arrives there, and `notify.command` runs as before.
+- Telegram unreachable never delays a task or its other notifications: the ask is sent once Telegram answers again, if it still waits for you.
+  An ask is sent once; only if the daemon is killed between Telegram's answer to one message and attn's record of it can that one message arrive twice.
 
 Only the paired chat is listened to: any other chat gets no answer to anything, the right code while it is pending apart, and a group never pairs.
 With no token kept, the daemon makes no call to Telegram at all.
