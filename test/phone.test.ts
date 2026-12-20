@@ -28,6 +28,7 @@ import {
   forgetPhone,
   type TelegramUpdate,
 } from "../src/core/phone.js";
+import { NO_ASK_WAITS } from "../src/core/phone-asks.js";
 import { getMe, hideToken, readTelegramToken, sendMessage, startTelegram, TelegramError, telegramTokenPath, writeTelegramToken } from "../src/daemon/telegram.js";
 import { BEFORE_PHONE_PAIRING } from "./asks.js";
 import { RUN_HOME } from "./run-home.js";
@@ -168,15 +169,15 @@ describe("pairing's rules", () => {
 
   it("takes a 6-digit text from the paired chat as an attempt while a code is pending, and answers a wrong one there", () => {
     pairedAt(PHONE);
-    // No code pending: a code-shaped text and any other text of the paired chat get the help text.
-    expect(handleUpdate(db, text(PHONE, "123456"), later(1)).replies).toEqual([{ chatId: PHONE, text: HELP_TEXT }]);
-    expect(handleUpdate(db, text(PHONE, "hello"), later(1)).replies).toEqual([{ chatId: PHONE, text: HELP_TEXT }]);
+    // No code pending: a code-shaped text and any other text of the paired chat are plain texts (no ask waits).
+    expect(handleUpdate(db, text(PHONE, "123456"), later(1)).replies).toEqual([{ chatId: PHONE, text: NO_ASK_WAITS }]);
+    expect(handleUpdate(db, text(PHONE, "hello"), later(1)).replies).toEqual([{ chatId: PHONE, text: NO_ASK_WAITS }]);
     expect(handleUpdate(db, text(STRANGER, "123456"), later(1))).toEqual({ replies: [], actions: [], log: [] });
     const { code } = startPairing(db, later(2));
     const wrong = code === "000000" ? "111111" : "000000";
     expect(handleUpdate(db, text(PHONE, wrong), later(3)).replies).toEqual([{ chatId: PHONE, text: WRONG_CODE_TEXT }]);
     expect(phonePairing(db)!.codeAttempts).toBe(1);
-    expect(handleUpdate(db, text(PHONE, "hello"), later(3)).replies).toEqual([{ chatId: PHONE, text: HELP_TEXT }]);
+    expect(handleUpdate(db, text(PHONE, "hello"), later(3)).replies).toEqual([{ chatId: PHONE, text: NO_ASK_WAITS }]);
   });
 
   it("pairing again keeps the old chat until the new code is sent, then binds the new chat and tells the old one", () => {

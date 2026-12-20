@@ -22,6 +22,7 @@ import {
   type OpenAsk,
 } from "../src/core/index.js";
 import { addProject } from "../src/core/index.js";
+import { NOT_TEXT } from "../src/core/phone-answers.js";
 import { handleUpdate, HELP_TEXT, PAIRED_TEXT, phonePairing, phoneStatusLines, recordBot, startPairing, forgetPhone, type TelegramUpdate } from "../src/core/phone.js";
 import {
   askMessages,
@@ -174,8 +175,8 @@ describe("the texts", () => {
   });
 
   it("names the task, the kind and the whole question; escapes what is not attn's own", () => {
-    expect(askMessages(make({ question: "a < b & c > d" }), facts)).toEqual(["<b>❓ Question · attn#312 Pairing code</b>\na &lt; b &amp; c &gt; d"]);
-    expect(askMessages(make({ kind: "plan", taskName: "<x> & y" }), facts)[0]).toBe("<b>📋 Plan to approve · attn#312 &lt;x&gt; &amp; y</b>\nShould `phone pair` wait?");
+    expect(askMessages(make({ question: "a < b & c > d" }), facts)).toEqual(["<b>❓ Question · attn#312 Pairing code</b>\na &lt; b &amp; c &gt; d\n\nReply to this message to answer."]);
+    expect(askMessages(make({ kind: "plan", taskName: "<x> & y" }), facts)[0]).toBe("<b>📋 Plan to approve · attn#312 &lt;x&gt; &amp; y</b>\nShould `phone pair` wait?\n\nApprove, or reply to this message to answer.");
   });
 
   it("lists the decisions with their options and the recommended one marked, details indented", () => {
@@ -201,6 +202,8 @@ describe("the texts", () => {
         "2. Where Send goes",
         "   2.1 Last row",
         "   2.2 First row",
+        "",
+        "Reply to this message to answer.",
       ].join("\n"),
     );
   });
@@ -214,6 +217,7 @@ describe("the texts", () => {
         "📎 2 files attached (pictures and PDFs are not sent here): open them on the Mac.",
         "Pull requests: https://github.com/o/r/pull/1",
         "Docs: Plan, Findings",
+        "Approve, or reply to this message to answer.",
       ].join("\n"),
     );
     expect(askMessages(make(), { ...facts, attachments: 1 })[0]).toContain("📎 1 file attached");
@@ -221,7 +225,7 @@ describe("the texts", () => {
 
   it("says an ask was passed on by its lead, with the lead's recommendation", () => {
     const [message] = askMessages(make({ passedBy: { id: 311, project: "attn" }, recommendation: "Keep the first line" }), facts);
-    expect(message).toBe("<b>❓ Question, passed on by its lead attn#311 · attn#312 Pairing code</b>\nIts lead recommends: Keep the first line\n\nShould `phone pair` wait?");
+    expect(message).toBe("<b>❓ Question, passed on by its lead attn#311 · attn#312 Pairing code</b>\nIts lead recommends: Keep the first line\n\nShould `phone pair` wait?\n\nReply to this message to answer.");
   });
 
   it("splits a long ask at the last blank line before 3 800 characters, marked (i/N), the heading first and the facts last", () => {
@@ -235,7 +239,8 @@ describe("the texts", () => {
     });
     expect(parts[0]).toContain("<b>❓ Question · attn#312 Pairing code</b>");
     expect(parts[1]).not.toContain("<b>");
-    expect(parts[parts.length - 1]).toContain("Docs: Plan");
+    expect(parts[parts.length - 1]).toContain("Docs: Plan\nReply to any part to answer.");
+    expect(parts.join("")).not.toContain("this message");
     // Nothing lost, nothing repeated.
     const joined = parts.map((p) => p.replace(/^\(\d+\/\d+\) /, "")).join("\n\n");
     for (let i = 0; i < 12; i++) expect(joined).toContain(`${i}: ${paragraph}`);
@@ -260,7 +265,7 @@ describe("what is sent, and when", () => {
     await until(() => fake.sent.length === 1);
     await sleep(150);
     expect(bodies()).toEqual([
-      "<b>❓ Question · default#" + id + " Phone</b>\nPick one?\nWith a second line.\n\n1. Which\n   1.1 A\n   1.2 B ★\n\nDocs: Plan",
+      "<b>❓ Question · default#" + id + " Phone</b>\nPick one?\nWith a second line.\n\n1. Which\n   1.1 A\n   1.2 B ★\n\nDocs: Plan\nReply to this message to answer.",
     ]);
     expect(fake.messages[0].parse_mode).toBe("HTML");
     expect(phoneAskRows(db)[0]).toMatchObject({ telegramIds: [1], ended: null });
@@ -291,6 +296,21 @@ describe("what is sent, and when", () => {
     expect(bodies().map((b: string) => b.match(/^\((\d+)\/(\d+)\)/)!.slice(1).map(Number))).toEqual(Array.from({ length: total }, (_, i) => [i + 1, total]));
     expect(phoneAskRows(db)[0]!.telegramIds).toHaveLength(total);
     expect(bodies().join("\n")).toContain("Line 29");
+  });
+
+  it("puts Approve under a plan's last part alone, with data within Telegram's 64 bytes, and none under a question", async () => {
+    pair();
+    startLoop();
+    const id = working();
+    choose(askDeveloper(db, id, Array.from({ length: 30 }, (_, i) => `Line ${i}: ${"x".repeat(300)}`).join("\n\n"), "plan"));
+    await until(() => phoneAskRows(db)[0]?.sentAt != null);
+    const marks = fake.messages.map((m: { reply_markup?: unknown }) => m.reply_markup);
+    expect(marks.slice(0, -1).every((m: unknown) => m === undefined)).toBe(true);
+    expect(marks[marks.length - 1]).toEqual({ inline_keyboard: [[{ text: "✅ Approve", callback_data: expect.stringMatching(/^ok:\d+$/) }]] });
+    expect(fake.messages[fake.messages.length - 1].text).toContain("Approve, or reply to any part to answer.");
+    choose(askDeveloper(db, working("builder", "Q"), "Plain question?"));
+    await until(() => phoneAskRows(db).length === 2 && phoneAskRows(db)[1]!.sentAt != null);
+    expect(fake.messages[fake.messages.length - 1].reply_markup).toBeUndefined();
   });
 
   it("never sends an ask with its lead nor a lead's waiting ask; sends one its lead passed on, saying so", async () => {
@@ -428,7 +448,7 @@ describe("marking an ask that stopped waiting", () => {
     await sleep(150);
     expect(fake.edits).toHaveLength(1);
     expect(lastEdit()).toMatchObject({ chat_id: PHONE, message_id: 1 });
-    expect(lastEdit().text).toBe("<b>❓ Question · default#" + id + " Phone</b>\nAnswer me\n\n✔️ Answered on the Mac.");
+    expect(lastEdit().text).toBe("<b>❓ Question · default#" + id + " Phone</b>\nAnswer me\n\nReply to this message to answer.\n\n✔️ Answered on the Mac.");
     expect(JSON.stringify(fake.requests)).not.toContain("secret answer");
     expect(phoneAskRows(db)[0]).toMatchObject({ ended: "elsewhere" });
   });
@@ -476,13 +496,16 @@ describe("marking an ask that stopped waiting", () => {
 });
 
 describe("the bot's commands", () => {
-  it("/help, /start, any other command and any other text get the help text; other chats get nothing; non-text gets nothing", () => {
+  it("/help, /start and any other command get the help text; other chats get nothing", () => {
     pair();
-    for (const body of ["/help", "/start", "/nonsense@attn_test_bot", "hello"]) {
+    for (const body of ["/help", "/start", "/nonsense@attn_test_bot"]) {
       expect(handleUpdate(db, text(PHONE, body)).replies).toEqual([{ chatId: PHONE, text: HELP_TEXT }]);
     }
     expect(handleUpdate(db, text(999, "/help")).replies).toEqual([]);
-    expect(handleUpdate(db, { update_id: nextUpdate++, message: { chat: { id: PHONE, type: "private" } } }).replies).toEqual([]);
+    // Any other text answers an ask, or says none waits (slice 322); what is not text is said to be refused.
+    expect(handleUpdate(db, text(PHONE, "hello")).replies).toEqual([{ chatId: PHONE, text: NO_ASK_WAITS }]);
+    expect(handleUpdate(db, { update_id: nextUpdate++, message: { chat: { id: PHONE, type: "private" } } }).replies).toEqual([{ chatId: PHONE, text: NOT_TEXT }]);
+    expect(handleUpdate(db, { update_id: nextUpdate++, message: { chat: { id: 999, type: "private" } } }).replies).toEqual([]);
     expect(HELP_TEXT).toBe(
       [
         "attn sends here the asks that wait for you.",

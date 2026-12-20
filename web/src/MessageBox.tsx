@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { APPROVED } from "../../src/core/approval.js";
 import { ATTACHMENT_KINDS, MAX_ATTACHMENTS, attachmentRefusal, sizeText, tooManyAttachments } from "../../src/core/attachments.js";
 import { closeTask, pauseTask, pickAnswer, tellTask, type AskKind, type Decision, type Situation } from "./api.js";
 
@@ -26,9 +27,6 @@ export function AskKindBadge({ kind }: { kind: AskKind }) {
     </span>
   );
 }
-
-/** The answer the Approve button sends. */
-export const APPROVED = "Approved.";
 
 /** What the file picker offers: the kinds an entry can carry (the daemon judges each file by its content all the same). */
 const PICKABLE = ATTACHMENT_KINDS.join(",");
