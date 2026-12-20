@@ -22,13 +22,14 @@ import {
   type OpenAsk,
 } from "../src/core/index.js";
 import { addProject } from "../src/core/index.js";
-import { handleUpdate, HELP_TEXT, PAIRED_TEXT, phoneStatusLines, recordBot, startPairing, forgetPhone, type TelegramUpdate } from "../src/core/phone.js";
+import { handleUpdate, HELP_TEXT, PAIRED_TEXT, phonePairing, phoneStatusLines, recordBot, startPairing, forgetPhone, type TelegramUpdate } from "../src/core/phone.js";
 import {
   askMessages,
   phoneAskRows,
   pendingMarks,
   queueAskForPhone,
   splitText,
+  nextToSend,
   PART_LIMIT,
   NO_ASK_WAITS,
   type AskFacts,
@@ -97,6 +98,7 @@ const startLoop = (extra: Partial<Parameters<typeof startTelegram>[0]> = {}) => 
   loop = startTelegram({ db, watch, home, say: (l) => lines.push(l), watchMs: 20, retryMs: 40, pollTimeoutS: 1, sendGapMs: 5, ...extra });
   return loop;
 };
+const chatOf = () => phonePairing(db)?.chatId;
 function pair(chatId = PHONE): void {
   recordBot(db, BOT);
   const { code } = startPairing(db);
@@ -110,7 +112,7 @@ function working(type = "investigator", title = "Phone"): number {
 }
 /** The notifier's side of an ask: chosen for the phone, the sender woken. */
 function choose(ask: { id: number }): boolean {
-  const queued = queueAskForPhone(db, ask.id);
+  const queued = queueAskForPhone(db, ask.id, chatOf());
   if (queued) loop?.kick();
   return queued;
 }
@@ -322,25 +324,25 @@ describe("what is sent, and when", () => {
     startLoop();
     await sleep(200);
     expect(fake.sent).toEqual([]);
-    expect(queueAskForPhone(db, ask.id)).toBe(true); // /asks or a new event could choose it, nothing else does
+    expect(queueAskForPhone(db, ask.id, chatOf())).toBe(true); // /asks or a new event could choose it, nothing else does
   });
 
   it("sends nothing with no phone paired, and nothing with phone.asks off, at the user level or for the project", async () => {
     const id = working();
     const first = askDeveloper(db, id, "No phone?");
-    expect(queueAskForPhone(db, first.id)).toBe(false);
+    expect(queueAskForPhone(db, first.id, chatOf())).toBe(false);
     pair();
     startLoop();
     setSetting(db, "phone.asks", "off", { level: "user" });
-    expect(queueAskForPhone(db, first.id)).toBe(false);
+    expect(queueAskForPhone(db, first.id, chatOf())).toBe(false);
     setSetting(db, "phone.asks", "on", { level: "user" });
     addProject(db, "quiet");
     setSetting(db, "phone.asks", "off", { level: "project", project: "quiet" });
     const other = createTask(db, "Other project", work, "investigator", undefined, "ready", "quiet").id;
     expect(claimNextReadyTask(db)).toMatchObject({ id: other });
     const quiet = askDeveloper(db, other, "In quiet?");
-    expect(queueAskForPhone(db, quiet.id)).toBe(false);
-    expect(queueAskForPhone(db, first.id)).toBe(true); // the default project still sends
+    expect(queueAskForPhone(db, quiet.id, chatOf())).toBe(false);
+    expect(queueAskForPhone(db, first.id, chatOf())).toBe(true); // the default project still sends
     await until(() => fake.sent.length === 1);
     await sleep(100);
     expect(fake.sent).toHaveLength(1);
@@ -560,7 +562,7 @@ describe("how the notifier chooses", () => {
     pair();
     startLoop();
     const queued: number[] = [];
-    const phone = { queue: (id: number) => (queueAskForPhone(db, id) && loop!.kick(), queued.push(id)) };
+    const phone = { queue: (id: number) => (queueAskForPhone(db, id, chatOf()) && loop!.kick(), queued.push(id)) };
     const id = working();
     const task = createTask(db, "x", work, "investigator");
     for (const over of [{ enabled: false }, { events: [] as string[] }, { enabled: false, events: [] as string[] }]) {
@@ -689,5 +691,163 @@ describe("the settings and the status", () => {
     expect(phoneAskRows(db)).toHaveLength(1);
     forgetPhone(db);
     expect(phoneAskRows(db)).toEqual([]);
+  });
+});
+
+const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4c80000000049454e44ae426082", "hex");
+const longQuestion = (lines = 30) => Array.from({ length: lines }, (_, i) => `Line ${i}: ${"x".repeat(700)}`).join("\n\n");
+const phoneMessages = (chat = PHONE) => fake.messages.filter((m: { chat_id: number }) => m.chat_id === chat);
+
+describe("the sender's rules", () => {
+  it("reads the count of attached files from the store", async () => {
+    pair();
+    startLoop();
+    const id = working();
+    choose(askDeveloper(db, id, "See the picture", "question", [], undefined, [{ name: "a.png", content: PNG }, { name: "b.png", content: PNG }]));
+    await until(() => fake.sent.length === 1);
+    expect(bodies()[0]).toContain("📎 2 files attached (pictures and PDFs are not sent here): open them on the Mac.");
+  });
+
+  it("keeps the gap between messages whatever the store does meanwhile", async () => {
+    pair();
+    startLoop({ sendGapMs: 150 });
+    choose(askDeveloper(db, working(), longQuestion()));
+    await until(() => phoneAskRows(db)[0]?.sentAt != null, 15000);
+    const times: number[] = fake.sendTimes;
+    expect(times.length).toBeGreaterThanOrEqual(3);
+    for (let i = 1; i < times.length; i++) expect(times[i]! - times[i - 1]!).toBeGreaterThanOrEqual(140);
+  });
+
+  it("waits Telegram's retry_after after a 429 on a send, whatever kicks the sender", async () => {
+    pair();
+    startLoop({ retryMs: 5000 });
+    await until(() => fake.commands.has(PHONE));
+    fake.mode = "429";
+    fake.retryAfter = 1;
+    choose(askDeveloper(db, working(), "Slow down"));
+    await until(() => fake.requests.some((r: { method: string }) => r.method === "sendMessage"));
+    const refusedAt = Date.now();
+    fake.mode = undefined;
+    // The sender's own commits and other writes move the store: none ends the wait.
+    for (let i = 0; i < 5; i++) {
+      db.prepare("UPDATE phone_pairing SET last_update_at = ? WHERE id = 1").run(new Date().toISOString());
+      loop!.kick();
+      await sleep(100);
+    }
+    expect(fake.sent).toEqual([]);
+    await until(() => fake.sent.length === 1, 8000);
+    expect(fake.sendTimes[0] - refusedAt).toBeGreaterThanOrEqual(850);
+  });
+
+  it("ends a row whose parts are all recorded already (the ask got shorter), and goes on to the next ask", async () => {
+    pair();
+    const ask = askDeveloper(db, working(), "Short now");
+    choose(ask);
+    db.prepare("UPDATE phone_asks SET telegram_message_ids = '[5,6,7]'").run();
+    expect(nextToSend(db)).toBeUndefined();
+    expect(phoneAskRows(db)[0]!.sentAt).not.toBeNull();
+    // And through the loop: no hang, the next ask leaves.
+    db.prepare("UPDATE phone_asks SET sent_at = NULL").run();
+    startLoop();
+    choose(askDeveloper(db, working("investigator", "Next"), "After it"));
+    await until(() => fake.sent.length === 1);
+    expect(bodies()[0]).toContain("After it");
+  });
+
+  it("sends the asks although Telegram refuses the command list, saying so once", async () => {
+    fake.refuseMethod("setMyCommands");
+    pair();
+    startLoop();
+    choose(askDeveloper(db, working(), "Commands refused"));
+    await until(() => fake.sent.length === 1);
+    await sleep(100);
+    expect(fake.requests.filter((r: { method: string }) => r.method === "setMyCommands")).toHaveLength(1);
+    expect(lines.filter((l) => l.startsWith("Telegram: the command list was refused"))).toHaveLength(1);
+  });
+
+  it("stops sending the rest of a long ask to a chat no longer paired", async () => {
+    pair();
+    startLoop({ sendGapMs: 20 });
+    choose(askDeveloper(db, working(), longQuestion()));
+    await until(() => fake.sent.length === 1);
+    fake.delayNextAnswer(300);
+    await until(() => fake.sent.length === 2);
+    const { code } = startPairing(db);
+    handleUpdate(db, { ...text(NEW_PHONE, code), update_id: 90_001 });
+    expect(phoneAskRows(db)).toEqual([]);
+    await sleep(700);
+    expect(phoneMessages(PHONE)).toHaveLength(2);
+  });
+
+  it("sends an ask whole and in order again after /asks, even while it was being sent", async () => {
+    pair();
+    startLoop({ sendGapMs: 20 });
+    choose(askDeveloper(db, working(), longQuestion()));
+    await until(() => fake.sent.length === 1);
+    fake.delayNextAnswer(300);
+    await until(() => fake.sent.length === 2);
+    handleUpdate(db, { ...text(PHONE, "/asks"), update_id: 90_002 });
+    await until(() => phoneAskRows(db)[0]?.sentAt != null, 15000);
+    const total = phoneAskRows(db)[0]!.telegramIds.length;
+    const marks = bodies().map((b: string) => Number(b.match(/^\((\d+)\//)![1]));
+    expect(marks.slice(-total)).toEqual(Array.from({ length: total }, (_, i) => i + 1));
+  });
+
+  it("does not send the rest of a long ask answered while it was being sent, and marks it", async () => {
+    pair();
+    startLoop({ sendGapMs: 20 });
+    const id = working();
+    choose(askDeveloper(db, id, longQuestion()));
+    await until(() => fake.sent.length === 1);
+    fake.delayNextAnswer(300);
+    await until(() => fake.sent.length === 2);
+    tellTask(db, id, "answered");
+    await until(() => fake.edits.length === 1);
+    await sleep(200);
+    expect(fake.sent).toHaveLength(2);
+    expect(fake.edits[0].message_id).toBe(2);
+    expect(phoneAskRows(db)[0]).toMatchObject({ ended: "elsewhere" });
+  });
+
+  it("tries a row Telegram refused again after the longest back-off", async () => {
+    pair();
+    startLoop();
+    await until(() => fake.commands.has(PHONE));
+    fake.refuseMethod("sendMessage");
+    choose(askDeveloper(db, working(), "Refused once"));
+    await until(() => lines.some((l) => l.includes("was refused")));
+    fake.allowMethod("sendMessage");
+    await until(() => fake.sent.length === 1, 8000);
+    expect(bodies()[0]).toContain("Refused once");
+  });
+
+  it("does not send an ask chosen before phone.asks was turned off", async () => {
+    pair();
+    choose(askDeveloper(db, working(), "Chosen, then off"));
+    setSetting(db, "phone.asks", "off", { level: "user" });
+    startLoop();
+    await sleep(300);
+    expect(fake.sent).toEqual([]);
+    expect(phoneAskRows(db)).toEqual([]);
+  });
+
+  it("waits for a send in flight at a stop, and has recorded it", async () => {
+    pair();
+    startLoop();
+    await until(() => fake.commands.has(PHONE));
+    fake.delayNextAnswer(500);
+    choose(askDeveloper(db, working(), "In flight"));
+    await until(() => fake.messages.length === 1);
+    const stopped = Date.now();
+    await loop!.close();
+    loop = undefined;
+    expect(Date.now() - stopped).toBeGreaterThanOrEqual(350);
+    expect(phoneAskRows(db)[0]).toMatchObject({ telegramIds: [1] });
+    expect(phoneAskRows(db)[0]!.sentAt).not.toBeNull();
+  });
+
+  it("keeps the indent of a line that starts a part", () => {
+    const text = `${"a".repeat(8)}\n    indented`;
+    expect(splitText(text, 15)).toEqual(["a".repeat(8), "    indented"]);
   });
 });

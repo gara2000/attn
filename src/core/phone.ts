@@ -4,7 +4,7 @@
 // to Telegram is src/daemon/telegram.ts, which acts on what these functions return.
 import { randomInt } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { forgetChatAsks, NO_ASK_WAITS, openMessagesOf, resendOpenAsks, type PhoneEdit } from "./phone-asks.js";
+import { forgetAllAsks, forgetChatAsks, NO_ASK_WAITS, openMessagesOf, resendOpenAsks, type PhoneEdit } from "./phone-asks.js";
 
 /** How long a pairing code stays valid. */
 export const CODE_LIFETIME_MS = 10 * 60_000;
@@ -127,7 +127,7 @@ export function forgetPhone(db: DatabaseSync): void {
   db.exec("BEGIN IMMEDIATE");
   try {
     db.prepare("INSERT OR IGNORE INTO phone_pairing (id) VALUES (1)").run();
-    db.prepare("DELETE FROM phone_asks").run();
+    forgetAllAsks(db);
     db.prepare("DELETE FROM phone_pairing WHERE id = 1").run();
     db.exec("COMMIT");
   } catch (err) {

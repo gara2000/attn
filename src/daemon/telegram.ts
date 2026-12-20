@@ -10,7 +10,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { env } from "../core/env.js";
 import { askLabel } from "../core/index.js";
 import { BOT_COMMANDS, handleUpdate, phonePairing, recordTokenRefused, TOKEN_REFUSED_LOG, type PhoneAction, type TelegramUpdate } from "../core/phone.js";
-import { markEnded, nextToSend, pendingMarks, recordPartSent } from "../core/phone-asks.js";
+import { askStillOpen, markEnded, nextToSend, pendingMarks, recordPartSent } from "../core/phone-asks.js";
 
 const DEFAULT_API = "https://api.telegram.org";
 /** What a token is: `123456:ABC-DEF…` (ADR 0017, F13). Anything else is never sent to Telegram. */
@@ -26,9 +26,9 @@ const RETRY_FIRST_MS = 5000;
 const RETRY_MOST_MS = 5 * 60_000;
 /** After a 409 (another getUpdates on the same bot, or a webhook). */
 const CONFLICT_WAIT_MS = 60_000;
-/** A last update read older than this is not trusted to skip by id (ADR 0017, F5, Q20). */
 /** The gap between two calls to the paired chat (F9). */
 const SEND_GAP_MS = 1000;
+/** A last update read older than this is not trusted to skip by id (ADR 0017, F5, Q20). */
 const STALE_UPDATE_MS = 6 * 24 * 3600_000;
 
 /** The file of the bot's token, in the home, where a confined agent reads nothing. */
@@ -250,6 +250,8 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
   let asking: AbortController | undefined;
   const pollWait = waiter();
   const sendWait = waiter();
+  // Waits that must last (the gap between messages, Telegram's `retry_after`, a back-off): ended only by a stop or a change of token, never by `kick`.
+  const holdWait = waiter();
   // Said once per outage, by whichever loop meets it first.
   let outage = false;
   // The sender has work to look at: set by a change of the store and by `kick`.
@@ -285,6 +287,7 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
       sending?.abort();
       asking?.abort();
       pollWait.wake();
+      holdWait.wake();
       sendWait.wake();
     }
   }, options.watchMs ?? 1000);
@@ -395,10 +398,11 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
     let retry = retryFirst;
     let lastCall = 0;
     let commandsFor: string | undefined;
-    const refusedRows = new Set<number>();
+    // Rows Telegram refused (not the token): left alone for the longest back-off, then tried again.
+    const refusedRows = new Map<number, number>();
     const gap = async () => {
       const wait = lastCall + gapMs - Date.now();
-      if (wait > 0) await sendWait.pause(wait);
+      if (wait > 0) await holdWait.pause(wait);
       lastCall = Date.now();
     };
     // True when something was done (so the store is looked at again at once).
@@ -408,7 +412,13 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
       if (commandsFor !== key) {
         await gap();
         sending = new AbortController();
-        await setCommands(t, chat, { signal: sending.signal });
+        // Best effort: a list Telegram refuses (not verified, F17) is said once and never in the way of the asks.
+        try {
+          await setCommands(t, chat, { signal: sending.signal });
+        } catch (err) {
+          if (!isSettled(err)) throw err;
+          say(`Telegram: the command list was refused (${hideToken((err as Error).message, t)}); the asks are sent without it`);
+        }
         commandsFor = key;
       }
       for (const mark of pendingMarks(db)) {
@@ -425,12 +435,16 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
       }
       for (;;) {
         if (closed || token !== t) return did;
-        const next = nextToSend(db, refusedRows);
+        const now = Date.now();
+        for (const [id, until] of refusedRows) if (until <= now) refusedRows.delete(id);
+        const next = nextToSend(db, new Set(refusedRows.keys()));
         if (next === undefined) return did;
         const { row, ask, messages } = next;
         for (let i = row.telegramIds.length; i < messages.length; i++) {
           if (closed || token !== t) return did;
           await gap();
+          // Answered meanwhile: its remaining parts are not sent, the mark says so.
+          if (!askStillOpen(db, ask.id)) break;
           asking = new AbortController();
           let id: number;
           try {
@@ -438,11 +452,12 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
           } catch (err) {
             if (!isSettled(err)) throw err;
             say(`Telegram: ask ${askLabel(ask)} was refused (${hideToken((err as Error).message, t)}); it is not sent until the daemon restarts`);
-            refusedRows.add(row.id);
+            refusedRows.set(row.id, Date.now() + retryMost);
             break;
           }
           // Recorded at once: the only window for a second copy is between Telegram's answer and this line.
-          recordPartSent(db, row.id, id, messages.length);
+          // A row gone (a new pairing, `phone remove`) or started again (`/asks`) stops the ask here.
+          if (!recordPartSent(db, row.id, i, id, messages.length)) break;
           did = true;
           if (i === messages.length - 1) say(`Telegram: sent ask ${askLabel(ask)}`);
         }
@@ -465,13 +480,14 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
         }
         retry = retryFirst;
         if (did || dirty) continue;
-        await sendWait.pause(3600_000);
+        // A row Telegram refused is tried again when its time comes; otherwise the sender waits for the store to change.
+        await sendWait.pause(refusedRows.size > 0 ? Math.max(50, Math.min(...refusedRows.values()) - Date.now()) : 3600_000);
       } catch (err) {
         if (closed || token !== t) continue;
         const e = err instanceof TelegramError ? err : new TelegramError("unreachable", hideToken(String((err as Error).message), t));
         if (e.kind === "refused-token" && (await refusedByTelegram(t))) continue;
         if (e.kind === "slow-down") {
-          await sendWait.pause((e.retryAfter ?? 5) * 1000 * (retryFirst / RETRY_FIRST_MS));
+          await holdWait.pause((e.retryAfter ?? 5) * 1000 * (retryFirst / RETRY_FIRST_MS));
           continue;
         }
         if (e.kind === "unreachable" && !outage) {
@@ -480,7 +496,7 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
         } else if (e.kind !== "unreachable") {
           say(`Telegram: a request was refused (${e.message}); retrying.`);
         }
-        await sendWait.pause(retry);
+        await holdWait.pause(retry);
         retry = Math.min(retry * 2, retryMost);
       }
     }
@@ -494,6 +510,7 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
       inFlight?.abort();
       sending?.abort();
       pollWait.wake();
+      holdWait.wake();
       sendWait.wake();
       await Promise.all([loop, sender]);
     },

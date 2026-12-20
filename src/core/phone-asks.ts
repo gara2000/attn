@@ -3,7 +3,7 @@
 // waiting for the developer. No network here: src/daemon/telegram.ts sends what these functions
 // give and records each message as Telegram answers it.
 import type { DatabaseSync } from "node:sqlite";
-import { askById, askLabel, attachmentsOfEntries, listDocs, listOpenAsks, listPullRequests, waitsForLead, type OpenAsk } from "./index.js";
+import { askById, attachmentsOfEntries, listDocs, listOpenAsks, listPullRequests, waitsForLead, type OpenAsk } from "./index.js";
 import { settingValue } from "./settings.js";
 
 /** The visible characters of a message, before its parts' marks (Telegram's limit is 4096, F6). */
@@ -93,16 +93,22 @@ export function splitText(text: string, limit: number): string[] {
   const parts: string[] = [];
   let rest = text;
   while (rest.length > limit) {
+    // What the cut removes is the separator alone: the next part's first line keeps its indent.
     let cut = rest.lastIndexOf("\n\n", limit);
+    let gap = /^\n+/;
     if (cut <= 0) cut = rest.lastIndexOf("\n", limit);
-    if (cut <= 0) cut = rest.lastIndexOf(" ", limit);
+    if (cut <= 0) {
+      cut = rest.lastIndexOf(" ", limit);
+      gap = /^ /;
+    }
     if (cut <= 0) {
       cut = limit;
+      gap = /^$/;
       const code = rest.charCodeAt(cut - 1);
       if (code >= 0xd800 && code <= 0xdbff) cut -= 1;
     }
     parts.push(rest.slice(0, cut).trimEnd());
-    rest = rest.slice(cut).replace(/^\s+/, "");
+    rest = rest.slice(cut).replace(gap, "");
   }
   parts.push(rest);
   return parts;
@@ -175,11 +181,6 @@ const rowOfAsk = (db: DatabaseSync, askId: number): PhoneAskRow | undefined => {
   return r === undefined ? undefined : toRow(r);
 };
 
-const pairedChat = (db: DatabaseSync): number | undefined => {
-  const r = db.prepare("SELECT chat_id FROM phone_pairing WHERE id = 1").get() as { chat_id: number | null } | undefined;
-  return r?.chat_id == null ? undefined : Number(r.chat_id);
-};
-
 /** Whether `phone.asks` is on for a project: its own value, else the user's, else on. */
 export function phoneAsksOn(db: DatabaseSync, project: string, variables: Record<string, string> = {}): boolean {
   return settingValue(db, "phone.asks", { level: "project", project }, variables).value !== false;
@@ -187,14 +188,13 @@ export function phoneAsksOn(db: DatabaseSync, project: string, variables: Record
 
 /**
  * The choice of the phone for an ask (`choose` in src/daemon/notify.ts, at the ask's event): a
- * row is written when a chat is paired, the ask waits for the developer (`listOpenAsks`, so never
+ * row is written when a chat is paired (`chat`, from the pairing, which src/core/phone.ts owns), the ask waits for the developer (`listOpenAsks`, so never
  * one with its lead nor a `waiting` one) and `phone.asks` is on for its project. An ask sent
  * already, and still not ended, is not chosen twice; one that ended and is the developer's again
  * (taken back by its lead, then passed on) is sent again. True when the sender has work.
  */
-export function queueAskForPhone(db: DatabaseSync, askId: number, variables: Record<string, string> = {}, now: Date = new Date()): boolean {
-  const chat = pairedChat(db);
-  if (chat === undefined) return false;
+export function queueAskForPhone(db: DatabaseSync, askId: number, chat: number | null | undefined, variables: Record<string, string> = {}, now: Date = new Date()): boolean {
+  if (chat === null || chat === undefined) return false;
   const ask = listOpenAsks(db).find((a) => a.id === askId);
   if (ask === undefined || !phoneAsksOn(db, ask.taskProject, variables)) return false;
   const row = rowOfAsk(db, askId);
@@ -222,21 +222,34 @@ export function nextToSend(db: DatabaseSync, skip: ReadonlySet<number> = new Set
   const open = new Map(listOpenAsks(db).map((a) => [a.id, a]));
   for (const row of rows) {
     const ask = open.get(row.messageId);
-    if (ask === undefined) {
+    // Dropped unsent: the ask left the developer's queue, or `phone.asks` was turned off since it was chosen.
+    if (ask === undefined || (row.telegramIds.length === 0 && !phoneAsksOn(db, ask.taskProject))) {
       if (row.telegramIds.length === 0) db.prepare("DELETE FROM phone_asks WHERE id = ?").run(row.id);
       continue;
     }
     if (skip.has(row.id)) continue;
-    return { row, ask, messages: messagesOfAsk(db, ask) };
+    const messages = messagesOfAsk(db, ask);
+    // Every part is recorded already (the ask's text got shorter meanwhile): it is sent.
+    if (row.telegramIds.length >= messages.length) {
+      db.prepare("UPDATE phone_asks SET sent_at = ? WHERE id = ?").run(new Date().toISOString(), row.id);
+      continue;
+    }
+    return { row, ask, messages };
   }
   return undefined;
 }
 
-/** Records one part as Telegram answered it; the last one completes the row. False when the row is gone (a new pairing, `phone remove`). */
-export function recordPartSent(db: DatabaseSync, rowId: number, telegramId: number, total: number, now: Date = new Date()): boolean {
-  const r = db.prepare("SELECT telegram_message_ids FROM phone_asks WHERE id = ?").get(rowId) as { telegram_message_ids: string } | undefined;
+/**
+ * Records part `index` (from 0) as Telegram answered it; the last one completes the row. False,
+ * and nothing recorded, when the row is gone (a new pairing, `phone remove`) or no longer at that
+ * part (`/asks` started it again): the sender stops.
+ */
+export function recordPartSent(db: DatabaseSync, rowId: number, index: number, telegramId: number, total: number, now: Date = new Date()): boolean {
+  const r = db.prepare("SELECT telegram_message_ids FROM phone_asks WHERE id = ? AND ended IS NULL").get(rowId) as { telegram_message_ids: string } | undefined;
   if (r === undefined) return false;
-  const ids = [...(JSON.parse(r.telegram_message_ids) as number[]), telegramId];
+  const before = JSON.parse(r.telegram_message_ids) as number[];
+  if (before.length !== index) return false;
+  const ids = [...before, telegramId];
   db.prepare("UPDATE phone_asks SET telegram_message_ids = ?, sent_at = ? WHERE id = ?").run(JSON.stringify(ids), ids.length >= total ? now.toISOString() : null, rowId);
   return true;
 }
@@ -323,7 +336,12 @@ export function forgetChatAsks(db: DatabaseSync, chatId: number): void {
   db.prepare("DELETE FROM phone_asks WHERE chat_id = ?").run(chatId);
 }
 
-/** What `daemon.log` says of a sent ask: its label, never its text. */
-export function sentLine(ask: OpenAsk): string {
-  return `Telegram: sent ask ${askLabel(ask)}`;
+/** Forgets everything sent (`phone remove`). */
+export function forgetAllAsks(db: DatabaseSync): void {
+  db.prepare("DELETE FROM phone_asks").run();
+}
+
+/** Whether an ask still waits for the developer (`listOpenAsks`). */
+export function askStillOpen(db: DatabaseSync, askId: number): boolean {
+  return listOpenAsks(db).some((a) => a.id === askId);
 }

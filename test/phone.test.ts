@@ -479,6 +479,22 @@ describe("attn phone", () => {
     db = openDatabase();
   });
 
+  it("config set phone.asks off, for everything or one project, and status says when it is off", async () => {
+    writeTelegramToken(home, TOKEN);
+    recordBot(db, BOT);
+    pairedAt(PHONE);
+    expect((await cli(["phone", "status"])).out).not.toContain("phone.asks");
+    expect(await cli(["project", "add", "demo"])).toMatchObject({ code: 0 });
+    // For a project alone: the project's value is shown, the status (the user's level) says nothing.
+    expect(await cli(["config", "set", "phone.asks", "off", "--project", "demo"])).toMatchObject({ code: 0 });
+    expect((await cli(["config", "get", "phone.asks", "--project", "demo"])).out).toContain("off");
+    expect((await cli(["config", "get", "phone.asks"])).out).toContain("on");
+    expect((await cli(["phone", "status"])).out).not.toContain("phone.asks");
+    expect(await cli(["config", "set", "phone.asks", "off"])).toMatchObject({ code: 0 });
+    expect((await cli(["phone", "status"])).out).toBe(`Paired with the Telegram chat of Firas (@${BOT}) since 19 Dec 2026 15:33.\nphone.asks is off.\n`);
+    expect(await cli(["config", "set", "phone.asks", "maybe"])).toMatchObject({ code: 1 });
+  });
+
   it("pair with no daemon says to start it before asking anything, and keeps nothing", async () => {
     const r = await cli(["phone", "pair"], { input: `${TOKEN}\n` });
     expect(r).toEqual({ out: "", err: `${NO_DAEMON_FOR_PAIR}\n`, code: 1 });

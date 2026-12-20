@@ -104,6 +104,7 @@ import {
   type PermissionLevel,
 } from "../core/index.js";
 import { env } from "../core/env.js";
+import { phonePairing } from "../core/phone.js";
 import { queueAskForPhone } from "../core/phone-asks.js";
 import { startTelegram, telegramTokenPath, type TelegramLoop, type TelegramLoopOptions } from "./telegram.js";
 import { type DaemonInfo, ensurePageKey, pageKeyPath, isAlive, pagePortFrom, removeDaemonInfo, writeDaemonInfo } from "./control.js";
@@ -352,7 +353,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     browser: browserNotices,
     phone: {
       queue: (askId) => {
-        if (queueAskForPhone(db, askId, variables())) telegram?.kick();
+        if (queueAskForPhone(db, askId, phonePairing(db)?.chatId, variables())) telegram?.kick();
       },
     },
   });

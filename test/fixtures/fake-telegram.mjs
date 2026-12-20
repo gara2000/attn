@@ -13,6 +13,9 @@
 //   fake.commands                the command lists by chat id (setMyCommands with a chat scope); deleteMyCommands removes one
 //   fake.loseNextAnswer()        the next sendMessage is accepted and recorded but never answered (the connection is cut):
 //                                the window between Telegram's answer and the daemon's record
+//   fake.delayNextAnswer(ms)     the next sendMessage is accepted and recorded at once but answered after `ms`
+//   fake.refuseMethod(name, status?)  that method alone answers 400 (or `status`) from now on; fake.allowMethod(name) undoes it
+//   fake.sendTimes               the time (ms) of each sendMessage accepted, for the spacing
 //   fake.requests                every request: { token, method, params }
 //   fake.revoke(token)           the token is refused from now on (401), as BotFather's /revoke
 //   fake.accept(token, username) the token is accepted (again)
@@ -49,6 +52,18 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
     edits: [],
     commands: new Map(),
     lose: 0,
+    delays: [],
+    refused: new Map(),
+    sendTimes: [],
+    delayNextAnswer(ms) {
+      fake.delays.push(ms);
+    },
+    refuseMethod(name, status = 400) {
+      fake.refused.set(name, status);
+    },
+    allowMethod(name) {
+      fake.refused.delete(name);
+    },
     loseNextAnswer() {
       fake.lose++;
     },
@@ -101,6 +116,7 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
     if (fake.mode === "429") return answer(429, { ok: false, error_code: 429, description: `Too Many Requests: retry after ${fake.retryAfter}`, parameters: { retry_after: fake.retryAfter } });
     if (fake.mode === "409") return answer(409, { ok: false, error_code: 409, description: "Conflict: terminated by other getUpdates request" });
     if (fake.mode === "500") return answer(500, { ok: false, error_code: 500, description: "Internal Server Error" });
+    if (fake.refused.has(method)) return answer(fake.refused.get(method), { ok: false, error_code: fake.refused.get(method), description: "Bad Request: refused by the fake" });
     const username = bots.get(token);
     if (username === undefined) return answer(401, { ok: false, error_code: 401, description: "Unauthorized" });
     if (method === "getMe") return answer(200, { ok: true, result: { id: 42, is_bot: true, first_name: "attn", username } });
@@ -111,6 +127,9 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
       const message_id = fake.messages.length + 1;
       fake.sent.push({ token, chat_id: params.chat_id, text });
       fake.messages.push({ token, chat_id: params.chat_id, text, message_id, parse_mode: params.parse_mode });
+      fake.sendTimes.push(Date.now());
+      const delay = fake.delays.shift();
+      if (delay) await new Promise((r) => setTimeout(r, delay));
       if (fake.lose > 0) {
         fake.lose--;
         return res.destroy();

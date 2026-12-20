@@ -2871,29 +2871,12 @@ export function listOpenAsks(db: DatabaseSync, kind?: AskKind): OpenAsk[] {
     created_by: number | null;
     priority: number;
   })[];
-  return rows.map((r) => ({
-    ...toAsk(r),
-    passedBy: r.passed_at === null || r.created_by === null ? null : taskLabelOf(db, r.created_by),
-    taskName: taskName(r),
-    taskDescription: r.description,
-    taskProject: r.project,
-    dismissal: dismissalReason(db, r.task_id),
-    priority: priorityOfRank(r.priority),
-  }));
+  return rows.map((r) => toOpenAsk(db, r));
 }
 
-/** One ask by its entry's id, open or answered, with the facts `listOpenAsks` gives; undefined when there is none. */
-export function askById(db: DatabaseSync, id: number): OpenAsk | undefined {
-  const r = db
-    .prepare(
-      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, ${PASSED_Q}, t.title, t.description, t.created_by, t.priority, p.name AS project
-       FROM messages q JOIN tasks t ON t.id = q.task_id JOIN projects p ON p.id = t.project_id
-       WHERE q.id = ? AND q.kind = 'question'`,
-    )
-    .get(id) as unknown as
-    | (AskRow & { title: string | null; description: string; project: string; created_by: number | null; priority: number })
-    | undefined;
-  if (r === undefined) return undefined;
+type OpenAskRow = AskRow & { title: string | null; description: string; project: string; created_by: number | null; priority: number };
+
+function toOpenAsk(db: DatabaseSync, r: OpenAskRow): OpenAsk {
   return {
     ...toAsk(r),
     passedBy: r.passed_at === null || r.created_by === null ? null : taskLabelOf(db, r.created_by),
@@ -2903,6 +2886,22 @@ export function askById(db: DatabaseSync, id: number): OpenAsk | undefined {
     dismissal: dismissalReason(db, r.task_id),
     priority: priorityOfRank(r.priority),
   };
+}
+
+/**
+ * One ask by its entry's id, open or answered, shaped as `listOpenAsks` gives it. It says nothing
+ * of whom the ask is with: that is `listOpenAsks`'s alone. The phone reads an ask it sent after it
+ * left that list (to mark it), and for its text.
+ */
+export function askById(db: DatabaseSync, id: number): OpenAsk | undefined {
+  const r = db
+    .prepare(
+      `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, ${PASSED_Q}, t.title, t.description, t.created_by, t.priority, p.name AS project
+       FROM messages q JOIN tasks t ON t.id = q.task_id JOIN projects p ON p.id = t.project_id
+       WHERE q.id = ? AND q.kind = 'question'`,
+    )
+    .get(id) as unknown as OpenAskRow | undefined;
+  return r === undefined ? undefined : toOpenAsk(db, r);
 }
 
 export interface AnsweredAsk extends Ask {
