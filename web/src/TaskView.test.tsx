@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { BoardView } from "./BoardView.js";
@@ -129,6 +129,10 @@ const renderTask = (task: TaskDetail) => {
 };
 
 const section = (name: string) => screen.getByRole("region", { name });
+/** The right column's switch, by the view's name: "Conversation" or "Description". */
+const view = (name: "Conversation" | "Description") => within(screen.getByRole("group", { name: "View" })).getByRole("button", { name: new RegExp(`^${name}`) });
+/** The Description view, picked with the switch. */
+const showDescription = () => fireEvent.click(view("Description"));
 /** The callouts shown, by kind. */
 const callouts = () => [...document.querySelectorAll("[data-callout]")].map((c) => c.getAttribute("data-callout"));
 /** Whether `a` comes before `b` in the page. */
@@ -331,10 +335,13 @@ describe("Task", () => {
     expect(rail.className).toContain("lg:max-h-[calc(100vh-3rem)]");
     expect(rail.querySelector("header")).not.toBeNull();
     expect(within(rail).getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Details", "Dependencies", "Pull requests", "Docs"]);
+    // The right column opens on the conversation, holding the open ask's panel, or on the description.
     expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual([
-      "Details", "Dependencies", "Pull requests", "Docs", "Description", "Conversation",
+      "Details", "Dependencies", "Pull requests", "Docs", "Conversation",
     ]);
-    // The rail comes first, so on a narrow window it is above the description and the conversation.
+    // The rail comes first, so on a narrow window it is above the conversation and the description.
+    expect(before(rail, section("Conversation"))).toBe(true);
+    showDescription();
     expect(before(rail, section("Description"))).toBe(true);
     // On a wide window the details are open, their summary hidden.
     const fold = rail.querySelector<HTMLDetailsElement>(":scope > details")!;
@@ -402,6 +409,7 @@ describe("Task", () => {
 
   it("renders the description from Markdown: heading, bold, table, code block, and a script tag as harmless text", () => {
     renderTask(detail());
+    showDescription();
     const description = section("Description");
     expect(within(description).getByRole("heading", { name: "Fruit" })).toBeTruthy();
     expect(description.querySelector("strong")?.textContent).toBe("apples or pears");
@@ -481,36 +489,44 @@ describe("Task", () => {
 
   it("has no Docs or Pull requests section when the task has none", () => {
     renderTask(bare());
-    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual([
-      "Details", "Dependencies", "Description", "Conversation",
-    ]);
+    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Details", "Dependencies", "Conversation"]);
   });
 
 });
 
 describe("the callout", () => {
-  it("gives the failure reason in full in a red block under the heading, above the description, and not in the rail", () => {
+  /** A panel's place: in the Conversation view, under the switch, before the box of a task at work and the messages. */
+  const firstInConversation = (block: HTMLElement) => {
+    const conversation = section("Conversation");
+    expect(conversation.contains(block)).toBe(true);
+    expect(before(screen.getByRole("group", { name: "View" }), block)).toBe(true);
+    const after = conversation.querySelector("ol[aria-label=Messages]") ?? within(conversation).queryByText(/^(No messages yet\.|Nothing before the question above\.)$/);
+    expect(after !== null && before(block, after)).toBe(true);
+  };
+
+  it("gives the failure reason in full in a panel headed Failed, first in the conversation, and not in the rail", () => {
     const reason = "exited without asking\nand a second line of the reason";
     renderTask(bare({ state: "failed", failureReason: reason }));
     expect(document.querySelector("[data-field=state]")?.textContent).toBe("Failed");
     const block = document.querySelector<HTMLElement>("[data-callout=failed]")!;
-    expect(block.querySelector("[data-field=failed]")?.textContent).toBe(`Failed: ${reason}`);
-    expect(block.className).toContain("bg-state-failed-soft");
+    expect(block.querySelector("header")?.textContent).toBe("Failed5 min ago");
+    expect(block.querySelector("[data-field=failed]")?.textContent).toBe(reason);
+    expect(block.className).toContain("ask-panel ask-failed");
     expect(before(document.querySelector("header")!, block)).toBe(true);
-    expect(before(block, section("Description"))).toBe(true);
+    firstInConversation(block);
     expect(screen.getByRole("complementary", { name: "Task rail" }).textContent).not.toContain("exited without asking");
     expect(callouts()).toEqual(["failed"]);
   });
 
-  it("lifts the open question and its box under the heading, above the description, in amber, and shows it once", () => {
+  it("lifts the open question and its box into a panel headed Waiting for you, first in the conversation, in amber, and shows it once", () => {
     renderTask(detail());
     expect(callouts()).toEqual(["attention"]);
     const block = document.querySelector<HTMLElement>("[data-callout=attention]")!;
-    expect(block.className).toContain("bg-state-attention-soft");
+    expect(block.className).toBe("ask-panel");
     expect(before(document.querySelector("header")!, block)).toBe(true);
-    expect(before(block, section("Description"))).toBe(true);
+    firstInConversation(block);
     expect(block.querySelector("[data-ask='12-2'] em")?.textContent).toBe("pull request");
-    expect(block.querySelector("[data-ask='12-2'] [data-waiting]")?.textContent).toBe("Waiting for you");
+    expect(block.querySelector("header [data-waiting]")?.textContent).toBe("Waiting for you");
     const box = within(block).getByRole("form", { name: "Message to demo#12" });
     expect(box.querySelector("[data-field=hint]")?.textContent).toBe("Answers the question above");
     expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Send", "Approve", "Close task"]);
@@ -518,18 +534,21 @@ describe("the callout", () => {
     expect(screen.getAllByRole("form", { name: "Message to demo#12" })).toHaveLength(1);
   });
 
-  it("shows a paused task's line and the box that resumes it under the heading, in amber", () => {
+  it("shows a paused task's panel headed Paused by you, with the box that resumes it, first in the conversation, in amber", () => {
     renderTask(bare({ state: "attention", situation: "paused", stateSince: ago(2), conversation: [line(1, "Paused by you", ago(2))] }));
     expect(callouts()).toEqual(["paused"]);
     const block = document.querySelector<HTMLElement>("[data-callout=paused]")!;
-    expect(block.className).toContain("bg-state-attention-soft");
-    expect(block.querySelector("p")?.textContent).toBe("Paused by you2 min ago");
+    expect(block.className).toBe("ask-panel");
+    expect(block.querySelector("header")?.textContent).toBe("Paused by you2 min ago");
+    firstInConversation(block);
     const box = within(block).getByRole("form", { name: "Message to demo#12" });
     expect(box.querySelector("[data-field=hint]")?.textContent).toBe("Resumes the paused agent");
-    expect(section("Conversation").querySelector("form")).toBeNull();
+    // The only box is the panel's; attn's line stays in the conversation.
+    expect(screen.getAllByRole("form", { name: "Message to demo#12" })).toHaveLength(1);
+    expect(within(section("Conversation")).getByRole("list", { name: "Messages" }).textContent).toContain("Paused by you");
   });
 
-  it("says which tasks a held task waits for, each a link with its state, under the heading, in sky", () => {
+  it("says which tasks a held task waits for, each a link with its state, in a panel edged in Ready's colour, on either view", () => {
     renderTask(
       bare({
         state: "ready",
@@ -543,8 +562,14 @@ describe("the callout", () => {
     const block = document.querySelector<HTMLElement>("[data-callout=held]")!;
     expect(block.textContent).toBe("Held: waits for demo#3 Doing, demo#4 Backlog");
     expect(within(block).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/tasks/3", "/tasks/4"]);
-    expect(block.className).toContain("bg-state-ready-soft");
+    expect(block.className).toContain("ask-panel ask-held");
     expect(block.hasAttribute("data-dropped")).toBe(false);
+    // Nothing said yet, so the page opened on the description; the hold is under the switch, above both views.
+    expect(view("Description").getAttribute("aria-pressed")).toBe("true");
+    expect(before(screen.getByRole("group", { name: "View" }), block) && before(block, section("Description"))).toBe(true);
+    fireEvent.click(view("Conversation"));
+    expect(document.querySelectorAll("[data-callout=held]")).toHaveLength(1);
+    expect(before(block, section("Conversation"))).toBe(true);
   });
 
   it("says a Ready task waits for the hold on a limit, in a callout of its own (task 277)", () => {
@@ -552,13 +577,15 @@ describe("the callout", () => {
     expect(callouts()).toEqual(["limit-hold"]);
     const block = document.querySelector<HTMLElement>("[data-callout=limit-hold]")!;
     expect(block.querySelector("[data-field=limit-hold]")?.textContent).toBe("Held: 5-hour limit reached, resumes after 06:00");
-    expect(block.className).toContain("bg-state-ready-soft");
+    expect(block.className).toContain("ask-panel ask-held");
   });
 
   it("calls out a dropped task a held one waits for", () => {
     renderTask(bare({ state: "ready", heldBy: [{ id: 3, project: "demo", state: "dropped", title: "Three" }] }));
     const block = document.querySelector<HTMLElement>("[data-callout=held]")!;
     expect(block.hasAttribute("data-dropped")).toBe(true);
+    // The warning's sign is the panel's icon on screen, and "⚠ " is still in the text for screen readers.
+    expect(block.querySelector("header > svg")?.getAttribute("class")).toContain("lucide-triangle-alert");
     expect(block.querySelector("[data-field=held]")?.textContent).toBe("⚠ Held: waits for demo#3 Dropped");
     expect(block.textContent).toContain("will not start");
   });
@@ -603,7 +630,8 @@ describe("the conversation", () => {
     ]);
     const [answer, answered, resume, paused, urgent, theNote, context] = entries() as HTMLElement[];
     // Questions: who, which ask, its kind, on white.
-    expect(document.querySelector("[data-callout] [data-ask='12-2']")!.textContent).toContain("Agentask 12-2plan");
+    // The open one's panel heads it: who it waits for, which ask, its kind.
+    expect(document.querySelector("[data-callout] header")!.textContent).toBe("Waiting for youask 12-2plan5 min ago");
     expect(answered!.textContent).toContain("Agentask 12-1question");
     expect(answered!.className).toContain("bg-white");
     expect(answered!.querySelector("[data-waiting], [data-unanswered]")).toBeNull();
@@ -786,6 +814,8 @@ describe("the conversation", () => {
     ["attention", "paused", "Resumes the paused agent", ["Send", "Close task"]],
   ] as const)("has the box on a %s task (%s), saying what sending does", (state, situation, hint, buttons) => {
     renderTask(bare({ state, situation }));
+    // A Backlog or Ready task nothing has been said on opens on its description: the box is on the conversation's side.
+    fireEvent.click(view("Conversation"));
     const box = screen.getByRole("form", { name: "Message to demo#12" });
     expect(box.querySelector("[data-field=hint]")?.textContent).toBe(hint);
     expect(within(box).getByRole("textbox", { name: "Your message to demo#12" }).getAttribute("aria-describedby")).toBe(
@@ -856,7 +886,7 @@ describe("led work (ADR 0010, task 139)", () => {
     expect(rec.textContent).toBe("Recommendation of lead demo#9Approve it.");
     expect(before(rec, within(block).getByText("The plan."))).toBe(true);
     expect(block.querySelector("[data-waiting]")?.textContent).toBe("Waiting for you");
-    expect(section("Conversation").querySelector("[data-field=recommendation]")?.textContent).toBe("Recommendation of lead demo#9Pears, they keep.");
+    expect(section("Conversation").querySelector("ol[aria-label=Messages] [data-field=recommendation]")?.textContent).toBe("Recommendation of lead demo#9Pears, they keep.");
   });
 
   it("draws a lead waiting for its slices as Doing, says it waits for them, and that a message resumes it, with no Approve", () => {
@@ -917,53 +947,31 @@ describe("led work (ADR 0010, task 139)", () => {
 
 describe("A long description", () => {
   const LONG = Array.from({ length: 60 }, (_, i) => `Line ${i + 1}`).join("\n\n");
-  /** jsdom lays nothing out: the description's box says it is as tall as `px`. */
-  function tallAs(px: number) {
-    // jsdom defines it on Element; this one, on HTMLElement, shadows it until removed.
-    const real = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight")!;
-    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
-      configurable: true,
-      get(this: HTMLElement) {
-        return this.dataset.field === "description" ? px : (real.get!.call(this) as number);
-      },
-    });
-    onTestFinished(() => {
-      delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
-    });
-  }
-  const toggle = () => within(section("Description")).queryByRole("button", { name: /^Show (all|less)$/ });
-  const clipped = () => section("Description").querySelector("[data-field=description]")!.hasAttribute("data-clipped");
-  const fade = () => section("Description").querySelector("[data-field=fade]");
 
-  it("is clipped with a fade and Show all once the task has a conversation; Show all and Show less toggle it", () => {
-    tallAs(2000);
+  it("shows the whole text in the Description view, never clipped, with no fade and no Show all", () => {
     renderTask(detail({ description: LONG }));
-    expect(clipped()).toBe(true);
-    expect(fade()).not.toBeNull();
-    expect(toggle()?.textContent).toBe("Show all");
-    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(toggle()!);
-    expect(clipped()).toBe(false);
-    expect(fade()).toBeNull();
-    expect(toggle()?.textContent).toBe("Show less");
-    fireEvent.click(toggle()!);
-    expect(clipped()).toBe(true);
-    expect(toggle()?.textContent).toBe("Show all");
+    showDescription();
+    const text = section("Description").querySelector<HTMLElement>("[data-field=description]")!;
+    expect(text.textContent).toContain("Line 60");
+    expect(text.hasAttribute("data-clipped")).toBe(false);
+    expect(text.style.maxHeight).toBe("");
+    expect(document.querySelector("[data-field=fade]")).toBeNull();
+    expect(within(section("Description")).queryByRole("button", { name: /^Show (all|less)$/ })).toBeNull();
   });
 
-  it("is shown whole, with Show less, on a Backlog or Ready task nothing has been said on", () => {
-    tallAs(2000);
+  it("opens on Description on a Backlog or Ready task nothing has been said on", () => {
     for (const state of ["backlog", "ready"] as const) {
       // A message kept for the agent's first run is not a conversation yet.
       renderTask(bare({ state, description: LONG, conversation: [yours(1, "Mind the tests")] }));
-      expect(clipped()).toBe(false);
-      expect(toggle()?.textContent).toBe("Show less");
+      expect(view("Description").getAttribute("aria-pressed"), state).toBe("true");
+      expect(view("Conversation").getAttribute("aria-pressed"), state).toBe("false");
+      expect(section("Description").textContent).toContain("Line 60");
+      expect(screen.queryByRole("region", { name: "Conversation" })).toBeNull();
       cleanup();
     }
   });
 
-  it("is clipped in any other state, and on a Backlog task that was paused or asked", () => {
-    tallAs(2000);
+  it("opens on Conversation in any other state, and on a Backlog task that was paused or asked", () => {
     for (const task of [
       bare({ state: "doing", description: LONG }),
       bare({ state: "failed", description: LONG }),
@@ -973,22 +981,97 @@ describe("A long description", () => {
       detail({ state: "ready", situation: "notRunning", description: LONG }),
     ]) {
       renderTask(task);
-      expect(clipped()).toBe(true);
+      expect(view("Conversation").getAttribute("aria-pressed")).toBe("true");
+      expect(section("Conversation")).toBeTruthy();
+      expect(screen.queryByRole("region", { name: "Description" })).toBeNull();
       cleanup();
     }
   });
 
-  it("has no button and no fade when it is shorter than the clip", () => {
-    tallAs(72);
-    renderTask(detail({ description: "One\n\nTwo\n\nThree" }));
-    expect(toggle()).toBeNull();
-    expect(fade()).toBeNull();
-    expect(clipped()).toBe(false);
+  it("switches between the views with the two buttons, naming the conversation's count, the order and Expand all only on its side", () => {
+    renderTask(detail({ state: "done", situation: "closed" }));
+    expect(view("Conversation").textContent).toBe("Conversation 3");
+    const conversation = section("Conversation");
+    // The order and Expand all are the conversation's, inside its region, its first controls after the switch, drawn in the
+    // switch's row on a wide column (the flows measure it).
+    const order = within(conversation).getByRole("button", { name: "Newest first ↓" });
+    const expand = within(conversation).getByRole("button", { name: "Expand all" });
+    expect(order.parentElement).toBe(expand.parentElement);
+    expect(order.parentElement!.className).toContain("@lg:absolute");
+    expect(before(view("Description"), expand) && before(order, conversation.querySelector("ol")!)).toBe(true);
+    showDescription();
+    expect(view("Description").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("region", { name: "Conversation" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Newest first ↓" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Expand all" })).toBeNull();
+    fireEvent.click(view("Conversation"));
+    expect(section("Conversation")).toBeTruthy();
   });
 
-  it("has Edit in the section's heading, which shows the whole text in the box", () => {
-    tallAs(2000);
+  it("keeps the whole box across a switch: what is typed, the decisions chosen and the files attached; and the description's open form", async () => {
+    const decided = question(9, {
+      label: "12-2",
+      askKind: "plan",
+      text: "Which?",
+      decisions: [{ title: "Size", options: [{ label: "One" }, { label: "Two" }], recommended: 1 }],
+    });
+    renderTask(detail({ conversation: [decided] }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Two/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Your comment on ask 12-2" }), { target: { value: "Half an answer" } });
+    const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "shot.png", { type: "image/png" });
+    await act(async () => void fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [png] } }));
+    showDescription();
+    expect(screen.queryByRole("radio", { name: /^Two/ })).toBeNull();
+    fireEvent.click(within(section("Description")).getByRole("button", { name: "Edit description" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Description" }), { target: { value: "Half a description" } });
+    fireEvent.click(view("Conversation"));
+    expect((screen.getByRole("radio", { name: /^Two/ }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("textbox", { name: "Your comment on ask 12-2" }) as HTMLTextAreaElement).value).toBe("Half an answer");
+    expect(document.querySelector("[data-callout] [data-attachment='shot.png']")).not.toBeNull();
+    showDescription();
+    expect((screen.getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement).value).toBe("Half a description");
+  });
+
+  it("keeps the focus on the switch's button pressed, by the keyboard as by the mouse", () => {
+    renderTask(detail());
+    for (const name of ["Description", "Conversation"] as const) {
+      view(name).focus();
+      fireEvent.click(view(name));
+      expect(view(name).getAttribute("aria-pressed")).toBe("true");
+      expect(document.activeElement).toBe(view(name));
+    }
+  });
+
+  it("settles the view when the page opens and never changes it but by the switch: an entry arriving moves nothing", () => {
+    const client = new QueryClient();
+    vi.stubGlobal("fetch", async () => Response.json(PROJECTS));
+    const page = (task: TaskDetail) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <Task task={task} now={NOW} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    // A Backlog task nothing has been said on opens on its description, its form open with text typed.
+    const { rerender } = render(page(bare({ state: "backlog", description: LONG })));
+    expect(view("Description").getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(within(section("Description")).getByRole("button", { name: "Edit description" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Description" }), { target: { value: "Typed" } });
+    // Then it starts and asks: the rule would now open it on the conversation, but this page stays where it is.
+    rerender(page(bare({ state: "attention", situation: "question", description: LONG, conversation: [question(1)] })));
+    expect(view("Description").getAttribute("aria-pressed")).toBe("true");
+    expect((screen.getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement).value).toBe("Typed");
+    // And the other way: a page open on the conversation stays there.
+    cleanup();
+    const second = render(page(bare({ state: "doing", situation: "working" })));
+    fireEvent.click(view("Conversation"));
+    second.rerender(page(bare({ state: "doing", situation: "working", conversation: [note(1, "Started.", ago(1))] })));
+    expect(view("Conversation").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("has Edit at the Description view's top, which shows the whole text in the box", () => {
     renderTask(detail({ description: LONG }));
+    showDescription();
     const edit = within(section("Description")).getByRole("button", { name: "Edit description" });
     expect(edit.textContent).toBe("Edit");
     expect(edit.previousElementSibling?.tagName).toBe("H2");
@@ -997,6 +1080,7 @@ describe("A long description", () => {
     expect(within(section("Description")).queryByRole("button", { name: "Edit description" })).toBeNull();
   });
 });
+
 
 describe("the rail's actions and the details' edits", () => {
   /** The task, its POSTs recorded and answered with `answer`. */
@@ -1157,7 +1241,9 @@ describe("the rail's actions and the details' edits", () => {
       const callout = document.querySelector("[data-callout=attention]")!;
       const reason = callout.querySelector("[data-field=dismissal]")!;
       expect(reason.textContent).toBe("Approval dismissed: the head of acme/fruit#8 moved");
-      expect(before(reason, callout.querySelector("[data-message=question]")!)).toBe(true);
+      // First of the hand-back, above what it says.
+      expect(callout.getAttribute("data-message")).toBe("question");
+      expect(callout.querySelector("[data-field=question]")!.firstElementChild).toBe(reason);
       expect(document.querySelector("[data-waiting]")?.textContent).toBe("Waiting for you");
       cleanup();
       renderWithPosts(detail({ situation: "paused", conversation: [line(1, "Paused by you", ago(3))], dismissal: "closed" }));
@@ -1271,7 +1357,7 @@ describe("the rail's actions and the details' edits", () => {
     const posts = renderWithPosts(bare({ state: "attention", priority: "medium" }));
     fireEvent.click(screen.getByRole("button", { name: "Change the priority" }));
     expect(screen.getByRole("listbox", { name: "Priority" })).toBeTruthy();
-    fireEvent.mouseDown(section("Description"));
+    fireEvent.mouseDown(section("Conversation"));
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(posts).toEqual([]);
   });
@@ -1435,6 +1521,7 @@ describe("Edit description", () => {
     renderEditable(bare({ state: "doing" }), () =>
       Response.json({ error: "A task description is required" }, { status: 400 }),
     );
+    showDescription();
     fireEvent.click(screen.getByRole("button", { name: "Edit description" }));
     expect(screen.getByText("Its agent has started and keeps the description it started with.")).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox", { name: "Description" }), { target: { value: "  " } });
@@ -1445,6 +1532,8 @@ describe("Edit description", () => {
 
   it("is not offered for a closed task", () => {
     renderEditable(bare({ state: "done" }));
+    showDescription();
+    expect(section("Description").querySelector("[data-field=description]")).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Edit description" })).toBeNull();
   });
 });

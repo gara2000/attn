@@ -44,10 +44,12 @@ const expectScrollNear = async (page: Page, y: number, message?: string) =>
 /** The task page, waiting on its ask, scrolled down part of the way. */
 async function openTask(page: Page): Promise<number> {
   await page.setViewportSize({ width: 1280, height: 800 });
+  // The view is settled when the page opens: opened once the agent has asked, it opens on the conversation.
+  await expect.poll(() => daemon.sw("task", "show", String(id)), { timeout: 30_000 }).toMatch(/^Task default#\d+ · attention/);
   await page.goto(`${daemon.url}/tasks/${id}`);
   await expect(page.locator("[data-box]")).toBeVisible({ timeout: 30_000 });
-  // The long description, clipped once the task has asked, opened whole so that the page is tall.
-  await page.getByRole("region", { name: "Description" }).getByRole("button", { name: "Show all" }).click();
+  // The long description, shown whole in the Description view, so that the page is tall.
+  await page.getByRole("group", { name: "View" }).getByRole("button", { name: /^Description/ }).click();
   // No scroll anchoring: a late layout change above (the description measured again, a refresh) must not move the offset set here.
   await page.evaluate(() => { document.documentElement.style.overflowAnchor = "none"; document.body.style.overflowAnchor = "none"; });
   await page.evaluate(() => document.fonts.ready);
@@ -115,8 +117,13 @@ test("the address opens it, and a doc of no such task opens nothing", async ({ p
 });
 
 test("the docs are named beside the answer box, and what was typed there stays while one is read", async ({ page }) => {
-  await openTask(page);
+  // On the Conversation view, where the page opens once the task has asked: the box is in the open ask's panel.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // The view is settled when the page opens: opened once the agent has asked, it opens on the conversation.
+  await expect.poll(() => daemon.sw("task", "show", String(id)), { timeout: 30_000 }).toMatch(/^Task default#\d+ · attention/);
+  await page.goto(`${daemon.url}/tasks/${id}`);
   const waiting = page.locator("[data-box]");
+  await expect(waiting).toBeVisible({ timeout: 30_000 });
   await expect(waiting.locator("[data-field=docs-to-read]")).toHaveText("Docs: Plan");
   await waiting.getByRole("textbox").fill("Looks right, go ahead.");
   await waiting.getByRole("link", { name: "Plan" }).click();

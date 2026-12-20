@@ -58,39 +58,62 @@ test("on a narrow window there is one column: heading, actions, the details clos
   await expect(page.getByRole("region", { name: "Details" })).toBeVisible();
 });
 
-test("a long description on an Attention task is clipped, and its open ask is on the first screen", async ({ page }) => {
+test("an Attention task opens on Conversation, its open ask on the first screen; Description shows the long text whole, with Edit", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
+  // The view is settled when the page opens: opened once the agent has asked, it opens on the conversation.
+  await expect.poll(() => daemon.sw("task", "show", String(asked)), { timeout: 30_000 }).toMatch(/^Task default#\d+ · attention/);
   await page.goto(`${daemon.url}/tasks/${asked}`);
   await expect(page.locator(`[data-ask="${asked}-1"]`)).toBeVisible({ timeout: 30_000 });
+  const views = page.getByRole("group", { name: "View" });
+  await expect(views.getByRole("button", { name: /^Conversation/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("region", { name: "Description" })).toHaveCount(0);
+  // The open ask is the first of the Conversation view, under the switch, so on the first screen.
+  await expect(page.locator("[data-callout=attention]")).toBeInViewport();
+  // What is typed in the box stays across a switch.
+  await page.locator("[data-callout=attention]").getByRole("textbox").fill("Half an answer");
+  // By the keyboard, the focus stays on the button pressed.
+  await views.getByRole("button", { name: /^Description/ }).focus();
+  await page.keyboard.press("Enter");
+  await expect(views.getByRole("button", { name: /^Description/ })).toBeFocused();
+  await expect(views.getByRole("button", { name: /^Description/ })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Space");
+  await expect(views.getByRole("button", { name: /^Conversation/ })).toBeFocused();
+  await expect(views.getByRole("button", { name: /^Conversation/ })).toHaveAttribute("aria-pressed", "true");
+
+  await views.getByRole("button", { name: /^Description/ }).click();
   const description = page.getByRole("region", { name: "Description" });
   await expect(description.getByText("Row 1 of sixty.")).toBeInViewport();
-  await expect(description.getByText("Row 60 of sixty.")).not.toBeInViewport();
-  await expect(description.locator("[data-field=fade]")).toBeVisible();
-  // The open ask is in the callout, above the description, so on the first screen whatever the description's length.
-  await expect(page.locator("[data-callout=attention]")).toBeInViewport();
-
-  await description.getByRole("button", { name: "Show all" }).click();
+  // The whole text, never clipped: no fade, no Show all, the last row there once scrolled to.
   await expect(description.locator("[data-field=fade]")).toHaveCount(0);
+  await expect(description.getByRole("button", { name: /^Show (all|less)$/ })).toHaveCount(0);
   await description.getByText("Row 60 of sixty.").scrollIntoViewIfNeeded();
   await expect(description.getByText("Row 60 of sixty.")).toBeInViewport();
-  await description.getByRole("button", { name: "Show less" }).click();
-  await expect(description.getByRole("button", { name: "Show all" })).toBeVisible();
-  await expect(description.getByText("Row 60 of sixty.")).not.toBeInViewport();
 
-  // Edit, in the section's heading, holds the whole text.
+  // Edit, at the view's top, holds the whole text.
   await page.evaluate(() => window.scrollTo(0, 0));
   await description.getByRole("button", { name: "Edit description" }).click();
   await expect(description.getByRole("textbox", { name: "Description" })).toHaveValue(SIXTY.replaceAll("\n", "\n\n"));
+  await description.getByRole("button", { name: "Cancel" }).click();
+
+  await views.getByRole("button", { name: /^Conversation/ }).click();
+  await expect(page.locator("[data-callout=attention]").getByRole("textbox")).toHaveValue("Half an answer");
 });
 
-test("a long description on a Backlog task is shown whole, with Show less", async ({ page }) => {
+test("a Backlog task nothing has been said on opens on Description, its long text whole", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`${daemon.url}/tasks/${id}`);
+  const views = page.getByRole("group", { name: "View" });
+  await expect(views.getByRole("button", { name: /^Description/ })).toHaveAttribute("aria-pressed", "true");
   const description = page.getByRole("region", { name: "Description" });
-  await expect(description.getByRole("button", { name: "Show less" })).toBeVisible();
   await expect(description.locator("[data-field=fade]")).toHaveCount(0);
-  await description.getByRole("button", { name: "Show less" }).click();
-  await expect(description.getByRole("button", { name: "Show all" })).toBeVisible();
+  await expect(description.getByRole("button", { name: /^Show (all|less)$/ })).toHaveCount(0);
+  await expect(description.getByText("Line 120 of a long description.")).toBeAttached();
+  // Not remembered: picked, then the page opened again, it opens on Description once more.
+  await views.getByRole("button", { name: /^Conversation/ }).click();
+  await expect(page.getByRole("region", { name: "Conversation" }).getByText("No messages yet.")).toBeVisible();
+  await page.reload();
+  await expect(views.getByRole("button", { name: /^Description/ })).toHaveAttribute("aria-pressed", "true");
 });
 
 test("actions are grouped: one filled next step, closing under it, project and model edited in the details", async ({ page }) => {

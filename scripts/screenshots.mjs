@@ -227,7 +227,7 @@ async function main() {
     const held2 = create("Restyle the Task page.", "--type", "builder", "--title", "Task page in the new theme", "--depends-on", String(held));
     cli("task", "ready", String(held2));
     // The Backlog, in both projects.
-    create("Restyle the Docs screen.", "--type", "builder", "--title", "Docs in the new theme", "--priority", "lowest");
+    const backlog = create("Restyle the Docs screen.", "--type", "builder", "--title", "Docs in the new theme", "--priority", "lowest");
     create("Restyle the Settings screen.", "--type", "builder", "--title", "Settings in the new theme");
     create("A landing page for the project.", "--type", "builder", "--project", "website", "--title", "Landing page");
     create("Pick a font for the website.", "--type", "designer", "--project", "website", "--title", "Website typography", "--priority", "high");
@@ -477,6 +477,29 @@ async function main() {
       }],
       // Taken the size of the window, the page scrolled: the left column stays in view.
       ["task-scrolled", `/tasks/${plan}`, enrich(plan, 900), "window"],
+      // The right column's switch on Description: the whole text, never clipped, with Edit.
+      ["task-description", `/tasks/${plan}`, async (page) => {
+        const undo = await enrich(plan)(page);
+        const button = page.getByRole("button", { name: /^Description/ });
+        if ((await button.count()) > 0) await button.click();
+        await page.waitForTimeout(200);
+        return undo;
+      }],
+      // A Backlog task nothing has been said on, with a long description: it opens on Description.
+      ["task-backlog", `/tasks/${backlog}`, changed(backlog, (t) => {
+        t.description = LONG;
+      })],
+      // Paused by the developer: the panel "Paused by you" with its box; attn's line stays in the conversation.
+      ["task-paused", `/tasks/${paused}`, enrich(paused)],
+      // At work: the box with Send now and Pause, under the switch.
+      ["task-doing", `/tasks/${doing}`, enrich(doing)],
+      // Held by a dependency, nothing said yet: it opens on Description, the hold above it.
+      ["task-held", `/tasks/${held}`],
+      // A slice whose ask is with its lead.
+      ["task-slice", `/tasks/${question}`, changed(question, (t) => {
+        t.lead = { id: plan, project: "attn" };
+        t.withLead = { id: plan, project: "attn" };
+      })],
       ["docs", "/docs"],
       ["doc", `/docs/${docId}`],
       ["doc-new", "/docs/new"],
@@ -609,6 +632,48 @@ async function main() {
           if (seen === null) break;
           focused++;
           if (!seen.outline || seen.opacity < 1) unfocused.push(`${name}-${scheme}: "${seen.name}" ${seen.outline ? "" : "shows no focus outline"}${seen.opacity < 1 ? " is not shown while focused" : ""}`);
+          for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme} (focus on "${seen.name}"): ${low}`);
+          await page.keyboard.press("Tab");
+        }
+        await undo?.(page);
+      }
+      // The Task page's right column: the switch, the order, Expand all, Edit and what waits, measured under the pointer and walked
+      // with the keyboard from the switch, on each kind of panel and on both views.
+      const right = "article > :is(div, section) :is(a, button, textarea, input):visible";
+      for (const [name, path, open] of [
+        ["task", `/tasks/${plan}`, async () => enrich(plan)(page)],
+        ["task-paused", `/tasks/${paused}`, async () => {}],
+        ["task-doing", `/tasks/${doing}`, async () => {}],
+        ["task-failed", `/tasks/${failing}`, async () => enrich(failing)(page)],
+        ["task-held", `/tasks/${held}`, async () => {}],
+        ["task-lead", `/tasks/${plan}`, async () => leadTask(page)],
+        ["task-description", `/tasks/${plan}`, async () => page.getByRole("button", { name: /^Description/ }).click()],
+      ]) {
+        await page.goto(base + path);
+        await page.waitForLoadState("networkidle").catch(() => {});
+        const undo = await open();
+        await page.waitForTimeout(300);
+        const controls = page.locator(right);
+        for (let i = 0; i < (await controls.count()); i++) {
+          if (!(await controls.nth(i).hover({ timeout: 1500 }).then(() => true, () => false))) continue;
+          hovered++;
+          await page.waitForTimeout(150);
+          for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme} (hover on right column control ${i}): ${low}`);
+        }
+        await page.mouse.move(0, 0);
+        await page.getByRole("group", { name: "View" }).getByRole("button").first().focus();
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Tab");
+        for (let i = 0; i < 30; i++) {
+          const seen = await page.evaluate(() => {
+            const el = document.activeElement;
+            if (el === null || el.closest("article > :is(div, section)") === null || el.closest("aside, dialog") !== null) return null;
+            const style = getComputedStyle(el);
+            return { name: el.getAttribute("aria-label") ?? el.textContent.trim().slice(0, 30), outline: style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0 };
+          });
+          if (seen === null) break;
+          focused++;
+          if (!seen.outline) unfocused.push(`${name}-${scheme}: "${seen.name}" shows no focus outline`);
           for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme} (focus on "${seen.name}"): ${low}`);
           await page.keyboard.press("Tab");
         }

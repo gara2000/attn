@@ -164,6 +164,8 @@ test("a remote image in Markdown still does not load", async ({ page }) => {
   const id = create("Remote image");
   sw("task", "tell", String(id), "![remote](https://example.com/remote.png)");
   await page.goto(`${daemon.url}/tasks/${id}`);
+  // Nothing said yet, so the page opens on the description: the message kept for the agent is on the conversation's side.
+  await page.getByRole("group", { name: "View" }).getByRole("button", { name: /^Conversation/ }).click();
   const img = page.getByRole("img", { name: "remote" });
   await expect(img).toHaveAttribute("src", "https://example.com/remote.png");
   await expect.poll(() => problems.some((p) => /Content Security Policy/.test(p))).toBe(true);

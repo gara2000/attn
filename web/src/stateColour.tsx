@@ -3,23 +3,21 @@ import type { TaskState } from "./api.js";
 
 /**
  * The colour of each task state, in one place: the task page (its pill), the board
- * (icon by a lane's title and on each card), the dependency links (an icon by a state) and the
- * task page's callout (its edge and background).
+ * (icon by a lane's title and on each card) and the dependency links (an icon by a state).
  * Change a colour here and all of them follow; the colours themselves are the theme's (`--color-state-*` in
  * index.css). Class names are written out in full so Tailwind finds them.
  */
-const STATE: Record<TaskState, { name: string; pill: string; callout: string }> = {
-  backlog: { name: "Backlog", pill: "bg-state-backlog-soft text-state-backlog-ink", callout: "border-state-backlog/45 bg-state-backlog-soft/45" },
-  ready: { name: "Ready", pill: "bg-state-ready-soft text-state-ready-ink", callout: "border-state-ready/45 bg-state-ready-soft/45" },
-  doing: { name: "Doing", pill: "bg-state-doing-soft text-state-doing-ink", callout: "border-state-doing/45 bg-state-doing-soft/45" },
-  attention: { name: "Attention", pill: "bg-state-attention-soft text-state-attention-ink", callout: "border-state-attention/45 bg-state-attention-soft/45" },
-  failed: { name: "Failed", pill: "bg-state-failed-soft text-state-failed-ink", callout: "border-state-failed/45 bg-state-failed-soft/45" },
-  done: { name: "Done", pill: "bg-state-done-soft text-state-done-ink", callout: "border-state-done/45 bg-state-done-soft/45" },
-  dropped: { name: "Dropped", pill: "bg-state-dropped-soft text-state-dropped-ink line-through", callout: "border-state-dropped/45 bg-state-dropped-soft/45" },
+const STATE: Record<TaskState, { name: string; pill: string }> = {
+  backlog: { name: "Backlog", pill: "bg-state-backlog-soft text-state-backlog-ink" },
+  ready: { name: "Ready", pill: "bg-state-ready-soft text-state-ready-ink" },
+  doing: { name: "Doing", pill: "bg-state-doing-soft text-state-doing-ink" },
+  attention: { name: "Attention", pill: "bg-state-attention-soft text-state-attention-ink" },
+  failed: { name: "Failed", pill: "bg-state-failed-soft text-state-failed-ink" },
+  done: { name: "Done", pill: "bg-state-done-soft text-state-done-ink" },
+  dropped: { name: "Dropped", pill: "bg-state-dropped-soft text-state-dropped-ink line-through" },
 };
 
 export const stateName = (state: TaskState): string => STATE[state].name;
-export const stateCallout = (state: TaskState): string => STATE[state].callout;
 
 /** What a board column shows besides a task's states: the tasks merging, and the ones whose agent waits for its lead. */
 export type ColumnState = TaskState | "merging" | "withLead";
