@@ -618,6 +618,28 @@ const MIGRATIONS: string[] = [
      updated_at TEXT NOT NULL,
      CHECK ((hands_back = 'doc') = (doc_title IS NOT NULL))
    )`,
+  // The phone's pairing with a Telegram bot (ADR 0017, task 320): one row, id 1, read and
+  // written only by src/core/phone.ts; no row while nothing is set up. The chat paired (its id
+  // and first name, when), the bot's username, the pending code (6 digits, its expiry, the wrong
+  // attempts; a code voided is NULL with 5 attempts), the last update read and when, when
+  // Telegram refused the token, and the text kept while the developer picks its ask (first used
+  // by task 322). The token itself is the file telegram.token in the home, never here.
+  `CREATE TABLE phone_pairing (
+     id               INTEGER PRIMARY KEY CHECK (id = 1),
+     chat_id          INTEGER,
+     chat_name        TEXT,
+     paired_at        TEXT,
+     bot_username     TEXT,
+     code             TEXT CHECK (code IS NULL OR (length(code) = 6 AND code NOT GLOB '*[^0-9]*')),
+     code_expires_at  TEXT,
+     code_attempts    INTEGER NOT NULL DEFAULT 0 CHECK (code_attempts >= 0),
+     last_update_id   INTEGER,
+     last_update_at   TEXT,
+     token_refused_at TEXT,
+     kept_text        TEXT,
+     kept_text_at     TEXT,
+     CHECK ((chat_id IS NULL) = (paired_at IS NULL))
+   )`,
 ];
 
 /**

@@ -104,6 +104,7 @@ import {
   type PermissionLevel,
 } from "../core/index.js";
 import { env } from "../core/env.js";
+import { startTelegram, telegramTokenPath } from "./telegram.js";
 import { type DaemonInfo, ensurePageKey, pageKeyPath, isAlive, pagePortFrom, removeDaemonInfo, writeDaemonInfo } from "./control.js";
 import type { PageListener } from "./page.js";
 import { isDaemonProcess, processInfo } from "../core/processes.js";
@@ -410,6 +411,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   } catch (err) {
     pageError = (err as Error).message;
   }
+  // The phone (ADR 0017): polls Telegram while a bot's token is kept, and makes no call while none is.
+  const telegramWatch = openDatabase();
+  const telegram = startTelegram({ db, watch: telegramWatch, home, say });
   // The running agents, by task id. `busyDir` is the directory a task without a
   // worktree works in: no other such task may run there until this one ends.
   // `tell` hands a context message to the agent over its channel; `told` holds the
@@ -800,7 +804,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             agentHome: agentHomeOf(task.id),
             agentCache,
             remote,
-            hidden: [pageKeyPath(home)],
+            hidden: [pageKeyPath(home), telegramTokenPath(home)],
             store: home,
             workingDirectory: place.worktree ? worktreeRoot() : place.cwd,
           });
@@ -1973,6 +1977,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             clearTimeout(force);
           }),
         );
+        await telegram.close();
+        telegramWatch.close();
         keepAwake.close();
         browserNotices.close();
         await page?.close();

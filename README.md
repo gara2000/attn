@@ -1259,6 +1259,40 @@ Tested with Chrome and Chromium; other browsers may differ.
 - Focus: a Focus mode (Do Not Disturb) hides every banner, the browser's and Script Editor's alike.
 - The browser confirms a notification once it has handed it to macOS, not once macOS showed it: if macOS does not allow the browser, the test's line still says the tab showed it, and nothing appears, which is why the line names these checks.
 
+### Your phone, through Telegram
+
+attn can reach your phone through a Telegram bot of your own (ADR 0017).
+For now you pair the phone and receive a test message; sending asks to it comes next.
+
+What passes through Telegram: the bot's chat is a cloud chat, encrypted between each device and Telegram's servers and stored on them, readable by Telegram, not end-to-end encrypted.
+Once asks are sent there, the whole text of each ask sent, its choices, the names of its task and project, the titles of its docs and the text of each doc you read on the phone pass through and are stored on Telegram's servers, as do your answers and the pairing code.
+Attachments, the page's key or address, your settings and the bot's token are never sent.
+
+To set it up:
+
+1. On the phone, in Telegram, open @BotFather, send `/newbot`, give it a name and a username ending in `bot`, and copy the token it answers with.
+2. Open the bot's chat from BotFather's link (`t.me/<username>`) and tap **Start**; the bot answers nothing yet.
+3. On the Mac, with the daemon running (`attn start`), run `attn phone pair` and paste the token when it asks (nothing is shown as you paste).
+   It checks the token with Telegram, keeps it as `telegram.token` in attn's home, readable by you only, and prints the bot's name and a 6-digit code, valid 10 minutes, used once.
+4. Send the code to the bot from the phone (spaces are ignored).
+   The bot answers `Paired with attn on this Mac.` and the command says which chat it paired.
+5. `attn phone test` sends a test message to the phone.
+
+The commands:
+
+- `attn phone pair` needs the daemon, which alone reads what the phone sends; with none running it says so and asks nothing.
+  Ctrl-C stops the wait and leaves the code valid.
+  A wrong code sent to the bot gets no answer on Telegram: the waiting command says it, with the attempts left, and 5 wrong codes void the code.
+  Run again while a phone is paired, it pairs the chat that sends the new code and tells the old one it is no longer paired.
+- `attn phone status` says whether a bot is set up, which chat is paired and since when, the last code's state, and whether Telegram refused the token; it never prints the token.
+- `attn phone test` sends `attn: test message. Asks that wait for you arrive in this chat.` to the paired chat.
+- `attn phone remove` tells the paired chat, then forgets the token and the pairing; the daemon stops calling Telegram within about a second.
+
+Only the paired chat is listened to: any other chat gets no answer to anything, the right code while it is pending apart, and a group never pairs.
+With no token kept, the daemon makes no call to Telegram at all.
+When Telegram refuses the token (revoked in BotFather with `/revoke`), the daemon stops calling it, says so once in `daemon.log`, and `attn phone status` says it: run `attn phone remove`, then `attn phone pair` with a new token.
+The token appears in no log, not in `daemon.json`, not in the settings and in no answer of the page.
+
 ### Keeping the Mac awake
 
 While at least one agent is working, the daemon keeps the Mac from going to sleep by itself (it runs `caffeinate -i -w <daemon pid>`); with no agent working, the Mac sleeps as usual.

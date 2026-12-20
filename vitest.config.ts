@@ -34,6 +34,9 @@ export const nodeTests = {
     // The prerequisite checks of start and daemon run in every test, against the fakes: a logged-in claude and gh.
     ATTN_CLAUDE_BIN: join(import.meta.dirname, "test", "fixtures", "fake-agent.mjs"),
     ATTN_GH_BIN: join(import.meta.dirname, "test", "fixtures", "fake-gh.mjs"),
+    // No test reaches the real Telegram: port 0 never accepts a connection. A test of the phone points it at
+    // test/fixtures/fake-telegram.mjs.
+    ATTN_TELEGRAM_API: "http://127.0.0.1:0",
     ATTN_NOTIFY: "off",
     ATTN_KEEP_AWAKE: "off",
     ATTN_PORT: "0",
