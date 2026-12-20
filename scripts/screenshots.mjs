@@ -22,6 +22,7 @@ const OUT = resolve(process.argv[2] ?? join(ROOT, "screenshots"));
 const KEY = "screenshots-page-key-0123456789abcdefghijklmnopqrst";
 const WIDTH = 1440;
 const HEIGHT = 900;
+const TALL = 1700;
 
 if (!existsSync(join(ROOT, "dist", "web", "index.html"))) {
   console.error("Run npm run build first.");
@@ -337,6 +338,50 @@ async function main() {
       }
       return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
     };
+    // A task's answer changed in the browser, for pictures only; what undoes it is given back.
+    const changed = (id, change) => async (page) => {
+      await page.route((u) => u.pathname === `/api/tasks/${id}`, async (route) => {
+        const response = await route.fetch();
+        const t = await response.json();
+        change(t);
+        await route.fulfill({ response, json: t });
+      });
+      await page.reload();
+      await page.waitForLoadState("networkidle").catch(() => {});
+      await page.waitForTimeout(400);
+      return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
+    };
+    // A lead waiting for its slices with every mark, two dependencies (one on a dropped task), a doc, a PDF attached, and five slices.
+    const leadTask = changed(plan, (t) => {
+      Object.assign(t, { type: "lead", leadWaiting: true, filedBy: { id: 2, project: "attn" }, seen: 3, permissions: "full" });
+      t.slices = [
+        { id: 21, project: "attn", title: "Shell: the sidebar", state: "done", withLead: false, approved: false, held: false },
+        { id: 22, project: "attn", title: "Marks: state icons and chevrons", state: "done", withLead: false, approved: false, held: false },
+        { id: 23, project: "attn", title: "Board: sections and cards", state: "attention", withLead: true, approved: false, held: false },
+        { id: 24, project: "attn", title: "Board: the pinned bar", state: "ready", withLead: false, approved: true, held: true },
+        { id: 25, project: "attn", title: "Board: the New task dialog", state: "backlog", withLead: false, approved: false, held: false },
+      ];
+      t.dependsOn = [
+        { id: 17, project: "attn", title: "A sidebar navigation", state: "dropped" },
+        { id: 2, project: "attn", title: "Dev server port", state: "attention" },
+      ];
+      t.neededBy = [{ id: 30, project: "attn", title: "Docs in the new theme", state: "backlog" }];
+      t.conversation.push({ id: 9901, kind: "note", seenBy: null, text: "The board before the change, for comparison.", createdAt: new Date().toISOString(), attachments: [{ id: 9901, name: "board-before.pdf", kind: "application/pdf", size: 182000, missing: false }] });
+      t.pullRequests = [
+        { url: "https://github.com/gara2000/attn/pull/263", number: 263, state: "open", head: "98b7b32c0ffee", approvedHead: null, approvedAt: null, queue: null },
+        { url: "https://github.com/gara2000/attn/pull/259", number: 259, state: "merged", head: "41c0d2e", approvedHead: null, approvedAt: null, queue: null },
+        { url: "https://github.com/gara2000/attn/pull/251", number: 251, state: "closed", head: "7a1be90", approvedHead: null, approvedAt: null, queue: null },
+      ];
+    });
+    // An open pull request approved at its head, second to merge, beside a merged one.
+    const approvedTask = changed(plan, (t) => {
+      const approvedAt = new Date().toISOString();
+      t.pullRequests = [
+        { url: "https://github.com/gara2000/attn/pull/263", number: 263, state: "open", head: "98b7b32c0ffee", approvedHead: "98b7b32c0ffee", approvedAt, queue: { place: 2, wait: null, words: "2nd to merge" } },
+        { url: "https://github.com/gara2000/attn/pull/259", number: 259, state: "merged", head: "41c0d2e", approvedHead: null, approvedAt: null, queue: null },
+      ];
+    });
+    const onPill = (page) => page.getByRole("button", { name: /withdraw approval of/i });
     const screens = [
       ["board", "/"],
       ["board-marks", "/", marks],
@@ -381,10 +426,44 @@ async function main() {
         await page.waitForTimeout(200);
       }, "window"],
       ["attention", "/attention"],
-      ["task", `/tasks/${plan}`, enrich(plan)],
+      ["task", `/tasks/${plan}`, enrich(plan), "tall"],
       ["task-marks", `/tasks/${plan}`, taskMarks],
       ["task-failed", `/tasks/${failing}`, enrich(failing)],
       // The priority's list opened by a click on its value.
+      ["task-lead", `/tasks/${plan}`, leadTask, "tall"],
+      // Approved, the pill under the pointer ("Withdraw").
+      ["task-approved", `/tasks/${plan}`, async (page) => {
+        const undo = await approvedTask(page);
+        await onPill(page).hover();
+        return undo;
+      }, "tall"],
+      // The approval's toggle under the pointer.
+      ["task-hover-approve", `/tasks/${plan}`, async (page) => {
+        const undo = await enrich(plan)(page);
+        await page.getByRole("button", { name: /^Approve / }).hover();
+        return undo;
+      }, "tall"],
+      // The pill clicked: the confirmation under the pull request's row, "Keep it" focused.
+      ["task-withdraw", `/tasks/${plan}`, async (page) => {
+        const undo = await approvedTask(page);
+        // By the keyboard, as it is meant to be used: the pill pressed with Enter, the focus on Keep it.
+        await onPill(page).focus();
+        await page.keyboard.press("Enter");
+        await page.getByRole("group", { name: /^Confirm withdraw approval of/ }).waitFor();
+        return undo;
+      }, "tall"],
+      // Below 1024 px (900 wide): the heading, the actions, the details closed, then the sections, open.
+      ["task-narrow", `/tasks/${plan}`, async (page) => {
+        const undo = await enrich(plan)(page);
+        await page.setViewportSize({ width: 900, height: HEIGHT });
+        await page.reload();
+        await page.waitForLoadState("networkidle").catch(() => {});
+        await page.waitForTimeout(300);
+        return async (after) => {
+          await after.setViewportSize({ width: WIDTH, height: HEIGHT });
+          await undo(after);
+        };
+      }],
       ["task-priority", `/tasks/${plan}`, async (page) => {
         const undo = await enrich(plan)(page);
         await page.getByRole("button", { name: "Change the priority" }).click();
@@ -457,8 +536,11 @@ async function main() {
         await page.goto(base + path);
         await page.waitForLoadState("networkidle").catch(() => {});
         await page.waitForTimeout(400);
+        // "tall": the window made tall enough that the left column, which scrolls by itself when taller than the window, shows whole.
+        if (size === "tall") await page.setViewportSize({ width: WIDTH, height: TALL });
         const undo = act === undefined ? undefined : await act(page);
         await page.screenshot({ path: join(OUT, `${name}-${scheme}.png`), fullPage: size !== "window" });
+        if (size === "tall") await page.setViewportSize({ width: WIDTH, height: HEIGHT });
         for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme}: ${low}`);
         await undo?.(page);
       }
@@ -492,10 +574,17 @@ async function main() {
         ["task", `/tasks/${plan}`, async () => {}],
         ["task-failed", `/tasks/${failing}`, async () => {}],
         ["task-priority", `/tasks/${plan}`, async () => page.getByRole("button", { name: "Change the priority" }).click()],
+        ["task-lead", `/tasks/${plan}`, async () => leadTask(page)],
+        ["task-approved", `/tasks/${plan}`, async () => approvedTask(page)],
+        ["task-withdraw", `/tasks/${plan}`, async () => {
+          const undo = await approvedTask(page);
+          await onPill(page).click();
+          return undo;
+        }],
       ]) {
         await page.goto(base + path);
         await page.waitForLoadState("networkidle").catch(() => {});
-        await open();
+        const undo = await open();
         await page.waitForTimeout(300);
         const controls = page.locator("aside[aria-label='Task rail'] :is(a, button, [role=option]):visible");
         for (let i = 0; i < (await controls.count()); i++) {
@@ -523,6 +612,7 @@ async function main() {
           for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme} (focus on "${seen.name}"): ${low}`);
           await page.keyboard.press("Tab");
         }
+        await undo?.(page);
       }
       // A list opened from the keyboard: each choice reached with the arrows shows its focus.
       await page.goto(base + `/tasks/${plan}`);

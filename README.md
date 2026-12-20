@@ -666,11 +666,13 @@ The details are rows of an icon, a name and a value, those that can change first
 A list opens with the keyboard too (Enter or Space on the value), on the current choice: ↑ and ↓ move, Home and End go to the ends, Enter or Space picks, Escape or Tab close it without saving, and the focus goes back to the value; a click outside closes it.
 A refusal is shown under the details.
 The branch, directory and worktree each have a **Copy** icon, shown when the pointer or the keyboard is on its row, that puts the value on the clipboard and says "Copied".
-Under them, the tasks it depends on and those that need it (each a link, with its state; a dropped one is called out).
-The pull requests show as `owner/repo#91`, a link to the pull request that opens in a new tab, with its state as GitHub shows it: a green **Open**, purple **Merged** or red **Closed** badge with GitHub's icon.
-An open one has the button **Approve at 1a2b3c4**, and an approved one says **✓ Approved at 1a2b3c4** beside **Withdraw** (see Approving a pull request, below).
-An approved open one also says where it is in its merge queue, **2nd to merge** or **waiting for CI**, and the words change by themselves as the queue moves (see The merge queue, below).
-The docs list their title, who wrote last (the agent or you) and when, newest first; a click on a title opens the doc in a viewer over the page (see Docs in the page, below).
+Under them are the sections **Dependencies**, **Pull requests**, **Docs**, **Attachments** and **Slices**, each with a count (Slices "2/5") and a chevron: a click on its name folds it.
+They are open when the page opens, whatever the width, and are not remembered.
+**Dependencies** has the subheadings **Depends on** and **Needed by**, each task a row with its state's icon, its id, its title (struck through when Dropped) and its state's name; a dropped one is called out, and with none the section says "None yet.".
+The pull requests show as `owner/repo#91`, a row with an icon in its state's colour (a pull request, a merge or a closed one), the name as a link that opens the pull request in a new tab, and under it its state and head: **Open, head 1a2b3c4**, **Merged** or **Closed**.
+An open one has at its right the toggle **Approve** (see Approving a pull request, below); an approved one says **Open, approved at 1a2b3c4** and has the green pill **Approved**, which asks before withdrawing (below).
+An approved open one also says where it is in its merge queue, **Open, approved at 1a2b3c4, 2nd to merge** or **waiting for CI**, and the words change by themselves as the queue moves (see The merge queue, below).
+The docs are rows with a file icon, their title and who wrote last (the agent or you) and when, newest first (`you, 20 min ago`); a click on a row opens the doc in a viewer over the page (see Docs in the page, below).
 Directly under the heading, a callout says where the task stands, in the colour of its state, when there is something to say:
 
 - in Attention, the open question with the message box that answers it, marked "Waiting for you" (amber; the question is not shown a second time in the conversation)
@@ -690,7 +692,7 @@ Under the heading are the task's actions, a grid of equal buttons in two columns
 A description taller than about twelve lines can be clipped to that height, with a fade at its lower edge and **Show all** (open, the button says **Show less**); a shorter one has neither.
 It is open while the task is in Backlog or Ready and nothing has been said on it yet, and clipped once the task has a conversation (an ask, or a pause) or is in any other state; the button's choice holds while the page stays open and is not remembered.
 While the task is open, **Edit**, at the right of the Description heading (so a long description need not be scrolled), opens the whole text in a box, saved as `attn task edit --description` does; a blank one is refused and what you typed stays.
-**Add dependency**, under the dependencies, takes task names as the New task form does, with the same suggestions (without the task itself and those it already depends on), and **Remove** beside a dependency takes it off at once, without a confirmation: a Ready task held by it alone starts.
+**+ Add dependency**, under the dependencies, takes task names as the New task form does, with the same suggestions (without the task itself and those it already depends on), and the **×** at the right of a dependency's row, shown when the pointer or the keyboard is on the row, takes it off at once, without a confirmation: a Ready task held by it alone starts.
 Each changes only the tasks it names, so a dependency set meanwhile in the terminal stays; a refusal (an unknown task, itself, a circle) is shown as said.
 While the task is open, its message box is in the callout or above the conversation (below).
 
@@ -747,7 +749,7 @@ They show under the entry in the task's conversation, and under the question on 
 
 On a task's page, the left column has a section **Attachments** listing every picture and PDF of its conversation, in two parts: **Input**, what you attached, and **Output**, what the agent attached to its asks and notes.
 A part with nothing is left out, and a task with no attachment has no section.
-Each item says its name, kind and size, newest first; a picture has a small preview, and a click opens the file in a new tab.
+Each item is a row saying its name, kind and size (`PDF, 182 kB`), newest first; a picture has a small preview, and a click opens the file in a new tab.
 **Download** beside an item, and beside each attachment in the conversation, saves the file under its own name.
 A file gone from the disk is listed as missing, with no preview and no download.
 
@@ -1384,7 +1386,7 @@ On the page (task 139):
 - On a slice's page, an answer of the lead's is headed `Answered by lead default#8`, in violet, never `You`.
 - While a slice's ask is with its lead, its callout says `With its lead default#8, not with you`, and the message box's hint says `Answers the slice in its lead's place`.
 - An ask passed on shows `Recommendation of lead default#8` and the recommendation above the question, in the callout, in the conversation and on the Attention screen.
-- A lead's page lists its slices under **Slices**, each a link with its state (`with its lead`, `merging` or `held` when so), and `2 of 5 done`; the list follows the slices as they move.
+- A lead's page lists its slices under **Slices**, each a row with its state's icon and name and the chips `with its lead`, `merging` or `held` when so; the section's count says `2/5` (`2 of 5 done` to a screen reader), and the list follows the slices as they move.
 - A lead that waits for its slices shows as Doing on its page too, with a callout saying `Waits for its slices: nothing is asked of you`; its message box has no Approve, and its hint says `Resumes the lead with your message`.
 
 ### A lead follows its slices to the end
@@ -1492,8 +1494,11 @@ attn task unapprove 4          # Approval of acme/widgets#12 withdrawn.
 ```
 
 - What you approve is one commit: the head the daemon last saw on GitHub, which it records with the base branch on every check, about once a minute.
-  The command prints its short hash and the page's button shows it, **Approve at 1a2b3c4**, so you can compare it with what you reviewed.
-- On the page, the button is on the task page, beside the pull request, and **Withdraw** takes the approval back.
+  The command prints its short hash and the page's toggle names it (**Approve** beside the pull request, whose line says `Open, head 1a2b3c4`), so you can compare it with what you reviewed.
+- On the page, one click on **Approve** approves.
+  The green pill **Approved** (it reads **Withdraw** under the pointer or the keyboard) opens a confirmation under the pull request.
+  It asks "Withdraw your approval of acme/fruit#8?" and says that the task comes back to you and its agent may push again.
+  **Yes, withdraw** takes the approval back; **Keep it**, which has the focus, and Escape close the confirmation and leave it.
 - It is refused, with the reason, when no head is known yet (the daemon has not asked GitHub since the pull request was registered), when the pull request is not open, and while the task's agent is working, since it may be about to push.
 - The approval belongs to the pull request, and the task keeps its state.
   A task in Attention on a hand-back, or paused, whose open pull requests are all approved no longer waits for you: it is left out of `attn ask list`, of the Attention screen and its count, and `attn status` counts it as `approved`, not `attention`.

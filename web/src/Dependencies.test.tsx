@@ -86,7 +86,8 @@ async function open(task: TaskDetail, search = "") {
   return client;
 }
 
-const row = (name: string) => [...document.querySelectorAll("dt")].find((dt) => dt.textContent === name)?.nextElementSibling;
+/** The list under the subheading `name` ("Depends on" or "Needed by"). */
+const row = (name: string) => [...document.querySelectorAll("h3")].find((h) => h.textContent === name)?.nextElementSibling;
 const button = (name: string) => screen.getByRole("button", { name });
 const startAdding = (text: string) => {
   fireEvent.click(button("Add dependency"));
@@ -100,16 +101,29 @@ describe("a task's dependencies", () => {
     expect(icon.getAttribute("class")).toContain("text-state-done");
   });
 
+  it("shows each Remove (×) with its row's hover or keyboard focus, and none beside what needs the task", async () => {
+    await open(detail(1, { dependsOn: [ref(2, "doing")], neededBy: [ref(4, "ready")] }));
+    const remove = button("Remove the dependency on default#2");
+    expect(remove.className).toContain("reveal");
+    expect(remove.closest(".group\\/row")).not.toBeNull();
+    expect(row("Depends on")!.querySelectorAll("li")).toHaveLength(1);
+    expect(document.querySelector("[data-needed-by='4'] button")).toBeNull();
+    expect(screen.queryByText("None yet.")).toBeNull();
+  });
+
   it("lists what it depends on and what needs it, each a link with its state, keeping the board's choices", async () => {
     await open(
       detail(1, { dependsOn: [ref(2, "doing"), ref(3, "done", "demo")], neededBy: [ref(4, "ready")] }),
       "?project=demo",
     );
     expect([...row("Depends on")!.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
-      "default#2 DoingRemove",
-      "demo#3 DoneRemove",
+      "default#2Task 2Doing",
+      "demo#3Task 3Done",
     ]);
-    expect(row("Needed by")!.textContent).toBe("default#4 Ready");
+    expect(row("Needed by")!.textContent).toBe("default#4Task 4Ready");
+    // Every open dependency's row has its Remove, and what needs the task has none.
+    for (const li of row("Depends on")!.querySelectorAll("li")) expect(li.querySelector("button[aria-label^='Remove the dependency on']")).not.toBeNull();
+    expect(row("Needed by")!.querySelector("button")).toBeNull();
     expect(screen.getByRole("link", { name: "demo#3" }).getAttribute("href")).toBe("/tasks/3?project=demo");
     expect(screen.getByRole("link", { name: "default#4" }).getAttribute("href")).toBe("/tasks/4?project=demo");
   });
@@ -119,11 +133,12 @@ describe("a task's dependencies", () => {
     expect(row("Depends on")).toBeUndefined();
     expect(row("Needed by")).toBeUndefined();
     expect(button("Add dependency")).toBeTruthy();
+    expect(screen.getByText("None yet.")).toBeTruthy();
   });
 
   it.each(["done", "dropped"] as const)("can only be read on a %s task", async (state) => {
     await open(detail(1, { state, dependsOn: [ref(2, "dropped")] }));
-    expect(row("Depends on")!.textContent).toBe("default#2 Dropped");
+    expect(row("Depends on")!.textContent).toBe("default#2Task 2Dropped");
     expect(screen.queryByRole("button", { name: /dependency/ })).toBeNull();
   });
 
@@ -175,7 +190,10 @@ describe("a task's dependencies", () => {
     await open(detail(1, { dependsOn: [ref(2, "doing")] }));
     refuse = "Task 1 is already closed (done).";
     fireEvent.click(button("Remove the dependency on default#2"));
-    expect((await within(row("Depends on") as HTMLElement).findByRole("alert")).textContent).toBe(refuse);
+    const alert = await within(screen.getByRole("region", { name: "Dependencies" })).findByRole("alert");
+    expect(alert.textContent).toBe(refuse);
+    // Under the list of what failed, before anything else of the section.
+    expect(row("Depends on")!.nextElementSibling).toBe(alert);
     refuse = undefined;
     tasks[1] = detail(1);
     fireEvent.click(button("Remove the dependency on default#2"));
@@ -187,7 +205,7 @@ describe("a task's dependencies", () => {
     const client = await open(detail(1, { dependsOn: [ref(2, "doing")] }));
     tasks[1] = detail(1, { dependsOn: [ref(2, "done")] });
     void client.invalidateQueries(); // what the "changed" event does (events.test.tsx)
-    await waitFor(() => expect(row("Depends on")!.textContent).toContain("default#2 Done"));
+    await waitFor(() => expect(row("Depends on")!.textContent).toBe("default#2Task 2Done"));
   });
 
   it("carries nothing typed over to a task opened from a link, even one already read", async () => {

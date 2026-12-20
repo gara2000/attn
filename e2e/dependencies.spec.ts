@@ -46,7 +46,7 @@ test("a task created with a dependency is held until it is Done, and a dependenc
   await ready.getByRole("link", { name: "The next" }).click();
   await page.locator("[data-depends-on='1']").getByRole("link", { name: "default#1" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "default#1" })).toBeVisible();
-  await expect(page.locator("[data-needed-by='2']")).toHaveText("default#2 Ready");
+  await expect(page.locator("[data-needed-by='2']")).toHaveText("default#2The nextReady");
   await page.getByRole("button", { name: "Add dependency" }).click();
   await page.getByLabel("Depends on").fill("2");
   await page.getByRole("button", { name: "Add", exact: true }).click();
