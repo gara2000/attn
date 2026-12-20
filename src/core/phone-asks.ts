@@ -214,9 +214,9 @@ export function queueAskForPhone(db: DatabaseSync, askId: number, chat: number |
 /**
  * The next ask to send, oldest first: a row not ended and not complete whose ask still waits for
  * the developer. A row of an ask that left `listOpenAsks` before any part was sent is dropped
- * unsent. `skip` holds the rows Telegram refused this run.
+ * unsent. `skip` says which rows Telegram refused and are left alone for now.
  */
-export function nextToSend(db: DatabaseSync, skip: ReadonlySet<number> = new Set()): { row: PhoneAskRow; ask: OpenAsk; messages: string[] } | undefined {
+export function nextToSend(db: DatabaseSync, skip: (row: PhoneAskRow) => boolean = () => false): { row: PhoneAskRow; ask: OpenAsk; messages: string[] } | undefined {
   const rows = (db.prepare("SELECT * FROM phone_asks WHERE sent_at IS NULL AND ended IS NULL ORDER BY chosen_at, id").all() as Record<string, unknown>[]).map(toRow);
   if (rows.length === 0) return undefined;
   const open = new Map(listOpenAsks(db).map((a) => [a.id, a]));
@@ -227,7 +227,7 @@ export function nextToSend(db: DatabaseSync, skip: ReadonlySet<number> = new Set
       if (row.telegramIds.length === 0) db.prepare("DELETE FROM phone_asks WHERE id = ?").run(row.id);
       continue;
     }
-    if (skip.has(row.id)) continue;
+    if (skip(row)) continue;
     const messages = messagesOfAsk(db, ask);
     // Every part is recorded already (the ask's text got shorter meanwhile): it is sent.
     if (row.telegramIds.length >= messages.length) {
@@ -270,7 +270,18 @@ export interface PhoneMark extends PhoneEdit {
   reason: PhoneEnded;
 }
 
-/** How a task's ask that is no longer the developer's ended. */
+/** Whether a row is still there, not ended, and at part `index` (any part when not given): what the sender checks again after each wait. */
+export function rowStillAt(db: DatabaseSync, rowId: number, chatId: number, index?: number): boolean {
+  const r = db.prepare("SELECT telegram_message_ids, chat_id FROM phone_asks WHERE id = ? AND ended IS NULL").get(rowId) as { telegram_message_ids: string; chat_id: number } | undefined;
+  if (r === undefined || Number(r.chat_id) !== chatId) return false;
+  return index === undefined || (JSON.parse(r.telegram_message_ids) as number[]).length === index;
+}
+
+/**
+ * Why a task's ask is no longer the developer's, for the line under its message. It reads the
+ * entries and the task's state only to word that line; who an ask is with is `listOpenAsks`'s and
+ * `waitsForLead`'s alone, and decides nothing here but which line is printed.
+ */
 function reasonOf(db: DatabaseSync, ask: OpenAsk): PhoneEnded {
   if (db.prepare("SELECT 1 FROM messages WHERE answers = ?").get(ask.id) !== undefined) return "elsewhere";
   const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(ask.taskId) as { state: string };

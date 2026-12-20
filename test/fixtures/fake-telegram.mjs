@@ -14,6 +14,7 @@
 //   fake.loseNextAnswer()        the next sendMessage is accepted and recorded but never answered (the connection is cut):
 //                                the window between Telegram's answer and the daemon's record
 //   fake.delayNextAnswer(ms)     the next sendMessage is accepted and recorded at once but answered after `ms`
+//   fake.holdSend(n)             the n-th sendMessage accepted (counting from 1) is recorded but answered only when fake.release() is called
 //   fake.refuseMethod(name, status?)  that method alone answers 400 (or `status`) from now on; fake.allowMethod(name) undoes it
 //   fake.sendTimes               the time (ms) of each sendMessage accepted, for the spacing
 //   fake.requests                every request: { token, method, params }
@@ -53,6 +54,14 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
     commands: new Map(),
     lose: 0,
     delays: [],
+    holdAt: undefined,
+    held: undefined,
+    holdSend(n) {
+      fake.holdAt = n;
+    },
+    release() {
+      fake.held?.();
+    },
     refused: new Map(),
     sendTimes: [],
     delayNextAnswer(ms) {
@@ -128,6 +137,11 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
       fake.sent.push({ token, chat_id: params.chat_id, text });
       fake.messages.push({ token, chat_id: params.chat_id, text, message_id, parse_mode: params.parse_mode });
       fake.sendTimes.push(Date.now());
+      if (fake.holdAt === fake.messages.length) {
+        fake.holdAt = undefined;
+        await new Promise((r) => (fake.held = r));
+        fake.held = undefined;
+      }
       const delay = fake.delays.shift();
       if (delay) await new Promise((r) => setTimeout(r, delay));
       if (fake.lose > 0) {

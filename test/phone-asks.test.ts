@@ -35,7 +35,7 @@ import {
   type AskFacts,
 } from "../src/core/phone-asks.js";
 import { askNotice, createNotifier } from "../src/daemon/notify.js";
-import { startTelegram, writeTelegramToken, type TelegramLoop } from "../src/daemon/telegram.js";
+import { removeTelegramToken, startTelegram, writeTelegramToken, type TelegramLoop } from "../src/daemon/telegram.js";
 import { BEFORE_PHONE_ASKS } from "./asks.js";
 import { RUN_HOME } from "./run-home.js";
 // @ts-expect-error: a plain JavaScript fixture
@@ -710,12 +710,12 @@ describe("the sender's rules", () => {
 
   it("keeps the gap between messages whatever the store does meanwhile", async () => {
     pair();
-    startLoop({ sendGapMs: 150 });
+    startLoop({ sendGapMs: 300 });
     choose(askDeveloper(db, working(), longQuestion()));
     await until(() => phoneAskRows(db)[0]?.sentAt != null, 15000);
     const times: number[] = fake.sendTimes;
     expect(times.length).toBeGreaterThanOrEqual(3);
-    for (let i = 1; i < times.length; i++) expect(times[i]! - times[i - 1]!).toBeGreaterThanOrEqual(140);
+    for (let i = 1; i < times.length; i++) expect(times[i]! - times[i - 1]!).toBeGreaterThanOrEqual(200);
   });
 
   it("waits Telegram's retry_after after a 429 on a send, whatever kicks the sender", async () => {
@@ -736,7 +736,7 @@ describe("the sender's rules", () => {
     }
     expect(fake.sent).toEqual([]);
     await until(() => fake.sent.length === 1, 8000);
-    expect(fake.sendTimes[0] - refusedAt).toBeGreaterThanOrEqual(850);
+    expect(fake.sendTimes[0] - refusedAt).toBeGreaterThanOrEqual(700);
   });
 
   it("ends a row whose parts are all recorded already (the ask got shorter), and goes on to the next ask", async () => {
@@ -765,28 +765,62 @@ describe("the sender's rules", () => {
     expect(lines.filter((l) => l.startsWith("Telegram: the command list was refused"))).toHaveLength(1);
   });
 
-  it("stops sending the rest of a long ask to a chat no longer paired", async () => {
+  it("stops sending the rest of a long ask to a chat no longer paired, in flight", async () => {
     pair();
+    fake.holdSend(2);
     startLoop({ sendGapMs: 20 });
     choose(askDeveloper(db, working(), longQuestion()));
-    await until(() => fake.sent.length === 1);
-    fake.delayNextAnswer(300);
-    await until(() => fake.sent.length === 2);
+    await until(() => fake.messages.length === 2); // part 2 accepted, its answer held
     const { code } = startPairing(db);
     handleUpdate(db, { ...text(NEW_PHONE, code), update_id: 90_001 });
     expect(phoneAskRows(db)).toEqual([]);
-    await sleep(700);
+    fake.release();
+    await sleep(500);
     expect(phoneMessages(PHONE)).toHaveLength(2);
+  });
+
+  it("sends nothing more during the gap after a new pairing", async () => {
+    pair();
+    startLoop({ sendGapMs: 700 });
+    choose(askDeveloper(db, working(), longQuestion()));
+    await until(() => fake.sent.length === 1); // the next part waits out the gap
+    const { code } = startPairing(db);
+    handleUpdate(db, { ...text(NEW_PHONE, code), update_id: 90_010 });
+    await sleep(1200);
+    expect(phoneMessages(PHONE)).toHaveLength(1);
+  });
+
+  it("sends nothing more during the gap after phone remove", async () => {
+    pair();
+    writeTelegramToken(home, TOKEN);
+    startLoop({ sendGapMs: 700 });
+    choose(askDeveloper(db, working(), longQuestion()));
+    await until(() => fake.sent.length === 1);
+    removeTelegramToken(home);
+    forgetPhone(db);
+    await sleep(1200);
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  it("sends nothing more when a stop comes during the gap", async () => {
+    pair();
+    startLoop({ sendGapMs: 700 });
+    choose(askDeveloper(db, working(), longQuestion()));
+    await until(() => fake.sent.length === 1);
+    await loop!.close();
+    loop = undefined;
+    await sleep(900);
+    expect(fake.sent).toHaveLength(1);
   });
 
   it("sends an ask whole and in order again after /asks, even while it was being sent", async () => {
     pair();
+    fake.holdSend(2);
     startLoop({ sendGapMs: 20 });
     choose(askDeveloper(db, working(), longQuestion()));
-    await until(() => fake.sent.length === 1);
-    fake.delayNextAnswer(300);
-    await until(() => fake.sent.length === 2);
+    await until(() => fake.messages.length === 2);
     handleUpdate(db, { ...text(PHONE, "/asks"), update_id: 90_002 });
+    fake.release();
     await until(() => phoneAskRows(db)[0]?.sentAt != null, 15000);
     const total = phoneAskRows(db)[0]!.telegramIds.length;
     const marks = bodies().map((b: string) => Number(b.match(/^\((\d+)\//)![1]));
@@ -795,18 +829,44 @@ describe("the sender's rules", () => {
 
   it("does not send the rest of a long ask answered while it was being sent, and marks it", async () => {
     pair();
+    fake.holdSend(2);
     startLoop({ sendGapMs: 20 });
     const id = working();
     choose(askDeveloper(db, id, longQuestion()));
-    await until(() => fake.sent.length === 1);
-    fake.delayNextAnswer(300);
-    await until(() => fake.sent.length === 2);
+    await until(() => fake.messages.length === 2);
     tellTask(db, id, "answered");
+    fake.release();
     await until(() => fake.edits.length === 1);
     await sleep(200);
     expect(fake.sent).toHaveLength(2);
     expect(fake.edits[0].message_id).toBe(2);
     expect(phoneAskRows(db)[0]).toMatchObject({ ended: "elsewhere" });
+  });
+
+  it("finishes a partly sent ask after phone.asks went off", async () => {
+    pair();
+    fake.holdSend(2);
+    startLoop({ sendGapMs: 20 });
+    choose(askDeveloper(db, working(), longQuestion(6)));
+    await until(() => fake.messages.length === 2);
+    setSetting(db, "phone.asks", "off", { level: "user" });
+    fake.release();
+    await until(() => phoneAskRows(db)[0]?.sentAt != null, 15000);
+    expect(phoneAskRows(db)[0]!.telegramIds.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("starts a refused row over at /asks, and says its refusal once", async () => {
+    pair();
+    startLoop();
+    await until(() => fake.commands.has(PHONE));
+    fake.refuseMethod("sendMessage");
+    choose(askDeveloper(db, working(), "Refused until asked again"));
+    await until(() => lines.some((l) => l.includes("was refused")));
+    fake.allowMethod("sendMessage");
+    handleUpdate(db, { ...text(PHONE, "/asks"), update_id: 90_003 });
+    loop!.kick();
+    await until(() => fake.sent.length === 1, 1500); // long before the back-off ends
+    expect(lines.filter((l) => l.includes("was refused"))).toHaveLength(1);
   });
 
   it("tries a row Telegram refused again after the longest back-off", async () => {

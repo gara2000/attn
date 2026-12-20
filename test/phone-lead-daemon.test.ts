@@ -80,5 +80,8 @@ describe("the phone and a lead's slice, with the daemon", () => {
     expect(fake.sent[0].text).toBe(
       "<b>📋 Plan to approve, passed on by its lead default#1 · default#2 Add a tag</b>\nIts lead recommends: Approve; it is small.\n\nThe plan adds a table.",
     );
+    // Once: the lead's later runs and the store's changes send it no more.
+    await new Promise((r) => setTimeout(r, 700));
+    expect(fake.sent).toHaveLength(1);
   });
 });
