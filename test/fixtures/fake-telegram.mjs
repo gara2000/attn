@@ -1,0 +1,109 @@
+// A stand-in for Telegram's Bot API in tests (ADR 0017), as fake-gh.mjs is for `gh`: a local HTTP
+// server, reached through ATTN_TELEGRAM_API, answering under /bot<token>/ the methods attn calls
+// (slice 320: getMe, getUpdates, sendMessage; later slices add theirs). It follows the design
+// where Telegram's behaviour is not verified (doc 308, F12): an unknown or revoked token gets 401.
+//
+//   const fake = await startFakeTelegram({ tokens: { [TOKEN]: "attn_test_bot" } });
+//   fake.url                     the address to give ATTN_TELEGRAM_API
+//   fake.push(message)           queues an update (its update_id is given), as a phone sending it
+//   fake.sent                    every sendMessage accepted: { token, chat_id, text }
+//   fake.requests                every request: { token, method, params }
+//   fake.revoke(token)           the token is refused from now on (401), as BotFather's /revoke
+//   fake.mode = "429" | "409" | "silent" | "500" | undefined
+//                                the next calls answer 429 (retry_after: fake.retryAfter, default 1),
+//                                409, 500, or not at all, until it is set back to undefined
+//   fake.close()
+// This side door is JavaScript of the test's own process, never the Bot API.
+import { createServer } from "node:http";
+
+/** The longest text sendMessage takes (F6). */
+const MAX_TEXT = 4096;
+
+export async function startFakeTelegram({ tokens = {} } = {}) {
+  const bots = new Map(Object.entries(tokens));
+  const queue = [];
+  const waiting = new Set();
+  let nextId = 1000;
+  const fake = {
+    url: "",
+    sent: [],
+    requests: [],
+    mode: undefined,
+    retryAfter: 1,
+    push(message) {
+      queue.push({ update_id: nextId++, message: { message_id: nextId, date: Math.floor(Date.now() / 1000), ...message } });
+      for (const w of [...waiting]) w();
+    },
+    pushUpdate(update) {
+      queue.push({ update_id: nextId++, ...update });
+      for (const w of [...waiting]) w();
+    },
+    revoke(token) {
+      bots.delete(token);
+    },
+    pending() {
+      return queue.length;
+    },
+    async close() {
+      for (const w of [...waiting]) w(true);
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    let params = {};
+    try {
+      params = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+    } catch {
+      params = {};
+    }
+    const match = /^\/bot([^/]+)\/(\w+)$/.exec(req.url ?? "");
+    const answer = (status, body) => {
+      if (res.destroyed) return;
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+    if (!match) return answer(404, { ok: false, error_code: 404, description: "Not Found" });
+    const [, token, method] = match;
+    fake.requests.push({ token, method, params });
+    if (fake.mode === "silent") return; // never answers; the caller's time limit ends it
+    if (fake.mode === "429") return answer(429, { ok: false, error_code: 429, description: `Too Many Requests: retry after ${fake.retryAfter}`, parameters: { retry_after: fake.retryAfter } });
+    if (fake.mode === "409") return answer(409, { ok: false, error_code: 409, description: "Conflict: terminated by other getUpdates request" });
+    if (fake.mode === "500") return answer(500, { ok: false, error_code: 500, description: "Internal Server Error" });
+    const username = bots.get(token);
+    if (username === undefined) return answer(401, { ok: false, error_code: 401, description: "Unauthorized" });
+    if (method === "getMe") return answer(200, { ok: true, result: { id: 42, is_bot: true, first_name: "attn", username } });
+    if (method === "sendMessage") {
+      const text = String(params.text ?? "");
+      if (text.length === 0 || text.length > MAX_TEXT) return answer(400, { ok: false, error_code: 400, description: "Bad Request: message text is empty or too long" });
+      fake.sent.push({ token, chat_id: params.chat_id, text });
+      return answer(200, { ok: true, result: { message_id: fake.sent.length, chat: { id: params.chat_id }, text } });
+    }
+    if (method === "getUpdates") {
+      const offset = typeof params.offset === "number" ? params.offset : undefined;
+      // Updates below the offset are confirmed and forgotten (F4).
+      if (offset !== undefined) while (queue.length && queue[0].update_id < offset) queue.shift();
+      if (queue.length || !params.timeout) return answer(200, { ok: true, result: [...queue] });
+      const wait = new Promise((resolve) => {
+        const done = (closing) => {
+          waiting.delete(done);
+          clearTimeout(timer);
+          resolve(closing);
+        };
+        const timer = setTimeout(() => done(false), Number(params.timeout) * 1000);
+        waiting.add(done);
+        res.on("close", () => done(true));
+      });
+      const closing = await wait;
+      if (closing) return res.destroy();
+      return answer(200, { ok: true, result: [...queue] });
+    }
+    return answer(404, { ok: false, error_code: 404, description: "Not Found: method not found" });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  fake.url = `http://127.0.0.1:${server.address().port}`;
+  return fake;
+}

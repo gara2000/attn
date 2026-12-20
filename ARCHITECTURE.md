@@ -85,6 +85,8 @@ Core owns:
   `askDeveloper` and `addNote` take an agent's the same way (task 246), its refusals worded for a tool call (`checkAttachments(files, "agent")`), and the files written removed when the entry is refused.
   A file can be missing behind its row: every reader survives it.
 - The guards on the schema (`openDatabase`): a store of a newer schema than the build knows is refused before anything is written (`NewerStoreError`), and no schema step is applied while a daemon runs on the store (`SchemaStepRefusedError`), which the core learns from the store's `daemon.json` (`runningDaemon`).
+- The phone's pairing with a Telegram bot (`src/core/phone.ts`, ADR 0017): the one-row table `phone_pairing` (the chat paired, the bot's username, the pending code and its wrong attempts, the last update read, when the token was refused, the text kept for decision 8), the one-time code and its rules, what an incoming update means (`handleUpdate`, which returns the replies to send), and the texts the bot and the `attn phone` commands say.
+  It makes no network call.
 - The one reading of the system's table of processes (`processInfo` in `src/core/processes.ts`: a process's owner, start time and command line, from `/proc` on Linux and the kernel's `sysctl` through the system's perl on macOS, never the setuid `ps`, which a confined agent's sandbox refuses).
   Also whether the process holding the pid of a `daemon.json` or `daemon.pid` can be the daemon that wrote it (`isDaemonProcess`: this user's, and started no later than the file says), which every reading of either file asks.
 
@@ -99,6 +101,8 @@ The CLI owns:
 - `stats`, which prints where closed tasks' time went.
 - `usage`, which prints the limits of the Claude subscription as the agents last reported them.
   It also says the hold on a limit, as `status` does, and `usage --lift` lifts it.
+- `phone pair|status|test|remove` (`src/phone-command.ts`): the token asked on the input with echo off, checked with Telegram and kept as `telegram.token` in the home; the code printed and the wait for it, reading the pairing row each second.
+  `pair` needs the daemon, the only reader of the code the phone sends; the other three work without it.
 
 ### Daemon
 
@@ -122,6 +126,9 @@ The daemon owns:
   It runs beside the one-at-a-time starts, counted as an agent, and the worktree is recorded only once it has succeeded.
   A failure removes the worktree and its new branch and fails the task forgetting its session, so a retry makes a new worktree and runs the command again as a first start; stopped with the daemon, the task is interrupted the same way.
 - Its entry in the user's list of running daemons (`src/daemon/registry.ts`: one file per daemon, outside every store, in `~/.local/state/attn/daemons`).
+- The calls to Telegram's Bot API (`src/daemon/telegram.ts`, ADR 0017), and nothing else calls it: the token's file, `fetch` with time limits, Telegram's errors turned into kinds with the token kept out of every text, and the loop that long-polls `getUpdates` while a token is kept, acts on each update through the core and sends its replies.
+  The loop watches the store's `PRAGMA data_version` on a connection of its own and reads the token's file again at each change, so `phone remove` stops its calls within about a second; with no token kept it makes no call.
+  The token's file is named in the confined runs' hidden list beside `page.key`.
 - The polling loop.
 - The agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`.
 - The hold at a limit of the Claude subscription (task 277): a run that ends on it (`TurnResult.limit`) records a hold through the core and puts its task back to Ready instead of failing it; the hold's notification (event `hold`) is sent once, when it begins.
@@ -283,6 +290,9 @@ Its screens:
 - `Daemon → notifier program` depends on that: with no `notify.command`, `osascript` runs only when no tab is connected or the one given the notification did not acknowledge it within 5 seconds; a `notify.command` runs whatever a tab does.
 - `Daemon → sh` (a repository's worktree set-up command, the developer's text from the settings, run unconfined with the developer's permissions in each new worktree, through `src/daemon/setup.ts`)
 - `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`)
+- `Daemon → Telegram's Bot API` (HTTPS to `api.telegram.org` or `ATTN_TELEGRAM_API`, through `src/daemon/telegram.ts`, only while a bot's token is kept: `getUpdates` long-polled for what the phone sends, `sendMessage` for the bot's replies; outbound only, nothing listens for the outside)
+- `Telegram → Daemon` (the phone's messages, read by that long poll, never pushed: no webhook)
+- `CLI → Telegram's Bot API` (`attn phone pair` checks the token with `getMe`, `phone test` sends the test message, `phone remove` tells the chat; through `src/daemon/telegram.ts` too)
 - `Daemon → ssh, npm, uv, go` (read at a confined launch for the settings, through `src/daemon/confinement.ts`)
 - `Core → ~/.claude.json` (its user-scope MCP servers, read only, through `src/core/claude-servers.ts`, when an entry of `permissions.mcp-servers` is set and at each confined launch)
 - `CLI → daemon process`:

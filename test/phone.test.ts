@@ -1,0 +1,571 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { spawn, type ChildProcess } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { openDatabase } from "../src/core/index.js";
+import {
+  CODE_VOIDED,
+  codeState,
+  handleUpdate,
+  NO_DAEMON_FOR_PAIR,
+  NO_PHONE_PAIRED,
+  NOTHING_SET_UP,
+  PAIRED_TEXT,
+  phonePairing,
+  phoneStatusLines,
+  recordBot,
+  recordTokenRefused,
+  REMOVED_TEXT,
+  startPairing,
+  TEST_TEXT,
+  TOKEN_REFUSED_LOG,
+  TOKEN_WRONG,
+  UNPAIRED_TEXT,
+  WRONG_CODE_TEXT,
+  forgetPhone,
+  type TelegramUpdate,
+} from "../src/core/phone.js";
+import { getMe, hideToken, readTelegramToken, sendMessage, startTelegram, TelegramError, telegramTokenPath, writeTelegramToken } from "../src/daemon/telegram.js";
+import { BEFORE_PHONE_PAIRING } from "./asks.js";
+import { RUN_HOME } from "./run-home.js";
+// @ts-expect-error: a plain JavaScript fixture
+import { startFakeTelegram } from "./fixtures/fake-telegram.mjs";
+
+// The phone's pairing with a Telegram bot (ADR 0017, task 320), against the fake Telegram only.
+// An obviously fake token: no test holds a real one.
+const TOKEN = "123456:FAKE-test-token_not-real";
+const OTHER_TOKEN = "654321:ANOTHER-fake-token_not-real";
+const BOT = "attn_test_bot";
+const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
+// Times are printed in local time: the tests read them in UTC.
+process.env.TZ = "UTC";
+
+type Fake = Awaited<ReturnType<typeof startFakeTelegram>>;
+
+let home: string;
+let db: DatabaseSync;
+let fake: Fake | undefined;
+const savedApi = process.env.ATTN_TELEGRAM_API;
+
+beforeEach(() => {
+  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-phone-")));
+  process.env.ATTN_HOME = home;
+  db = openDatabase();
+});
+afterEach(async () => {
+  db.close();
+  await fake?.close();
+  fake = undefined;
+  process.env.ATTN_HOME = RUN_HOME;
+  process.env.ATTN_TELEGRAM_API = savedApi;
+  rmSync(home, { recursive: true, force: true });
+});
+
+let nextUpdate = 1;
+const text = (chatId: number, body: string, type = "private", firstName = "Firas"): TelegramUpdate => ({
+  update_id: nextUpdate++,
+  message: { chat: { id: chatId, type, first_name: firstName }, text: body },
+});
+const PHONE = 111;
+const STRANGER = 222;
+const NEW_PHONE = 333;
+const T0 = new Date("2026-12-19T15:33:00Z");
+const later = (minutes: number) => new Date(T0.getTime() + minutes * 60_000);
+
+function pairedAt(chatId: number, at = T0): void {
+  recordBot(db, BOT);
+  const { code } = startPairing(db, at);
+  handleUpdate(db, text(chatId, code), at);
+}
+
+describe("the store", () => {
+  it("adds the table phone_pairing as schema step 50, with every column of the design", () => {
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 50 });
+    const columns = (db.prepare("PRAGMA table_info(phone_pairing)").all() as { name: string }[]).map((c) => c.name);
+    expect(columns).toEqual([
+      "id",
+      "chat_id",
+      "chat_name",
+      "paired_at",
+      "bot_username",
+      "code",
+      "code_expires_at",
+      "code_attempts",
+      "last_update_id",
+      "last_update_at",
+      "token_refused_at",
+      "kept_text",
+      "kept_text_at",
+    ]);
+  });
+
+  it("upgrades a store of step 49, and holds one row at most", () => {
+    db.exec(BEFORE_PHONE_PAIRING);
+    db.close();
+    db = openDatabase();
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 50 });
+    expect(phonePairing(db)).toBeUndefined();
+    recordBot(db, BOT);
+    recordBot(db, "other_bot");
+    expect(phonePairing(db)!.botUsername).toBe("other_bot");
+    expect(() => db.prepare("INSERT INTO phone_pairing (id) VALUES (2)").run()).toThrow();
+  });
+});
+
+describe("pairing's rules", () => {
+  it("makes a 6-digit code, valid 10 minutes", () => {
+    recordBot(db, BOT);
+    const { code, expiresAt } = startPairing(db, T0);
+    expect(code).toMatch(/^\d{6}$/);
+    expect(expiresAt).toBe(later(10).toISOString());
+    expect(codeState(phonePairing(db)!, later(9))).toEqual({ kind: "waiting", expiresAt, attempts: 0 });
+    expect(codeState(phonePairing(db)!, later(10))).toEqual({ kind: "expired", expiresAt });
+  });
+
+  it("pairs the private chat that sends the right code, spaces ignored, and the code is used once", () => {
+    recordBot(db, BOT);
+    const { code } = startPairing(db, T0);
+    const effect = handleUpdate(db, text(PHONE, `${code.slice(0, 3)} ${code.slice(3)}`), later(1));
+    expect(effect.replies).toEqual([{ chatId: PHONE, text: PAIRED_TEXT }]);
+    expect(effect.replies[0]!.text).not.toMatch(/\//); // names no command
+    const row = phonePairing(db)!;
+    expect(row).toMatchObject({ chatId: PHONE, chatName: "Firas", pairedAt: later(1).toISOString(), code: null, codeAttempts: 0 });
+    // Sent again, from another chat: nothing (no code pending).
+    expect(handleUpdate(db, text(STRANGER, code), later(2))).toEqual({ replies: [], log: [] });
+    expect(phonePairing(db)!.chatId).toBe(PHONE);
+  });
+
+  it("never pairs a group or a channel, even with the right code, and answers it nothing", () => {
+    recordBot(db, BOT);
+    const { code } = startPairing(db, T0);
+    expect(handleUpdate(db, text(STRANGER, code, "group"), later(1)).replies).toEqual([]);
+    expect(handleUpdate(db, text(STRANGER, code, "supergroup"), later(1)).replies).toEqual([]);
+    expect(handleUpdate(db, text(STRANGER, code, "channel"), later(1)).replies).toEqual([]);
+    expect(phonePairing(db)).toMatchObject({ chatId: null, code, codeAttempts: 0 });
+  });
+
+  it("answers a chat that is not paired nothing: a wrong code counts, unanswered, and 5 from any chats void the code", () => {
+    recordBot(db, BOT);
+    const { code } = startPairing(db, T0);
+    const wrong = code === "000000" ? "111111" : "000000";
+    for (let i = 1; i <= 4; i++) {
+      expect(handleUpdate(db, text(STRANGER + i, wrong), later(1)).replies).toEqual([]);
+      expect(phonePairing(db)!.codeAttempts).toBe(i);
+    }
+    expect(codeState(phonePairing(db)!, later(1)).kind).toBe("waiting");
+    handleUpdate(db, text(STRANGER, wrong), later(1));
+    expect(codeState(phonePairing(db)!, later(1))).toEqual({ kind: "voided" });
+    // Void: the right code no longer pairs.
+    expect(handleUpdate(db, text(PHONE, code), later(2)).replies).toEqual([]);
+    expect(phonePairing(db)!.chatId).toBeNull();
+    // Anything else from a chat not paired: nothing.
+    for (const body of ["/start", "hello", "123456"]) expect(handleUpdate(db, text(STRANGER, body), later(3)).replies).toEqual([]);
+  });
+
+  it("takes a 6-digit text from the paired chat as an attempt while a code is pending, and answers a wrong one there", () => {
+    pairedAt(PHONE);
+    // No code pending: a code-shaped text and any other text get nothing under this slice.
+    expect(handleUpdate(db, text(PHONE, "123456"), later(1)).replies).toEqual([]);
+    expect(handleUpdate(db, text(PHONE, "hello"), later(1)).replies).toEqual([]);
+    const { code } = startPairing(db, later(2));
+    const wrong = code === "000000" ? "111111" : "000000";
+    expect(handleUpdate(db, text(PHONE, wrong), later(3)).replies).toEqual([{ chatId: PHONE, text: WRONG_CODE_TEXT }]);
+    expect(phonePairing(db)!.codeAttempts).toBe(1);
+    expect(handleUpdate(db, text(PHONE, "hello"), later(3)).replies).toEqual([]);
+  });
+
+  it("pairing again keeps the old chat until the new code is sent, then binds the new chat and tells the old one", () => {
+    pairedAt(PHONE);
+    const { code } = startPairing(db, later(5));
+    expect(phonePairing(db)!.chatId).toBe(PHONE);
+    const effect = handleUpdate(db, text(NEW_PHONE, code, "private", "Nour"), later(6));
+    expect(effect.replies).toEqual([
+      { chatId: NEW_PHONE, text: PAIRED_TEXT },
+      { chatId: PHONE, text: UNPAIRED_TEXT },
+    ]);
+    expect(phonePairing(db)).toMatchObject({ chatId: NEW_PHONE, chatName: "Nour" });
+  });
+
+  it("the same chat pairing again gets a new paired_at, which is how phone pair sees it", () => {
+    pairedAt(PHONE);
+    const before = phonePairing(db)!.pairedAt;
+    const { code } = startPairing(db, later(5));
+    expect(handleUpdate(db, text(PHONE, code), later(6)).replies).toEqual([{ chatId: PHONE, text: PAIRED_TEXT }]);
+    expect(phonePairing(db)!.pairedAt).not.toBe(before);
+  });
+
+  it("acts on an update once: one at or below the last read is skipped, unless the last read is not trusted", () => {
+    recordBot(db, BOT);
+    const { code } = startPairing(db, T0);
+    const wrong = text(STRANGER, code === "000000" ? "111111" : "000000");
+    handleUpdate(db, wrong, later(1));
+    handleUpdate(db, wrong, later(1));
+    expect(phonePairing(db)).toMatchObject({ codeAttempts: 1, lastUpdateId: wrong.update_id, lastUpdateAt: later(1).toISOString() });
+    handleUpdate(db, wrong, later(1), false);
+    expect(phonePairing(db)!.codeAttempts).toBe(2);
+  });
+
+  it("writes nothing when the row is gone (phone remove meanwhile)", () => {
+    recordBot(db, BOT);
+    const { code } = startPairing(db, T0);
+    forgetPhone(db);
+    expect(handleUpdate(db, text(PHONE, code), later(1))).toEqual({ replies: [], log: [] });
+    expect(phonePairing(db)).toBeUndefined();
+  });
+
+  it("an expired code pairs nothing", () => {
+    recordBot(db, BOT);
+    const { code } = startPairing(db, T0);
+    expect(handleUpdate(db, text(PHONE, code), later(11)).replies).toEqual([]);
+    expect(phonePairing(db)!.chatId).toBeNull();
+  });
+});
+
+describe("phone status's lines", () => {
+  it("says each state with the design's lines", () => {
+    expect(phoneStatusLines(undefined, false, T0)).toEqual([NOTHING_SET_UP]);
+    recordBot(db, BOT);
+    // A row but no token kept: nothing is set up.
+    expect(phoneStatusLines(phonePairing(db), false, T0)).toEqual([NOTHING_SET_UP]);
+    expect(phoneStatusLines(phonePairing(db), true, T0)).toEqual([`Bot @${BOT}, no phone paired: run attn phone pair.`]);
+    const { code } = startPairing(db, T0);
+    expect(phoneStatusLines(phonePairing(db), true, later(1))).toEqual([`Bot @${BOT}, no phone paired: run attn phone pair.`, "A code is waiting, valid until 15:43."]);
+    const wrong = code === "000000" ? "111111" : "000000";
+    handleUpdate(db, text(STRANGER, wrong), later(1));
+    expect(phoneStatusLines(phonePairing(db), true, later(1)).slice(1)).toEqual(["A code is waiting, valid until 15:43.", "1 wrong code was sent; 4 attempts left."]);
+    handleUpdate(db, text(STRANGER, wrong), later(1));
+    expect(phoneStatusLines(phonePairing(db), true, later(1))[2]).toBe("2 wrong codes were sent; 3 attempts left.");
+    expect(phoneStatusLines(phonePairing(db), true, later(12)).slice(1)).toEqual(["The last code expired unused at 15:43."]);
+    for (let i = 0; i < 3; i++) handleUpdate(db, text(STRANGER, wrong), later(2));
+    expect(phoneStatusLines(phonePairing(db), true, later(2)).slice(1)).toEqual(["The last code was voided after 5 wrong codes: run attn phone pair again."]);
+    const fresh = startPairing(db, later(20));
+    handleUpdate(db, text(PHONE, fresh.code), later(20));
+    expect(phoneStatusLines(phonePairing(db), true, later(21))).toEqual([`Paired with the Telegram chat of Firas (@${BOT}) since 19 Dec 2026 15:53.`]);
+    recordTokenRefused(db, later(30));
+    expect(phoneStatusLines(phonePairing(db), true, later(31))).toEqual([
+      `Paired with the Telegram chat of Firas (@${BOT}) since 19 Dec 2026 15:53.`,
+      "Telegram refused the token on 19 Dec 2026 16:03: run attn phone remove, then attn phone pair with a new token.",
+    ]);
+  });
+});
+
+describe("the token's file", () => {
+  it("is written owner-only, made owner-only when read, and junk in it is no token", () => {
+    writeTelegramToken(home, TOKEN);
+    expect(statSync(telegramTokenPath(home)).mode & 0o777).toBe(0o600);
+    chmodSync(telegramTokenPath(home), 0o644);
+    expect(readTelegramToken(home)).toBe(TOKEN);
+    expect(statSync(telegramTokenPath(home)).mode & 0o777).toBe(0o600);
+    writeFileSync(telegramTokenPath(home), "not a token\n");
+    expect(readTelegramToken(home)).toBeUndefined();
+    writeTelegramToken(home, OTHER_TOKEN); // junk is replaced
+    expect(readTelegramToken(home)).toBe(OTHER_TOKEN);
+  });
+});
+
+describe("telegram.ts", () => {
+  it("turns Telegram's answers into kinds, and keeps the token out of every error text", async () => {
+    fake = await startFakeTelegram({ tokens: { [TOKEN]: BOT } });
+    process.env.ATTN_TELEGRAM_API = fake.url;
+    expect(await getMe(TOKEN)).toEqual({ username: BOT, firstName: "attn" });
+    await expect(getMe(OTHER_TOKEN)).rejects.toMatchObject({ kind: "refused-token" });
+    fake.mode = "409";
+    await expect(getMe(TOKEN)).rejects.toMatchObject({ kind: "conflict" });
+    fake.mode = "429";
+    await expect(getMe(TOKEN)).rejects.toMatchObject({ kind: "slow-down", retryAfter: 1 });
+    fake.mode = "500";
+    await expect(getMe(TOKEN)).rejects.toMatchObject({ kind: "unreachable" });
+    fake.mode = "silent";
+    await expect(getMe(TOKEN, { limitMs: 200 })).rejects.toMatchObject({ kind: "unreachable", message: "no answer within 0 seconds" });
+    fake.mode = undefined;
+    await sendMessage(TOKEN, PHONE, "hi");
+    expect(fake.sent).toEqual([{ token: TOKEN, chat_id: PHONE, text: "hi" }]);
+  });
+
+  it("replaces the token in an error text that would hold it, the candidate's included", async () => {
+    // An address fetch cannot parse: its error names the whole address, token and all.
+    process.env.ATTN_TELEGRAM_API = "http://bad host";
+    const error = await getMe(TOKEN).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TelegramError);
+    expect((error as Error).message).not.toContain(TOKEN);
+    expect(hideToken(`a ${TOKEN} b ${TOKEN}`, TOKEN)).toBe("a <token> b <token>");
+    process.env.ATTN_TELEGRAM_API = "http://127.0.0.1:0";
+    const unreachable = await getMe(TOKEN).catch((e: TelegramError) => e);
+    expect(unreachable).toMatchObject({ kind: "unreachable" });
+    expect(unreachable.message).not.toContain(TOKEN);
+  });
+});
+
+const until = async (check: () => boolean, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, 25));
+  }
+};
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe("the daemon's loop", () => {
+  let watch: DatabaseSync;
+  let loop: { close(): Promise<void> } | undefined;
+  let lines: string[];
+  beforeEach(async () => {
+    fake = await startFakeTelegram({ tokens: { [TOKEN]: BOT } });
+    process.env.ATTN_TELEGRAM_API = fake.url;
+    watch = openDatabase();
+    lines = [];
+  });
+  afterEach(async () => {
+    await loop?.close();
+    loop = undefined;
+    watch.close();
+  });
+  const start = () => {
+    loop = startTelegram({ db, watch, home, say: (l) => lines.push(l), watchMs: 50, retryMs: 50, pollTimeoutS: 1 });
+  };
+
+  it("makes no call to Telegram with nothing set up", async () => {
+    start();
+    await sleep(1500);
+    expect(fake!.requests).toEqual([]);
+  });
+
+  it("pairs the chat that sends the code, answering it after the commit, and starts when the token is kept", async () => {
+    start();
+    await sleep(200);
+    writeTelegramToken(home, TOKEN);
+    recordBot(db, BOT); // a write: the store moves, the loop reads the token
+    const { code } = startPairing(db);
+    await until(() => fake!.requests.some((r: { method: string }) => r.method === "getUpdates"));
+    fake!.push({ chat: { id: STRANGER, type: "private", first_name: "Eve" }, text: "/start" });
+    fake!.push({ chat: { id: PHONE, type: "private", first_name: "Firas" }, text: code });
+    await until(() => fake!.sent.length === 1);
+    expect(fake!.sent).toEqual([{ token: TOKEN, chat_id: PHONE, text: PAIRED_TEXT }]);
+    expect(phonePairing(db)!.chatId).toBe(PHONE);
+    expect(lines).toContain("Telegram: paired with a chat");
+  });
+
+  it("stops calling Telegram within about a second of phone remove", async () => {
+    writeTelegramToken(home, TOKEN);
+    recordBot(db, BOT);
+    start();
+    await until(() => fake!.requests.length > 0);
+    // phone remove, from another process: the file, then the row.
+    rmSync(telegramTokenPath(home));
+    const other = openDatabase();
+    forgetPhone(other);
+    other.close();
+    await sleep(1000);
+    const count = fake!.requests.length;
+    await sleep(1500);
+    expect(fake!.requests.length).toBe(count);
+  });
+
+  it("a refused token stops the polling, is recorded and logged once, and is not polled again after a restart", async () => {
+    writeTelegramToken(home, TOKEN);
+    recordBot(db, BOT);
+    start();
+    await until(() => fake!.requests.length > 0);
+    fake!.revoke(TOKEN);
+    await until(() => phonePairing(db)!.tokenRefusedAt !== null, 5000);
+    await sleep(300);
+    const count = fake!.requests.length;
+    await sleep(1000);
+    expect(fake!.requests.length).toBe(count);
+    expect(lines.filter((l) => l === TOKEN_REFUSED_LOG)).toHaveLength(1);
+    await loop!.close();
+    start();
+    await sleep(1000);
+    expect(fake!.requests.length).toBe(count);
+  });
+
+  it("says an outage once and its end, and never the token", async () => {
+    writeTelegramToken(home, TOKEN);
+    recordBot(db, BOT);
+    fake!.mode = "500";
+    start();
+    await until(() => fake!.requests.length >= 3);
+    fake!.mode = undefined;
+    await until(() => lines.includes("Telegram: reachable again."));
+    expect(lines.filter((l) => l.startsWith("Telegram: unreachable ("))).toEqual(["Telegram: unreachable (Telegram answered 500); retrying."]);
+    expect(lines.join("\n")).not.toContain(TOKEN);
+  });
+});
+
+// The CLI, run as the developer runs it. Asynchronously: the fake Telegram answers from this process.
+function cli(args: string[], options: { input?: string; env?: Record<string, string> } = {}): Promise<{ out: string; err: string; code: number | null }> {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [CLI, ...args], { env: { ...process.env, ATTN_HOME: home, TZ: "UTC", ...options.env } });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (err += d));
+    child.stdin.end(options.input ?? "");
+    child.on("close", (code) => resolve({ out, err, code }));
+  });
+}
+
+describe("attn phone", () => {
+  it("with nothing set up: status, test and remove say so, with no daemon", async () => {
+    db.close();
+    expect(await cli(["phone", "status"])).toEqual({ out: `${NOTHING_SET_UP}\n`, err: "", code: 0 });
+    expect(await cli(["phone", "test"])).toEqual({ out: "", err: `${NOTHING_SET_UP}\n`, code: 1 });
+    expect(await cli(["phone", "remove"])).toEqual({ out: `${NOTHING_SET_UP}\n`, err: "", code: 0 });
+    expect((await cli(["phone", "nope"])).err).toContain("attn phone pair");
+    db = openDatabase();
+  });
+
+  it("pair with no daemon says to start it before asking anything, and keeps nothing", async () => {
+    const r = await cli(["phone", "pair"], { input: `${TOKEN}\n` });
+    expect(r).toEqual({ out: "", err: `${NO_DAEMON_FOR_PAIR}\n`, code: 1 });
+    expect(existsSync(telegramTokenPath(home))).toBe(false);
+  });
+
+  it("test sends the test message to the paired chat, and says what to do with no phone paired; remove tells the chat and forgets", async () => {
+    fake = await startFakeTelegram({ tokens: { [TOKEN]: BOT } });
+    const env = { ATTN_TELEGRAM_API: fake.url };
+    writeTelegramToken(home, TOKEN);
+    recordBot(db, BOT);
+    expect(await cli(["phone", "test"], { env })).toEqual({ out: "", err: `${NO_PHONE_PAIRED}\n`, code: 1 });
+    pairedAt(PHONE);
+    expect(await cli(["phone", "test"], { env })).toEqual({ out: "Sent to the Telegram chat of Firas.\n", err: "", code: 0 });
+    expect(fake.sent).toEqual([{ token: TOKEN, chat_id: PHONE, text: TEST_TEXT }]);
+    const status = await cli(["phone", "status"], { env });
+    expect(status.out).toBe(`Paired with the Telegram chat of Firas (@${BOT}) since 19 Dec 2026 15:33.\n`);
+    expect(await cli(["phone", "remove"], { env })).toEqual({ out: "The token and the pairing are forgotten.\n", err: "", code: 0 });
+    expect(fake.sent[1]).toEqual({ token: TOKEN, chat_id: PHONE, text: REMOVED_TEXT });
+    expect(existsSync(telegramTokenPath(home))).toBe(false);
+    expect((await cli(["phone", "status"], { env })).out).toBe(`${NOTHING_SET_UP}\n`);
+  });
+
+  it("test and remove with Telegram unreachable say so without the token; remove forgets all the same", async () => {
+    writeTelegramToken(home, TOKEN);
+    pairedAt(PHONE);
+    const t = await cli(["phone", "test"]);
+    expect(t.code).toBe(1);
+    expect(t.err).toMatch(/^Telegram could not be reached: .+\.\n$/);
+    const r = await cli(["phone", "remove"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/^The token and the pairing are forgotten\.\nThe chat could not be told: Telegram could not be reached: .+\.\n$/);
+    for (const x of [t, r]) expect(x.out + x.err).not.toContain(TOKEN);
+    expect(existsSync(telegramTokenPath(home))).toBe(false);
+  });
+});
+
+describe("attn phone pair, with a daemon", () => {
+  let env: Record<string, string>;
+  beforeEach(async () => {
+    fake = await startFakeTelegram({ tokens: { [TOKEN]: BOT } });
+    env = { ATTN_TELEGRAM_API: fake.url, ATTN_DAEMONS_DIR: join(home, "daemons") };
+    db.close();
+    expect((await cli(["start", "--skip-checks"], { env })).code).toBe(0);
+    db = openDatabase();
+  });
+  afterEach(async () => {
+    await cli(["stop"], { env });
+  });
+
+  it("refuses a wrong token saying why, and keeps nothing; says Telegram unreachable", async () => {
+    expect(await cli(["phone", "pair"], { env, input: `${OTHER_TOKEN}\n` })).toEqual({ out: "", err: `Paste your bot's token (from @BotFather): \n${TOKEN_WRONG}\n`, code: 1 });
+    expect(await cli(["phone", "pair"], { env, input: "not a token\n" })).toMatchObject({ err: expect.stringContaining(TOKEN_WRONG), code: 1 });
+    const unreachable = await cli(["phone", "pair"], { env: { ...env, ATTN_TELEGRAM_API: "http://127.0.0.1:0" }, input: `${TOKEN}\n` });
+    expect(unreachable.code).toBe(1);
+    expect(unreachable.err).toMatch(/Telegram could not be reached: .+\. Nothing was kept\.\n$/);
+    expect(unreachable.err).not.toContain(TOKEN);
+    expect(existsSync(telegramTokenPath(home))).toBe(false);
+    expect(phonePairing(db)).toBeUndefined();
+  });
+
+  it("keeps the token, prints the code, counts a stranger's wrong code unanswered, and pairs the chat that sends the code", async () => {
+    const child = spawn(process.execPath, [CLI, "phone", "pair"], { env: { ...process.env, ATTN_HOME: home, TZ: "UTC", ...env } });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (err += d));
+    child.stdin.end(`${TOKEN}\n`);
+    const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+    await until(() => /Waiting for it/.test(out), 10_000);
+    const code = /^ {4}(\d{3}) (\d{3})$/m.exec(out)!.slice(1).join("");
+    expect(out).toMatch(new RegExp(`^Bot: @${BOT}\nSend this code to @${BOT} from your phone within 10 minutes:\n\n    \\d{3} \\d{3}\n\nWaiting for it… \\(Ctrl-C stops waiting; the code stays valid until \\d\\d:\\d\\d\\)\n$`));
+    expect(statSync(telegramTokenPath(home)).mode & 0o777).toBe(0o600);
+    const wrong = code === "000000" ? "111111" : "000000";
+    fake!.push({ chat: { id: STRANGER, type: "private", first_name: "Eve" }, text: wrong });
+    await until(() => out.includes("A wrong code was sent to the bot (4 attempts left)."), 10_000);
+    fake!.push({ chat: { id: PHONE, type: "private", first_name: "Firas" }, text: code });
+    expect(await exited).toBe(0);
+    expect(out.endsWith("Paired with the Telegram chat of Firas. attn phone test sends a test message.\n")).toBe(true);
+    expect(err).toBe("Paste your bot's token (from @BotFather): \n");
+    // The stranger got nothing; the phone got the confirmation.
+    expect(fake!.sent).toEqual([{ token: TOKEN, chat_id: PHONE, text: PAIRED_TEXT }]);
+
+    // Pairing again, from another phone: the old chat is told.
+    const again = spawn(process.execPath, [CLI, "phone", "pair"], { env: { ...process.env, ATTN_HOME: home, TZ: "UTC", ...env } });
+    let out2 = "";
+    again.stdout.on("data", (d) => (out2 += d));
+    again.stdin.end();
+    const exited2 = new Promise<number | null>((resolve) => again.on("close", resolve));
+    await until(() => /Waiting for it/.test(out2), 10_000);
+    expect(out2.split("\n")[0]).toBe("Paired with the Telegram chat of Firas; a new code replaces it once sent from a phone.");
+    const code2 = /^ {4}(\d{3}) (\d{3})$/m.exec(out2)!.slice(1).join("");
+    fake!.push({ chat: { id: NEW_PHONE, type: "private", first_name: "Nour" }, text: code2 });
+    expect(await exited2).toBe(0);
+    await until(() => fake!.sent.length === 3);
+    expect(fake!.sent.slice(1)).toEqual([
+      { token: TOKEN, chat_id: NEW_PHONE, text: PAIRED_TEXT },
+      { token: TOKEN, chat_id: PHONE, text: UNPAIRED_TEXT },
+    ]);
+
+    // The token is nowhere it must not be.
+    const info = readFileSync(join(home, "daemon.json"), "utf8");
+    expect(info).not.toContain(TOKEN);
+    expect(readFileSync(join(home, "daemon.log"), "utf8")).not.toContain(TOKEN);
+    for (const file of readdirSync(join(home, "logs"))) expect(readFileSync(join(home, "logs", file), "utf8")).not.toContain(TOKEN);
+    const config = await cli(["config", "list"], { env });
+    expect(config.out + config.err).not.toContain(TOKEN);
+    const status = await cli(["phone", "status"], { env });
+    expect(status.out).toMatch(new RegExp(`^Paired with the Telegram chat of Nour \\(@${BOT}\\) since `));
+    expect(status.out + status.err).not.toContain(TOKEN);
+    const { pageUrl } = JSON.parse(info) as { pageUrl: string };
+    const key = readFileSync(join(home, "page.key"), "utf8").trim();
+    for (const route of ["/api/settings", "/api/status", "/api/asks", "/api/tasks", "/api/projects"]) {
+      const body = await (await fetch(pageUrl + route, { headers: { "X-Attn-Key": key } })).text();
+      expect(body).not.toContain(TOKEN);
+    }
+  });
+
+  it("the waiting command says each wrong code and that 5 void the code", async () => {
+    writeTelegramToken(home, TOKEN);
+    recordBot(db, BOT);
+    const child = spawn(process.execPath, [CLI, "phone", "pair"], { env: { ...process.env, ATTN_HOME: home, TZ: "UTC", ...env } });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (err += d));
+    child.stdin.end();
+    const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+    await until(() => /Waiting for it/.test(out), 10_000);
+    const code = /^ {4}(\d{3}) (\d{3})$/m.exec(out)!.slice(1).join("");
+    const wrong = code === "000000" ? "111111" : "000000";
+    for (let i = 0; i < 5; i++) fake!.push({ chat: { id: STRANGER + i, type: "private" }, text: wrong });
+    expect(await exited).toBe(1);
+    expect(err).toBe(`${CODE_VOIDED}\n`);
+    expect(fake!.sent).toEqual([]);
+    expect((await cli(["phone", "status"], { env })).out).toBe(`Bot @${BOT}, no phone paired: run attn phone pair.\nThe last code was voided after 5 wrong codes: run attn phone pair again.\n`);
+  });
+});
+
+describe("who reads the token", () => {
+  it("only telegram.ts reads its file, and no module of the page or the agents' endpoint imports it", () => {
+    const src = join(import.meta.dirname, "..", "src");
+    const files = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : e.name.endsWith(".ts") ? [join(dir, e.name)] : []));
+    const all = files(src);
+    const naming = all.filter((f) => readFileSync(f, "utf8").includes(`"telegram.token"`)).map((f) => f.slice(src.length + 1));
+    expect(naming).toEqual(["daemon/telegram.ts"]);
+    const importing = all.filter((f) => /from "\.{1,2}\/(daemon\/)?telegram\.js"/.test(readFileSync(f, "utf8"))).map((f) => f.slice(src.length + 1)).sort();
+    expect(importing).toEqual(["daemon/index.ts", "phone-command.ts"]);
+    expect(readFileSync(join(src, "daemon", "index.ts"), "utf8")).not.toMatch(/readTelegramToken/);
+  });
+});

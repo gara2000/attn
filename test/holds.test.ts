@@ -58,7 +58,7 @@ describe("the table holds", () => {
     db.exec(BEFORE_HOLDS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 49 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 50 });
     expect(getTask(db, 1).description).toBe("kept");
     expect(rows()).toEqual([]);
     expect(readdirSync(join(home, "backups"))).toHaveLength(1);
@@ -71,7 +71,7 @@ describe("the kind of a hold", () => {
     db.exec(BEFORE_HOLD_KIND);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 49 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 50 });
     expect(db.prepare("SELECT kind, limit_key FROM holds").all()).toEqual([{ kind: "limit", limit_key: "five_hour" }]);
     expect(activeHold(db, NOW)).toMatchObject({ kind: "limit", key: "five_hour" });
   });

@@ -71,6 +71,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `config list|get|set|unset`, each with `--repo <owner/repo>` or `--project <name>` for that level
   - `stats`
   - `usage`
+  - `phone pair|status|test|remove`
   - `doctor`
   - `try`
   - `start`
@@ -146,6 +147,11 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The names of the limits are `CLAUDE_LIMITS` there, and nowhere else; a key it does not name is shown as it is.
   The fake agent emits such a line when `FAKE_AGENT_LIMITS` is set.
   With `FAKE_AGENT_LIMITS_FIRST=1` (or `limitsFirst` in a `FAKE_AGENT_RUNS` entry) that line comes at the start of its turn, before its sleep.
+- `attn phone pair|status|test|remove` pairs the developer's phone with a Telegram bot of their own (ADR 0017), in `src/phone-command.ts`.
+  What the pairing means (the one-row table `phone_pairing`, the code and its attempts, what an update means, the texts) is `src/core/phone.ts`, and nowhere else.
+  `pair` alone needs the daemon, the only poller; the CLI calls Telegram itself for `getMe`, the test message and the line at `remove`.
+  The token is the file `telegram.token` in the home (`telegramTokenPath`), never an argument, never in the store, `daemon.json`, a log, a route or any output; it is in the confined runs' `hidden` list beside `page.key`.
+  Tests reach only `test/fixtures/fake-telegram.mjs`, an HTTP server of the test's own process with a side door in JavaScript (`push`, `sent`, `requests`, `revoke`, `mode`), and use an obviously fake token; CLI processes that call it are run asynchronously, never with `spawnSync`.
 - `attn usage --from-logs` is `fillUsageFromLogs` in `src/daemon/usage-logs.ts`: by hand only, it reads each `logs/task-<id>.log` through `readLog` in `src/daemon/channel.ts` and records, with `recordTurnUsage`, the turns of the sessions with no row yet, each at the last timestamp read before its result line, else the log file's time.
   It changes no log, and runs again adds nothing.
 - What each turn consumed is read from the result line's cumulative `modelUsage` only in `src/daemon/channel.ts` (`usage`), recorded as the session's growth by `recordTurnUsage` in `src/core/index.ts` into the table `runs`, and worded by `usageText` there, and nowhere else (`task show`'s `Usage:` line).
@@ -186,6 +192,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `ATTN_MAX_AGENTS` (how many agents the daemon runs at the same time, replacing the stored `agents.max` in that daemon, default 10; `--max-agents` on `start` and `daemon` wins over it)
   - `ATTN_CLAUDE_BIN` (program to run instead of `claude`; tests point it at `test/fixtures/fake-agent.mjs`)
   - `ATTN_GH_BIN` (program to run instead of `gh`; tests point it at `test/fixtures/fake-gh.mjs`)
+  - `ATTN_TELEGRAM_API` (the Bot API's address instead of `https://api.telegram.org`; `vitest.config.ts` and `e2e/attn.ts` set `http://127.0.0.1:0`, which nothing can answer, and the phone's tests point it at the fake Telegram)
   - `ATTN_NOTIFY=off` (the daemon sends no notifications, replacing the stored `notify.enabled`; `on` replaces it the other way, any other value is ignored; `vitest.config.ts` sets it for every test run)
   - `ATTN_KEEP_AWAKE=off` (the daemon does not keep the Mac awake, replacing the stored `keep-awake`; `vitest.config.ts` sets it for every test run; `ATTN_KEEP_AWAKE_CMD` replaces `caffeinate`, tests point it at `test/fixtures/fake-keep-awake.mjs`)
   - `ATTN_NOTIFY_CMD` (replaces the stored `notify.command`: program the daemon runs instead of the system notifier, with two arguments: the title and the message, and `ATTN_NOTIFY_EVENT`, `ATTN_NOTIFY_TASK`, `ATTN_NOTIFY_TASK_NAME`, `ATTN_NOTIFY_KIND` and `ATTN_NOTIFY_URL` in its environment, set for it only and not read by attn; tests point it at `test/fixtures/fake-notifier.mjs`)
@@ -220,6 +227,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A test stops no daemon by hand for safety's sake: `test/daemons.ts` (through `test/setup.ts`, `test/global-setup.ts` and `e2e/global-setup.ts`) finds and stops every daemon a run started, at the end of each test and of the run, however the run ends, and fails the run if one is left.
   A test that runs a process with an environment of its own keeps `process.env` in it, which is how its daemons are recognised.
 - The daemon runs `gh` only through `src/daemon/github.ts`, as it runs `git` only through `src/daemon/git.ts`.
+- Everything that speaks Telegram (the Bot API's address, `fetch`, its methods, its errors, the token's file, the polling loop) lives in `src/daemon/telegram.ts` and nowhere else, for the daemon and the CLI alike.
+  Every error text leaving it has the token replaced by `<token>`; never log an address, a request or an error object of it as it is.
 - The page's theme lives in `web/src/index.css` and nowhere else: its Tailwind theme variables (light, and dark under `prefers-color-scheme`), the shared looks (`btn`, `btn-primary`, `card`, `field`, `badge`) and the shell's classes.
   The marks' classes are `chip` (with `chip-plain` and `chip-warn`) and `task-id`, and the buttons' kinds `btn-quiet`, `btn-danger` and `btn-danger-fill`.
   The shell is a sidebar, and its classes are `logo-mark`, `side-link`, `side-link-icon`, `project-swatch`, `project-swatch-all`, `count-pill`, `count-pill-warn` and `rail-dot`.

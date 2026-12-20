@@ -51,6 +51,7 @@ export async function startAttn(
     ATTN_DAEMONS_DIR: join(home, "daemons"), // never the developer's list of daemons
     ATTN_PORT: String(await freePort()),
     ATTN_CLAUDE_BIN: join(ROOT, "test", "fixtures", "fake-agent.mjs"),
+    ATTN_TELEGRAM_API: "http://127.0.0.1:0", // never the real Telegram (no flow sets up a phone)
     ATTN_NOTIFY: "off",
     ...(typeof agent === "function" ? agent(home) : agent),
   };
