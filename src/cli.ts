@@ -4,6 +4,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, sta
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { PHONE_USAGE, phoneCommand } from "./phone-command.js";
 import {
   isAgentHome,
   addDoc,
@@ -443,6 +444,15 @@ const helpText = (types: string): string => `Usage:
   attn usage --from-logs        Give past tasks their usage from the logs the
                                   store keeps: the sessions with none recorded
                                   yet. Run by hand; run again, it adds nothing
+  attn phone pair               Pair your phone with a Telegram bot of your own:
+                                  asks for the bot's token (from @BotFather) when
+                                  none is kept, then prints a one-time code to
+                                  send to the bot; needs the daemon
+  attn phone status             Whether a bot is set up and a phone paired, and
+                                  the last code's state; never the token
+  attn phone test               Send a test message to the paired phone
+  attn phone remove             Forget the bot's token and the pairing, telling
+                                  the paired chat
   attn daemon [--max-agents <n>] [--skip-checks]
                                   Run the daemon in the foreground (until Ctrl-C)
   attn --version                Print the version and the commit it was built from
@@ -490,10 +500,11 @@ const ASK_USAGE = `Usage:
   attn ask show <ask>
 `;
 
-// The subcommands of `attn task` and `attn ask`, with the usage printed for a missing or unknown one.
+// The subcommands of `attn task`, `attn ask` and `attn phone`, with the usage printed for a missing or unknown one.
 const GROUPS: Record<string, { subcommands: string[]; usage: string }> = {
   task: { subcommands: ["create", "list", "show", "tell", "pause", "approve", "unapprove", "ready", "move", "edit", "close", "retry", "reopen", "watch"], usage: TASK_USAGE },
   ask: { subcommands: ["list", "show"], usage: ASK_USAGE },
+  phone: { subcommands: ["pair", "status", "test", "remove"], usage: PHONE_USAGE },
 };
 
 // The commands that moved under `task` and `ask`, with the form that replaces each.
@@ -1361,6 +1372,8 @@ async function main(argv: string[]): Promise<number> {
     command = `${command} ${sub}`;
     rest = args;
   }
+
+  if (command.startsWith("phone ")) return phoneCommand(command.slice("phone ".length), rest);
 
   if (command === "task create") {
     if (backlog && ready) {

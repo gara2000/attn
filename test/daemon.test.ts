@@ -5737,6 +5737,8 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     const { denyRead } = (first!.settings as { sandbox: { filesystem: { denyRead: string[] } } }).sandbox.filesystem;
     expect(existsSync(join(home, "page.key"))).toBe(true);
     expect(denyRead.map((p) => p.replace(/^~/, homedir()))).toContain(join(home, "page.key"));
+    // So is the phone's bot token, beside it, whether or not a phone is set up (ADR 0017, Q12).
+    expect(denyRead.map((p) => p.replace(/^~/, homedir()))).toContain(join(home, "telegram.token"));
     // The whole store is denied, and the directory the agent starts in opened again when it lies there (task 239).
     expect(denyRead.map((p) => p.replace(/^~/, homedir()))).toContain(home);
     const { allowRead, allowWrite } = (first!.settings as { sandbox: { filesystem: { allowRead: string[]; allowWrite: string[] } } }).sandbox.filesystem;
