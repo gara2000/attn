@@ -1,14 +1,17 @@
 // A stand-in for Telegram's Bot API in tests (ADR 0017), as fake-gh.mjs is for `gh`: a local HTTP
 // server, reached through ATTN_TELEGRAM_API, answering under /bot<token>/ the methods attn calls
-// (getMe, getUpdates, sendMessage, editMessageText, editMessageReplyMarkup, setMyCommands, deleteMyCommands;
-// later slices add theirs). It follows the design
+// (getMe, getUpdates, sendMessage, editMessageText, editMessageReplyMarkup, answerCallbackQuery, setMyCommands,
+// deleteMyCommands; later slices add theirs). It follows the design
 // where Telegram's behaviour is not verified (doc 308, F12): an unknown or revoked token gets 401.
 //
 //   const fake = await startFakeTelegram({ tokens: { [TOKEN]: "attn_test_bot" } });
 //   fake.url                     the address to give ATTN_TELEGRAM_API
 //   fake.push(message)           queues an update (its update_id is given), as a phone sending it
 //   fake.sent                    every sendMessage accepted: { token, chat_id, text }
-//   fake.messages                the same with each one's message_id and parse_mode
+//   fake.messages                the same with each one's message_id, parse_mode and reply_markup
+//   fake.callbackAnswers         every answerCallbackQuery accepted: { token, callback_query_id, text }
+//   fake.tap(message, data, chat) queues a callback query: a tap on `message` (a message_id) of `chat` (default: the one sent to), carrying `data`
+//                                (a query id is made; `extra` fields of the callback query as a 4th argument)
 //   fake.edits                   every editMessageText / editMessageReplyMarkup accepted: { token, chat_id, message_id, text?, markup }
 //   fake.commands                the command lists by chat id (setMyCommands with a chat scope); deleteMyCommands removes one
 //   fake.loseNextAnswer()        the next sendMessage is accepted and recorded but never answered (the connection is cut):
@@ -30,6 +33,14 @@ import { createServer } from "node:http";
 
 /** The longest text sendMessage takes (F6). */
 const MAX_TEXT = 4096;
+/** The most bytes of an inline button's callback data (Telegram's limit). */
+const MAX_DATA_BYTES = 64;
+
+// An inline keyboard Telegram would refuse: callback data over 64 bytes or empty.
+function badKeyboard(markup) {
+  const rows = markup && Array.isArray(markup.inline_keyboard) ? markup.inline_keyboard : [];
+  return rows.flat().some((b) => typeof b.callback_data === "string" && (b.callback_data === "" || Buffer.byteLength(b.callback_data) > MAX_DATA_BYTES));
+}
 
 // What Telegram counts: the text after its entities are parsed (F6), in UTF-16 units.
 function visibleLength(text, parseMode) {
@@ -51,6 +62,13 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
     sent: [],
     messages: [],
     edits: [],
+    callbackAnswers: [],
+    tap(message_id, data, chat_id, extra = {}) {
+      const id = `cb${nextId}`;
+      const chat = chat_id ?? fake.messages.find((m) => m.message_id === message_id)?.chat_id;
+      queue.push({ update_id: nextId++, callback_query: { id, from: { id: chat, is_bot: false }, message: { message_id, chat: { id: chat, type: "private" } }, data, ...extra } });
+      for (const w of [...waiting]) w();
+    },
     commands: new Map(),
     lose: 0,
     delays: [],
@@ -133,9 +151,10 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
       const text = String(params.text ?? "");
       const visible = visibleLength(text, params.parse_mode);
       if (visible === 0 || visible > MAX_TEXT) return answer(400, { ok: false, error_code: 400, description: "Bad Request: message text is empty or too long" });
+      if (badKeyboard(params.reply_markup)) return answer(400, { ok: false, error_code: 400, description: "Bad Request: BUTTON_DATA_INVALID" });
       const message_id = fake.messages.length + 1;
       fake.sent.push({ token, chat_id: params.chat_id, text });
-      fake.messages.push({ token, chat_id: params.chat_id, text, message_id, parse_mode: params.parse_mode });
+      fake.messages.push({ token, chat_id: params.chat_id, text, message_id, parse_mode: params.parse_mode, reply_markup: params.reply_markup });
       fake.sendTimes.push(Date.now());
       if (fake.holdAt === fake.messages.length) {
         fake.holdAt = undefined;
@@ -157,7 +176,13 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
         const visible = visibleLength(String(params.text ?? ""), params.parse_mode);
         if (visible === 0 || visible > MAX_TEXT) return answer(400, { ok: false, error_code: 400, description: "Bad Request: message text is empty or too long" });
       }
+      if (badKeyboard(params.reply_markup)) return answer(400, { ok: false, error_code: 400, description: "Bad Request: BUTTON_DATA_INVALID" });
       fake.edits.push({ token, chat_id: params.chat_id, message_id: params.message_id, text: params.text, markup: params.reply_markup });
+      return answer(200, { ok: true, result: true });
+    }
+    if (method === "answerCallbackQuery") {
+      if (typeof params.callback_query_id !== "string" || params.callback_query_id === "") return answer(400, { ok: false, error_code: 400, description: "Bad Request: query is too old or query ID is invalid" });
+      fake.callbackAnswers.push({ token, callback_query_id: params.callback_query_id, text: params.text });
       return answer(200, { ok: true, result: true });
     }
     if (method === "setMyCommands" || method === "deleteMyCommands") {

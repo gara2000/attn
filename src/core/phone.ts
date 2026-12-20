@@ -4,6 +4,8 @@
 // to Telegram is src/daemon/telegram.ts, which acts on what these functions return.
 import { randomInt } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import type { PhoneButton } from "./phone-asks.js";
+import { answerPlain, answerReply, failedUpdate, isBotCommand, notText, replyTarget, startsWithBotCommand, tapEffect } from "./phone-answers.js";
 import { forgetAllAsks, forgetChatAsks, NO_ASK_WAITS, openMessagesOf, resendOpenAsks, type PhoneEdit } from "./phone-asks.js";
 
 /** How long a pairing code stays valid. */
@@ -51,6 +53,9 @@ export interface PhonePairing {
   lastUpdateId: number | null;
   lastUpdateAt: string | null;
   tokenRefusedAt: string | null;
+  /** The text kept while the developer says which ask it is for, and when (ADR 0017, decision 8). */
+  keptText: string | null;
+  keptTextAt: string | null;
 }
 
 /** The part of a Telegram update this slice reads. */
@@ -62,15 +67,21 @@ export interface TelegramUpdate {
     date?: number;
     chat: { id: number; type: string; first_name?: string };
     text?: string;
-    reply_to_message?: unknown;
+    reply_to_message?: { message_id?: number };
   };
-  callback_query?: unknown;
+  callback_query?: {
+    id: string;
+    data?: string;
+    message?: { message_id?: number; chat: { id: number; type: string } };
+  };
 }
 
 /** A message to send once the update's effect is committed. */
 export interface Reply {
   chatId: number;
   text: string;
+  /** Inline buttons under the message, one array per row. */
+  buttons?: PhoneButton[][];
 }
 
 /** A call to Telegram an update leads to besides its replies, made after the commit. */
@@ -93,6 +104,8 @@ export function phonePairing(db: DatabaseSync): PhonePairing | undefined {
     lastUpdateId: row.last_update_id === null ? null : Number(row.last_update_id),
     lastUpdateAt: row.last_update_at as string | null,
     tokenRefusedAt: row.token_refused_at as string | null,
+    keptText: row.kept_text as string | null,
+    keptTextAt: row.kept_text_at as string | null,
   };
 }
 
@@ -165,6 +178,8 @@ export function codeShaped(text: string): string | undefined {
 
 /** What one update did: the messages to send after the commit, and lines for the daemon's log (never a text of the chat's). */
 export interface UpdateEffect {
+  /** The answer to a tap (answerCallbackQuery), made first; none for a tap that means nothing. */
+  toast?: { id: string; text: string };
   replies: Reply[];
   actions: PhoneAction[];
   log: string[];
@@ -175,8 +190,9 @@ export interface UpdateEffect {
  * on once. An update at or below the last one read is skipped unless `trustId` is false (the
  * last read is over 6 days old and the next ids may be random, ADR 0017, "Receiving").
  * With no row (nothing set up, or `phone remove` meanwhile), nothing is written or answered.
- * Under slice 321: pairing attempts, and from the paired chat the commands (`/asks`, and the help
- * text for `/help`, `/start`, any other command and any other text); answers are slice 322's.
+ * What an update means: pairing attempts; from the paired chat a bot command (`/asks`, else the
+ * help text), and the answers of src/core/phone-answers.ts (a reply, a plain text, a tap, a
+ * message that is not text), which `tellTaskWithin` makes in this transaction.
  */
 export function handleUpdate(db: DatabaseSync, update: TelegramUpdate, now: Date = new Date(), trustId = true): UpdateEffect {
   const none: UpdateEffect = { replies: [], actions: [], log: [] };
@@ -187,7 +203,19 @@ export function handleUpdate(db: DatabaseSync, update: TelegramUpdate, now: Date
       db.exec("COMMIT");
       return none;
     }
-    const effect = effectOf(db, row, update, now);
+    // An error that is not a refusal of the core must not make the poller read this update for ever: nothing
+    // it did is kept, the chat is told, and the update's id is recorded all the same.
+    let effect: UpdateEffect;
+    db.exec("SAVEPOINT update_effect");
+    try {
+      effect = effectOf(db, row, update, now);
+      db.exec("RELEASE update_effect");
+    } catch (err) {
+      db.exec("ROLLBACK TO update_effect");
+      db.exec("RELEASE update_effect");
+      const from = update.message?.chat ?? update.callback_query?.message?.chat;
+      effect = failedUpdate(from !== undefined && from.type === "private" && from.id === row.chatId ? from.id : undefined, err);
+    }
     db.prepare("UPDATE phone_pairing SET last_update_id = ?, last_update_at = ? WHERE id = 1").run(update.update_id, now.toISOString());
     db.exec("COMMIT");
     return effect;
@@ -199,22 +227,33 @@ export function handleUpdate(db: DatabaseSync, update: TelegramUpdate, now: Date
 
 function effectOf(db: DatabaseSync, row: PhonePairing, update: TelegramUpdate, now: Date): UpdateEffect {
   const none: UpdateEffect = { replies: [], actions: [], log: [] };
+  if (update.callback_query !== undefined) return tapEffect(db, row, update, now);
   const message = update.message;
-  // Only a private chat's text is ever read; a group or a channel never pairs and gets nothing.
-  if (message === undefined || message.chat.type !== "private" || typeof message.text !== "string") return none;
+  // Only a private chat's messages are ever read; a group or a channel never pairs and gets nothing.
+  if (message === undefined || message.chat.type !== "private") return none;
+  const fromPaired = row.chatId !== null && row.chatId === message.chat.id;
+  // Not text (a photo, a file, a voice message): said to the paired chat alone, and nothing reaches any task.
+  if (typeof message.text !== "string") return fromPaired ? notText(message.chat.id) : none;
+  // A reply to an ask's message answers that ask, a code-shaped text and a text beginning with `/` included;
+  // only a text that is one bot command and nothing else is a command, since an answer cannot be taken back.
+  const replied = fromPaired ? replyTarget(db, message.chat.id, message.reply_to_message?.message_id) : undefined;
+  if (replied !== undefined && !isBotCommand(message.text)) return answerReply(db, message.chat.id, replied, message.text, now);
   const attempt = codeShaped(message.text);
   const code = codeState(row, now);
   // A message sent before the code was made is no attempt at it: at a first pairing Telegram may
   // hand over a day of unread messages, whose old 6-digit texts must not void the new code.
-  if (code.kind === "waiting" && message.date !== undefined && message.date * 1000 < Math.floor(codeMadeAt(code.expiresAt) / 1000) * 1000) return none;
+  // It is dropped only as an attempt: an answer sent before the code was made is still an answer.
+  if (attempt !== undefined && code.kind === "waiting" && message.date !== undefined && message.date * 1000 < Math.floor(codeMadeAt(code.expiresAt) / 1000) * 1000) return none;
   const chatId = message.chat.id;
-  const fromPaired = row.chatId !== null && row.chatId === chatId;
-  // A pending code makes a 6-digit text an attempt; any other text of the paired chat is a command or gets the help text; any other chat gets nothing.
-  if (attempt === undefined || code.kind !== "waiting") return fromPaired ? commandEffect(db, chatId, message.text, now) : none;
+  // A pending code makes a 6-digit text an attempt; any other text of the paired chat is a command or an answer; any other chat gets nothing.
+  if (attempt === undefined || code.kind !== "waiting") {
+    if (!fromPaired) return none;
+    return startsWithBotCommand(message.text) ? commandEffect(db, chatId, message.text, now) : answerPlain(db, chatId, message.text, now);
+  }
   if (attempt === row.code) {
     const name = message.chat.first_name?.trim() || "an unnamed account";
     db.prepare(
-      "UPDATE phone_pairing SET chat_id = ?, chat_name = ?, paired_at = ?, code = NULL, code_expires_at = NULL, code_attempts = 0 WHERE id = 1",
+      "UPDATE phone_pairing SET chat_id = ?, chat_name = ?, paired_at = ?, code = NULL, code_expires_at = NULL, code_attempts = 0, kept_text = NULL, kept_text_at = NULL WHERE id = 1",
     ).run(chatId, name, now.toISOString());
     const replies: Reply[] = [{ chatId, text: PAIRED_TEXT }];
     // The sender registers the command list for the new chat; the old chat loses its list and the buttons of the asks sent to it.
@@ -242,9 +281,9 @@ function effectOf(db: DatabaseSync, row: PhonePairing, update: TelegramUpdate, n
   };
 }
 
-/** What the paired chat's text means: `/asks` sends the open asks again, anything else gets the help text. */
+/** What a bot command of the paired chat means: `/asks` sends the open asks again, any other gets the help text. */
 function commandEffect(db: DatabaseSync, chatId: number, text: string, now: Date): UpdateEffect {
-  const command = /^\/([A-Za-z_]+)(?:@\S+)?(?:\s|$)/.exec(text.trim())?.[1]?.toLowerCase();
+  const command = /^\/([A-Za-z0-9_]+)(?:@\S+)?(?:\s|$)/.exec(text.trim())?.[1]?.toLowerCase();
   if (command !== "asks") return { replies: [{ chatId, text: HELP_TEXT }], actions: [], log: [] };
   const { edits, sending } = resendOpenAsks(db, chatId, now);
   return {

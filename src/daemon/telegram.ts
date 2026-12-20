@@ -10,7 +10,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { env } from "../core/env.js";
 import { askLabel } from "../core/index.js";
 import { BOT_COMMANDS, handleUpdate, phonePairing, recordTokenRefused, TOKEN_REFUSED_LOG, type PhoneAction, type TelegramUpdate } from "../core/phone.js";
-import { askStillOpen, markEnded, nextToSend, pendingMarks, recordPartSent, rowStillAt } from "../core/phone-asks.js";
+import { askButtons, askStillOpen, type PhoneButton, markEnded, nextToSend, pendingMarks, recordPartSent, rowStillAt } from "../core/phone-asks.js";
 
 const DEFAULT_API = "https://api.telegram.org";
 /** What a token is: `123456:ABC-DEF…` (ADR 0017, F13). Anything else is never sent to Telegram. */
@@ -24,6 +24,10 @@ export const CALL_LIMIT_MS = 10_000;
 /** After an error: 5 seconds, doubling up to 5 minutes. */
 const RETRY_FIRST_MS = 5000;
 const RETRY_MOST_MS = 5 * 60_000;
+/** How many times an edit is tried in all, the first included. */
+const EDIT_TRIES = 4;
+/** How many times an edit waits out a 429's `retry_after` before it counts as a failed try. */
+const EDIT_RATE_WAITS = 10;
 /** After a 409 (another getUpdates on the same bot, or a webhook). */
 const CONFLICT_WAIT_MS = 60_000;
 /** The gap between two calls to the paired chat (F9). */
@@ -154,11 +158,17 @@ export async function getUpdates(token: string, offset: number | undefined, opti
 }
 
 /** Sends a message and returns Telegram's id for it; `html` sends it with parse mode HTML (every text not attn's own escaped by the core). */
-export async function sendMessage(token: string, chatId: number, text: string, options?: CallOptions & { html?: boolean }): Promise<number> {
+export async function sendMessage(token: string, chatId: number, text: string, options?: CallOptions & { html?: boolean; buttons?: PhoneButton[][] }): Promise<number> {
   const params: Record<string, unknown> = { chat_id: chatId, text };
   if (options?.html) params.parse_mode = "HTML";
+  if (options?.buttons !== undefined) params.reply_markup = { inline_keyboard: options.buttons.map((row) => row.map((b) => ({ text: b.text, callback_data: b.data }))) };
   const sent = await call<{ message_id?: unknown }>(token, "sendMessage", params, options);
   return Number(sent?.message_id);
+}
+
+/** Answers a tap on an inline button, with a toast: Telegram shows it for a moment and stops the button's spinner. */
+export async function answerCallbackQuery(token: string, callbackQueryId: string, text: string, options?: CallOptions): Promise<void> {
+  await call(token, "answerCallbackQuery", { callback_query_id: callbackQueryId, text }, options);
 }
 
 /** Replaces a message's text (HTML); its inline buttons go, as none is given. */
@@ -289,6 +299,7 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
       pollWait.wake();
       holdWait.wake();
       sendWait.wake();
+      redoWait.wake();
     }
   }, options.watchMs ?? 1000);
 
@@ -306,15 +317,52 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
   };
 
   /** The calls an update led to besides its replies; best effort, each said once if it fails. */
+  // An edit that Telegram refused or could not be reached for is tried again, paced, a few times: the
+  // mark of an answer from the phone has no other copy (a crash leaves the Approve button, whose tap is refused).
+  const redo: { token: string; action: Extract<PhoneAction, { kind: "edit" | "unbutton" }>; tries: number; waits: number; waitMs?: number }[] = [];
+  let redoing = false;
+  let redoRun: Promise<void> = Promise.resolve();
+  const redoWait = waiter();
+  const redoEdits = async (): Promise<void> => {
+    if (redoing) return;
+    redoing = true;
+    try {
+      while (redo.length > 0 && !closed) {
+        const head = redo[0]!;
+        await redoWait.pause(head.waitMs ?? retryFirst);
+        const item = redo.shift()!;
+        item.waitMs = undefined;
+        if (closed || token !== item.token) continue;
+        try {
+          await doAction(item.token, item.action);
+        } catch (err) {
+          if (err instanceof TelegramError && err.kind === "slow-down" && item.waits++ < EDIT_RATE_WAITS) {
+            // Telegram said how long to wait: it is waited, and the try is not used.
+            item.waitMs = (err.retryAfter ?? 5) * 1000 * (retryFirst / RETRY_FIRST_MS);
+            redo.unshift(item);
+          } else if (++item.tries < EDIT_TRIES) redo.push(item);
+          else say(`Telegram: a message could not be edited (${hideToken((err as Error).message, item.token)})`);
+        }
+      }
+    } finally {
+      redoing = false;
+    }
+  };
+  const doAction = async (t: string, action: PhoneAction): Promise<void> => {
+    if (action.kind === "edit") await editMessageText(t, action.chatId, action.messageId, action.text);
+    else if (action.kind === "unbutton") await removeButtons(t, action.chatId, action.messageId);
+    else if (action.kind === "no-commands") await deleteCommands(t, action.chatId);
+  };
   const runActions = async (t: string, actions: PhoneAction[]): Promise<void> => {
     for (const action of actions) {
       if (readTelegramToken(home) !== t) return;
       try {
-        if (action.kind === "edit") await editMessageText(t, action.chatId, action.messageId, action.text);
-        else if (action.kind === "unbutton") await removeButtons(t, action.chatId, action.messageId);
-        else if (action.kind === "no-commands") await deleteCommands(t, action.chatId);
+        await doAction(t, action);
       } catch (err) {
-        say(`Telegram: a call could not be made (${hideToken((err as Error).message, t)})`);
+        if (action.kind !== "no-commands") {
+          redo.push({ token: t, action, tries: 1, waits: 0, waitMs: err instanceof TelegramError && err.kind === "slow-down" ? (err.retryAfter ?? 5) * 1000 * (retryFirst / RETRY_FIRST_MS) : undefined });
+          if (!redoing) redoRun = redoEdits();
+        } else say(`Telegram: a call could not be made (${hideToken((err as Error).message, t)})`);
       }
     }
   };
@@ -338,7 +386,16 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
         offsetFor = t;
         offset = undefined;
       }
-      const row = phonePairing(db);
+      let row: ReturnType<typeof phonePairing>;
+      try {
+        row = phonePairing(db);
+      } catch (err) {
+        // A busy store must not end the loop.
+        say(`Telegram: the store could not be read (${hideToken((err as Error).message, t)}); retrying.`);
+        await pollWait.pause(retry);
+        retry = Math.min(retry * 2, retryMost);
+        continue;
+      }
       const stale = row !== undefined && (row.lastUpdateAt === null || Date.now() - Date.parse(row.lastUpdateAt) > STALE_UPDATE_MS);
       if (stale) offset = undefined;
       const trustId = !stale;
@@ -354,10 +411,14 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
           const effect = handleUpdate(db, update, new Date(), trustId);
           offset = Math.max(offset ?? from ?? 0, update.update_id + 1);
           for (const line of effect.log) say(line);
+          // A tap's toast first, at once (it stops the button's spinner).
+          if (effect.toast !== undefined && readTelegramToken(home) === t) {
+            await answerCallbackQuery(t, effect.toast.id, effect.toast.text).catch((err: Error) => say(`Telegram: a tap could not be answered (${hideToken(err.message, t)})`));
+          }
           for (const reply of effect.replies) {
             // Never after `phone remove`, nor with a token that is no longer the one kept.
             if (readTelegramToken(home) !== t) break;
-            await sendMessage(t, reply.chatId, reply.text).catch((err: Error) => say(`Telegram: a reply could not be sent (${hideToken(err.message, t)})`));
+            await sendMessage(t, reply.chatId, reply.text, reply.buttons === undefined ? undefined : { buttons: reply.buttons }).catch((err: Error) => say(`Telegram: a reply could not be sent (${hideToken(err.message, t)})`));
           }
           await runActions(t, effect.actions);
         }
@@ -455,7 +516,8 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
           asking = new AbortController();
           let id: number;
           try {
-            id = await sendMessage(t, row.chatId, messages[i]!, { html: true, signal: asking.signal });
+            // The last part carries the ask's buttons (Approve for a plan and a hand-back).
+            id = await sendMessage(t, row.chatId, messages[i]!, { html: true, signal: asking.signal, buttons: i === messages.length - 1 ? askButtons(ask) : undefined });
           } catch (err) {
             if (!isSettled(err)) throw err;
             // Said once for a row (until `/asks` starts it over); tried again after the longest back-off.
@@ -476,7 +538,13 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
     };
     while (!closed) {
       const t = token;
-      const chat = t === undefined ? undefined : phonePairing(db)?.chatId;
+      let chat: number | null | undefined;
+      try {
+        chat = t === undefined ? undefined : phonePairing(db)?.chatId;
+      } catch {
+        await holdWait.pause(retryFirst); // a busy store must not end the loop
+        continue;
+      }
       if (t === undefined || t === refused || chat == null) {
         dirty = false;
         if (closed) break;
@@ -525,7 +593,8 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
       pollWait.wake();
       holdWait.wake();
       sendWait.wake();
-      await Promise.all([loop, sender]);
+      redoWait.wake();
+      await Promise.all([loop, sender, redoRun]);
     },
   };
 }

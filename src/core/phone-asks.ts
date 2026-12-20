@@ -14,10 +14,11 @@ const MARK_ROOM = 20;
 export const NO_ASK_WAITS = "No ask waits for you.";
 export const SENT_AGAIN_LINE = "↓ Sent again below.";
 
-/** How a sent ask ended; `phone` is first used by task 322. */
+/** How a sent ask ended. */
 export type PhoneEnded = "phone" | "elsewhere" | "lead" | "closed" | "gone";
 
-const ENDED_LINE: Record<Exclude<PhoneEnded, "phone">, string> = {
+export const ENDED_LINE: Record<PhoneEnded, string> = {
+  phone: "✔️ Answered from this phone.",
   elsewhere: "✔️ Answered on the Mac.",
   lead: "↩️ No longer waiting for you (with its lead again).",
   closed: "↩️ No longer waiting for you (task closed).",
@@ -58,8 +59,29 @@ export function askHeading(ask: OpenAsk): string {
   return `${KIND_HEAD[ask.kind]}${passed} · ${ask.taskProject}#${ask.taskId} ${ask.taskName}`;
 }
 
-/** The plain text of an ask: heading, the lead's recommendation, the whole question, the decisions, the facts. */
-export function askPlainText(ask: OpenAsk, facts: AskFacts): string {
+/** The line that invites an answer, last in an ask's last message: `where` says which message(s) a reply may go to. */
+export function inviteLine(kind: OpenAsk["kind"], where: "this message" | "any part"): string {
+  const reply = `reply to ${where} to answer.`;
+  return kind === "plan" || kind === "handback" ? `Approve, or ${reply}` : `Reply to ${where} to answer.`;
+}
+
+/** The button of a plan or a hand-back: its data is `ok:<the ask's id>` (at most 64 bytes, Telegram's limit). */
+export const APPROVE_BUTTON = "✅ Approve";
+export const approveData = (askId: number): string => `ok:${askId}`;
+
+/** An inline button: its text and the data a tap sends back. */
+export interface PhoneButton {
+  text: string;
+  data: string;
+}
+
+/** The buttons of an ask's last message: Approve for a plan and a hand-back, none for any other ask (until its options have theirs). */
+export function askButtons(ask: OpenAsk): PhoneButton[][] | undefined {
+  return ask.kind === "plan" || ask.kind === "handback" ? [[{ text: APPROVE_BUTTON, data: approveData(ask.id) }]] : undefined;
+}
+
+/** The plain text of an ask: heading, the lead's recommendation, the whole question, the decisions, the facts, and `invite` last when given. */
+export function askPlainText(ask: OpenAsk, facts: AskFacts, invite?: string): string {
   const out = [askHeading(ask)];
   if (ask.passedBy !== null && ask.recommendation !== null && ask.recommendation.trim() !== "") {
     out.push(`Its lead recommends: ${ask.recommendation.trim()}`, "");
@@ -84,6 +106,7 @@ export function askPlainText(ask: OpenAsk, facts: AskFacts): string {
   }
   if (facts.pullRequests.length > 0) lines.push(`Pull requests: ${facts.pullRequests.join(", ")}`);
   if (facts.docs.length > 0) lines.push(`Docs: ${facts.docs.join(", ")}`);
+  if (invite !== undefined) lines.push(invite);
   if (lines.length > 0) out.push("", ...lines);
   return out.join("\n");
 }
@@ -120,8 +143,16 @@ export function splitText(text: string, limit: number): string[] {
  * the last.
  */
 export function askMessages(ask: OpenAsk, facts: AskFacts): string[] {
-  const plain = askPlainText(ask, facts);
+  // The invitation is part of the text that is split, worded for one message (the longer wording): when
+  // the ask is several parts its last part says `any part` instead, which is shorter, so no part grows
+  // and the count of parts is the one the longer text gave.
+  const plain = askPlainText(ask, facts, inviteLine(ask.kind, "this message"));
   const chunks = plain.length <= PART_LIMIT ? [plain] : splitText(plain, PART_LIMIT - MARK_ROOM);
+  if (chunks.length > 1) {
+    const last = chunks.length - 1;
+    const one = inviteLine(ask.kind, "this message");
+    chunks[last] = chunks[last]!.endsWith(one) ? chunks[last]!.slice(0, -one.length) + inviteLine(ask.kind, "any part") : chunks[last]!;
+  }
   return chunks.map((chunk, i) => {
     const body = i === 0 ? headed(chunk) : escapeHtml(chunk);
     return chunks.length === 1 ? body : `(${i + 1}/${chunks.length}) ${body}`;
@@ -176,7 +207,7 @@ export function phoneAskRows(db: DatabaseSync): PhoneAskRow[] {
   return (db.prepare("SELECT * FROM phone_asks ORDER BY id").all() as Record<string, unknown>[]).map(toRow);
 }
 
-const rowOfAsk = (db: DatabaseSync, askId: number): PhoneAskRow | undefined => {
+export const rowOfAsk = (db: DatabaseSync, askId: number): PhoneAskRow | undefined => {
   const r = db.prepare("SELECT * FROM phone_asks WHERE message_id = ?").get(askId) as Record<string, unknown> | undefined;
   return r === undefined ? undefined : toRow(r);
 };
@@ -255,7 +286,7 @@ export function recordPartSent(db: DatabaseSync, rowId: number, index: number, t
 }
 
 /** The last part sent of a row, edited with `line` under it. */
-function editOf(db: DatabaseSync, row: PhoneAskRow, line: string): PhoneEdit | undefined {
+export function editOf(db: DatabaseSync, row: PhoneAskRow, line: string): PhoneEdit | undefined {
   const last = row.telegramIds[row.telegramIds.length - 1];
   const ask = askById(db, row.messageId);
   if (last === undefined || ask === undefined) return undefined;
@@ -282,7 +313,7 @@ export function rowStillAt(db: DatabaseSync, rowId: number, chatId: number, inde
  * entries and the task's state only to word that line; who an ask is with is `listOpenAsks`'s and
  * `waitsForLead`'s alone, and decides nothing here but which line is printed.
  */
-function reasonOf(db: DatabaseSync, ask: OpenAsk): PhoneEnded {
+export function reasonOf(db: DatabaseSync, ask: OpenAsk): PhoneEnded {
   if (db.prepare("SELECT 1 FROM messages WHERE answers = ?").get(ask.id) !== undefined) return "elsewhere";
   const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(ask.taskId) as { state: string };
   if (task.state === "done" || task.state === "dropped") return "closed";
@@ -304,7 +335,7 @@ export function pendingMarks(db: DatabaseSync): PhoneMark[] {
     const ask = askById(db, row.messageId);
     if (ask === undefined) continue;
     const reason = reasonOf(db, ask);
-    const edit = editOf(db, row, ENDED_LINE[reason as Exclude<PhoneEnded, "phone">]);
+    const edit = editOf(db, row, ENDED_LINE[reason]);
     if (edit !== undefined) marks.push({ ...edit, rowId: row.id, reason });
   }
   return marks;
@@ -355,4 +386,21 @@ export function forgetAllAsks(db: DatabaseSync): void {
 /** Whether an ask still waits for the developer (`listOpenAsks`). */
 export function askStillOpen(db: DatabaseSync, askId: number): boolean {
   return listOpenAsks(db).some((a) => a.id === askId);
+}
+
+/** The row whose messages (any part) include Telegram's message `messageId` in `chatId`, ended or not. */
+export function rowOfTelegramMessage(db: DatabaseSync, chatId: number, messageId: number): PhoneAskRow | undefined {
+  const rows = (db.prepare("SELECT * FROM phone_asks WHERE chat_id = ?").all(chatId) as Record<string, unknown>[]).map(toRow);
+  return rows.find((r) => r.telegramIds.includes(messageId));
+}
+
+/** The asks sent to a chat (a part at least) that still wait for the developer, oldest first. */
+export function sentOpenAsks(db: DatabaseSync, chatId: number): { row: PhoneAskRow; ask: OpenAsk }[] {
+  const open = new Map(listOpenAsks(db).map((a) => [a.id, a]));
+  const found: { row: PhoneAskRow; ask: OpenAsk }[] = [];
+  for (const row of phoneAskRows(db)) {
+    const ask = open.get(row.messageId);
+    if (ask !== undefined && row.chatId === chatId && row.ended === null && row.telegramIds.length > 0) found.push({ row, ask });
+  }
+  return found.sort((a, b) => a.ask.id - b.ask.id);
 }
