@@ -90,7 +90,7 @@ describe("the message box", () => {
 
   it("offers Send now and Pause only while the agent works", () => {
     for (const situation of ["notRunning", "paused", "question", "pausing"] as const) {
-      renderBox({ situation, question: situation === "question" ? { label: "4-1", decisions: [] } : undefined, where: "below" });
+      renderBox({ situation, question: situation === "question" ? { label: "4-1", decisions: [], kind: "question" } : undefined, where: "below" });
       expect(box().queryByRole("button", { name: "Send now" }), situation).toBeNull();
       expect(box().queryByRole("button", { name: "Pause" }), situation).toBeNull();
       cleanup();
@@ -98,25 +98,25 @@ describe("the message box", () => {
   });
 
   it("says where the question it answers is", () => {
-    const { rerender } = renderBox({ situation: "question", question: { label: "4-1", decisions: [] }, where: "below" });
+    const { rerender } = renderBox({ situation: "question", question: { label: "4-1", decisions: [], kind: "question" }, where: "below" });
     expect(hint()).toBe("Answers the question below");
-    rerender({ situation: "question", question: { label: "4-1", decisions: [] }, where: "above" });
+    rerender({ situation: "question", question: { label: "4-1", decisions: [], kind: "question" }, where: "above" });
     expect(hint()).toBe("Answers the question above");
   });
 
   it("keeps what is typed when the task's situation changes under it", () => {
     const { rerender } = renderBox({ situation: "working", where: "below" });
     type("half a sentence");
-    rerender({ situation: "question", question: { label: "4-1", decisions: [] }, where: "below" });
+    rerender({ situation: "question", question: { label: "4-1", decisions: [], kind: "question" }, where: "below" });
     expect(text().value).toBe("half a sentence");
-    expect(buttons()).toEqual(["Send", "Approve", "Close task"]);
+    expect(buttons()).toEqual(["Close task", "Approve", "Send"]);
     rerender({ situation: "notRunning", where: "below" });
     expect(text().value).toBe("half a sentence");
     expect(hint()).toBe("Kept until the agent next runs");
   });
 
   it("approves without sending what is typed, which stays", async () => {
-    renderBox({ situation: "question", question: { label: "4-1", decisions: [] }, where: "below" });
+    renderBox({ situation: "question", question: { label: "4-1", decisions: [], kind: "question" }, where: "below" });
     type("a remark for after");
     fireEvent.click(button("Approve"));
     await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/4/messages", body: { text: "Approved." } }]));
@@ -125,10 +125,10 @@ describe("the message box", () => {
 
   it("forgets the choices made for a question once another one waits", () => {
     const decisions = [{ title: "Which", options: [{ label: "One" }, { label: "Two" }], recommended: 1 }];
-    const { rerender } = renderBox({ situation: "question", question: { label: "4-1", decisions }, where: "below" });
+    const { rerender } = renderBox({ situation: "question", question: { label: "4-1", decisions, kind: "question" }, where: "below" });
     fireEvent.click(box().getByRole("radio", { name: /^Two/ }));
     expect((box().getByRole("radio", { name: /^Two/ }) as HTMLInputElement).checked).toBe(true);
-    rerender({ situation: "question", question: { label: "4-2", decisions }, where: "below" });
+    rerender({ situation: "question", question: { label: "4-2", decisions, kind: "question" }, where: "below" });
     expect(box().getAllByRole("radio").filter((r) => (r as HTMLInputElement).checked)).toEqual([]);
   });
 
@@ -139,7 +139,80 @@ describe("the message box", () => {
     rerender({ situation: "notRunning", where: "below" });
     expect(screen.queryByText(/as Done\?/)).toBeNull();
     rerender({ situation: "paused", where: "below" });
-    expect(buttons()).toEqual(["Send", "Close task"]);
+    expect(buttons()).toEqual(["Close task", "Send"]);
+  });
+
+  it("on a plain question leads with Send, disabled until something is typed, Approve beside it", () => {
+    renderBox({ situation: "question", question: { label: "4-1", decisions: [], kind: "question" }, where: "above" });
+    expect(buttons()).toEqual(["Close task", "Approve", "Send"]);
+    expect(button("Send").disabled).toBe(true);
+    expect(button("Send").classList.contains("btn-primary")).toBe(true);
+    expect(button("Approve").classList.contains("btn-primary")).toBe(false);
+    expect(button("Approve").title).toBe('Sends "Approved."');
+    expect(button("Send").title).toBe("Send (⌘↵ or Ctrl+Enter)");
+    type("tea");
+    expect(button("Send").disabled).toBe(false);
+  });
+
+  it.each(["plan", "handback"] as const)("on a %s leads with Approve and shows no Send until something is typed", (kind) => {
+    renderBox({ situation: "question", question: { label: "4-1", decisions: [], kind }, where: "above" });
+    expect(buttons()).toEqual(["Close task", "Approve"]);
+    expect(button("Approve").classList.contains("btn-primary")).toBe(true);
+    // Cmd+Enter sends only what Send would: nothing, never Approved.
+    fireEvent.keyDown(text(), { key: "Enter", metaKey: true });
+    expect(posts).toEqual([]);
+    type("one thing first");
+    expect(buttons()).toEqual(["Close task", "Approve", "Send"]);
+    expect(button("Send").classList.contains("btn-primary")).toBe(true);
+    expect(button("Approve").classList.contains("btn-primary")).toBe(false);
+    type("   ");
+    expect(buttons()).toEqual(["Close task", "Approve"]);
+  });
+
+  it("leads with Accept all recommended while nothing is chosen, counting the choices, and with Send once one is", () => {
+    const decisions = [
+      { title: "Which", options: [{ label: "One", detail: "The first" }, { label: "Two" }], recommended: 1 },
+      { title: "When", options: [{ label: "Now" }, { label: "Later", detail: "Wait on the page" }], recommended: 1 },
+    ];
+    renderBox({ situation: "question", question: { label: "4-1", decisions, kind: "plan" }, where: "above" });
+    const counter = () => screen.getByRole("form").querySelector("[data-field=chosen]")?.textContent;
+    expect(buttons()).toEqual(["Close task", "Accept all recommended"]);
+    expect(button("Accept all recommended").classList.contains("btn-primary")).toBe(true);
+    expect(button("Accept all recommended").title).toBe("Sends every recommended option");
+    expect(counter()).toBe("0 of 2 chosen");
+    fireEvent.click(box().getByRole("radio", { name: /^Two/ }));
+    expect(counter()).toBe("1 of 2 chosen");
+    expect(buttons()).toEqual(["Close task", "Accept all recommended", "Send"]);
+    expect(button("Send").disabled).toBe(true);
+    expect(button("Send").classList.contains("btn-primary")).toBe(true);
+    // The radio's spoken name keeps its label, its mark and its detail apart.
+    expect(box().getByRole("radio", { name: "One recommended The first" })).toBeTruthy();
+    expect(box().getByRole("radio", { name: "Two" })).toBeTruthy();
+    expect(box().getByRole("radio", { name: "Later Wait on the page" })).toBeTruthy();
+    // The detail is on the option's line, after its label.
+    expect(box().getByRole("radio", { name: /^One/ }).closest("label")?.querySelector("[data-field=detail]")?.textContent).toBe("The first");
+  });
+
+  it("leads with Send, disabled until typed, on a lead's waiting ask", () => {
+    renderBox({ situation: "question", question: { label: "4-1", decisions: [], kind: "waiting" }, where: "above", approve: false });
+    expect(buttons()).toEqual(["Close task", "Send"]);
+    expect(button("Send").disabled).toBe(true);
+  });
+
+  it("confirms Close task with Cancel first and focused; Cancel or Escape gives the focus back to Close task", async () => {
+    renderBox({ situation: "question", question: { label: "4-1", decisions: [], kind: "plan" }, where: "above" });
+    fireEvent.click(button("Close task"));
+    const confirm = box().getByRole("group", { name: "Close demo#4" });
+    expect(confirm.textContent).toContain("Close demo#4 as Done? Its agent will not be resumed.");
+    expect(buttons()).toEqual(["Cancel", "Close as Done"]);
+    expect(document.activeElement).toBe(button("Cancel"));
+    fireEvent.click(button("Cancel"));
+    await waitFor(() => expect(document.activeElement).toBe(button("Close task")));
+    fireEvent.click(button("Close task"));
+    fireEvent.keyDown(button("Cancel"), { key: "Escape" });
+    expect(box().queryByRole("group", { name: "Close demo#4" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(button("Close task")));
+    expect(posts).toEqual([]);
   });
 
   it("shows a refusal as the daemon said it, keeping what was typed", async () => {
@@ -170,7 +243,7 @@ describe("attaching files", () => {
     expect(listed()).toEqual([]);
     await pick(png(), pdf());
     expect(listed()).toEqual(["shot.png", "spec.pdf"]);
-    expect(buttons()).toEqual(["×", "×", "Send", "Send now", "Pause"]);
+    expect(buttons()).toEqual(["×", "×", "Pause", "Send now", "Send"]);
     fireEvent.click(button("Remove shot.png"));
     expect(listed()).toEqual(["spec.pdf"]);
   });
@@ -207,7 +280,7 @@ describe("attaching files", () => {
     renderBox({
       situation: "question",
       where: "above",
-      question: { label: "4-1", decisions: [{ title: "Which", options: [{ label: "A" }, { label: "B" }], recommended: 1 }] },
+      question: { label: "4-1", kind: "question", decisions: [{ title: "Which", options: [{ label: "A" }, { label: "B" }], recommended: 1 }] },
     });
     await pick(pdf());
     fireEvent.click(button("Accept all recommended"));
@@ -216,7 +289,7 @@ describe("attaching files", () => {
   });
 
   it("shows a refusal as said, keeping the text and the files; Approve sends its answer without them", async () => {
-    renderBox({ situation: "question", where: "above", question: { label: "4-1", decisions: [] } });
+    renderBox({ situation: "question", where: "above", question: { label: "4-1", decisions: [], kind: "question" } });
     await pick(png());
     type("look");
     refuseNext = { status: 400, error: "shot.png is not a PNG, JPEG, GIF or WebP picture or a PDF, judged by its content. Nothing was sent." };

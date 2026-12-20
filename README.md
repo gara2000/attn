@@ -722,6 +722,12 @@ Its hint says what sending will do, from the task's situation as the daemon read
 | Backlog, Ready, Failed, or being paused | Kept until the agent next runs |
 
 **Send** (or Cmd+Enter, Ctrl+Enter) sends it.
+The box has one primary button, filled, at its right end, and every button of its footer has an icon.
+While nothing is typed and nothing chosen, the answer that needs no typing is the primary: **Accept all recommended** when every decision of the ask recommends an option, else **Approve** on a plan or a hand-back; **Send** is not shown then, as it would send nothing.
+As soon as you type or choose an option, **Send** is the primary (enabled once it can send) and that quick answer stays beside it.
+On a plain question, and in every other case (paused, at work, not running, a lead waiting for its slices), **Send** is the primary, disabled until you type, with **Approve** beside it on a question.
+Cmd+Enter sends only what Send would: it never approves and never accepts the recommendation.
+**Close task** is at the box's left, in red, with **Pause** beside it while the agent works; at its right come **Attach files**, **Send now** while the agent works, the quick answer, and the primary last.
 While the agent works, two more buttons, neither asking for confirmation: **Send now**, which is `attn task tell --now` (the agent's action is stopped and it gets your message at once; the task stays Doing), and **Pause**, which is `attn task pause` (the box says "Pausing…" until the agent has stopped, then "Paused by you" appears and the task waits under Attention).
 With a question open, the task's docs are named above the box, in the panel, as links ("Docs: Plan · Findings"; nothing when it has none), each opening the doc in the viewer over the page, and what you typed in the box is still there when you close it.
 With a question open, **Approve** and **Close task** are there, and the question's decisions, as on the Attention screen (below); a paused task has **Close task** too.
@@ -730,6 +736,7 @@ A Done or Dropped task shows its conversation and no box.
 
 **Attach files**, beside Send, picks pictures (PNG, JPEG, GIF, WebP) and PDFs to go with what you type, in the message box of the task page and of the Attention screen.
 The files picked are listed by name under the text, each with × to remove it, until you send.
+Each is a small chip with its size.
 You can also paste a picture from the clipboard into the box (a screenshot, then Cmd+V; it is named `Pasted picture 1.png` and so on) or drop files on it; pasting text still pastes text.
 A paste that holds text pastes the text only, a picture beside it left out.
 A pasted file keeps its own name; a picture with none (or the browser's `image.png`) is named `Pasted picture 1.png`, counting again from 1 for each message.
@@ -772,8 +779,10 @@ Under each ask:
 - The message box, saying "Answers the question above", and **Send**: what `attn task tell` does, sending your text to the task.
   Waiting on this ask, the task takes it as the answer: it goes back to Ready and the daemon resumes its agent with your text.
   (If the ask was answered elsewhere meanwhile, your text is kept for the agent's next run instead.)
-- **Approve** sends the answer `Approved.` without typing it.
+- **Approve** sends the answer `Approved.` without typing it (its tooltip says so).
+  On a plan or a hand-back it is the primary until you type; on a plain question it is beside **Send**.
 - **Close task** closes the task as Done, as `attn task close` does, after you confirm (**Close as Done**, or **Cancel**).
+  The confirmation shows **Cancel** first, with the focus on it, then **Close as Done**; Escape cancels too, and the focus goes back to Close task.
   The ask stays unanswered and the agent is not resumed.
 - On a hand-back, each open pull request of the task not yet approved is shown (`acme/fruit#8`, a link) with **Approve PR at abc1234**: what `attn task approve --pr 8` does, the same as the button on the task page (see Approving a pull request, below).
   Once every open pull request of the task is approved it waits to merge, not for you, and leaves the queue.
@@ -785,6 +794,8 @@ When the ask carries decisions, they come first in that box, and you answer by c
   Nothing is chosen until you choose, and clicking a chosen option again takes the choice back.
 - The text box below is an optional comment.
 - **Send** works once every decision has a choice, or once the comment has text.
+  When every decision recommends an option, it shows only once you choose an option or type, **Accept all recommended** being the primary until then.
+  A counter beside the hint says how many decisions have a choice (`1 of 2 chosen`).
   Words alone are a plain answer, so the options never trap you.
   Some choices beside a comment send those choices and the comment, which speaks for the decisions you left open.
 - **Accept all recommended** sends every recommended option in one click, with the comment if you wrote one.
