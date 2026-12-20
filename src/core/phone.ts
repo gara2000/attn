@@ -43,6 +43,8 @@ export interface TelegramUpdate {
   update_id: number;
   message?: {
     message_id?: number;
+    /** When it was sent, in Unix seconds. */
+    date?: number;
     chat: { id: number; type: string; first_name?: string };
     text?: string;
     reply_to_message?: unknown;
@@ -95,9 +97,21 @@ export function recordTokenRefused(db: DatabaseSync, now: Date = new Date()): bo
   return db.prepare("UPDATE phone_pairing SET token_refused_at = ? WHERE id = 1 AND token_refused_at IS NULL").run(now.toISOString()).changes > 0;
 }
 
-/** Forgets the pairing: the row goes (`attn phone remove`, after the token file). */
+/**
+ * Forgets the pairing: the row goes (`attn phone remove`, after the token file). It always commits
+ * a change, a row or none, so the daemon's watch of `PRAGMA data_version` sees it and reads the
+ * token's file again, even when a `pair` killed early left a token with no row.
+ */
 export function forgetPhone(db: DatabaseSync): void {
-  db.prepare("DELETE FROM phone_pairing WHERE id = 1").run();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare("INSERT OR IGNORE INTO phone_pairing (id) VALUES (1)").run();
+    db.prepare("DELETE FROM phone_pairing WHERE id = 1").run();
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
 }
 
 /** What the last code is: waiting (with its wrong attempts), voided, expired, or none (never made, or used). */
@@ -114,6 +128,11 @@ export function codeState(row: PhonePairing, now: Date = new Date()): CodeState 
       : { kind: "expired", expiresAt: row.codeExpiresAt };
   }
   return row.codeAttempts >= MAX_CODE_ATTEMPTS ? { kind: "voided" } : { kind: "none" };
+}
+
+/** When a code expiring at `expiresAt` was made. */
+function codeMadeAt(expiresAt: string): number {
+  return Date.parse(expiresAt) - CODE_LIFETIME_MS;
 }
 
 /** A text is a code attempt when it is 6 digits once spaces are removed. */
@@ -161,6 +180,9 @@ function effectOf(db: DatabaseSync, row: PhonePairing, update: TelegramUpdate, n
   if (message === undefined || message.chat.type !== "private" || typeof message.text !== "string") return none;
   const attempt = codeShaped(message.text);
   const code = codeState(row, now);
+  // A message sent before the code was made is no attempt at it: at a first pairing Telegram may
+  // hand over a day of unread messages, whose old 6-digit texts must not void the new code.
+  if (code.kind === "waiting" && message.date !== undefined && message.date * 1000 < Math.floor(codeMadeAt(code.expiresAt) / 1000) * 1000) return none;
   // A code-shaped text with no code pending, and any other text, gets nothing under this slice.
   if (attempt === undefined || code.kind !== "waiting") return none;
   const chatId = message.chat.id;

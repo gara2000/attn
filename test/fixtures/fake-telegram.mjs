@@ -9,6 +9,8 @@
 //   fake.sent                    every sendMessage accepted: { token, chat_id, text }
 //   fake.requests                every request: { token, method, params }
 //   fake.revoke(token)           the token is refused from now on (401), as BotFather's /revoke
+//   fake.accept(token, username) the token is accepted (again)
+//   startFakeTelegram({ firstUpdateId })  the first update's id (default 1000)
 //   fake.mode = "429" | "409" | "silent" | "500" | undefined
 //                                the next calls answer 429 (retry_after: fake.retryAfter, default 1),
 //                                409, 500, or not at all, until it is set back to undefined
@@ -19,11 +21,11 @@ import { createServer } from "node:http";
 /** The longest text sendMessage takes (F6). */
 const MAX_TEXT = 4096;
 
-export async function startFakeTelegram({ tokens = {} } = {}) {
+export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = {}) {
   const bots = new Map(Object.entries(tokens));
   const queue = [];
   const waiting = new Set();
-  let nextId = 1000;
+  let nextId = firstUpdateId;
   const fake = {
     url: "",
     sent: [],
@@ -40,6 +42,9 @@ export async function startFakeTelegram({ tokens = {} } = {}) {
     },
     revoke(token) {
       bots.delete(token);
+    },
+    accept(token, username) {
+      bots.set(token, username);
     },
     pending() {
       return queue.length;

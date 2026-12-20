@@ -48,7 +48,11 @@ export function readTelegramToken(home: string): string | undefined {
     return undefined;
   }
   if (!TOKEN.test(text)) return undefined;
-  chmodSync(telegramTokenPath(home), 0o600);
+  try {
+    chmodSync(telegramTokenPath(home), 0o600);
+  } catch {
+    // Removed meanwhile (`phone remove`): the token read is still returned, and the next read finds none.
+  }
   return text;
 }
 
@@ -198,9 +202,16 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
     }
     if (now === last) return;
     last = now;
-    const read = readTelegramToken(home);
+    let read: string | undefined;
+    try {
+      read = readTelegramToken(home);
+    } catch {
+      return; // the file changing under the read: look again at the next change
+    }
     if (read !== token) {
       token = read;
+      // A refusal holds for the token refused only: `phone remove` clears it, and a token kept again is polled.
+      if (read !== refused) refused = undefined;
       inFlight?.abort();
       wake();
     }
@@ -231,25 +242,28 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
         await pause(3600_000);
         continue;
       }
-      // A new token, or the first poll: start from what the store says.
-      let trustId = true;
+      // At every poll: with the last update read over 6 days old (or none yet), the next ids may be
+      // random and lower (F5), so the call has no offset (F18) and no id is skipped (Q20). Otherwise
+      // the offset this loop reached, else the store's.
       if (offsetFor !== t) {
         offsetFor = t;
-        const row = phonePairing(db);
-        const stale = row?.lastUpdateAt == null || Date.now() - Date.parse(row.lastUpdateAt) > STALE_UPDATE_MS;
-        offset = row?.lastUpdateId != null && !stale ? row.lastUpdateId + 1 : undefined;
-        trustId = !stale;
+        offset = undefined;
       }
+      const row = phonePairing(db);
+      const stale = row !== undefined && (row.lastUpdateAt === null || Date.now() - Date.parse(row.lastUpdateAt) > STALE_UPDATE_MS);
+      if (stale) offset = undefined;
+      const trustId = !stale;
+      const from = stale ? undefined : (offset ?? (row?.lastUpdateId != null ? row.lastUpdateId + 1 : undefined));
       inFlight = new AbortController();
       try {
-        const updates = await getUpdates(t, offset, { signal: inFlight.signal, timeoutS: options.pollTimeoutS });
+        const updates = await getUpdates(t, from, { signal: inFlight.signal, timeoutS: options.pollTimeoutS });
         if (outage) say("Telegram: reachable again.");
         outage = conflict = refusedRequest = false;
         retry = retryFirst;
         for (const update of updates) {
           if (closed || token !== t) break;
           const effect = handleUpdate(db, update, new Date(), trustId);
-          offset = Math.max(offset ?? 0, update.update_id + 1);
+          offset = Math.max(offset ?? from ?? 0, update.update_id + 1);
           for (const line of effect.log) say(line);
           for (const reply of effect.replies) {
             // Never after `phone remove`, nor with a token that is no longer the one kept.

@@ -215,6 +215,16 @@ describe("pairing's rules", () => {
     expect(phonePairing(db)).toBeUndefined();
   });
 
+  it("takes no message sent before the code was made as an attempt (a day of unread messages at a first pairing)", () => {
+    recordBot(db, BOT);
+    const { code } = startPairing(db, T0);
+    const old = (body: string, at: Date): TelegramUpdate => ({ ...text(STRANGER, body), message: { ...text(STRANGER, body).message!, date: Math.floor(at.getTime() / 1000) } });
+    for (let i = 0; i < 6; i++) expect(handleUpdate(db, old("000000", later(-60)), later(1)).replies).toEqual([]);
+    expect(codeState(phonePairing(db)!, later(1))).toEqual({ kind: "waiting", expiresAt: later(10).toISOString(), attempts: 0 });
+    const right = { ...text(PHONE, code), message: { ...text(PHONE, code).message!, date: Math.floor(later(1).getTime() / 1000) } };
+    expect(handleUpdate(db, right, later(1)).replies).toEqual([{ chatId: PHONE, text: PAIRED_TEXT }]);
+  });
+
   it("an expired code pairs nothing", () => {
     recordBot(db, BOT);
     const { code } = startPairing(db, T0);
@@ -379,6 +389,55 @@ describe("the daemon's loop", () => {
     start();
     await sleep(1000);
     expect(fake!.requests.length).toBe(count);
+  });
+
+  it("trusts no stored id after a quiet week, at every poll: an update with a lower id after an empty poll is handled", async () => {
+    // The fake's ids start at 1000; the store last read 5000, eight days ago (F5: the next ids may be random).
+    writeTelegramToken(home, TOKEN);
+    recordBot(db, BOT);
+    db.prepare("UPDATE phone_pairing SET last_update_id = 5000, last_update_at = ? WHERE id = 1").run(new Date(Date.now() - 8 * 24 * 3600_000).toISOString());
+    const { code } = startPairing(db);
+    start();
+    await until(() => fake!.requests.filter((r: { method: string }) => r.method === "getUpdates").length >= 2, 5000);
+    expect(fake!.requests.every((r: { params: { offset?: number } }) => r.params.offset === undefined)).toBe(true);
+    fake!.push({ chat: { id: PHONE, type: "private", first_name: "Firas" }, text: code });
+    await until(() => fake!.sent.length === 1);
+    expect(phonePairing(db)).toMatchObject({ chatId: PHONE, lastUpdateId: 1000 });
+  });
+
+  it("stops calling Telegram at phone remove even when a token was kept with no pairing row", async () => {
+    writeTelegramToken(home, TOKEN); // a pair killed between the token and the row
+    start();
+    const other = openDatabase();
+    await until(() => fake!.requests.length > 0);
+    await sleep(300); // past the watch's checks of the store before the removal
+    rmSync(telegramTokenPath(home));
+    forgetPhone(other);
+    await sleep(1000);
+    const count = fake!.requests.length;
+    await sleep(1500);
+    expect(fake!.requests.length).toBe(count);
+    other.close();
+  });
+
+  it("a refused token removed, then kept again and accepted, is polled again without a restart", async () => {
+    writeTelegramToken(home, TOKEN);
+    recordBot(db, BOT);
+    start();
+    await until(() => fake!.requests.length > 0);
+    fake!.revoke(TOKEN);
+    await until(() => phonePairing(db)?.tokenRefusedAt != null, 5000);
+    // phone remove, then phone pair with the token, which Telegram accepts again.
+    rmSync(telegramTokenPath(home));
+    forgetPhone(db);
+    await sleep(200);
+    fake!.accept(TOKEN, BOT);
+    writeTelegramToken(home, TOKEN);
+    recordBot(db, BOT);
+    const { code } = startPairing(db);
+    fake!.push({ chat: { id: PHONE, type: "private", first_name: "Firas" }, text: code });
+    await until(() => fake!.sent.length === 1, 5000);
+    expect(phonePairing(db)!.chatId).toBe(PHONE);
   });
 
   it("says an outage once and its end, and never the token", async () => {
@@ -553,6 +612,50 @@ describe("attn phone pair, with a daemon", () => {
     expect(err).toBe(`${CODE_VOIDED}\n`);
     expect(fake!.sent).toEqual([]);
     expect((await cli(["phone", "status"], { env })).out).toBe(`Bot @${BOT}, no phone paired: run attn phone pair.\nThe last code was voided after 5 wrong codes: run attn phone pair again.\n`);
+  });
+});
+
+describe("attn phone pair's wait ends", () => {
+  let env: Record<string, string>;
+  beforeEach(async () => {
+    fake = await startFakeTelegram({ tokens: { [TOKEN]: BOT } });
+    env = { ATTN_TELEGRAM_API: fake.url, ATTN_DAEMONS_DIR: join(home, "daemons") };
+    db.close();
+    expect((await cli(["start", "--skip-checks"], { env })).code).toBe(0);
+    db = openDatabase();
+    writeTelegramToken(home, TOKEN);
+    recordBot(db, BOT);
+  });
+  afterEach(async () => {
+    await cli(["stop"], { env });
+  });
+
+  function waitingPair() {
+    const child = spawn(process.execPath, [CLI, "phone", "pair"], { env: { ...process.env, ATTN_HOME: home, TZ: "UTC", ...env } });
+    const seen = { out: "", err: "" };
+    child.stdout.on("data", (d) => (seen.out += d));
+    child.stderr.on("data", (d) => (seen.err += d));
+    child.stdin.end();
+    const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+    return { seen, exited };
+  }
+
+  it("when the code expires", async () => {
+    const { seen, exited } = waitingPair();
+    await until(() => /Waiting for it/.test(seen.out), 10_000);
+    const until_ = /valid until (\d\d:\d\d)\)/.exec(seen.out)![1];
+    db.prepare("UPDATE phone_pairing SET code_expires_at = ? WHERE id = 1").run(new Date(Date.now() - 1000).toISOString());
+    expect(await exited).toBe(1);
+    expect(seen.err).toBe(`The code expired unused at ${until_}: run attn phone pair again.\n`);
+  });
+
+  it("when the daemon stops", async () => {
+    const { seen, exited } = waitingPair();
+    await until(() => /Waiting for it/.test(seen.out), 10_000);
+    const until_ = /valid until (\d\d:\d\d)\)/.exec(seen.out)![1];
+    expect((await cli(["stop"], { env })).code).toBe(0);
+    expect(await exited).toBe(1);
+    expect(seen.err).toBe(`The daemon stopped; the code stays valid until ${until_}: start it with attn start.\n`);
   });
 });
 
