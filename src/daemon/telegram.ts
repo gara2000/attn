@@ -8,7 +8,9 @@ import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { env } from "../core/env.js";
-import { handleUpdate, phonePairing, recordTokenRefused, TOKEN_REFUSED_LOG, type TelegramUpdate } from "../core/phone.js";
+import { askLabel } from "../core/index.js";
+import { BOT_COMMANDS, handleUpdate, phonePairing, recordTokenRefused, TOKEN_REFUSED_LOG, type PhoneAction, type TelegramUpdate } from "../core/phone.js";
+import { markEnded, nextToSend, pendingMarks, recordPartSent } from "../core/phone-asks.js";
 
 const DEFAULT_API = "https://api.telegram.org";
 /** What a token is: `123456:ABC-DEF…` (ADR 0017, F13). Anything else is never sent to Telegram. */
@@ -25,6 +27,8 @@ const RETRY_MOST_MS = 5 * 60_000;
 /** After a 409 (another getUpdates on the same bot, or a webhook). */
 const CONFLICT_WAIT_MS = 60_000;
 /** A last update read older than this is not trusted to skip by id (ADR 0017, F5, Q20). */
+/** The gap between two calls to the paired chat (F9). */
+const SEND_GAP_MS = 1000;
 const STALE_UPDATE_MS = 6 * 24 * 3600_000;
 
 /** The file of the bot's token, in the home, where a confined agent reads nothing. */
@@ -149,9 +153,35 @@ export async function getUpdates(token: string, offset: number | undefined, opti
   return Array.isArray(updates) ? (updates as TelegramUpdate[]) : [];
 }
 
-export async function sendMessage(token: string, chatId: number, text: string, options?: CallOptions): Promise<void> {
-  await call(token, "sendMessage", { chat_id: chatId, text }, options);
+/** Sends a message and returns Telegram's id for it; `html` sends it with parse mode HTML (every text not attn's own escaped by the core). */
+export async function sendMessage(token: string, chatId: number, text: string, options?: CallOptions & { html?: boolean }): Promise<number> {
+  const params: Record<string, unknown> = { chat_id: chatId, text };
+  if (options?.html) params.parse_mode = "HTML";
+  const sent = await call<{ message_id?: unknown }>(token, "sendMessage", params, options);
+  return Number(sent?.message_id);
 }
+
+/** Replaces a message's text (HTML); its inline buttons go, as none is given. */
+export async function editMessageText(token: string, chatId: number, messageId: number, text: string, options?: CallOptions): Promise<void> {
+  await call(token, "editMessageText", { chat_id: chatId, message_id: messageId, text, parse_mode: "HTML" }, options);
+}
+
+/** Removes a message's inline buttons and nothing else. */
+export async function removeButtons(token: string, chatId: number, messageId: number, options?: CallOptions): Promise<void> {
+  await call(token, "editMessageReplyMarkup", { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } }, options);
+}
+
+/** The bot's command list for one chat alone (BotCommandScopeChat, F17). */
+export async function setCommands(token: string, chatId: number, options?: CallOptions): Promise<void> {
+  await call(token, "setMyCommands", { commands: BOT_COMMANDS, scope: { type: "chat", chat_id: chatId } }, options);
+}
+
+export async function deleteCommands(token: string, chatId: number, options?: CallOptions): Promise<void> {
+  await call(token, "deleteMyCommands", { scope: { type: "chat", chat_id: chatId } }, options);
+}
+
+/** Whether an error of an edit means the message cannot be edited (gone, or already as wanted): said once, not retried. */
+const isSettled = (err: unknown) => err instanceof TelegramError && err.kind === "refused-request";
 
 export interface TelegramLoopOptions {
   /** The store the loop writes through. */
@@ -167,29 +197,67 @@ export interface TelegramLoopOptions {
   retryMs?: number;
   /** getUpdates' timeout in seconds; tests shorten it. Default 50. */
   pollTimeoutS?: number;
+  /** Milliseconds between two calls to the paired chat by the sender (Telegram: at most one message a second, F9); tests shorten it. Default 1000. */
+  sendGapMs?: number;
 }
 
 export interface TelegramLoop {
+  /** Tells the sender the store has new work (an ask was chosen for the phone). */
+  kick(): void;
   close(): Promise<void>;
 }
 
+/** A wait that one call of `wake` ends early. */
+function waiter(): { pause(ms: number): Promise<void>; wake(): void } {
+  let wake: () => void = () => {};
+  return {
+    pause: (ms) =>
+      new Promise<void>((resolve) => {
+        const t = setTimeout(done, ms);
+        function done() {
+          clearTimeout(t);
+          wake = () => {};
+          resolve();
+        }
+        wake = done;
+      }),
+    wake: () => wake(),
+  };
+}
+
 /**
- * The daemon's loop: polls getUpdates while a token is kept and was not refused, acts on each
- * update through the core (`handleUpdate`), and sends its replies after the commit. Each time
- * the store changes it reads the token file again; when it is gone or holds another token, the
- * poll in flight is aborted, so `phone remove` stops every call within about a second. With
- * no token file it makes no call at all.
+ * The daemon's loops, both started with a token and stopped without one: the poll (`getUpdates`,
+ * every update acted on through the core's `handleUpdate`, its replies and calls sent after the
+ * commit) and the sender (the outbox of asks: it registers the command list, marks the asks that
+ * stopped waiting for the developer, and sends the asks chosen for the phone, each part recorded as
+ * Telegram answers it). The sender never waits behind the poll. Each time the store changes the
+ * token file is read again; when it is gone or holds another token, the calls in flight are
+ * aborted, so `phone remove` stops every call within about a second. With no token file nothing
+ * is called. `close` waits for a send in flight, so an ask is not sent twice by a stop.
  */
 export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
   const { db, watch, home, say } = options;
   const retryFirst = options.retryMs ?? RETRY_FIRST_MS;
   const retryMost = Math.max(retryFirst, RETRY_MOST_MS * (retryFirst / RETRY_FIRST_MS));
+  const gapMs = options.sendGapMs ?? SEND_GAP_MS;
   let closed = false;
   let token = readTelegramToken(home);
   // A token recorded as refused is not polled again until the file holds another one.
   let refused: string | undefined = token !== undefined && phonePairing(db)?.tokenRefusedAt != null ? token : undefined;
   let inFlight: AbortController | undefined;
-  let wake: () => void = () => {};
+  // The sender's calls in flight: `sending` (the command list, a mark) is aborted at a stop; `asking` (an ask's message) is waited for.
+  let sending: AbortController | undefined;
+  let asking: AbortController | undefined;
+  const pollWait = waiter();
+  const sendWait = waiter();
+  // Said once per outage, by whichever loop meets it first.
+  let outage = false;
+  // The sender has work to look at: set by a change of the store and by `kick`.
+  let dirty = true;
+  const kick = () => {
+    dirty = true;
+    sendWait.wake();
+  };
 
   const version = () => (watch.prepare("PRAGMA data_version").get() as { data_version: number }).data_version;
   let last = version();
@@ -202,6 +270,7 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
     }
     if (now === last) return;
     last = now;
+    kick();
     let read: string | undefined;
     try {
       read = readTelegramToken(home);
@@ -213,33 +282,50 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
       // A refusal holds for the token refused only: `phone remove` clears it, and a token kept again is polled.
       if (read !== refused) refused = undefined;
       inFlight?.abort();
-      wake();
+      sending?.abort();
+      asking?.abort();
+      pollWait.wake();
+      sendWait.wake();
     }
   }, options.watchMs ?? 1000);
 
-  // Waits `ms`, or until the token changes or the loop closes.
-  const pause = (ms: number) =>
-    new Promise<void>((resolve) => {
-      const t = setTimeout(done, ms);
-      function done() {
-        clearTimeout(t);
-        wake = () => {};
-        resolve();
+  /** Judged refused only when getMe is refused too (ADR 0017, "Receiving"; the codes not verified, F12). */
+  const refusedByTelegram = async (t: string): Promise<boolean> => {
+    const again = await getMe(t).then(
+      () => undefined,
+      (err: unknown) => (err instanceof TelegramError ? err : undefined),
+    );
+    if (again?.kind !== "refused-token") return false;
+    if (refused !== t) say(TOKEN_REFUSED_LOG);
+    refused = t;
+    recordTokenRefused(db);
+    return true;
+  };
+
+  /** The calls an update led to besides its replies; best effort, each said once if it fails. */
+  const runActions = async (t: string, actions: PhoneAction[]): Promise<void> => {
+    for (const action of actions) {
+      if (readTelegramToken(home) !== t) return;
+      try {
+        if (action.kind === "edit") await editMessageText(t, action.chatId, action.messageId, action.text);
+        else if (action.kind === "unbutton") await removeButtons(t, action.chatId, action.messageId);
+        else if (action.kind === "no-commands") await deleteCommands(t, action.chatId);
+      } catch (err) {
+        say(`Telegram: a call could not be made (${hideToken((err as Error).message, t)})`);
       }
-      wake = done;
-    });
+    }
+  };
 
   const loop = (async () => {
     let offset: number | undefined;
     let offsetFor: string | undefined;
     let retry = retryFirst;
-    let outage = false;
     let conflict = false;
     let refusedRequest = false;
     while (!closed) {
       const t = token;
       if (t === undefined || t === refused) {
-        await pause(3600_000);
+        await pollWait.pause(3600_000);
         continue;
       }
       // At every poll: with the last update read over 6 days old (or none yet), the next ids may be
@@ -270,32 +356,23 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
             if (readTelegramToken(home) !== t) break;
             await sendMessage(t, reply.chatId, reply.text).catch((err: Error) => say(`Telegram: a reply could not be sent (${hideToken(err.message, t)})`));
           }
+          await runActions(t, effect.actions);
         }
       } catch (err) {
         if (closed || token !== t) continue;
         let e = err instanceof TelegramError ? err : new TelegramError("unreachable", hideToken(String((err as Error).message), t));
         if (e.kind === "refused-token") {
-          // Judged refused only when getMe is refused too (ADR 0017, "Receiving"; the codes not verified, F12).
-          const again = await getMe(t).then(
-            () => undefined,
-            (err2: unknown) => (err2 instanceof TelegramError ? err2 : undefined),
-          );
-          if (again?.kind === "refused-token") {
-            refused = t;
-            recordTokenRefused(db);
-            say(TOKEN_REFUSED_LOG);
-            continue;
-          }
+          if (await refusedByTelegram(t)) continue;
           e = new TelegramError("refused-request", e.message);
         }
         if (e.kind === "slow-down") {
-          await pause((e.retryAfter ?? 5) * 1000 * (retryFirst / RETRY_FIRST_MS));
+          await pollWait.pause((e.retryAfter ?? 5) * 1000 * (retryFirst / RETRY_FIRST_MS));
           continue;
         }
         if (e.kind === "conflict") {
           if (!conflict) say("Telegram: another program reads this bot's updates (409); retrying each minute.");
           conflict = true;
-          await pause(CONFLICT_WAIT_MS * (retryFirst / RETRY_FIRST_MS));
+          await pollWait.pause(CONFLICT_WAIT_MS * (retryFirst / RETRY_FIRST_MS));
           continue;
         }
         if (e.kind === "refused-request") {
@@ -305,7 +382,7 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
           say(`Telegram: unreachable (${e.message}); retrying.`);
           outage = true;
         }
-        await pause(retry);
+        await pollWait.pause(retry);
         retry = Math.min(retry * 2, retryMost);
       } finally {
         inFlight = undefined;
@@ -313,13 +390,112 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
     }
   })();
 
+  // The sender: one call at a time to the paired chat, at least `gapMs` apart.
+  const sender = (async () => {
+    let retry = retryFirst;
+    let lastCall = 0;
+    let commandsFor: string | undefined;
+    const refusedRows = new Set<number>();
+    const gap = async () => {
+      const wait = lastCall + gapMs - Date.now();
+      if (wait > 0) await sendWait.pause(wait);
+      lastCall = Date.now();
+    };
+    // True when something was done (so the store is looked at again at once).
+    const work = async (t: string, chat: number): Promise<boolean> => {
+      let did = false;
+      const key = `${t}:${chat}`;
+      if (commandsFor !== key) {
+        await gap();
+        sending = new AbortController();
+        await setCommands(t, chat, { signal: sending.signal });
+        commandsFor = key;
+      }
+      for (const mark of pendingMarks(db)) {
+        if (closed || token !== t) return did;
+        await gap();
+        sending = new AbortController();
+        try {
+          await editMessageText(t, mark.chatId, mark.messageId, mark.text, { signal: sending.signal });
+        } catch (err) {
+          if (!isSettled(err)) throw err;
+        }
+        markEnded(db, mark.rowId, mark.reason);
+        did = true;
+      }
+      for (;;) {
+        if (closed || token !== t) return did;
+        const next = nextToSend(db, refusedRows);
+        if (next === undefined) return did;
+        const { row, ask, messages } = next;
+        for (let i = row.telegramIds.length; i < messages.length; i++) {
+          if (closed || token !== t) return did;
+          await gap();
+          asking = new AbortController();
+          let id: number;
+          try {
+            id = await sendMessage(t, row.chatId, messages[i]!, { html: true, signal: asking.signal });
+          } catch (err) {
+            if (!isSettled(err)) throw err;
+            say(`Telegram: ask ${askLabel(ask)} was refused (${hideToken((err as Error).message, t)}); it is not sent until the daemon restarts`);
+            refusedRows.add(row.id);
+            break;
+          }
+          // Recorded at once: the only window for a second copy is between Telegram's answer and this line.
+          recordPartSent(db, row.id, id, messages.length);
+          did = true;
+          if (i === messages.length - 1) say(`Telegram: sent ask ${askLabel(ask)}`);
+        }
+      }
+    };
+    while (!closed) {
+      const t = token;
+      const chat = t === undefined ? undefined : phonePairing(db)?.chatId;
+      if (t === undefined || t === refused || chat == null) {
+        dirty = false;
+        await sendWait.pause(3600_000);
+        continue;
+      }
+      dirty = false;
+      try {
+        const did = await work(t, chat);
+        if (outage) {
+          outage = false;
+          say("Telegram: reachable again.");
+        }
+        retry = retryFirst;
+        if (did || dirty) continue;
+        await sendWait.pause(3600_000);
+      } catch (err) {
+        if (closed || token !== t) continue;
+        const e = err instanceof TelegramError ? err : new TelegramError("unreachable", hideToken(String((err as Error).message), t));
+        if (e.kind === "refused-token" && (await refusedByTelegram(t))) continue;
+        if (e.kind === "slow-down") {
+          await sendWait.pause((e.retryAfter ?? 5) * 1000 * (retryFirst / RETRY_FIRST_MS));
+          continue;
+        }
+        if (e.kind === "unreachable" && !outage) {
+          say(`Telegram: unreachable (${e.message}); retrying.`);
+          outage = true;
+        } else if (e.kind !== "unreachable") {
+          say(`Telegram: a request was refused (${e.message}); retrying.`);
+        }
+        await sendWait.pause(retry);
+        retry = Math.min(retry * 2, retryMost);
+      }
+    }
+  })();
+
   return {
+    kick,
     async close() {
       closed = true;
       clearInterval(timer);
       inFlight?.abort();
-      wake();
-      await loop;
+      sending?.abort();
+      pollWait.wake();
+      sendWait.wake();
+      await Promise.all([loop, sender]);
     },
   };
 }

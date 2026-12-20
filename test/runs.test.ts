@@ -103,7 +103,7 @@ describe("recording a turn", () => {
     db.exec(BEFORE_RUNS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 50 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 51 });
     expect(db.prepare("SELECT id, description FROM tasks ORDER BY id").all()).toEqual([
       { id: 1, description: "spend some tokens" },
       { id: 2, description: "another" },

@@ -104,7 +104,8 @@ import {
   type PermissionLevel,
 } from "../core/index.js";
 import { env } from "../core/env.js";
-import { startTelegram, telegramTokenPath } from "./telegram.js";
+import { queueAskForPhone } from "../core/phone-asks.js";
+import { startTelegram, telegramTokenPath, type TelegramLoop, type TelegramLoopOptions } from "./telegram.js";
 import { type DaemonInfo, ensurePageKey, pageKeyPath, isAlive, pagePortFrom, removeDaemonInfo, writeDaemonInfo } from "./control.js";
 import type { PageListener } from "./page.js";
 import { isDaemonProcess, processInfo } from "../core/processes.js";
@@ -172,6 +173,8 @@ export interface DaemonOptions {
   interruptMs?: number;
   /** How many times in a row an agent that ended its turn without asking is resumed before its task fails. Default 2. */
   noAskRetries?: number;
+  /** For tests only, never set by a command: shorter waits of the phone's loops (`watchMs`, `retryMs`, `pollTimeoutS`, `sendGapMs`). */
+  telegram?: Partial<Pick<TelegramLoopOptions, "watchMs" | "retryMs" | "pollTimeoutS" | "sendGapMs">>;
   /** For tests only, never set by a command: replaces the settings string of a confined run, to show that a bad one is not launched. */
   confinedSettingsText?: (built: string) => string;
 }
@@ -343,7 +346,16 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   };
   // The open tabs of the page that can show notifications: in memory only, told by the page's keyed requests.
   const browserNotices = new BrowserNotices();
-  const notify = createNotifier(say, () => notifySettings(db, variables()), { browser: browserNotices });
+  // The phone's loops start further down; an ask recorded before then waits in the outbox.
+  let telegram: TelegramLoop | undefined;
+  const notify = createNotifier(say, () => notifySettings(db, variables()), {
+    browser: browserNotices,
+    phone: {
+      queue: (askId) => {
+        if (queueAskForPhone(db, askId, variables())) telegram?.kick();
+      },
+    },
+  });
   // Both read from the store when used, so a change acts with no restart.
   const readLimit = () => settingValue(db, "agents.max", { level: "user" }, variables()).value as number;
   let maxAgents = readLimit();
@@ -377,13 +389,13 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         }
         say(`Task ${ask.taskId}: waiting for the developer (ask ${askLabel(ask)})`);
         // The cast holds because a `waiting` ask returned above.
-        notify(askNotice(getTask(db, ask.taskId), ask.kind as NotifyKind, askText(ask), false, page?.url));
+        notify(askNotice(getTask(db, ask.taskId), ask.kind as NotifyKind, askText(ask), false, page?.url, ask.id));
       },
       onAnswered: ({ lead, task, label }) => say(`Task ${task}: answered by its lead, task ${lead} (ask ${label})`),
       onPassed: (ask) => {
         say(`Task ${ask.taskId}: passed on to the developer by its lead (ask ${askLabel(ask)})`);
         // A lead passes on only a slice's own ask, never a `waiting` one: the cast holds.
-        notify(askNotice(getTask(db, ask.taskId), ask.kind as NotifyKind, askText(ask), true, page?.url));
+        notify(askNotice(getTask(db, ask.taskId), ask.kind as NotifyKind, askText(ask), true, page?.url, ask.id));
       },
       onPullRequest: (pr) => say(`Task ${pr.taskId}: pull request registered (${pr.url})`),
     });
@@ -413,7 +425,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   }
   // The phone (ADR 0017): polls Telegram while a bot's token is kept, and makes no call while none is.
   const telegramWatch = openDatabase();
-  const telegram = startTelegram({ db, watch: telegramWatch, home, say });
+  telegram = startTelegram({ db, watch: telegramWatch, home, say, ...options.telegram });
   // The running agents, by task id. `busyDir` is the directory a task without a
   // worktree works in: no other such task may run there until this one ends.
   // `tell` hands a context message to the agent over its channel; `told` holds the
@@ -1977,7 +1989,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             clearTimeout(force);
           }),
         );
-        await telegram.close();
+        await telegram?.close();
         telegramWatch.close();
         keepAwake.close();
         browserNotices.close();

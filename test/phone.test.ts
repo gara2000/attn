@@ -9,6 +9,7 @@ import {
   CODE_VOIDED,
   codeState,
   handleUpdate,
+  HELP_TEXT,
   NO_DAEMON_FOR_PAIR,
   NO_PHONE_PAIRED,
   NOTHING_SET_UP,
@@ -81,8 +82,8 @@ function pairedAt(chatId: number, at = T0): void {
 }
 
 describe("the store", () => {
-  it("adds the table phone_pairing as schema step 50, with every column of the design", () => {
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 50 });
+  it("adds the table phone_pairing as a schema step, with every column of the design", () => {
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 51 });
     const columns = (db.prepare("PRAGMA table_info(phone_pairing)").all() as { name: string }[]).map((c) => c.name);
     expect(columns).toEqual([
       "id",
@@ -105,7 +106,7 @@ describe("the store", () => {
     db.exec(BEFORE_PHONE_PAIRING);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 50 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 51 });
     expect(phonePairing(db)).toBeUndefined();
     recordBot(db, BOT);
     recordBot(db, "other_bot");
@@ -129,11 +130,12 @@ describe("pairing's rules", () => {
     const { code } = startPairing(db, T0);
     const effect = handleUpdate(db, text(PHONE, `${code.slice(0, 3)} ${code.slice(3)}`), later(1));
     expect(effect.replies).toEqual([{ chatId: PHONE, text: PAIRED_TEXT }]);
-    expect(effect.replies[0]!.text).not.toMatch(/\//); // names no command
+    expect(effect.replies[0]!.text).toContain("/asks");
+    expect(effect.replies[0]!.text).toContain("/help");
     const row = phonePairing(db)!;
     expect(row).toMatchObject({ chatId: PHONE, chatName: "Firas", pairedAt: later(1).toISOString(), code: null, codeAttempts: 0 });
     // Sent again, from another chat: nothing (no code pending).
-    expect(handleUpdate(db, text(STRANGER, code), later(2))).toEqual({ replies: [], log: [] });
+    expect(handleUpdate(db, text(STRANGER, code), later(2))).toEqual({ replies: [], actions: [], log: [] });
     expect(phonePairing(db)!.chatId).toBe(PHONE);
   });
 
@@ -166,14 +168,15 @@ describe("pairing's rules", () => {
 
   it("takes a 6-digit text from the paired chat as an attempt while a code is pending, and answers a wrong one there", () => {
     pairedAt(PHONE);
-    // No code pending: a code-shaped text and any other text get nothing under this slice.
-    expect(handleUpdate(db, text(PHONE, "123456"), later(1)).replies).toEqual([]);
-    expect(handleUpdate(db, text(PHONE, "hello"), later(1)).replies).toEqual([]);
+    // No code pending: a code-shaped text and any other text of the paired chat get the help text.
+    expect(handleUpdate(db, text(PHONE, "123456"), later(1)).replies).toEqual([{ chatId: PHONE, text: HELP_TEXT }]);
+    expect(handleUpdate(db, text(PHONE, "hello"), later(1)).replies).toEqual([{ chatId: PHONE, text: HELP_TEXT }]);
+    expect(handleUpdate(db, text(STRANGER, "123456"), later(1))).toEqual({ replies: [], actions: [], log: [] });
     const { code } = startPairing(db, later(2));
     const wrong = code === "000000" ? "111111" : "000000";
     expect(handleUpdate(db, text(PHONE, wrong), later(3)).replies).toEqual([{ chatId: PHONE, text: WRONG_CODE_TEXT }]);
     expect(phonePairing(db)!.codeAttempts).toBe(1);
-    expect(handleUpdate(db, text(PHONE, "hello"), later(3)).replies).toEqual([]);
+    expect(handleUpdate(db, text(PHONE, "hello"), later(3)).replies).toEqual([{ chatId: PHONE, text: HELP_TEXT }]);
   });
 
   it("pairing again keeps the old chat until the new code is sent, then binds the new chat and tells the old one", () => {
@@ -211,7 +214,7 @@ describe("pairing's rules", () => {
     recordBot(db, BOT);
     const { code } = startPairing(db, T0);
     forgetPhone(db);
-    expect(handleUpdate(db, text(PHONE, code), later(1))).toEqual({ replies: [], log: [] });
+    expect(handleUpdate(db, text(PHONE, code), later(1))).toEqual({ replies: [], actions: [], log: [] });
     expect(phonePairing(db)).toBeUndefined();
   });
 

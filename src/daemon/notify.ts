@@ -35,12 +35,14 @@ export interface Notification {
   kind: NotifyKind | "";
   /** The page's address for it, without the key; empty when the daemon serves no page. */
   url: string;
+  /** The ask's entry id, for an ask only: what the phone's outbox needs. Never passed to `notify.command`. */
+  askId?: number;
 }
 
 /** A notification of a task: its title is the task, its message starts with what happened. */
 export function taskNotification(
   task: { id: number; project: string; title: string | null; description: string },
-  fields: { event: NotifyEvent; lead: string; text: string; kind?: NotifyKind; pageUrl?: string },
+  fields: { event: NotifyEvent; lead: string; text: string; kind?: NotifyKind; pageUrl?: string; askId?: number },
 ): Notification {
   const name = taskName(task);
   return {
@@ -51,6 +53,7 @@ export function taskNotification(
     taskName: name,
     kind: fields.kind ?? "",
     url: fields.pageUrl === undefined ? "" : `${fields.pageUrl}/tasks/${task.id}`,
+    ...(fields.askId === undefined ? {} : { askId: fields.askId }),
   };
 }
 
@@ -80,10 +83,11 @@ export function askNotice(
   text: string,
   passedOn: boolean,
   pageUrl: string | undefined,
+  askId?: number,
 ): Notification {
   const said = KIND_TEXT[kind];
   const lead = passedOn ? `Passed on by its lead: ${said.toLowerCase()}` : said;
-  return taskNotification(task, { event: "ask", lead, text, kind, pageUrl });
+  return taskNotification(task, { event: "ask", lead, text, kind, pageUrl, askId });
 }
 
 /** The first non-empty line of a text, cut at 120 characters. */
@@ -103,6 +107,8 @@ export interface NotifySettings {
 /** Where a notification can go besides a `notify.command`: an open tab of the page, and the system's notifier (`osascript` on macOS), which tests replace. */
 export interface Channels {
   browser?: BrowserNotices;
+  /** The phone's outbox: told the id of an ask chosen for it (the core decides whether a phone is paired and `phone.asks` is on). */
+  phone?: { queue(askId: number): void };
   platform?: string;
   system?: string;
 }
@@ -115,12 +121,14 @@ function systemNotifier({ platform = process.platform, system = "osascript" }: C
 }
 
 /**
- * Which notifiers a notification goes to (decision 6): a `notify.command` always runs when set;
+ * Which notifiers a notification goes to (decision 6): the phone, for an ask; a `notify.command` always runs when set;
  * an open tab that can show them is offered it; the system's notifier runs only with no
  * command, and only when no tab showed it.
  */
-function choose(settings: NotifySettings, n: Notification, channels: Channels): { command?: Target; tab: boolean; system?: Target } {
+function choose(settings: NotifySettings, n: Notification, channels: Channels): { command?: Target; tab: boolean; system?: Target; phone: boolean } {
   return {
+    // The phone is the ask's destination whatever `notify.enabled` and `notify.events` say (ADR 0017, decision 6): only `phone.asks` governs it.
+    phone: n.event === "ask" && n.askId !== undefined && channels.phone !== undefined,
     command: settings.command ? { program: settings.command, args: [] } : undefined,
     tab: channels.browser !== undefined && n.url !== "" && channels.browser.connected(),
     system: settings.command ? undefined : systemNotifier(channels),
@@ -260,8 +268,16 @@ export function createNotifier(
   let told = false;
   return (n) => {
     const now = settings();
-    if (!now.enabled || !(now.events as readonly string[]).includes(n.event)) return;
     const chosen = choose(now, n, channels);
+    // Before the filters of `notify.enabled` and `notify.events`, which act on the other destinations only; a failure never reaches them.
+    if (chosen.phone && n.askId !== undefined) {
+      try {
+        channels.phone?.queue(n.askId);
+      } catch (err) {
+        say(`Telegram: an ask could not be queued for the phone — ${(err as Error).message}`);
+      }
+    }
+    if (!now.enabled || !(now.events as readonly string[]).includes(n.event)) return;
     const start = (target: Target) =>
       run(
         target,

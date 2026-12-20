@@ -4,6 +4,7 @@
 // to Telegram is src/daemon/telegram.ts, which acts on what these functions return.
 import { randomInt } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { forgetChatAsks, NO_ASK_WAITS, openMessagesOf, resendOpenAsks, type PhoneEdit } from "./phone-asks.js";
 
 /** How long a pairing code stays valid. */
 export const CODE_LIFETIME_MS = 10 * 60_000;
@@ -11,7 +12,21 @@ export const CODE_LIFETIME_MS = 10 * 60_000;
 export const MAX_CODE_ATTEMPTS = 5;
 
 // What the bot says, and what the commands print (ADR 0017, "How the developer sets it up").
-export const PAIRED_TEXT = "Paired with attn on this Mac.";
+export const PAIRED_TEXT =
+  "Paired with attn on this Mac. Asks that wait for you will arrive here. Reply to an ask to answer it; /asks shows the open ones, /help says the rest.";
+export const HELP_TEXT = [
+  "attn sends here the asks that wait for you.",
+  "• Reply to an ask's message to answer it in words.",
+  "• Tap ✅ Approve to approve a plan or a hand-back.",
+  "• Tap options, then 📨 Send, to answer an ask's decisions.",
+  "• Tap a doc's button to read it.",
+  "/asks sends the open asks again.",
+].join("\n");
+/** The bot's commands, registered for the paired chat alone (ADR 0017, Q16). */
+export const BOT_COMMANDS = [
+  { command: "asks", description: "Send the open asks again" },
+  { command: "help", description: "What the bot does" },
+];
 export const UNPAIRED_TEXT = "This chat is no longer paired with attn.";
 export const REMOVED_TEXT = "attn is no longer connected to this chat.";
 export const WRONG_CODE_TEXT = "That is not the code attn printed; nothing was sent to any ask.";
@@ -57,6 +72,12 @@ export interface Reply {
   chatId: number;
   text: string;
 }
+
+/** A call to Telegram an update leads to besides its replies, made after the commit. */
+export type PhoneAction =
+  | ({ kind: "edit" } & PhoneEdit)
+  | { kind: "unbutton"; chatId: number; messageId: number }
+  | { kind: "no-commands"; chatId: number };
 
 export function phonePairing(db: DatabaseSync): PhonePairing | undefined {
   const row = db.prepare("SELECT * FROM phone_pairing WHERE id = 1").get() as Record<string, unknown> | undefined;
@@ -106,6 +127,7 @@ export function forgetPhone(db: DatabaseSync): void {
   db.exec("BEGIN IMMEDIATE");
   try {
     db.prepare("INSERT OR IGNORE INTO phone_pairing (id) VALUES (1)").run();
+    db.prepare("DELETE FROM phone_asks").run();
     db.prepare("DELETE FROM phone_pairing WHERE id = 1").run();
     db.exec("COMMIT");
   } catch (err) {
@@ -144,6 +166,7 @@ export function codeShaped(text: string): string | undefined {
 /** What one update did: the messages to send after the commit, and lines for the daemon's log (never a text of the chat's). */
 export interface UpdateEffect {
   replies: Reply[];
+  actions: PhoneAction[];
   log: string[];
 }
 
@@ -152,10 +175,11 @@ export interface UpdateEffect {
  * on once. An update at or below the last one read is skipped unless `trustId` is false (the
  * last read is over 6 days old and the next ids may be random, ADR 0017, "Receiving").
  * With no row (nothing set up, or `phone remove` meanwhile), nothing is written or answered.
- * Under slice 320: only pairing attempts are read; every other update gets no answer.
+ * Under slice 321: pairing attempts, and from the paired chat the commands (`/asks`, and the help
+ * text for `/help`, `/start`, any other command and any other text); answers are slice 322's.
  */
 export function handleUpdate(db: DatabaseSync, update: TelegramUpdate, now: Date = new Date(), trustId = true): UpdateEffect {
-  const none: UpdateEffect = { replies: [], log: [] };
+  const none: UpdateEffect = { replies: [], actions: [], log: [] };
   db.exec("BEGIN IMMEDIATE");
   try {
     const row = phonePairing(db);
@@ -174,7 +198,7 @@ export function handleUpdate(db: DatabaseSync, update: TelegramUpdate, now: Date
 }
 
 function effectOf(db: DatabaseSync, row: PhonePairing, update: TelegramUpdate, now: Date): UpdateEffect {
-  const none: UpdateEffect = { replies: [], log: [] };
+  const none: UpdateEffect = { replies: [], actions: [], log: [] };
   const message = update.message;
   // Only a private chat's text is ever read; a group or a channel never pairs and gets nothing.
   if (message === undefined || message.chat.type !== "private" || typeof message.text !== "string") return none;
@@ -183,18 +207,25 @@ function effectOf(db: DatabaseSync, row: PhonePairing, update: TelegramUpdate, n
   // A message sent before the code was made is no attempt at it: at a first pairing Telegram may
   // hand over a day of unread messages, whose old 6-digit texts must not void the new code.
   if (code.kind === "waiting" && message.date !== undefined && message.date * 1000 < Math.floor(codeMadeAt(code.expiresAt) / 1000) * 1000) return none;
-  // A code-shaped text with no code pending, and any other text, gets nothing under this slice.
-  if (attempt === undefined || code.kind !== "waiting") return none;
   const chatId = message.chat.id;
   const fromPaired = row.chatId !== null && row.chatId === chatId;
+  // A pending code makes a 6-digit text an attempt; any other text of the paired chat is a command or gets the help text; any other chat gets nothing.
+  if (attempt === undefined || code.kind !== "waiting") return fromPaired ? commandEffect(db, chatId, message.text, now) : none;
   if (attempt === row.code) {
     const name = message.chat.first_name?.trim() || "an unnamed account";
     db.prepare(
       "UPDATE phone_pairing SET chat_id = ?, chat_name = ?, paired_at = ?, code = NULL, code_expires_at = NULL, code_attempts = 0 WHERE id = 1",
     ).run(chatId, name, now.toISOString());
     const replies: Reply[] = [{ chatId, text: PAIRED_TEXT }];
-    if (row.chatId !== null && row.chatId !== chatId) replies.push({ chatId: row.chatId, text: UNPAIRED_TEXT });
-    return { replies, log: [row.chatId !== null && row.chatId !== chatId ? "Telegram: paired with a new chat; the old one was told" : "Telegram: paired with a chat"] };
+    // The sender registers the command list for the new chat; the old chat loses its list and the buttons of the asks sent to it.
+    const actions: PhoneAction[] = [];
+    if (row.chatId !== null && row.chatId !== chatId) {
+      replies.push({ chatId: row.chatId, text: UNPAIRED_TEXT });
+      for (const open of openMessagesOf(db, row.chatId)) actions.push({ kind: "unbutton", ...open });
+      actions.push({ kind: "no-commands", chatId: row.chatId });
+      forgetChatAsks(db, row.chatId);
+    }
+    return { replies, actions, log: [row.chatId !== null && row.chatId !== chatId ? "Telegram: paired with a new chat; the old one was told" : "Telegram: paired with a chat"] };
   }
   const attempts = row.codeAttempts + 1;
   const voided = attempts >= MAX_CODE_ATTEMPTS;
@@ -206,7 +237,20 @@ function effectOf(db: DatabaseSync, row: PhonePairing, update: TelegramUpdate, n
   // A wrong code from a chat that is not paired gets no answer on Telegram; the paired chat is the developer's own.
   return {
     replies: fromPaired ? [{ chatId, text: WRONG_CODE_TEXT }] : [],
+    actions: [],
     log: [voided ? "Telegram: a wrong pairing code; the code is void" : `Telegram: a wrong pairing code (${MAX_CODE_ATTEMPTS - attempts} left)`],
+  };
+}
+
+/** What the paired chat's text means: `/asks` sends the open asks again, anything else gets the help text. */
+function commandEffect(db: DatabaseSync, chatId: number, text: string, now: Date): UpdateEffect {
+  const command = /^\/([A-Za-z_]+)(?:@\S+)?(?:\s|$)/.exec(text.trim())?.[1]?.toLowerCase();
+  if (command !== "asks") return { replies: [{ chatId, text: HELP_TEXT }], actions: [], log: [] };
+  const { edits, sending } = resendOpenAsks(db, chatId, now);
+  return {
+    replies: sending === 0 ? [{ chatId, text: NO_ASK_WAITS }] : [],
+    actions: edits.map((e) => ({ kind: "edit" as const, ...e })),
+    log: [`Telegram: /asks, ${sending} ask${sending === 1 ? "" : "s"} to send again`],
   };
 }
 
@@ -242,7 +286,7 @@ export function wrongCodeLine(attempts: number): string {
 }
 
 /** What `attn phone status` prints: one line per fact, never the token. */
-export function phoneStatusLines(row: PhonePairing | undefined, tokenKept: boolean, now: Date = new Date()): string[] {
+export function phoneStatusLines(row: PhonePairing | undefined, tokenKept: boolean, now: Date = new Date(), asksOn = true): string[] {
   if (!tokenKept || row === undefined) return [NOTHING_SET_UP];
   const bot = row.botUsername === null ? "the bot" : `@${row.botUsername}`;
   const lines = [
@@ -265,5 +309,6 @@ export function phoneStatusLines(row: PhonePairing | undefined, tokenKept: boole
   if (row.tokenRefusedAt !== null) {
     lines.push(`Telegram refused the token on ${dateTime(row.tokenRefusedAt)}: run attn phone remove, then attn phone pair with a new token.`);
   }
+  if (!asksOn) lines.push("phone.asks is off.");
   return lines;
 }

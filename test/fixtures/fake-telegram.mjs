@@ -1,12 +1,18 @@
 // A stand-in for Telegram's Bot API in tests (ADR 0017), as fake-gh.mjs is for `gh`: a local HTTP
 // server, reached through ATTN_TELEGRAM_API, answering under /bot<token>/ the methods attn calls
-// (slice 320: getMe, getUpdates, sendMessage; later slices add theirs). It follows the design
+// (getMe, getUpdates, sendMessage, editMessageText, editMessageReplyMarkup, setMyCommands, deleteMyCommands;
+// later slices add theirs). It follows the design
 // where Telegram's behaviour is not verified (doc 308, F12): an unknown or revoked token gets 401.
 //
 //   const fake = await startFakeTelegram({ tokens: { [TOKEN]: "attn_test_bot" } });
 //   fake.url                     the address to give ATTN_TELEGRAM_API
 //   fake.push(message)           queues an update (its update_id is given), as a phone sending it
 //   fake.sent                    every sendMessage accepted: { token, chat_id, text }
+//   fake.messages                the same with each one's message_id and parse_mode
+//   fake.edits                   every editMessageText / editMessageReplyMarkup accepted: { token, chat_id, message_id, text?, markup }
+//   fake.commands                the command lists by chat id (setMyCommands with a chat scope); deleteMyCommands removes one
+//   fake.loseNextAnswer()        the next sendMessage is accepted and recorded but never answered (the connection is cut):
+//                                the window between Telegram's answer and the daemon's record
 //   fake.requests                every request: { token, method, params }
 //   fake.revoke(token)           the token is refused from now on (401), as BotFather's /revoke
 //   fake.accept(token, username) the token is accepted (again)
@@ -21,6 +27,16 @@ import { createServer } from "node:http";
 /** The longest text sendMessage takes (F6). */
 const MAX_TEXT = 4096;
 
+// What Telegram counts: the text after its entities are parsed (F6), in UTF-16 units.
+function visibleLength(text, parseMode) {
+  if (parseMode !== "HTML") return text.length;
+  return text
+    .replace(/<\/?[a-z]+[^>]*>/g, "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&").length;
+}
+
 export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = {}) {
   const bots = new Map(Object.entries(tokens));
   const queue = [];
@@ -29,6 +45,13 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
   const fake = {
     url: "",
     sent: [],
+    messages: [],
+    edits: [],
+    commands: new Map(),
+    lose: 0,
+    loseNextAnswer() {
+      fake.lose++;
+    },
     requests: [],
     mode: undefined,
     retryAfter: 1,
@@ -83,9 +106,33 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
     if (method === "getMe") return answer(200, { ok: true, result: { id: 42, is_bot: true, first_name: "attn", username } });
     if (method === "sendMessage") {
       const text = String(params.text ?? "");
-      if (text.length === 0 || text.length > MAX_TEXT) return answer(400, { ok: false, error_code: 400, description: "Bad Request: message text is empty or too long" });
+      const visible = visibleLength(text, params.parse_mode);
+      if (visible === 0 || visible > MAX_TEXT) return answer(400, { ok: false, error_code: 400, description: "Bad Request: message text is empty or too long" });
+      const message_id = fake.messages.length + 1;
       fake.sent.push({ token, chat_id: params.chat_id, text });
-      return answer(200, { ok: true, result: { message_id: fake.sent.length, chat: { id: params.chat_id }, text } });
+      fake.messages.push({ token, chat_id: params.chat_id, text, message_id, parse_mode: params.parse_mode });
+      if (fake.lose > 0) {
+        fake.lose--;
+        return res.destroy();
+      }
+      return answer(200, { ok: true, result: { message_id, chat: { id: params.chat_id }, text } });
+    }
+    if (method === "editMessageText" || method === "editMessageReplyMarkup") {
+      const sent = fake.messages.find((m) => m.chat_id === params.chat_id && m.message_id === params.message_id);
+      if (!sent) return answer(400, { ok: false, error_code: 400, description: "Bad Request: message to edit not found" });
+      if (method === "editMessageText") {
+        const visible = visibleLength(String(params.text ?? ""), params.parse_mode);
+        if (visible === 0 || visible > MAX_TEXT) return answer(400, { ok: false, error_code: 400, description: "Bad Request: message text is empty or too long" });
+      }
+      fake.edits.push({ token, chat_id: params.chat_id, message_id: params.message_id, text: params.text, markup: params.reply_markup });
+      return answer(200, { ok: true, result: true });
+    }
+    if (method === "setMyCommands" || method === "deleteMyCommands") {
+      const scope = params.scope;
+      if (!scope || scope.type !== "chat") return answer(400, { ok: false, error_code: 400, description: "Bad Request: the fake takes a chat scope only" });
+      if (method === "setMyCommands") fake.commands.set(scope.chat_id, params.commands);
+      else fake.commands.delete(scope.chat_id);
+      return answer(200, { ok: true, result: true });
     }
     if (method === "getUpdates") {
       const offset = typeof params.offset === "number" ? params.offset : undefined;

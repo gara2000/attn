@@ -26,12 +26,16 @@ import {
   TOKEN_WRONG,
   wrongCodeLine,
 } from "./core/phone.js";
+import { openMessagesOf } from "./core/phone-asks.js";
+import { settingValue } from "./core/settings.js";
 import { readDaemonInfo } from "./daemon/control.js";
 import {
+  deleteCommands,
   getMe,
   hideToken,
   isTokenShaped,
   readTelegramToken,
+  removeButtons,
   removeTelegramToken,
   sendMessage,
   TelegramError,
@@ -86,7 +90,7 @@ export async function phoneCommand(sub: string, args: string[]): Promise<number>
   const db = openDatabase();
   try {
     if (sub === "status") {
-      for (const line of phoneStatusLines(phonePairing(db), readTelegramToken(home) !== undefined)) out(line);
+      for (const line of phoneStatusLines(phonePairing(db), readTelegramToken(home) !== undefined, new Date(), settingValue(db, "phone.asks", { level: "user" }).value !== false)) out(line);
       return 0;
     }
     if (sub === "test") return await sendTest(db, home);
@@ -216,13 +220,22 @@ async function remove(db: DatabaseSync, home: string): Promise<number> {
     out(NOTHING_SET_UP);
     return 0;
   }
-  // Best effort, within 5 seconds: the chat is told, then the token and the pairing are forgotten whatever Telegram says.
+  // Best effort, within 5 seconds in all: the chat is told, the buttons of the asks sent to it removed and its command list deleted, then the token and the pairing are forgotten whatever Telegram says.
   let told: string | undefined;
   if (token !== undefined && row?.chatId != null) {
+    const chatId = row.chatId;
+    const until = Date.now() + REMOVE_LIMIT_MS;
+    const budget = () => ({ limitMs: Math.max(1, until - Date.now()) });
     try {
-      await sendMessage(token, row.chatId, REMOVED_TEXT, { limitMs: REMOVE_LIMIT_MS });
+      await sendMessage(token, chatId, REMOVED_TEXT, budget());
     } catch (e) {
       told = telegramProblem(e, token);
+    }
+    // After the line, whatever it came to: each call is made only while time is left, and none says anything.
+    const calls = [...openMessagesOf(db, chatId).map((m) => () => removeButtons(token, chatId, m.messageId, budget())), () => deleteCommands(token, chatId, budget())];
+    for (const make of calls) {
+      if (Date.now() >= until) break;
+      await make().catch(() => undefined);
     }
   }
   removeTelegramToken(home);
