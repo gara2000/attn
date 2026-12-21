@@ -136,18 +136,20 @@ test("the docs are named beside the answer box, and what was typed there stays w
 test("on the Attention queue a doc opens in the same viewer over the queue, and Escape closes it", async ({ page }) => {
   const problems = watch(page);
   await page.goto(`${daemon.url}/attention`);
-  const entry = page.locator(`[data-ask^="${id}-"]`);
-  await expect(entry).toBeVisible({ timeout: 30_000 });
+  await page.locator(`[data-ask^="${id}-"]`).getByRole("button").click({ timeout: 30_000 });
+  const entry = page.locator(`[data-pane][data-open-ask^="${id}-"]`);
+  await expect(entry).toBeVisible();
   await entry.getByRole("textbox").fill("half an answer");
   await entry.locator("[data-field=docs]").getByRole("link", { name: "Plan" }).click();
   await expect(viewer(page)).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/attention\\?doc=${plan}$`));
+  // The doc joins the ask picked in the address.
+  await expect(page).toHaveURL(new RegExp(`/attention\\?ask=${id}-\\d+&doc=${plan}$`));
   await viewer(page).locator("[data-field=doc-body]").evaluate((e) => e.scrollTo(0, e.scrollHeight));
   await expect(viewer(page).getByText("Step 150 of the plan.")).toBeInViewport();
   await expect(viewer(page).getByRole("heading", { level: 2, name: "Plan" })).toBeInViewport();
   await page.keyboard.press("Escape");
   await expect(viewer(page)).toBeHidden();
-  await expect(page).toHaveURL(new RegExp(`/attention$`));
+  await expect(page).toHaveURL(new RegExp(`/attention\\?ask=${id}-\\d+$`));
   await expect(entry.getByRole("textbox")).toHaveValue("half an answer");
   expect(problems).toEqual([]);
 });

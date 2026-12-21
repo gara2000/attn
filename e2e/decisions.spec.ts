@@ -57,6 +57,11 @@ function watch(page: Page): string[] {
 }
 
 const ask = (page: Page, label: string) => page.locator(`[data-ask="${label}"]`);
+/** Picks the ask with a click on its entry in the list, and gives the pane showing it, with its box. */
+async function open(page: Page, label: string) {
+  await ask(page, label).getByRole("button").click({ timeout: 30_000 });
+  return page.locator(`[data-pane][data-open-ask="${label}"]`);
+}
 /** The prompts the fake agent was given, in order: the first line each run took from its input. */
 const prompts = () =>
   jsonLines<{ event: string; text?: string }>(record)
@@ -67,8 +72,9 @@ test("an ask with two decisions is answered with clicks, and the agent resumes w
   const problems = watch(page);
   const id = create("# Nudges\n\nAsk me two things");
   await page.goto(`${daemon.url}/attention`);
-  const first = ask(page, `${id}-1`);
-  await expect(first).toBeVisible({ timeout: 30_000 });
+  const entry = ask(page, `${id}-1`);
+  await expect(entry).toBeVisible({ timeout: 30_000 });
+  const first = await open(page, `${id}-1`);
 
   // The groups: titles, options with their detail, the recommended ones marked, nothing chosen.
   await expect(first.getByRole("group", { name: "1. How the agent is nudged" })).toBeVisible();
@@ -91,7 +97,7 @@ test("an ask with two decisions is answered with clicks, and the agent resumes w
   await expect(send).toBeEnabled();
   await first.getByRole("textbox").fill("and log each nudge");
   await send.click();
-  await expect(first).toHaveCount(0);
+  await expect(entry).toHaveCount(0);
 
   const answer = "1. How the agent is nudged: A new nudge concept\n2. When CI counts as failed: As soon as any one check fails\n\nComment: and log each nudge";
   // The agent was resumed with the sentences, and asks again.
@@ -121,10 +127,10 @@ test("an ask with two decisions is answered with clicks, and the agent resumes w
 test("free text alone answers an ask with decisions", async ({ page }) => {
   const id = create("Ask me again");
   await page.goto(`${daemon.url}/attention`);
-  const first = ask(page, `${id}-1`);
+  const first = await open(page, `${id}-1`);
   await first.getByRole("textbox").fill("neither: wait for me");
   await first.getByRole("textbox").press("ControlOrMeta+Enter");
-  await expect(first).toHaveCount(0);
+  await expect(ask(page, `${id}-1`)).toHaveCount(0);
   expect(sw("ask", "show", `${id}-1`)).toContain("neither: wait for me");
   // Its next ask is in: while the agent works, the close would be refused.
   await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 30_000 });

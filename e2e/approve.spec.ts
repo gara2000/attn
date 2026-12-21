@@ -42,6 +42,8 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
   const id = Number(/#(\d+)/.exec(sw("task", "create", "--type", "builder", "--dir", repo(), "# Widgets"))![1]);
   await page.goto(`${daemon.url}/attention`);
   const entry = page.locator(`[data-ask="${id}-1"]`);
+  // The ask in the list, and whole in the pane once picked.
+  const picked = page.locator(`[data-pane][data-open-ask="${id}-1"]`);
   await expect(entry).toContainText("check it", { timeout: 30_000 });
 
   // No head is known until the daemon has asked GitHub: nothing to approve yet.
@@ -76,8 +78,9 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
   await daemon.restart();
   const reason = "Approval dismissed: the head of acme/widgets#1 moved from abc1234, the commit approved, to def5678";
   await page.goto(`${daemon.url}/attention`);
-  await expect(entry.locator("[data-field=dismissal]")).toHaveText(reason, { timeout: 30_000 });
-  await expect(entry).toContainText("check it");
+  await entry.getByRole("button").click({ timeout: 30_000 });
+  await expect(picked.locator("[data-field=dismissal]")).toHaveText(reason, { timeout: 30_000 });
+  await expect(picked.locator("[data-message]")).toContainText("check it");
   await expect(page).toHaveTitle("(1) Attn");
   expect(sw("ask", "list")).toContain(reason);
   await page.goto(daemon.url);

@@ -13,7 +13,7 @@ const KIND_COLOUR: Record<AskKind, string> = {
   waiting: "bg-sunken text-ink-muted",
 };
 
-const KIND_TITLE: Record<AskKind, string> = {
+export const KIND_TITLE: Record<AskKind, string> = {
   question: "The agent needs a decision or information",
   plan: "A plan waits for your approval",
   handback: "The work is finished: please check it",

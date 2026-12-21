@@ -143,6 +143,8 @@ test("the attention view's box picks files too", async ({ page }) => {
   const id = create("From the queue");
   await expect.poll(() => sw("ask", "list"), { timeout: 30_000 }).toContain(`${id}-1`);
   await page.goto(`${daemon.url}/attention`);
+  // Picked in the list: only the picked ask's box is shown.
+  await page.locator(`[data-ask="${id}-1"]`).getByRole("button").click();
   const box = page.getByRole("form", { name: `Message to default#${id}` });
   await box.getByLabel("Attach files").setInputFiles([{ name: "queue.png", mimeType: "image/png", buffer: PNG }]);
   await box.getByRole("textbox").fill("from the queue");
@@ -198,7 +200,8 @@ test.describe("an agent's attachment", () => {
     await expect.poll(() => agent.sw("ask", "list"), { timeout: 30_000 }).toContain(`${id}-1`);
 
     await page.goto(`${agent.url}/attention`);
-    const queued = page.locator(`[data-ask="${id}-1"]`);
+    await page.locator(`[data-ask="${id}-1"]`).getByRole("button").click();
+    const queued = page.locator(`[data-pane][data-open-ask="${id}-1"]`);
     await expect(queued).toContainText("Done: the page, as it renders.");
     const shown = queued.getByRole("list", { name: "Attached" }).getByRole("img", { name: "page.png" });
     await expect(shown).toHaveAttribute("src", /^blob:/);

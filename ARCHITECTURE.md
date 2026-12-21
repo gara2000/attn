@@ -279,7 +279,7 @@ Its screens:
   On a task's page only, each also has a Download (an `<a download>` on a `blob:` address the page makes), and the left column lists every attachment of the task in two parts, Input (the developer's) and Output (the rest), by `AttachmentRows`; the Attention screen has no Download.
   A task page reads its conversation order from the user's settings (`GET /api/settings`, one row per option, with its value, its origin and, for a `choice`, its choices).
   On a slice's page, an answer its lead wrote is headed as the lead's, and a passed-on ask shows the lead's recommendation above it; a lead's page lists its slices with their states (`GET /api/tasks/<number>` gives them as `slices`).
-- Attention (`/attention`, every ask waiting and every paused task, each with the box to answer or resume it)
+- Attention (`/attention`, a two-pane inbox: every ask waiting and every paused task listed at the left, the one picked, `?ask=<label>` or `?ask=paused-<task>`, at the right with the box to answer or resume it; every entry's box stays mounted, all but the picked one's hidden, so what is typed under one is kept while another is read)
   An ask's attachments show under its question as on the task page (`attachments` of each ask in `GET /api/asks`).
   An ask passed on by a lead shows its recommendation above the question.
   Each names its task's docs under it, opening in the same viewer as the task page's, over the queue (`GET /api/asks` gives them with their bodies).

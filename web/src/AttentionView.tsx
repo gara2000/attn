@@ -1,14 +1,24 @@
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
-import { AskKindBadge, Dismissal, MessageBox, PLAIN } from "./MessageBox.js";
 import {
-  approvePullRequest,
-  asksQuery,
-  type AskKind,
-  type OpenAskSummary,
-  type TaskDocSummary,
-  type WaitingSummary,
-} from "./api.js";
+  ArrowUpRight,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Circle,
+  CirclePause,
+  ClipboardCheck,
+  FileText,
+  GitPullRequest,
+  ListChecks,
+  MessageCircleQuestion,
+  PackageCheck,
+  Paperclip,
+  type LucideIcon,
+} from "lucide-react";
+import { Dismissal, KIND_TITLE, MessageBox } from "./MessageBox.js";
+import { approvePullRequest, asksQuery, type AskKind, type TaskDocSummary, type WaitingSummary } from "./api.js";
 import { pullRequestLabel, Recommendation } from "./TaskView.js";
 import { age, useNow } from "./BoardView.js";
 import { Markdown } from "./Markdown.js";
@@ -18,212 +28,510 @@ import { DEFAULT_PRIORITY } from "../../src/core/priority.js";
 import { PriorityMark } from "./PriorityMark.js";
 import { DocLink, DocViewer } from "./DocViewer.js";
 
-/** The queue: every ask waiting and every paused task, highest priority first, then oldest first, each with its task, its question (or the pause's line) and the message box. */
-export function Attention({ asks, now }: { asks: WaitingSummary[]; now: number }) {
-  if (asks.length === 0) return <p className="text-slate-500">Nothing is waiting for you.</p>;
-  return (
-    <ol aria-label="Asks waiting for you" className="flex max-w-4xl flex-col gap-6">
-      {asks.map((ask) => (
-        <li
-          key={ask.label ?? `paused-${ask.taskId}`}
-          {...(ask.label === null ? { "data-paused": ask.taskId } : { "data-ask": ask.label })}
-          className="rounded border border-amber-300"
-        >
-          <div className="flex flex-wrap items-baseline gap-2 rounded-t border-b border-amber-200 bg-amber-50 px-3 py-2 text-sm">
-            <Link className="task-id font-semibold text-sky-700 underline" to={`/tasks/${ask.taskId}`}>
-              {ask.project}#{ask.taskId}
-            </Link>
-            {ask.label !== null && <AskKindBadge kind={ask.kind} />}
-            {ask.priority !== DEFAULT_PRIORITY && <PriorityMark priority={ask.priority} />}
-            <span data-field="title" className="min-w-0 flex-1 break-words">
-              {ask.title}
-            </span>
-            <time className="text-xs text-slate-500" dateTime={ask.createdAt} title={new Date(ask.createdAt).toLocaleString()}>
-              {ask.label === null ? "paused" : "asked"} {age(ask.createdAt, now)} ago
-            </time>
-          </div>
-          <div className="p-3">
-            <Dismissal reason={ask.dismissal} />
-            {ask.label !== null && <Recommendation lead={ask.passedBy} text={ask.recommendation} />}
-            <Markdown text={ask.label === null ? ask.line : ask.question} />
-            {ask.label !== null && <Attachments attachments={ask.attachments} />}
-          </div>
-          <QueueDocs docs={ask.docs} now={now} />
-          {ask.label !== null && ask.kind === "handback" && <Approvals ask={ask} />}
-          <div className="border-t border-slate-200 bg-slate-50 p-3">
-            <MessageBox
-              task={{ id: ask.taskId, project: ask.project }}
-              situation={ask.label === null ? "paused" : "question"}
-              question={ask.label === null ? undefined : ask}
-              where="above"
-            />
-          </div>
-        </li>
-      ))}
-    </ol>
-  );
+/** What an entry of the queue is: its ask's kind (a lead's `waiting` never reaches the queue; drawn as a question), or a pause. */
+type Look = "question" | "plan" | "handback" | "paused";
+const lookOf = (w: WaitingSummary): Look => (w.label === null ? "paused" : w.kind === "waiting" ? "question" : w.kind);
+const LOOK: Record<Look, { name: string; plural: string; icon: LucideIcon; tone: string }> = {
+  question: { name: "Question", plural: "questions", icon: MessageCircleQuestion, tone: "text-state-attention" },
+  plan: { name: "Plan", plural: "plans", icon: ClipboardCheck, tone: "text-lead" },
+  handback: { name: "Hand-back", plural: "hand-backs", icon: PackageCheck, tone: "text-ok" },
+  paused: { name: "Paused", plural: "paused", icon: CirclePause, tone: "text-ink-muted" },
+};
+/** The entry's key in the address and in React: the ask's label, or `paused-<task>`. */
+const keyOf = (w: WaitingSummary): string => w.label ?? `paused-${w.taskId}`;
+/** The ask's question, or the pause's line. */
+const textOf = (w: WaitingSummary): string => (w.label === null ? w.line : w.question);
+/** Plain text for the list's two lines: Markdown marks and list bullets taken out, lines joined. */
+const plain = (s: string): string =>
+  s
+    .replace(/^\s*[-*]\s+/gm, "")
+    .replace(/[*_`#>]/g, "")
+    .replace(/\s*\n+\s*/g, " ")
+    .trim();
+/** Newest first, as the queue always showed a task's docs. */
+const newestFirst = (docs: readonly TaskDocSummary[]): TaskDocSummary[] =>
+  [...docs].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+
+function KindIcon({ look, className = "size-4" }: { look: Look; className?: string }) {
+  const { icon: Icon, tone } = LOOK[look];
+  return <Icon aria-hidden="true" strokeWidth={2.25} className={`shrink-0 ${tone} ${className}`} />;
 }
 
 /**
- * The task's docs under its ask, newest first, each named with who last wrote it and when, a link
- * opening it in the viewer over the queue, as on the task page. Nothing when it has none.
+ * A task's id in a list entry's first line: when the line is short of room, the project's name is cut with an ellipsis and the
+ * task's number stays whole ("ui-improv…#326"), the whole id in the title. Read out once, as one word ("ui-improvement#326"),
+ * from a visually hidden copy: the two parts drawn are hidden from screen readers, which would read them apart.
  */
-function QueueDocs({ docs, now }: { docs: TaskDocSummary[]; now: number }) {
-  if (docs.length === 0) return null;
-  const sorted = [...docs].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+function TaskId({ project, id }: { project: string; id: number }) {
   return (
-    <div data-field="docs" className="flex flex-col gap-1 border-t border-slate-200 px-3 py-2 text-sm">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Docs</h3>
-      <ul className="flex flex-col gap-1">
-        {sorted.map((doc) => (
-          <li key={doc.id} data-doc={doc.id}>
-            <DocLink doc={doc} className="font-medium text-sky-700 underline">
-              {doc.title}
-            </DocLink>{" "}
-            <span className="text-xs text-slate-500">
-              {writer(doc.writtenBy)} ·{" "}
-              <time dateTime={doc.updatedAt} title={new Date(doc.updatedAt).toLocaleString()}>
-                {age(doc.updatedAt, now)} ago
-              </time>
-            </span>
-          </li>
-        ))}
-      </ul>
-    </div>
+    <span className="task-id flex min-w-0" title={`${project}#${id}`}>
+      <span className="sr-only">
+        {project}#{id}
+      </span>
+      <span aria-hidden="true" className="truncate">
+        {project}
+      </span>
+      <span aria-hidden="true" className="shrink-0">
+        #{id}
+      </span>
+    </span>
   );
 }
 
-/**
- * A hand-back's open pull requests that can be approved, each with the task page's button, approving it
- * at the head commit the daemon last saw (ADR 0009). Once every one is approved the task waits to merge and leaves the queue.
- * Nothing is shown when none can be approved.
- */
-function Approvals({ ask }: { ask: OpenAskSummary }) {
-  const queryClient = useQueryClient();
-  const action = useMutation({
-    mutationFn: (pr: number) => approvePullRequest(ask.taskId, pr),
-    onSuccess: () => queryClient.invalidateQueries(),
-  });
-  const approvable = ask.pullRequests.filter((pr) => pr.state === "open" && pr.approvedHead === null && pr.head !== null);
-  if (approvable.length === 0) return null;
-  return (
-    <div data-field="approvals" className="flex flex-col gap-2 border-t border-slate-200 px-3 py-2 text-sm">
-      {approvable.map((pr) => {
-        const name = pullRequestLabel(pr.url);
-        const head = pr.head!;
-        return (
-          <div key={pr.url} data-pr={pr.number} className="flex flex-wrap items-baseline gap-2">
-            <a className="break-all text-sky-700 underline" title={pr.url} href={pr.url} target="_blank" rel="noopener noreferrer">
-              {name}
-            </a>
-            <button
-              type="button"
-              className={PLAIN}
-              disabled={action.isPending}
-              aria-label={`Approve ${name} at ${head.slice(0, 7)}`}
-              title={`Approve commit ${head}: it may then merge without waiting for you`}
-              onClick={() => action.mutate(pr.number)}
-            >
-              Approve PR at <span className="font-mono">{head.slice(0, 7)}</span>
-            </button>
-          </div>
-        );
-      })}
-      {action.error !== null && (
-        <p role="alert" className="text-sm text-red-700">
-          {action.error.message}
-        </p>
-      )}
-    </div>
-  );
-}
-
-/** What an ask wants; a paused task wants nothing of a kind. */
-const kindOf = (w: WaitingSummary): AskKind | undefined => (w.label === null ? undefined : w.kind);
-
-/** The kinds the queue can be narrowed to, in the order of the choices, each with its name there. */
-const KINDS: readonly { kind: AskKind; name: string; none: string }[] = [
-  { kind: "question", name: "Question", none: "No question is waiting for you." },
-  { kind: "plan", name: "Plan", none: "No plan is waiting for you." },
-  { kind: "handback", name: "Handback", none: "No handback is waiting for you." },
-];
-
-/**
- * The queue with its choice of kind above it: all, or the asks of one kind, each choice
- * with how many wait; a paused task has no kind and is only under all. Narrowing happens here, on the whole queue the API gave.
- */
-export function FilteredAttention({
-  asks,
-  now,
-  kind,
-  onKind,
-}: {
-  asks: WaitingSummary[];
-  now: number;
-  kind: AskKind | undefined;
-  onKind: (kind: AskKind | undefined) => void;
-}) {
-  if (asks.length === 0) return <Attention asks={asks} now={now} />;
-  const chosen = KINDS.find((k) => k.kind === kind);
-  const shown = chosen === undefined ? asks : asks.filter((a) => kindOf(a) === chosen.kind);
-  const choices = [
-    { kind: undefined as AskKind | undefined, name: "All", count: asks.length },
-    ...KINDS.map((k) => ({ kind: k.kind as AskKind | undefined, name: k.name, count: asks.filter((a) => kindOf(a) === k.kind).length })),
-  ];
+/** What an entry carries, as chips: its decisions, its docs by title (newest first), its pull requests, its files. */
+function Carries({ w }: { w: WaitingSummary }) {
+  const ask = w.label === null ? null : w;
   return (
     <>
-      <div role="group" aria-label="Kind of ask" className="mb-4 flex flex-wrap gap-2 text-sm">
-        {choices.map((c) => {
-          const pressed = c.kind === chosen?.kind;
-          return (
-            <button
-              key={c.name}
-              type="button"
-              aria-pressed={pressed}
-              data-kind={c.kind ?? "all"}
-              className={`rounded border px-3 py-1 ${
-                pressed ? "border-sky-700 bg-sky-700 font-medium text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-              }`}
-              onClick={() => onKind(c.kind)}
-            >
-              {c.name} ({c.count})
-            </button>
-          );
-        })}
-      </div>
-      {shown.length === 0 ? <p className="text-slate-500">{chosen!.none}</p> : <Attention asks={shown} now={now} />}
+      {ask !== null && ask.decisions.length > 0 && (
+        <span className="chip chip-plain">
+          <ListChecks aria-hidden="true" className="size-3" />
+          {ask.decisions.length} {ask.decisions.length === 1 ? "decision" : "decisions"}
+        </span>
+      )}
+      {newestFirst(w.docs).map((d) => (
+        <span key={d.id} className="chip chip-plain">
+          <FileText aria-hidden="true" className="size-3" />
+          {d.title}
+        </span>
+      ))}
+      {ask?.pullRequests.map((pr) => (
+        <span key={pr.url} className="chip chip-plain">
+          <GitPullRequest aria-hidden="true" className="size-3" />#{pr.number}
+        </span>
+      ))}
+      {ask !== null && ask.attachments.length > 0 && (
+        <span className="chip chip-plain">
+          <Paperclip aria-hidden="true" className="size-3" />
+          {ask.attachments.length}
+        </span>
+      )}
     </>
   );
 }
 
+/** The kinds the queue narrows to, with their names on the screen; `today` is the word of the accessible name, kept. */
+const KINDS: readonly { kind: Exclude<AskKind, "waiting">; name: string; today: string; none: string }[] = [
+  { kind: "question", name: "Questions", today: "Question", none: "No question is waiting for you." },
+  { kind: "plan", name: "Plans", today: "Plan", none: "No plan is waiting for you." },
+  { kind: "handback", name: "Hand-backs", today: "Handback", none: "No handback is waiting for you." },
+];
+
+/** Changes some keys of the address and keeps the others (`doc` included). */
+type SetAddress = (changes: Record<string, string | null>, how: { replace: boolean }) => void;
+
 /**
- * The Attention screen, at `/attention`. Kept current by the event stream like every other screen.
- * The kind shown is kept in the address (`?kind=plan`); none, or one that is not a kind, shows all.
+ * The Attention screen, at `/attention`: a two-pane inbox, the asks and paused tasks waiting at the left, the one picked at the right
+ * with its message box at the pane's foot. Kept current by the event stream like every other screen.
+ * The kind shown is kept in the address (`?kind=plan`; none, or one that is not a kind, shows all), and so is the entry picked
+ * (`?ask=<label>` or `?ask=paused-<task>`).
  */
 export function AttentionView() {
   const asks = useQuery(asksQuery);
   const now = useNow();
   const [params, setParams] = useSearchParams();
   const kind = KINDS.find((k) => k.kind === params.get("kind"))?.kind;
-  const setKind = (next: AskKind | undefined) =>
+  const set: SetAddress = (changes, how) =>
     setParams((current) => {
       const to = new URLSearchParams(current);
-      if (next === undefined) to.delete("kind");
-      else to.set("kind", next);
+      for (const [k, v] of Object.entries(changes)) {
+        if (v === null) to.delete(k);
+        else to.set(k, v);
+      }
       return to;
-    });
+    }, how);
+  const all = asks.data ?? [];
+  const shown = kind === undefined ? all : all.filter((w) => w.label !== null && w.kind === kind);
+  // Nothing left to pick: the address names none, so that it is never stale.
+  const stale = asks.data !== undefined && shown.length === 0 && params.has("ask");
+  useEffect(() => {
+    if (stale) set({ ask: null }, { replace: true });
+  });
   return (
     <section>
-      <h1 className="mb-4 text-xl font-semibold">Attention</h1>
-      {asks.data !== undefined ? (
-        <FilteredAttention asks={asks.data} now={now} kind={kind} onKind={setKind} />
-      ) : asks.error === null ? (
-        <p className="text-slate-500">Loading…</p>
+      {/* A kind is a history entry, as before; it clears the pick. */}
+      <Header asks={all} kind={kind} onKind={(k) => set({ kind: k ?? null, ask: null }, { replace: false })} />
+      {asks.data === undefined ? (
+        asks.error === null ? (
+          <p className="text-sm text-ink-muted">Loading…</p>
+        ) : (
+          <p role="alert" className="rounded-(--radius-card) border border-danger/40 bg-danger-soft px-4 py-3 text-sm text-danger-ink">
+            Could not read the queue: {asks.error.message}
+          </p>
+        )
+      ) : all.length === 0 ? (
+        <Empty text="Nothing is waiting for you." />
+      ) : shown.length === 0 ? (
+        <Empty text={KINDS.find((k) => k.kind === kind)!.none} />
       ) : (
-        <p className="text-red-600">Could not read the queue: {asks.error.message}</p>
+        <Inbox asks={shown} now={now} wanted={params.get("ask")} set={set} />
       )}
-      {/* Every waiting ask's docs, whatever the kind shown: a doc in the address opens over the queue. */}
-      <DocViewer docs={asks.data?.flatMap((a) => a.docs) ?? []} />
+      {/* Every waiting entry's docs, whatever the kind shown: a doc in the address opens over the queue. */}
+      <DocViewer docs={all.flatMap((w) => w.docs)} />
     </section>
+  );
+}
+
+/** The title, the line of counts, and the choice of kind as segments, each with its count. */
+function Header({ asks, kind, onKind }: { asks: readonly WaitingSummary[]; kind: AskKind | undefined; onKind: (kind: AskKind | undefined) => void }) {
+  const count = (l: Look) => asks.filter((w) => lookOf(w) === l).length;
+  const parts = (["question", "plan", "handback"] as const)
+    .filter((l) => count(l) > 0)
+    .map((l) => `${count(l)} ${count(l) === 1 ? LOOK[l].name.toLowerCase() : LOOK[l].plural}`);
+  if (count("paused") > 0) parts.push(`${count("paused")} paused`);
+  return (
+    <div className="mb-5 flex flex-wrap items-end gap-4">
+      {/* The title and its count line take the width they need: when the filter does not fit beside them, it goes to a row of its own. */}
+      <div className="min-w-0 grow">
+        <h1 className="text-2xl font-semibold tracking-tight text-ink-strong">Attention</h1>
+        <p data-field="counts" className="mt-0.5 text-sm text-ink-muted">
+          {asks.length === 0 ? (
+            "Asks, plans and hand-backs from every project"
+          ) : (
+            <>
+              {asks.length} waiting for you:{" "}
+              {/* each part kept whole on its row: "1 hand-back" never broken at its hyphen */}
+              {parts.map((part, i) => (
+                <span key={part} className="whitespace-nowrap">
+                  {part}
+                  {i < parts.length - 1 && ","}
+                </span>
+              )).flatMap((el, i) => (i === 0 ? [el] : [" ", el]))}
+            </>
+          )}
+        </p>
+      </div>
+      {asks.length > 0 && (
+        <div role="group" aria-label="Kind of ask" className="segmented">
+          <button
+            type="button"
+            className="segment"
+            data-kind="all"
+            aria-pressed={kind === undefined}
+            aria-label={`All (${asks.length})`}
+            onClick={() => onKind(undefined)}
+          >
+            All<span className="count-pill">{asks.length}</span>
+          </button>
+          {KINDS.map((k) => (
+            <button
+              key={k.kind}
+              type="button"
+              className="segment"
+              data-kind={k.kind}
+              aria-pressed={kind === k.kind}
+              aria-label={`${k.today} (${count(k.kind)})`}
+              onClick={() => onKind(k.kind)}
+            >
+              <KindIcon look={k.kind} className="size-3.5" />
+              {k.name}
+              <span className="count-pill">{count(k.kind)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** An empty queue, or an empty kind: a dashed box, the sentence it always said, and where to go. */
+function Empty({ text }: { text: string }) {
+  return (
+    <div className="flex flex-col items-center gap-2 rounded-(--radius-card) border border-dashed border-line-strong px-6 py-14 text-center">
+      <Check aria-hidden="true" className="size-6 text-ok" />
+      <p className="text-sm font-medium text-ink-strong">{text}</p>
+      <p className="text-sm text-ink-muted">
+        When an agent asks, plans or hands back, it shows here.{" "}
+        <Link to="/" className="text-link underline">
+          Open the board
+        </Link>
+      </p>
+    </div>
+  );
+}
+
+/**
+ * The list at the left and the picked entry at the right.
+ * - The pick is `?ask=`, pinned: with none, the first entry is written into the address; an ask arriving later does not take the pane.
+ *   A pick replaces the history entry. When the picked entry leaves, the one now at its place (else the last) is picked and the address replaced.
+ * - Every entry's box stays mounted, the picked one's shown and the others `hidden`: what is typed, chosen or attached under
+ *   one ask stays while another is read.
+ * - Focus: a pick keeps it where it is; Previous or Next becoming disabled under it gives it to the other; the picked entry leaving
+ *   while the focus was in it (so on the page's body) gives it to the new entry's title.
+ */
+function Inbox({ asks, now, wanted, set }: { asks: readonly WaitingSummary[]; now: number; wanted: string | null; set: SetAddress }) {
+  // Where the picked entry was at the last render, for when it leaves: state, never read from a ref while rendering.
+  const [place, setPlace] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // The keys the list showed at the last render, read and written in effects only: an entry picked that leaves while shown
+  // gives its focus to the next one's title, a pick in the address that was never shown (a reload) does not.
+  const shownKeys = useRef<ReadonlySet<string>>(new Set());
+  const list = useRef<HTMLOListElement>(null);
+  const text = useRef<HTMLDivElement>(null);
+  const prev = useRef<HTMLButtonElement>(null);
+  const next = useRef<HTMLButtonElement>(null);
+  const found = asks.findIndex((w) => keyOf(w) === wanted);
+  const gone = wanted !== null && found === -1;
+  const index = found !== -1 ? found : Math.min(wanted === null ? 0 : place, asks.length - 1);
+  const w = asks[index]!;
+  const key = keyOf(w);
+  const pick = (to: WaitingSummary | undefined) => {
+    if (to !== undefined) set({ ask: keyOf(to) }, { replace: true });
+  };
+
+  useEffect(() => {
+    if (index !== place) setPlace(index);
+    // Pinned, or an `?ask=` gone replaced with the entry now at its place.
+    if (wanted !== key) set({ ask: key }, { replace: true });
+    const left = gone && shownKeys.current.has(wanted);
+    shownKeys.current = new Set(asks.map(keyOf));
+    if (left && (document.activeElement === null || document.activeElement === document.body)) heading.current?.focus();
+    // An arrow disabled under the focus (the first or the last entry reached) gives it to the other.
+    if (document.activeElement === prev.current && index === 0) next.current?.focus();
+    if (document.activeElement === next.current && index === asks.length - 1) prev.current?.focus();
+  });
+  // On a change of pick (its key, not the entry's object, which every read of the queue renews): the text back to its top,
+  // the list scrolled only as far as needed to show the picked entry, and nothing else: `scrollIntoView` would scroll the window too.
+  useEffect(() => {
+    text.current?.scrollTo?.({ top: 0 });
+    const ol = list.current;
+    const picked = ol?.querySelector<HTMLElement>("[aria-current]");
+    if (ol && picked) {
+      const outer = ol.getBoundingClientRect();
+      const inner = picked.getBoundingClientRect();
+      if (inner.top < outer.top) ol.scrollTop -= outer.top - inner.top;
+      else if (inner.bottom > outer.bottom) ol.scrollTop += Math.min(inner.bottom - outer.bottom, inner.top - outer.top);
+    }
+  }, [key]);
+
+  const docs = newestFirst(w.docs);
+  const look = lookOf(w);
+  return (
+    <div className="card relative grid grid-cols-1 overflow-hidden lg:h-[calc(100vh-10.5rem)] lg:min-h-[36rem] lg:grid-cols-[18rem_minmax(0,1fr)] xl:grid-cols-[23rem_minmax(0,1fr)]">
+      <ol
+        ref={list}
+        aria-label="Asks waiting for you"
+        className="max-h-72 overflow-y-auto overscroll-contain border-b border-line bg-lane lg:max-h-none lg:border-r lg:border-b-0"
+      >
+        {asks.map((item) => {
+          const l = lookOf(item);
+          const on = item === w;
+          return (
+            <li key={keyOf(item)} {...(item.label === null ? { "data-paused": item.taskId } : { "data-ask": item.label })} className="border-b border-line">
+              <button
+                type="button"
+                aria-current={on || undefined}
+                onClick={() => pick(item)}
+                className={`block w-full px-4 py-3 text-left focus-visible:-outline-offset-2 ${
+                  on ? "bg-surface shadow-[inset_3px_0_0_var(--color-accent)]" : "hover:bg-sunken/60"
+                }`}
+              >
+                {/* One line, whatever the list's width: the kind, the priority and the age keep their width and never break; the
+                    id alone gives way, its project's name cut with an ellipsis and the task's number kept whole, its whole text in
+                    its title. */}
+                <span data-field="first-line" className="flex items-center gap-2 text-xs whitespace-nowrap text-ink-muted [&>[data-field=priority]]:shrink-0">
+                  <KindIcon look={l} className="size-3.5" />
+                  {/* a paused entry has no kind: no `ask-kind` field */}
+                  <span {...(item.label !== null && { "data-field": "ask-kind", title: KIND_TITLE[item.kind] })} className="shrink-0 font-medium text-ink">
+                    {LOOK[l].name}
+                  </span>
+                  <TaskId project={item.project} id={item.taskId} />
+                  {item.priority !== DEFAULT_PRIORITY && <PriorityMark priority={item.priority} />}
+                  <span className="flex-1" />
+                  <time
+                    className="shrink-0 whitespace-nowrap tabular-nums"
+                    dateTime={item.createdAt}
+                    title={new Date(item.createdAt).toLocaleString()}
+                  >
+                    {age(item.createdAt, now)}
+                  </time>
+                </span>
+                <span data-field="title" className="mt-1 block truncate text-sm font-semibold text-ink-strong">
+                  {item.title}
+                </span>
+                <span className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-ink-muted">{plain(textOf(item))}</span>
+                <span className="mt-2 flex flex-wrap gap-1.5 empty:hidden">
+                  <Carries w={item} />
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+
+      <section
+        aria-label={w.label === null ? `Paused task ${w.project}#${w.taskId}` : `Ask ${w.label} of ${w.project}#${w.taskId}`}
+        data-pane
+        {...(w.label === null ? { "data-open-paused": w.taskId } : { "data-open-ask": w.label })}
+        className="flex min-h-0 min-w-0 flex-col"
+      >
+        <header className="shrink-0 border-b border-line px-6 pt-4 pb-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Link to={`/tasks/${w.taskId}`} className="task-id text-[13px] text-link hover:underline">
+              {w.project}#{w.taskId}
+            </Link>
+            <ChevronRight aria-hidden="true" className="size-3.5 text-ink-faint" />
+            <span className="text-[13px] text-ink-muted">{w.label === null ? "paused" : `ask ${w.label}`}</span>
+            <span className="flex-1" />
+            <span data-field="place" className="text-xs tabular-nums text-ink-muted">
+              {index + 1} of {asks.length}
+            </span>
+            <button
+              ref={prev}
+              type="button"
+              className="btn btn-quiet h-7 w-7 p-0"
+              aria-label="Previous ask"
+              title="Previous ask"
+              disabled={index === 0}
+              onClick={() => pick(asks[index - 1])}
+            >
+              <ChevronLeft aria-hidden="true" className="size-4" />
+            </button>
+            <button
+              ref={next}
+              type="button"
+              className="btn btn-quiet h-7 w-7 p-0"
+              aria-label="Next ask"
+              title="Next ask"
+              disabled={index === asks.length - 1}
+              onClick={() => pick(asks[index + 1])}
+            >
+              <ChevronRight aria-hidden="true" className="size-4" />
+            </button>
+            <Link to={`/tasks/${w.taskId}`} className="btn h-7 px-2.5 text-[13px]">
+              Open task
+              <ArrowUpRight aria-hidden="true" className="size-3.5" />
+            </Link>
+          </div>
+          <h2 ref={heading} tabIndex={-1} className="mt-1.5 text-lg font-semibold tracking-tight break-words text-ink-strong focus:outline-none">
+            {w.title}
+          </h2>
+          <p className="mt-1 flex flex-wrap items-center gap-2.5 text-[13px] text-ink-muted">
+            <span className="inline-flex items-center gap-1 font-medium text-ink" {...(w.label !== null && { title: KIND_TITLE[w.kind] })}>
+              <KindIcon look={look} className="size-3.5" />
+              {LOOK[look].name}
+            </span>
+            {w.priority !== DEFAULT_PRIORITY && <PriorityMark priority={w.priority} />}
+            <time dateTime={w.createdAt} title={new Date(w.createdAt).toLocaleString()}>
+              {w.label === null ? "paused" : "asked"} {age(w.createdAt, now)} ago
+            </time>
+          </p>
+        </header>
+
+        <div ref={text} className="max-h-[50vh] overflow-y-auto overscroll-contain px-6 py-4 lg:max-h-none lg:min-h-32 lg:flex-1">
+          <div className="flex flex-col gap-4">
+            <div data-message={w.label === null ? "paused" : "question"}>
+              <Dismissal reason={w.dismissal} />
+              {w.label !== null && <Recommendation lead={w.passedBy} text={w.recommendation} />}
+              <Markdown text={textOf(w)} />
+              {w.label !== null && <Attachments attachments={w.attachments} />}
+            </div>
+            <Docs docs={docs} now={now} />
+            <PullRequests w={w} />
+          </div>
+        </div>
+
+        {/* Every entry's box stays mounted: what is typed, chosen or attached under one ask stays while others are read. */}
+        {/* At 1024 px and wider: at most 65% of the pane, and less when the header and the text's least 8 rem leave less (the card
+            at its least, a low window), the box then scrolling as a whole, so that its every control stays reachable.
+            `relative`: the box's hidden file input (`sr-only`, absolutely placed) is held inside this scroll, not the page's, which
+            would otherwise grow by what the box scrolls out of view. */}
+        <div className="relative shrink-0 border-t border-line bg-lane lg:max-h-[65%] lg:min-h-0 lg:shrink lg:overflow-y-auto lg:overscroll-contain">
+          {asks.map((item) => (
+            <div key={keyOf(item)} data-box data-box-of={keyOf(item)} hidden={item !== w} className="px-6 py-3">
+              <MessageBox
+                task={{ id: item.taskId, project: item.project }}
+                situation={item.label === null ? "paused" : "question"}
+                question={item.label === null ? undefined : item}
+                where="above"
+              />
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/**
+ * The task's docs under its ask, newest first, each named with who last wrote it and when, its title opening it in the viewer
+ * over the queue. Nothing when it has none.
+ */
+function Docs({ docs, now }: { docs: readonly TaskDocSummary[]; now: number }) {
+  if (docs.length === 0) return null;
+  return (
+    <ul data-field="docs" aria-label="Docs" className="flex flex-col gap-1.5">
+      {docs.map((doc) => (
+        <li
+          key={doc.id}
+          data-doc={doc.id}
+          className="flex items-center gap-2.5 rounded-(--radius-control) border border-line bg-surface px-3 py-2 text-sm"
+        >
+          <FileText aria-hidden="true" className="size-4 shrink-0 text-ink-muted" />
+          <DocLink doc={doc} className="min-w-0 truncate font-medium text-link hover:underline">
+            {doc.title}
+          </DocLink>{" "}
+          <span className="ml-auto shrink-0 text-xs text-ink-muted">
+            {writer(doc.writtenBy)} ·{" "}
+            <time dateTime={doc.updatedAt} title={new Date(doc.updatedAt).toLocaleString()}>
+              {age(doc.updatedAt, now)} ago
+            </time>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * On a hand-back only, each open pull request that can be approved, as a row with the Task page's approval toggle, approving it
+ * at the head commit the daemon last saw (ADR 0009). Once every one is approved the task waits to merge and leaves the queue.
+ * The refusal shows under the rows. Nothing when none can be approved.
+ */
+function PullRequests({ w }: { w: WaitingSummary }) {
+  const queryClient = useQueryClient();
+  const action = useMutation({
+    mutationFn: (pr: number) => approvePullRequest(w.taskId, pr),
+    onSuccess: () => queryClient.invalidateQueries(),
+  });
+  if (w.label === null || w.kind !== "handback") return null;
+  const approvable = w.pullRequests.filter((pr) => pr.state === "open" && pr.approvedHead === null && pr.head !== null);
+  if (approvable.length === 0) return null;
+  return (
+    <div data-field="approvals" className="flex flex-col gap-2">
+      {approvable.map((pr) => {
+        const name = pullRequestLabel(pr.url);
+        const head = pr.head!;
+        return (
+          <div key={pr.url} data-pr={pr.number} className="flex items-center gap-2.5 rounded-(--radius-control) border border-line bg-surface px-3 py-2">
+            <GitPullRequest aria-hidden="true" className="size-4 shrink-0 text-ok" />
+            <div className="min-w-0 flex-1">
+              <a className="text-sm font-medium break-all text-link hover:underline" title={pr.url} href={pr.url} target="_blank" rel="noopener noreferrer">
+                {name}
+              </a>
+              <p className="text-xs text-ink-muted">
+                Open, head <span className="tabular-nums">{head.slice(0, 7)}</span>
+              </p>
+            </div>
+            <button
+              type="button"
+              className="approve-toggle"
+              disabled={action.isPending}
+              aria-label={`Approve ${name} at ${head.slice(0, 7)}`}
+              title={`Approve commit ${head}: it may then merge without waiting for you`}
+              onClick={() => action.mutate(pr.number)}
+            >
+              <Circle aria-hidden="true" className="size-4" />
+              Approve
+            </button>
+          </div>
+        );
+      })}
+      {action.error !== null && (
+        <p role="alert" className="text-sm text-danger-ink">
+          {action.error.message}
+        </p>
+      )}
+    </div>
   );
 }
