@@ -129,7 +129,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 51; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 52; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
@@ -3524,6 +3524,7 @@ describe("config", () => {
           "keep-awake               on                          default\n" +
           "usage.hold-at            90                          default\n" +
           "usage.hold-at-weekly     100                         default\n" +
+          "usage.hold-all-at        100                         default\n" +
           "notify.enabled           on                          default\n" +
           "notify.events            ask,failure,dismissal,hold  default\n" +
           "phone.asks               on                          default\n" +
@@ -3552,7 +3553,7 @@ describe("config", () => {
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, lead.conversation-limit, agents.tasks-per-task, agents.max, keep-awake, usage.hold-at, usage.hold-at-weekly, notify.enabled, notify.events, phone.asks, notify.command, ci.nudges, review.comments, merge.checks-time-limit, merge.method, worktree.base, worktree.setup, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, lead.conversation-limit, agents.tasks-per-task, agents.max, keep-awake, usage.hold-at, usage.hold-at-weekly, usage.hold-all-at, notify.enabled, notify.events, phone.asks, notify.command, ci.nudges, review.comments, merge.checks-time-limit, merge.method, worktree.base, worktree.setup, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(

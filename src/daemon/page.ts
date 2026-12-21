@@ -14,7 +14,7 @@ import { basename, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { AwakeState } from "./awake.js";
 import { PAGE_KEY_HEADER } from "./control.js";
-import { heldLine, holdText, isAutomaticAnswer, thresholdLine } from "./messages.js";
+import { holdText, isAutomaticAnswer, thresholdLine } from "./messages.js";
 import type { TestResult } from "./notify.js";
 import { BrowserNotices, type BrowserNotice } from "./browser-notices.js";
 export type { BrowserNotice };
@@ -177,6 +177,7 @@ import {
   type SettingOrigin,
   type SettingPlace,
   type SettingValue,
+  type HoldKind,
 } from "../core/index.js";
 import {
   addCustomType,
@@ -224,7 +225,7 @@ export type UsageTotalsResponse = UsageSummary;
  * resumes after 06:00`, or for a threshold, holding only tasks never started, `Held: 5-hour at
  * 92%, starts after 06:00`.
  */
-export type HoldResponse = { key: string; kind: "limit" | "threshold"; name: string; since: string; until: string; text: string } | null;
+export type HoldResponse = { key: string; kind: HoldKind; name: string; since: string; until: string; text: string } | null;
 
 /**
  * One option of `GET /api/settings` (the user's level, or the repository or project the
@@ -634,7 +635,7 @@ export interface TaskDetail {
   permissions: PermissionLevel;
   /** Why the task failed; null unless it is Failed. */
   failureReason: string | null;
-  /** The hold on a limit it waits for (`heldLine`), when it is Ready and held by no dependency; null otherwise. */
+  /** The hold of every start it waits for (`holdText`), when it is Ready and held by no dependency; null otherwise. */
   limitHold: string | null;
   /** What a message sent to it now would be: what the message box says sending does. */
   situation: Situation;
@@ -1255,11 +1256,11 @@ export function pageApp(
   );
 
   // The hold a Ready task waits for, unless a dependency holds it: that says its own line.
-  // A limit's holds every task; a threshold's only tasks never started.
+  // A limit's or `usage.hold-all-at`'s holds every task; a threshold's only tasks never started.
   const limitHoldOf = (t: { id: number; state: string; sessionId: string | null }): string | null => {
     if (t.state !== "ready" || heldBy(db, t.id).length > 0) return null;
     const hold = activeHold(db);
-    if (hold !== undefined) return heldLine(hold);
+    if (hold !== undefined) return holdText(hold, holdShare(db, hold));
     const threshold = t.sessionId === null ? thresholdHold(db) : undefined;
     return threshold === undefined ? null : thresholdLine(threshold, holdShare(db, threshold));
   };

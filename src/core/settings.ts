@@ -191,6 +191,16 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     group: "Claude usage",
   },
   {
+    key: "usage.hold-all-at",
+    kind: "number",
+    range: { min: 1, max: 100 },
+    default: 100,
+    defaultText: "100",
+    levels: ["user"],
+    about: "The share in percent of the 5-hour window from which no task starts or resumes, answers and retries included, until the window resets; agents at work finish their turn; 100 holds nothing before the limit",
+    group: "Claude usage",
+  },
+  {
     key: "notify.enabled",
     group: "Notifications",
     kind: "onoff",

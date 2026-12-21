@@ -174,10 +174,13 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   `attn usage --lift`, `POST /api/hold/lift` and the Status screen's button lift it.
 - Before the limit, the settings `usage.hold-at` (the 5-hour window, default 90) and `usage.hold-at-weekly` (the weekly windows, default 100), user level only, hold tasks never started while a window's share in `claude_usage` is at or over them (decisions 6 and 7 of ADR 0015, task 278).
   Such a hold is a row of `holds` with `kind = 'threshold'` (schema step 47), recorded at each poll by `recordThresholdHolds` in `src/core/index.ts` and read by `thresholdHold`, and nowhere else; the windows and their settings are `HOLD_THRESHOLDS` there.
-  The daemon then claims with `neverStarted: false`; `activeHold` stays the limit's alone, which holds everything.
+  The daemon then claims with `neverStarted: false`; `activeHold` is the hold of every start: a limit's, else one of `usage.hold-all-at`.
   A window an agent still at work reported rejected is passed to it as `waiting` and left to that run's end, which records the limit's hold when it ends on it, so one window is told once.
   Meanwhile, while such a window is over its threshold, `waitingOverThreshold` there keeps tasks never started from starting, with no row and nothing told.
   The wording is `thresholdLine` and `thresholdNotification` in `src/daemon/messages.ts`, and `holdText` chooses between it and `heldLine`.
+- The setting `usage.hold-all-at` (the 5-hour window alone, default 100, user level only) holds every start, answers and retries included, while that window's share is at or over it (task 345); agents at work finish their turn.
+  Such a hold is a row of `holds` with `kind = 'all'` (schema step 52), recorded at each poll by `recordHoldAllHolds` in `src/core/index.ts`, before the threshold holds, and read by `activeHold` after a limit's.
+  Its wording is `holdAllLine` and `holdAllNotification` in `src/daemon/messages.ts`, and `noAskHeldLine` names it for an agent that stopped without asking.
   The fake agent ends its turn on the limit, with the same three lines, when `FAKE_AGENT_LIMIT_REACHED` (or `limitReached` in a `FAKE_AGENT_RUNS` entry) gives the limit and its reset time.
 - `attn doctor` and the checks `start` and `daemon` run first are in `src/daemon/prerequisites.ts`; `start --skip-checks` and `daemon --skip-checks` skip them.
   `restart` runs them before it stops anything, and refuses without stopping on a blocking one; `restart --skip-checks` skips them.

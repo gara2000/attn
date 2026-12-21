@@ -120,9 +120,11 @@ export function heldLine(hold: { name: string; until: string }, now: Date = new 
 }
 
 // The line attn writes in the conversation of a task whose agent stopped without asking while
-// every start is held: resumed after the hold, with NO_ASK_PROMPT.
-export function noAskHeldLine(hold: { name: string; until: string }, now: Date = new Date()): string {
-  return `${NO_ASK_HELD_LINE_START} (${hold.name} limit reached); attn resumes it after ${holdTime(hold.until, now)}.`;
+// every start is held: resumed after the hold, with NO_ASK_PROMPT. A hold of `usage.hold-all-at`
+// (kind `all`) is said as such, since no limit was reached.
+export function noAskHeldLine(hold: { kind?: string; name: string; until: string }, now: Date = new Date()): string {
+  const why = hold.kind === "all" ? `${hold.name} window at usage.hold-all-at` : `${hold.name} limit reached`;
+  return `${NO_ASK_HELD_LINE_START} (${why}); attn resumes it after ${holdTime(hold.until, now)}.`;
 }
 
 // The notification of a new hold, told once (the event \`hold\`).
@@ -141,9 +143,18 @@ export function thresholdLine(hold: { name: string; until: string }, share: numb
   return `${HELD_LINE_START}${hold.name}${at}, starts after ${holdTime(hold.until, now)}`;
 }
 
-// The line of whichever hold a place shows (\`shownHold\`): a limit's (\`heldLine\`) or a threshold's.
-export function holdText(hold: { kind: "limit" | "threshold"; name: string; until: string }, share: number | undefined, now: Date = new Date()): string {
-  return hold.kind === "threshold" ? thresholdLine(hold, share, now) : heldLine(hold, now);
+// What a hold of every start at \`usage.hold-all-at\` is (task 345), in the one wording every
+// place shows it, with the window's share now when known: `Held: 5-hour at 95%, resumes after 14:00`.
+export function holdAllLine(hold: { name: string; until: string }, share: number | undefined, now: Date = new Date()): string {
+  const at = share === undefined ? "" : ` at ${share}%`;
+  return `${HELD_LINE_START}${hold.name}${at}, resumes after ${holdTime(hold.until, now)}`;
+}
+
+// The line of whichever hold a place shows (\`shownHold\`): a limit's (\`heldLine\`), a threshold's or one of \`usage.hold-all-at\`.
+export function holdText(hold: { kind: "limit" | "threshold" | "all"; name: string; until: string }, share: number | undefined, now: Date = new Date()): string {
+  if (hold.kind === "threshold") return thresholdLine(hold, share, now);
+  if (hold.kind === "all") return holdAllLine(hold, share, now);
+  return heldLine(hold, now);
 }
 
 // The notification of a new threshold hold, told once (the event \`hold\`).
@@ -151,6 +162,14 @@ export function thresholdNotification(hold: { name: string; until: string }, sha
   return {
     title: `attn — ${hold.name} window${share === undefined ? "" : ` at ${share}%`}`,
     message: `No new task starts until ${holdTime(hold.until, now)}; answers and retries go on.`,
+  };
+}
+
+// The notification of a new hold of every start at \`usage.hold-all-at\`, told once (the event \`hold\`).
+export function holdAllNotification(hold: { name: string; until: string }, share: number | undefined, now: Date = new Date()): { title: string; message: string } {
+  return {
+    title: `attn — ${hold.name} window${share === undefined ? "" : ` at ${share}%`}`,
+    message: `No task starts or resumes until ${holdTime(hold.until, now)}; agents at work finish their turn, and held tasks resume by themselves then.`,
   };
 }
 

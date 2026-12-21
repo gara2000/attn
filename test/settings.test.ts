@@ -90,7 +90,7 @@ describe("the list of options", () => {
   });
 
   it("has model and permissions at the user, repository and project levels, model with ATTN_MODEL, model.<type> for each type, agents.max, keep-awake and page.conversation-order at the user level", () => {
-    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "plan.approval", "lead.conversation-limit", "agents.tasks-per-task", "agents.max", "keep-awake", "usage.hold-at", "usage.hold-at-weekly", "notify.enabled", "notify.events", "phone.asks", "notify.command", "ci.nudges", "review.comments", "merge.checks-time-limit", "merge.method", "worktree.base", "worktree.setup", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
+    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "plan.approval", "lead.conversation-limit", "agents.tasks-per-task", "agents.max", "keep-awake", "usage.hold-at", "usage.hold-at-weekly", "usage.hold-all-at", "notify.enabled", "notify.events", "phone.asks", "notify.command", "ci.nudges", "review.comments", "merge.checks-time-limit", "merge.method", "worktree.base", "worktree.setup", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
     expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "ATTN_MODEL", default: null });
     for (const o of SETTING_OPTIONS.slice(1, SETTING_OPTIONS.findIndex((o) => o.key === "permissions"))) {
       if (o.key === "ci.nudges" || o.key === "review.comments") expect(o.levels).toEqual(["user", "repository"]);
@@ -126,6 +126,14 @@ describe("the list of options", () => {
     expect(() => setSetting(db, "usage.hold-at-weekly", "80", DEMO)).toThrow(SettingLevelError);
     expect(setSetting(db, "usage.hold-at", "50", USER)).toBe(50);
     expect(settingValue(db, "usage.hold-at", USER).value).toBe(50);
+  });
+
+  it("has usage.hold-all-at (100), a share from 1 to 100, at the user level only, under Claude usage (task 345)", () => {
+    expect(settingOption("usage.hold-all-at")).toMatchObject({ kind: "number", range: { min: 1, max: 100 }, default: 100, levels: ["user"], group: "Claude usage" });
+    expect(settingValue(db, "usage.hold-all-at", USER)).toEqual({ value: 100, origin: { kind: "default" } });
+    expect(() => setSetting(db, "usage.hold-all-at", "0", USER)).toThrow("must be a whole number from 1 to 100");
+    expect(() => setSetting(db, "usage.hold-all-at", "80", DEMO)).toThrow(SettingLevelError);
+    expect(setSetting(db, "usage.hold-all-at", "95", USER)).toBe(95);
   });
 
   it("puts every option under a heading of the Settings screen, and the MCP servers under Permissions", () => {
@@ -483,7 +491,7 @@ describe("the schema step", () => {
     db.exec(BEFORE_REPOSITORY);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 51 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 52 });
     expect(db.prepare("SELECT repository FROM tasks").all().map((r) => ({ ...r }))).toEqual([{ repository: null }]);
   });
 
@@ -492,7 +500,7 @@ describe("the schema step", () => {
     db.exec(BEFORE_SETTINGS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 51 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 52 });
     expect(db.prepare("SELECT count(*) AS n FROM settings").get()).toEqual({ n: 0 });
     expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 1 });
   });
@@ -587,7 +595,7 @@ describe("permissions (ADR 0013, slice C)", () => {
     db.exec(BEFORE_PERMISSIONS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 51 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 52 });
     expect(db.prepare("SELECT permissions FROM tasks").all().map((r) => ({ ...r }))).toEqual([{ permissions: null }]);
   });
 });

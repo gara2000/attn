@@ -1109,6 +1109,7 @@ The options:
 - `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
 - `usage.hold-at` (for you): a share in percent of the 5-hour window, 1 to 100, default 90; from it no task never started is started until the window resets (below, in "Before the limit").
 - `usage.hold-at-weekly` (for you): the same for the weekly windows, weekly and Fable weekly, default 100; 100 holds nothing before the limit.
+- `usage.hold-all-at` (for you): a share in percent of the 5-hour window, 1 to 100, default 100; from it no task starts or resumes, answers and retries included, until the window resets, and agents at work finish their turn (below, in "Before the limit"); 100 holds nothing before the limit.
 - `ci.nudges` (for you or a repository, the repository's wins): how many times attn sends an agent back for failed CI on one pull request, a whole number from 0 to 10, default 3; 0 never sends it back.
 - `review.comments` (for you or a repository, the repository's wins): `on` or `off`, default `on`; whether new comments on the lines and files of a task's pull request are sent to its agent, which answers each in its thread (see **Comments on a pull request** under the CI nudge below).
 - `merge.checks-time-limit` (for a repository): the minutes checks may run on a pull request at the head of its queue before its approval is dismissed, a whole number from 5 to 240, default 30.
@@ -1190,6 +1191,7 @@ Its message says what happened, then the first line of the question or the reaso
 - `attn — 5-hour limit reached`, with the time tasks start again, once when a run reaches a limit of your Claude subscription and attn holds every start (below, in "When a limit is reached"); none when the hold ends.
   While a hold acts attn is not quiet.
 - `attn — 5-hour window at 92%`, with the time new tasks start again, once when a window passes its threshold and attn holds tasks never started (below, in "Before the limit").
+  The same title, with the time tasks start and resume again, once when the 5-hour window passes `usage.hold-all-at` and attn holds every start.
 
 On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default.
 With a tab of the page open in a browser that allows them, that tab shows them instead of `osascript`, and a click opens the task (below).
@@ -1806,6 +1808,9 @@ To keep part of a window for your own use, attn can stop starting new tasks befo
 - The settings are read at each poll: raising one over the window's share ends the hold, with no restart.
 - The share is the one your agents last reported: with no agent running it does not move, and your own use of Claude outside attn is not seen until an agent reports again.
 - A limit reached while a window is held still holds every start, as above.
+- `attn config set usage.hold-all-at 95` holds every start while the 5-hour window is at 95% or more (default 100, never): answers, retried and interrupted tasks wait too, as at the limit.
+  Agents at work are not stopped: each finishes its turn; one that asks waits for your answer, which is handed over after the hold, and one that stops without asking goes back to Ready and is resumed after the hold.
+  It is said `Held: 5-hour at 95%, resumes after 14:00` (in `attn status`, `attn usage`, `attn task show`, the board and the Status screen), told once by the event `hold`, read at each poll, ended by the window's reset, and lifted like the others.
 
 ### What a task consumed
 

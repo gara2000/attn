@@ -186,7 +186,7 @@ import type { AwakeState } from "./daemon/awake.js";
 import { type DaemonEntry, listEntries, readEntry, sameStore } from "./daemon/registry.js";
 import { startDaemon } from "./daemon/index.js";
 import { previewInstructions } from "./daemon/instructions.js";
-import { heldLine, holdText, holdTime, thresholdLine } from "./daemon/messages.js";
+import { holdText, holdTime, thresholdLine } from "./daemon/messages.js";
 import { fillUsageFromLogs, type LogFill } from "./daemon/usage-logs.js";
 import { attachedLine, confinementLines, isAutomaticAnswer, TRY_TASK_DESCRIPTION, TRY_TASK_TITLE } from "./daemon/messages.js";
 import { hasCommit, repositoryOf } from "./daemon/git.js";
@@ -1637,6 +1637,7 @@ async function main(argv: string[]): Promise<number> {
     let servers: ListEntry[] = [];
     let usage;
     let hold: Hold | undefined;
+    let heldShare: number | undefined;
     let threshold: Hold | undefined;
     let thresholdShare: number | undefined;
     let typeText = "";
@@ -1644,6 +1645,7 @@ async function main(argv: string[]): Promise<number> {
       task = getTask(db, Number(id));
       usage = taskUsage(db, task.id);
       hold = activeHold(db);
+      heldShare = hold === undefined ? undefined : holdShare(db, hold);
       threshold = thresholdHold(db);
       thresholdShare = threshold === undefined ? undefined : holdShare(db, threshold);
       permissions = taskPermissions(db, task, daemonVariables());
@@ -1687,8 +1689,8 @@ async function main(argv: string[]): Promise<number> {
     if (waiting.length > 0) {
       lines.push(`Held: waiting for ${waiting.map(label).join(", ")} to be Done.`);
     }
-    // Every other Ready task waits for the hold on a limit, if one acts.
-    if (task.state === "ready" && holders.length === 0 && hold !== undefined) lines.push(`${heldLine(hold)}.`);
+    // Every other Ready task waits for the hold of every start (a limit's or `usage.hold-all-at`'s), if one acts.
+    if (task.state === "ready" && holders.length === 0 && hold !== undefined) lines.push(`${holdText(hold, heldShare)}.`);
     // Else a task never started waits for a threshold hold, if one acts.
     else if (task.state === "ready" && holders.length === 0 && task.sessionId === null && threshold !== undefined) {
       lines.push(`${thresholdLine(threshold, thresholdShare)}.`);
@@ -2213,7 +2215,7 @@ async function main(argv: string[]): Promise<number> {
         process.stdout.write(
           lifted.length === 0
             ? "No hold to lift.\n"
-            : `Lifted the hold on the ${lifted.map((h) => `${h.name} ${h.kind === "threshold" ? "window" : "limit"}`).join(" and the ")}: tasks start again at the daemon's next poll.\n`,
+            : `Lifted the hold on the ${lifted.map((h) => `${h.name} ${h.kind === "limit" ? "limit" : "window"}`).join(" and the ")}: tasks start again at the daemon's next poll.\n`,
         );
         return 0;
       }

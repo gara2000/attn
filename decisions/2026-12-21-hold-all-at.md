@@ -1,0 +1,1 @@
+- 2026-12-21 — a setting `usage.hold-all-at` (5-hour window only, default 100: off) holds every start, answers and retries included, as a hold of a new kind `all`, while agents at work finish their turn: ADR 0015 rejected holding every start at its threshold, and this makes it the developer's opt-in, without stopping running agents (task 345).

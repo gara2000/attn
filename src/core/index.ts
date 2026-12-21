@@ -659,6 +659,22 @@ const MIGRATIONS: string[] = [
      comment_prompt_message_id INTEGER,
      CHECK ((ended IS NULL) = (ended_at IS NULL))
    )`,
+  // A third kind of hold (task 345): `all`, every start held, answers and retries included,
+  // while the 5-hour window's share is at or over `usage.hold-all-at`; agents at work finish
+  // their turn. SQLite cannot widen a CHECK in place, so the table is rebuilt, its rows kept.
+  `CREATE TABLE holds_new (
+     id        INTEGER PRIMARY KEY AUTOINCREMENT,
+     limit_key TEXT NOT NULL CHECK (length(limit_key) > 0),
+     since     TEXT NOT NULL,
+     until     TEXT NOT NULL,
+     told_at   TEXT,
+     lifted_at TEXT,
+     kind      TEXT NOT NULL DEFAULT 'limit' CHECK (kind IN ('limit', 'threshold', 'all'))
+   );
+   INSERT INTO holds_new (id, limit_key, since, until, told_at, lifted_at, kind)
+     SELECT id, limit_key, since, until, told_at, lifted_at, kind FROM holds;
+   DROP TABLE holds;
+   ALTER TABLE holds_new RENAME TO holds`,
 ];
 
 /**
@@ -6204,14 +6220,15 @@ export function usageSummary(db: DatabaseSync, options: { now?: Date; project?: 
 
 /**
  * What a hold is: `limit`, every start held on a limit reached (task 277); `threshold`, tasks
- * never started held while a window's share is at or over its setting (task 278).
+ * never started held while a window's share is at or over its setting (task 278); `all`, every
+ * start held while the 5-hour window's share is at or over `usage.hold-all-at` (task 345).
  */
-export type HoldKind = "limit" | "threshold";
+export type HoldKind = "limit" | "threshold" | "all";
 
 /** A hold on a limit of the Claude subscription: a row of the table `holds`. */
 export interface Hold {
   id: number;
-  /** A limit reached, holding every start, or a threshold passed, holding tasks never started. */
+  /** A limit reached, holding every start, a threshold passed, holding tasks never started, or `usage.hold-all-at` passed, holding every start. */
   kind: HoldKind;
   /** Claude Code's key for the limit (`five_hour`, …), or `unknown` when the run's lines named none. */
   key: string;
@@ -6261,12 +6278,14 @@ export function activeHolds(db: DatabaseSync, now: Date = new Date()): Hold[] {
 }
 
 /**
- * The hold acting at `now`, the one ending last when several limits are held, or undefined:
- * while there is one the daemon starts and resumes no task. It rests on the hold's own reset
- * time, never on what `claude_usage` says of the limit now.
+ * The hold of every start acting at `now`, or undefined: while there is one the daemon starts
+ * and resumes no task. A limit's first (the one ending last when several limits are held), else
+ * one of `usage.hold-all-at` (`recordHoldAllHolds`). It rests on the hold's own reset time,
+ * never on what `claude_usage` says of the limit now.
  */
 export function activeHold(db: DatabaseSync, now: Date = new Date()): Hold | undefined {
-  return activeHolds(db, now).find((h) => h.kind === "limit");
+  const holds = activeHolds(db, now);
+  return holds.find((h) => h.kind === "limit") ?? holds.find((h) => h.kind === "all");
 }
 
 /**
@@ -6278,7 +6297,7 @@ export function thresholdHold(db: DatabaseSync, now: Date = new Date()): Hold | 
   return activeHolds(db, now).find((h) => h.kind === "threshold");
 }
 
-/** The hold a place that says one shows: the limit's, which holds everything, else a threshold's. */
+/** The hold a place that says one shows: the one of every start (`activeHold`), else a threshold's. */
 export function shownHold(db: DatabaseSync, now: Date = new Date()): Hold | undefined {
   return activeHold(db, now) ?? thresholdHold(db, now);
 }
@@ -6292,6 +6311,9 @@ export const HOLD_THRESHOLDS: readonly { key: string; setting: string }[] = [
   { key: "seven_day", setting: "usage.hold-at-weekly" },
   { key: "seven_day_overage_included", setting: "usage.hold-at-weekly" },
 ];
+
+/** The window `usage.hold-all-at` holds every start on (task 345): the 5-hour window alone. */
+export const HOLD_ALL_THRESHOLDS: readonly { key: string; setting: string }[] = [{ key: "five_hour", setting: "usage.hold-all-at" }];
 
 /** A window's share as a whole percent, rounded down so that it never reads under a threshold it reached. */
 export function sharePercent(used: number): number {
@@ -6336,13 +6358,13 @@ export function waitingOverThreshold(db: DatabaseSync, waiting: ReadonlySet<stri
   return HOLD_THRESHOLDS.some(({ key, setting }) => waiting.has(key) && windowOver(db, key, setting, at).over && !passedOver(db, key, at));
 }
 
-// Whether a window is left alone by its threshold: a limit hold acting on it, or a hold of it
-// lifted before its reset (m7); a limit hold under `unknown`, whose window is not known, counts
-// for every window.
+// Whether a window is left alone by its threshold: a hold of every start acting on it (a limit's
+// or `usage.hold-all-at`'s), or a hold of it lifted before its reset (m7); a limit hold under
+// `unknown`, whose window is not known, counts for every window.
 function passedOver(db: DatabaseSync, key: string, at: string): boolean {
   return (
     db
-      .prepare("SELECT 1 FROM holds WHERE limit_key IN (?, ?) AND until > ? AND (lifted_at IS NOT NULL OR kind = 'limit') LIMIT 1")
+      .prepare("SELECT 1 FROM holds WHERE limit_key IN (?, ?) AND until > ? AND (lifted_at IS NOT NULL OR kind IN ('limit', 'all')) LIMIT 1")
       .get(key, UNKNOWN_LIMIT, at) !== undefined
   );
 }
@@ -6352,14 +6374,38 @@ export function recordThresholdHolds(
   now: Date = new Date(),
   waiting: ReadonlySet<string> = new Set(),
 ): { hold: Hold; created: boolean }[] {
+  return recordWindowHolds(db, "threshold", HOLD_THRESHOLDS, now, waiting);
+}
+
+/**
+ * Hold every start, answers and retries included, while the 5-hour window's share in
+ * `claude_usage` is at or over `usage.hold-all-at`, read live, until its reset (task 345); agents
+ * at work finish their turn. The same rules as `recordThresholdHolds` (one hold per window, joined,
+ * extended, ended when the setting is raised; none at 100, none under a limit hold or after a lift
+ * before the reset), except that a window an agent at work reported rejected is held all the same:
+ * the hold acts on resumes too, which a threshold's leaves to that run's end. Called before
+ * `recordThresholdHolds`, which makes no threshold hold on a window this holds. Returns the
+ * acting holds of this kind, each with whether it is new (to be told once).
+ */
+export function recordHoldAllHolds(db: DatabaseSync, now: Date = new Date()): { hold: Hold; created: boolean }[] {
+  return recordWindowHolds(db, "all", HOLD_ALL_THRESHOLDS, now, new Set());
+}
+
+function recordWindowHolds(
+  db: DatabaseSync,
+  kind: "threshold" | "all",
+  windows: readonly { key: string; setting: string }[],
+  now: Date,
+  waiting: ReadonlySet<string>,
+): { hold: Hold; created: boolean }[] {
   return inTransaction(db, () => {
     const at = now.toISOString();
     const out: { hold: Hold; created: boolean }[] = [];
-    for (const { key, setting } of HOLD_THRESHOLDS) {
+    for (const { key, setting } of windows) {
       const { over, seen } = windowOver(db, key, setting, at);
       const acting = db
-        .prepare(`SELECT ${HOLD_COLUMNS} FROM holds WHERE kind = 'threshold' AND limit_key = ? AND lifted_at IS NULL AND until > ? ORDER BY until DESC, id DESC LIMIT 1`)
-        .get(key, at) as unknown as HoldRow | undefined;
+        .prepare(`SELECT ${HOLD_COLUMNS} FROM holds WHERE kind = ? AND limit_key = ? AND lifted_at IS NULL AND until > ? ORDER BY until DESC, id DESC LIMIT 1`)
+        .get(kind, key, at) as unknown as HoldRow | undefined;
       if (!over || seen === undefined) {
         if (acting !== undefined) db.prepare("UPDATE holds SET until = ? WHERE id = ?").run(at, acting.id);
         continue;
@@ -6375,13 +6421,13 @@ export function recordThresholdHolds(
       // A window an agent still at work reported rejected waits for that run's end, which
       // records the limit's hold when the run ends on it (`recordHold`): one hold, told once.
       if (waiting.has(key)) continue;
-      // A limit hold acting on the window holds everything already; a hold lifted before the
+      // A hold of every start acting on the window holds everything already; a hold lifted before the
       // window's reset leaves it alone until then (m7). A limit hold under `unknown`, whose
       // window is not known, counts for every window.
       if (passedOver(db, key, at)) continue;
       const row = db
-        .prepare(`INSERT INTO holds (kind, limit_key, since, until) VALUES ('threshold', ?, ?, ?) RETURNING ${HOLD_COLUMNS}`)
-        .get(key, at, seen.resets_at) as unknown as HoldRow;
+        .prepare(`INSERT INTO holds (kind, limit_key, since, until) VALUES (?, ?, ?, ?) RETURNING ${HOLD_COLUMNS}`)
+        .get(kind, key, at, seen.resets_at) as unknown as HoldRow;
       out.push({ hold: toHold(row), created: true });
     }
     return out;

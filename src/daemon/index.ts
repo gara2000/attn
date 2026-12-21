@@ -28,6 +28,7 @@ import {
   holdShare,
   markHoldTold,
   recordHold,
+  recordHoldAllHolds,
   recordThresholdHolds,
   waitingOverThreshold,
   type Hold,
@@ -136,7 +137,7 @@ import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, se
 import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type LimitReached, type MessageContent, type Picture, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
 import { customType, typeRules } from "../core/custom-types.js";
-import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, heldLine, holdNotification, holdTime, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
+import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, heldLine, holdAllNotification, holdNotification, holdTime, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import type { NotifyKind } from "./notify.js";
@@ -1342,7 +1343,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           } else if (held !== undefined) {
             // Stopped without asking while every start is held: resumed after the hold with
             // NO_ASK_PROMPT, its count of automatic retries starting again.
-            if (holdTask(db, task.id, noAskHeldLine(held))) say(`Task ${task.id}: ${NO_ASK}, resumes after the hold on the ${held.name} limit`);
+            if (holdTask(db, task.id, noAskHeldLine(held))) {
+              say(`Task ${task.id}: ${NO_ASK}, resumes after the hold on the ${held.name} ${held.kind === "limit" ? "limit" : "window"}`);
+            }
           } else if (
             why === NO_ASK &&
             !agent.asked &&
@@ -1905,11 +1908,22 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     if (!stopping) tellRunningAgents();
     // Fill the free places. One launch at a time, so two worktrees are never
     // being added to the same repository at once.
-    // While a limit of the subscription is held, nothing starts or resumes, whatever the
-    // limit of agents: those at work go on. Not "nothing to claim": held tasks are no quiet.
+    // While the 5-hour window's share is at or over `usage.hold-all-at` (read live, default 100:
+    // never), every start is held as on a limit, answers and retries included, until the window
+    // resets; agents at work finish their turn (task 345). Told once, when it begins.
+    for (const { hold: h, created } of recordHoldAllHolds(db)) {
+      if (!created) continue;
+      const share = holdShare(db, h);
+      say(`The ${h.name} window is at ${share ?? "?"}%: no task starts or resumes until ${h.until}`);
+      markHoldTold(db, h.id);
+      notify(plainNotification({ event: "hold", ...holdAllNotification(h, share), pageUrl: page?.url, screen: "/status" }));
+    }
+    // While a limit of the subscription is held, or `usage.hold-all-at` holds, nothing starts or
+    // resumes, whatever the limit of agents: those at work go on. Not "nothing to claim": held
+    // tasks are no quiet.
     const hold = activeHold(db);
     if (hold?.id !== heldOn) {
-      if (hold !== undefined) say(`Holding every start on the ${hold.name} limit until ${hold.until}`);
+      if (hold !== undefined) say(`Holding every start on the ${hold.name} ${hold.kind === "limit" ? "limit" : "window"} until ${hold.until}`);
       else say("The hold has ended: tasks start again");
       heldOn = hold?.id;
     }
