@@ -21,6 +21,7 @@
 //   fake.delayNextAnswer(ms)     the next sendMessage is accepted and recorded at once but answered after `ms`
 //   fake.holdSend(n)             the n-th sendMessage accepted (counting from 1) is recorded but answered only when fake.release() is called
 //   fake.refuseMethod(name, status?)  that method alone answers 400 (or `status`) from now on; fake.allowMethod(name) undoes it
+//   fake.maxButtons = n          a keyboard of more than n buttons is refused, 400 (a stand-in for a limit on a large keyboard, unverified; undefined: none)
 //   fake.sendTimes               the time (ms) of each sendMessage accepted, for the spacing
 //   fake.requests                every request: { token, method, params }
 //   fake.revoke(token)           the token is refused from now on (401), as BotFather's /revoke
@@ -45,8 +46,9 @@ function keyboardOf(markup) {
 }
 
 // An inline keyboard Telegram would refuse: callback data over 64 bytes or empty.
-function badKeyboard(markup) {
+function badKeyboard(markup, maxButtons) {
   const rows = markup && Array.isArray(markup.inline_keyboard) ? markup.inline_keyboard : [];
+  if (maxButtons !== undefined && rows.flat().length > maxButtons) return true;
   return rows.flat().some((b) => typeof b.callback_data === "string" && (b.callback_data === "" || Buffer.byteLength(b.callback_data) > MAX_DATA_BYTES));
 }
 
@@ -94,6 +96,7 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
       fake.held?.();
     },
     refused: new Map(),
+    maxButtons: undefined,
     sendTimes: [],
     delayNextAnswer(ms) {
       fake.delays.push(ms);
@@ -164,7 +167,7 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
       const text = String(params.text ?? "");
       const visible = visibleLength(text, params.parse_mode);
       if (visible === 0 || visible > MAX_TEXT) return answer(400, { ok: false, error_code: 400, description: "Bad Request: message text is empty or too long" });
-      if (badKeyboard(params.reply_markup)) return answer(400, { ok: false, error_code: 400, description: "Bad Request: BUTTON_DATA_INVALID" });
+      if (badKeyboard(params.reply_markup, fake.maxButtons)) return answer(400, { ok: false, error_code: 400, description: "Bad Request: BUTTON_DATA_INVALID" });
       const message_id = fake.messages.length + 1;
       fake.sent.push({ token, chat_id: params.chat_id, text });
       fake.messages.push({ token, chat_id: params.chat_id, text, message_id, parse_mode: params.parse_mode, reply_markup: params.reply_markup });
@@ -190,7 +193,7 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
         const visible = visibleLength(String(params.text ?? ""), params.parse_mode);
         if (visible === 0 || visible > MAX_TEXT) return answer(400, { ok: false, error_code: 400, description: "Bad Request: message text is empty or too long" });
       }
-      if (badKeyboard(params.reply_markup)) return answer(400, { ok: false, error_code: 400, description: "Bad Request: BUTTON_DATA_INVALID" });
+      if (badKeyboard(params.reply_markup, fake.maxButtons)) return answer(400, { ok: false, error_code: 400, description: "Bad Request: BUTTON_DATA_INVALID" });
       // editMessageText without buttons removes them; editMessageReplyMarkup keeps the text.
       const shown = fake.shown.get(params.message_id);
       const next = { text: method === "editMessageText" ? String(params.text) : shown.text, keyboard: keyboardOf(params.reply_markup) };

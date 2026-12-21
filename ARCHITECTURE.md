@@ -93,6 +93,8 @@ Core owns:
   It makes no network call.
 - The asks on the phone (`src/core/phone-asks.ts`, ADR 0017, task 321): the table `phone_asks` (one row per ask sent: its chat, its Telegram message ids, how it ended), which asks are chosen for the phone (`listOpenAsks` and `phone.asks`, at the ask's event), the messages and their parts, the outbox (`nextToSend`, `recordPartSent`) and the marking of an ask that stopped waiting (`pendingMarks`).
   It makes no network call.
+  Reading a doc is `src/core/phone-answers.ts` too (a tap on `d:<ask>:<doc>:<part>[:<stamp>]`, task 324): the docs of the asking task only, read as they are at the tap, a part at a time, the reading position in the button's data and nothing stored.
+  The doc buttons are made by `askButtons` (its `docs` argument, from `docsOf`), and `nextToSend` and `refreshOf` give each keyboard a `fallback` without them for a refusal at Telegram's limit.
 - The one reading of the system's table of processes (`processInfo` in `src/core/processes.ts`: a process's owner, start time and command line, from `/proc` on Linux and the kernel's `sysctl` through the system's perl on macOS, never the setuid `ps`, which a confined agent's sandbox refuses).
   Also whether the process holding the pid of a `daemon.json` or `daemon.pid` can be the daemon that wrote it (`isDaemonProcess`: this user's, and started no later than the file says), which every reading of either file asks.
 
@@ -301,6 +303,7 @@ Its screens:
 - `Daemon → Telegram's Bot API` (HTTPS to `api.telegram.org` or `ATTN_TELEGRAM_API`, through `src/daemon/telegram.ts`, only while a bot's token is kept; outbound only, nothing listens for the outside)
   - `getUpdates`, long-polled for what the phone sends (replies, plain texts, taps)
   - `sendMessage`, for the bot's replies and the asks (the last part of a plan or a hand-back with its Approve button, or of an ask with decisions with its options' buttons), and a comment's prompt with ForceReply
+  - `sendMessage` also sends a part of a doc the developer taps to read (HTML, escaped by the core), with its More button, and an ask whose keyboard with the doc buttons Telegram refuses once more without them, with a line saying so
   - `answerCallbackQuery`, for each tap
   - `editMessageText` and `editMessageReplyMarkup`, to mark the asks (an answer's mark is tried again a few times) and to show the picks and the comment staged on an ask's last part, with its buttons, built from the store when the edit is made; the edits go one at a time
   - `setMyCommands` and `deleteMyCommands`

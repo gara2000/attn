@@ -32,6 +32,17 @@ export interface PhoneEdit {
   messageId: number;
   text: string;
   buttons?: PhoneButton[][];
+  /** Tried once when Telegram refuses the keyboard above and it holds doc buttons: the same without them, saying so. */
+  fallback?: { text: string; buttons?: PhoneButton[][] };
+}
+
+/** The line a message carries when its doc buttons were refused by Telegram (task 324; the ADR does not give it). */
+export const DOCS_NOT_SHOWN = "The docs' buttons could not be shown: read them on the Mac.";
+
+/** The last part of an ask as it is sent without its doc buttons, for when Telegram refuses the keyboard with them. */
+function withoutDocs(text: string, ask: OpenAsk, docs: readonly DocRef[], staged: Staged): { text: string; buttons?: PhoneButton[][] } | undefined {
+  if (docs.length === 0) return undefined;
+  return { text: `${text}\n\n${DOCS_NOT_SHOWN}`, buttons: askButtons(ask, [], staged) };
 }
 
 /** The longest message Telegram takes, in UTF-16 units of visible text (F6). */
@@ -91,6 +102,25 @@ export const pickData = (askId: number, decision: number, option: number): strin
 export const allRecommendedData = (askId: number): string => `ar:${askId}`;
 export const commentData = (askId: number): string => `cm:${askId}`;
 export const sendData = (askId: number): string => `sd:${askId}`;
+// The docs of the asking task (ADR 0017, decision 9): `d:<ask>:<doc>:<part>` from a doc's button (part 1),
+// and `d:<ask>:<doc>:<part>:<stamp>` from a "More" (part 2 and on), the stamp being the doc's `updated_at`
+// in ms, base 36, as read when part 1 was sent: the reading position travels in the data, nothing is stored.
+export const docData = (askId: number, docId: number): string => `d:${askId}:${docId}:1`;
+export const moreData = (askId: number, docId: number, part: number, stamp: string): string => `d:${askId}:${docId}:${part}:${stamp}`;
+/** A doc's version as the stamp a "More" carries. */
+export const docStamp = (updatedAt: string): string => {
+  const ms = Date.parse(updatedAt);
+  return (Number.isFinite(ms) ? ms : 0).toString(36);
+};
+
+/** What the buttons of an ask need to know of a doc of its task. */
+export interface DocRef {
+  id: number;
+  title: string;
+}
+
+/** The docs of the asking task, as each ask lists them (`listDocs` of its task), in the order made. */
+export const docsOf = (db: DatabaseSync, ask: Pick<OpenAsk, "taskId">): DocRef[] => listDocs(db, { task: ask.taskId }).map((d) => ({ id: d.id, title: d.title }));
 
 /** What is staged on the phone for an ask with decisions: a pick per decision (null: none yet) and the comment. */
 export interface Staged {
@@ -129,8 +159,17 @@ export const hasStaged = (staged: Staged): boolean => staged.comment !== null ||
  * comment, then Send when there are several decisions; Approve is not offered, as on the page.
  * Without: Approve for a plan and a hand-back, none for any other ask.
  */
-export function askButtons(ask: OpenAsk, staged: Staged = noneStaged(ask.decisions)): PhoneButton[][] | undefined {
-  if (ask.decisions.length === 0) return ask.kind === "plan" || ask.kind === "handback" ? [[{ text: APPROVE_BUTTON, data: approveData(ask.id) }]] : undefined;
+export function askButtons(ask: OpenAsk, docs: readonly DocRef[], staged: Staged = noneStaged(ask.decisions)): PhoneButton[][] | undefined {
+  const rows = ownButtons(ask, staged);
+  // A button per doc of the asking task, no cap, two to a row, last.
+  for (let i = 0; i < docs.length; i += 2) {
+    rows.push(docs.slice(i, i + 2).map((d) => ({ text: buttonLabel(`📄 ${d.title}`), data: docData(ask.id, d.id) })));
+  }
+  return rows.length === 0 ? undefined : rows;
+}
+
+function ownButtons(ask: OpenAsk, staged: Staged): PhoneButton[][] {
+  if (ask.decisions.length === 0) return ask.kind === "plan" || ask.kind === "handback" ? [[{ text: APPROVE_BUTTON, data: approveData(ask.id) }]] : [];
   const rows: PhoneButton[][] = ask.decisions.map((decision, i) =>
     decision.options.map((option, j) => ({
       text: buttonLabel(`${staged.picks[i] === j + 1 ? "● " : ""}${i + 1}.${j + 1} ${option.label}`),
@@ -436,7 +475,7 @@ export function queueAskForPhone(db: DatabaseSync, askId: number, chat: number |
 export function nextToSend(
   db: DatabaseSync,
   skip: (row: PhoneAskRow) => boolean = () => false,
-): { row: PhoneAskRow; ask: OpenAsk; messages: string[]; buttons: PhoneButton[][] | undefined } | undefined {
+): { row: PhoneAskRow; ask: OpenAsk; messages: string[]; buttons: PhoneButton[][] | undefined; fallback: PhoneEdit["fallback"] } | undefined {
   const rows = (db.prepare("SELECT * FROM phone_asks WHERE sent_at IS NULL AND ended IS NULL ORDER BY chosen_at, id").all() as Record<string, unknown>[]).map(toRow);
   if (rows.length === 0) return undefined;
   const open = new Map(listOpenAsks(db).map((a) => [a.id, a]));
@@ -456,7 +495,8 @@ export function nextToSend(
       db.prepare("UPDATE phone_asks SET sent_at = ? WHERE id = ?").run(new Date().toISOString(), row.id);
       continue;
     }
-    return { row, ask, messages, buttons: askButtons(ask, staged) };
+    const docs = docsOf(db, ask);
+    return { row, ask, messages, buttons: askButtons(ask, docs, staged), fallback: withoutDocs(messages[messages.length - 1]!, ask, docs, staged) };
   }
   return undefined;
 }
@@ -507,7 +547,9 @@ export function refreshOf(db: DatabaseSync, rowId: number): PhoneEdit | undefine
   const parts = messagesOfAsk(db, ask, staged);
   // Only the part that carries the buttons is refreshed: a row still being sent has none yet.
   if (row.telegramIds.length < parts.length) return undefined;
-  return { chatId: row.chatId, messageId: last, text: parts[parts.length - 1]!, buttons: askButtons(ask, staged) };
+  const docs = docsOf(db, ask);
+  const text = parts[parts.length - 1]!;
+  return { chatId: row.chatId, messageId: last, text, buttons: askButtons(ask, docs, staged), fallback: withoutDocs(text, ask, docs, staged) };
 }
 
 /** A sent ask to mark, and how. */
