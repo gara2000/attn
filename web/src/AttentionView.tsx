@@ -291,16 +291,22 @@ function Inbox({ asks, now, wanted, set }: { asks: readonly WaitingSummary[]; no
                   on ? "bg-surface shadow-[inset_3px_0_0_var(--color-accent)]" : "hover:bg-sunken/60"
                 }`}
               >
-                <span className="flex items-center gap-2 text-xs text-ink-muted">
+                {/* One line, whatever the list's width: the kind, the priority and the age keep their width and never break; the
+                    id alone gives way, cut with an ellipsis, its whole text in its title. */}
+                <span data-field="first-line" className="flex items-center gap-2 text-xs whitespace-nowrap text-ink-muted">
                   <KindIcon look={l} className="size-3.5" />
                   {/* a paused entry has no kind: no `ask-kind` field */}
-                  <span {...(item.label !== null && { "data-field": "ask-kind", title: KIND_TITLE[item.kind] })} className="font-medium text-ink">
+                  <span {...(item.label !== null && { "data-field": "ask-kind", title: KIND_TITLE[item.kind] })} className="shrink-0 font-medium text-ink">
                     {LOOK[l].name}
                   </span>
-                  <span className="task-id">
+                  <span className="task-id min-w-0 truncate" title={`${item.project}#${item.taskId}`}>
                     {item.project}#{item.taskId}
                   </span>
-                  {item.priority !== DEFAULT_PRIORITY && <PriorityMark priority={item.priority} />}
+                  {item.priority !== DEFAULT_PRIORITY && (
+                    <span className="shrink-0">
+                      <PriorityMark priority={item.priority} />
+                    </span>
+                  )}
                   <span className="flex-1" />
                   <time
                     className="shrink-0 whitespace-nowrap tabular-nums"

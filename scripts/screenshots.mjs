@@ -493,6 +493,55 @@ async function main() {
       const a = asks.find((x) => x.label === `${DECIDE_ID}-1`);
       if (a) a.decisions = LONG_DECISIONS;
     };
+    // Projects named as the developer names theirs: 14 characters with three- and four-digit ids, High and Highest, 13 characters,
+    // and 33 characters. Each entry of the queue takes one in turn (its id and label with it).
+    const LONG_NAMES = [
+      ["ui-improvement", 326, "high"],
+      ["ui-improvement", 1326, "highest"],
+      ["system-config", 109, "high"],
+      ["a-project-whose-name-is-33-chars", 1042, "highest"],
+      ["system-config", 2077, "low"],
+    ];
+    const longNames = (asks) => {
+      asks.forEach((a, i) => {
+        const [project, id, priority] = LONG_NAMES[i % LONG_NAMES.length];
+        Object.assign(a, { project, taskId: id, priority });
+        if (a.label !== null) a.label = `${id}-1`;
+      });
+    };
+    // Runs in the page: each list entry's first line in one row, none of its parts broken across lines, the age whole, and every part
+    // inside the entry (an id cut with an ellipsis is allowed: its text is whole in its title).
+    const firstLines = () => {
+      const out = [];
+      const lines = document.querySelectorAll("ol[aria-label='Asks waiting for you'] li > button > span:first-child");
+      if (lines.length === 0) out.push("no entry's first line found");
+      for (const line of lines) {
+        const entry = line.closest("button").getBoundingClientRect();
+        const parts = [...line.children].filter((c) => c.getBoundingClientRect().width > 0);
+        const name = line.textContent.trim().slice(0, 40);
+        const tops = parts.map((c) => Math.round(c.getBoundingClientRect().top + c.getBoundingClientRect().height / 2));
+        if (Math.max(...tops) - Math.min(...tops) > 3) out.push(`"${name}" spreads over two rows`);
+        for (const c of parts) {
+          for (const t of [c, ...c.querySelectorAll("*")]) {
+            if ([...t.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim() !== "")) {
+              const range = document.createRange();
+              range.selectNodeContents(t);
+              // Several boxes on one row are one line (an id is several text nodes); boxes more than half a line apart are two.
+              const half = parseFloat(getComputedStyle(t).lineHeight) / 2 || 8;
+              const rows = [];
+              for (const r of range.getClientRects()) if (!rows.some((top) => Math.abs(top - r.top) < half)) rows.push(r.top);
+              if (rows.length > 1) out.push(`"${t.textContent.trim()}" breaks across lines in "${name}"`);
+            }
+          }
+          const r = c.getBoundingClientRect();
+          if (r.left < entry.left - 0.5 || r.right > entry.right + 0.5) out.push(`"${c.textContent.trim()}" passes the entry's edge in "${name}"`);
+          if (c.scrollWidth > c.clientWidth + 1 && !c.classList.contains("truncate")) out.push(`"${c.textContent.trim()}" is cut in "${name}"`);
+        }
+        const time = line.querySelector("time");
+        if (time && (time.scrollWidth > time.clientWidth + 1 || time.getBoundingClientRect().right > entry.right - 8)) out.push(`the age "${time.textContent}" is cut or pushed to the edge in "${name}"`);
+      }
+      return out;
+    };
     // The picked entry's box: the only one not hidden.
     const box = (page) => page.locator("[data-box]:not([hidden])");
     // A window of another size for one picture, given back after it.
@@ -607,6 +656,15 @@ async function main() {
         for (let i = 0; i < 30; i++) await p.mouse.wheel(0, 400);
         await p.waitForTimeout(400);
       }, longDecisions)), "window"],
+      // The list with the developer's kind of project names, at 1024 (18 rem) and 1280 (23 rem).
+      ["attention-long-names-1024", "/attention", sized(1024, HEIGHT, asksMarks(undefined, longNames)), "window"],
+      ["attention-long-names-1280", "/attention", sized(1280, HEIGHT, asksMarks(undefined, longNames)), "window"],
+      ["attention-long-names-1024-hover", "/attention", sized(1024, HEIGHT, asksMarks((p) => p.locator("[data-ask] button").nth(1).hover(), longNames)), "window"],
+      ["attention-long-names-1024-focus", "/attention", sized(1024, HEIGHT, asksMarks(async (p) => {
+        await p.locator("[data-ask] button").nth(1).focus();
+        await p.keyboard.press("Tab");
+        await p.keyboard.press("Shift+Tab");
+      }, longNames)), "window"],
       ["attention-tall", `/attention?ask=${HANDBACK_ID}-1`, sized(WIDTH, 1200, asksMarks()), "window"],
       // Hover and focus.
       ["attention-hover-item", `/attention?ask=${HANDBACK_ID}-1`, asksMarks((p) => p.locator("[data-ask] button").nth(1).hover())],
@@ -804,6 +862,8 @@ async function main() {
     const sizes = [];
     const unreachableAll = [];
     let shortened = 0;
+    const lineReport = [];
+    let lineProblems = 0;
     for (const scheme of ["light", "dark"]) {
       const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme, extraHTTPHeaders: { [PAGE_KEY_HEADER]: KEY } });
       const page = await context.newPage();
@@ -1129,6 +1189,29 @@ async function main() {
         }
       }
       await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+      // The list's first lines, with the sample names and the long ones, at each width (18 rem below 1280, 23 rem from 1280, one
+      // column below 1024), at rest, under the pointer and with the keyboard's focus on each entry.
+      for (const width of [700, 960, 1024, 1100, 1279, 1280, 1440]) {
+        for (const [names, change] of [["sample names", undefined], ["long names", longNames]]) {
+          await page.setViewportSize({ width, height: HEIGHT });
+          const undo = await asksMarks(undefined, change)(page, base + "/attention");
+          const entries = page.locator("ol[aria-label='Asks waiting for you'] li > button");
+          const problems = new Set(await page.evaluate(firstLines));
+          for (let i = 0; i < (await entries.count()); i++) {
+            await entries.nth(i).hover();
+            for (const p of await page.evaluate(firstLines)) problems.add(`under the pointer: ${p}`);
+            for (const low of await page.evaluate(lowContrast)) lows.push(`list ${width} ${names} ${scheme} (hover on entry ${i}): ${low}`);
+            await entries.nth(i).focus();
+            for (const p of await page.evaluate(firstLines)) problems.add(`with the focus: ${p}`);
+            for (const low of await page.evaluate(lowContrast)) lows.push(`list ${width} ${names} ${scheme} (focus on entry ${i}): ${low}`);
+          }
+          const count = await entries.count();
+          lineReport.push(`${width} ${scheme}, ${names}: ${count} entries${problems.size ? `; PROBLEMS: ${[...problems].join("; ")}` : ", each first line whole on one row"}`);
+          if (problems.size) lineProblems += problems.size;
+          await undo(page);
+        }
+      }
+      await page.setViewportSize({ width: WIDTH, height: HEIGHT });
       // A list opened from the keyboard: each choice reached with the arrows shows its focus.
       await page.goto(base + `/tasks/${plan}`);
       await page.waitForLoadState("networkidle").catch(() => {});
@@ -1162,6 +1245,8 @@ async function main() {
     console.log(`Attention at several window sizes:\n${sizes.join("\n")}`);
     console.log(unreachableAll.length === 0 ? "Attention: every control of the box reachable at every size, and nothing jumps." : `Attention problems:\n${unreachableAll.join("\n")}`);
     console.log(`Attention: ${shortened} picks made the page shorter, the window standing at its new end.`);
+    console.log(`Attention's list, first lines:\n${lineReport.join("\n")}`);
+    console.log(lineProblems === 0 ? "Attention's list: every first line whole, on one row, at every width." : `Attention's list: ${lineProblems} problems in the first lines.`);
     console.log(lows.length === 0 ? "Every text meets WCAG AA contrast." : `Texts below WCAG AA contrast:\n${lows.join("\n")}`);
   } finally {
     await browser?.close();
