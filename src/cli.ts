@@ -579,7 +579,14 @@ const USAGE_USAGE = `Usage: attn usage [--lift | --from-logs]\n`;
  */
 function holdLines(hold: Hold | undefined, share: number | undefined, now: Date = new Date()): string {
   if (hold === undefined) return "";
-  const what = hold.kind === "threshold" ? "no new task starts until then; answers and retries go on" : "no task starts until then";
+  const what =
+    hold.kind === "threshold"
+      ? "no new task starts until then; answers and retries go on"
+      : hold.kind === "turns"
+        ? "no task starts or resumes until then; agents at work finish their turn"
+        : hold.kind === "stop"
+          ? "agents at work are stopped and no task starts or resumes until then"
+          : "no task starts until then";
   return `${holdText(hold, share, now)} (since ${holdTime(hold.since, now)}): ${what}. To lift it: attn usage --lift\n`;
 }
 
@@ -1689,7 +1696,7 @@ async function main(argv: string[]): Promise<number> {
     if (waiting.length > 0) {
       lines.push(`Held: waiting for ${waiting.map(label).join(", ")} to be Done.`);
     }
-    // Every other Ready task waits for the hold of every start (a limit's or `usage.hold-all-at`'s), if one acts.
+    // Every other Ready task waits for the hold of every start (a limit's, or a level 2 or 3 of a window's thresholds), if one acts.
     if (task.state === "ready" && holders.length === 0 && hold !== undefined) lines.push(`${holdText(hold, heldShare)}.`);
     // Else a task never started waits for a threshold hold, if one acts.
     else if (task.state === "ready" && holders.length === 0 && task.sessionId === null && threshold !== undefined) {

@@ -174,14 +174,15 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   `attn usage --lift`, `POST /api/hold/lift` and the Status screen's button lift it.
 - Before the limit, the settings `usage.hold-at` (the 5-hour window, default 90) and `usage.hold-at-weekly` (the weekly windows, default 100), user level only, hold tasks never started while a window's share in `claude_usage` is at or over them (decisions 6 and 7 of ADR 0015, task 278).
   Such a hold is a row of `holds` with `kind = 'threshold'` (schema step 47), recorded at each poll by `recordThresholdHolds` in `src/core/index.ts` and read by `thresholdHold`, and nowhere else; the windows and their settings are `HOLD_THRESHOLDS` there.
-  The daemon then claims with `neverStarted: false`; `activeHold` is the hold of every start: a limit's, else one of `usage.hold-all-at`.
+  The daemon then claims with `neverStarted: false`; `activeHold` is the hold of every start: a limit's, else a level's below.
   A window an agent still at work reported rejected is passed to it as `waiting` and left to that run's end, which records the limit's hold when it ends on it, so one window is told once.
   Meanwhile, while such a window is over its threshold, `waitingOverThreshold` there keeps tasks never started from starting, with no row and nothing told.
   The wording is `thresholdLine` and `thresholdNotification` in `src/daemon/messages.ts`, and `holdText` chooses between it and `heldLine`.
-- The setting `usage.hold-all-at` (the 5-hour window alone, default 100, user level only) holds every start, answers and retries included, while that window's share is at or over it (task 345); agents at work finish their turn.
-  Such a hold is a row of `holds` with `kind = 'all'` (schema step 52), recorded at each poll by `recordHoldAllHolds` in `src/core/index.ts`, before the threshold holds, and read by `activeHold` after a limit's.
-  Its wording is `holdAllLine` and `holdAllNotification` in `src/daemon/messages.ts`, and `noAskHeldLine` names it for an agent that stopped without asking.
   The fake agent ends its turn on the limit, with the same three lines, when `FAKE_AGENT_LIMIT_REACHED` (or `limitReached` in a `FAKE_AGENT_RUNS` entry) gives the limit and its reset time.
+- Each window's thresholds have two more levels (task 345), user level only, default 100: `usage.hold-at.turns` and `usage.hold-at-weekly.turns` hold every start, answers and retries included, agents at work finishing their turn; `usage.hold-at.stop` and `usage.hold-at-weekly.stop` do too, and stop every agent at work at once.
+  Such a hold is a row of `holds` with `kind = 'turns'` or `'stop'` (schema step 52), recorded at each poll by `recordLevelHolds` in `src/core/index.ts` (the levels are `HOLD_LEVELS` there), before the threshold holds, and read by `activeHold` after a limit's and by `stopHold`.
+  At each level the strongest hold reached acts, and no order is required between the three numbers.
+  A stopped task's line is `stoppedLine` (it begins with `STOP_HELD_LINE_START`, which `heldResumes` reads as `stop`), and its next run gets `STOPPED_RESUME_PROMPT` or `STOPPED_PARAGRAPH`, in `src/daemon/messages.ts`; the other texts are `levelLine` and `levelNotification` there.
 - `attn doctor` and the checks `start` and `daemon` run first are in `src/daemon/prerequisites.ts`; `start --skip-checks` and `daemon --skip-checks` skip them.
   `restart` runs them before it stops anything, and refuses without stopping on a blocking one; `restart --skip-checks` skips them.
   The program `attn` runs is `dist/bin.js` (`src/bin.ts`), which checks the Node version (`src/node-check.ts`) before loading `dist/cli.js`; tests run either.

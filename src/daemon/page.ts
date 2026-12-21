@@ -1256,7 +1256,7 @@ export function pageApp(
   );
 
   // The hold a Ready task waits for, unless a dependency holds it: that says its own line.
-  // A limit's or `usage.hold-all-at`'s holds every task; a threshold's only tasks never started.
+  // A limit's, or a level 2 or 3 of a window's thresholds, holds every task; a threshold's only tasks never started.
   const limitHoldOf = (t: { id: number; state: string; sessionId: string | null }): string | null => {
     if (t.state !== "ready" || heldBy(db, t.id).length > 0) return null;
     const hold = activeHold(db);

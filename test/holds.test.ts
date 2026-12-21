@@ -19,7 +19,8 @@ import {
   openDatabase,
   recordClaudeUsage,
   recordHold,
-  recordHoldAllHolds,
+  recordLevelHolds,
+  stopHold,
   recordThresholdHolds,
   waitingOverThreshold,
   setSetting,
@@ -28,8 +29,8 @@ import {
   holdShare,
   shownHold,
 } from "../src/core/index.js";
-import { heldLine, holdAllLine, holdAllNotification, holdText, noAskHeldLine, thresholdLine, thresholdNotification } from "../src/daemon/messages.js";
-import { BEFORE_HOLDS, BEFORE_HOLD_ALL, BEFORE_HOLD_KIND } from "./asks.js";
+import { heldLine, holdText, levelNotification, noAskHeldLine, stoppedLine, thresholdLine, thresholdNotification } from "../src/daemon/messages.js";
+import { BEFORE_HOLDS, BEFORE_HOLD_LEVELS, BEFORE_HOLD_KIND } from "./asks.js";
 import { RUN_HOME } from "./run-home.js";
 
 // The holds of every start on a limit of the Claude subscription (S5 of cost-tracking#119, task 277).
@@ -397,85 +398,133 @@ describe("a threshold hold", () => {
   });
 });
 
-// The hold of every start at `usage.hold-all-at` (task 345): the 5-hour window alone, answers and retries included.
-describe("a hold of every start (usage.hold-all-at)", () => {
+// The levels 2 and 3 of a window's thresholds (task 345): `turns` holds every start, answers and
+// retries included; `stop` does too, and the daemon stops every agent at work.
+describe("the levels 2 and 3 of a window's thresholds", () => {
   const usage = (key: string, used: number, resetsIn: number, status = "allowed") =>
     recordClaudeUsage(db, [{ key, used, resetsAt: seconds(later(resetsIn)), status }], NOW);
   const setAt = (key: string, value: number) => setSetting(db, key, String(value), { level: "user" });
+  const kinds = (made: { hold: { kind: string; key: string } }[]) => made.map((m) => [m.hold.kind, m.hold.key]);
 
-  it("is a schema step that keeps the holds before it, and widens the kinds to `all`", () => {
+  it("is a schema step that keeps the holds before it, and widens the kinds to `turns` and `stop`", () => {
     recordHold(db, { key: "five_hour", resetsAt: seconds(later(HOUR)) }, NOW);
-    db.exec(BEFORE_HOLD_ALL);
-    expect(() => db.prepare("INSERT INTO holds (kind, limit_key, since, until) VALUES ('all', 'five_hour', ?, ?)").run(NOW.toISOString(), NOW.toISOString())).toThrow(/CHECK/);
+    db.exec(BEFORE_HOLD_LEVELS);
+    expect(() => db.prepare("INSERT INTO holds (kind, limit_key, since, until) VALUES ('stop', 'five_hour', ?, ?)").run(NOW.toISOString(), NOW.toISOString())).toThrow(/CHECK/);
     db.close();
     db = openDatabase();
     expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 52 });
     expect(db.prepare("SELECT kind, limit_key FROM holds").all()).toEqual([{ kind: "limit", limit_key: "five_hour" }]);
-    db.prepare("INSERT INTO holds (kind, limit_key, since, until) VALUES ('all', 'five_hour', ?, ?)").run(NOW.toISOString(), NOW.toISOString());
+    for (const kind of ["turns", "stop"]) {
+      db.prepare("INSERT INTO holds (kind, limit_key, since, until) VALUES (?, 'five_hour', ?, ?)").run(kind, NOW.toISOString(), NOW.toISOString());
+    }
   });
 
-  it("holds nothing at its default of 100, whatever the share", () => {
-    setAt("usage.hold-at", 100);
+  it("holds nothing at their default of 100, whatever the share", () => {
     usage("five_hour", 0.99, HOUR);
-    expect(recordHoldAllHolds(db, NOW)).toEqual([]);
+    usage("seven_day", 0.99, 50 * HOUR);
+    expect(recordLevelHolds(db, NOW)).toEqual([]);
     expect(activeHold(db, NOW)).toBeUndefined();
+    expect(stopHold(db, NOW)).toBeUndefined();
   });
 
-  it("holds every start while the 5-hour window is at or over it, until the reset, told once", () => {
-    setAt("usage.hold-all-at", 80);
+  it("holds every start from usage.hold-at.turns until the reset, told once, and stops nothing", () => {
+    setAt("usage.hold-at.turns", 80);
     usage("five_hour", 0.79, HOUR);
-    expect(recordHoldAllHolds(db, NOW)).toEqual([]);
+    expect(recordLevelHolds(db, NOW)).toEqual([]);
     usage("five_hour", 0.8, HOUR);
-    const [made] = recordHoldAllHolds(db, NOW);
-    expect(made).toMatchObject({ created: true, hold: { kind: "all", key: "five_hour", until: later(HOUR).toISOString() } });
-    expect(recordHoldAllHolds(db, later(1000))).toEqual([{ created: false, hold: made!.hold }]);
-    // The gate of everything: begun tasks are held too, and it is the hold shown.
+    const [made] = recordLevelHolds(db, NOW);
+    expect(made).toMatchObject({ created: true, hold: { kind: "turns", key: "five_hour", until: later(HOUR).toISOString() } });
+    expect(recordLevelHolds(db, later(1000))).toEqual([{ created: false, hold: made!.hold }]);
     expect(activeHold(db, NOW)?.id).toBe(made!.hold.id);
-    expect(shownHold(db, NOW)?.kind).toBe("all");
+    expect(shownHold(db, NOW)?.kind).toBe("turns");
+    expect(stopHold(db, NOW)).toBeUndefined();
     expect(activeHold(db, later(HOUR))).toBeUndefined();
   });
 
-  it("watches the 5-hour window alone", () => {
-    setAt("usage.hold-all-at", 50);
-    usage("seven_day", 0.9, 50 * HOUR);
-    usage("seven_day_overage_included", 0.9, 50 * HOUR);
-    expect(recordHoldAllHolds(db, NOW)).toEqual([]);
-  });
-
-  it("leaves a limit's hold first, and makes no threshold hold on the window it holds", () => {
-    setAt("usage.hold-all-at", 80);
-    usage("five_hour", 0.9, HOUR);
-    recordHoldAllHolds(db, NOW);
+  it("stops from usage.hold-at.stop, the strongest level reached acting, whatever the order of the numbers", () => {
+    setAt("usage.hold-at", 80);
+    setAt("usage.hold-at.turns", 90);
+    setAt("usage.hold-at.stop", 95);
+    usage("five_hour", 0.92, HOUR);
+    expect(kinds(recordLevelHolds(db, NOW))).toEqual([["turns", "five_hour"]]);
+    // Level 1 has nothing to add under a stronger level.
     expect(recordThresholdHolds(db, NOW)).toEqual([]);
-    recordHold(db, { key: "five_hour", resetsAt: seconds(later(HOUR)) }, NOW);
-    expect(activeHold(db, NOW)?.kind).toBe("limit");
+    usage("five_hour", 0.96, HOUR);
+    expect(recordLevelHolds(db, later(1000)).map((m) => [m.hold.kind, m.created])).toEqual([
+      ["stop", true],
+      ["turns", false],
+    ]);
+    expect(activeHold(db, later(1000))?.kind).toBe("stop");
+    expect(stopHold(db, later(1000))?.key).toBe("five_hour");
+    // A level 3 under level 2 just comes first.
+    setAt("usage.hold-at.stop", 85);
+    setAt("usage.hold-at.turns", 99);
+    expect(kinds(recordLevelHolds(db, later(2000)))).toEqual([["stop", "five_hour"]]);
+    expect(activeHold(db, later(2000))?.kind).toBe("stop");
   });
 
-  it("reads the setting live, and is lifted until the window's reset (m7)", () => {
-    setAt("usage.hold-all-at", 80);
+  it("holds the weekly windows, weekly and Fable weekly, by usage.hold-at-weekly.turns and .stop", () => {
+    setAt("usage.hold-at-weekly.turns", 80);
+    setAt("usage.hold-at-weekly.stop", 90);
+    usage("seven_day", 0.85, 50 * HOUR);
+    usage("seven_day_overage_included", 0.95, 60 * HOUR);
+    usage("five_hour", 0.95, HOUR);
+    expect(kinds(recordLevelHolds(db, NOW))).toEqual([
+      ["stop", "seven_day_overage_included"],
+      ["turns", "seven_day"],
+    ]);
+  });
+
+  it("leaves a limit's hold first, reads the settings live, and is lifted until the window's reset (m7)", () => {
+    setAt("usage.hold-at.stop", 80);
     usage("five_hour", 0.85, HOUR);
-    recordHoldAllHolds(db, NOW);
-    setAt("usage.hold-all-at", 90);
-    expect(recordHoldAllHolds(db, later(1000))).toEqual([]);
-    expect(activeHold(db, later(1000))).toBeUndefined();
-    setAt("usage.hold-all-at", 80);
-    expect(recordHoldAllHolds(db, later(2000))).toMatchObject([{ created: true }]);
-    expect(liftHold(db, later(3000)).map((h) => h.kind)).toEqual(["all"]);
-    expect(recordHoldAllHolds(db, later(4000))).toEqual([]);
-    expect(activeHold(db, later(4000))).toBeUndefined();
+    recordLevelHolds(db, NOW);
+    recordHold(db, { key: "seven_day", resetsAt: seconds(later(HOUR)) }, NOW);
+    expect(activeHold(db, NOW)?.kind).toBe("limit");
+    expect(stopHold(db, NOW)?.kind).toBe("stop");
+    liftHold(db, NOW);
+    setAt("usage.hold-at.stop", 90);
+    expect(recordLevelHolds(db, later(1000))).toEqual([]);
+    setAt("usage.hold-at.stop", 80);
+    // Lifted before the reset: not held again before it.
+    expect(recordLevelHolds(db, later(2000))).toEqual([]);
+    expect(stopHold(db, later(2000))).toBeUndefined();
   });
 
-  it("is said `Held: 5-hour at <n>%, resumes after <time>`, and so is the line of an agent that stopped without asking", () => {
+  it("ends a level whose setting is raised over the share", () => {
+    setAt("usage.hold-at.turns", 80);
+    usage("five_hour", 0.85, HOUR);
+    recordLevelHolds(db, NOW);
+    setAt("usage.hold-at.turns", 90);
+    expect(recordLevelHolds(db, later(1000))).toEqual([]);
+    expect(activeHold(db, later(1000))).toBeUndefined();
+  });
+
+  it("tells a stopped task's next claim it was stopped, by its line", () => {
+    const t = createTask(db, "stopped", home, "investigator");
+    claimNextReadyTask(db, { dirs: [] });
+    const until = later(HOUR).toISOString();
+    expect(holdTask(db, t.id, stoppedLine({ name: "5-hour", until }, 96))).toBe(true);
+    expect(heldResumes(db).get(t.id)).toBe("stop");
+  });
+
+  it("is said with the window's share, and so is the line of an agent that stopped without asking", () => {
     const until = new Date(2026, 11, 16, 14, 2).toISOString();
     const now = new Date(2026, 11, 16, 12, 0);
-    expect(holdAllLine({ name: "5-hour", until }, 95, now)).toBe("Held: 5-hour at 95%, resumes after 14:02");
-    expect(holdText({ kind: "all", name: "5-hour", until }, 95, now)).toBe("Held: 5-hour at 95%, resumes after 14:02");
-    expect(noAskHeldLine({ kind: "all", name: "5-hour", until }, now)).toBe(
-      "The agent stopped without asking while attn holds every start (5-hour window at usage.hold-all-at); attn resumes it after 14:02.",
+    expect(holdText({ kind: "turns", name: "5-hour", until }, 92, now)).toBe("Held: 5-hour at 92%, resumes after 14:02");
+    expect(holdText({ kind: "stop", name: "5-hour", until }, 96, now)).toBe("Held: 5-hour at 96%, stopped until 14:02");
+    expect(stoppedLine({ name: "5-hour", until }, 96, now)).toBe("Held: stopped at 96% of the 5-hour window, resumes after 14:02");
+    expect(stoppedLine({ name: "Weekly", until }, undefined, now)).toBe("Held: stopped at the threshold of the Weekly window, resumes after 14:02");
+    expect(noAskHeldLine({ kind: "turns", name: "5-hour", until }, now)).toBe(
+      "The agent stopped without asking while attn holds every start (5-hour window at its threshold); attn resumes it after 14:02.",
     );
-    expect(holdAllNotification({ name: "5-hour", until }, 95, now)).toEqual({
-      title: "attn — 5-hour window at 95%",
+    expect(levelNotification({ kind: "turns", name: "5-hour", until }, 92, now)).toEqual({
+      title: "attn — 5-hour window at 92%",
       message: "No task starts or resumes until 14:02; agents at work finish their turn, and held tasks resume by themselves then.",
+    });
+    expect(levelNotification({ kind: "stop", name: "5-hour", until }, 96, now)).toEqual({
+      title: "attn — 5-hour window at 96%",
+      message: "Every agent at work is stopped, and no task starts or resumes until 14:02; stopped and held tasks resume by themselves then.",
     });
   });
 });

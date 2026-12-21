@@ -16,14 +16,14 @@ export const ASKS_TABLE = `CREATE TABLE asks (
     delivered_at TEXT
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
-/** Takes a database at the current version back to before step 52, which widened the kind of a hold to `all` (task 345): the table is rebuilt with the narrower CHECK, the rows of that kind left out. */
-export const BEFORE_HOLD_ALL = `CREATE TABLE holds_old (
+/** Takes a database at the current version back to before step 52, which widened the kind of a hold to `turns` and `stop` (task 345): the table is rebuilt with the narrower CHECK, the rows of those kinds left out. */
+export const BEFORE_HOLD_LEVELS = `CREATE TABLE holds_old (
     id INTEGER PRIMARY KEY AUTOINCREMENT, limit_key TEXT NOT NULL CHECK (length(limit_key) > 0), since TEXT NOT NULL, until TEXT NOT NULL,
     told_at TEXT, lifted_at TEXT, kind TEXT NOT NULL DEFAULT 'limit' CHECK (kind IN ('limit', 'threshold')));
-  INSERT INTO holds_old SELECT id, limit_key, since, until, told_at, lifted_at, kind FROM holds WHERE kind <> 'all';
+  INSERT INTO holds_old SELECT id, limit_key, since, until, told_at, lifted_at, kind FROM holds WHERE kind IN ('limit', 'threshold');
   DROP TABLE holds; ALTER TABLE holds_old RENAME TO holds; PRAGMA user_version = 51;`;
 /** Takes a database at the current version back to before step 51, which added the table `phone_asks`, what was sent to the phone (task 321). */
-export const BEFORE_PHONE_ASKS = `${BEFORE_HOLD_ALL} DROP TABLE phone_asks; PRAGMA user_version = 50;`;
+export const BEFORE_PHONE_ASKS = `${BEFORE_HOLD_LEVELS} DROP TABLE phone_asks; PRAGMA user_version = 50;`;
 /** Takes a database at the current version back to before step 50, which added the table `phone_pairing`, the phone's pairing with a Telegram bot (task 320). */
 export const BEFORE_PHONE_PAIRING = `${BEFORE_PHONE_ASKS} DROP TABLE phone_pairing; PRAGMA user_version = 49;`;
 /** Takes a database at the current version back to before step 49, which added the table `custom_types`, the developer's own types of task (task 299). */

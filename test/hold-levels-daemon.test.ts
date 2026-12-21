@@ -15,11 +15,13 @@ import {
   type Task,
 } from "../src/core/index.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
+import { STOPPED_RESUME_PROMPT } from "../src/daemon/messages.js";
 import { answerQuestion } from "./asks.js";
 import { removeHome } from "./remove-home.js";
 
-// The hold of every start at `usage.hold-all-at` (task 345): while the 5-hour window is at or over
-// it, no task starts or resumes, answers and retries included; agents at work finish their turn.
+// The levels 2 and 3 of a window's thresholds (task 345): from `usage.hold-at.turns` no task starts
+// or resumes, answers and retries included, and agents at work finish their turn; from
+// `usage.hold-at.stop` every agent at work is also stopped at once, resumed after the reset.
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
 const ENV_KEYS = ["ATTN_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_RUNS", "ATTN_NOTIFY_CMD", "FAKE_NOTIFIER_RECORD"];
@@ -32,7 +34,7 @@ let lines: string[];
 let daemons: Daemon[];
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-hold-all-")));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-hold-levels-")));
   record = join(home, "record.jsonl");
   notified = join(home, "notified.jsonl");
   work = join(home, "work");
@@ -118,15 +120,15 @@ const at = (used: number, resetsInS: number) => ({
 const windowNotes = () => notifications().filter((n) => n[0]?.startsWith("attn — 5-hour window"));
 const kinds = () => withDb((db) => db.prepare("SELECT kind FROM holds ORDER BY id").all().map((r) => (r as { kind: string }).kind));
 
-describe("usage.hold-all-at", () => {
+describe("level 2, usage.hold-at.turns", () => {
   it("holds every start, the answer to a task in hand included, until the window's reset, told once", async () => {
-    withDb((db) => setSetting(db, "usage.hold-all-at", "70", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at.turns", "70", { level: "user" }));
     runs({ ask: "go on?", ...at(0.8, 4) }, { ask: "done?" }, { ask: "done?" });
     addTask("one");
     await start();
     await until(waitingFor(1), "the first task to ask");
-    await until(() => kinds().includes("all"), "the hold of every start");
-    expect(withDb((db) => activeHold(db))).toMatchObject({ kind: "all", key: "five_hour" });
+    await until(() => kinds().includes("turns"), "the hold of every start");
+    expect(withDb((db) => activeHold(db))).toMatchObject({ kind: "turns", key: "five_hour" });
     addTask("two");
     withDb((db) => answerQuestion(db, 1, "yes"));
     await sleep(400);
@@ -145,11 +147,11 @@ describe("usage.hold-all-at", () => {
   }, 30_000);
 
   it("lets an agent at work finish its turn: it is not stopped while the hold acts", async () => {
-    withDb((db) => setSetting(db, "usage.hold-all-at", "70", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at.turns", "70", { level: "user" }));
     runs({ ...at(0.8, 3600), limitsFirst: true, sleepMs: 1500 });
     addTask("one");
     await start();
-    await until(() => kinds().includes("all"), "the hold of every start while the agent is at work");
+    await until(() => kinds().includes("turns"), "the hold of every start while the agent is at work");
     await sleep(300);
     // Its turn goes on: the task is Doing and its process runs.
     expect(stateOf(1).state).toBe("doing");
@@ -159,23 +161,23 @@ describe("usage.hold-all-at", () => {
   });
 
   it("puts back to Ready a task whose agent ended its turn without asking, resumed after the hold", async () => {
-    withDb((db) => setSetting(db, "usage.hold-all-at", "70", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at.turns", "70", { level: "user" }));
     runs({ ...at(0.8, 3), limitsFirst: true, sleepMs: 600 }, { ask: "done?" });
     addTask("one");
     await start();
-    await until(() => stateOf(1).state === "ready" && kinds().includes("all"), "the task back to Ready");
-    expect(systemLines(1).at(-1)).toMatch(/^The agent stopped without asking while attn holds every start \(5-hour window at usage\.hold-all-at\); attn resumes it after \d\d:\d\d\.$/);
+    await until(() => stateOf(1).state === "ready" && kinds().includes("turns"), "the task back to Ready");
+    expect(systemLines(1).at(-1)).toMatch(/^The agent stopped without asking while attn holds every start \(5-hour window at its threshold\); attn resumes it after \d\d:\d\d\.$/);
     expect(starts()).toHaveLength(1);
     await until(waitingFor(1), "the task to resume after the reset", 10_000);
     expect(starts()[1]!.args.includes("--resume")).toBe(true);
   }, 20_000);
 
   it("is lifted by the developer: the held answer goes through at the next poll", async () => {
-    withDb((db) => setSetting(db, "usage.hold-all-at", "70", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at.turns", "70", { level: "user" }));
     runs({ ask: "go on?", ...at(0.8, 3600) }, { ask: "done?" });
     addTask("one");
     await start();
-    await until(() => waitingFor(1)() && kinds().includes("all"), "the hold of every start");
+    await until(() => waitingFor(1)() && kinds().includes("turns"), "the hold of every start");
     withDb((db) => answerQuestion(db, 1, "yes"));
     await sleep(300);
     expect(starts()).toHaveLength(1);
@@ -190,6 +192,53 @@ describe("usage.hold-all-at", () => {
     await until(waitingFor(1), "the first task to ask");
     withDb((db) => answerQuestion(db, 1, "yes"));
     await until(() => starts().length === 2 && waitingFor(1)(), "the answer to go through");
-    expect(kinds()).not.toContain("all");
+    expect(kinds()).toEqual(["threshold"]);
+  });
+});
+
+describe("level 3, usage.hold-at.stop", () => {
+  it("stops an agent at work at once, puts its task back to Ready, and resumes it after the reset saying why", async () => {
+    withDb((db) => setSetting(db, "usage.hold-at.stop", "90", { level: "user" }));
+    runs({ ...at(0.96, 4), limitsFirst: true, sleepMs: 30_000 }, { ask: "done?" });
+    addTask("one");
+    await start({ interruptMs: 2000 });
+    await until(() => stateOf(1).state === "ready" && kinds().includes("stop"), "the agent to be stopped");
+    expect(systemLines(1).at(-1)).toMatch(/^Held: stopped at 96% of the 5-hour window, resumes after \d\d:\d\d$/);
+    expect(stateOf(1).sessionId).not.toBeNull();
+    // Nothing starts meanwhile, the task never started included.
+    addTask("two");
+    await sleep(400);
+    expect(starts()).toHaveLength(1);
+    expect(lines.filter((l) => l.includes("The 5-hour window is at 96%: every agent at work is stopped"))).toHaveLength(1);
+    // After the reset, it resumes on its session with the prompt saying attn stopped it.
+    await until(waitingFor(1), "the stopped task to resume after the reset", 10_000);
+    const resumed = starts()[1]!;
+    expect(resumed.args.includes("--resume")).toBe(true);
+    expect(promptOf(resumed)).toBe(STOPPED_RESUME_PROMPT);
+    await sleep(200);
+    expect(windowNotes()).toEqual([
+      ["attn — 5-hour window at 96%", expect.stringMatching(/^Every agent at work is stopped, and no task starts or resumes until \d\d:\d\d; stopped and held tasks resume by themselves then\.$/)],
+    ]);
+  }, 30_000);
+
+  it("stops nothing at its default of 100, the agent finishing its turn at 99%", async () => {
+    runs({ ...at(0.99, 3600), limitsFirst: true, sleepMs: 600, ask: "done?" });
+    withDb((db) => setSetting(db, "usage.hold-at", "100", { level: "user" }));
+    addTask("one");
+    await start();
+    await until(waitingFor(1), "the agent to ask");
+    expect(kinds()).toEqual([]);
+    expect(systemLines(1).some((l) => l.startsWith("Held"))).toBe(false);
+  });
+
+  it("leaves an agent that already asked as it is", async () => {
+    withDb((db) => setSetting(db, "usage.hold-at.stop", "90", { level: "user" }));
+    runs({ ask: "go on?", ...at(0.96, 3600) });
+    addTask("one");
+    await start();
+    await until(() => waitingFor(1)() && kinds().includes("stop"), "the ask and the hold");
+    await sleep(300);
+    expect(stateOf(1).state).toBe("attention");
+    expect(systemLines(1).some((l) => l.startsWith("Held"))).toBe(false);
   });
 });
