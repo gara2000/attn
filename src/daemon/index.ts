@@ -1933,8 +1933,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     if (!stopping) tellRunningAgents();
     // Fill the free places. One launch at a time, so two worktrees are never
     // being added to the same repository at once.
-    // While a window's share is at or over the level 2 or 3 of its thresholds (`usage.hold-at.turns`,
-    // `.stop` and their weekly ones, read live, default 100: never), every start is held as on a
+    // While a window's share is at or over the level 2 or 3 of its thresholds (the second and third
+    // numbers of `usage.hold-at`, `usage.hold-at-weekly`, read live, default 100: never), every start is held as on a
     // limit, answers and retries included, until the window resets; at level 2 agents at work
     // finish their turn, at level 3 each is stopped at once (task 345). Told once, when it begins.
     for (const { hold: h, created } of recordLevelHolds(db)) {

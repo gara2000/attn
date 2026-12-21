@@ -119,7 +119,7 @@ const thresholdNotes = () => notifications().filter((n) => n[0]?.startsWith("att
 
 describe("a threshold before the limit", () => {
   it("holds a task never started until the window's reset, says it once, and lets an answer resume the task in hand", async () => {
-    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }, { part: 1 }));
     runs({ ask: "go on?", ...at(0.6, 4) }, { ask: "done?" }, { ask: "done?" });
     addTask("one");
     await start();
@@ -146,7 +146,7 @@ describe("a threshold before the limit", () => {
   }, 30_000);
 
   it("never holds at the default thresholds below 90%, nor at 100 before a rejection", async () => {
-    withDb((db) => setSetting(db, "usage.hold-at-weekly", "100", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at-weekly", "100", { level: "user" }, { part: 1 }));
     runs({ ask: "go on?", ...at(0.89, 3600) }, { ask: "done?" });
     addTask("one");
     await start();
@@ -157,7 +157,7 @@ describe("a threshold before the limit", () => {
   });
 
   it("is lifted by the developer until the window's reset: the next poll starts the task, and holds nothing again", async () => {
-    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }, { part: 1 }));
     runs({ ask: "go on?", ...at(0.6, 3600) }, { ask: "done?" });
     addTask("one");
     await start();
@@ -172,7 +172,7 @@ describe("a threshold before the limit", () => {
   });
 
   it("reads the setting live: raised over the share, the held task starts with no restart", async () => {
-    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }, { part: 1 }));
     runs({ ask: "go on?", ...at(0.6, 3600) }, { ask: "done?" });
     addTask("one");
     await start();
@@ -180,12 +180,12 @@ describe("a threshold before the limit", () => {
     addTask("two");
     await sleep(300);
     expect(stateOf(2).state).toBe("ready");
-    withDb((db) => setSetting(db, "usage.hold-at", "70", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at", "70", { level: "user" }, { part: 1 }));
     await until(waitingFor(2), "the second task to start");
   });
 
   it("holds a window reported rejected by a run that did not end on it, said once, with no limit hold", async () => {
-    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }, { part: 1 }));
     runs(
       { ask: "go on?", limits: { five_hour: { utilization: 1, resetsAt: Math.floor(Date.now() / 1000) + 3600, status: "rejected" } } },
       { ask: "done?" },
@@ -201,7 +201,7 @@ describe("a threshold before the limit", () => {
   });
 
   it("starts no new task while the run that reported a window rejected is still at work, then holds it once when the run ends", async () => {
-    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }, { part: 1 }));
     const rejected = { five_hour: { utilization: 1, resetsAt: Math.floor(Date.now() / 1000) + 3600, status: "rejected" } };
     runs({ limits: rejected, limitsFirst: true, sleepMs: 1500, ask: "go on?" }, { ask: "done?" });
     addTask("one");
@@ -222,7 +222,7 @@ describe("a threshold before the limit", () => {
   });
 
   it("starts no new task while the run that reported a window rejected is still at work, then the limit's hold when it ends on it", async () => {
-    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }, { part: 1 }));
     const rejected = { five_hour: { utilization: 1, resetsAt: Math.floor(Date.now() / 1000) + 3600, status: "rejected" } };
     runs({ limits: rejected, limitsFirst: true, sleepMs: 1500, limitReached: { rateLimitType: "five_hour", resetsInS: 3600 } });
     addTask("one");
@@ -240,7 +240,7 @@ describe("a threshold before the limit", () => {
   });
 
   it("holds a window over its threshold when the run ended on another window's limit", async () => {
-    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }, { part: 1 }));
     runs({
       limits: { five_hour: { utilization: 1, resetsAt: Math.floor(Date.now() / 1000) + 3600, status: "rejected" } },
       limitReached: { rateLimitType: "seven_day", resetsInS: 2 },
@@ -261,7 +261,7 @@ describe("a threshold before the limit", () => {
 
   it("still holds everything when the limit is reached while it stands", async () => {
     withDb((db) => {
-      setSetting(db, "usage.hold-at", "50", { level: "user" });
+      setSetting(db, "usage.hold-at", "50", { level: "user" }, { part: 1 });
       recordClaudeUsage(db, [{ key: "five_hour", used: 0.6, resetsAt: Date.now() / 1000 + 3600, status: "allowed" }]);
     });
     runs({ limitReached: { rateLimitType: "five_hour", resetsInS: 3600 } });

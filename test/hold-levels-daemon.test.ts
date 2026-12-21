@@ -122,7 +122,7 @@ const kinds = () => withDb((db) => db.prepare("SELECT kind FROM holds ORDER BY i
 
 describe("level 2, usage.hold-at.turns", () => {
   it("holds every start, the answer to a task in hand included, until the window's reset, told once", async () => {
-    withDb((db) => setSetting(db, "usage.hold-at.turns", "70", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at", "70", { level: "user" }, { part: 2 }));
     runs({ ask: "go on?", ...at(0.8, 4) }, { ask: "done?" }, { ask: "done?" });
     addTask("one");
     await start();
@@ -147,7 +147,7 @@ describe("level 2, usage.hold-at.turns", () => {
   }, 30_000);
 
   it("lets an agent at work finish its turn: it is not stopped while the hold acts", async () => {
-    withDb((db) => setSetting(db, "usage.hold-at.turns", "70", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at", "70", { level: "user" }, { part: 2 }));
     runs({ ...at(0.8, 3600), limitsFirst: true, sleepMs: 1500 });
     addTask("one");
     await start();
@@ -161,7 +161,7 @@ describe("level 2, usage.hold-at.turns", () => {
   });
 
   it("puts back to Ready a task whose agent ended its turn without asking, resumed after the hold", async () => {
-    withDb((db) => setSetting(db, "usage.hold-at.turns", "70", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at", "70", { level: "user" }, { part: 2 }));
     runs({ ...at(0.8, 3), limitsFirst: true, sleepMs: 600 }, { ask: "done?" });
     addTask("one");
     await start();
@@ -173,7 +173,7 @@ describe("level 2, usage.hold-at.turns", () => {
   }, 20_000);
 
   it("is lifted by the developer: the held answer goes through at the next poll", async () => {
-    withDb((db) => setSetting(db, "usage.hold-at.turns", "70", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at", "70", { level: "user" }, { part: 2 }));
     runs({ ask: "go on?", ...at(0.8, 3600) }, { ask: "done?" });
     addTask("one");
     await start();
@@ -198,7 +198,7 @@ describe("level 2, usage.hold-at.turns", () => {
 
 describe("level 3, usage.hold-at.stop", () => {
   it("stops an agent at work at once, puts its task back to Ready, and resumes it after the reset saying why", async () => {
-    withDb((db) => setSetting(db, "usage.hold-at.stop", "90", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at", "90", { level: "user" }, { part: 3 }));
     runs({ ...at(0.96, 4), limitsFirst: true, sleepMs: 30_000 }, { ask: "done?" });
     addTask("one");
     await start({ interruptMs: 2000 });
@@ -223,7 +223,7 @@ describe("level 3, usage.hold-at.stop", () => {
 
   it("stops nothing at its default of 100, the agent finishing its turn at 99%", async () => {
     runs({ ...at(0.99, 3600), limitsFirst: true, sleepMs: 600, ask: "done?" });
-    withDb((db) => setSetting(db, "usage.hold-at", "100", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at", "100", { level: "user" }, { part: 1 }));
     addTask("one");
     await start();
     await until(waitingFor(1), "the agent to ask");
@@ -232,7 +232,7 @@ describe("level 3, usage.hold-at.stop", () => {
   });
 
   it("leaves an agent that already asked as it is", async () => {
-    withDb((db) => setSetting(db, "usage.hold-at.stop", "90", { level: "user" }));
+    withDb((db) => setSetting(db, "usage.hold-at", "90", { level: "user" }, { part: 3 }));
     runs({ ask: "go on?", ...at(0.96, 3600) });
     addTask("one");
     await start();

@@ -538,10 +538,12 @@ const PROJECT_USAGE = `Usage:
 const CONFIG_USAGE = `Usage:
   attn config list [--repo <owner/repo> | --project <name>]
   attn config get <key> [--repo <owner/repo> | --project <name>]
-  attn config set <key> <value> [--repo <owner/repo> | --project <name>] [--yes]
+  attn config set <key> <value> [--repo <owner/repo> | --project <name>] [--yes] [--level <n>]
   attn config unset <key> [<entry>] [--repo <owner/repo> | --project <name>]
 For a list (permissions.hosts, permissions.read, permissions.write), set adds one
 entry to the level's list and unset <key> <entry> removes one.
+For levels (usage.hold-at, usage.hold-at-weekly), set takes the numbers separated by
+commas, or one number with --level <n> to change that level alone.
 `;
 const STATS_USAGE = `Usage: attn stats [--days <n>] [--project <name>]\n`;
 
@@ -1239,6 +1241,7 @@ async function main(argv: string[]): Promise<number> {
   let fromLogs: boolean;
   let prOption: string | undefined;
   let repoOption: string | undefined;
+  let levelOption: string | undefined;
   let yes: boolean;
   let lift: boolean;
   try {
@@ -1284,6 +1287,7 @@ async function main(argv: string[]): Promise<number> {
         "no-open": { type: "boolean" },
         "from-logs": { type: "boolean" },
         repo: { type: "string" },
+        level: { type: "string" },
         yes: { type: "boolean" },
         lift: { type: "boolean" },
       },
@@ -1327,6 +1331,7 @@ async function main(argv: string[]): Promise<number> {
     now = parsed.values.now === true;
     prOption = parsed.values.pr;
     repoOption = parsed.values.repo;
+    levelOption = parsed.values.level;
     yes = parsed.values.yes === true;
     lift = parsed.values.lift === true;
   } catch (err) {
@@ -2203,7 +2208,7 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (command === "config") {
-    return configCommand(rest, project, repoOption, yes);
+    return configCommand(rest, project, repoOption, yes, levelOption);
   }
 
   if (command === "doc") {
@@ -2440,11 +2445,23 @@ function projectCommand(args: string[], all: boolean): number {
 
 // `attn config <subcommand> ...`: the values read with the variables of the daemon
 // running on this store, which act there, and none when no daemon runs.
-async function configCommand(args: string[], project: string | undefined, repo: string | undefined, yes: boolean): Promise<number> {
+async function configCommand(
+  args: string[],
+  project: string | undefined,
+  repo: string | undefined,
+  yes: boolean,
+  level: string | undefined,
+): Promise<number> {
   const [sub, ...words] = args;
   const arity: Record<string, number[]> = { list: [0], get: [1], set: [2], unset: [1, 2] };
-  if (sub === undefined || !(sub in arity) || !arity[sub]!.includes(words.length)) {
+  if (sub === undefined || !(sub in arity) || !arity[sub]!.includes(words.length) || (level !== undefined && sub !== "set")) {
     process.stderr.write(CONFIG_USAGE);
+    return 1;
+  }
+  // `--level <n>`: one number of a setting of levels (usage.hold-at), the others kept.
+  const part = level === undefined ? undefined : /^\d+$/.test(level) ? Number(level) : NaN;
+  if (part !== undefined && Number.isNaN(part)) {
+    process.stderr.write(`--level takes the number of a level, not "${level}".\n`);
     return 1;
   }
   if (project !== undefined && repo !== undefined) {
@@ -2511,7 +2528,7 @@ async function configCommand(args: string[], project: string | undefined, repo: 
           return 1;
         }
       }
-      const stored = setSetting(db, key, value, place, { confirmed });
+      const stored = setSetting(db, key, value, place, { confirmed, part });
       if (option.kind === "list") {
         // set adds to a list: said in so many words, with what the level's list now holds.
         const added = (stored as string[]).at(-1)!;

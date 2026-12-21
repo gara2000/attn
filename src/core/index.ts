@@ -660,10 +660,11 @@ const MIGRATIONS: string[] = [
      CHECK ((ended IS NULL) = (ended_at IS NULL))
    )`,
   // Two more kinds of hold (task 345), the levels 2 and 3 of a window's thresholds: `turns`,
-  // every start held, answers and retries included, agents at work finishing their turn
-  // (`usage.hold-at.turns`, `usage.hold-at-weekly.turns`), and `stop`, the same with every agent
-  // at work stopped at once (`usage.hold-at.stop`, `usage.hold-at-weekly.stop`). SQLite cannot
-  // widen a CHECK in place, so the table is rebuilt, its rows kept.
+  // every start held, answers and retries included, agents at work finishing their turn, and
+  // `stop`, the same with every agent
+  // at work stopped at once. SQLite cannot widen a CHECK in place, so the table is rebuilt, its
+  // rows kept. The settings `usage.hold-at` and `usage.hold-at-weekly` now hold one number per
+  // level: a single number stored before is level 1, the other two 100 (never).
   `CREATE TABLE holds_new (
      id        INTEGER PRIMARY KEY AUTOINCREMENT,
      limit_key TEXT NOT NULL CHECK (length(limit_key) > 0),
@@ -676,7 +677,9 @@ const MIGRATIONS: string[] = [
    INSERT INTO holds_new (id, limit_key, since, until, told_at, lifted_at, kind)
      SELECT id, limit_key, since, until, told_at, lifted_at, kind FROM holds;
    DROP TABLE holds;
-   ALTER TABLE holds_new RENAME TO holds`,
+   ALTER TABLE holds_new RENAME TO holds;
+   UPDATE settings SET value = json_array(json(value), 100, 100)
+     WHERE key IN ('usage.hold-at', 'usage.hold-at-weekly') AND json_type(value) = 'integer'`,
 ];
 
 /**
@@ -6311,8 +6314,10 @@ export function shownHold(db: DatabaseSync, now: Date = new Date()): Hold | unde
 }
 
 /**
- * The windows a threshold holds and the setting that gives each its threshold (decisions 6 and
- * 7): the 5-hour window by `usage.hold-at`, the weekly ones by `usage.hold-at-weekly`.
+ * The windows a threshold holds and the setting that gives each its thresholds (decisions 6 and
+ * 7): the 5-hour window by `usage.hold-at`, the weekly ones by `usage.hold-at-weekly`. Each
+ * setting holds three numbers, one per level (`HOLD_LEVEL_NAMES`, task 345): level 1 is this
+ * kind, `threshold`; levels 2 and 3 are `HOLD_LEVELS`.
  */
 export const HOLD_THRESHOLDS: readonly { key: string; setting: string }[] = [
   { key: "five_hour", setting: "usage.hold-at" },
@@ -6320,29 +6325,11 @@ export const HOLD_THRESHOLDS: readonly { key: string; setting: string }[] = [
   { key: "seven_day_overage_included", setting: "usage.hold-at-weekly" },
 ];
 
-/**
- * The levels 2 and 3 of the windows' thresholds (task 345), the strongest first: `stop` by
- * `usage.hold-at.stop` and `usage.hold-at-weekly.stop`, `turns` by `usage.hold-at.turns` and
- * `usage.hold-at-weekly.turns`. Level 1 is `HOLD_THRESHOLDS`.
- */
-export const HOLD_LEVELS: readonly { kind: "turns" | "stop"; windows: readonly { key: string; setting: string }[] }[] = [
-  {
-    kind: "stop",
-    windows: [
-      { key: "five_hour", setting: "usage.hold-at.stop" },
-      { key: "seven_day", setting: "usage.hold-at-weekly.stop" },
-      { key: "seven_day_overage_included", setting: "usage.hold-at-weekly.stop" },
-    ],
-  },
-  {
-    kind: "turns",
-    windows: [
-      { key: "five_hour", setting: "usage.hold-at.turns" },
-      { key: "seven_day", setting: "usage.hold-at-weekly.turns" },
-      { key: "seven_day_overage_included", setting: "usage.hold-at-weekly.turns" },
-    ],
-  },
-];
+/** The levels 2 and 3 of the windows' thresholds (task 345), the strongest first, on the windows of `HOLD_THRESHOLDS`. Level 1 is `threshold`. */
+export const HOLD_LEVELS: readonly ("stop" | "turns")[] = ["stop", "turns"];
+
+// Which number of a window's setting gives each level's threshold.
+const LEVEL_INDEX: Record<"threshold" | "turns" | "stop", number> = { threshold: 0, turns: 1, stop: 2 };
 
 // The kinds of hold that leave a level with nothing to add on a window: those stronger than it.
 const STRONGER: Record<"threshold" | "turns" | "stop", string> = {
@@ -6377,8 +6364,14 @@ export function holdShare(db: DatabaseSync, hold: Hold, now: Date = new Date()):
  */
 // Whether a window's share in `claude_usage` is at or over its threshold, read live, with its
 // reset ahead of `at`; a threshold of 100 is never passed before a rejection.
-function windowOver(db: DatabaseSync, key: string, setting: string, at: string): { over: boolean; seen?: { used: number; resets_at: string } } {
-  const threshold = settingValue(db, setting, { level: "user" }).value as number;
+function windowOver(
+  db: DatabaseSync,
+  key: string,
+  setting: string,
+  at: string,
+  kind: "threshold" | "turns" | "stop" = "threshold",
+): { over: boolean; seen?: { used: number; resets_at: string } } {
+  const threshold = (settingValue(db, setting, { level: "user" }).value as number[])[LEVEL_INDEX[kind]]!;
   const seen = db.prepare("SELECT used, resets_at FROM claude_usage WHERE key = ?").get(key) as { used: number; resets_at: string } | undefined;
   return { over: threshold < 100 && seen !== undefined && seen.resets_at > at && sharePercent(seen.used) >= threshold, seen };
 }
@@ -6415,7 +6408,7 @@ export function recordThresholdHolds(
 
 /**
  * The levels 2 and 3 of the windows' thresholds (`HOLD_LEVELS`, task 345): while a window's share
- * in `claude_usage` is at or over a level's setting, read live, every start is held until its
+ * in `claude_usage` is at or over that level's number of its setting, read live, every start is held until its
  * reset, answers and retries included; at `stop` the daemon also stops every agent at work. The
  * same rules as `recordThresholdHolds` (one hold per window and level, joined, extended, ended when
  * the setting is raised; none at 100, none under a stronger hold or after a lift before the reset),
@@ -6425,7 +6418,7 @@ export function recordThresholdHolds(
  * holds of both levels, each with whether it is new (to be told once).
  */
 export function recordLevelHolds(db: DatabaseSync, now: Date = new Date()): { hold: Hold; created: boolean }[] {
-  return HOLD_LEVELS.flatMap(({ kind, windows }) => recordWindowHolds(db, kind, windows, now, new Set()));
+  return HOLD_LEVELS.flatMap((kind) => recordWindowHolds(db, kind, HOLD_THRESHOLDS, now, new Set()));
 }
 
 function recordWindowHolds(
@@ -6439,7 +6432,7 @@ function recordWindowHolds(
     const at = now.toISOString();
     const out: { hold: Hold; created: boolean }[] = [];
     for (const { key, setting } of windows) {
-      const { over, seen } = windowOver(db, key, setting, at);
+      const { over, seen } = windowOver(db, key, setting, at, kind);
       const acting = db
         .prepare(`SELECT ${HOLD_COLUMNS} FROM holds WHERE kind = ? AND limit_key = ? AND lifted_at IS NULL AND until > ? ORDER BY until DESC, id DESC LIMIT 1`)
         .get(kind, key, at) as unknown as HoldRow | undefined;

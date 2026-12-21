@@ -3054,10 +3054,18 @@ describe("usage", () => {
     expect(run("usage").out).not.toContain("Held");
   });
 
-  it("sets usage.hold-at for the user only (task 278)", () => {
-    expect(run("config", "set", "usage.hold-at", "50")).toMatchObject({ code: 0 });
-    expect(run("config", "get", "usage.hold-at").out).toContain("50");
-    expect(run("config", "set", "usage.hold-at", "50", "--project", "default").code).toBe(1);
+  it("sets usage.hold-at for the user only, its three levels or one with --level (task 278, task 345)", () => {
+    expect(run("config", "get", "usage.hold-at").out).toBe("90 / 100 / 100 (default)\n");
+    expect(run("config", "set", "usage.hold-at", "80,90,95")).toEqual({ code: 0, err: "", out: "Set usage.hold-at to 80 / 90 / 95 for you.\n" });
+    expect(run("config", "set", "usage.hold-at", "85", "--level", "2")).toEqual({ code: 0, err: "", out: "Set usage.hold-at to 80 / 85 / 95 for you.\n" });
+    expect(run("config", "get", "usage.hold-at").out).toBe("80 / 85 / 95 (user)\n");
+    // From the default when nothing is set yet.
+    expect(run("config", "set", "usage.hold-at-weekly", "90", "--level", "3").out).toBe("Set usage.hold-at-weekly to 100 / 100 / 90 for you.\n");
+    expect(run("config", "set", "usage.hold-at", "50").err).toMatch(/^usage\.hold-at takes 3 whole numbers from 1 to 100 separated by commas, one for each of new tasks, turns, stop \(e\.g\. 90,100,100\), not "50"; to change one alone, add --level <1 to 3>\.\n$/);
+    expect(run("config", "set", "usage.hold-at", "50", "--level", "4").err).toBe("usage.hold-at has levels 1 to 3 (new tasks, turns, stop), not 4.\n");
+    expect(run("config", "set", "usage.hold-at", "50", "--level", "two").err).toBe('--level takes the number of a level, not "two".\n');
+    expect(run("config", "set", "agents.max", "5", "--level", "1").err).toBe("agents.max is one value: set it without --level.\n");
+    expect(run("config", "set", "usage.hold-at", "50,90,95", "--project", "default").code).toBe(1);
   });
 
   it("says nothing of a hold whose reset time has passed", () => {
@@ -3511,36 +3519,32 @@ describe("config", () => {
   it("lists every option of a level with its value and where it comes from", () => {
     expect(run("config", "list")).toEqual(
       ok(
-        "model                       Claude Code's default       default\n" +
-          "model.builder               the user's model            default\n" +
-          "model.fixer                 the user's model            default\n" +
-          "model.investigator          the user's model            default\n" +
-          "model.designer              the user's model            default\n" +
-          "model.lead                  the user's model            default\n" +
-          "plan.approval               when-needed                 default\n" +
-          "lead.conversation-limit     300000                      default\n" +
-          "agents.tasks-per-task       20                          default\n" +
-          "agents.max                  10                          default\n" +
-          "keep-awake                  on                          default\n" +
-          "usage.hold-at               90                          default\n" +
-          "usage.hold-at-weekly        100                         default\n" +
-          "usage.hold-at.turns         100                         default\n" +
-          "usage.hold-at.stop          100                         default\n" +
-          "usage.hold-at-weekly.turns  100                         default\n" +
-          "usage.hold-at-weekly.stop   100                         default\n" +
-          "notify.enabled              on                          default\n" +
-          "notify.events               ask,failure,dismissal,hold  default\n" +
-          "phone.asks                  on                          default\n" +
-          "notify.command              the system's notifier       default\n" +
-          "ci.nudges                   3                           default\n" +
-          "review.comments             on                          default\n" +
-          "page.conversation-order     newest                      default\n" +
-          "permissions                 confined                    default\n" +
-          "permissions.hosts           none added                  default\n" +
-          "permissions.read            none added                  default\n" +
-          "permissions.write           none added                  default\n" +
-          "permissions.mcp-servers     none                        default\n" +
-          "task.start                  ready                       default\n",
+        "model                    Claude Code's default       default\n" +
+          "model.builder            the user's model            default\n" +
+          "model.fixer              the user's model            default\n" +
+          "model.investigator       the user's model            default\n" +
+          "model.designer           the user's model            default\n" +
+          "model.lead               the user's model            default\n" +
+          "plan.approval            when-needed                 default\n" +
+          "lead.conversation-limit  300000                      default\n" +
+          "agents.tasks-per-task    20                          default\n" +
+          "agents.max               10                          default\n" +
+          "keep-awake               on                          default\n" +
+          "usage.hold-at            90 / 100 / 100              default\n" +
+          "usage.hold-at-weekly     100 / 100 / 100             default\n" +
+          "notify.enabled           on                          default\n" +
+          "notify.events            ask,failure,dismissal,hold  default\n" +
+          "phone.asks               on                          default\n" +
+          "notify.command           the system's notifier       default\n" +
+          "ci.nudges                3                           default\n" +
+          "review.comments          on                          default\n" +
+          "page.conversation-order  newest                      default\n" +
+          "permissions              confined                    default\n" +
+          "permissions.hosts        none added                  default\n" +
+          "permissions.read         none added                  default\n" +
+          "permissions.write        none added                  default\n" +
+          "permissions.mcp-servers  none                        default\n" +
+          "task.start               ready                       default\n",
       ),
     );
     run("project", "add", "demo");
@@ -3551,12 +3555,12 @@ describe("config", () => {
     expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    opus         project demo\nplan.approval            when-needed  default\nlead.conversation-limit  300000       default\nagents.tasks-per-task    20           default\nphone.asks               on           default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
     expect(run("config", "get", "model", "--project", "demo")).toEqual(ok("opus (project demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("sonnet (user)\n"));
-    expect(run("config", "list").out).toContain(`${"model.designer".padEnd(28)}opus                        user\n`);
+    expect(run("config", "list").out).toContain("model.designer           opus                        user\n");
   });
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, lead.conversation-limit, agents.tasks-per-task, agents.max, keep-awake, usage.hold-at, usage.hold-at-weekly, usage.hold-at.turns, usage.hold-at.stop, usage.hold-at-weekly.turns, usage.hold-at-weekly.stop, notify.enabled, notify.events, phone.asks, notify.command, ci.nudges, review.comments, merge.checks-time-limit, merge.method, worktree.base, worktree.setup, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, lead.conversation-limit, agents.tasks-per-task, agents.max, keep-awake, usage.hold-at, usage.hold-at-weekly, notify.enabled, notify.events, phone.asks, notify.command, ci.nudges, review.comments, merge.checks-time-limit, merge.method, worktree.base, worktree.setup, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(

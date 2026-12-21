@@ -32,6 +32,7 @@ import {
 import { heldLine, holdText, levelNotification, noAskHeldLine, stoppedLine, thresholdLine, thresholdNotification } from "../src/daemon/messages.js";
 import { BEFORE_HOLDS, BEFORE_HOLD_LEVELS, BEFORE_HOLD_KIND } from "./asks.js";
 import { RUN_HOME } from "./run-home.js";
+import { setLevel } from "./hold-levels.js";
 
 // The holds of every start on a limit of the Claude subscription (S5 of cost-tracking#119, task 277).
 let home: string;
@@ -231,7 +232,7 @@ function HOUR_FALLBACK(): number {
 describe("a threshold hold", () => {
   const usage = (key: string, used: number, resetsIn: number, status = "allowed") =>
     recordClaudeUsage(db, [{ key, used, resetsAt: seconds(later(resetsIn)), status }], NOW);
-  const setAt = (key: string, value: number) => setSetting(db, key, String(value), { level: "user" });
+  const setAt = (key: string, value: number) => setLevel(db, key, value);
 
   it("holds the 5-hour window at or over usage.hold-at (default 90) until its reset, as a hold of its own kind", () => {
     usage("five_hour", 0.89, HOUR);
@@ -403,7 +404,7 @@ describe("a threshold hold", () => {
 describe("the levels 2 and 3 of a window's thresholds", () => {
   const usage = (key: string, used: number, resetsIn: number, status = "allowed") =>
     recordClaudeUsage(db, [{ key, used, resetsAt: seconds(later(resetsIn)), status }], NOW);
-  const setAt = (key: string, value: number) => setSetting(db, key, String(value), { level: "user" });
+  const setAt = (key: string, value: number) => setLevel(db, key, value);
   const kinds = (made: { hold: { kind: string; key: string } }[]) => made.map((m) => [m.hold.kind, m.hold.key]);
 
   it("is a schema step that keeps the holds before it, and widens the kinds to `turns` and `stop`", () => {

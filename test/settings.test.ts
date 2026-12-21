@@ -48,7 +48,7 @@ import {
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { RUN_HOME } from "./run-home.js";
-import { BEFORE_PERMISSIONS, BEFORE_REPOSITORY, BEFORE_SETTINGS } from "./asks.js";
+import { BEFORE_HOLD_LEVELS, BEFORE_PERMISSIONS, BEFORE_REPOSITORY, BEFORE_SETTINGS } from "./asks.js";
 
 let home: string;
 let db: ReturnType<typeof openDatabase>;
@@ -90,7 +90,7 @@ describe("the list of options", () => {
   });
 
   it("has model and permissions at the user, repository and project levels, model with ATTN_MODEL, model.<type> for each type, agents.max, keep-awake and page.conversation-order at the user level", () => {
-    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "plan.approval", "lead.conversation-limit", "agents.tasks-per-task", "agents.max", "keep-awake", "usage.hold-at", "usage.hold-at-weekly", "usage.hold-at.turns", "usage.hold-at.stop", "usage.hold-at-weekly.turns", "usage.hold-at-weekly.stop", "notify.enabled", "notify.events", "phone.asks", "notify.command", "ci.nudges", "review.comments", "merge.checks-time-limit", "merge.method", "worktree.base", "worktree.setup", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
+    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...TASK_TYPES.map((t) => `model.${t.name}`), "plan.approval", "lead.conversation-limit", "agents.tasks-per-task", "agents.max", "keep-awake", "usage.hold-at", "usage.hold-at-weekly", "notify.enabled", "notify.events", "phone.asks", "notify.command", "ci.nudges", "review.comments", "merge.checks-time-limit", "merge.method", "worktree.base", "worktree.setup", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
     expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "ATTN_MODEL", default: null });
     for (const o of SETTING_OPTIONS.slice(1, SETTING_OPTIONS.findIndex((o) => o.key === "permissions"))) {
       if (o.key === "ci.nudges" || o.key === "review.comments") expect(o.levels).toEqual(["user", "repository"]);
@@ -117,26 +117,39 @@ describe("the list of options", () => {
     expect(settingOption("keep-awake")).toMatchObject({ kind: "onoff", default: true, variable: "ATTN_KEEP_AWAKE" });
   });
 
-  it("has usage.hold-at (90) and usage.hold-at-weekly (100), shares from 1 to 100, at the user level only, under Claude usage (task 278)", () => {
-    expect(settingOption("usage.hold-at")).toMatchObject({ kind: "number", range: { min: 1, max: 100 }, default: 90, levels: ["user"], group: "Claude usage" });
-    expect(settingOption("usage.hold-at-weekly")).toMatchObject({ kind: "number", range: { min: 1, max: 100 }, default: 100, levels: ["user"], group: "Claude usage" });
-    expect(settingValue(db, "usage.hold-at", USER)).toEqual({ value: 90, origin: { kind: "default" } });
-    expect(() => setSetting(db, "usage.hold-at", "0", USER)).toThrow("must be a whole number from 1 to 100");
-    expect(() => setSetting(db, "usage.hold-at", "101", USER)).toThrow("must be a whole number from 1 to 100");
-    expect(() => setSetting(db, "usage.hold-at-weekly", "80", DEMO)).toThrow(SettingLevelError);
-    expect(setSetting(db, "usage.hold-at", "50", USER)).toBe(50);
-    expect(settingValue(db, "usage.hold-at", USER).value).toBe(50);
+  it("has usage.hold-at (90 / 100 / 100) and usage.hold-at-weekly (100 / 100 / 100), three shares from 1 to 100, at the user level only, under Claude usage (task 278, task 345)", () => {
+    expect(settingOption("usage.hold-at")).toMatchObject({ kind: "levels", range: { min: 1, max: 100 }, parts: ["new tasks", "turns", "stop"], default: [90, 100, 100], levels: ["user"], group: "Claude usage" });
+    expect(settingOption("usage.hold-at-weekly")).toMatchObject({ kind: "levels", default: [100, 100, 100], levels: ["user"], group: "Claude usage" });
+    expect(settingValue(db, "usage.hold-at", USER)).toEqual({ value: [90, 100, 100], origin: { kind: "default" } });
+    expect(valueText(settingOption("usage.hold-at"), [90, 100, 100])).toBe("90 / 100 / 100");
+    expect(() => setSetting(db, "usage.hold-at", "0,100,100", USER)).toThrow("takes 3 whole numbers from 1 to 100 separated by commas");
+    expect(() => setSetting(db, "usage.hold-at", "80,90", USER)).toThrow("takes 3 whole numbers");
+    expect(() => setSetting(db, "usage.hold-at", "80,90,101", USER)).toThrow("takes 3 whole numbers");
+    expect(() => setSetting(db, "usage.hold-at-weekly", "80,90,95", DEMO)).toThrow(SettingLevelError);
+    // In any order: the strongest level reached acts.
+    expect(setSetting(db, "usage.hold-at", " 80, 95 ,90", USER)).toEqual([80, 95, 90]);
+    expect(settingValue(db, "usage.hold-at", USER).value).toEqual([80, 95, 90]);
+    // One level alone, the others kept; from the default when nothing is stored.
+    expect(setSetting(db, "usage.hold-at", "70", USER, { part: 1 })).toEqual([70, 95, 90]);
+    expect(setSetting(db, "usage.hold-at-weekly", "85", USER, { part: 2 })).toEqual([100, 85, 100]);
+    expect(() => setSetting(db, "usage.hold-at", "0", USER, { part: 2 })).toThrow("must be a whole number from 1 to 100");
+    expect(() => setSetting(db, "usage.hold-at", "50", USER, { part: 0 })).toThrow("has levels 1 to 3 (new tasks, turns, stop), not 0.");
+    expect(() => setSetting(db, "agents.max", "5", USER, { part: 1 })).toThrow("is one value: set it without --level.");
+    // A row of another shape (written by hand) is not taken: the default acts.
+    db.prepare("UPDATE settings SET value = '80' WHERE key = 'usage.hold-at'").run();
+    expect(settingValue(db, "usage.hold-at", USER).value).toEqual([90, 100, 100]);
+    for (const key of ["usage.hold-all-at", "usage.hold-at.turns", "usage.hold-at.stop"]) expect(() => settingOption(key)).toThrow(UnknownSettingError);
   });
 
-  it("has the levels 2 and 3 of each window's thresholds (100), shares from 1 to 100, at the user level only, under Claude usage (task 345)", () => {
-    for (const key of ["usage.hold-at.turns", "usage.hold-at.stop", "usage.hold-at-weekly.turns", "usage.hold-at-weekly.stop"]) {
-      expect(settingOption(key)).toMatchObject({ kind: "number", range: { min: 1, max: 100 }, default: 100, levels: ["user"], group: "Claude usage" });
-      expect(settingValue(db, key, USER)).toEqual({ value: 100, origin: { kind: "default" } });
-      expect(() => setSetting(db, key, "0", USER)).toThrow("must be a whole number from 1 to 100");
-      expect(() => setSetting(db, key, "80", DEMO)).toThrow(SettingLevelError);
-      expect(setSetting(db, key, "95", USER)).toBe(95);
-    }
-    expect(() => settingOption("usage.hold-all-at")).toThrow(UnknownSettingError);
+  it("rewrites a single number stored for usage.hold-at before its levels as level 1, the others 100 (schema step 52)", () => {
+    setSetting(db, "usage.hold-at", "80,90,95", USER);
+    setSetting(db, "usage.hold-at-weekly", "70,90,95", USER);
+    db.exec(BEFORE_HOLD_LEVELS);
+    db.prepare("UPDATE settings SET value = '80' WHERE key = 'usage.hold-at'").run();
+    db.close();
+    db = openDatabase();
+    expect(settingValue(db, "usage.hold-at", USER).value).toEqual([80, 100, 100]);
+    expect(settingValue(db, "usage.hold-at-weekly", USER).value).toEqual([70, 100, 100]);
   });
 
   it("puts every option under a heading of the Settings screen, and the MCP servers under Permissions", () => {

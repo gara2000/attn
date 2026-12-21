@@ -241,10 +241,12 @@ export interface SettingRow {
   group: string;
   /** For a `choice`: the values it takes. */
   choices: readonly string[] | null;
-  /** For a `number`: its lowest and highest value. */
+  /** For a `number`, and each number of a `levels`: its lowest and highest value. */
   range: { min: number; max: number } | null;
+  /** For a `levels`: what each of its numbers is, in order. */
+  parts: readonly string[] | null;
   /** The value that acts; null when the default is nothing attn chooses; a list's entries, every level's added up. */
-  value: string | number | boolean | string[] | null;
+  value: string | number | boolean | string[] | number[] | null;
   /** The value as shown: itself, or what the default means. */
   shown: string;
   /** Where it comes from, as `attn config list` says it. */
@@ -306,6 +308,7 @@ function settingRow(db: DatabaseSync, option: SettingOption, setting: SettingVal
     group: option.group,
     choices: option.choices ?? null,
     range: option.range ?? null,
+    parts: option.parts ?? null,
     value: setting.value,
     shown: valueText(option, setting.value),
     origin: originText(setting.origin, option.key),

@@ -50,7 +50,7 @@ export function originWords(from: SettingOrigin, level: SettingLevel): string {
 /** The value as the field starts with it, typed as `attn config set` takes it. */
 function typedValue(row: SettingRow): string {
   const { value } = row;
-  if (Array.isArray(value) && row.kind === "multichoice") return value.join(",");
+  if (Array.isArray(value) && (row.kind === "multichoice" || row.kind === "levels")) return value.join(",");
   if (value === null || Array.isArray(value)) return row.kind === "choice" ? (row.choices?.[0] ?? "") : "";
   if (typeof value === "boolean") return value ? "on" : "off";
   return String(value);
@@ -60,6 +60,33 @@ function typedValue(row: SettingRow): string {
 function Field({ row, value, onChange, disabled }: { row: SettingRow; value: string; onChange: (v: string) => void; disabled: boolean }) {
   const label = row.kind === "list" ? `Entry to add to ${row.key}` : `New value of ${row.key}`;
   switch (row.kind) {
+    case "levels": {
+      // One field per level, the value typed as `attn config set` takes it: the numbers comma-separated.
+      const parts = row.parts ?? [];
+      const numbers = value.split(",");
+      const change = (i: number, n: string) => onChange(parts.map((_, j) => (j === i ? n : (numbers[j] ?? ""))).join(","));
+      return (
+        <span className="flex flex-wrap items-center gap-3">
+          {parts.map((part, i) => (
+            <label key={part} className="flex items-center gap-1.5 text-sm">
+              <span className="capitalize">{part}</span>
+              <input
+                type="number"
+                aria-label={`${row.key} level ${i + 1}, ${part}`}
+                className={`${INPUT} w-20`}
+                min={row.range?.min}
+                max={row.range?.max}
+                step={1}
+                value={numbers[i] ?? ""}
+                disabled={disabled}
+                autoFocus={i === 0}
+                onChange={(e) => change(i, e.target.value)}
+              />
+            </label>
+          ))}
+        </span>
+      );
+    }
     case "number":
       return (
         <input
