@@ -85,7 +85,11 @@ Core owns:
   `askDeveloper` and `addNote` take an agent's the same way (task 246), its refusals worded for a tool call (`checkAttachments(files, "agent")`), and the files written removed when the entry is refused.
   A file can be missing behind its row: every reader survives it.
 - The guards on the schema (`openDatabase`): a store of a newer schema than the build knows is refused before anything is written (`NewerStoreError`), and no schema step is applied while a daemon runs on the store (`SchemaStepRefusedError`), which the core learns from the store's `daemon.json` (`runningDaemon`).
-- The phone's pairing with a Telegram bot (`src/core/phone.ts`, ADR 0017): the one-row table `phone_pairing` (the chat paired, the bot's username, the pending code and its wrong attempts, the last update read, when the token was refused, the text kept for decision 8), the one-time code and its rules, what an incoming update means (`handleUpdate`, which returns the replies to send), and the texts the bot and the `attn phone` commands say.
+- The phone's pairing with a Telegram bot (`src/core/phone.ts`, ADR 0017): the one-row table `phone_pairing` (the chat paired, the bot's username, the pending code and its wrong attempts, the last update read, when the token was refused, the text kept for decision 8), the one-time code and its rules, what an incoming update means (`handleUpdate`, which returns the replies and calls to make), and the texts the bot and the `attn phone` commands say.
+  It makes no network call.
+- The answers from the phone (`src/core/phone-answers.ts`, ADR 0017, task 322): what a reply to an ask's message, a plain text, a tap on Approve or on a kept text's button, and a message that is not text mean, and the bot's lines for them.
+  Each answer is `tellTaskWithin` (the body of `tellTask`, which wraps it in its own transaction) inside the transaction of `handleUpdate`, which also writes the update's id and ends the ask's row as `phone`: an answer is neither lost nor given twice.
+  The text a plan or a hand-back's Approve sends is `APPROVED` in `src/core/approval.ts`, which the page imports too.
   It makes no network call.
 - The asks on the phone (`src/core/phone-asks.ts`, ADR 0017, task 321): the table `phone_asks` (one row per ask sent: its chat, its Telegram message ids, how it ended), which asks are chosen for the phone (`listOpenAsks` and `phone.asks`, at the ask's event), the messages and their parts, the outbox (`nextToSend`, `recordPartSent`) and the marking of an ask that stopped waiting (`pendingMarks`).
   It makes no network call.
@@ -294,8 +298,13 @@ Its screens:
 - `Daemon → notifier program` depends on that: with no `notify.command`, `osascript` runs only when no tab is connected or the one given the notification did not acknowledge it within 5 seconds; a `notify.command` runs whatever a tab does.
 - `Daemon → sh` (a repository's worktree set-up command, the developer's text from the settings, run unconfined with the developer's permissions in each new worktree, through `src/daemon/setup.ts`)
 - `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`)
-- `Daemon → Telegram's Bot API` (HTTPS to `api.telegram.org` or `ATTN_TELEGRAM_API`, through `src/daemon/telegram.ts`, only while a bot's token is kept: `getUpdates` long-polled for what the phone sends, `sendMessage` for the bot's replies and the asks, `editMessageText` and `editMessageReplyMarkup` to mark them, `setMyCommands` and `deleteMyCommands`; outbound only, nothing listens for the outside)
-- `Telegram → Daemon` (the phone's messages, read by that long poll, never pushed: no webhook)
+- `Daemon → Telegram's Bot API` (HTTPS to `api.telegram.org` or `ATTN_TELEGRAM_API`, through `src/daemon/telegram.ts`, only while a bot's token is kept; outbound only, nothing listens for the outside)
+  - `getUpdates`, long-polled for what the phone sends (replies, plain texts, taps)
+  - `sendMessage`, for the bot's replies and the asks (the last part of a plan or a hand-back with its Approve button, or of an ask with decisions with its options' buttons), and a comment's prompt with ForceReply
+  - `answerCallbackQuery`, for each tap
+  - `editMessageText` and `editMessageReplyMarkup`, to mark the asks (an answer's mark is tried again a few times) and to show the picks and the comment staged on an ask's last part, with its buttons, built from the store when the edit is made; the edits go one at a time
+  - `setMyCommands` and `deleteMyCommands`
+- `Telegram → Daemon` (the phone's messages and taps, read by that long poll, never pushed: no webhook; each becomes an answer to an ask through `tellTaskWithin`, or a refusal)
 - `CLI → Telegram's Bot API` (`attn phone pair` checks the token with `getMe`, `phone test` sends the test message, `phone remove` tells the chat; through `src/daemon/telegram.ts` too)
 - `Daemon → ssh, npm, uv, go` (read at a confined launch for the settings, through `src/daemon/confinement.ts`)
 - `Core → ~/.claude.json` (its user-scope MCP servers, read only, through `src/core/claude-servers.ts`, when an entry of `permissions.mcp-servers` is set and at each confined launch)
