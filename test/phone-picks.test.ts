@@ -122,9 +122,9 @@ describe("an ask with one decision", () => {
   });
 
   it("has no Send, and All recommended only when its decision recommends one", () => {
-    const one = askButtons({ ...fakeAsk(ONE) })!;
+    const one = askButtons({ ...fakeAsk(ONE) }, [])!;
     expect(one.flat().map((b) => b.text)).toEqual(["1.1 A", "1.2 B", "1.3 C", "💬 Add a comment"]);
-    const rec = askButtons(fakeAsk([{ ...ONE[0]!, recommended: 1 }]))!;
+    const rec = askButtons(fakeAsk([{ ...ONE[0]!, recommended: 1 }]), [])!;
     expect(rec.flat().map((b) => b.text)).toEqual(["1.1 A", "1.2 B", "1.3 C", "★ All recommended", "💬 Add a comment"]);
   });
 });
@@ -184,9 +184,9 @@ describe("an ask with several decisions", () => {
   });
 
   it("offers All recommended only when every decision recommends one, and it sends them with the comment", () => {
-    expect(askButtons(fakeAsk(TWO))!.flat().map((b) => b.text)).not.toContain("★ All recommended");
+    expect(askButtons(fakeAsk(TWO), [])!.flat().map((b) => b.text)).not.toContain("★ All recommended");
     const { ask, msg, taskId } = sentAsk(TWO_RECOMMENDED);
-    expect(askButtons(fakeAsk(TWO_RECOMMENDED))!.slice(-2).map((r) => r.map((b) => b.text))).toEqual([["★ All recommended", "💬 Add a comment"], ["📨 Send"]]);
+    expect(askButtons(fakeAsk(TWO_RECOMMENDED), [])!.slice(-2).map((r) => r.map((b) => b.text))).toEqual([["★ All recommended", "💬 Add a comment"], ["📨 Send"]]);
     // A pick staged otherwise does not count: All recommended sends the recommended ones.
     handleUpdate(db, tap(PHONE, msg, `p:${ask.id}:1:2`));
     handleUpdate(db, tap(PHONE, msg, `cm:${ask.id}`));
@@ -201,9 +201,9 @@ describe("an ask with several decisions", () => {
   });
 
   it("shows no Approve on a plan with decisions, as the page", () => {
-    const buttons = askButtons(fakeAsk(TWO, "plan"))!.flat().map((b) => b.text);
+    const buttons = askButtons(fakeAsk(TWO, "plan"), [])!.flat().map((b) => b.text);
     expect(buttons).not.toContain("✅ Approve");
-    expect(askButtons(fakeAsk([], "plan"))).toEqual([[{ text: "✅ Approve", data: "ok:1" }]]);
+    expect(askButtons(fakeAsk([], "plan"), [])).toEqual([[{ text: "✅ Approve", data: "ok:1" }]]);
   });
 });
 

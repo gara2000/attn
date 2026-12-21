@@ -224,6 +224,8 @@ const isSettled = (err: unknown) => err instanceof TelegramError && err.kind ===
  * so it is done, never tried again. Matched by its description (not verified against the real
  * Telegram, ADR 0017 F12; the fake answers as Telegram is documented to).
  */
+/** A refusal that can be the keyboard's: any refused request but the ones known not to be (a message not modified). */
+const mayBeKeyboard = (err: unknown) => isSettled(err) && !isNotModified(err);
 const isNotModified = (err: unknown) => err instanceof TelegramError && err.kind === "refused-request" && /message is not modified/i.test(err.message);
 
 export interface TelegramLoopOptions {
@@ -419,7 +421,15 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
         else {
           // Built now, from the store: the row ended or the ask answered meanwhile, there is nothing to show.
           const edit = refreshOf(db, action.rowId);
-          if (edit !== undefined) await editMessageText(t, edit.chatId, edit.messageId, edit.text, { buttons: edit.buttons });
+          if (edit !== undefined) {
+            try {
+              await editMessageText(t, edit.chatId, edit.messageId, edit.text, { buttons: edit.buttons });
+            } catch (err) {
+              // The keyboard with the doc buttons refused: once more without them, saying so. Refused too, it was not the keyboard.
+              if (!mayBeKeyboard(err) || edit.fallback === undefined) throw err;
+              await editMessageText(t, edit.chatId, edit.messageId, edit.fallback.text, { buttons: edit.fallback.buttons });
+            }
+          }
         }
       } catch (err) {
         if (!isNotModified(err)) throw err;
@@ -501,7 +511,7 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
               if (reply.promptFor !== undefined) forgetPendingPrompt(db, reply.promptFor);
               continue;
             }
-            const sent = await sendMessage(t, reply.chatId, reply.text, { buttons: reply.buttons, forceReply: reply.forceReply }).catch((err: Error) => {
+            const sent = await sendMessage(t, reply.chatId, reply.text, { html: reply.html, buttons: reply.buttons, forceReply: reply.forceReply }).catch((err: Error) => {
               say(`Telegram: a reply could not be sent (${hideToken(err.message, t)})`);
               return undefined;
             });
@@ -621,7 +631,7 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
         for (const [id, r] of refusedRows) if (r.until <= now) refusedRows.delete(id);
         const next = nextToSend(db, (row) => refusedRows.get(row.id)?.chosenAt === row.chosenAt);
         if (next === undefined) return did;
-        const { row, ask, messages, buttons } = next;
+        const { row, ask, messages, buttons, fallback } = next;
         for (let i = row.telegramIds.length; i < messages.length; i++) {
           if (closed || token !== t) return did;
           await gap();
@@ -633,7 +643,16 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
           let id: number;
           try {
             // The last part carries the ask's buttons (its options, or Approve for a plan and a hand-back).
-            id = await sendMessage(t, row.chatId, messages[i]!, { html: true, signal: asking.signal, buttons: i === messages.length - 1 ? buttons : undefined });
+            const lastPart = i === messages.length - 1;
+            try {
+              id = await sendMessage(t, row.chatId, messages[i]!, { html: true, signal: asking.signal, buttons: lastPart ? buttons : undefined });
+            } catch (err) {
+              // The keyboard with the doc buttons refused (Telegram's own limit, unverified): once more without them, saying so.
+              // Refused again, it was not the keyboard: handled as any refusal, with the ask's other buttons kept.
+              if (!lastPart || fallback === undefined || !mayBeKeyboard(err)) throw err;
+              id = await sendMessage(t, row.chatId, fallback.text, { html: true, signal: asking.signal, buttons: fallback.buttons });
+              say(`Telegram: ask ${askLabel(ask)} was sent without its doc buttons (the keyboard was refused)`);
+            }
           } catch (err) {
             if (!isSettled(err)) throw err;
             // Said once for a row (until `/asks` starts it over); tried again after the longest back-off.

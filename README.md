@@ -1328,6 +1328,19 @@ How to answer, from the paired chat:
   A reply to a comment prompt is that comment, 6 digits or a text beginning with `/` included; only a reply that is one bot command alone stays the command, and one to the prompt of an ask that no longer waits is refused.
 - If the daemon stops right after taking an answer, the ask's message may keep its buttons (Approve, or its options); a tap on one is refused as already answered.
 - If the daemon stops right after a tap on an option, the message is shown again with what is picked when it starts.
+- Under an ask, a **📄 title** button per doc of its task (no cap, two to a row, after the ask's own buttons, the title cut at 40 characters: two long titles can look alike).
+  A tap sends the doc's title and its first part, in parts of at most 3 800 characters, `📄 Plan (1/5)`; each part but the last has **More ▸ 2/5**, which sends the next part of the doc as it is then.
+  If the doc was written since part 1, the part says `(the doc changed since part 1)`; a part the doc no longer has is said so; a doc removed, or no longer the task's, says `This doc was removed.`
+  Only the docs of the asking task can be read: no project doc, no other task's doc, and no command for it.
+  Reading changes nothing: no entry in the task's conversation, the ask stays open, and attn stores nothing about where you were in a doc.
+  A doc can be read until the ask is answered, at the desk or on the phone, or leaves your queue, even before its message is marked; the buttons of its parts stay on the phone, and a tap on one says the ask no longer waits.
+  The text of each doc you read passes through Telegram and is stored on its servers, as the asks do.
+  A reply to a doc's part, like a reply to any message that is not an ask, is a plain text: with exactly one ask waiting it answers that ask.
+  A doc is read only by its button: there is no command for it, and a doc's title typed as a message is a plain text like any other, so with exactly one ask waiting it answers that ask.
+  A doc added after an ask was sent has no button until its message is shown again (a pick, or `/asks`); a doc removed keeps its button, which says so.
+  If Telegram refuses an ask's keyboard with the doc buttons (its limit on a very large keyboard is not known, and not verified against the real Telegram), the ask is sent or edited once more without them and says `The docs' buttons could not be shown: read them on the Mac.`
+  Any refused request but a message not modified is tried that way, as the refusal's reason is not known.
+  A part whose send fails after its tap's toast does not arrive; tap again.
 
 Only the paired chat is listened to: any other chat gets no answer to anything, the right code while it is pending apart, and a group never pairs.
 With no token kept, the daemon makes no call to Telegram at all.

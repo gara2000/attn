@@ -3,10 +3,10 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createTask, openDatabase, setSetting, tellTask } from "../src/core/index.js";
+import { addDoc, createTask, openDatabase, setSetting, tellTask } from "../src/core/index.js";
 import { composeAnswer, type Decision } from "../src/core/decisions.js";
 import { handleUpdate, recordBot, startPairing } from "../src/core/phone.js";
-import { phoneAskRows } from "../src/core/phone-asks.js";
+import { DOCS_NOT_SHOWN, phoneAskRows } from "../src/core/phone-asks.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { writeTelegramToken } from "../src/daemon/telegram.js";
 import { removeHome } from "./remove-home.js";
@@ -65,13 +65,14 @@ const inDb = <T>(use: (db: ReturnType<typeof openDatabase>) => T): T => {
     db.close();
   }
 };
-async function startPhoneDaemon(fresh = true): Promise<Daemon> {
+async function startPhoneDaemon(fresh = true, withTask?: (db: ReturnType<typeof openDatabase>) => void): Promise<Daemon> {
   if (fresh) inDb((db) => {
     writeTelegramToken(home, TOKEN);
     recordBot(db, "attn_test_bot");
     const { code } = startPairing(db);
     handleUpdate(db, { update_id: 1, message: { chat: { id: PHONE, type: "private", first_name: "Firas" }, text: code } });
     createTask(db, "Ask me one question", work, "investigator", undefined, "ready", undefined, [], "Phone");
+    if (withTask !== undefined) withTask(db);
   });
   const started = await startDaemon({
     pollMs: 20,
@@ -425,5 +426,98 @@ describe("picking an ask's choices from the phone, through a daemon", () => {
     await new Promise((r) => setTimeout(r, 400));
     expect(editMethods()).toBe(edits + 1);
     expect(lines.join("\n")).not.toContain("could not be edited");
+  });
+});
+
+// Reading an ask's docs from the phone (ADR 0017, decision 9, task 324).
+const LONG_DOC = Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1}: ${"plan words ".repeat(30)}`.trim()).join("\n\n");
+const withDoc = (db: ReturnType<typeof openDatabase>) => {
+  addDoc(db, { task: 1 }, "Plan", LONG_DOC);
+};
+const conversationSize = (): number => inDb((db) => (db.prepare("SELECT COUNT(*) AS n FROM messages WHERE task_id = 1").get() as { n: number }).n);
+
+describe("reading a doc from the phone, through a daemon", () => {
+  it("sends a doc's parts by its button and More, changes nothing, and then Approve answers as ever", async () => {
+    process.env.FAKE_AGENT_ASK = "The plan is in the doc.";
+    process.env.FAKE_AGENT_ASK_KIND = "plan";
+    await startPhoneDaemon(true, withDoc);
+    await until(() => fake.sent.length === 1, "the ask");
+    expect(keyboardOf(1).map((row) => row.map((b) => b.text))).toEqual([["✅ Approve"], ["📄 Plan"]]);
+    const before = conversationSize();
+    fake.tap(1, button(1, "📄 Plan"));
+    await until(() => fake.sent.length === 2, "the first part");
+    expect(fake.callbackAnswers[0].text).toMatch(/^Sending part 1\/\d+\.$/);
+    const first = fake.messages[1];
+    expect(first.parse_mode).toBe("HTML");
+    expect(first.text).toMatch(/^📄 <b>Plan<\/b> \(1\/\d+\)\n\nParagraph 1: /);
+    const total = Number(/\(1\/(\d+)\)/.exec(first.text)![1]);
+    expect(total).toBeGreaterThan(1);
+    for (let n = 2; n <= total; n++) {
+      fake.tap(first.message_id + n - 2, button(first.message_id + n - 2, `More ▸ ${n}/${total}`));
+      await until(() => fake.sent.length === n + 1, `part ${n}`);
+      expect(fake.messages[n].text).toContain(`(${n}/${total})`);
+    }
+    expect(fake.messages[total].reply_markup).toBeUndefined();
+    expect(conversationSize()).toBe(before);
+    expect(inDb((db) => phoneAskRows(db)[0]!.ended)).toBeNull();
+    expect(lines.join("\n")).not.toContain("plan words");
+    fake.tap(1, button(1, "✅ Approve"));
+    await until(() => answers().length === 1, "the approval");
+    expect(answers()).toEqual(["Approved."]);
+    // The reading left nothing in the conversation but the approval's entry.
+    expect(conversationSize()).toBe(before + 1);
+  });
+
+  it("keeps the doc button on a refresh that changes nothing (a restart with a pick staged): not modified is not a refused keyboard", async () => {
+    process.env.FAKE_AGENT_ASK = "Which layout?";
+    process.env.FAKE_AGENT_ASK_DECISIONS = JSON.stringify(DECISIONS);
+    await startPhoneDaemon(true, withDoc);
+    await until(() => fake.sent.length === 1, "the ask");
+    fake.tap(1, button(1, "1.2 Its number only"));
+    await until(() => fake.current(1).text.includes("Picked: 1 → Its number only"), "the pick shown");
+    await daemon!.stop();
+    daemon = undefined;
+    const edits = editMethods();
+    await startPhoneDaemon(false);
+    await until(() => editMethods() > edits, "the refresh at start");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(editMethods()).toBe(edits + 1);
+    expect(keyboardOf(1).flat().map((b) => b.text)).toContain("📄 Plan");
+    expect(fake.current(1).text).not.toContain(DOCS_NOT_SHOWN);
+  });
+
+  describe("when Telegram refuses the keyboard with the doc buttons", () => {
+    beforeEach(() => {
+      process.env.FAKE_AGENT_ASK = "Which layout?";
+      process.env.FAKE_AGENT_ASK_DECISIONS = JSON.stringify(DECISIONS);
+      // The ask's own keyboard has 6 buttons: the seventh, the doc's, is refused.
+      fake.maxButtons = 6;
+    });
+
+    it("sends the ask without them, saying so; a refresh with picks staged and /asks do the same, each time", async () => {
+      await startPhoneDaemon(true, withDoc);
+      await until(() => fake.sent.length === 1, "the ask, without the doc button");
+      expect(fake.sent[0].text).toContain(DOCS_NOT_SHOWN);
+      expect(keyboardOf(1).flat().map((b) => b.text)).not.toContain("📄 Plan");
+      expect(keyboardOf(1).flat()).toHaveLength(6);
+      expect(lines.some((l) => l.includes("sent without its doc buttons"))).toBe(true);
+      // A pick: the refresh is refused with the docs, then shown without them, with the pick.
+      fake.tap(1, button(1, "1.2 Its number only"));
+      await until(() => fake.current(1).text.includes("Picked: 1 → Its number only"), "the pick shown");
+      expect(fake.current(1).text).toContain(DOCS_NOT_SHOWN);
+      expect(keyboardOf(1)[0]![1]!.text).toBe("● 1.2 Its number only");
+      // /asks: the copy is sent again, falls back again, and shows the pick.
+      fake.push(phoneMessage("/asks"));
+      await until(() => texts().filter((t) => t.includes(DOCS_NOT_SHOWN)).length === 2, "the copy");
+      expect(texts().at(-1)).toContain("Picked: 1 → Its number only");
+      expect(fake.messages.at(-1).reply_markup.inline_keyboard.flat()).toHaveLength(6);
+    });
+
+    it("keeps the ask's other buttons out of it: refused without them too, it is handled as any refusal", async () => {
+      fake.maxButtons = 2;
+      await startPhoneDaemon(true, withDoc);
+      await until(() => lines.some((l) => l.includes("was refused")), "the refusal said");
+      expect(fake.sent).toEqual([]);
+    });
   });
 });
