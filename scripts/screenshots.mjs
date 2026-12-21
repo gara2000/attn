@@ -772,12 +772,48 @@ async function main() {
           }
           const r = c.getBoundingClientRect();
           if (r.left < entry.left - 0.5 || r.right > entry.right + 0.5) out.push(`"${c.textContent.trim()}" passes the entry's edge in "${name}"`);
-          if (c.scrollWidth > c.clientWidth + 1 && !c.classList.contains("truncate")) out.push(`"${c.textContent.trim()}" is cut in "${name}"`);
+          // A cut is allowed only where an ellipsis says so and the task's number stays whole: never on the id as a whole.
+          if (c.scrollWidth > c.clientWidth + 1 && (c.matches(".task-id") || !c.classList.contains("truncate"))) out.push(`"${c.title || c.textContent.trim()}" is cut in "${name}"${c.matches(".task-id") ? " (the task's number hidden)" : ""}`);
         }
+        // One line of text high, as the line's own line height says (a mark wrapped in a block would add its strut).
+        const own = parseFloat(getComputedStyle(line).lineHeight);
+        if (own && line.getBoundingClientRect().height > own + 0.5) out.push(`"${name}" is ${line.getBoundingClientRect().height} px high, more than one line (${own} px)`);
         const time = line.querySelector("time");
         if (time && (time.scrollWidth > time.clientWidth + 1 || time.getBoundingClientRect().right > entry.right - 8)) out.push(`the age "${time.textContent}" is cut or pushed to the edge in "${name}"`);
       }
       return out;
+    };
+    // Runs in the page: the header's count line never squeezed beside the kind's filter (more than one row while beside it), at most
+    // two rows, and no word of it broken across rows ("hand-back" at its hyphen).
+    const countsLine = () => {
+      const out = [];
+      const line = document.querySelector("[data-field=counts]");
+      const filter = document.querySelector("[role=group][aria-label='Kind of ask']");
+      if (line === null) return ["no count line found"];
+      const rowsOf = (range) => {
+        const rows = [];
+        const half = parseFloat(getComputedStyle(line).lineHeight) / 2 || 8;
+        for (const r of range.getClientRects()) if (r.width > 0 && !rows.some((top) => Math.abs(top - r.top) < half)) rows.push(r.top);
+        return rows.length;
+      };
+      const all = document.createRange();
+      all.selectNodeContents(line);
+      const rows = rowsOf(all);
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        for (const m of node.textContent.matchAll(/\S+/g)) {
+          const range = document.createRange();
+          range.setStart(node, m.index);
+          range.setEnd(node, m.index + m[0].length);
+          if (rowsOf(range) > 1) out.push(`"${m[0]}" breaks across rows`);
+        }
+      }
+      const l = line.getBoundingClientRect();
+      const f = filter?.getBoundingClientRect();
+      const beside = f !== undefined && f.top < l.bottom && f.bottom > l.top;
+      if (beside && rows > 1) out.push(`squeezed beside the filter on ${rows} rows, ${Math.round(l.width)} px wide`);
+      if (rows > 2) out.push(`${rows} rows`);
+      return out.length ? out : [];
     };
     // The picked entry's box: the only one not hidden.
     const box = (page) => page.locator("[data-box]:not([hidden])");
@@ -895,6 +931,8 @@ async function main() {
       }, longDecisions)), "window"],
       // The list with the developer's kind of project names, at 1024 (18 rem) and 1280 (23 rem).
       ["attention-long-names-1024", "/attention", sized(1024, HEIGHT, asksMarks(undefined, longNames)), "window"],
+      ["attention-header-760", "/attention", sized(760, HEIGHT, asksMarks(undefined, longNames)), "window"],
+      ["attention-header-1024", "/attention", sized(1024, HEIGHT, asksMarks(undefined, longNames)), "window"],
       ["attention-long-names-1280", "/attention", sized(1280, HEIGHT, asksMarks(undefined, longNames)), "window"],
       ["attention-long-names-1024-hover", "/attention", sized(1024, HEIGHT, asksMarks((p) => p.locator("[data-ask] button").nth(1).hover(), longNames)), "window"],
       ["attention-long-names-1024-focus", "/attention", sized(1024, HEIGHT, asksMarks(async (p) => {
@@ -1099,6 +1137,8 @@ async function main() {
     const unreachableAll = [];
     let shortened = 0;
     const lineReport = [];
+    const headerReport = [];
+    let headerProblems = 0;
     let lineProblems = 0;
     for (const scheme of ["light", "dark"]) {
       const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme, extraHTTPHeaders: { [PAGE_KEY_HEADER]: KEY } });
@@ -1437,6 +1477,25 @@ async function main() {
         }
       }
       await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+      // The header at each width, the sidebar open and collapsed: the count line on its own row when it does not fit beside the filter.
+      for (const collapsed of [false, true]) {
+        for (const width of [700, 760, 800, 820, 900, 1024, 1100, 1440]) {
+          await page.setViewportSize({ width, height: HEIGHT });
+          const undo = await asksMarks(undefined, longNames)(page, base + "/attention");
+          if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
+          await page.waitForTimeout(150);
+          const problems = await page.evaluate(countsLine);
+          const rows = await page.evaluate(() => {
+            const r = document.querySelector("[data-field=counts]").getBoundingClientRect();
+            return Math.round(r.height / parseFloat(getComputedStyle(document.querySelector("[data-field=counts]")).lineHeight));
+          });
+          headerReport.push(`${width} ${scheme}, sidebar ${collapsed ? "collapsed" : "open"}: count line on ${rows} row${rows === 1 ? "" : "s"}${problems.length ? `; PROBLEMS: ${problems.join("; ")}` : ""}`);
+          headerProblems += problems.length;
+          if (collapsed) await page.getByRole("button", { name: "Expand the sidebar" }).click();
+          await undo(page);
+        }
+      }
+      await page.setViewportSize({ width: WIDTH, height: HEIGHT });
       // The list's first lines, with the sample names and the long ones, at each width (18 rem below 1280, 23 rem from 1280, one
       // column below 1024), at rest, under the pointer and with the keyboard's focus on each entry.
       for (const width of [700, 960, 1024, 1100, 1279, 1280, 1440]) {
@@ -1496,6 +1555,8 @@ async function main() {
     console.log(unreachableAll.length === 0 ? "Attention: every control of the box reachable at every size, and nothing jumps." : `Attention problems:\n${unreachableAll.join("\n")}`);
     console.log(`Attention: ${shortened} picks made the page shorter, the window standing at its new end.`);
     console.log(`Attention's list, first lines:\n${lineReport.join("\n")}`);
+    console.log(`Attention's header, the count line:\n${headerReport.join("\n")}`);
+    console.log(headerProblems === 0 ? "Attention's header: the count line never squeezed nor broken, at every width." : `Attention's header: ${headerProblems} problems in the count line.`);
     console.log(lineProblems === 0 ? "Attention's list: every first line whole, on one row, at every width." : `Attention's list: ${lineProblems} problems in the first lines.`);
     console.log(lows.length === 0 ? "Every text meets WCAG AA contrast." : `Texts below WCAG AA contrast:\n${lows.join("\n")}`);
   } finally {

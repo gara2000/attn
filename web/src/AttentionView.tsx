@@ -57,6 +57,27 @@ function KindIcon({ look, className = "size-4" }: { look: Look; className?: stri
   return <Icon aria-hidden="true" strokeWidth={2.25} className={`shrink-0 ${tone} ${className}`} />;
 }
 
+/**
+ * A task's id in a list entry's first line: when the line is short of room, the project's name is cut with an ellipsis and the
+ * task's number stays whole ("ui-improv…#326"), the whole id in the title. Read out once, as one word ("ui-improvement#326"),
+ * from a visually hidden copy: the two parts drawn are hidden from screen readers, which would read them apart.
+ */
+function TaskId({ project, id }: { project: string; id: number }) {
+  return (
+    <span className="task-id flex min-w-0" title={`${project}#${id}`}>
+      <span className="sr-only">
+        {project}#{id}
+      </span>
+      <span aria-hidden="true" className="truncate">
+        {project}
+      </span>
+      <span aria-hidden="true" className="shrink-0">
+        #{id}
+      </span>
+    </span>
+  );
+}
+
 /** What an entry carries, as chips: its decisions, its docs by title (newest first), its pull requests, its files. */
 function Carries({ w }: { w: WaitingSummary }) {
   const ask = w.label === null ? null : w;
@@ -160,10 +181,24 @@ function Header({ asks, kind, onKind }: { asks: readonly WaitingSummary[]; kind:
   if (count("paused") > 0) parts.push(`${count("paused")} paused`);
   return (
     <div className="mb-5 flex flex-wrap items-end gap-4">
-      <div className="min-w-0 flex-1">
+      {/* The title and its count line take the width they need: when the filter does not fit beside them, it goes to a row of its own. */}
+      <div className="min-w-0 grow">
         <h1 className="text-2xl font-semibold tracking-tight text-ink-strong">Attention</h1>
         <p data-field="counts" className="mt-0.5 text-sm text-ink-muted">
-          {asks.length === 0 ? "Asks, plans and hand-backs from every project" : `${asks.length} waiting for you: ${parts.join(", ")}`}
+          {asks.length === 0 ? (
+            "Asks, plans and hand-backs from every project"
+          ) : (
+            <>
+              {asks.length} waiting for you:{" "}
+              {/* each part kept whole on its row: "1 hand-back" never broken at its hyphen */}
+              {parts.map((part, i) => (
+                <span key={part} className="whitespace-nowrap">
+                  {part}
+                  {i < parts.length - 1 && ","}
+                </span>
+              )).flatMap((el, i) => (i === 0 ? [el] : [" ", el]))}
+            </>
+          )}
         </p>
       </div>
       {asks.length > 0 && (
@@ -292,21 +327,16 @@ function Inbox({ asks, now, wanted, set }: { asks: readonly WaitingSummary[]; no
                 }`}
               >
                 {/* One line, whatever the list's width: the kind, the priority and the age keep their width and never break; the
-                    id alone gives way, cut with an ellipsis, its whole text in its title. */}
-                <span data-field="first-line" className="flex items-center gap-2 text-xs whitespace-nowrap text-ink-muted">
+                    id alone gives way, its project's name cut with an ellipsis and the task's number kept whole, its whole text in
+                    its title. */}
+                <span data-field="first-line" className="flex items-center gap-2 text-xs whitespace-nowrap text-ink-muted [&>[data-field=priority]]:shrink-0">
                   <KindIcon look={l} className="size-3.5" />
                   {/* a paused entry has no kind: no `ask-kind` field */}
                   <span {...(item.label !== null && { "data-field": "ask-kind", title: KIND_TITLE[item.kind] })} className="shrink-0 font-medium text-ink">
                     {LOOK[l].name}
                   </span>
-                  <span className="task-id min-w-0 truncate" title={`${item.project}#${item.taskId}`}>
-                    {item.project}#{item.taskId}
-                  </span>
-                  {item.priority !== DEFAULT_PRIORITY && (
-                    <span className="shrink-0">
-                      <PriorityMark priority={item.priority} />
-                    </span>
-                  )}
+                  <TaskId project={item.project} id={item.taskId} />
+                  {item.priority !== DEFAULT_PRIORITY && <PriorityMark priority={item.priority} />}
                   <span className="flex-1" />
                   <time
                     className="shrink-0 whitespace-nowrap tabular-nums"

@@ -345,9 +345,13 @@ describe("the Attention screen", () => {
     // The list names each ask's task, its title, its age and two lines of its question, as plain text.
     expect(listed.querySelector("[data-field=title]")?.textContent).toBe("Drinks");
     expect(listed.textContent).toContain("demo#3");
-    // The id may be cut with an ellipsis in a narrow list: its whole text stays in its title, on one line with the kind and the age.
+    // In a narrow list the project's name may be cut with an ellipsis, the number kept whole: the whole id stays in its title, read out
+    // once as one word, the two parts drawn hidden from screen readers; on one line with the kind and the age.
     const firstLine = listed.querySelector<HTMLElement>("[data-field=first-line]")!;
-    expect(firstLine.querySelector("[title='demo#3']")?.textContent).toBe("demo#3");
+    const id = firstLine.querySelector<HTMLElement>("[title='demo#3']")!;
+    expect(id.querySelector(".sr-only")?.textContent).toBe("demo#3");
+    expect([...id.querySelectorAll("[aria-hidden=true]")].map((p) => p.textContent)).toEqual(["demo", "#3"]);
+    expect(within(listed).getByRole("button").textContent).toContain("demo#3");
     expect(firstLine.querySelector("time")?.textContent).toBe("5 min");
     expect(listed.querySelector("time")?.textContent).toBe("5 min");
     expect(listed.textContent).toContain("Tea or coffee?");
