@@ -316,7 +316,7 @@ describe("the Attention screen", () => {
     expect(within(second).getByRole("link", { name: "default#7" })).toBeTruthy();
     expect([...second.querySelectorAll(".markdown li")].map((li) => li.textContent)).toEqual(["cats", "dogs"]);
     for (const li of [first, second]) {
-      expect(within(li).getAllByRole("button").map((b) => b.textContent)).toEqual(["Send", "Approve", "Close task"]);
+      expect(within(li).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close task", "Approve", "Send"]);
     }
   });
 
@@ -350,7 +350,7 @@ describe("the Attention screen", () => {
     expect(within(entry).getByText("Paused by you")).toBeTruthy();
     expect(entry.querySelector("time")?.textContent).toBe("paused 3 min ago");
     expect(entry.querySelector("[data-field=ask-kind]")).toBeNull();
-    expect(within(entry).getAllByRole("button").map((b) => b.textContent)).toEqual(["Send", "Close task"]);
+    expect(within(entry).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close task", "Send"]);
     expect(entry.querySelector("[data-field=hint]")?.textContent).toBe("Resumes the paused agent");
     // Counted with what waits, and under no kind.
     expect(document.title).toBe("(2) Attn");
@@ -769,15 +769,19 @@ describe("an ask with decisions", () => {
     expect(within(item("3-1")).getAllByRole("radio").filter((r) => (r as HTMLInputElement).checked)).toEqual([]);
     // The box below is a comment; Approve gives way to the choices.
     expect(within(item("3-1")).getByRole("textbox", { name: "Your comment on ask 3-1" }).getAttribute("placeholder")).toBe("Comment (optional)");
-    expect(within(item("3-1")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Send", "Accept all recommended", "Close task"]);
+    expect(within(item("3-1")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close task", "Accept all recommended"]);
   });
 
   it("enables Send once every decision has a choice, and sends the picks with the ask's label for the daemon to compose", async () => {
     asks = [ask(3, { decisions: DECISIONS })];
     await ready();
-    expect(button("3-1", "Send").disabled).toBe(true);
+    // Nothing chosen or typed: no Send, which could send nothing; Accept all recommended is the primary.
+    expect(within(item("3-1")).queryByRole("button", { name: "Send" })).toBeNull();
+    expect(button("3-1", "Accept all recommended").classList.contains("btn-primary")).toBe(true);
     fireEvent.click(radio("3-1", 1, "A new nudge concept"));
     expect(button("3-1", "Send").disabled).toBe(true);
+    expect(button("3-1", "Send").classList.contains("btn-primary")).toBe(true);
+    expect(button("3-1", "Accept all recommended").classList.contains("btn-primary")).toBe(false);
     // Cmd+Enter follows Send: nothing goes while a decision is open and the comment empty.
     fireEvent.keyDown(within(item("3-1")).getByRole("textbox"), { key: "Enter", metaKey: true });
     expect(posts).toEqual([]);
@@ -790,6 +794,21 @@ describe("an ask with decisions", () => {
     press("3-1", "Send");
     expect(await screen.findByText("Nothing is waiting for you.")).toBeTruthy();
     expect(posts).toEqual([{ path: "/api/tasks/3/messages", contentType: "application/json", body: { picks: [2, 1], ask: "3-1" } }]);
+  });
+
+  it("gives the primary back to Accept all recommended, with no Send, once the last choice is taken back", async () => {
+    asks = [ask(3, { decisions: DECISIONS })];
+    await ready();
+    fireEvent.click(radio("3-1", 2, "Never"));
+    expect(within(item("3-1")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close task", "Accept all recommended", "Send"]);
+    expect(item("3-1").querySelector("[data-field=chosen]")?.textContent).toBe("1 of 2 chosen");
+    fireEvent.click(radio("3-1", 2, "Never"));
+    expect(within(item("3-1")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close task", "Accept all recommended"]);
+    expect(button("3-1", "Accept all recommended").classList.contains("btn-primary")).toBe(true);
+    expect(item("3-1").querySelector("[data-field=chosen]")?.textContent).toBe("0 of 2 chosen");
+    // Cmd+Enter sends only what Send would: nothing, never the recommendation.
+    fireEvent.keyDown(within(item("3-1")).getByRole("textbox"), { key: "Enter", metaKey: true });
+    expect(posts).toEqual([]);
   });
 
   it("sends the choices and the comment with Cmd+Enter", async () => {
@@ -816,7 +835,7 @@ describe("an ask with decisions", () => {
   it("does not offer Accept all recommended when a decision recommends none", async () => {
     asks = [ask(3, { decisions: [DECISIONS[0]!, { ...DECISIONS[1]!, recommended: undefined }] })];
     await ready();
-    expect(within(item("3-1")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Send", "Close task"]);
+    expect(within(item("3-1")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close task", "Send"]);
   });
 
   it("accepts free text alone, as a plain answer", async () => {

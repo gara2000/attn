@@ -145,6 +145,12 @@ const RUNS = [
   { sleepMs: 3_600_000 },
 ];
 
+// Two decisions, each recommending an option, put on an ask in the browser for the message box's pictures.
+const DECIDE = [
+  { title: "Sound on a new ask", options: [{ label: "None", detail: "The system's banner only" }, { label: "The system's default sound" }], recommended: 1 },
+  { title: "Hand-backs notify", options: [{ label: "Yes, like a question" }, { label: "No, they wait on the page", detail: "Fewer interruptions; you see them on Attention" }], recommended: 1 },
+];
+
 const LONG = [
   "Give the page a theme in light and dark, following the system's setting.",
   "",
@@ -649,6 +655,15 @@ async function main() {
       ["projects-820", "/projects", undefined, undefined, 820],
       ["projects-700", "/projects", undefined, undefined, 700],
     ];
+    // The open ask of a task changed in the browser (its decisions, its kind, its text), then `act`, for the message box's states.
+    const asked = (id, fields, act) => async (page) => {
+      const undo = await changed(id, (t) => {
+        const open = t.conversation.find((m) => m.kind === "question" && m.status === "waiting");
+        if (open !== undefined) Object.assign(open, fields);
+      })(page);
+      await act?.(page);
+      return undo;
+    };
     const screens = [
       ["board", "/"],
       ["board-marks", "/", marks],
@@ -774,6 +789,52 @@ async function main() {
         t.lead = { id: plan, project: "attn" };
         t.withLead = { id: plan, project: "attn" };
       })],
+      // The message box: one primary that follows the answer, in each state of its footer.
+      // A question with two decisions, every one recommending an option, nothing chosen: Accept all recommended is the primary.
+      ["task-box", `/tasks/${question}`, asked(question, { decisions: DECIDE })],
+      // One option chosen: Send is the primary, disabled until every decision has a choice; Accept all recommended beside it.
+      ["task-box-chosen", `/tasks/${question}`, asked(question, { decisions: DECIDE }, (p) => p.getByText("No, they wait on the page").click())],
+      // A decision without a recommendation: no Accept all recommended, Send the primary.
+      ["task-box-no-recommended", `/tasks/${question}`, asked(question, { decisions: [DECIDE[0], { ...DECIDE[1], recommended: undefined }] })],
+      // A plain question, nothing typed: Send the primary and disabled, Approve beside it.
+      ["task-question", `/tasks/${question}`],
+      ["task-box-typed", `/tasks/${question}`, (p) => p.locator("form[data-situation] textarea").fill("Take 4748, and say so in the daemon's log.")],
+      // A plan without decisions: Approve the primary, no Send until something is typed.
+      ["task-box-plan", `/tasks/${question}`, asked(question, { askKind: "plan", text: "Plan: take the first free port from 4748, and say which in the daemon's log." })],
+      // A hand-back with text typed: Send the primary, Approve beside it.
+      ["task-box-handback-typed", `/tasks/${question}`, asked(question, { askKind: "handback", text: "Done: the dev server takes the first free port from 4748." },
+        (p) => p.locator("form[data-situation] textarea").fill("One more thing first."))],
+      // Files picked, one refused: chips with their ×, the refusal under the text.
+      ["task-box-files", `/tasks/${question}`, async (p) => {
+        await p.locator("form[data-situation] textarea").fill("Here is what I see.");
+        await p.locator("form[data-situation] input[type=file]").setInputFiles([
+          { name: "ocelot.png", mimeType: "image/png", buffer: readFileSync(join(ROOT, "scripts", "fixtures", "ocelot.png")) },
+          { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("plain text, not a picture") },
+        ]);
+      }],
+      // Close task's confirmation: Cancel, focused first, then Close as Done.
+      ["task-box-close", `/tasks/${question}`, (p) => p.locator("form[data-situation]").getByRole("button", { name: "Close task" }).click()],
+      // Busy: Approve pressed on a plan, its request held in the browser, every control disabled; the request is aborted
+      // after the picture, so that it never reaches the daemon and the ask stays open for the next screens.
+      ["task-box-busy", `/tasks/${question}`, async (p) => {
+        const undo = await asked(question, { askKind: "plan", text: "Plan: take the first free port from 4748." })(p);
+        let held;
+        await p.route((u) => u.pathname === `/api/tasks/${question}/messages`, (route) => void (held = route));
+        await p.locator("form[data-situation]").getByRole("button", { name: "Approve" }).click();
+        await p.waitForTimeout(300);
+        return async (after) => {
+          await held?.abort().catch(() => {});
+          await undo(after);
+        };
+      }],
+      // The agent at work, text typed: Pause at the left; Attach files, Send now and Send at the right.
+      ["task-box-working", `/tasks/${doing}`, (p) => p.locator("form[data-situation] textarea").fill("Also log the reconnects.")],
+      // Being paused: "Pausing…" at the left, Send alone.
+      ["task-box-pausing", `/tasks/${doing}`, changed(doing, (t) => {
+        t.situation = "pausing";
+      })],
+      // Today's Attention with an option chosen under the plan: Send takes over from Accept all recommended.
+      ["attention-chosen", "/attention", (p) => p.getByText("Roomy").click()],
       ["docs", "/docs"],
       ["doc", `/docs/${docId}`],
       ["doc-new", "/docs/new"],
@@ -837,6 +898,8 @@ async function main() {
         // "tall": the window made tall enough that the left column, which scrolls by itself when taller than the window, shows whole.
         if (size === "tall") await page.setViewportSize({ width: width ?? WIDTH, height: TALL });
         const undo = act === undefined ? undefined : await act(page);
+        // What the action changed settles first (a button's colours change with a short transition).
+        if (act !== undefined) await page.waitForTimeout(250);
         await page.screenshot({ path: join(OUT, `${name}-${scheme}.png`), fullPage: size !== "window" });
         if (size === "tall") await page.setViewportSize({ width: width ?? WIDTH, height: HEIGHT });
         const measures = MEASURED.some((prefix) => name.startsWith(prefix));
@@ -933,6 +996,11 @@ async function main() {
         ["task-held", `/tasks/${held}`, async () => {}],
         ["task-lead", `/tasks/${plan}`, async () => leadTask(page)],
         ["task-description", `/tasks/${plan}`, async () => page.getByRole("button", { name: /^Description/ }).click()],
+        // The message box's footers: a plain question typed, decisions with one chosen, a plan, the close confirmation.
+        ["task-box-typed", `/tasks/${question}`, async () => page.locator("form[data-situation] textarea").fill("Take 4748.")],
+        ["task-box-chosen", `/tasks/${question}`, async () => asked(question, { decisions: DECIDE }, (p) => p.getByText("No, they wait on the page").click())(page)],
+        ["task-box-plan", `/tasks/${question}`, async () => asked(question, { askKind: "plan" })(page)],
+        ["task-box-close", `/tasks/${question}`, async () => page.locator("form[data-situation]").getByRole("button", { name: "Close task" }).click()],
       ]) {
         await page.goto(base + path);
         await page.waitForLoadState("networkidle").catch(() => {});

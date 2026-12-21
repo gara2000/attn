@@ -3150,54 +3150,74 @@ export function tellTask(
   db: DatabaseSync,
   taskId: number,
   message: string | PickedAnswer,
-  options: { now?: boolean; attachments?: readonly AttachmentInput[] } = {},
+  options: { now?: boolean; attachments?: readonly AttachmentInput[]; ask?: string } = {},
 ): TellResult {
   // Checked before anything is written: a refused file refuses the whole message.
   const files = checkAttachments(options.attachments ?? []);
   const written: string[] = [];
   db.exec("BEGIN IMMEDIATE");
   try {
-    const task = getTask(db, taskId);
-    const { situation, ask } = situationWithAsk(db, task);
-    if (situation === "closed") throw new TaskIsClosedError(task);
-    if (typeof message !== "string" && message.ask !== undefined && (ask === undefined || askLabel(ask) !== message.ask)) {
-      throw new AskNotWaitingError(message.ask);
-    }
-    if (typeof message !== "string" && ask === undefined) {
-      throw new PicksError(`${task.project}#${task.id} is not waiting on a question, so there is nothing to pick.`);
-    }
-    const body =
-      typeof message === "string" ? message.trim() : composeAnswer(ask!.decisions, message.picks, message.comment);
-    if (body === "") throw files.length > 0 ? new AttachmentError(ATTACHMENT_NEEDS_TEXT) : new EmptyMessageError();
-    let result: Told;
-    let entry: number;
-    if (ask !== undefined) {
-      // A slice's lead is told of the developer's own answer at its next wake.
-      storeAnswer(db, { id: ask.id, task_id: ask.taskId, seq: ask.seq }, body, { tellLead: true });
-      entry = (db.prepare("SELECT id FROM messages WHERE answers = ?").get(ask.id) as { id: number }).id;
-      result = { outcome: "answered", task: getTask(db, taskId), label: askLabel(ask), answer: body };
-    } else if (situation === "paused") {
-      entry = Number(db.prepare("INSERT INTO messages (task_id, kind, body, resumes) VALUES (?, 'developer', ?, 1)").run(taskId, body).lastInsertRowid);
-      db.prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ?`).run(taskId);
-      result = { outcome: "resumed", task: getTask(db, taskId) };
-    } else {
-      const running = situation === "working" || situation === "pausing";
-      const urgent = running && options.now === true;
-      entry = Number(
-        db.prepare("INSERT INTO messages (task_id, kind, body, urgent) VALUES (?, 'developer', ?, ?)").run(taskId, body, urgent ? 1 : 0).lastInsertRowid,
-      );
-      result = { outcome: "kept", task, running, urgent };
-    }
-    storeAttachments(db, entry, files, written);
-    // Whatever the message is, the agent may push because of it: what was approved may not be what merges.
-    const withdrawn = withdrawApprovals(db, taskId, undefined, ": you sent a message");
+    const told = tellTaskWithin(db, taskId, message, options, files, written);
     db.exec("COMMIT");
-    return { ...result, withdrawn };
+    return told;
   } catch (err) {
     db.exec("ROLLBACK");
     removeWritten(written);
     throw err;
   }
+}
+
+/**
+ * What `tellTask` does inside a transaction the caller holds (`BEGIN IMMEDIATE`, committed or
+ * rolled back by it): all its rules, none copied, returning what `tellTask` returns. The phone
+ * answers inside the transaction that records its update (src/core/phone-answers.ts), which the
+ * transaction of `tellTask` itself cannot join. Nothing else calls it; `files` are what
+ * `checkAttachments` gave, `written` collects the paths written, for the caller to remove on a rollback.
+ * With `options.ask`, a text is refused (AskNotWaitingError) unless that question is the one waiting, as picks are.
+ */
+export function tellTaskWithin(
+  db: DatabaseSync,
+  taskId: number,
+  message: string | PickedAnswer,
+  options: { now?: boolean; ask?: string },
+  files: readonly CheckedAttachment[] = [],
+  written: string[] = [],
+): TellResult {
+  const task = getTask(db, taskId);
+  const { situation, ask } = situationWithAsk(db, task);
+  if (situation === "closed") throw new TaskIsClosedError(task);
+  const named = typeof message === "string" ? options.ask : message.ask;
+  if (named !== undefined && (ask === undefined || askLabel(ask) !== named)) {
+    throw new AskNotWaitingError(named);
+  }
+  if (typeof message !== "string" && ask === undefined) {
+    throw new PicksError(`${task.project}#${task.id} is not waiting on a question, so there is nothing to pick.`);
+  }
+  const body = typeof message === "string" ? message.trim() : composeAnswer(ask!.decisions, message.picks, message.comment);
+  if (body === "") throw files.length > 0 ? new AttachmentError(ATTACHMENT_NEEDS_TEXT) : new EmptyMessageError();
+  let result: Told;
+  let entry: number;
+  if (ask !== undefined) {
+    // A slice's lead is told of the developer's own answer at its next wake.
+    storeAnswer(db, { id: ask.id, task_id: ask.taskId, seq: ask.seq }, body, { tellLead: true });
+    entry = (db.prepare("SELECT id FROM messages WHERE answers = ?").get(ask.id) as { id: number }).id;
+    result = { outcome: "answered", task: getTask(db, taskId), label: askLabel(ask), answer: body };
+  } else if (situation === "paused") {
+    entry = Number(db.prepare("INSERT INTO messages (task_id, kind, body, resumes) VALUES (?, 'developer', ?, 1)").run(taskId, body).lastInsertRowid);
+    db.prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ?`).run(taskId);
+    result = { outcome: "resumed", task: getTask(db, taskId) };
+  } else {
+    const running = situation === "working" || situation === "pausing";
+    const urgent = running && options.now === true;
+    entry = Number(
+      db.prepare("INSERT INTO messages (task_id, kind, body, urgent) VALUES (?, 'developer', ?, ?)").run(taskId, body, urgent ? 1 : 0).lastInsertRowid,
+    );
+    result = { outcome: "kept", task, running, urgent };
+  }
+  storeAttachments(db, entry, files, written);
+  // Whatever the message is, the agent may push because of it: what was approved may not be what merges.
+  const withdrawn = withdrawApprovals(db, taskId, undefined, ": you sent a message");
+  return { ...result, withdrawn };
 }
 
 // The rows are gone with the transaction: so are the files written for them.

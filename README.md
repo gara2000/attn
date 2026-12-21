@@ -555,6 +555,7 @@ It keeps itself up to date: a task created or changed from the command line, or 
 A mark at the foot of the sidebar says whether the page is connected; when the daemon stops it says the connection is lost, and it recovers by itself once the daemon is back.
 Under the screens, the sidebar lists **Projects**: **All projects** and each project, with how many asks and paused tasks wait in it; picking one opens the board on it, keeping the board's other filters, and the one the board shows is highlighted.
 The button at the foot of the sidebar collapses it to its icons, each naming itself on hover, and expands it again; the browser keeps the choice across reloads.
+Collapsed, a project with asks waiting shows their count in a small badge on its letter.
 After an upgrade an open page reloads itself.
 
 - `ATTN_PORT=<port>` (set where you run `attn start`) serves the page on another port.
@@ -722,6 +723,12 @@ Its hint says what sending will do, from the task's situation as the daemon read
 | Backlog, Ready, Failed, or being paused | Kept until the agent next runs |
 
 **Send** (or Cmd+Enter, Ctrl+Enter) sends it.
+The box has one primary button, filled, at its right end, and every button of its footer has an icon.
+While nothing is typed and nothing chosen, the answer that needs no typing is the primary: **Accept all recommended** when every decision of the ask recommends an option, else **Approve** on a plan or a hand-back; **Send** is not shown then, as it would send nothing.
+As soon as you type or choose an option, **Send** is the primary (enabled once it can send) and that quick answer stays beside it.
+On a plain question, and in every other case (paused, at work, not running, a lead waiting for its slices), **Send** is the primary, disabled until you type, with **Approve** beside it on a question.
+Cmd+Enter sends only what Send would: it never approves and never accepts the recommendation.
+**Close task** is at the box's left, in red, with **Pause** beside it while the agent works; at its right come **Attach files**, **Send now** while the agent works, the quick answer, and the primary last.
 While the agent works, two more buttons, neither asking for confirmation: **Send now**, which is `attn task tell --now` (the agent's action is stopped and it gets your message at once; the task stays Doing), and **Pause**, which is `attn task pause` (the box says "Pausing…" until the agent has stopped, then "Paused by you" appears and the task waits under Attention).
 With a question open, the task's docs are named above the box, in the panel, as links ("Docs: Plan · Findings"; nothing when it has none), each opening the doc in the viewer over the page, and what you typed in the box is still there when you close it.
 With a question open, **Approve** and **Close task** are there, and the question's decisions, as on the Attention screen (below); a paused task has **Close task** too.
@@ -730,6 +737,7 @@ A Done or Dropped task shows its conversation and no box.
 
 **Attach files**, beside Send, picks pictures (PNG, JPEG, GIF, WebP) and PDFs to go with what you type, in the message box of the task page and of the Attention screen.
 The files picked are listed by name under the text, each with × to remove it, until you send.
+Each is a small chip with its size.
 You can also paste a picture from the clipboard into the box (a screenshot, then Cmd+V; it is named `Pasted picture 1.png` and so on) or drop files on it; pasting text still pastes text.
 A paste that holds text pastes the text only, a picture beside it left out.
 A pasted file keeps its own name; a picture with none (or the browser's `image.png`) is named `Pasted picture 1.png`, counting again from 1 for each message.
@@ -772,8 +780,10 @@ Under each ask:
 - The message box, saying "Answers the question above", and **Send**: what `attn task tell` does, sending your text to the task.
   Waiting on this ask, the task takes it as the answer: it goes back to Ready and the daemon resumes its agent with your text.
   (If the ask was answered elsewhere meanwhile, your text is kept for the agent's next run instead.)
-- **Approve** sends the answer `Approved.` without typing it.
+- **Approve** sends the answer `Approved.` without typing it (its tooltip says so).
+  On a plan or a hand-back it is the primary until you type; on a plain question it is beside **Send**.
 - **Close task** closes the task as Done, as `attn task close` does, after you confirm (**Close as Done**, or **Cancel**).
+  The confirmation shows **Cancel** first, with the focus on it, then **Close as Done**; Escape cancels too, and the focus goes back to Close task.
   The ask stays unanswered and the agent is not resumed.
 - On a hand-back, each open pull request of the task not yet approved is shown (`acme/fruit#8`, a link) with **Approve PR at abc1234**: what `attn task approve --pr 8` does, the same as the button on the task page (see Approving a pull request, below).
   Once every open pull request of the task is approved it waits to merge, not for you, and leaves the queue.
@@ -785,6 +795,8 @@ When the ask carries decisions, they come first in that box, and you answer by c
   Nothing is chosen until you choose, and clicking a chosen option again takes the choice back.
 - The text box below is an optional comment.
 - **Send** works once every decision has a choice, or once the comment has text.
+  When every decision recommends an option, it shows only once you choose an option or type, **Accept all recommended** being the primary until then.
+  A counter beside the hint says how many decisions have a choice (`1 of 2 chosen`).
   Words alone are a plain answer, so the options never trap you.
   Some choices beside a comment send those choices and the comment, which speaks for the decisions you left open.
 - **Accept all recommended** sends every recommended option in one click, with the comment if you wrote one.
@@ -1251,7 +1263,7 @@ Tested with Chrome and Chromium; other browsers may differ.
 ### Your phone, through Telegram
 
 attn can reach your phone through a Telegram bot of your own (ADR 0017).
-Each ask that waits for you arrives on the phone at once, whole, beside today's notification; answering from the phone comes next.
+Each ask that waits for you arrives on the phone at once, whole, beside today's notification, and you answer it there with text or, for a plan or a hand-back, a button.
 
 What passes through Telegram: the bot's chat is a cloud chat, encrypted between each device and Telegram's servers and stored on them, readable by Telegram, not end-to-end encrypted.
 The whole text of each ask sent, its choices, the names of its task and project, the titles of its docs and the text of each doc you read on the phone pass through and are stored on Telegram's servers, as do your answers and the pairing code.
@@ -1283,11 +1295,39 @@ What arrives on the phone:
 - An ask that is with its task's lead is not sent, nor is a lead's own waiting; one the lead passes on is sent, saying so and giving the lead's recommendation.
 - Asks already open when you pair are not sent by themselves: `/asks` sends them.
 - An ask answered at the desk (the page or the CLI), taken back by its lead or no longer waiting for you is marked so on the phone and its buttons removed; the answer's text is not sent.
-- `/asks` sends the open asks again, the older copies marked `↓ Sent again below.`, or says `No ask waits for you.`; `/help`, `/start`, any other command and any other text from the paired chat get the help text.
+- `/asks` sends the open asks again, the older copies marked `↓ Sent again below.`, or says `No ask waits for you.`; `/help`, `/start` and any other bot command from the paired chat get the help text.
 - `attn config set phone.asks off` stops it for everything, `--project <name>` for that project alone; `attn phone status` says when it is off.
   Only `phone.asks` governs the phone: with `notify.enabled` off or `ask` out of `notify.events` the ask still arrives there, and `notify.command` runs as before.
 - Telegram unreachable never delays a task or its other notifications: the ask is sent once Telegram answers again, if it still waits for you.
   An ask is sent once; only if the daemon is killed between Telegram's answer to one message and attn's record of it can that one message arrive twice.
+
+How to answer, from the paired chat:
+
+- Reply to an ask's message (any part of a long one) with text: it answers that ask, as typing the answer on the page does, and its agent resumes.
+  The bot confirms (`Sent to attn#312. Its agent resumes.`) and the ask's message is marked `✔️ Answered from this phone.`
+  A reply that is only a bot command (`/asks`) is that command; any other reply, one that begins with `/` included, is an answer.
+- Tap **✅ Approve** under a plan or a hand-back: it sends `Approved.`, as the page's Approve does.
+  It does not approve a pull request to merge.
+- Write a text that replies to nothing: with exactly one ask sent to the phone and waiting, it answers that ask (`Sent to attn#312 (the only ask open).`); with several, the bot keeps your text for 10 minutes and offers a button per ask, and a tap sends it there; with none, it says `No ask waits for you.`
+  Only the latest text is kept, and a button belongs to the text it was offered for.
+- An ask already answered (at the desk, or from the phone), taken back by its lead, or whose task is closed refuses the answer and says why; nothing reaches the task.
+- An answer sent while the daemon was stopped is read when it starts again, if Telegram still holds it (24 hours) and the ask still waits.
+- A photo, a file or a voice message is refused: `Only text answers an ask here: files stay on the Mac.`
+- An ask with decisions shows a button per option, `1.1 <label>`, one row per decision; it has no Approve, as on the page.
+  With one decision, a tap on an option answers at once.
+  With several, a tap picks an option (a second tap on it unpicks it), the message shows `Picked: 1 → <label> · 2 → none yet` and the picked button `● 1.1 <label>`, and nothing reaches the task until you tap **📨 Send**.
+  Send with no option picked is refused with the page's own words; a decision left unpicked is allowed only with a comment.
+- **💬 Add a comment** opens a reply to the bot's prompt (`Your comment for attn#323 (sent with the picks when you tap Send):`); your reply is kept, shown on the ask's message as `Comment: …`, and sent with the picks (with a single decision, add it before tapping the option).
+  A new comment replaces the earlier one.
+- **★ All recommended**, shown when every decision recommends an option, sends the recommended ones at once, with the comment if you added one.
+- The task receives the same text the page composes for the same picks and comment.
+- What you picked and your comment are kept by attn until you send them, across a restart of the daemon.
+- A reply to the ask's message while picks or a comment are staged answers it in words, and what was staged is dropped: the bot says `Answered in words: the picks were not sent.` (or that the comment was not sent).
+- A tap on an option of an ask already answered, taken back by its lead or whose task is closed is refused, saying why.
+- A 6-digit text is a pairing attempt while a code is pending, unless it replies to an ask's message.
+  A reply to a comment prompt is that comment, 6 digits or a text beginning with `/` included; only a reply that is one bot command alone stays the command, and one to the prompt of an ask that no longer waits is refused.
+- If the daemon stops right after taking an answer, the ask's message may keep its buttons (Approve, or its options); a tap on one is refused as already answered.
+- If the daemon stops right after a tap on an option, the message is shown again with what is picked when it starts.
 
 Only the paired chat is listened to: any other chat gets no answer to anything, the right code while it is pending apart, and a group never pairs.
 With no token kept, the daemon makes no call to Telegram at all.

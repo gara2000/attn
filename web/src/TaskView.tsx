@@ -486,7 +486,7 @@ function WhatWaits({ task, now, draft }: { task: TaskDetail; now: number; draft:
           <MessageBox
             task={task}
             situation="question"
-            question={question}
+            question={{ label: question.label, decisions: question.decisions, kind: question.askKind }}
             where="above"
             draft={draft}
             hint="Resumes the lead with your message"
@@ -533,7 +533,7 @@ function WhatWaits({ task, now, draft }: { task: TaskDetail; now: number; draft:
           <MessageBox
             task={task}
             situation="question"
-            question={question}
+            question={{ label: question.label, decisions: question.decisions, kind: question.askKind }}
             where="above"
             draft={draft}
             withdraws={approvedNames(task)}

@@ -78,7 +78,7 @@ describe("the phone and a lead's slice, with the daemon", () => {
     await until(() => lines.some((l) => l.includes("Task 2: passed on to the developer by its lead (ask 2-1)")), "the lead to pass it on");
     await until(() => fake.sent.length === 1, "the passed-on ask on the phone");
     expect(fake.sent[0].text).toBe(
-      "<b>📋 Plan to approve, passed on by its lead default#1 · default#2 Add a tag</b>\nIts lead recommends: Approve; it is small.\n\nThe plan adds a table.",
+      "<b>📋 Plan to approve, passed on by its lead default#1 · default#2 Add a tag</b>\nIts lead recommends: Approve; it is small.\n\nThe plan adds a table.\n\nApprove, or reply to this message to answer.",
     );
     // Once: the lead's later runs and the store's changes send it no more.
     await new Promise((r) => setTimeout(r, 700));

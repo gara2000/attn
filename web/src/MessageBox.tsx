@@ -1,14 +1,16 @@
-import { useId, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
+import { useEffect, useId, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { APPROVED } from "../../src/core/approval.js";
+import { Check, CheckCheck, Paperclip, Pause, SendHorizontal, X, Zap } from "lucide-react";
 import { ATTACHMENT_KINDS, MAX_ATTACHMENTS, attachmentRefusal, sizeText, tooManyAttachments } from "../../src/core/attachments.js";
 import { closeTask, pauseTask, pickAnswer, tellTask, type AskKind, type Decision, type Situation } from "./api.js";
 
-/** The colours of each ask kind's badge: a question, a plan to approve, finished work to check. */
+/** The colours of each ask kind's badge, on the theme's tokens: a question, a plan to approve (a lead's colours), finished work to check. */
 const KIND_COLOUR: Record<AskKind, string> = {
-  question: "bg-slate-100 text-slate-700",
-  plan: "bg-violet-100 text-violet-800",
-  handback: "bg-emerald-100 text-emerald-800",
-  waiting: "bg-slate-100 text-slate-500",
+  question: "bg-sunken text-ink-muted",
+  plan: "bg-lead-soft text-lead-ink",
+  handback: "bg-ok-soft text-ok-ink",
+  waiting: "bg-sunken text-ink-muted",
 };
 
 const KIND_TITLE: Record<AskKind, string> = {
@@ -21,14 +23,11 @@ const KIND_TITLE: Record<AskKind, string> = {
 /** What an ask wants from the developer, as a small label next to it, like the triage badge. */
 export function AskKindBadge({ kind }: { kind: AskKind }) {
   return (
-    <span data-field="ask-kind" title={KIND_TITLE[kind]} className={`rounded px-1.5 py-0.5 text-xs font-medium ${KIND_COLOUR[kind]}`}>
+    <span data-field="ask-kind" title={KIND_TITLE[kind]} className={`badge ${KIND_COLOUR[kind]}`}>
       {kind}
     </span>
   );
 }
-
-/** The answer the Approve button sends. */
-export const APPROVED = "Approved.";
 
 /** What the file picker offers: the kinds an entry can carry (the daemon judges each file by its content all the same). */
 const PICKABLE = ATTACHMENT_KINDS.join(",");
@@ -64,18 +63,18 @@ async function judge(offered: readonly File[], already: number): Promise<{ accep
   return { accepted: fit.slice(0, Math.max(0, MAX_ATTACHMENTS - already)), refused };
 }
 
-/** The files picked to go with the message, each named and removable before it is sent. */
+/** The files picked to go with the message, as chips: each named with its size, and removable before it is sent. */
 function PickedFiles({ files, disabled, onRemove }: { files: readonly File[]; disabled: boolean; onRemove: (i: number) => void }) {
   if (files.length === 0) return null;
   return (
     <ul aria-label="Attachments" className="flex flex-wrap gap-2">
       {files.map((file, i) => (
-        <li key={i} data-attachment={file.name} className="flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-sm">
-          <span className="break-all">{file.name}</span>
-          <span className="text-xs text-slate-500">{sizeText(file.size)}</span>
+        <li key={i} data-attachment={file.name} className="chip chip-plain gap-1.5 py-0.5 text-xs">
+          <span className="break-all text-ink">{file.name}</span>
+          <span className="text-ink-muted">{sizeText(file.size)}</span>
           <button
             type="button"
-            className="ml-1 rounded px-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            className="rounded px-1 text-ink-muted hover:bg-sunken hover:text-ink-strong disabled:opacity-55"
             aria-label={`Remove ${file.name}`}
             title={`Remove ${file.name}`}
             disabled={disabled}
@@ -94,9 +93,9 @@ export const BUTTON = "btn";
 export const PLAIN = BUTTON;
 
 /**
- * One decision of an ask as a group to choose from: its title, then its options with
- * their detail, the recommended one marked. Nothing is chosen until the developer
- * chooses; clicking the chosen option again takes the choice back.
+ * One decision of an ask as a group to choose from: its title, then one line per option,
+ * its detail after its label, the recommended one marked. Nothing is chosen until the
+ * developer chooses; clicking the chosen option again takes the choice back.
  */
 function DecisionGroup({
   ask,
@@ -115,7 +114,7 @@ function DecisionGroup({
 }) {
   return (
     <fieldset data-decision={number} className="flex flex-col gap-1" disabled={disabled}>
-      <legend className="mb-1 text-sm font-semibold">
+      <legend className="mb-1.5 text-sm font-semibold text-ink-strong">
         {number}. {decision.title}
       </legend>
       {decision.options.map((option, i) => {
@@ -124,25 +123,29 @@ function DecisionGroup({
           <label
             key={i}
             data-option={i + 1}
-            className={`flex cursor-pointer items-start gap-2 rounded border px-2 py-1.5 text-sm ${chosen ? "border-sky-700 bg-sky-50" : "border-slate-300 bg-white hover:bg-slate-50"}`}
+            className={`flex cursor-pointer items-start gap-2.5 rounded-(--radius-control) border px-3 py-1.5 text-sm ${chosen ? "border-accent bg-accent-soft" : "border-line bg-surface hover:border-line-strong"}`}
           >
+            {/* Drawn by the page, not the browser (whose ring was 2.8:1 in dark): a ring in ink-faint, filled with the accent when chosen. */}
             <input
               type="radio"
-              className="mt-1"
+              className="mt-0.5 size-4 shrink-0 cursor-pointer appearance-none rounded-full border-[1.5px] border-ink-faint bg-surface checked:border-[5px] checked:border-accent disabled:cursor-not-allowed disabled:opacity-55"
               name={`ask-${ask}-decision-${number}`}
               checked={chosen}
               onChange={() => onPick(i + 1)}
               onClick={() => chosen && onPick(null)}
             />
             <span className="min-w-0 flex-1">
-              <span data-field="label" className="font-medium">{option.label}</span>
+              <span data-field="label" className="font-medium text-ink-strong">{option.label}</span>
+              {/* Spaces between the parts, so that the radio's spoken name keeps them apart ("No Wait on the page"). */}
+              {decision.recommended === i + 1 && " "}
               {decision.recommended === i + 1 && (
-                <span data-recommended className="ml-2 rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-medium text-emerald-800">
+                <span data-recommended className="badge ml-2 bg-ok-soft text-ok-ink">
                   recommended
                 </span>
               )}
+              {option.detail !== undefined && " "}
               {option.detail !== undefined && (
-                <span data-field="detail" className="block whitespace-pre-line text-slate-600">
+                <span data-field="detail" className="ml-2 whitespace-pre-line text-[13px] text-ink-muted">
                   {option.detail}
                 </span>
               )}
@@ -175,7 +178,7 @@ export function Dismissal({ reason }: { reason: string | null }) {
     <p
       data-field="dismissal"
       role="status"
-      className="mb-2 whitespace-pre-wrap break-words rounded border border-red-200 bg-red-50 px-2 py-1 text-sm text-red-900"
+      className="mb-2 whitespace-pre-wrap break-words rounded-(--radius-control) border border-danger/40 bg-danger-soft px-2 py-1 text-sm text-danger-ink"
     >
       <span className="font-semibold">Approval dismissed:</span> {reason}
     </p>
@@ -189,13 +192,20 @@ export function Dismissal({ reason }: { reason: string | null }) {
  * typed stays until it is sent, whatever the task does meanwhile.
  *
  * With a question open: Approve sends "Approved." (what is typed stays), and Close task
- * closes it as Done after confirming. A question with decisions is answered by choosing
- * instead: one group per decision, the text an optional comment. Send takes a choice for
- * every decision, or a comment (alone, it is an answer in words; beside some choices, it
- * speaks for the decisions left without one). Accept all recommended sends every
- * recommended option at once, and is absent when a decision recommends none. The daemon
- * composes the answer's text from the choices; Approve is absent, as it would not say
- * which options are meant.
+ * closes it as Done after confirming (Cancel, or Escape, gives the focus back to Close
+ * task). A question with decisions is answered by choosing instead: one group per
+ * decision, the text an optional comment. Send takes a choice for every decision, or a
+ * comment (alone, it is an answer in words; beside some choices, it speaks for the
+ * decisions left without one). Accept all recommended sends every recommended option at
+ * once, and is absent when a decision recommends none. The daemon composes the answer's
+ * text from the choices; Approve is absent, as it would not say which options are meant.
+ *
+ * One primary that follows the answer: while nothing is typed and nothing chosen, the
+ * answer that needs no typing leads (Accept all recommended, else Approve on a plan or a
+ * hand-back) and Send is not shown, as it could send nothing; as soon as anything is
+ * typed or any option chosen, Send leads and the quick answer stays beside it. On a plain
+ * question, paused, at work, not running, or a lead's `waiting` ask, Send leads, disabled
+ * until something is typed. Cmd+Enter sends only what Send would.
  *
  * Paused: Close task too. With the agent at work: Send now, which cuts in on it, and
  * Pause, neither asking for confirmation.
@@ -216,8 +226,8 @@ export function MessageBox({
 }: {
   task: { id: number; project: string };
   situation: Exclude<Situation, "closed">;
-  /** The question waiting, when the situation is `question`. */
-  question?: { label: string; decisions: readonly Decision[] };
+  /** The question waiting, when the situation is `question`, with its kind (on the task page the ask's `askKind`). */
+  question?: { label: string; decisions: readonly Decision[]; kind: AskKind };
   /** Where the question is shown, from the box. */
   where: "above" | "below";
   /**
@@ -316,6 +326,33 @@ export function MessageBox({
   // Send: a choice for every decision, or words; without decisions, words.
   const sendable = text.trim() !== "" || (choosing && chosen === decisions.length);
 
+  const typed = text.trim() !== "";
+  const allRecommended = choosing && decisions.every((d) => d.recommended !== undefined);
+  const canApprove = situation === "question" && !choosing && approve;
+  // Approve leads only where approving is what is asked: a plan or a hand-back. On a plain question Send leads.
+  const approveLeads = question?.kind === "plan" || question?.kind === "handback";
+  // The one primary: Send once anything is typed or chosen; before that, the answer that needs no typing, where there is one.
+  const primary: "send" | "recommended" | "approve" =
+    typed || chosen > 0 ? "send" : allRecommended ? "recommended" : canApprove && approveLeads ? "approve" : "send";
+  const confirming = closable && confirmingFor !== undefined;
+  // Back from the confirmation by Cancel or Escape, the focus returns to Close task, drawn again in its place.
+  const closeRef = useRef<HTMLButtonElement>(null);
+  // Opening the confirmation puts the focus on Cancel without scrolling the page to it.
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (confirming) cancelRef.current?.focus({ preventScroll: true });
+  }, [confirming]);
+  const refocus = useRef(false);
+  const cancel = () => {
+    refocus.current = true;
+    setConfirmingFor(undefined);
+  };
+  useEffect(() => {
+    if (confirming || !refocus.current) return;
+    refocus.current = false;
+    closeRef.current?.focus();
+  }, [confirming]);
+
   return (
     <form
       aria-label={`Message to ${name}`}
@@ -331,6 +368,7 @@ export function MessageBox({
         if (!busy) void offer([...e.dataTransfer.files]);
       }}
       onSubmit={(e) => {
+        // Send's rule, for Send and for Cmd+Enter alike: never Approve, never the recommendation.
         e.preventDefault();
         if (!sendable || busy) return;
         if (chosen === 0) say(text);
@@ -348,18 +386,25 @@ export function MessageBox({
           onPick={(pick) => setChosenFor({ label: label!, picks: picks.map((p, j) => (j === i ? pick : p)) })}
         />
       ))}
-      <p id={hintId} data-field="hint" className="text-xs text-slate-600">
-        {hint ?? hintFor(situation, where)}
-      </p>
+      <div className="flex items-baseline gap-2">
+        <p id={hintId} data-field="hint" className="text-xs text-ink-muted">
+          {hint ?? hintFor(situation, where)}
+        </p>
+        {choosing && (
+          <span data-field="chosen" className="ml-auto text-xs tabular-nums text-ink-muted">
+            {chosen} of {decisions.length} chosen
+          </span>
+        )}
+      </div>
       {withdraws.length > 0 && (
-        <p data-field="withdraws" className="text-xs text-amber-800">
+        <p data-field="withdraws" className="text-xs text-warn-ink">
           Sending withdraws your approval of {withdraws.join(", ")}: the agent may push.
         </p>
       )}
       <textarea
         aria-label={choosing ? `Your comment on ask ${label}` : `Your message to ${name}`}
         aria-describedby={hintId}
-        className={`${choosing ? "min-h-12" : "min-h-20"} w-full rounded border border-slate-300 bg-white p-2 text-sm`}
+        className={`field ${choosing ? "min-h-12" : "min-h-20"} w-full`}
         placeholder={choosing ? "Comment (optional)" : "Your message"}
         value={text}
         disabled={busy}
@@ -374,19 +419,34 @@ export function MessageBox({
         }}
       />
       {refusals.length > 0 && (
-        <ul data-field="attachment-refusals" role="alert" className="text-sm text-red-800">
+        <ul data-field="attachment-refusals" role="alert" className="text-sm text-danger-ink">
           {refusals.map((reason, i) => (
             <li key={i}>{reason}</li>
           ))}
         </ul>
       )}
       <PickedFiles files={files} disabled={busy} onRemove={(i) => setFiles(files.filter((_, j) => j !== i))} />
-      {closable && confirmingFor !== undefined ? (
-        <div role="group" aria-label={`Close ${name}`} className="flex flex-wrap items-center gap-2">
-          <span className="text-sm">Close {name} as Done? Its agent will not be resumed.</span>
+      {confirming ? (
+        <div
+          role="group"
+          aria-label={`Close ${name}`}
+          className="flex flex-wrap items-center gap-2 rounded-(--radius-control) border border-line bg-surface px-3 py-2"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              cancel();
+            }
+          }}
+        >
+          <span className="flex-1 text-sm text-ink">Close {name} as Done? Its agent will not be resumed.</span>
+          {/* Cancel first and focused, the filled step last, as in the page's dialogs. */}
+          <button type="button" className={`${PLAIN} btn-quiet h-8`} ref={cancelRef} onClick={cancel}>
+            Cancel
+          </button>
           <button
             type="button"
-            className={`${BUTTON} btn-danger-fill`}
+            className={`${BUTTON} btn-danger-fill h-8`}
             disabled={busy}
             onClick={() => {
               setConfirmingFor(undefined);
@@ -395,25 +455,39 @@ export function MessageBox({
           >
             Close as Done
           </button>
-          <button type="button" className={PLAIN} onClick={() => setConfirmingFor(undefined)}>
-            Cancel
-          </button>
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="submit"
-            className={`${BUTTON} btn-primary`}
-            disabled={busy || !sendable}
-            title="Send (⌘↵ or Ctrl+Enter)"
-          >
-            Send
-          </button>
+          {closable && (
+            <button ref={closeRef} type="button" className={`${PLAIN} btn-quiet btn-danger h-8 px-2`} disabled={busy} onClick={() => setConfirmingFor(wait)}>
+              <X aria-hidden="true" className="size-4" />
+              Close task
+            </button>
+          )}
+          {working && (
+            <button
+              type="button"
+              className={`${PLAIN} btn-quiet h-8 px-2`}
+              disabled={busy}
+              title="Stop the agent; your next message resumes it"
+              onClick={() => action.mutate({ run: () => pauseTask(task.id) })}
+            >
+              <Pause aria-hidden="true" className="size-4" />
+              Pause
+            </button>
+          )}
+          {situation === "pausing" && (
+            <span data-field="pausing" className="text-sm text-ink-muted">
+              Pausing…
+            </span>
+          )}
+          <span className="flex-1" />
           {/* A label over the file input, which it keeps focusable: a control to pick files, not one of the box's buttons. */}
           <label
-            className={`${PLAIN} cursor-pointer focus-within:ring-2 focus-within:ring-sky-600 ${busy ? "pointer-events-none opacity-50" : ""}`}
+            className={`${PLAIN} h-8 cursor-pointer focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus ${busy ? "pointer-events-none opacity-55" : ""}`}
             title="Attach pictures (PNG, JPEG, GIF, WebP) or PDFs to the message"
           >
+            <Paperclip aria-hidden="true" className="size-4" />
             Attach files
             <input
               type="file"
@@ -430,51 +504,52 @@ export function MessageBox({
             />
           </label>
           {working && (
-            <>
-              <button
-                type="button"
-                className={PLAIN}
-                disabled={busy || text.trim() === ""}
-                title="Stop the agent's current action and give it this at once"
-                onClick={() => say(text, true)}
-              >
-                Send now
-              </button>
-              <button
-                type="button"
-                className={`${PLAIN} ml-auto`}
-                disabled={busy}
-                title="Stop the agent; your next message resumes it"
-                onClick={() => action.mutate({ run: () => pauseTask(task.id) })}
-              >
-                Pause
-              </button>
-            </>
+            <button
+              type="button"
+              className={`${PLAIN} h-8`}
+              disabled={busy || !typed}
+              title="Stop the agent's current action and give it this at once"
+              onClick={() => say(text, true)}
+            >
+              <Zap aria-hidden="true" className="size-4" />
+              Send now
+            </button>
           )}
-          {situation === "pausing" && (
-            <span data-field="pausing" className="ml-auto text-sm text-slate-600">
-              Pausing…
-            </span>
-          )}
-          {situation === "question" && !choosing && approve && (
-            <button type="button" className={PLAIN} disabled={busy} onClick={() => say(APPROVED)}>
+          {/* The quick answer: the primary while nothing is typed or chosen, beside Send once something is. */}
+          {canApprove && (
+            <button
+              type="button"
+              className={`${primary === "approve" ? `${BUTTON} btn-primary` : PLAIN} h-8`}
+              disabled={busy}
+              title={'Sends "Approved."'}
+              onClick={() => say(APPROVED)}
+            >
+              <Check aria-hidden="true" className="size-4" />
               Approve
             </button>
           )}
-          {choosing && decisions.every((d) => d.recommended !== undefined) && (
-            <button type="button" className={PLAIN} disabled={busy} onClick={() => choose("recommended")}>
+          {allRecommended && (
+            <button
+              type="button"
+              className={`${primary === "recommended" ? `${BUTTON} btn-primary` : PLAIN} h-8`}
+              disabled={busy}
+              title="Sends every recommended option"
+              onClick={() => choose("recommended")}
+            >
+              <CheckCheck aria-hidden="true" className="size-4" />
               Accept all recommended
             </button>
           )}
-          {closable && (
-            <button type="button" className={`${PLAIN} ml-auto`} disabled={busy} onClick={() => setConfirmingFor(wait)}>
-              Close task
+          {primary === "send" && (
+            <button type="submit" className={`${BUTTON} btn-primary h-8`} disabled={busy || !sendable} title="Send (⌘↵ or Ctrl+Enter)">
+              Send
+              <SendHorizontal aria-hidden="true" className="size-4" />
             </button>
           )}
         </div>
       )}
       {action.error !== null && (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-sm text-danger-ink">
           {action.error.message}
         </p>
       )}
