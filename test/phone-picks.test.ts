@@ -4,9 +4,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { askDeveloper, closeTask, createTask, getTask, openDatabase, tellTask, type OpenAsk } from "../src/core/index.js";
+import { addDoc, askDeveloper, closeTask, createTask, createTaskForAgent, getTask, openDatabase, tellTask, type OpenAsk } from "../src/core/index.js";
 import { composeAnswer, type Decision } from "../src/core/decisions.js";
 import {
+  ASK_CHANGED,
   BUTTON_OUT_OF_DATE,
   COMMENT_NOT_SENT,
   commentKept,
@@ -19,6 +20,8 @@ import {
 import {
   askButtons,
   askMessages,
+  editOf,
+  pendingMarks,
   phoneAskRows,
   queueAskForPhone,
   recordCommentPrompt,
@@ -29,7 +32,7 @@ import {
   TELEGRAM_LIMIT,
   type AskFacts,
 } from "../src/core/phone-asks.js";
-import { handleUpdate, HELP_TEXT, recordBot, startPairing, type TelegramUpdate } from "../src/core/phone.js";
+import { handleUpdate, HELP_TEXT, phonePairing, recordBot, startPairing, type TelegramUpdate } from "../src/core/phone.js";
 import { RUN_HOME } from "./run-home.js";
 
 // Picking an ask's choices from the phone (ADR 0017, decision 7, task 323), as the core decides it: no network.
@@ -314,6 +317,102 @@ describe("answering in words while something is staged (Q18)", () => {
   it("says nothing more when nothing was staged", () => {
     const { msg } = sentAsk(TWO);
     expect(handleUpdate(db, reply(PHONE, "words", msg)).replies).toHaveLength(1);
+  });
+});
+
+describe("more rulings", () => {
+  it("refuses an option and Send on an ask taken back by its lead, the task's entries unchanged", () => {
+    const lead = createTask(db, "lead it", work, "lead").id;
+    db.prepare("UPDATE tasks SET state = 'doing' WHERE id = ?").run(lead);
+    const slice = createTaskForAgent(db, lead, { title: "The slice", description: "do it", type: "investigator" }).id;
+    db.prepare("UPDATE tasks SET state = 'doing' WHERE id = ?").run(slice);
+    // The lead cannot act: the slice's ask is the developer's, and is sent.
+    db.prepare("UPDATE tasks SET state = 'failed' WHERE id = ?").run(lead);
+    const { ask, msg } = sentAsk(TWO, "question", slice);
+    handleUpdate(db, tap(PHONE, msg, `p:${ask.id}:1:1`));
+    // The lead can act again: the ask is with it.
+    db.prepare("UPDATE tasks SET state = 'doing' WHERE id = ?").run(lead);
+    const entries = () => db.prepare("SELECT id, kind, body FROM messages WHERE task_id = ? ORDER BY id").all(slice);
+    const before = entries();
+    for (const data of [`p:${ask.id}:2:1`, `sd:${ask.id}`]) {
+      const effect = handleUpdate(db, tap(PHONE, msg, data));
+      expect(effect.toast?.text).toBe("Not sent.");
+      expect(effect.replies).toEqual([{ chatId: PHONE, text: `default#${slice}: this ask is with its lead again. Nothing was sent.` }]);
+    }
+    expect(entries()).toEqual(before);
+    expect(stagedOf(rowOf(ask.id), askOf(ask.id)).picks).toEqual([1, null]);
+  });
+
+  it("says the picks were not sent when a kept text's button answers in words", () => {
+    const a = sentAsk(TWO);
+    const b = sentAsk(TWO);
+    handleUpdate(db, tap(PHONE, a.msg, `p:${a.ask.id}:1:1`));
+    const which = handleUpdate(db, text(PHONE, "Do it in words"));
+    const data = which.replies[0]!.buttons!.flat().find((x) => x.data.startsWith(`k:${a.ask.id}:`))!.data;
+    const effect = handleUpdate(db, tap(PHONE, 9999, data));
+    expect(answersOf(a.taskId)).toEqual(["Do it in words"]);
+    expect(effect.replies.map((r) => r.text)).toContain(PICKS_NOT_SENT);
+    expect(answersOf(b.taskId)).toEqual([]);
+    expect(phonePairing(db)?.keptText).toBeNull();
+  });
+
+  it("answers no stranger's tap on Send, All recommended or Add a comment, not even with a toast", () => {
+    const { ask, msg } = sentAsk(TWO_RECOMMENDED);
+    for (const data of [`sd:${ask.id}`, `ar:${ask.id}`, `cm:${ask.id}`]) expect(handleUpdate(db, tap(STRANGER, msg, data))).toEqual({ replies: [], actions: [], log: [] });
+    expect(rowOf(ask.id)).toMatchObject({ commentPromptId: null, ended: null });
+  });
+
+  it("refuses a forged Send on an ask with one decision", () => {
+    const { ask, msg, taskId } = sentAsk(ONE);
+    expect(handleUpdate(db, tap(PHONE, msg, `sd:${ask.id}`)).toast?.text).toBe(BUTTON_OUT_OF_DATE);
+    expect(answersOf(taskId)).toEqual([]);
+  });
+
+  it("refuses to stage on an ask whose parts changed since it was sent, saying to use /asks", () => {
+    const { ask, msg, taskId } = sentAsk(TWO);
+    // Recorded as two parts while the ask is one now.
+    db.prepare("UPDATE phone_asks SET telegram_message_ids = ? WHERE message_id = ?").run(JSON.stringify([msg - 1, msg]), ask.id);
+    const effect = handleUpdate(db, tap(PHONE, msg, `p:${ask.id}:1:1`));
+    expect(effect.replies).toEqual([{ chatId: PHONE, text: ASK_CHANGED }]);
+    expect(rowOf(ask.id).picks).toBeNull();
+    expect(handleUpdate(db, tap(PHONE, msg, `cm:${ask.id}`)).replies).toEqual([{ chatId: PHONE, text: ASK_CHANGED }]);
+    expect(answersOf(taskId)).toEqual([]);
+  });
+
+  it("refuses an old prompt's reply by its text while the newer ask of the task waits for its own prompt (-1)", () => {
+    const first = sentAsk(TWO);
+    // The first ask's prompt, sent after it, whose id was never recorded.
+    handleUpdate(db, tap(PHONE, first.msg, `cm:${first.ask.id}`));
+    const oldPrompt = nextTelegramId++;
+    handleUpdate(db, tap(PHONE, first.msg, `p:${first.ask.id}:1:1`));
+    handleUpdate(db, tap(PHONE, first.msg, `p:${first.ask.id}:2:1`));
+    handleUpdate(db, tap(PHONE, first.msg, `sd:${first.ask.id}`));
+    db.prepare("UPDATE tasks SET state = 'doing' WHERE id = ?").run(first.taskId);
+    const second = sentAsk(TWO, "question", first.taskId);
+    handleUpdate(db, tap(PHONE, second.msg, `cm:${second.ask.id}`));
+    expect(rowOf(second.ask.id).commentPromptId).toBe(-1);
+    // An old prompt, sent before the newer ask (a lower id), whose id was never recorded.
+    const effect = handleUpdate(db, reply(PHONE, "late comment", oldPrompt, { text: commentPrompt(first.label, true), from: { is_bot: true } }));
+    expect(effect.replies).toEqual([{ chatId: PHONE, text: `${first.label}: this ask was already answered. Nothing was sent.` }]);
+    expect(rowOf(second.ask.id).comment).toBeNull();
+  });
+
+  it("marks show no Picked line when nothing was sent with it, and keep the invitation as slice 3's marks did", () => {
+    const { ask, taskId } = sentAsk(TWO);
+    tellTask(db, taskId, "answered at the desk");
+    const [mark] = pendingMarks(db);
+    expect(mark!.text).not.toContain("Picked:");
+    expect(mark!.text).toContain("Tap an option per decision, then Send; or reply to this message to answer in words.\n\n✔️ Answered on the Mac.");
+    expect(editOf(db, rowOf(ask.id), "x")!.text).not.toContain("Picked:");
+  });
+
+  it("refreshes the last part with a doc added since, keeping what is staged", () => {
+    const { ask, msg, taskId } = sentAsk(TWO);
+    handleUpdate(db, tap(PHONE, msg, `p:${ask.id}:1:2`));
+    addDoc(db, { task: taskId }, "Plan", "the plan");
+    const shown = refreshOf(db, rowOf(ask.id).id)!;
+    expect(shown.text).toContain("Docs: Plan");
+    expect(shown.text).toContain("Picked: 1 → Its number only");
   });
 });
 

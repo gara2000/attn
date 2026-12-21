@@ -26,6 +26,7 @@ import {
   ENDED_LINE,
   markEnded,
   NO_ASK_WAITS,
+  partsStillMatch,
   phoneAskRows,
   reasonOf,
   rowOfAsk,
@@ -56,6 +57,8 @@ export const PICKS_NOT_SENT = "Answered in words: the picks were not sent.";
 export const COMMENT_NOT_SENT = "Answered in words: the comment was not sent.";
 export const PROMPT_OUT_OF_DATE = "That comment prompt is out of date: tap 💬 Add a comment again. Nothing was sent.";
 export const REPLY_WITH_COMMENT = "Reply with your comment.";
+export const PROMPT_NOT_SENT = "The comment prompt could not be sent: tap 💬 Add a comment again.";
+export const ASK_CHANGED = "This ask changed since it was sent: send /asks to get it again, then pick on the new copy. Nothing was changed.";
 /** The comment's prompt, sent with ForceReply: the ADR's line, and its variant for one decision, which has no Send. */
 export const commentPrompt = (label: string, several: boolean): string =>
   several ? `Your comment for ${label} (sent with the picks when you tap Send):` : `Your comment for ${label} (sent with your pick when you tap an option):`;
@@ -157,29 +160,41 @@ export function promptTarget(
   db: DatabaseSync,
   chatId: number,
   replyTo: { message_id?: number; text?: string; from?: { is_bot?: boolean } } | undefined,
-): PhoneAskRow | "stale" | undefined {
+): PhoneAskRow | { stale: true; taskId?: number; promptId?: number } | undefined {
   if (replyTo?.message_id === undefined) return undefined;
   const rows = phoneAskRows(db).filter((r) => r.chatId === chatId);
   const byId = rows.find((r) => r.commentPromptId === replyTo.message_id);
   if (byId !== undefined) return byId;
   if (replyTo.from?.is_bot !== true || typeof replyTo.text !== "string" || !replyTo.text.startsWith(PROMPT_START)) return undefined;
   const label = /^(\S+)#(\d+) /.exec(replyTo.text.slice(PROMPT_START.length));
-  if (label === null) return "stale";
+  if (label === null) return { stale: true };
+  // The prompt was sent after the ask's last part, and Telegram's ids grow in a chat: an older prompt cannot be this row's.
   const waiting = rows.filter((r) => {
     if (r.commentPromptId !== -1 || r.ended !== null) return false;
+    if (replyTo.message_id! <= Math.max(0, ...r.telegramIds)) return false;
     const ask = askById(db, r.messageId);
     return ask !== undefined && ask.taskProject === label[1] && ask.taskId === Number(label[2]);
   });
-  return waiting.length === 1 ? waiting[0]! : "stale";
+  return waiting.length === 1 ? waiting[0]! : { stale: true, taskId: Number(label[2]), promptId: replyTo.message_id };
 }
 
 /** A reply to a comment prompt: the comment is kept on the row (replacing an earlier one) and shown on the ask's message; nothing reaches the task. */
-export function commentReply(db: DatabaseSync, chatId: number, row: PhoneAskRow | "stale", text: string): UpdateEffect {
-  if (row === "stale") return say(chatId, PROMPT_OUT_OF_DATE);
+export function commentReply(db: DatabaseSync, chatId: number, row: PhoneAskRow | { stale: true; taskId?: number; promptId?: number }, text: string): UpdateEffect {
+  if ("stale" in row) {
+    // A late comment for an ask of that task already answered (or no longer waiting) is told so; any other prompt is out of date.
+    // The prompt's ask: the latest of that task's sent before the prompt (Telegram's ids grow in a chat).
+    const latest = phoneAskRows(db)
+      .filter((r) => r.chatId === chatId && askById(db, r.messageId)?.taskId === row.taskId && r.telegramIds.length > 0 && Math.max(...r.telegramIds) < (row.promptId ?? Infinity))
+      .sort((a, b) => Math.max(...b.telegramIds) - Math.max(...a.telegramIds))[0];
+    const ask = latest === undefined ? undefined : askById(db, latest.messageId);
+    if (ask !== undefined && (latest!.ended !== null || !listOpenAsks(db).some((a) => a.id === ask.id))) return say(chatId, refusalLine(db, ask));
+    return say(chatId, PROMPT_OUT_OF_DATE);
+  }
   const ask = askById(db, row.messageId);
   if (ask === undefined) return say(chatId, PROMPT_OUT_OF_DATE);
   if (row.ended !== null || !listOpenAsks(db).some((a) => a.id === ask.id)) return say(chatId, refusalLine(db, ask));
   if (ask.decisions.length === 0) return say(chatId, PROMPT_OUT_OF_DATE);
+  if (!partsStillMatch(db, row, ask)) return say(chatId, ASK_CHANGED);
   const staged = stagedOf(row, ask);
   setStaged(db, row.id, { picks: staged.picks, comment: text.trim() === "" ? staged.comment : text.trim() });
   return {
@@ -275,6 +290,8 @@ export function tapEffect(db: DatabaseSync, row: PhonePairing, update: TelegramU
       // One decision: its tap answers at once, with the comment added before it.
       if (!several) return sentOrNot(answer(db, chatId, ask, { picks: [j], comment: staged.comment }, now, sentLine(ask, false)));
       // Several: the pick is staged (a tap on the picked option unpicks it, as the page's group allows), and the message shows it.
+      // An ask whose parts changed since it was sent could not show it: refused, never staged unseen.
+      if (!partsStillMatch(db, phoneRow, ask)) return toast("Not changed.", say(chatId, ASK_CHANGED));
       const unpick = staged.picks[i - 1] === j;
       setStaged(db, phoneRow.id, { picks: staged.picks.map((p, k) => (k === i - 1 ? (unpick ? null : j) : p)), comment: staged.comment });
       return toast(`${unpick ? "Unpicked" : "Picked"} ${i}.${j}.`, { replies: [], actions: [{ kind: "refresh", rowId: phoneRow.id }], log: [] });
@@ -288,6 +305,7 @@ export function tapEffect(db: DatabaseSync, row: PhonePairing, update: TelegramU
         // The picks and the comment go to the core as they are: its refusal (no option picked, a decision left without a comment) is said, nothing sent, the picks kept.
         return sentOrNot(answer(db, chatId, ask, { picks: staged.picks, comment: staged.comment }, now, sentLine(ask, false)));
       default:
+        if (!partsStillMatch(db, phoneRow, ask)) return toast("Not changed.", say(chatId, ASK_CHANGED));
         // Add a comment: a prompt with ForceReply, whose id the daemon records once Telegram answers (-1 meanwhile).
         commentPromptPending(db, phoneRow.id);
         return toast(REPLY_WITH_COMMENT, { replies: [{ chatId, text: commentPrompt(taskLabel(ask), several), forceReply: true, promptFor: phoneRow.id }], actions: [], log: [] });

@@ -300,9 +300,9 @@ Its screens:
 - `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`)
 - `Daemon → Telegram's Bot API` (HTTPS to `api.telegram.org` or `ATTN_TELEGRAM_API`, through `src/daemon/telegram.ts`, only while a bot's token is kept; outbound only, nothing listens for the outside)
   - `getUpdates`, long-polled for what the phone sends (replies, plain texts, taps)
-  - `sendMessage`, for the bot's replies and the asks (the last part of a plan or a hand-back with its Approve button)
+  - `sendMessage`, for the bot's replies and the asks (the last part of a plan or a hand-back with its Approve button, or of an ask with decisions with its options' buttons), and a comment's prompt with ForceReply
   - `answerCallbackQuery`, for each tap
-  - `editMessageText` and `editMessageReplyMarkup`, to mark the asks (an answer's mark is tried again a few times)
+  - `editMessageText` and `editMessageReplyMarkup`, to mark the asks (an answer's mark is tried again a few times) and to show the picks and the comment staged on an ask's last part, with its buttons, built from the store when the edit is made; the edits go one at a time
   - `setMyCommands` and `deleteMyCommands`
 - `Telegram → Daemon` (the phone's messages and taps, read by that long poll, never pushed: no webhook; each becomes an answer to an ask through `tellTaskWithin`, or a refusal)
 - `CLI → Telegram's Bot API` (`attn phone pair` checks the token with `getMe`, `phone test` sends the test message, `phone remove` tells the chat; through `src/daemon/telegram.ts` too)

@@ -258,7 +258,7 @@ export function splitText(text: string, limit: number): string[] {
  * `PART_LIMIT` characters, else several marked `(1/3)`, the heading on the first and the facts on
  * the last.
  */
-export function askMessages(ask: OpenAsk, facts: AskFacts, staged: Staged = noneStaged(ask.decisions)): string[] {
+export function askMessages(ask: OpenAsk, facts: AskFacts, staged: Staged = noneStaged(ask.decisions), showEmpty = true): string[] {
   // The invitation is part of the text that is split, worded for one message (the longer wording): when
   // the ask is several parts its last part says `any part` instead, which is shorter, so no part grows
   // and the count of parts is the one the longer text gave.
@@ -271,7 +271,8 @@ export function askMessages(ask: OpenAsk, facts: AskFacts, staged: Staged = none
   if (chunks.length > 1 && chunks[last]!.endsWith(one)) chunks[last] = chunks[last]!.slice(0, -one.length) + invite;
   // What is staged goes above the invitation of the last part, added after the split so that the
   // count of parts never changes with a tap, and cut to fit what is left under Telegram's limit.
-  if (decisions > 0 && chunks[last]!.endsWith(invite)) {
+  // A mark (`showEmpty` false) shows the picks only when some were sent: never `Picked: none yet`.
+  if (decisions > 0 && chunks[last]!.endsWith(invite) && (showEmpty || hasStaged(staged))) {
     const mark = chunks.length === 1 ? 0 : `(${chunks.length}/${chunks.length}) `.length;
     const lines = stagedLines(ask.decisions, staged, TELEGRAM_LIMIT - mark - chunks[last]!.length - MARK_LINE_ROOM);
     if (lines.length > 0) chunks[last] = chunks[last]!.slice(0, -invite.length) + lines.join("\n") + "\n" + invite;
@@ -297,8 +298,8 @@ export function factsOf(db: DatabaseSync, ask: OpenAsk): AskFacts {
   };
 }
 
-export function messagesOfAsk(db: DatabaseSync, ask: OpenAsk, staged?: Staged): string[] {
-  return askMessages(ask, factsOf(db, ask), staged);
+export function messagesOfAsk(db: DatabaseSync, ask: OpenAsk, staged?: Staged, showEmpty = true): string[] {
+  return askMessages(ask, factsOf(db, ask), staged, showEmpty);
 }
 
 /** One row of the table `phone_asks`. */
@@ -358,6 +359,26 @@ export function clearStaged(db: DatabaseSync, rowId: number): void {
 /** A comment prompt is being sent for a row: its id is not known until Telegram answers (-1). */
 export function commentPromptPending(db: DatabaseSync, rowId: number): void {
   db.prepare("UPDATE phone_asks SET comment_prompt_message_id = -1 WHERE id = ? AND ended IS NULL").run(rowId);
+}
+
+/** A comment prompt whose send failed, or that a restart left unrecorded: the placeholder goes (a recorded id stays). */
+export function forgetPendingPrompt(db: DatabaseSync, rowId?: number): void {
+  if (rowId === undefined) db.prepare("UPDATE phone_asks SET comment_prompt_message_id = NULL WHERE comment_prompt_message_id = -1").run();
+  else db.prepare("UPDATE phone_asks SET comment_prompt_message_id = NULL WHERE id = ? AND comment_prompt_message_id = -1").run(rowId);
+}
+
+/**
+ * Whether a row's parts are still the ask's parts (same count): else the ask changed since it
+ * was sent (a doc added, say) and what is staged could not be shown on its last part.
+ */
+export function partsStillMatch(db: DatabaseSync, row: PhoneAskRow, ask: OpenAsk): boolean {
+  return messagesOfAsk(db, ask, stagedOf(row, ask)).length === row.telegramIds.length;
+}
+
+/** The open rows, wholly sent, with something staged: refreshed at the sender's start so the message shows what Send would send. */
+export function stagedRows(db: DatabaseSync): number[] {
+  const rows = (db.prepare("SELECT * FROM phone_asks WHERE ended IS NULL AND sent_at IS NOT NULL AND (picks IS NOT NULL OR comment IS NOT NULL) ORDER BY id").all() as Record<string, unknown>[]).map(toRow);
+  return rows.map((r) => r.id);
 }
 
 /** Records Telegram's id of a comment prompt sent for a row, still open. */
@@ -463,7 +484,8 @@ export function editOf(db: DatabaseSync, row: PhoneAskRow, line: string): PhoneE
   const last = row.telegramIds[row.telegramIds.length - 1];
   const ask = askById(db, row.messageId);
   if (last === undefined || ask === undefined) return undefined;
-  const parts = messagesOfAsk(db, ask, stagedOf(row, ask));
+  // The invitation is kept, as slice 3's marks keep it; the picks' line only when something was sent with it.
+  const parts = messagesOfAsk(db, ask, stagedOf(row, ask), false);
   const text = parts[Math.min(row.telegramIds.length, parts.length) - 1]!;
   return { chatId: row.chatId, messageId: last, text: `${text}\n\n${line}` };
 }

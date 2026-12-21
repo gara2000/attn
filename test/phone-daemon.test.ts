@@ -347,7 +347,67 @@ describe("picking an ask's choices from the phone, through a daemon", () => {
     expect(keyboardOf(1)).toEqual([]);
     expect(fake.current(1).text).toContain("✔️ Answered on the Mac.");
     // What was staged and not sent is not shown above the mark.
-    expect(fake.current(1).text).not.toContain("Picked: 1 →");
+    expect(fake.current(1).text).not.toContain("Picked:");
+  });
+
+  it("shows at the start a pick committed whose edit was lost by a stop, before any tap", async () => {
+    await staged();
+    fake.refuseMethod("editMessageText", 500);
+    fake.tap(1, button(1, "2.2 First row"));
+    await until(() => fake.callbackAnswers.length === 3, "the tap's toast");
+    await until(() => inDb((db) => JSON.stringify(phoneAskRows(db)[0]!.picks)) === "[2,2]", "the pick committed");
+    await daemon!.stop();
+    daemon = undefined;
+    expect(fake.current(1).text).toContain("2 → Last row");
+    fake.allowMethod("editMessageText");
+    await startPhoneDaemon(false);
+    await until(() => fake.current(1).text.includes("Picked: 1 → Its number only · 2 → First row"), "the message refreshed at start");
+    expect(keyboardOf(1)[1]![1]!.text).toBe("● 2.2 First row");
+    expect(fake.callbackAnswers).toHaveLength(3);
+  });
+
+  it("keeps a staged comment across a restart and sends it with Send", async () => {
+    await staged();
+    fake.tap(1, button(1, "💬 Add a comment"));
+    await until(() => texts().some((t) => t.startsWith("Your comment for")), "the prompt");
+    const prompt = fake.messages[fake.messages.length - 1];
+    await until(() => inDb((db) => phoneAskRows(db)[0]!.commentPromptId) === prompt.message_id, "the prompt's id recorded");
+    fake.push(phoneMessage("Across the restart", prompt.message_id));
+    await until(() => fake.current(1).text.includes("Comment: Across the restart"), "the comment shown");
+    await daemon!.stop();
+    daemon = undefined;
+    await startPhoneDaemon(false);
+    fake.tap(1, button(1, "📨 Send"));
+    await until(() => answers().length === 1, "the answer");
+    expect(answers()).toEqual([composeAnswer(DECISIONS, [2, 1], "Across the restart")]);
+  });
+
+  it("lets a newer refresh of a message replace one waiting to be tried again", async () => {
+    await staged();
+    const shown = fake.edits.length;
+    const shownRequests = editMethods();
+    fake.refuseMethod("editMessageText", 500);
+    fake.tap(1, button(1, "1.1 The option's label"));
+    fake.tap(1, button(1, "2.2 First row"));
+    await until(() => fake.callbackAnswers.length === 4, "both toasts");
+    await until(() => editMethods() >= 2 + shownRequests, "both refused");
+    const refused = editMethods();
+    fake.allowMethod("editMessageText");
+    await until(() => fake.current(1).text.includes("Picked: 1 → The option's label · 2 → First row"), "the last state shown");
+    await new Promise((r) => setTimeout(r, 400));
+    expect(fake.edits.length).toBe(shown + 1);
+    // One edit tried after Telegram answered again: the older refresh was replaced, not tried too.
+    expect(editMethods()).toBe(refused + 1);
+  });
+
+  it("tells the chat when the comment prompt could not be sent, and leaves no placeholder", async () => {
+    await staged();
+    fake.refuseMethod("sendMessage");
+    fake.tap(1, button(1, "💬 Add a comment"));
+    await until(() => fake.callbackAnswers.length === 3, "the toast");
+    await until(() => inDb((db) => phoneAskRows(db)[0]!.commentPromptId) === null && fake.requests.filter((r: { method: string }) => r.method === "sendMessage").length >= 2, "the placeholder gone");
+    fake.allowMethod("sendMessage");
+    expect(fake.requests.filter((r: { method: string; params: { text?: string } }) => r.method === "sendMessage").map((r: { params: { text?: string } }) => r.params.text)).toContain("The comment prompt could not be sent: tap 💬 Add a comment again.");
   });
 
   it("takes Telegram's 'message is not modified' as done, never tried again", async () => {

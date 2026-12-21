@@ -10,7 +10,20 @@ import type { DatabaseSync } from "node:sqlite";
 import { env } from "../core/env.js";
 import { askLabel } from "../core/index.js";
 import { BOT_COMMANDS, handleUpdate, phonePairing, recordTokenRefused, TOKEN_REFUSED_LOG, type PhoneAction, type TelegramUpdate } from "../core/phone.js";
-import { askStillOpen, type PhoneButton, markEnded, nextToSend, pendingMarks, recordCommentPrompt, recordPartSent, refreshOf, rowStillAt } from "../core/phone-asks.js";
+import { PROMPT_NOT_SENT } from "../core/phone-answers.js";
+import {
+  askStillOpen,
+  forgetPendingPrompt,
+  type PhoneButton,
+  markEnded,
+  nextToSend,
+  pendingMarks,
+  recordCommentPrompt,
+  recordPartSent,
+  refreshOf,
+  rowStillAt,
+  stagedRows,
+} from "../core/phone-asks.js";
 
 const DEFAULT_API = "https://api.telegram.org";
 /** What a token is: `123456:ABC-DEF…` (ADR 0017, F13). Anything else is never sent to Telegram. */
@@ -278,6 +291,16 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
   // The sender's calls in flight: `sending` (the command list, a mark) is aborted at a stop; `asking` (an ask's message) is waited for.
   let sending: AbortController | undefined;
   let asking: AbortController | undefined;
+  // A comment prompt left unrecorded by the last run (`-1`) does not outlive it: its reply is then refused, never staged elsewhere.
+  try {
+    forgetPendingPrompt(db);
+  } catch {
+    // a busy store: the next start forgets it
+  }
+  // The rows whose message may not show what is staged: all of them at the sender's start (an edit lost by a
+  // stop), and any whose refresh failed for good; refreshed by the sender once Telegram answers.
+  const staleRows = new Set<number>();
+  let staleLoadedFor: string | undefined;
   const pollWait = waiter();
   const sendWait = waiter();
   // Waits that must last (the gap between messages, Telegram's `retry_after`, a back-off): ended only by a stop or a change of token, never by `kick`.
@@ -373,7 +396,14 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
             item.waitMs = (err.retryAfter ?? 5) * 1000 * (retryFirst / RETRY_FIRST_MS);
             redo.unshift(item);
           } else if (++item.tries < EDIT_TRIES) redo.push(item);
-          else say(`Telegram: a message could not be edited (${hideToken((err as Error).message, item.token)})`);
+          else {
+            say(`Telegram: a message could not be edited (${hideToken((err as Error).message, item.token)})`);
+            // Shown again by the sender from the store once Telegram answers, so the message shows what Send would send.
+            if (item.action.kind === "refresh") {
+              staleRows.add(item.action.rowId);
+              kick();
+            }
+          }
         }
       }
     } finally {
@@ -467,13 +497,22 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
           }
           for (const reply of effect.replies) {
             // Never after `phone remove`, nor with a token that is no longer the one kept.
-            if (readTelegramToken(home) !== t) break;
+            if (readTelegramToken(home) !== t) {
+              if (reply.promptFor !== undefined) forgetPendingPrompt(db, reply.promptFor);
+              continue;
+            }
             const sent = await sendMessage(t, reply.chatId, reply.text, { buttons: reply.buttons, forceReply: reply.forceReply }).catch((err: Error) => {
               say(`Telegram: a reply could not be sent (${hideToken(err.message, t)})`);
               return undefined;
             });
+            if (reply.promptFor === undefined) continue;
             // A comment prompt's id is recorded before the next update is read, so a reply to it is found by its id.
-            if (sent !== undefined && reply.promptFor !== undefined) recordCommentPrompt(db, reply.promptFor, sent);
+            if (sent !== undefined) recordCommentPrompt(db, reply.promptFor, sent);
+            else {
+              // The toast said to reply: the chat is told the prompt did not come, and the placeholder goes.
+              forgetPendingPrompt(db, reply.promptFor);
+              await sendMessage(t, reply.chatId, PROMPT_NOT_SENT).catch(() => undefined);
+            }
           }
           await runActions(t, effect.actions);
         }
@@ -540,6 +579,23 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
           say(`Telegram: the command list was refused (${hideToken((err as Error).message, t)}); the asks are sent without it`);
         }
         commandsFor = key;
+      }
+      if (staleLoadedFor !== key) {
+        staleLoadedFor = key;
+        for (const id of stagedRows(db)) staleRows.add(id);
+      }
+      for (const rowId of [...staleRows]) {
+        if (closed || token !== t) return did;
+        await gap();
+        if (!stillMine(t, chat)) return did;
+        try {
+          await doAction(t, { kind: "refresh", rowId });
+        } catch (err) {
+          // A message Telegram will not edit (gone): left as it is; anything else is tried again after the back-off.
+          if (!isSettled(err)) throw err;
+        }
+        staleRows.delete(rowId);
+        did = true;
       }
       for (const mark of pendingMarks(db)) {
         if (closed || token !== t) return did;

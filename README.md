@@ -1325,8 +1325,9 @@ How to answer, from the paired chat:
 - A reply to the ask's message while picks or a comment are staged answers it in words, and what was staged is dropped: the bot says `Answered in words: the picks were not sent.` (or that the comment was not sent).
 - A tap on an option of an ask already answered, taken back by its lead or whose task is closed is refused, saying why.
 - A 6-digit text is a pairing attempt while a code is pending, unless it replies to an ask's message.
-  A reply to a comment prompt is always that comment, 6 digits or a text beginning with `/` included.
-- If the daemon stops right after taking an answer, the ask's message may keep its Approve button; a tap on it is refused as already answered.
+  A reply to a comment prompt is that comment, 6 digits or a text beginning with `/` included; only a reply that is one bot command alone stays the command, and one to the prompt of an ask that no longer waits is refused.
+- If the daemon stops right after taking an answer, the ask's message may keep its buttons (Approve, or its options); a tap on one is refused as already answered.
+- If the daemon stops right after a tap on an option, the message is shown again with what is picked when it starts.
 
 Only the paired chat is listened to: any other chat gets no answer to anything, the right code while it is pending apart, and a group never pairs.
 With no token kept, the daemon makes no call to Telegram at all.
