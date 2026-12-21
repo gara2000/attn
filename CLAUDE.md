@@ -127,6 +127,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Each entry names its `group`, the heading the Settings screen (`/settings`, `web/src/SettingsView.tsx`) shows it under, which reads the options from `GET /api/settings` and needs no change for a new one.
   Its kind is `text`, `number` (with its `range`), `onoff`, `choice` (one of its `choices`) or `multichoice` (several of its `choices`, typed comma-separated, stored in their order), each checked and shown by `checkValue` and `valueText` there, never by code of the option's own.
   A sixth kind, `list` (with its `entries`, a host, a path or an MCP server's name, checked by `checkEntry`), is stored as a JSON array: `setSetting` adds one entry, `unsetSetting` with an entry removes one, and the entries of every level that applies add up, each with its level, in `listEntries` there.
+  A seventh kind, `levels` (with its `range` and its `parts`), is one number per part, typed comma-separated, shown `90 / 100 / 100` and stored as a JSON array; `setSetting`'s `part` (`config set --level <n>`) changes one alone, and the Settings screen shows one number field per part.
   A `text` entry with `directory: true` (`project.dir`) takes an existing directory, checked in `checkValue` and kept as its absolute path.
   `task.start` (`newTaskState` there) is the state `task create` and the New task form start a task in; agents' tasks start in the Backlog whatever it says.
   A repository is its GitHub name in lower case (`repositoryName` there); a task's is recorded by the daemon at each run's start from `origin`'s address, a pull request's read from its link, and an option is read for a repository by name alone with `settingValue(db, key, { level: "repository", repository })`.
@@ -174,11 +175,16 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   `attn usage --lift`, `POST /api/hold/lift` and the Status screen's button lift it.
 - Before the limit, the settings `usage.hold-at` (the 5-hour window, default 90) and `usage.hold-at-weekly` (the weekly windows, default 100), user level only, hold tasks never started while a window's share in `claude_usage` is at or over them (decisions 6 and 7 of ADR 0015, task 278).
   Such a hold is a row of `holds` with `kind = 'threshold'` (schema step 47), recorded at each poll by `recordThresholdHolds` in `src/core/index.ts` and read by `thresholdHold`, and nowhere else; the windows and their settings are `HOLD_THRESHOLDS` there.
-  The daemon then claims with `neverStarted: false`; `activeHold` stays the limit's alone, which holds everything.
+  The daemon then claims with `neverStarted: false`; `activeHold` is the hold of every start: a limit's, else a level's below.
   A window an agent still at work reported rejected is passed to it as `waiting` and left to that run's end, which records the limit's hold when it ends on it, so one window is told once.
   Meanwhile, while such a window is over its threshold, `waitingOverThreshold` there keeps tasks never started from starting, with no row and nothing told.
   The wording is `thresholdLine` and `thresholdNotification` in `src/daemon/messages.ts`, and `holdText` chooses between it and `heldLine`.
   The fake agent ends its turn on the limit, with the same three lines, when `FAKE_AGENT_LIMIT_REACHED` (or `limitReached` in a `FAKE_AGENT_RUNS` entry) gives the limit and its reset time.
+- Each window's thresholds have three levels (task 345): `usage.hold-at` and `usage.hold-at-weekly` are settings of the kind `levels`, three numbers whose names are `HOLD_LEVEL_NAMES` in `src/core/settings.ts` (new tasks, turns, stop), default `90 / 100 / 100` and `100 / 100 / 100`.
+  Level 2 holds every start, answers and retries included, agents at work finishing their turn; level 3 does too, and stops every agent at work at once.
+  Such a hold is a row of `holds` with `kind = 'turns'` or `'stop'` (schema step 52), recorded at each poll by `recordLevelHolds` in `src/core/index.ts` (the levels are `HOLD_LEVELS` there), before the threshold holds, and read by `activeHold` after a limit's and by `stopHold`.
+  At each level the strongest hold reached acts, and no order is required between the three numbers.
+  A stopped task's line is `stoppedLine` (it begins with `STOP_HELD_LINE_START`, which `heldResumes` reads as `stop`), and its next run gets `STOPPED_RESUME_PROMPT` or `STOPPED_PARAGRAPH`, in `src/daemon/messages.ts`; the other texts are `levelLine` and `levelNotification` there.
 - `attn doctor` and the checks `start` and `daemon` run first are in `src/daemon/prerequisites.ts`; `start --skip-checks` and `daemon --skip-checks` skip them.
   `restart` runs them before it stops anything, and refuses without stopping on a blocking one; `restart --skip-checks` skips them.
   The program `attn` runs is `dist/bin.js` (`src/bin.ts`), which checks the Node version (`src/node-check.ts`) before loading `dist/cli.js`; tests run either.

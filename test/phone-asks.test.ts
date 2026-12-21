@@ -147,7 +147,7 @@ describe("the store", () => {
     db.exec(BEFORE_PHONE_ASKS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 51 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 52 });
     expect(phoneAskRows(db)).toEqual([]);
   });
 

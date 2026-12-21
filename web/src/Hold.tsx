@@ -27,7 +27,11 @@ export function HoldLine({ hold }: { hold: HoldResponse }) {
         <span className="font-semibold">{hold.text}</span>.{" "}
         {hold.kind === "threshold"
           ? "No new task starts until then; answers, retries and agents at work go on."
-          : "No task starts or resumes until then; agents at work go on."}
+          : hold.kind === "stop"
+            ? "Agents at work are stopped, and no task starts or resumes until then."
+            : hold.kind === "turns"
+              ? "No task starts or resumes until then; agents at work finish their turn."
+              : "No task starts or resumes until then; agents at work go on."}
       </p>
       <button
         type="button"

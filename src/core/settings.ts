@@ -28,18 +28,23 @@ export type SettingLevel = "user" | "repository" | "project";
  * one or clears the level's list, and the lists of every level that applies add up.
  * `multichoice`: one or more of the option's `choices`, typed and shown comma-separated, stored
  * as an array in their order.
+ * `levels`: one whole number within the option's `range` for each of its `parts`, typed
+ * comma-separated and shown `90 / 100 / 100`, stored as an array in that order; `config set
+ * --level <n>` changes one alone (task 345).
  */
-export type SettingKind = "text" | "number" | "onoff" | "choice" | "list" | "multichoice";
+export type SettingKind = "text" | "number" | "onoff" | "choice" | "list" | "multichoice" | "levels";
 
 /** A value as stored (as JSON): what `SettingKind` says. */
-export type SettingStored = string | number | boolean | string[];
+export type SettingStored = string | number | boolean | string[] | number[];
 
 export interface SettingOption {
   /** The key typed in `attn config`, e.g. `model` or `model.builder`. */
   key: string;
   kind: SettingKind;
-  /** For a `number`: its lowest and highest value. */
+  /** For a `number`, and each number of a `levels`: its lowest and highest value. */
   range?: { min: number; max: number };
+  /** For a `levels`: what each of its numbers is, in order (`--level 1` is the first). */
+  parts?: readonly string[];
   /** For a `choice`: the values it takes, the default among them; for a `multichoice`: the values that can be listed, in the order they are stored and shown. */
   choices?: readonly string[];
   /** For a `list`: what one entry is (`checkEntry`), and whether the paths are written to (criterion 6 of business#175). */
@@ -93,6 +98,9 @@ export const ATTN_SERVER = "attn";
 
 /** The permission levels an agent runs at (ADR 0013, decision 10). */
 export type PermissionLevel = "confined" | "full";
+
+/** What each number of `usage.hold-at` and `usage.hold-at-weekly` holds, in order (task 345). */
+export const HOLD_LEVEL_NAMES = ["new tasks", "turns", "stop"] as const;
 
 /** Every option, in the order lists show them. */
 export const SETTING_OPTIONS: readonly SettingOption[] = [
@@ -172,22 +180,25 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
   },
   {
     key: "usage.hold-at",
-    kind: "number",
+    kind: "levels",
     range: { min: 1, max: 100 },
-    default: 90,
-    defaultText: "90",
+    parts: HOLD_LEVEL_NAMES,
+    default: [90, 100, 100],
+    defaultText: "90 / 100 / 100",
     levels: ["user"],
-    about: "The share in percent of the 5-hour window from which no task never started is started until the window resets; answers and retries go on; 100 holds nothing before the limit",
+    about:
+      "Three shares in percent of the 5-hour window, each acting until the window resets: from the first no task never started is started (answers and retries go on); from the second no task starts or resumes, agents at work finishing their turn; from the third every agent at work is also stopped at once, resumed after the reset; 100 holds nothing before the limit",
     group: "Claude usage",
   },
   {
     key: "usage.hold-at-weekly",
-    kind: "number",
+    kind: "levels",
     range: { min: 1, max: 100 },
-    default: 100,
-    defaultText: "100",
+    parts: HOLD_LEVEL_NAMES,
+    default: [100, 100, 100],
+    defaultText: "100 / 100 / 100",
     levels: ["user"],
-    about: "The same for the weekly windows (weekly and Fable weekly); 100 holds nothing before the limit",
+    about: "The same three for the weekly windows (weekly and Fable weekly); 100 holds nothing before the limit",
     group: "Claude usage",
   },
   {
@@ -449,8 +460,23 @@ export function checkValue(option: SettingOption, text: string): SettingStored {
       }
       return option.choices!.filter((c) => given.includes(c));
     }
+    case "levels": {
+      const { min, max } = option.range!;
+      const parts = option.parts!;
+      const given = value.split(",").map((n) => n.trim());
+      const whole = (n: string) => /^\d+$/.test(n) && Number(n) >= min && Number(n) <= max;
+      if (given.length !== parts.length || !given.every(whole)) {
+        throw new SettingValueError(
+          option,
+          `takes ${parts.length} whole numbers from ${min} to ${max} separated by commas, one for each of ${parts.join(", ")} (e.g. ${valueTextOf(option.default as number[], ",")}), not "${value}"; to change one alone, add --level <1 to ${parts.length}>.`,
+        );
+      }
+      return given.map(Number);
+    }
   }
 }
+
+const valueTextOf = (numbers: readonly number[], separator: string) => numbers.join(separator);
 
 /** A directory that exists, given absolute or as `~/…`, as its absolute path; throws SettingValueError. */
 function checkDirectory(option: SettingOption, value: string): string {
@@ -546,6 +572,12 @@ function fits(option: SettingOption, value: unknown): value is SettingStored {
       return typeof value === "string" && (option.choices ?? []).includes(value);
     case "list":
       return Array.isArray(value) && value.every((e) => typeof e === "string");
+    case "levels":
+      return (
+        Array.isArray(value) &&
+        value.length === option.parts!.length &&
+        value.every((n) => typeof n === "number" && Number.isInteger(n) && n >= option.range!.min && n <= option.range!.max)
+      );
     case "multichoice":
       return (
         Array.isArray(value) &&
@@ -652,6 +684,7 @@ export function originText(origin: SettingOrigin, key?: string): string {
 export function valueText(option: SettingOption, value: SettingStored | null): string {
   if (value === null) return option.defaultText;
   if (Array.isArray(value)) {
+    if (option.kind === "levels") return valueTextOf(value as number[], " / ");
     if (option.kind === "multichoice") return value.join(",");
     return value.length === 0 ? option.defaultText : value.join(", ");
   }
@@ -731,12 +764,25 @@ export function setSetting(
   key: string,
   text: string,
   place: SettingPlace,
-  options: { confirmed?: boolean } = {},
+  options: { confirmed?: boolean; part?: number } = {},
 ): SettingStored {
   const option = settingOption(key);
   checkLevel(option, place.level);
-  const value = checkValue(option, text);
   const at = target(db, place);
+  if (options.part !== undefined) {
+    // One number of a `levels` alone: the others kept as they act at this level.
+    if (option.kind !== "levels") throw new SettingValueError(option, "is one value: set it without --level.");
+    const parts = option.parts!;
+    if (!Number.isInteger(options.part) || options.part < 1 || options.part > parts.length) {
+      throw new SettingValueError(option, `has levels 1 to ${parts.length} (${parts.join(", ")}), not ${options.part}.`);
+    }
+    const one = checkValue({ ...option, kind: "number" }, text) as number;
+    const levels = [...((stored(db, key, at) as number[] | undefined) ?? (option.default as number[]))];
+    levels[options.part - 1] = one;
+    write(db, at, key, levels);
+    return levels;
+  }
+  const value = checkValue(option, text);
   if (option.confirm !== undefined && value === option.confirm.value && options.confirmed !== true) {
     throw new ConfirmationNeededError(option, option.confirm.warning);
   }

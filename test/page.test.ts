@@ -364,7 +364,7 @@ describe("page listener", () => {
   it("answers GET /api/hold with a threshold's hold when no limit is held, and says it on a task never started (task 278)", async () => {
     const daemon = await start();
     withDb((db) => {
-      core.setSetting(db, "usage.hold-at", "50", { level: "user" });
+      core.setSetting(db, "usage.hold-at", "50,100,100", { level: "user" });
       core.recordClaudeUsage(db, [{ key: "five_hour", used: 0.6, resetsAt: Date.now() / 1000 + 7200, status: "allowed" }]);
       core.recordThresholdHolds(db);
       core.createTask(db, "fresh", work, "investigator", undefined, "backlog");

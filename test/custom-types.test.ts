@@ -70,7 +70,7 @@ describe("the table custom_types", () => {
     db.exec(BEFORE_CUSTOM_TYPES);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 51 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 52 });
     expect(rows()).toEqual([]);
     expect(readdirSync(join(home, "backups"))).toHaveLength(1);
   });

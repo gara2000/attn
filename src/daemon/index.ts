@@ -28,6 +28,8 @@ import {
   holdShare,
   markHoldTold,
   recordHold,
+  recordLevelHolds,
+  stopHold,
   recordThresholdHolds,
   waitingOverThreshold,
   type Hold,
@@ -136,7 +138,7 @@ import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, se
 import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type LimitReached, type MessageContent, type Picture, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
 import { customType, typeRules } from "../core/custom-types.js";
-import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, heldLine, holdNotification, holdTime, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
+import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, STOPPED_PARAGRAPH, STOPPED_RESUME_PROMPT, heldLine, levelNotification, stoppedLine, holdNotification, holdTime, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import type { NotifyKind } from "./notify.js";
@@ -446,6 +448,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     tell(message: KeptMessage): void;
     cutIn(messages: readonly KeptMessage[]): void;
     pause(): void;
+    /** Stops its action for the `stop` level of a window's thresholds: the run ends, its task back to Ready on its session, resumed after the hold (task 345). */
+    stopForHold(): void;
   }
   const agents = new Map<number, Agent>();
 
@@ -917,7 +921,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         opening: () =>
           resume !== undefined
             ? joinContents([
-                task.held === "limit" ? HELD_PARAGRAPH : "",
+                task.held === "limit" ? HELD_PARAGRAPH : task.held === "stop" ? STOPPED_PARAGRAPH : "",
                 resume.answeredBy !== null
                   ? leadAnswerPrompt(resume.question, resume.answer, resume.answeredBy)
                   : withAttachments(task.id, resume.answerId, resume.answer, (answer) => resumePrompt(resume.question, answer)),
@@ -930,7 +934,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
                 ? ""
                 : task.held === "limit"
                   ? HELD_RESUME_PROMPT
-                  : task.held === "no-ask"
+                  : task.held === "stop"
+                    ? STOPPED_RESUME_PROMPT
+                    : task.held === "no-ask"
                     ? NO_ASK_PROMPT
                     : RETRY_PROMPT,
         // Nothing is being stopped for an urgent one here, and an agent that starts over
@@ -1165,6 +1171,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     let abandoned = false;
     // The developer is pausing the task: the interrupt ends the run.
     let pausing = false;
+    // The `stop` level of a window's thresholds is stopping it: the interrupt ends the run, and its
+    // end puts the task back to Ready on its session, resumed after the hold (task 345).
+    let holdStopping = false;
     let interruptTimer: NodeJS.Timeout | undefined;
     const channel: Channel = openChannel(
       { input: child.stdin, output: child.stdout },
@@ -1181,7 +1190,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         // An agent that asked just before the interrupt landed must not go on working:
         // its run ends here, and the message goes first in the next one.
         // So does the run of a task being paused.
-        return !abandoned && !agent.asked && !pausing;
+        return !abandoned && !agent.asked && !pausing && !holdStopping;
       },
       // The subscription's limits, kept as they come: what `attn usage` and the Status screen show.
       (limits) => {
@@ -1259,10 +1268,18 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       say(`Task ${task.id}: its action is being stopped to pause it`);
       awaitInterrupt();
     };
+    const stopForHold = () => {
+      if (holdStopping || pausing) return;
+      holdStopping = true;
+      // Already being stopped, or its turn is over: the end of the run holds the task.
+      if (abandoned || !channel.cutIn([])) return;
+      say(`Task ${task.id}: its action is being stopped by the hold`);
+      awaitInterrupt();
+    };
     const awaitInterrupt = () => {
       interruptTimer ??= setTimeout(() => {
         abandoned = true;
-        say(`Task ${task.id}: its action could not be stopped, so its agent is stopped${pausing ? "" : " and resumed"}`);
+        say(`Task ${task.id}: its action could not be stopped, so its agent is stopped${pausing || holdStopping ? "" : " and resumed"}`);
         stopChild(0);
       }, interruptMs);
     };
@@ -1276,6 +1293,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       tell,
       cutIn,
       pause: pauseAgent,
+      stopForHold,
     };
     for (const message of kept) tell(message);
 
@@ -1310,6 +1328,14 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         if (pause(task.id, { forgetSession: !promptTaken && !continues })) {
           // An answer it never took is handed over again.
           if (resume !== undefined && promptTaken) markDelivered(db, resume.askId);
+        } else if (holdStopping && !agent.asked && hold === undefined) {
+          // Stopped by the `stop` level: back to Ready on its session, resumed after the hold with
+          // STOPPED_RESUME_PROMPT. An answer it took is in the session; one it never took is carried
+          // by the next run. A first start whose prompt was never taken starts again from its description.
+          if (resume !== undefined && promptTaken) markDelivered(db, resume.askId);
+          const by = stopHold(db) ?? activeHold(db);
+          const line = by === undefined ? stoppedLine({ name: "usage", until: new Date().toISOString() }, undefined) : stoppedLine(by, holdShare(db, by));
+          if (holdTask(db, task.id, line, { forgetSession: !promptTaken && !continues })) say(`Task ${task.id}: stopped by the hold, resumes after it`);
         } else if (stopping && result === undefined) {
           // Interrupted: the answer this run carried, if any, is handed over again.
           interrupt(task.id);
@@ -1342,7 +1368,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           } else if (held !== undefined) {
             // Stopped without asking while every start is held: resumed after the hold with
             // NO_ASK_PROMPT, its count of automatic retries starting again.
-            if (holdTask(db, task.id, noAskHeldLine(held))) say(`Task ${task.id}: ${NO_ASK}, resumes after the hold on the ${held.name} limit`);
+            if (holdTask(db, task.id, noAskHeldLine(held))) {
+              say(`Task ${task.id}: ${NO_ASK}, resumes after the hold on the ${held.name} ${held.kind === "limit" ? "limit" : "window"}`);
+            }
           } else if (
             why === NO_ASK &&
             !agent.asked &&
@@ -1905,11 +1933,25 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     if (!stopping) tellRunningAgents();
     // Fill the free places. One launch at a time, so two worktrees are never
     // being added to the same repository at once.
-    // While a limit of the subscription is held, nothing starts or resumes, whatever the
-    // limit of agents: those at work go on. Not "nothing to claim": held tasks are no quiet.
+    // While a window's share is at or over the level 2 or 3 of its thresholds (the second and third
+    // numbers of `usage.hold-at`, `usage.hold-at-weekly`, read live, default 100: never), every start is held as on a
+    // limit, answers and retries included, until the window resets; at level 2 agents at work
+    // finish their turn, at level 3 each is stopped at once (task 345). Told once, when it begins.
+    for (const { hold: h, created } of recordLevelHolds(db)) {
+      if (!created || h.kind === "limit" || h.kind === "threshold") continue;
+      const share = holdShare(db, h);
+      const what = h.kind === "stop" ? "every agent at work is stopped and no task starts or resumes" : "no task starts or resumes";
+      say(`The ${h.name} window is at ${share ?? "?"}%: ${what} until ${h.until}`);
+      markHoldTold(db, h.id);
+      notify(plainNotification({ event: "hold", ...levelNotification({ ...h, kind: h.kind }, share), pageUrl: page?.url, screen: "/status" }));
+    }
+    if (!stopping && stopHold(db) !== undefined) for (const a of agents.values()) a.stopForHold();
+    // While a limit of the subscription is held, or a level 2 or 3 of a window's thresholds, nothing starts or
+    // resumes, whatever the limit of agents: those at work go on. Not "nothing to claim": held
+    // tasks are no quiet.
     const hold = activeHold(db);
     if (hold?.id !== heldOn) {
-      if (hold !== undefined) say(`Holding every start on the ${hold.name} limit until ${hold.until}`);
+      if (hold !== undefined) say(`Holding every start on the ${hold.name} ${hold.kind === "limit" ? "limit" : "window"} until ${hold.until}`);
       else say("The hold has ended: tasks start again");
       heldOn = hold?.id;
     }
