@@ -6,7 +6,7 @@ import { randomInt } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { PhoneButton } from "./phone-asks.js";
 import { answerPlain, answerReply, commentReply, failedUpdate, isBotCommand, notText, promptTarget, replyTarget, startsWithBotCommand, tapEffect } from "./phone-answers.js";
-import { forgetAllAsks, forgetChatAsks, NO_ASK_WAITS, openMessagesOf, resendOpenAsks, type PhoneEdit } from "./phone-asks.js";
+import { askListMessages, forgetAllAsks, forgetChatAsks, listStamp, NO_ASK_WAITS, openMessagesOf, type PhoneEdit } from "./phone-asks.js";
 
 /** How long a pairing code stays valid. */
 export const CODE_LIFETIME_MS = 10 * 60_000;
@@ -22,11 +22,11 @@ export const HELP_TEXT = [
   "• Tap ✅ Approve to approve a plan or a hand-back.",
   "• Tap options, then 📨 Send, to answer an ask's decisions.",
   "• Tap a doc's button to read it.",
-  "/asks sends the open asks again.",
+  "/asks lists the open asks, a button each: tap one to read it.",
 ].join("\n");
 /** The bot's commands, registered for the paired chat alone (ADR 0017, Q16). */
 export const BOT_COMMANDS = [
-  { command: "asks", description: "Send the open asks again" },
+  { command: "asks", description: "List the open asks" },
   { command: "help", description: "What the bot does" },
 ];
 export const UNPAIRED_TEXT = "This chat is no longer paired with attn.";
@@ -89,6 +89,8 @@ export interface Reply {
   forceReply?: boolean;
   /** The `phone_asks` row whose comment prompt this is: Telegram's id for it is recorded there once it answers. */
   promptFor?: number;
+  /** A message of the `/asks` list: if Telegram refuses it, the chat is told the list is not whole. */
+  list?: boolean;
 }
 
 /** A call to Telegram an update leads to besides its replies, made after the commit. */
@@ -264,7 +266,7 @@ function effectOf(db: DatabaseSync, row: PhonePairing, update: TelegramUpdate, n
   // A pending code makes a 6-digit text an attempt; any other text of the paired chat is a command or an answer; any other chat gets nothing.
   if (attempt === undefined || code.kind !== "waiting") {
     if (!fromPaired) return none;
-    return startsWithBotCommand(message.text) ? commandEffect(db, chatId, message.text, now) : answerPlain(db, chatId, message.text, now);
+    return startsWithBotCommand(message.text) ? commandEffect(db, chatId, message.text, row.pairedAt) : answerPlain(db, chatId, message.text, now);
   }
   if (attempt === row.code) {
     const name = message.chat.first_name?.trim() || "an unnamed account";
@@ -297,15 +299,17 @@ function effectOf(db: DatabaseSync, row: PhonePairing, update: TelegramUpdate, n
   };
 }
 
-/** What a bot command of the paired chat means: `/asks` sends the open asks again, any other gets the help text. */
-function commandEffect(db: DatabaseSync, chatId: number, text: string, now: Date): UpdateEffect {
+/** What a bot command of the paired chat means: `/asks` answers with the short list of the open asks, any other gets the help text. */
+function commandEffect(db: DatabaseSync, chatId: number, text: string, pairedAt: string | null): UpdateEffect {
   const command = /^\/([A-Za-z0-9_]+)(?:@\S+)?(?:\s|$)/.exec(text.trim())?.[1]?.toLowerCase();
   if (command !== "asks") return { replies: [{ chatId, text: HELP_TEXT }], actions: [], log: [] };
-  const { edits, sending } = resendOpenAsks(db, chatId, now);
+  const stamp = listStamp(pairedAt);
+  const list = stamp === undefined ? [] : askListMessages(db, stamp);
+  const asks = list.reduce((n, m) => n + m.buttons.length, 0);
   return {
-    replies: sending === 0 ? [{ chatId, text: NO_ASK_WAITS }] : [],
-    actions: edits.map((e) => ({ kind: "edit" as const, ...e })),
-    log: [`Telegram: /asks, ${sending} ask${sending === 1 ? "" : "s"} to send again`],
+    replies: list.length === 0 ? [{ chatId, text: NO_ASK_WAITS }] : list.map((m) => ({ chatId, text: m.text, buttons: m.buttons, list: true })),
+    actions: [],
+    log: [`Telegram: /asks, a list of ${asks} ask${asks === 1 ? "" : "s"}`],
   };
 }
 

@@ -94,7 +94,7 @@ The details of each are the sections below.
    The bot answers: `Paired with attn on this Mac. Asks that wait for you will arrive here. Reply to an ask to answer it; /asks shows the open ones, /help says the rest.`
    With slice #320 alone (before #321 sends asks and adds the commands) it answers `Paired with attn on this Mac.`, and names no command.
    The command on the Mac prints `Paired with the Telegram chat of Firas. attn phone test sends a test message.` and exits 0.
-   Asks already open are not sent by themselves; `/asks` sends them.
+   Asks already open are not sent by themselves; `/asks` lists them and a tap on one's button sends it.
 5. **Try it**: `attn phone test` sends `attn: test message. Asks that wait for you arrive in this chat.` and prints `Sent to the Telegram chat of Firas.`
    With no phone paired it says `No phone is paired: run attn phone pair.`
 6. **From then on**, each ask that waits for the developer arrives at once (section "The messages"), beside today's notification.
@@ -263,7 +263,10 @@ A reply to any part answers the ask: every part's message id is recorded.
 - `↩️ No longer waiting for you (with its lead again).`, `↩️ No longer waiting for you (task closed).`, `↩️ No longer waiting for you.` for any other way it left `listOpenAsks`.
 The daemon finds these by comparing the rows not yet marked with `listOpenAsks` each time the store's `PRAGMA data_version` moves.
 
-**Bot commands**: `/asks` sends each open ask of the developer whose project has `phone.asks` on, again, as new messages (the older messages of the same asks lose their buttons and get `↓ Sent again below.`), or `No ask waits for you.`
+**Bot commands** (amended 2026-12-21, slice #343, the developer's decision: Q13 reversed): `/asks` answers with a short list of the open asks of the developer whose project has `phone.asks` on: a line each (`attn#312 Pairing code · Question: first line of the question`, cut at 120 characters), oldest first, and a button each (`l:<ask>:<pairing's time, base 36>`), or `No ask waits for you.`
+A long list is several messages of at most 50 buttons, marked `(1/2)`; a message Telegram refuses leaves `The list could not be shown whole: send /asks again.`
+A tap on a button sends that ask again in full, as new messages with its buttons, the older copy of that ask alone losing its buttons and getting `↓ Sent again below.`; an ask no longer waiting for the developer is refused with its line; a list answers nothing and reaches no task.
+A button made under an earlier pairing is out of date.
 `/help` (and `/start` from the paired chat, and any other `/command`) answers:
 ```
 attn sends here the asks that wait for you.
@@ -271,7 +274,7 @@ attn sends here the asks that wait for you.
 • Tap ✅ Approve to approve a plan or a hand-back.
 • Tap options, then 📨 Send, to answer an ask's decisions.
 • Tap a doc's button to read it.
-/asks sends the open asks again.
+/asks lists the open asks, a button each: tap one to read it.
 ```
 
 ### Answering, mapped to `tellTask`
@@ -322,7 +325,7 @@ A tap is acknowledged with `answerCallbackQuery` at once (F10), its toast saying
 - **Sending**: the doc's title in bold, then its text as plain escaped text, in parts of at most 3 800 characters split as asks are, `📄 Plan (1/5)`; each part but the last carries `More ▸ 2/5` (decision 9).
   "More" sends part n of the doc as it is at that tap; when the doc changed meanwhile the part says `(the doc changed since part 1)`.
 - **Reading changes nothing**: no conversation entry, the ask stays open, nothing written in the store.
-- Docs can be read from an ask's message until it is marked answered (its buttons go); `/asks` brings back an open ask's buttons.
+- Docs can be read from an ask's message until it is marked answered (its buttons go); a tap on its button in the `/asks` list brings back an open ask's buttons.
 
 ### What protects it
 
@@ -421,7 +424,7 @@ Q9 and Q12 change agreed text, each saying which.
   **Changes agreed text**: the Brief's m1 says the denied data directory is enough and nothing more is needed.
   The case it covers that the denied directory does not: a person's read list (`permissions.*`) may open a path inside the store (decision 2026-12-13, "the person's lists still open a path inside the store, never the store itself nor the key"), and a run whose working directory lies in the store has it opened again; a path listed that is the token's file itself, as written or as resolved, would open it, while `hidden` wins over every list (`open` in `src/daemon/confinement.ts` drops hidden paths).
   It is narrow (the person must name the file, or a symlink to it), and it narrows the profile only; it is kept for the same reason the key is named (decision 2026-12-12-page-key-hidden-by-name), the token being a secret of the same weight: whoever holds it writes to the developer's phone as attn.
-- **Q13 `/asks`**: (a) the open asks again, in full, older messages losing their buttons (chosen: the Brief's wording, "send my open asks again"); (b) a short list with a button each.
+- **Q13 `/asks`**: (a) the open asks again, in full, older messages losing their buttons (the Brief's wording, "send my open asks again"); (b) a short list with a button each, a tap sending that ask in full (chosen 2026-12-21 at the developer's request: sending every ask in full overwhelmed the conversation with several asks open; it reversed (a), chosen first).
 - **Q14 Doc buttons**: (a) a button per doc of the asking task, no cap, two to a row (chosen: slice #324's criterion 1 as agreed, a task rarely has more than three docs, and Telegram documents no button limit, F19); (b) at most 6 then `…and 3 more docs on the Mac.` (a shorter keyboard, but it changes the criterion; dropped); (c) only the docs the ask's text names (the Brief's A4 says no parsing).
 - **Q15 `/start` and unknown commands from the paired chat.** (a) Answered with `/help`'s text (chosen: the paired developer gets a way forward from anything they type); (b) `/start` answered, others ignored; (c) all ignored but `/asks` and `/help`. From any other chat, nothing (decision 3).
 - **Q16 The bot's command list.** (a) `setMyCommands` at pairing, scope of the paired chat only (chosen: the developer's menu shows `/asks` and `/help`; strangers see no list, F17); (b) default scope (every user sees `/asks` and `/help`, which hints the bot is attn's); (c) not set (typed by hand only).

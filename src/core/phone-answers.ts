@@ -34,8 +34,11 @@ import {
   ENDED_LINE,
   markEnded,
   NO_ASK_WAITS,
+  listStamp,
   partsStillMatch,
+  phoneAsksOn,
   phoneAskRows,
+  resendAsk,
   reasonOf,
   rowOfAsk,
   rowOfTelegramMessage,
@@ -66,7 +69,11 @@ export const COMMENT_NOT_SENT = "Answered in words: the comment was not sent.";
 export const PROMPT_OUT_OF_DATE = "That comment prompt is out of date: tap 💬 Add a comment again. Nothing was sent.";
 export const REPLY_WITH_COMMENT = "Reply with your comment.";
 export const PROMPT_NOT_SENT = "The comment prompt could not be sent: tap 💬 Add a comment again.";
-export const ASK_CHANGED = "This ask changed since it was sent: send /asks to get it again, then pick on the new copy. Nothing was changed.";
+// The list's taps (slice 7; the texts the ADR does not give, listed in the pull request).
+export const sendingLine = (label: string): string => `Sending ${label}.`;
+export const SENDING_ALREADY = "Already being sent.";
+export const askOffLine = (label: string): string => `${label}: phone.asks is off for its project, so it is not sent here. Nothing was sent.`;
+export const ASK_CHANGED = "This ask changed since it was sent: send /asks and tap its button to get it again, then pick on the new copy. Nothing was changed.";
 /** The comment's prompt, sent with ForceReply: the ADR's line, and its variant for one decision, which has no Send. */
 export const commentPrompt = (label: string, several: boolean): string =>
   several ? `Your comment for ${label} (sent with the picks when you tap Send):` : `Your comment for ${label} (sent with your pick when you tap an option):`;
@@ -300,11 +307,22 @@ export function tapEffect(db: DatabaseSync, row: PhonePairing, update: TelegramU
   const tapped = tap.message?.message_id;
   const toast = (text: string, effect: UpdateEffect = nothing()): UpdateEffect => ({ ...effect, toast: { id: tap.id, text } });
   const data = typeof tap.data === "string" ? tap.data : "";
+  const listed = /^l:(\d{1,15}):([0-9a-z]{1,12})$/.exec(data);
   const ok = /^ok:(\d+)$/.exec(data);
   const kept = /^k:(\d+):(\d+)$/.exec(data);
   const docTap = /^d:(\d{1,15}):(\d{1,15}):(\d{1,6})(?::([0-9a-z]{1,12}))?$/.exec(data);
   const choice = /^(?:p:(\d+):(\d+):(\d+)|(ar|cm|sd):(\d+))$/.exec(data);
-  if (ok === null && kept === null && choice === null && docTap === null) return toast(BUTTON_OUT_OF_DATE);
+  if (ok === null && kept === null && choice === null && docTap === null && listed === null) return toast(BUTTON_OUT_OF_DATE);
+  if (listed !== null) {
+    // A list's button: bound to the pairing it was made under (a new pairing of the same chat makes it out of date).
+    const listAsk = askById(db, Number(listed[1]));
+    if (listAsk === undefined || listed[2] !== listStamp(row.pairedAt)) return toast(BUTTON_OUT_OF_DATE);
+    if (!listOpenAsks(db).some((a) => a.id === listAsk.id)) return toast("Not sent.", say(chatId, refusalLine(db, listAsk)));
+    if (!phoneAsksOn(db, listAsk.taskProject)) return toast("Not sent.", say(chatId, askOffLine(taskLabel(listAsk))));
+    const sent = resendAsk(db, chatId, listAsk, now);
+    if (sent.kind === "busy") return toast(SENDING_ALREADY);
+    return toast(sendingLine(taskLabel(listAsk)), { replies: [], actions: sent.edit === undefined ? [] : [{ kind: "edit", ...sent.edit }], log: [`Telegram: ask ${askLabel(listAsk)} sent again from the list`] });
+  }
   const askId = Number(ok?.[1] ?? kept?.[1] ?? docTap?.[1] ?? choice?.[1] ?? choice?.[5]);
   const ask = askById(db, askId);
   const phoneRow = ask === undefined ? undefined : rowOfAsk(db, ask.id);

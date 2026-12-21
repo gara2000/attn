@@ -20,6 +20,7 @@ import {
   pendingMarks,
   recordCommentPrompt,
   recordPartSent,
+  LIST_NOT_WHOLE,
   refreshOf,
   rowStillAt,
   stagedRows,
@@ -505,16 +506,28 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
           if (effect.toast !== undefined && readTelegramToken(home) === t) {
             await answerCallbackQuery(t, effect.toast.id, effect.toast.text).catch((err: Error) => say(`Telegram: a tap could not be answered (${hideToken(err.message, t)})`));
           }
+          let listBroken: number | undefined;
           for (const reply of effect.replies) {
             // Never after `phone remove`, nor with a token that is no longer the one kept.
             if (readTelegramToken(home) !== t) {
               if (reply.promptFor !== undefined) forgetPendingPrompt(db, reply.promptFor);
               continue;
             }
-            const sent = await sendMessage(t, reply.chatId, reply.text, { html: reply.html, buttons: reply.buttons, forceReply: reply.forceReply }).catch((err: Error) => {
-              say(`Telegram: a reply could not be sent (${hideToken(err.message, t)})`);
-              return undefined;
-            });
+            const post = () => sendMessage(t, reply.chatId, reply.text, { html: reply.html, buttons: reply.buttons, forceReply: reply.forceReply });
+            const sent = await post()
+              .catch(async (err: Error) => {
+                // A message of the `/asks` list told to slow down is sent once more after the wait Telegram asked for (at most 30 seconds).
+                if (reply.list === true && err instanceof TelegramError && err.kind === "slow-down") {
+                  await pollWait.pause(Math.min(err.retryAfter ?? 5, 30) * 1000 * (retryFirst / RETRY_FIRST_MS));
+                  if (!closed && readTelegramToken(home) === t) return post();
+                }
+                throw err;
+              })
+              .catch((err: Error) => {
+                say(`Telegram: a reply could not be sent (${hideToken(err.message, t)})`);
+                if (reply.list === true) listBroken = reply.chatId;
+                return undefined;
+              });
             if (reply.promptFor === undefined) continue;
             // A comment prompt's id is recorded before the next update is read, so a reply to it is found by its id.
             if (sent !== undefined) recordCommentPrompt(db, reply.promptFor, sent);
@@ -523,6 +536,10 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
               forgetPendingPrompt(db, reply.promptFor);
               await sendMessage(t, reply.chatId, PROMPT_NOT_SENT).catch(() => undefined);
             }
+          }
+          // A message of the list that did not arrive: the chat is told the list is not whole (never silently shorter).
+          if (listBroken !== undefined && readTelegramToken(home) === t) {
+            await sendMessage(t, listBroken, LIST_NOT_WHOLE).catch((err: Error) => say(`Telegram: a reply could not be sent (${hideToken(err.message, t)})`));
           }
           await runActions(t, effect.actions);
         }
@@ -563,7 +580,7 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
     let retry = retryFirst;
     let lastCall = 0;
     let commandsFor: string | undefined;
-    // Rows Telegram refused (not the token): left alone for the longest back-off, then tried again; `/asks` starts a row over (a new `chosenAt`), which ends the wait.
+    // Rows Telegram refused (not the token): left alone for the longest back-off, then tried again; a tap on its button of the `/asks` list starts a row over (a new `chosenAt`), which ends the wait.
     const toldRows = new Set<string>();
     const refusedRows = new Map<number, { until: number; chosenAt: string }>();
     // After a wait the world may have changed: the loop closed, the token replaced, another chat paired.
@@ -655,7 +672,7 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
             }
           } catch (err) {
             if (!isSettled(err)) throw err;
-            // Said once for a row (until `/asks` starts it over); tried again after the longest back-off.
+            // Said once for a row (until a tap on the `/asks` list starts it over); tried again after the longest back-off.
             if (refusedRows.get(row.id)?.chosenAt !== row.chosenAt && !toldRows.has(`${row.id}:${row.chosenAt}`)) {
               toldRows.add(`${row.id}:${row.chosenAt}`);
               say(`Telegram: ask ${askLabel(ask)} was refused (${hideToken((err as Error).message, t)}); it is tried again later`);
@@ -664,7 +681,7 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
             break;
           }
           // Recorded at once: the only window for a second copy is between Telegram's answer and this line.
-          // A row gone (a new pairing, `phone remove`) or started again (`/asks`) stops the ask here.
+          // A row gone (a new pairing, `phone remove`) or started again (a tap on the `/asks` list) stops the ask here.
           if (!recordPartSent(db, row.id, i, id, messages.length)) break;
           did = true;
           if (i === messages.length - 1) say(`Telegram: sent ask ${askLabel(ask)}`);

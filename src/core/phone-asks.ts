@@ -604,25 +604,80 @@ export function markEnded(db: DatabaseSync, rowId: number, reason: PhoneEnded, n
   db.prepare("UPDATE phone_asks SET ended = ?, ended_at = ? WHERE id = ? AND ended IS NULL").run(reason, now.toISOString(), rowId);
 }
 
-/** `/asks`: the open asks of the projects with `phone.asks` on go again; their older messages are edited, and the rows start over. */
-export function resendOpenAsks(db: DatabaseSync, chatId: number, now: Date = new Date()): { edits: PhoneEdit[]; sending: number } {
-  const edits: PhoneEdit[] = [];
-  let sending = 0;
-  for (const ask of listOpenAsks(db)) {
-    if (!phoneAsksOn(db, ask.taskProject)) continue;
-    sending++;
-    const row = rowOfAsk(db, ask.id);
-    if (row === undefined) {
-      db.prepare("INSERT INTO phone_asks (message_id, chat_id, chosen_at) VALUES (?, ?, ?)").run(ask.id, chatId, now.toISOString());
-      continue;
-    }
-    if (row.ended === null && row.telegramIds.length > 0) {
-      const edit = editOf(db, row, SENT_AGAIN_LINE);
-      if (edit !== undefined) edits.push(edit);
-    }
-    db.prepare("UPDATE phone_asks SET chat_id = ?, chosen_at = ?, sent_at = NULL, telegram_message_ids = '[]', ended = NULL, ended_at = NULL WHERE id = ?").run(chatId, now.toISOString(), row.id);
+/** What a tap on an ask's list button leads to. */
+export type ResendOutcome = { kind: "sending"; edit?: PhoneEdit } | { kind: "busy" };
+
+/**
+ * The tap on an ask's button of the `/asks` list (slice 7): that one ask goes again, in full. Its older
+ * copy, if sent and still open, is edited (buttons gone, `↓ Sent again below.`) and its row starts over, with
+ * what is staged kept; an ask never sent gets a row; a row that ended while its ask is the developer's again
+ * starts clean, as `queueAskForPhone` does. A copy still being sent in several parts is left alone (`busy`: a
+ * second copy would orphan the first); one queued with no part sent yet starts over, which is still one copy,
+ * as only the sender writes parts. The sender sends it, as it sends every ask. The caller checked that it waits.
+ */
+export function resendAsk(db: DatabaseSync, chatId: number, ask: OpenAsk, now: Date = new Date()): ResendOutcome {
+  const row = rowOfAsk(db, ask.id);
+  if (row === undefined) {
+    db.prepare("INSERT INTO phone_asks (message_id, chat_id, chosen_at) VALUES (?, ?, ?)").run(ask.id, chatId, now.toISOString());
+    return { kind: "sending" };
   }
-  return { edits, sending };
+  if (row.ended !== null) {
+    queueAskForPhone(db, ask.id, chatId, {}, now);
+    return { kind: "sending" };
+  }
+  if (row.sentAt === null && row.telegramIds.length > 0) return { kind: "busy" };
+  const edit = row.telegramIds.length > 0 ? editOf(db, row, SENT_AGAIN_LINE) : undefined;
+  db.prepare("UPDATE phone_asks SET chat_id = ?, chosen_at = ?, sent_at = NULL, telegram_message_ids = '[]', ended = NULL, ended_at = NULL WHERE id = ?").run(chatId, now.toISOString(), row.id);
+  return { kind: "sending", edit };
+}
+
+// The `/asks` list (slice 7, the developer's decision 11 of the Brief, reversing Q13 of ADR 0017).
+/** A line of the list is cut to this many UTF-16 units, the whole line, the task's name included. */
+export const LIST_LINE_UNITS = 120;
+/** Buttons in one message of the list: half of the 100 Telegram is believed to allow (unverified, F19). */
+export const LIST_BUTTONS = 50;
+export const LIST_HEADING = (count: number): string => `Asks waiting for you (${count}):`;
+export const LIST_NOT_WHOLE = "The list could not be shown whole: send /asks again.";
+const KIND_WORD = { question: "Question", plan: "Plan", handback: "Hand-back", waiting: "Question" } as const;
+
+/** The stamp a list button carries: the pairing's `paired_at` in ms, base 36 (a new pairing makes every older list out of date). */
+export function listStamp(pairedAt: string | null): string | undefined {
+  const ms = pairedAt === null ? NaN : Date.parse(pairedAt);
+  return Number.isFinite(ms) ? ms.toString(36) : undefined;
+}
+export const listData = (askId: number, stamp: string): string => `l:${askId}:${stamp}`;
+
+/** One line of the list: `attn#312 Pairing code · Question: first line of the question`, cut as a whole. */
+export function listLine(ask: OpenAsk): string {
+  const first = ask.question.trim().split("\n")[0] ?? "";
+  const line = `${ask.taskProject}#${ask.taskId} ${ask.taskName} · ${KIND_WORD[ask.kind]}: ${first}`.replace(/\s+/g, " ").trim();
+  return cutUnits(line, LIST_LINE_UNITS);
+}
+
+/**
+ * The messages of the `/asks` list, plain text: the open asks of the projects with `phone.asks` on, oldest
+ * first (by id: the order they were asked in), a line and a button each. Several messages, marked `(1/2)`,
+ * when it holds more than `LIST_BUTTONS` asks or does not fit in `PART_LIMIT`; no ask is left out.
+ */
+export function askListMessages(db: DatabaseSync, stamp: string): { text: string; buttons: PhoneButton[][] }[] {
+  const asks = listOpenAsks(db).filter((a) => phoneAsksOn(db, a.taskProject));
+  const groups: OpenAsk[][] = [];
+  let size = 0;
+  for (const ask of asks) {
+    const cost = listLine(ask).length + 1;
+    const last = groups[groups.length - 1];
+    if (last === undefined || last.length >= LIST_BUTTONS || size + cost > PART_LIMIT - MARK_ROOM - 200) {
+      groups.push([ask]);
+      size = cost;
+    } else {
+      last.push(ask);
+      size += cost;
+    }
+  }
+  return groups.map((group, i) => ({
+    text: `${groups.length > 1 ? `(${i + 1}/${groups.length}) ` : ""}${i === 0 ? `${LIST_HEADING(asks.length)}\n\n` : ""}${group.map(listLine).join("\n")}`,
+    buttons: group.map((a) => [{ text: buttonLabel(`${a.taskProject}#${a.taskId} ${a.taskName}`), data: listData(a.id, stamp) }]),
+  }));
 }
 
 /** The last message of each ask sent to a chat and not ended: the buttons to remove when the chat is left. */

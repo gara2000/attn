@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { addDoc, askDeveloper, closeTask, createTask, createTaskForAgent, getTask, openDatabase, tellTask, type OpenAsk } from "../src/core/index.js";
+import { addDoc, askDeveloper, closeTask, listOpenAsks, createTask, createTaskForAgent, getTask, openDatabase, tellTask, type OpenAsk } from "../src/core/index.js";
 import { composeAnswer, type Decision } from "../src/core/decisions.js";
 import {
   ASK_CHANGED,
@@ -27,7 +27,7 @@ import {
   recordCommentPrompt,
   recordPartSent,
   refreshOf,
-  resendOpenAsks,
+  resendAsk,
   stagedOf,
   TELEGRAM_LIMIT,
   type AskFacts,
@@ -461,10 +461,10 @@ describe("what is staged is kept", () => {
     expect(stagedOf(rowOf(ask.id), askOf(ask.id)).picks).toEqual([null, null]);
   });
 
-  it("is kept by /asks, and dropped when an ended ask is queued again", () => {
+  it("is kept when a tap on the /asks list sends the ask again, and dropped when an ended ask is queued again", () => {
     const { ask, msg } = sentAsk(TWO);
     handleUpdate(db, tap(PHONE, msg, `p:${ask.id}:1:2`));
-    resendOpenAsks(db, PHONE);
+    expect(resendAsk(db, PHONE, listOpenAsks(db).find((a) => a.id === ask.id)!).kind).toBe("sending");
     expect(stagedOf(rowOf(ask.id), askOf(ask.id)).picks).toEqual([2, null]);
     db.prepare("UPDATE phone_asks SET ended = 'lead', ended_at = 'x' WHERE message_id = ?").run(ask.id);
     queueAskForPhone(db, ask.id, PHONE);
