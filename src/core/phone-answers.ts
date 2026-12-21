@@ -11,7 +11,9 @@ import {
   askById,
   askLabel,
   EmptyMessageError,
+  getDoc,
   listOpenAsks,
+  UnknownDocError,
   PicksError,
   TaskIsClosedError,
   tellTaskWithin,
@@ -22,7 +24,13 @@ import {
   buttonLabel,
   clearStaged,
   commentPromptPending,
+  cutUnits,
+  docStamp,
   editOf,
+  escapeHtml,
+  moreData,
+  PART_LIMIT,
+  splitText,
   ENDED_LINE,
   markEnded,
   NO_ASK_WAITS,
@@ -66,6 +74,40 @@ export const commentPrompt = (label: string, several: boolean): string =>
 const PROMPT_START = "Your comment for ";
 export const commentKept = (label: string, several: boolean): string =>
   several ? `Comment kept for ${label}: tap 📨 Send to send it with the picks.` : `Comment kept for ${label}: tap an option to send it with your pick.`;
+
+// Reading a doc (task 324). The ADR's own lines:
+export const DOC_REMOVED = "This doc was removed.";
+export const DOC_CHANGED = "(the doc changed since part 1)";
+// The texts the ADR does not give (listed in the pull request):
+export const docsClosedLine = (label: string): string => `${label}: this ask no longer waits for you, so its docs cannot be read here.`;
+/** The room a doc part keeps under `PART_LIMIT` for its header (the title cut at `DOC_TITLE_UNITS`, the count, the changed note). */
+const DOC_TITLE_UNITS = 100;
+const DOC_ROOM = PART_LIMIT - 250;
+
+/**
+ * Part `part` (from 1) of a doc as it is now, with the "More" button of the next part when there is one.
+ * `stamp` is the doc's version at part 1 (the tap's own for part 1): a doc written since says so.
+ * Its text is never logged, and its title is escaped.
+ */
+function docPart(askId: number, doc: { id: number; title: string; body: string; updatedAt: string }, part: number, stamp: string | undefined, chatId: number): { toast: string; reply: UpdateEffect["replies"][number] } {
+  const parts = splitText(doc.body, DOC_ROOM);
+  const total = parts.length;
+  const title = `<b>${escapeHtml(cutUnits(doc.title, DOC_TITLE_UNITS))}</b>`;
+  const at = stamp ?? docStamp(doc.updatedAt);
+  const changed = at !== docStamp(doc.updatedAt) ? `\n${DOC_CHANGED}` : "";
+  if (part > total) {
+    return {
+      toast: `Part ${part} no longer exists.`,
+      reply: { chatId, html: true, text: `📄 ${title}: the doc is now shorter (${total === 1 ? "1 part" : `${total} parts`}): part ${part} no longer exists.${changed}` },
+    };
+  }
+  const count = total === 1 ? "" : ` (${part}/${total})`;
+  const buttons = part < total ? [[{ text: `More ▸ ${part + 1}/${total}`, data: moreData(askId, doc.id, part + 1, at) }]] : undefined;
+  return {
+    toast: total === 1 ? "Sending the doc." : `Sending part ${part}/${total}.`,
+    reply: { chatId, html: true, text: `📄 ${title}${count}${changed}\n\n${escapeHtml(parts[part - 1]!)}`, buttons },
+  };
+}
 
 /** `attn#312`: the task's label in the bot's lines. */
 const taskLabel = (ask: Pick<OpenAsk, "taskProject" | "taskId">): string => `${ask.taskProject}#${ask.taskId}`;
@@ -260,13 +302,35 @@ export function tapEffect(db: DatabaseSync, row: PhonePairing, update: TelegramU
   const data = typeof tap.data === "string" ? tap.data : "";
   const ok = /^ok:(\d+)$/.exec(data);
   const kept = /^k:(\d+):(\d+)$/.exec(data);
+  const docTap = /^d:(\d{1,15}):(\d{1,15}):(\d{1,6})(?::([0-9a-z]{1,12}))?$/.exec(data);
   const choice = /^(?:p:(\d+):(\d+):(\d+)|(ar|cm|sd):(\d+))$/.exec(data);
-  if (ok === null && kept === null && choice === null) return toast(BUTTON_OUT_OF_DATE);
-  const askId = Number(ok?.[1] ?? kept?.[1] ?? choice![1] ?? choice![5]);
+  if (ok === null && kept === null && choice === null && docTap === null) return toast(BUTTON_OUT_OF_DATE);
+  const askId = Number(ok?.[1] ?? kept?.[1] ?? docTap?.[1] ?? choice?.[1] ?? choice?.[5]);
   const ask = askById(db, askId);
   const phoneRow = ask === undefined ? undefined : rowOfAsk(db, ask.id);
   if (ask === undefined || phoneRow === undefined || phoneRow.chatId !== chatId) return toast(BUTTON_OUT_OF_DATE);
   const open = listOpenAsks(db).some((a) => a.id === ask.id);
+  if (docTap !== null) {
+    // Part 1 comes from a doc's button, with no stamp; part 2 and on from a "More", which carries one. Any other shape is out of date.
+    const part = Number(docTap[3]);
+    const stamp = docTap[4];
+    if (part < 1 || (part === 1) !== (stamp === undefined)) return toast(BUTTON_OUT_OF_DATE);
+    // Read only while the ask waits for the developer: not once its row ended (marked or not yet) nor once it left the queue.
+    if (!open || phoneRow.ended !== null) return toast("Not shown.", say(chatId, docsClosedLine(taskLabel(ask))));
+    // A doc's button on the ask's own message must be on one of its messages (an old copy is out of date).
+    // A "More" message is in no row: the paired chat, the row of this chat, the ask still waiting and the doc still the task's are checked instead.
+    if (stamp === undefined && (tapped === undefined || !phoneRow.telegramIds.includes(tapped))) return toast(COPY_OUT_OF_DATE, say(chatId, COPY_OUT_OF_DATE));
+    let doc;
+    try {
+      doc = getDoc(db, Number(docTap[2]));
+    } catch (err) {
+      if (!(err instanceof UnknownDocError)) throw err;
+    }
+    // A doc of another task (moved, or a project doc, or another task's) is the same as one removed: never read.
+    if (doc === undefined || doc.taskId !== ask.taskId) return toast(DOC_REMOVED, say(chatId, DOC_REMOVED));
+    const { toast: text, reply } = docPart(ask.id, doc, part, stamp, chatId);
+    return toast(text, { replies: [reply], actions: [], log: [] });
+  }
   const sentOrNot = (effect: UpdateEffect): UpdateEffect => toast(effect.log.length > 0 ? `Sent to ${taskLabel(ask)}.` : "Not sent.", effect);
   if (ok !== null || choice !== null) {
     // An ask that no longer waits is refused as that, whichever message was tapped (a part sent while the answer committed has no copy).

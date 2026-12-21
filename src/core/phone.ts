@@ -81,6 +81,8 @@ export interface TelegramUpdate {
 export interface Reply {
   chatId: number;
   text: string;
+  /** Sent as HTML (parse mode), the text escaped by the core: only a doc's part is (the other replies are sent as they are). */
+  html?: boolean;
   /** Inline buttons under the message, one array per row. */
   buttons?: PhoneButton[][];
   /** Sent with ForceReply (a comment's prompt): the phone opens a reply to it. */
