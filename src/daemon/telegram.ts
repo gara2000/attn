@@ -291,9 +291,9 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
   // A token recorded as refused is not polled again until the file holds another one.
   let refused: string | undefined = token !== undefined && phonePairing(db)?.tokenRefusedAt != null ? token : undefined;
   let inFlight: AbortController | undefined;
-  // The sender's calls in flight: `sending` (the command list, a mark) is aborted at a stop; `asking` (an ask's message) is waited for.
   // Rows Telegram refused, left alone by the sender until `until`; the poller reads it to start a stalled copy over at a tap on the `/asks` list.
   const refusedRows = new Map<number, { until: number; chosenAt: string }>();
+  // The sender's calls in flight: `sending` (the command list, a mark) is aborted at a stop; `asking` (an ask's message) is waited for.
   let sending: AbortController | undefined;
   let asking: AbortController | undefined;
   // A comment prompt left unrecorded by the last run (`-1`) does not outlive it: its reply is then refused, never staged elsewhere.
@@ -575,7 +575,7 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
     let retry = retryFirst;
     let lastCall = 0;
     let commandsFor: string | undefined;
-    // Rows Telegram refused (not the token): left alone for the longest back-off, then tried again; a tap on its button of the `/asks` list starts a row over (a new `chosenAt`), which ends the wait.
+    // The refusals said already, once per row and `chosenAt` (`refusedRows`, above, holds the rows left alone for the longest back-off, then tried again; a tap on the `/asks` list starts a row over with a new `chosenAt`, which ends the wait).
     const toldRows = new Set<string>();
     // After a wait the world may have changed: the loop closed, the token replaced, another chat paired.
     const stillMine = (t: string, chat: number) => !closed && token === t && phonePairing(db)?.chatId === chat;

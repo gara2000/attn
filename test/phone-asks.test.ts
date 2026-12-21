@@ -1139,6 +1139,9 @@ describe("the /asks list (slice 7)", () => {
     fake.push({ chat: { id: PHONE, type: "private", first_name: "Firas" }, text: "/asks" });
     await until(() => lines.some((l) => l.includes("a reply could not be sent")));
     expect(fake.sent).toEqual([]); // the line saying the list is not whole was refused too: only the log says it
+    await sleep(300);
+    // The list message was tried once, and the line once: no retry of the list.
+    expect(fake.requests.filter((r: { method: string }) => r.method === "sendMessage")).toHaveLength(2);
     fake.allowMethod("sendMessage");
     fake.push({ chat: { id: PHONE, type: "private", first_name: "Firas" }, text: "/asks" });
     await until(() => bodies().some((b: string) => b.startsWith("Asks waiting for you (1):")), 2000);
