@@ -45,7 +45,7 @@ export function originWords(from: SettingOrigin, level: SettingLevel): string {
 /** The value as the field starts with it, typed as `attn config set` takes it. */
 function typedValue(row: SettingRow): string {
   const { value } = row;
-  if (Array.isArray(value) && row.kind === "multichoice") return value.join(",");
+  if (Array.isArray(value) && (row.kind === "multichoice" || row.kind === "levels")) return value.join(",");
   if (value === null || Array.isArray(value)) return row.kind === "choice" ? (row.choices?.[0] ?? "") : "";
   if (typeof value === "boolean") return value ? "on" : "off";
   return String(value);
@@ -116,7 +116,22 @@ function Editor({ row, level, onClose }: { row: SettingRow; level: SettingLevel;
         ))}
       </div>
     );
-  else if (row.kind === "multichoice") {
+  else if (row.kind === "levels") {
+    // One field per level, the value typed as `attn config set` takes it: the numbers comma-separated.
+    const parts = row.parts ?? [];
+    const numbers = typed.split(",");
+    const change = (i: number, n: string) => setTyped(parts.map((_, j) => (j === i ? n : (numbers[j] ?? ""))).join(","));
+    field = (
+      <span className="flex flex-wrap items-center gap-3">
+        {parts.map((part, i) => (
+          <label key={part} className="flex items-center gap-1.5 text-[13px] text-ink-strong">
+            <span className="capitalize">{part}</span>
+            <input ref={i === 0 ? fieldRef : undefined} type="number" aria-label={`${row.key} level ${i + 1}, ${part}`} className="field h-8 w-20 py-1 tabular-nums" min={row.range?.min} max={row.range?.max} step={1} value={numbers[i] ?? ""} disabled={busy} onChange={(e) => change(i, e.target.value)} />
+          </label>
+        ))}
+      </span>
+    );
+  } else if (row.kind === "multichoice") {
     const picked = typed.split(",").map((x) => x.trim()).filter(Boolean);
     // Sent comma-separated in the choices' own order, whatever order they were ticked in.
     const toggle = (c: string, on: boolean) => setTyped((row.choices ?? []).filter((x) => (x === c ? on : picked.includes(x))).join(","));

@@ -31,7 +31,15 @@ function watch(page: Page): string[] {
   return problems;
 }
 
+/** An ask's entry in the list at the left. */
 const ask = (page: Page, label: string) => page.locator(`[data-ask="${label}"]`);
+/** The pane at the right while it shows the ask: its task, its question, and its box (the other asks' boxes hidden). */
+const pane = (page: Page, label: string) => page.locator(`[data-pane][data-open-ask="${label}"]`);
+/** Picks the ask with a click on its entry, and gives the pane showing it. */
+async function open(page: Page, label: string) {
+  await ask(page, label).getByRole("button").click();
+  return pane(page, label);
+}
 const mark = (page: Page) => page.evaluate(() => ((window as unknown as { kept: boolean }).kept = true));
 const kept = (page: Page) => page.evaluate(() => (window as unknown as { kept?: boolean }).kept);
 
@@ -45,11 +53,14 @@ test("an answer typed in the page resumes the agent, and its next ask arrives", 
   const id = create("# Drinks\n\nAsk me tea or coffee");
   const first = ask(page, `${id}-1`);
   await expect(first).toBeVisible({ timeout: 30_000 });
-  await expect(first.getByRole("link", { name: `default#${id}` })).toHaveAttribute("href", `/tasks/${id}`);
   await expect(first).toContainText("Drinks");
-  await expect(first.locator("strong")).toHaveText("coffee");
   // The fake agent asks without a kind: a question.
-  await expect(first.locator("[data-field=ask-kind]")).toHaveText("question");
+  await expect(first.locator("[data-field=ask-kind]")).toHaveText("Question");
+  // The only ask is picked by itself, and the address names it.
+  const picked = pane(page, `${id}-1`);
+  await expect(picked.getByRole("link", { name: `default#${id}` })).toHaveAttribute("href", `/tasks/${id}`);
+  await expect(picked.locator("strong")).toHaveText("coffee");
+  await expect(page).toHaveURL(new RegExp(`/attention\\?ask=${id}-1$`));
   // The queue narrowed to one kind, the choice in the address, and back to all.
   await page.getByRole("button", { name: "Plan (0)" }).click();
   await expect(page.getByText("No plan is waiting for you.")).toBeVisible();
@@ -58,15 +69,17 @@ test("an answer typed in the page resumes the agent, and its next ask arrives", 
   await page.getByRole("button", { name: "Question (1)" }).click();
   await expect(first).toBeVisible();
   await page.getByRole("button", { name: "All (1)" }).click();
-  await expect(page).toHaveURL(/\/attention$/);
+  await expect(page).toHaveURL(new RegExp(`/attention\\?ask=${id}-1$`));
   await expect(page).toHaveTitle("(1) Attn");
   await expect(page.getByRole("link", { name: /^Attention/ }).locator("[data-field=waiting]")).toHaveText("1");
 
-  await first.getByRole("textbox").fill("tea");
-  await first.getByRole("button", { name: "Send" }).click();
+  await picked.getByRole("textbox").fill("tea");
+  await picked.getByRole("button", { name: "Send" }).click();
   await expect(first).toHaveCount(0);
-  // The agent was resumed with the answer and asks again.
+  // The agent was resumed with the answer and asks again; the new ask takes the pane, at the place of the one answered.
   await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 30_000 });
+  await expect(pane(page, `${id}-2`)).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/attention\\?ask=${id}-2$`));
   await expect(page).toHaveTitle("(1) Attn");
   expect(sw("ask", "show", `${id}-1`)).toContain("tea");
   expect(await kept(page)).toBe(true);
@@ -80,7 +93,7 @@ test("Approve sends the answer Approved., and Close task closes the task as Done
   const id = create("Report when done");
   await page.goto(`${daemon.url}/attention`);
   const first = ask(page, `${id}-1`);
-  await first.getByRole("button", { name: "Approve" }).click();
+  await (await open(page, `${id}-1`)).getByRole("button", { name: "Approve" }).click();
   await expect(first).toHaveCount(0);
   expect(sw("ask", "show", `${id}-1`)).toContain("Approved.");
 
@@ -107,12 +120,13 @@ test("an ask answered from the CLI disappears from the page by itself", async ({
   const first = ask(page, `${id}-1`);
   await expect(first).toBeVisible();
   await mark(page);
-  await first.getByRole("textbox").fill("about to answer here");
+  await (await open(page, `${id}-1`)).getByRole("textbox").fill("about to answer here");
 
   sw("task", "tell", String(id), "dogs");
   await expect(first).toHaveCount(0, { timeout: 30_000 });
   await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 30_000 });
-  await expect(ask(page, `${id}-2`).getByRole("textbox")).toHaveValue("");
+  // The ask that came next is picked in its place, its box empty.
+  await expect(pane(page, `${id}-2`).getByRole("textbox")).toHaveValue("");
   expect(await kept(page)).toBe(true);
   sw("task", "close", String(id));
   await expect(page.getByText("Nothing is waiting for you.")).toBeVisible({ timeout: 30_000 });

@@ -33,8 +33,12 @@ test("a paused task waits in the queue and is resumed from there, then from its 
   await expect(page).toHaveTitle("(1) Attn");
   expect(sw("ask", "list")).toContain(`default#${id}: Paused by you`);
 
-  await entry.getByRole("textbox").fill("go on");
-  await entry.getByRole("button", { name: "Send" }).click();
+  // Picked, it fills the pane, its box at the foot.
+  await entry.getByRole("button").click();
+  const picked = page.locator(`[data-pane][data-open-paused="${id}"]`);
+  await expect(picked.locator("[data-message]")).toContainText("Paused by you");
+  await picked.getByRole("textbox").fill("go on");
+  await picked.getByRole("button", { name: "Send" }).click();
   await expect(entry).toHaveCount(0);
   await doing();
   await page.waitForTimeout(500);

@@ -318,14 +318,17 @@ describe("picking an ask's choices from the phone, through a daemon", () => {
     expect(answers()).toEqual([composeAnswer(DECISIONS, [2, 1])]);
   });
 
-  it("shows the picks kept across a restart on the copy /asks sends", async () => {
+  it("shows the picks kept across a restart on the copy a tap on the /asks list sends", async () => {
     await staged();
     await daemon!.stop();
     daemon = undefined;
     await startPhoneDaemon(false);
     const before = fake.sent.length;
     fake.push(phoneMessage("/asks"));
-    await until(() => fake.sent.length === before + 1, "the copy");
+    await until(() => fake.sent.length === before + 1, "the list");
+    const list = fake.messages[fake.messages.length - 1];
+    fake.tap(list.message_id, list.reply_markup.inline_keyboard[0][0].callback_data);
+    await until(() => fake.sent.length === before + 2, "the copy");
     const copy = fake.messages[fake.messages.length - 1];
     expect(copy.text).toContain("Picked: 1 → Its number only · 2 → Last row");
     expect(keyboardOf(copy.message_id)[0]![1]!.text).toBe("● 1.2 Its number only");
@@ -494,7 +497,7 @@ describe("reading a doc from the phone, through a daemon", () => {
       fake.maxButtons = 6;
     });
 
-    it("sends the ask without them, saying so; a refresh with picks staged and /asks do the same, each time", async () => {
+    it("sends the ask without them, saying so; a refresh with picks staged and a tap on the /asks list do the same, each time", async () => {
       await startPhoneDaemon(true, withDoc);
       await until(() => fake.sent.length === 1, "the ask, without the doc button");
       expect(fake.sent[0].text).toContain(DOCS_NOT_SHOWN);
@@ -506,8 +509,11 @@ describe("reading a doc from the phone, through a daemon", () => {
       await until(() => fake.current(1).text.includes("Picked: 1 → Its number only"), "the pick shown");
       expect(fake.current(1).text).toContain(DOCS_NOT_SHOWN);
       expect(keyboardOf(1)[0]![1]!.text).toBe("● 1.2 Its number only");
-      // /asks: the copy is sent again, falls back again, and shows the pick.
+      // /asks, then a tap on the ask's button: the copy is sent again, falls back again, and shows the pick.
       fake.push(phoneMessage("/asks"));
+      await until(() => texts().at(-1)!.startsWith("Asks waiting for you"), "the list");
+      const list = fake.messages.at(-1);
+      fake.tap(list.message_id, list.reply_markup.inline_keyboard[0][0].callback_data);
       await until(() => texts().filter((t) => t.includes(DOCS_NOT_SHOWN)).length === 2, "the copy");
       expect(texts().at(-1)).toContain("Picked: 1 → Its number only");
       expect(fake.messages.at(-1).reply_markup.inline_keyboard.flat()).toHaveLength(6);

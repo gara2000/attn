@@ -186,7 +186,7 @@ import type { AwakeState } from "./daemon/awake.js";
 import { type DaemonEntry, listEntries, readEntry, sameStore } from "./daemon/registry.js";
 import { startDaemon } from "./daemon/index.js";
 import { previewInstructions } from "./daemon/instructions.js";
-import { heldLine, holdText, holdTime, thresholdLine } from "./daemon/messages.js";
+import { holdText, holdTime, thresholdLine } from "./daemon/messages.js";
 import { fillUsageFromLogs, type LogFill } from "./daemon/usage-logs.js";
 import { attachedLine, confinementLines, isAutomaticAnswer, TRY_TASK_DESCRIPTION, TRY_TASK_TITLE } from "./daemon/messages.js";
 import { hasCommit, repositoryOf } from "./daemon/git.js";
@@ -538,10 +538,12 @@ const PROJECT_USAGE = `Usage:
 const CONFIG_USAGE = `Usage:
   attn config list [--repo <owner/repo> | --project <name>]
   attn config get <key> [--repo <owner/repo> | --project <name>]
-  attn config set <key> <value> [--repo <owner/repo> | --project <name>] [--yes]
+  attn config set <key> <value> [--repo <owner/repo> | --project <name>] [--yes] [--level <n>]
   attn config unset <key> [<entry>] [--repo <owner/repo> | --project <name>]
 For a list (permissions.hosts, permissions.read, permissions.write), set adds one
 entry to the level's list and unset <key> <entry> removes one.
+For levels (usage.hold-at, usage.hold-at-weekly), set takes the numbers separated by
+commas, or one number with --level <n> to change that level alone.
 `;
 const STATS_USAGE = `Usage: attn stats [--days <n>] [--project <name>]\n`;
 
@@ -579,7 +581,14 @@ const USAGE_USAGE = `Usage: attn usage [--lift | --from-logs]\n`;
  */
 function holdLines(hold: Hold | undefined, share: number | undefined, now: Date = new Date()): string {
   if (hold === undefined) return "";
-  const what = hold.kind === "threshold" ? "no new task starts until then; answers and retries go on" : "no task starts until then";
+  const what =
+    hold.kind === "threshold"
+      ? "no new task starts until then; answers and retries go on"
+      : hold.kind === "turns"
+        ? "no task starts or resumes until then; agents at work finish their turn"
+        : hold.kind === "stop"
+          ? "agents at work are stopped and no task starts or resumes until then"
+          : "no task starts until then";
   return `${holdText(hold, share, now)} (since ${holdTime(hold.since, now)}): ${what}. To lift it: attn usage --lift\n`;
 }
 
@@ -1232,6 +1241,7 @@ async function main(argv: string[]): Promise<number> {
   let fromLogs: boolean;
   let prOption: string | undefined;
   let repoOption: string | undefined;
+  let levelOption: string | undefined;
   let yes: boolean;
   let lift: boolean;
   try {
@@ -1277,6 +1287,7 @@ async function main(argv: string[]): Promise<number> {
         "no-open": { type: "boolean" },
         "from-logs": { type: "boolean" },
         repo: { type: "string" },
+        level: { type: "string" },
         yes: { type: "boolean" },
         lift: { type: "boolean" },
       },
@@ -1320,6 +1331,7 @@ async function main(argv: string[]): Promise<number> {
     now = parsed.values.now === true;
     prOption = parsed.values.pr;
     repoOption = parsed.values.repo;
+    levelOption = parsed.values.level;
     yes = parsed.values.yes === true;
     lift = parsed.values.lift === true;
   } catch (err) {
@@ -1637,6 +1649,7 @@ async function main(argv: string[]): Promise<number> {
     let servers: ListEntry[] = [];
     let usage;
     let hold: Hold | undefined;
+    let heldShare: number | undefined;
     let threshold: Hold | undefined;
     let thresholdShare: number | undefined;
     let typeText = "";
@@ -1644,6 +1657,7 @@ async function main(argv: string[]): Promise<number> {
       task = getTask(db, Number(id));
       usage = taskUsage(db, task.id);
       hold = activeHold(db);
+      heldShare = hold === undefined ? undefined : holdShare(db, hold);
       threshold = thresholdHold(db);
       thresholdShare = threshold === undefined ? undefined : holdShare(db, threshold);
       permissions = taskPermissions(db, task, daemonVariables());
@@ -1687,8 +1701,8 @@ async function main(argv: string[]): Promise<number> {
     if (waiting.length > 0) {
       lines.push(`Held: waiting for ${waiting.map(label).join(", ")} to be Done.`);
     }
-    // Every other Ready task waits for the hold on a limit, if one acts.
-    if (task.state === "ready" && holders.length === 0 && hold !== undefined) lines.push(`${heldLine(hold)}.`);
+    // Every other Ready task waits for the hold of every start (a limit's, or a level 2 or 3 of a window's thresholds), if one acts.
+    if (task.state === "ready" && holders.length === 0 && hold !== undefined) lines.push(`${holdText(hold, heldShare)}.`);
     // Else a task never started waits for a threshold hold, if one acts.
     else if (task.state === "ready" && holders.length === 0 && task.sessionId === null && threshold !== undefined) {
       lines.push(`${thresholdLine(threshold, thresholdShare)}.`);
@@ -2194,7 +2208,7 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (command === "config") {
-    return configCommand(rest, project, repoOption, yes);
+    return configCommand(rest, project, repoOption, yes, levelOption);
   }
 
   if (command === "doc") {
@@ -2213,7 +2227,7 @@ async function main(argv: string[]): Promise<number> {
         process.stdout.write(
           lifted.length === 0
             ? "No hold to lift.\n"
-            : `Lifted the hold on the ${lifted.map((h) => `${h.name} ${h.kind === "threshold" ? "window" : "limit"}`).join(" and the ")}: tasks start again at the daemon's next poll.\n`,
+            : `Lifted the hold on the ${lifted.map((h) => `${h.name} ${h.kind === "limit" ? "limit" : "window"}`).join(" and the ")}: tasks start again at the daemon's next poll.\n`,
         );
         return 0;
       }
@@ -2431,11 +2445,23 @@ function projectCommand(args: string[], all: boolean): number {
 
 // `attn config <subcommand> ...`: the values read with the variables of the daemon
 // running on this store, which act there, and none when no daemon runs.
-async function configCommand(args: string[], project: string | undefined, repo: string | undefined, yes: boolean): Promise<number> {
+async function configCommand(
+  args: string[],
+  project: string | undefined,
+  repo: string | undefined,
+  yes: boolean,
+  level: string | undefined,
+): Promise<number> {
   const [sub, ...words] = args;
   const arity: Record<string, number[]> = { list: [0], get: [1], set: [2], unset: [1, 2] };
-  if (sub === undefined || !(sub in arity) || !arity[sub]!.includes(words.length)) {
+  if (sub === undefined || !(sub in arity) || !arity[sub]!.includes(words.length) || (level !== undefined && sub !== "set")) {
     process.stderr.write(CONFIG_USAGE);
+    return 1;
+  }
+  // `--level <n>`: one number of a setting of levels (usage.hold-at), the others kept.
+  const part = level === undefined ? undefined : /^\d+$/.test(level) ? Number(level) : NaN;
+  if (part !== undefined && Number.isNaN(part)) {
+    process.stderr.write(`--level takes the number of a level, not "${level}".\n`);
     return 1;
   }
   if (project !== undefined && repo !== undefined) {
@@ -2502,7 +2528,7 @@ async function configCommand(args: string[], project: string | undefined, repo: 
           return 1;
         }
       }
-      const stored = setSetting(db, key, value, place, { confirmed });
+      const stored = setSetting(db, key, value, place, { confirmed, part });
       if (option.kind === "list") {
         // set adds to a list: said in so many words, with what the level's list now holds.
         const added = (stored as string[]).at(-1)!;

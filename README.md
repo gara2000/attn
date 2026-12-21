@@ -767,11 +767,20 @@ A file gone from the disk is listed as missing, with no preview and no download.
 ### Answering from the page
 
 **Attention** in the sidebar opens the queue (`http://127.0.0.1:4747/attention`): every ask waiting for you and every task you paused, oldest first, across all projects.
-Each ask shows its task (`demo#12`, its title as on the board, a link to the task page), the ask's kind as a small label, how long ago it was asked, and the question rendered from Markdown.
+It is an inbox in two panes: the list at the left, and at the right the entry you picked, with its message box at the pane's foot.
+Each entry of the list shows its kind with an icon (Question, Plan, Hand-back, or Paused), its task (`demo#12`), its priority when not Medium, how long it has waited (`3 h`), its title as on the board, the first two lines of its question, and chips for what it carries (decisions, docs, pull requests, files).
+The pane shows the picked entry whole: its task (`demo#12 › ask 12-1`, a link to the task page), where it stands in the list (`2 of 5`) with **Previous ask** and **Next ask**, **Open task**, its title, kind, priority and how long ago it was asked (`asked 3 h ago`), then the question rendered from Markdown.
+The entry picked is in the address (`/attention?ask=12-1`, or `/attention?ask=paused-10` for a paused task), so a reload or a pasted address opens on it; opened without one, the first entry is picked and named there.
+It stays picked while the queue changes: an ask arriving later, even of a higher priority, does not take the pane.
+Picking does not add to the browser's history: Back leaves Attention, or undoes the last change of kind.
+When the picked entry leaves the queue (answered here or elsewhere, approved, closed), the one now at its place is picked, else the last.
+Each entry keeps its own box, so what you type, choose or attach under one ask stays while you read another.
+Below 1024 px wide the panes stack: the list, scrolling by itself, then the entry and its box.
 Under the question come the task's docs (its plan, its findings), newest first, each named with who last wrote it and when: a click opens it in the viewer over the queue, as on a task page (see Docs in the page, below), so you can read what the ask is about and answer without leaving the queue.
 An empty queue says "Nothing is waiting for you."
-Above the queue, four choices narrow it to one kind of ask, each with how many wait: **All (5)**, **Question (2)**, **Plan (2)**, **Handback (1)**, so you can take the quick ones in a row (every plan approval, say).
+Above the queue, a line counts what waits (`5 waiting for you: 2 questions, 2 plans, 1 hand-back`), and four choices narrow it to one kind of ask, each with how many wait: **All 5**, **Questions 2**, **Plans 2**, **Hand-backs 1** (read out as "All (5)", "Question (2)", "Plan (2)", "Handback (1)"), so you can take the quick ones in a row (every plan approval, say).
 The queue stays oldest first, the choice is kept in the address (`/attention?kind=plan`), and a kind with nothing waiting says so ("No plan is waiting for you.").
+Changing the kind picks the first entry of that kind.
 The count in the sidebar is always of the whole queue.
 A paused task shows `Paused by you` in place of a question, has no kind (it is under **All** only), and a box whose **Send** resumes its agent with your message, with **Close task** beside it; the task page has the same box.
 
@@ -785,7 +794,7 @@ Under each ask:
 - **Close task** closes the task as Done, as `attn task close` does, after you confirm (**Close as Done**, or **Cancel**).
   The confirmation shows **Cancel** first, with the focus on it, then **Close as Done**; Escape cancels too, and the focus goes back to Close task.
   The ask stays unanswered and the agent is not resumed.
-- On a hand-back, each open pull request of the task not yet approved is shown (`acme/fruit#8`, a link) with **Approve PR at abc1234**: what `attn task approve --pr 8` does, the same as the button on the task page (see Approving a pull request, below).
+- On a hand-back, each open pull request of the task not yet approved is a row under the question (`acme/fruit#8`, a link, and `Open, head abc1234`) with **Approve**, read out as "Approve acme/fruit#8 at abc1234": what `attn task approve --pr 8` does, the same toggle as on the task page (see Approving a pull request, below).
   Once every open pull request of the task is approved it waits to merge, not for you, and leaves the queue.
   A refusal, such as a head that moved since, is shown under the ask.
 
@@ -922,7 +931,7 @@ The list follows changes by itself: a doc written by an agent or from the comman
   **✕**, Escape or a click outside closes it, and the task page is where it was, scroll position included.
   The open doc is in the address (`/tasks/12?doc=4`, beside the board's choices): the browser's Back closes it, a reload keeps it open, and the address can be pasted; a number that is not a doc of that task shows the task page alone.
   **Edit** comes back to the task page with the doc open; **Delete**, once confirmed in the header, closes the viewer.
-- On the Attention queue, a waiting task's doc opens in the same viewer over the queue (`/attention?doc=4`, beside the chosen kind), closed the same ways; what you typed in a box stays, and **Edit** comes back to the queue with the doc open.
+- On the Attention queue, a waiting task's doc opens in the same viewer over the queue (`/attention?ask=12-1&doc=4`, beside the entry picked and the chosen kind), closed the same ways; what you typed in a box stays, and **Edit** comes back to the queue with the doc open.
 - **New doc** writes a project doc: a title, the text as Markdown in a plain box, and **Preview** to see it rendered before saving (the preview is made in the page; nothing is sent).
   **Save** opens the new doc.
 - **Edit** opens the same box with the doc's title and text, a doc an agent wrote included; saving makes you its last writer.
@@ -1107,8 +1116,8 @@ The options:
   It is read at each call, so a change reaches an agent already at work; the refusal names the limit in force and this key.
 - `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.
 - `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
-- `usage.hold-at` (for you): a share in percent of the 5-hour window, 1 to 100, default 90; from it no task never started is started until the window resets (below, in "Before the limit").
-- `usage.hold-at-weekly` (for you): the same for the weekly windows, weekly and Fable weekly, default 100; 100 holds nothing before the limit.
+- `usage.hold-at` (for you): three shares in percent of the 5-hour window, 1 to 100, default `90 / 100 / 100`, one per level (below, in "Before the limit"): from the first no task never started is started, from the second no task starts or resumes and agents at work finish their turn, from the third agents at work are also stopped; set as `80,90,95`, or one with `--level <n>`.
+- `usage.hold-at-weekly` (for you): the same three for the weekly windows, weekly and Fable weekly, default `100 / 100 / 100`; 100 holds nothing before the limit.
 - `ci.nudges` (for you or a repository, the repository's wins): how many times attn sends an agent back for failed CI on one pull request, a whole number from 0 to 10, default 3; 0 never sends it back.
 - `review.comments` (for you or a repository, the repository's wins): `on` or `off`, default `on`; whether new comments on the lines and files of a task's pull request are sent to its agent, which answers each in its thread (see **Comments on a pull request** under the CI nudge below).
 - `merge.checks-time-limit` (for a repository): the minutes checks may run on a pull request at the head of its queue before its approval is dismissed, a whole number from 5 to 240, default 30.
@@ -1191,6 +1200,7 @@ Its message says what happened, then the first line of the question or the reaso
 - `attn — 5-hour limit reached`, with the time tasks start again, once when a run reaches a limit of your Claude subscription and attn holds every start (below, in "When a limit is reached"); none when the hold ends.
   While a hold acts attn is not quiet.
 - `attn — 5-hour window at 92%`, with the time new tasks start again, once when a window passes its threshold and attn holds tasks never started (below, in "Before the limit").
+  The same title, with the time tasks start and resume again, once when a window passes the second or third level of `usage.hold-at` (or `usage.hold-at-weekly`), saying whether agents at work were stopped.
 
 On macOS they appear under "Script Editor", and macOS may ask once for permission to show them; on other systems nothing is sent by default.
 With a tab of the page open in a browser that allows them, that tab shows them instead of `osascript`, and a click opens the task (below).
@@ -1294,9 +1304,16 @@ What arrives on the phone:
 
 - Each ask that waits for you, as one message or, when it is long, several marked `(1/3)`: the task (`project#n name`), the kind of ask, the whole question, each decision with its options and the recommended one marked ★, how many files are attached (the files stay on the Mac), the names of the task's docs, and a hand-back's pull request links.
 - An ask that is with its task's lead is not sent, nor is a lead's own waiting; one the lead passes on is sent, saying so and giving the lead's recommendation.
-- Asks already open when you pair are not sent by themselves: `/asks` sends them.
+- Asks already open when you pair are not sent by themselves: `/asks` lists them, and a tap on one's button sends it.
 - An ask answered at the desk (the page or the CLI), taken back by its lead or no longer waiting for you is marked so on the phone and its buttons removed; the answer's text is not sent.
-- `/asks` sends the open asks again, the older copies marked `↓ Sent again below.`, or says `No ask waits for you.`; `/help`, `/start` and any other bot command from the paired chat get the help text.
+- `/asks` answers with a short list: one line per ask waiting for you (`project#n name`, its kind, the first line of its question, the line cut), oldest first, and one button per ask, or says `No ask waits for you.`
+  Nothing is sent in full by `/asks` itself, and a list answers no ask.
+  Tap an ask's button to have that ask sent again in full, with its buttons: its older copy, if any, loses its buttons and says `↓ Sent again below.`, and the other asks' messages stay as they are.
+  A long list comes as several messages marked `(1/2)`, at most 50 buttons each; if Telegram refuses one the bot says `The list could not be shown whole: send /asks again.`
+  The line is sent once and never retried: if Telegram is slowing the bot down the line may not arrive either, and only `daemon.log` says so.
+  A list's buttons stop working when the chat is paired again (`This button is out of date.`); after `attn phone remove` the bot ignores them.
+  A button of an ask that no longer waits for you says so and sends nothing.
+- `/help`, `/start` and any other bot command from the paired chat get the help text.
 - `attn config set phone.asks off` stops it for everything, `--project <name>` for that project alone; `attn phone status` says when it is off.
   Only `phone.asks` governs the phone: with `notify.enabled` off or `ask` out of `notify.events` the ask still arrives there, and `notify.command` runs as before.
 - Telegram unreachable never delays a task or its other notifications: the ask is sent once Telegram answers again, if it still waits for you.
@@ -1338,7 +1355,7 @@ How to answer, from the paired chat:
   The text of each doc you read passes through Telegram and is stored on its servers, as the asks do.
   A reply to a doc's part, like a reply to any message that is not an ask, is a plain text: with exactly one ask waiting it answers that ask.
   A doc is read only by its button: there is no command for it, and a doc's title typed as a message is a plain text like any other, so with exactly one ask waiting it answers that ask.
-  A doc added after an ask was sent has no button until its message is shown again (a pick, or `/asks`); a doc removed keeps its button, which says so.
+  A doc added after an ask was sent has no button until its message is shown again (a pick, or a tap on its button in the `/asks` list); a doc removed keeps its button, which says so.
   If Telegram refuses an ask's keyboard with the doc buttons (its limit on a very large keyboard is not known, and not verified against the real Telegram), the ask is sent or edited once more without them and says `The docs' buttons could not be shown: read them on the Mac.`
   Any refused request but a message not modified is tried that way, as the refusal's reason is not known.
   A part whose send fails after its tap's toast does not arrive; tap again.
@@ -1791,7 +1808,7 @@ When an agent's run reaches a limit of your Claude subscription, attn fails no t
 
 To keep part of a window for your own use, attn can stop starting new tasks before the limit is reached.
 
-- `attn config set usage.hold-at 80` holds new tasks while the 5-hour window is at 80% or more (default 90); `usage.hold-at-weekly` does the same for the weekly windows, weekly and Fable weekly (default 100).
+- `attn config set usage.hold-at 80 --level 1` holds new tasks while the 5-hour window is at 80% or more (default 90); `usage.hold-at-weekly` does the same for the weekly windows, weekly and Fable weekly (default 100).
 - A threshold of 100 never holds: only the limit itself does, as above.
 - While a window is at or over its threshold and its reset time is ahead, the daemon starts no task never started; answers, retried and interrupted tasks start as before, and agents at work go on, so the headroom is not guaranteed.
 - You are told once per window held, as for the limit: one notification (the event `hold`), a line in `attn status` and `attn usage`, at the top of the board and on the Status screen.
@@ -1800,6 +1817,17 @@ To keep part of a window for your own use, attn can stop starting new tasks befo
 - The settings are read at each poll: raising one over the window's share ends the hold, with no restart.
 - The share is the one your agents last reported: with no agent running it does not move, and your own use of Claude outside attn is not seen until an agent reports again.
 - A limit reached while a window is held still holds every start, as above.
+- Each window's setting holds three levels, each a share of its own, set independently: level 1, new tasks (as above), level 2, turns, and level 3, stop.
+  `attn config set usage.hold-at 80,90,95` sets all three: from 80% new tasks wait, from 90% nothing starts or resumes, from 95% agents at work are stopped too.
+  `attn config set usage.hold-at 92 --level 2` changes one alone; `attn config get usage.hold-at` says `80 / 92 / 95 (user)`, and the Settings screen has one field per level.
+  Levels 2 and 3 default to 100, which never holds; the strongest level reached acts, so the three numbers need no order.
+- Level 2 (`attn config set usage.hold-at 90 --level 2`) holds every start: answers, retried and interrupted tasks wait too, as at the limit.
+  Agents at work are not stopped: each finishes its turn; one that asks waits for your answer, which is handed over after the hold, and one that stops without asking goes back to Ready and is resumed after the hold.
+  It is said `Held: 5-hour at 92%, resumes after 14:00`.
+- Level 3 (`attn config set usage.hold-at 95 --level 3`) does the same and stops every agent at work at once, as a pause does: its task goes back to Ready on its session with the line `Held: stopped at 96% of the 5-hour window, resumes after 14:00`, and after the reset it resumes by itself, told why.
+  An agent that already asked is left as it is.
+  It is said `Held: 5-hour at 96%, stopped until 14:00`.
+- Levels 2 and 3 are said in `attn status`, `attn usage`, `attn task show`, the board and the Status screen, told once by the event `hold`, read at each poll, ended by the window's reset, and lifted like the others.
 
 ### What a task consumed
 

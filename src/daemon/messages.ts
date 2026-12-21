@@ -3,7 +3,7 @@
 // lines over the developer's messages; and the reason of a dismissal too long to write inline.
 import { firstLine } from "./notify.js";
 import { attachmentKindName, sizeText, type Attachment } from "../core/index.js";
-import { HELD_LINE_START, NO_ASK_HELD_LINE_START } from "../core/index.js";
+import { HELD_LINE_START, NO_ASK_HELD_LINE_START, STOP_HELD_LINE_START } from "../core/index.js";
 import { commitLink, MAX_REPLY, pullRequestName, REPLY_FOOTER, type ConversationLimit, type LeadEvent, type ToldThread } from "../core/index.js";
 
 /** The line that names an entry's attachments where the entry is given as text: after its body, never showing them. */
@@ -120,9 +120,11 @@ export function heldLine(hold: { name: string; until: string }, now: Date = new 
 }
 
 // The line attn writes in the conversation of a task whose agent stopped without asking while
-// every start is held: resumed after the hold, with NO_ASK_PROMPT.
-export function noAskHeldLine(hold: { name: string; until: string }, now: Date = new Date()): string {
-  return `${NO_ASK_HELD_LINE_START} (${hold.name} limit reached); attn resumes it after ${holdTime(hold.until, now)}.`;
+// every start is held: resumed after the hold, with NO_ASK_PROMPT. A level of a window's
+// thresholds (`turns`, `stop`) is said as such, since no limit was reached.
+export function noAskHeldLine(hold: { kind?: string; name: string; until: string }, now: Date = new Date()): string {
+  const why = hold.kind === "turns" || hold.kind === "stop" ? `${hold.name} window at its threshold` : `${hold.name} limit reached`;
+  return `${NO_ASK_HELD_LINE_START} (${why}); attn resumes it after ${holdTime(hold.until, now)}.`;
 }
 
 // The notification of a new hold, told once (the event \`hold\`).
@@ -141,9 +143,27 @@ export function thresholdLine(hold: { name: string; until: string }, share: numb
   return `${HELD_LINE_START}${hold.name}${at}, starts after ${holdTime(hold.until, now)}`;
 }
 
-// The line of whichever hold a place shows (\`shownHold\`): a limit's (\`heldLine\`) or a threshold's.
-export function holdText(hold: { kind: "limit" | "threshold"; name: string; until: string }, share: number | undefined, now: Date = new Date()): string {
-  return hold.kind === "threshold" ? thresholdLine(hold, share, now) : heldLine(hold, now);
+// What a hold of the levels 2 and 3 of a window's thresholds is (task 345), in the one wording
+// every place shows it, with the window's share now when known: `Held: 5-hour at 92%, resumes
+// after 14:00` (\`turns\`), `Held: 5-hour at 96%, stopped until 14:00` (\`stop\`).
+export function levelLine(hold: { kind: "turns" | "stop"; name: string; until: string }, share: number | undefined, now: Date = new Date()): string {
+  const at = share === undefined ? "" : ` at ${share}%`;
+  const what = hold.kind === "stop" ? "stopped until" : "resumes after";
+  return `${HELD_LINE_START}${hold.name}${at}, ${what} ${holdTime(hold.until, now)}`;
+}
+
+// The line attn writes in the conversation of a task whose agent the \`stop\` level stopped
+// (STOP_HELD_LINE_START first): `Held: stopped at 96% of the 5-hour window, resumes after 14:00`.
+export function stoppedLine(hold: { name: string; until: string }, share: number | undefined, now: Date = new Date()): string {
+  const at = share === undefined ? `the threshold of the ${hold.name} window` : `${share}% of the ${hold.name} window`;
+  return `${STOP_HELD_LINE_START}${at}, resumes after ${holdTime(hold.until, now)}`;
+}
+
+// The line of whichever hold a place shows (\`shownHold\`): a limit's (\`heldLine\`) or a level's of a window's thresholds.
+export function holdText(hold: { kind: "limit" | "threshold" | "turns" | "stop"; name: string; until: string }, share: number | undefined, now: Date = new Date()): string {
+  if (hold.kind === "threshold") return thresholdLine(hold, share, now);
+  if (hold.kind === "turns" || hold.kind === "stop") return levelLine({ ...hold, kind: hold.kind }, share, now);
+  return heldLine(hold, now);
 }
 
 // The notification of a new threshold hold, told once (the event \`hold\`).
@@ -154,9 +174,28 @@ export function thresholdNotification(hold: { name: string; until: string }, sha
   };
 }
 
+// The notification of a new hold of the levels 2 and 3 of a window's thresholds, told once (the event \`hold\`).
+export function levelNotification(hold: { kind: "turns" | "stop"; name: string; until: string }, share: number | undefined, now: Date = new Date()): { title: string; message: string } {
+  const until = holdTime(hold.until, now);
+  return {
+    title: `attn — ${hold.name} window${share === undefined ? "" : ` at ${share}%`}`,
+    message:
+      hold.kind === "stop"
+        ? `Every agent at work is stopped, and no task starts or resumes until ${until}; stopped and held tasks resume by themselves then.`
+        : `No task starts or resumes until ${until}; agents at work finish their turn, and held tasks resume by themselves then.`,
+  };
+}
+
 // The paragraph that opens the prompt of a run resumed after a hold on a limit, before the
 // answer it carries, if any.
 export const HELD_PARAGRAPH = `Your previous run on this task was stopped by the Claude subscription's usage limit, not by anything you did; the limit has reset and attn resumed you.`;
+
+// The paragraph that opens the prompt of a run resumed after the \`stop\` level of a window's
+// thresholds stopped it (task 345), before the answer it carries, if any.
+export const STOPPED_PARAGRAPH = `Your previous run on this task was stopped by attn, not by anything you did: the Claude subscription's usage reached the share at which the developer asked attn to stop every agent. The usage window has reset and attn resumed you.`;
+
+// The prompt of a run resumed after the \`stop\` level stopped it, carrying no answer.
+export const STOPPED_RESUME_PROMPT = `${STOPPED_PARAGRAPH} Look at what is already done, then continue the task where you left off. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
 
 // The prompt of a run resumed after a hold on a limit, carrying no answer.
 export const HELD_RESUME_PROMPT = `${HELD_PARAGRAPH} Look at what is already done, then continue the task where you left off. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;

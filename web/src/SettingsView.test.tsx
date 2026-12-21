@@ -13,6 +13,7 @@ const row = (key: string, more: Partial<SettingRow> = {}): SettingRow => ({
   group: "Agents",
   choices: null,
   range: null,
+  parts: null,
   value: null,
   shown: "Claude Code's default",
   origin: "default",
@@ -48,6 +49,7 @@ beforeEach(() => {
         readOnly: true,
       }),
       row("keep-awake", { kind: "onoff", group: "Machine", value: true, shown: "on" }),
+      row("usage.hold-at", { kind: "levels", group: "Machine", range: { min: 1, max: 100 }, parts: ["new tasks", "turns", "stop"], value: [90, 100, 100], shown: "90 / 100 / 100" }),
       row("page.conversation-order", { kind: "choice", group: "Page", choices: ["newest", "oldest"], value: "newest", shown: "newest" }),
       row("permissions", {
         kind: "choice",
@@ -189,6 +191,21 @@ describe("SettingsView", () => {
     // A kind the screen does not know is a line of text.
     click("later.option", "Change");
     expect((within(setting("later.option")).getByRole("textbox") as HTMLInputElement).value).toBe("red");
+  });
+
+  it("opens a setting of levels as one number field per level in a row, and sends them as config set types them (task 345)", async () => {
+    await renderView();
+    expect(field("usage.hold-at", "value")).toBe("90 / 100 / 100");
+    click("usage.hold-at", "Change");
+    const inputs = ["new tasks", "turns", "stop"].map(
+      (part, i) => within(setting("usage.hold-at")).getByRole("spinbutton", { name: `usage.hold-at level ${i + 1}, ${part}` }) as HTMLInputElement,
+    );
+    expect(inputs.map((i) => i.value)).toEqual(["90", "100", "100"]);
+    expect(within(setting("usage.hold-at")).getByText("turns")).toBeTruthy();
+    fireEvent.change(inputs[1]!, { target: { value: "92" } });
+    fireEvent.change(inputs[2]!, { target: { value: "96" } });
+    click("usage.hold-at", "Save");
+    await waitFor(() => expect(posts.at(-1)).toEqual({ path: "/api/settings", body: { key: "usage.hold-at", value: "90,92,96" } }));
   });
 
   it("keeps what was typed when the value is refused, and shows the refusal as said", async () => {

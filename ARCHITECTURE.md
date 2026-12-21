@@ -63,6 +63,8 @@ Core owns:
   `recordHold` keeps one acting hold per limit, joined by a later run on the same limit; `activeHold` is the one acting now, resting on its own reset time; `liftHold` ends it by hand.
   `holdTask` puts a task whose run ended on the limit back to Ready on its session with attn's line, and `heldResumes` tells the next claim it was held (`ClaimedTask.held`), for its prompt.
   A row's `kind` (schema step 47, task 278) is `limit` for those, or `threshold` for a hold of tasks never started while a window is at or over its setting (`recordThresholdHolds`, `thresholdHold`); `activeHold` reads limit holds only, and `shownHold` is the one the CLI and the page say.
+  Schema step 52 (task 345) adds the kinds `turns` and `stop`, the levels 2 and 3 of a window's thresholds, the second and third numbers of its setting (`recordLevelHolds`, `HOLD_LEVELS`): every start held, and at `stop` every agent at work stopped; `activeHold` now reads them too, after a limit's, as the hold of every start, and `stopHold` is the `stop` one.
+  The same step makes `usage.hold-at` and `usage.hold-at-weekly` settings of the kind `levels` (three numbers), rewriting a single number stored before as level 1.
 - The merge queues, worked out from the approvals on each read, and the first refusal of a merge, remembered on the pull request's row.
   The place of each approved pull request in its queue and, at the head, what it waits for (`pull_requests.merge_wait`, written by the daemon), in the words the page, the card and `task show` all use (`mergeQueuePlaces`, `queuePlaceWords`).
 - The approval of a pull request (ADR 0009): on the pull request's row, the head commit and base branch last seen and the commit approved, with what refuses, withdraws and dismisses it, each a `system` line in the task's conversation.
@@ -146,6 +148,7 @@ The daemon owns:
   This and `exited without asking` are the only runs resumed without the developer: every other failure fails at once and is retried by the developer alone.
   A run that ends without asking during a hold is not resumed in place: it goes back to Ready, resumed after the hold with `NO_ASK_PROMPT`.
 - The threshold holds before the limit (task 278): at each poll the daemon has the core record them from `claude_usage` and the settings `usage.hold-at` and `usage.hold-at-weekly` (`recordThresholdHolds`), tells a new one once (event `hold`), and while one acts claims with the third pass of the pick left out (`claimNextReadyTask`'s `neverStarted`), so tasks never started wait and the others start.
+  Before them it records the levels 2 and 3 (`recordLevelHolds`, task 345), each told once; while one acts the poll claims nothing, as on a limit, and while a `stop` one acts it stops every agent at work through the interrupt a pause uses (`Agent.stopForHold`), the run's end putting its task back to Ready with `stoppedLine`, resumed after the reset with `STOPPED_RESUME_PROMPT`.
 - The open channel to each (`src/daemon/channel.ts`, the one module that speaks Claude Code's input protocol: the run's prompt and the developer's context messages written as lines, each stamped handed over when Claude Code echoes it, the interrupt behind which an urgent message is written, or with nothing behind it to pause the task, and the end of the run read from the result line).
   It also reads the size of the conversation from the last reply of the main thread (`readOutputLine`'s `size`, `Channel.size`), which the daemon keeps on a lead's task at the end of each run.
   It also reads the limits of the Claude subscription from each `rate_limit_event` line (`readOutputLine`'s `limits`), which the daemon hands to the core as they come.
@@ -276,7 +279,7 @@ Its screens:
   On a task's page only, each also has a Download (an `<a download>` on a `blob:` address the page makes), and the left column lists every attachment of the task in two parts, Input (the developer's) and Output (the rest), by `AttachmentRows`; the Attention screen has no Download.
   A task page reads its conversation order from the user's settings (`GET /api/settings`, one row per option, with its value, its origin and, for a `choice`, its choices).
   On a slice's page, an answer its lead wrote is headed as the lead's, and a passed-on ask shows the lead's recommendation above it; a lead's page lists its slices with their states (`GET /api/tasks/<number>` gives them as `slices`).
-- Attention (`/attention`, every ask waiting and every paused task, each with the box to answer or resume it)
+- Attention (`/attention`, a two-pane inbox: every ask waiting and every paused task listed at the left, the one picked, `?ask=<label>` or `?ask=paused-<task>`, at the right with the box to answer or resume it; every entry's box stays mounted, all but the picked one's hidden, so what is typed under one is kept while another is read)
   An ask's attachments show under its question as on the task page (`attachments` of each ask in `GET /api/asks`).
   An ask passed on by a lead shows its recommendation above the question.
   Each names its task's docs under it, opening in the same viewer as the task page's, over the queue (`GET /api/asks` gives them with their bodies).
@@ -303,6 +306,7 @@ Its screens:
 - `Daemon → Telegram's Bot API` (HTTPS to `api.telegram.org` or `ATTN_TELEGRAM_API`, through `src/daemon/telegram.ts`, only while a bot's token is kept; outbound only, nothing listens for the outside)
   - `getUpdates`, long-polled for what the phone sends (replies, plain texts, taps)
   - `sendMessage`, for the bot's replies and the asks (the last part of a plan or a hand-back with its Approve button, or of an ask with decisions with its options' buttons), and a comment's prompt with ForceReply
+  - `sendMessage` also sends the messages of the `/asks` list (a line and a button per open ask), and tells the chat when one of them was refused
   - `sendMessage` also sends a part of a doc the developer taps to read (HTML, escaped by the core), with its More button, and an ask whose keyboard with the doc buttons Telegram refuses once more without them, with a line saying so
   - `answerCallbackQuery`, for each tap
   - `editMessageText` and `editMessageReplyMarkup`, to mark the asks (an answer's mark is tried again a few times) and to show the picks and the comment staged on an ask's last part, with its buttons, built from the store when the edit is made; the edits go one at a time

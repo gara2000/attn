@@ -129,7 +129,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 51; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 52; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
@@ -3054,10 +3054,18 @@ describe("usage", () => {
     expect(run("usage").out).not.toContain("Held");
   });
 
-  it("sets usage.hold-at for the user only (task 278)", () => {
-    expect(run("config", "set", "usage.hold-at", "50")).toMatchObject({ code: 0 });
-    expect(run("config", "get", "usage.hold-at").out).toContain("50");
-    expect(run("config", "set", "usage.hold-at", "50", "--project", "default").code).toBe(1);
+  it("sets usage.hold-at for the user only, its three levels or one with --level (task 278, task 345)", () => {
+    expect(run("config", "get", "usage.hold-at").out).toBe("90 / 100 / 100 (default)\n");
+    expect(run("config", "set", "usage.hold-at", "80,90,95")).toEqual({ code: 0, err: "", out: "Set usage.hold-at to 80 / 90 / 95 for you.\n" });
+    expect(run("config", "set", "usage.hold-at", "85", "--level", "2")).toEqual({ code: 0, err: "", out: "Set usage.hold-at to 80 / 85 / 95 for you.\n" });
+    expect(run("config", "get", "usage.hold-at").out).toBe("80 / 85 / 95 (user)\n");
+    // From the default when nothing is set yet.
+    expect(run("config", "set", "usage.hold-at-weekly", "90", "--level", "3").out).toBe("Set usage.hold-at-weekly to 100 / 100 / 90 for you.\n");
+    expect(run("config", "set", "usage.hold-at", "50").err).toMatch(/^usage\.hold-at takes 3 whole numbers from 1 to 100 separated by commas, one for each of new tasks, turns, stop \(e\.g\. 90,100,100\), not "50"; to change one alone, add --level <1 to 3>\.\n$/);
+    expect(run("config", "set", "usage.hold-at", "50", "--level", "4").err).toBe("usage.hold-at has levels 1 to 3 (new tasks, turns, stop), not 4.\n");
+    expect(run("config", "set", "usage.hold-at", "50", "--level", "two").err).toBe('--level takes the number of a level, not "two".\n');
+    expect(run("config", "set", "agents.max", "5", "--level", "1").err).toBe("agents.max is one value: set it without --level.\n");
+    expect(run("config", "set", "usage.hold-at", "50,90,95", "--project", "default").code).toBe(1);
   });
 
   it("says nothing of a hold whose reset time has passed", () => {
@@ -3522,8 +3530,8 @@ describe("config", () => {
           "agents.tasks-per-task    20                          default\n" +
           "agents.max               10                          default\n" +
           "keep-awake               on                          default\n" +
-          "usage.hold-at            90                          default\n" +
-          "usage.hold-at-weekly     100                         default\n" +
+          "usage.hold-at            90 / 100 / 100              default\n" +
+          "usage.hold-at-weekly     100 / 100 / 100             default\n" +
           "notify.enabled           on                          default\n" +
           "notify.events            ask,failure,dismissal,hold  default\n" +
           "phone.asks               on                          default\n" +

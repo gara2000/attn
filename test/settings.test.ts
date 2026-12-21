@@ -48,7 +48,7 @@ import {
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { RUN_HOME } from "./run-home.js";
-import { BEFORE_PERMISSIONS, BEFORE_REPOSITORY, BEFORE_SETTINGS } from "./asks.js";
+import { BEFORE_HOLD_LEVELS, BEFORE_PERMISSIONS, BEFORE_REPOSITORY, BEFORE_SETTINGS } from "./asks.js";
 
 let home: string;
 let db: ReturnType<typeof openDatabase>;
@@ -117,15 +117,39 @@ describe("the list of options", () => {
     expect(settingOption("keep-awake")).toMatchObject({ kind: "onoff", default: true, variable: "ATTN_KEEP_AWAKE" });
   });
 
-  it("has usage.hold-at (90) and usage.hold-at-weekly (100), shares from 1 to 100, at the user level only, under Claude usage (task 278)", () => {
-    expect(settingOption("usage.hold-at")).toMatchObject({ kind: "number", range: { min: 1, max: 100 }, default: 90, levels: ["user"], group: "Claude usage" });
-    expect(settingOption("usage.hold-at-weekly")).toMatchObject({ kind: "number", range: { min: 1, max: 100 }, default: 100, levels: ["user"], group: "Claude usage" });
-    expect(settingValue(db, "usage.hold-at", USER)).toEqual({ value: 90, origin: { kind: "default" } });
-    expect(() => setSetting(db, "usage.hold-at", "0", USER)).toThrow("must be a whole number from 1 to 100");
-    expect(() => setSetting(db, "usage.hold-at", "101", USER)).toThrow("must be a whole number from 1 to 100");
-    expect(() => setSetting(db, "usage.hold-at-weekly", "80", DEMO)).toThrow(SettingLevelError);
-    expect(setSetting(db, "usage.hold-at", "50", USER)).toBe(50);
-    expect(settingValue(db, "usage.hold-at", USER).value).toBe(50);
+  it("has usage.hold-at (90 / 100 / 100) and usage.hold-at-weekly (100 / 100 / 100), three shares from 1 to 100, at the user level only, under Claude usage (task 278, task 345)", () => {
+    expect(settingOption("usage.hold-at")).toMatchObject({ kind: "levels", range: { min: 1, max: 100 }, parts: ["new tasks", "turns", "stop"], default: [90, 100, 100], levels: ["user"], group: "Claude usage" });
+    expect(settingOption("usage.hold-at-weekly")).toMatchObject({ kind: "levels", default: [100, 100, 100], levels: ["user"], group: "Claude usage" });
+    expect(settingValue(db, "usage.hold-at", USER)).toEqual({ value: [90, 100, 100], origin: { kind: "default" } });
+    expect(valueText(settingOption("usage.hold-at"), [90, 100, 100])).toBe("90 / 100 / 100");
+    expect(() => setSetting(db, "usage.hold-at", "0,100,100", USER)).toThrow("takes 3 whole numbers from 1 to 100 separated by commas");
+    expect(() => setSetting(db, "usage.hold-at", "80,90", USER)).toThrow("takes 3 whole numbers");
+    expect(() => setSetting(db, "usage.hold-at", "80,90,101", USER)).toThrow("takes 3 whole numbers");
+    expect(() => setSetting(db, "usage.hold-at-weekly", "80,90,95", DEMO)).toThrow(SettingLevelError);
+    // In any order: the strongest level reached acts.
+    expect(setSetting(db, "usage.hold-at", " 80, 95 ,90", USER)).toEqual([80, 95, 90]);
+    expect(settingValue(db, "usage.hold-at", USER).value).toEqual([80, 95, 90]);
+    // One level alone, the others kept; from the default when nothing is stored.
+    expect(setSetting(db, "usage.hold-at", "70", USER, { part: 1 })).toEqual([70, 95, 90]);
+    expect(setSetting(db, "usage.hold-at-weekly", "85", USER, { part: 2 })).toEqual([100, 85, 100]);
+    expect(() => setSetting(db, "usage.hold-at", "0", USER, { part: 2 })).toThrow("must be a whole number from 1 to 100");
+    expect(() => setSetting(db, "usage.hold-at", "50", USER, { part: 0 })).toThrow("has levels 1 to 3 (new tasks, turns, stop), not 0.");
+    expect(() => setSetting(db, "agents.max", "5", USER, { part: 1 })).toThrow("is one value: set it without --level.");
+    // A row of another shape (written by hand) is not taken: the default acts.
+    db.prepare("UPDATE settings SET value = '80' WHERE key = 'usage.hold-at'").run();
+    expect(settingValue(db, "usage.hold-at", USER).value).toEqual([90, 100, 100]);
+    for (const key of ["usage.hold-all-at", "usage.hold-at.turns", "usage.hold-at.stop"]) expect(() => settingOption(key)).toThrow(UnknownSettingError);
+  });
+
+  it("rewrites a single number stored for usage.hold-at before its levels as level 1, the others 100 (schema step 52)", () => {
+    setSetting(db, "usage.hold-at", "80,90,95", USER);
+    setSetting(db, "usage.hold-at-weekly", "70,90,95", USER);
+    db.exec(BEFORE_HOLD_LEVELS);
+    db.prepare("UPDATE settings SET value = '80' WHERE key = 'usage.hold-at'").run();
+    db.close();
+    db = openDatabase();
+    expect(settingValue(db, "usage.hold-at", USER).value).toEqual([80, 100, 100]);
+    expect(settingValue(db, "usage.hold-at-weekly", USER).value).toEqual([70, 100, 100]);
   });
 
   it("puts every option under a heading of the Settings screen, and the MCP servers under Permissions", () => {
@@ -483,7 +507,7 @@ describe("the schema step", () => {
     db.exec(BEFORE_REPOSITORY);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 51 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 52 });
     expect(db.prepare("SELECT repository FROM tasks").all().map((r) => ({ ...r }))).toEqual([{ repository: null }]);
   });
 
@@ -492,7 +516,7 @@ describe("the schema step", () => {
     db.exec(BEFORE_SETTINGS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 51 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 52 });
     expect(db.prepare("SELECT count(*) AS n FROM settings").get()).toEqual({ n: 0 });
     expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 1 });
   });
@@ -587,7 +611,7 @@ describe("permissions (ADR 0013, slice C)", () => {
     db.exec(BEFORE_PERMISSIONS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 51 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 52 });
     expect(db.prepare("SELECT permissions FROM tasks").all().map((r) => ({ ...r }))).toEqual([{ permissions: null }]);
   });
 });

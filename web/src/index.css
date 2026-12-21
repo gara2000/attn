@@ -648,6 +648,10 @@
     color: var(--color-ink-strong);
   }
 }
+/* A count inside a pressed segment keeps its own ground: on `sunken` it would vanish into the pressed segment's (Attention's kinds). */
+.segment[aria-pressed="true"] .count-pill {
+  background: var(--color-surface);
+}
 /* On an `<input type="checkbox">`: it keeps its role and its keyboard, only its look is a switch. */
 @utility switch {
   appearance: none;
