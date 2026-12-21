@@ -1,0 +1,1 @@
+- 2026-12-20 — The Projects screen is a table of active projects and a table of archived ones, with New project in a dialog and each row's Rename, Archive and Delete in its ⋯ menu, as the developer picked (Projects A) in the doc `Decision` of ui-improvement#335; a refusal stays full width under its row.
