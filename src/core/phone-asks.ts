@@ -487,7 +487,7 @@ export function nextToSend(
       continue;
     }
     if (skip(row)) continue;
-    // A copy sent again (`/asks`) shows what is staged.
+    // A copy sent again (a tap on the `/asks` list) shows what is staged.
     const staged = stagedOf(row, ask);
     const messages = messagesOfAsk(db, ask, staged);
     // Every part is recorded already (the ask's text got shorter meanwhile): it is sent.
@@ -504,7 +504,7 @@ export function nextToSend(
 /**
  * Records part `index` (from 0) as Telegram answered it; the last one completes the row. False,
  * and nothing recorded, when the row is gone (a new pairing, `phone remove`) or no longer at that
- * part (`/asks` started it again): the sender stops.
+ * part (a tap on the `/asks` list started it again): the sender stops.
  */
 export function recordPartSent(db: DatabaseSync, rowId: number, index: number, telegramId: number, total: number, now: Date = new Date()): boolean {
   const r = db.prepare("SELECT telegram_message_ids FROM phone_asks WHERE id = ? AND ended IS NULL").get(rowId) as { telegram_message_ids: string } | undefined;
@@ -604,6 +604,9 @@ export function markEnded(db: DatabaseSync, rowId: number, reason: PhoneEnded, n
   db.prepare("UPDATE phone_asks SET ended = ?, ended_at = ? WHERE id = ? AND ended IS NULL").run(reason, now.toISOString(), rowId);
 }
 
+/** Whether the sender has left a row alone for its back-off (Telegram refused it): the daemon knows, the core is told. */
+export type Stalled = (row: PhoneAskRow) => boolean;
+
 /** What a tap on an ask's list button leads to. */
 export type ResendOutcome = { kind: "sending"; edit?: PhoneEdit } | { kind: "busy" };
 
@@ -613,9 +616,12 @@ export type ResendOutcome = { kind: "sending"; edit?: PhoneEdit } | { kind: "bus
  * what is staged kept; an ask never sent gets a row; a row that ended while its ask is the developer's again
  * starts clean, as `queueAskForPhone` does. A copy still being sent in several parts is left alone (`busy`: a
  * second copy would orphan the first); one queued with no part sent yet starts over, which is still one copy,
- * as only the sender writes parts. The sender sends it, as it sends every ask. The caller checked that it waits.
+ * as only the sender writes parts. A copy sent in part and left by the sender for its back-off (`stalled`: Telegram
+ * refused a part) is started over as the old loop did: the last part sent is marked `↓ Sent again below.` (the
+ * developer sees the parts already sent, the last one without buttons, then the whole copy), and the row starts again.
+ * The sender sends it, as it sends every ask. The caller checked that it waits.
  */
-export function resendAsk(db: DatabaseSync, chatId: number, ask: OpenAsk, now: Date = new Date()): ResendOutcome {
+export function resendAsk(db: DatabaseSync, chatId: number, ask: OpenAsk, now: Date = new Date(), stalled: Stalled = () => false): ResendOutcome {
   const row = rowOfAsk(db, ask.id);
   if (row === undefined) {
     db.prepare("INSERT INTO phone_asks (message_id, chat_id, chosen_at) VALUES (?, ?, ?)").run(ask.id, chatId, now.toISOString());
@@ -625,7 +631,7 @@ export function resendAsk(db: DatabaseSync, chatId: number, ask: OpenAsk, now: D
     queueAskForPhone(db, ask.id, chatId, {}, now);
     return { kind: "sending" };
   }
-  if (row.sentAt === null && row.telegramIds.length > 0) return { kind: "busy" };
+  if (row.sentAt === null && row.telegramIds.length > 0 && !stalled(row)) return { kind: "busy" };
   const edit = row.telegramIds.length > 0 ? editOf(db, row, SENT_AGAIN_LINE) : undefined;
   db.prepare("UPDATE phone_asks SET chat_id = ?, chosen_at = ?, sent_at = NULL, telegram_message_ids = '[]', ended = NULL, ended_at = NULL WHERE id = ?").run(chatId, now.toISOString(), row.id);
   return { kind: "sending", edit };

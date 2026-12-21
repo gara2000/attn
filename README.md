@@ -1299,6 +1299,7 @@ What arrives on the phone:
   Nothing is sent in full by `/asks` itself, and a list answers no ask.
   Tap an ask's button to have that ask sent again in full, with its buttons: its older copy, if any, loses its buttons and says `↓ Sent again below.`, and the other asks' messages stay as they are.
   A long list comes as several messages marked `(1/2)`, at most 50 buttons each; if Telegram refuses one the bot says `The list could not be shown whole: send /asks again.`
+  The line is sent once and never retried: if Telegram is slowing the bot down the line may not arrive either, and only `daemon.log` says so.
   A list's buttons stop working when the chat is paired again (`This button is out of date.`); after `attn phone remove` the bot ignores them.
   A button of an ask that no longer waits for you says so and sends nothing.
 - `/help`, `/start` and any other bot command from the paired chat get the help text.

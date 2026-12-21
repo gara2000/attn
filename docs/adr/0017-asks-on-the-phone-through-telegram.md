@@ -263,7 +263,7 @@ A reply to any part answers the ask: every part's message id is recorded.
 - `↩️ No longer waiting for you (with its lead again).`, `↩️ No longer waiting for you (task closed).`, `↩️ No longer waiting for you.` for any other way it left `listOpenAsks`.
 The daemon finds these by comparing the rows not yet marked with `listOpenAsks` each time the store's `PRAGMA data_version` moves.
 
-**Bot commands** (amended 2026-12-21, slice #343, the developer's decision: Q13 reversed): `/asks` answers with a short list of the open asks of the developer whose project has `phone.asks` on: a line each (`attn#312 Pairing code · Question: first line of the question`, cut at 120 characters), oldest first, and a button each (`l:<ask>:<pairing's time, base 36>`), or `No ask waits for you.`
+**Bot commands** (amended 2026-12-21, slice #343, the developer's decision: Q13 reversed): `/asks` answers with a short list of the open asks of the developer whose project has `phone.asks` on: a line each (`attn#312 Pairing code · Question: first line of the question`, cut at 120 UTF-16 units), oldest first, and a button each (`l:<ask>:<pairing's time, base 36>`), or `No ask waits for you.`
 A long list is several messages of at most 50 buttons, marked `(1/2)`; a message Telegram refuses leaves `The list could not be shown whole: send /asks again.`
 A tap on a button sends that ask again in full, as new messages with its buttons, the older copy of that ask alone losing its buttons and getting `↓ Sent again below.`; an ask no longer waiting for the developer is refused with its line; a list answers nothing and reaches no task.
 A button made under an earlier pairing is out of date.

@@ -1130,16 +1130,42 @@ describe("the /asks list (slice 7)", () => {
     await until(() => bodies().filter((b: string) => b.startsWith("(1/2)")).length === 1);
   });
 
-  it("sends a message of the list once more after the wait Telegram asked for", async () => {
+  it("does not wait for a slow-down: the list is lost (the log says so) and the next /asks, at once, is answered", async () => {
     pair();
-    startLoop({ sendGapMs: 5, retryMs: 40 });
+    startLoop({ sendGapMs: 5 });
     await until(() => fake.commands.has(PHONE));
     askDeveloper(db, working(), "Slow down");
-    fake.refuseMethod("sendMessage", 429);
+    fake.refuseMethod("sendMessage", 429, 30);
     fake.push({ chat: { id: PHONE, type: "private", first_name: "Firas" }, text: "/asks" });
-    await until(() => fake.requests.some((r: { method: string }) => r.method === "sendMessage"));
+    await until(() => lines.some((l) => l.includes("a reply could not be sent")));
+    expect(fake.sent).toEqual([]); // the line saying the list is not whole was refused too: only the log says it
     fake.allowMethod("sendMessage");
-    await until(() => bodies().some((b: string) => b.startsWith("Asks waiting for you (1):")), 8000);
-    expect(bodies().includes(LIST_NOT_WHOLE)).toBe(false);
+    fake.push({ chat: { id: PHONE, type: "private", first_name: "Firas" }, text: "/asks" });
+    await until(() => bodies().some((b: string) => b.startsWith("Asks waiting for you (1):")), 2000);
+  });
+
+  it("starts over, at a tap on the list, an ask whose part 2 Telegram refused and the sender left for its back-off", async () => {
+    pair();
+    startLoop({ sendGapMs: 150 });
+    await until(() => fake.commands.has(PHONE));
+    const ask = askDeveloper(db, working(), longQuestion());
+    choose(ask);
+    await until(() => fake.sent.length === 1);
+    fake.refuseMethod("sendMessage");
+    await until(() => lines.some((l) => l.includes("was refused")));
+    expect(phoneAskRows(db)[0]!.telegramIds).toEqual([1]);
+    fake.allowMethod("sendMessage");
+    fake.push({ chat: { id: PHONE, type: "private", first_name: "Firas" }, text: "/asks" });
+    await until(() => fake.sent.length === 2);
+    const list = fake.messages[1];
+    fake.tap(list.message_id, list.reply_markup.inline_keyboard[0][0].callback_data);
+    await until(() => phoneAskRows(db)[0]?.sentAt != null, 15000);
+    const total = phoneAskRows(db)[0]!.telegramIds.length;
+    // The partial copy stays, its last part marked; the new copy is whole and in order.
+    expect(fake.edits).toHaveLength(1);
+    expect(fake.edits[0]).toMatchObject({ message_id: 1 });
+    expect(fake.edits[0].text).toMatch(/↓ Sent again below\.$/);
+    const marks = bodies().slice(2).map((b: string) => Number(b.match(/^\((\d+)\//)![1]));
+    expect(marks).toEqual(Array.from({ length: total }, (_, i) => i + 1));
   });
 });

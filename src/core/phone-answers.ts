@@ -46,6 +46,7 @@ import {
   setStaged,
   stagedOf,
   type PhoneAskRow,
+  type Stalled,
 } from "./phone-asks.js";
 import type { PhonePairing, TelegramUpdate, UpdateEffect } from "./phone.js";
 
@@ -299,7 +300,7 @@ const forgetKept = (db: DatabaseSync): void => void db.prepare("UPDATE phone_pai
  * any other is not answered at all, not even with a toast. Every tap that does is acknowledged
  * first, with its toast.
  */
-export function tapEffect(db: DatabaseSync, row: PhonePairing, update: TelegramUpdate, now: Date): UpdateEffect {
+export function tapEffect(db: DatabaseSync, row: PhonePairing, update: TelegramUpdate, now: Date, stalled: Stalled = () => false): UpdateEffect {
   const tap = update.callback_query;
   const chat = tap?.message?.chat;
   if (tap === undefined || chat === undefined || chat.type !== "private" || row.chatId === null || chat.id !== row.chatId) return nothing();
@@ -319,7 +320,7 @@ export function tapEffect(db: DatabaseSync, row: PhonePairing, update: TelegramU
     if (listAsk === undefined || listed[2] !== listStamp(row.pairedAt)) return toast(BUTTON_OUT_OF_DATE);
     if (!listOpenAsks(db).some((a) => a.id === listAsk.id)) return toast("Not sent.", say(chatId, refusalLine(db, listAsk)));
     if (!phoneAsksOn(db, listAsk.taskProject)) return toast("Not sent.", say(chatId, askOffLine(taskLabel(listAsk))));
-    const sent = resendAsk(db, chatId, listAsk, now);
+    const sent = resendAsk(db, chatId, listAsk, now, stalled);
     if (sent.kind === "busy") return toast(SENDING_ALREADY);
     return toast(sendingLine(taskLabel(listAsk)), { replies: [], actions: sent.edit === undefined ? [] : [{ kind: "edit", ...sent.edit }], log: [`Telegram: ask ${askLabel(listAsk)} sent again from the list`] });
   }

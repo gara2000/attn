@@ -5,6 +5,7 @@
 import { randomInt } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { PhoneButton } from "./phone-asks.js";
+import type { Stalled } from "./phone-asks.js";
 import { answerPlain, answerReply, commentReply, failedUpdate, isBotCommand, notText, promptTarget, replyTarget, startsWithBotCommand, tapEffect } from "./phone-answers.js";
 import { askListMessages, forgetAllAsks, forgetChatAsks, listStamp, NO_ASK_WAITS, openMessagesOf, type PhoneEdit } from "./phone-asks.js";
 
@@ -205,7 +206,7 @@ export interface UpdateEffect {
  * help text), a reply to a comment prompt (the comment kept), and the answers of src/core/phone-answers.ts (a reply, a plain text, a tap, a
  * message that is not text), which `tellTaskWithin` makes in this transaction.
  */
-export function handleUpdate(db: DatabaseSync, update: TelegramUpdate, now: Date = new Date(), trustId = true): UpdateEffect {
+export function handleUpdate(db: DatabaseSync, update: TelegramUpdate, now: Date = new Date(), trustId = true, stalled: Stalled = () => false): UpdateEffect {
   const none: UpdateEffect = { replies: [], actions: [], log: [] };
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -219,7 +220,7 @@ export function handleUpdate(db: DatabaseSync, update: TelegramUpdate, now: Date
     let effect: UpdateEffect;
     db.exec("SAVEPOINT update_effect");
     try {
-      effect = effectOf(db, row, update, now);
+      effect = effectOf(db, row, update, now, stalled);
       db.exec("RELEASE update_effect");
     } catch (err) {
       db.exec("ROLLBACK TO update_effect");
@@ -236,9 +237,9 @@ export function handleUpdate(db: DatabaseSync, update: TelegramUpdate, now: Date
   }
 }
 
-function effectOf(db: DatabaseSync, row: PhonePairing, update: TelegramUpdate, now: Date): UpdateEffect {
+function effectOf(db: DatabaseSync, row: PhonePairing, update: TelegramUpdate, now: Date, stalled: Stalled): UpdateEffect {
   const none: UpdateEffect = { replies: [], actions: [], log: [] };
-  if (update.callback_query !== undefined) return tapEffect(db, row, update, now);
+  if (update.callback_query !== undefined) return tapEffect(db, row, update, now, stalled);
   const message = update.message;
   // Only a private chat's messages are ever read; a group or a channel never pairs and gets nothing.
   if (message === undefined || message.chat.type !== "private") return none;

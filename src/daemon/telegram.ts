@@ -292,6 +292,8 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
   let refused: string | undefined = token !== undefined && phonePairing(db)?.tokenRefusedAt != null ? token : undefined;
   let inFlight: AbortController | undefined;
   // The sender's calls in flight: `sending` (the command list, a mark) is aborted at a stop; `asking` (an ask's message) is waited for.
+  // Rows Telegram refused, left alone by the sender until `until`; the poller reads it to start a stalled copy over at a tap on the `/asks` list.
+  const refusedRows = new Map<number, { until: number; chosenAt: string }>();
   let sending: AbortController | undefined;
   let asking: AbortController | undefined;
   // A comment prompt left unrecorded by the last run (`-1`) does not outlive it: its reply is then refused, never staged elsewhere.
@@ -499,7 +501,10 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
         retry = retryFirst;
         for (const update of updates) {
           if (closed || token !== t) break;
-          const effect = handleUpdate(db, update, new Date(), trustId);
+          const effect = handleUpdate(db, update, new Date(), trustId, (row) => {
+            const refused = refusedRows.get(row.id);
+            return refused !== undefined && refused.chosenAt === row.chosenAt && refused.until > Date.now();
+          });
           offset = Math.max(offset ?? from ?? 0, update.update_id + 1);
           for (const line of effect.log) say(line);
           // A tap's toast first, at once (it stops the button's spinner).
@@ -513,21 +518,11 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
               if (reply.promptFor !== undefined) forgetPendingPrompt(db, reply.promptFor);
               continue;
             }
-            const post = () => sendMessage(t, reply.chatId, reply.text, { html: reply.html, buttons: reply.buttons, forceReply: reply.forceReply });
-            const sent = await post()
-              .catch(async (err: Error) => {
-                // A message of the `/asks` list told to slow down is sent once more after the wait Telegram asked for (at most 30 seconds).
-                if (reply.list === true && err instanceof TelegramError && err.kind === "slow-down") {
-                  await pollWait.pause(Math.min(err.retryAfter ?? 5, 30) * 1000 * (retryFirst / RETRY_FIRST_MS));
-                  if (!closed && readTelegramToken(home) === t) return post();
-                }
-                throw err;
-              })
-              .catch((err: Error) => {
-                say(`Telegram: a reply could not be sent (${hideToken(err.message, t)})`);
-                if (reply.list === true) listBroken = reply.chatId;
-                return undefined;
-              });
+            const sent = await sendMessage(t, reply.chatId, reply.text, { html: reply.html, buttons: reply.buttons, forceReply: reply.forceReply }).catch((err: Error) => {
+              say(`Telegram: a reply could not be sent (${hideToken(err.message, t)})`);
+              if (reply.list === true) listBroken = reply.chatId;
+              return undefined;
+            });
             if (reply.promptFor === undefined) continue;
             // A comment prompt's id is recorded before the next update is read, so a reply to it is found by its id.
             if (sent !== undefined) recordCommentPrompt(db, reply.promptFor, sent);
@@ -582,7 +577,6 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
     let commandsFor: string | undefined;
     // Rows Telegram refused (not the token): left alone for the longest back-off, then tried again; a tap on its button of the `/asks` list starts a row over (a new `chosenAt`), which ends the wait.
     const toldRows = new Set<string>();
-    const refusedRows = new Map<number, { until: number; chosenAt: string }>();
     // After a wait the world may have changed: the loop closed, the token replaced, another chat paired.
     const stillMine = (t: string, chat: number) => !closed && token === t && phonePairing(db)?.chatId === chat;
     const gap = async () => {
