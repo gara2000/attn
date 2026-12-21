@@ -845,17 +845,17 @@ The daemon runs Ready tasks from every project the same way; its log still says 
 
 ### Projects in the page
 
-**Projects** in the sidebar opens `http://127.0.0.1:4747/projects`: every project, the active ones first (each with its number of open tasks and links to its board and its docs), then the archived ones.
+**Projects** in the sidebar opens `http://127.0.0.1:4747/projects`: every project as a table, the active ones first (each with its number of open tasks, the asks waiting for you in it, and links to its board, its docs and its settings), then the archived ones.
 Each action is the `attn project` command of the same name, with the same rules and the same refusals, shown as said:
 
-- **Add project**, with a name typed in the box above the list: `attn project add`.
-- **Rename…**: `attn project rename`, also for the default project and for an archived one.
-- **Archive** (asks you to confirm): `attn project archive`; refused while the project has an open task.
+- **New project**, which opens a dialog where you type the name and press **Add project**: `attn project add`.
+- **Rename…**, in the row's ⋯ menu: `attn project rename`, also for the default project and for an archived one.
+- **Archive…**, in the row's ⋯ menu (asks you to confirm): `attn project archive`; refused while the project has an open task, and the refusal stays under the row until you start another action on it.
   Close its tasks or move them first, with **Move to project…** on a card's menu or the list of **Project** on the task page.
 - **Restore**, on an archived project: `attn project restore`.
-- **Delete** (asks you to confirm): `attn project remove`; only a project with no task and no doc can be deleted, any other is refused and can be archived instead.
+- **Delete…**, in the row's ⋯ menu (asks you to confirm): `attn project remove`; only a project with no task and no doc can be deleted, any other is refused and can be archived instead.
 
-The default project offers only **Rename…**.
+The default project's menu offers only **Rename…**.
 Each active project also links to its settings (`/settings?project=<name>`).
 A board or docs address that names a renamed or deleted project (`/?project=old-name`) no longer finds it.
 
