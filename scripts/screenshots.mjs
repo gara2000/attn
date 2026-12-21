@@ -34,7 +34,7 @@ if (!existsSync(join(ROOT, "dist", "web", "index.html"))) {
  * whatever their notation, and a background is the ancestors' colours laid over each other (images and
  * gradients are not seen).
  */
-function lowContrast() {
+function lowContrast({ only = false, fields = false } = {}) {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 1;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
@@ -63,7 +63,32 @@ function lowContrast() {
     return layers.reverse().reduce((under, top) => over(top, under), [255, 255, 255, 1]);
   };
   const found = [];
-  for (const el of document.querySelectorAll("body *")) {
+  // Under hover or keyboard focus (`only`): the element marked `data-measure` and its children, and its focus ring against what lies behind it (3:1).
+  if (only) {
+    const target = document.querySelector("[data-measure]");
+    const style = getComputedStyle(target);
+    if (style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0) {
+      const bg = background(target.parentElement);
+      const fg = over(rgba(style.outlineColor), bg);
+      const [l1, l2] = [luminance(fg), luminance(bg)].sort((x, y) => y - x);
+      const ratio = (l1 + 0.05) / (l2 + 0.05);
+      if (ratio < 3) found.push(`${ratio.toFixed(2)}:1 focus ring of "${target.textContent.trim().slice(0, 40) || target.getAttribute("aria-label")}"`);
+    }
+  }
+  // Fields: the value typed, or the placeholder when empty, and a select's chosen option, against the field's own ground.
+  for (const el of fields || only ? document.querySelectorAll(only ? "[data-measure]:is(input, textarea, select)" : "input, textarea, select") : []) {
+    if (el.disabled || el.getClientRects().length === 0 || ["checkbox", "radio", "range", "hidden"].includes(el.type)) continue;
+    const empty = el.tagName !== "SELECT" && el.value === "";
+    if (empty && !el.placeholder) continue;
+    const style = getComputedStyle(el, empty ? "::placeholder" : null);
+    const bg = background(el);
+    const fg = over(rgba(style.color), bg);
+    const [l1, l2] = [luminance(fg), luminance(bg)].sort((x, y) => y - x);
+    const ratio = (l1 + 0.05) / (l2 + 0.05);
+    if (ratio < 4.5) found.push(`${ratio.toFixed(2)}:1 ${empty ? "placeholder" : "value"} of a field "${(empty ? el.placeholder : el.value).slice(0, 40)}"`);
+    window.__fields = (window.__fields ?? 0) + 1;
+  }
+  for (const el of document.querySelectorAll(only ? "[data-measure], [data-measure] *" : "body *")) {
     const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim() !== "");
     if (!own || el.closest(":disabled, [aria-disabled=true], option, select") || el.getClientRects().length === 0) continue;
     const style = getComputedStyle(el);
@@ -158,6 +183,152 @@ const DOC = [
   "Read [the architecture](https://example.invalid) first; run `npm run verify` before review.",
 ].join("\n");
 
+// Measures taken beyond the pictures, which later screens reuse. A screen whose name starts with one of MEASURED has each control of its
+// `main` hovered and then focused with the keyboard's ring, and each state's texts, field values and focus ring measured.
+const MEASURED = ["projects"];
+const lows = [];
+const problems = [];
+let measured = 0;
+let fieldsMeasured = 0;
+async function measureHoverAndFocus(page, name, scheme) {
+  const controls = page.locator("main a:visible, main button:visible, main input:visible, main select:visible, main summary:visible");
+  const n = Math.min(await controls.count(), 120);
+  for (let i = 0; i < n; i++) {
+    const c = controls.nth(i);
+    if (await c.isDisabled().catch(() => true)) continue;
+    for (const how of ["hover", "focus"]) {
+      if (how === "hover") {
+        if (!(await c.hover({ timeout: 800 }).then(() => true, () => false))) continue;
+      } else await c.evaluate((el) => el.focus({ focusVisible: true }));
+      await c.evaluate((el) => el.setAttribute("data-measure", ""));
+      await page.waitForTimeout(120);
+      measured++;
+      for (const low of await page.evaluate(lowContrast, { only: true })) lows.push(`${name}-${scheme} (${how} on ${i}): ${low}`);
+      await c.evaluate((el) => el.removeAttribute("data-measure")).catch(() => {});
+    }
+    await page.mouse.move(0, 0);
+  }
+}
+// The fields counted on each screen, read after its measures and reset, so the next page starts from 0.
+const countFields = async (page) => {
+  fieldsMeasured += await page.evaluate(() => {
+    const n = window.__fields ?? 0;
+    window.__fields = 0;
+    return n;
+  });
+};
+const active = (page) =>
+  page.evaluate(() => {
+    const el = document.activeElement;
+    return el === document.body ? "body" : (el.getAttribute("aria-label") ?? el.labels?.[0]?.textContent.trim() ?? el.textContent.trim().slice(0, 30)) || el.tagName;
+  });
+/**
+ * What the Projects screen must hold at each width (checked in both schemes): no sideways scroll with the sidebar open and collapsed, nothing poking out of its
+ * cards, every row's ⋯ menu inside the content at 700 and 820, a kept refusal moving neither a row's links nor its ⋯, and the focus after each close.
+ */
+async function projectsChecks(page, base, scheme) {
+  const tag = `projects-${scheme}`;
+  for (const width of [700, 820, 900, 1024, 1440]) {
+    for (const collapsed of [false, true]) {
+      await page.setViewportSize({ width, height: HEIGHT });
+      await page.goto(base + "/projects");
+      await page.getByRole("table", { name: "Active projects" }).waitFor();
+      if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
+      await page.waitForTimeout(250);
+      const r = await page.evaluate(() => {
+        const out = [];
+        const doc = document.documentElement;
+        if (doc.scrollWidth > doc.clientWidth) out.push(`page scrolls sideways (${doc.scrollWidth} > ${doc.clientWidth})`);
+        const cards = document.querySelectorAll("main .rounded-\\(--radius-card\\)");
+        if (cards.length === 0) out.push("no card found to check");
+        for (const card of cards) {
+          const box = card.getBoundingClientRect();
+          for (const el of card.querySelectorAll("*")) {
+            const b = el.getBoundingClientRect();
+            if (b.width > 0 && (b.right > box.right + 1 || b.left < box.left - 1)) out.push(`<${el.tagName.toLowerCase()}> "${el.textContent.trim().slice(0, 20)}" pokes out of its card`);
+          }
+        }
+        return out.slice(0, 5);
+      });
+      for (const m of r) problems.push(`${tag} ${width}${collapsed ? " collapsed" : ""}: ${m}`);
+      // Under about 880 px a row's second line holds its waiting count, links and ⋯: the count is below the name, not beside it.
+      const wrapped = await page.evaluate(() => {
+        const pill = document.querySelector("main [data-field=waiting]");
+        const name = pill?.closest("tbody")?.querySelector("[title]");
+        // Only where the table is under 36 rem (its head is hidden): a collapsed sidebar at 820 leaves it wider.
+        if (getComputedStyle(document.querySelector("main thead")).display !== "none") return true;
+        return pill && name ? pill.getBoundingClientRect().top >= name.getBoundingClientRect().bottom - 1 : null;
+      });
+      if (width <= 820 && wrapped !== true) problems.push(`${tag} ${width}${collapsed ? " collapsed" : ""}: the waiting count is not on the row's second line`);
+      // Every row's ⋯ menu stays inside the content (a window of 820 or less puts the sidebar beside it).
+      if (width <= 820) {
+        const menus = page.locator("button[aria-label^='Menu of']");
+        for (let i = 0; i < (await menus.count()); i++) {
+          await menus.nth(i).click();
+          const box = await page.evaluate(() => {
+            const pop = document.querySelector(".popover").getBoundingClientRect();
+            const main = document.querySelector("main").getBoundingClientRect();
+            return { left: pop.left, right: pop.right, mainLeft: main.left, width: innerWidth };
+          });
+          if (box.left < box.mainLeft - 0.5 || box.right > box.width + 0.5) problems.push(`${tag} ${width}${collapsed ? " collapsed" : ""}: the menu of row ${i} opens outside the content (${Math.round(box.left)}..${Math.round(box.right)}, content from ${Math.round(box.mainLeft)})`);
+          await page.keyboard.press("Escape");
+        }
+      }
+      await page.getByRole("button", { name: "Expand the sidebar" }).click().catch(() => {});
+    }
+    // A refusal kept under the row moves neither its links nor its ⋯.
+    await page.setViewportSize({ width, height: HEIGHT });
+    await page.goto(base + "/projects");
+    await page.getByRole("table", { name: "Active projects" }).waitFor();
+    const places = () =>
+      page.locator("[data-project=docs-site]").first().evaluate((tbody) => {
+        const row = tbody.querySelector("tr");
+        return [...row.querySelectorAll("a, button")].map((el) => {
+          const b = el.getBoundingClientRect();
+          return `${Math.round(b.left)},${Math.round(b.top)}`;
+        }).join(" ");
+      });
+    const before = await places();
+    await page.getByRole("button", { name: "Menu of docs-site" }).click();
+    await page.getByRole("button", { name: "Archive…" }).click();
+    await page.getByRole("button", { name: "Yes, archive" }).click();
+    await page.getByText("has 1 open task").first().waitFor();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(150);
+    const after = await places();
+    if (before !== after) problems.push(`${tag} ${width}: a kept refusal moved the row's links or ⋯ (${before} → ${after})`);
+    const refusal = await page.getByRole("alert").first().boundingBox();
+    const table = await page.getByRole("table", { name: "Active projects" }).boundingBox();
+    if (refusal === null || refusal.width < table.width * 0.5) problems.push(`${tag} ${width}: the kept refusal is not full width (${Math.round(refusal?.width ?? 0)} of ${Math.round(table.width)})`);
+  }
+  // The keyboard, with where the focus is after each close, read from document.activeElement.
+  await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+  await page.goto(base + "/projects");
+  await page.getByRole("table", { name: "Active projects" }).waitFor();
+  const expect = async (what, wanted) => {
+    const got = await active(page);
+    console.log(`  focus ${what}: ${got}`);
+    if (got !== wanted) problems.push(`${tag}: focus ${what} is "${got}", wanted "${wanted}"`);
+  };
+  await page.getByRole("button", { name: "New project" }).focus();
+  await page.keyboard.press("Enter");
+  await expect("after New project", "Name");
+  await page.keyboard.press("Escape");
+  await expect("after Escape in the dialog", "New project");
+  await page.getByRole("button", { name: "Menu of website" }).focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect("on Archive… by Tab", "Archive…");
+  await page.keyboard.press("Enter");
+  await expect("after Archive…", "Cancel");
+  await page.keyboard.press("Enter");
+  await expect("after Cancel", "Archive…");
+  await page.keyboard.press("Escape");
+  await expect("after Escape in the menu", "Menu of website");
+}
+
 async function main() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "attn-screenshots-")));
   const work = join(home, "work");
@@ -201,6 +372,10 @@ async function main() {
 
     cli("project", "add", "attn");
     cli("project", "add", "website");
+    // Projects: active and archived, one of each with a long name; docs-site has an open task, so its archiving is refused.
+    for (const name of ["docs-site", "mobile-app", "customer-research-interviews", "old-cli", "legacy-billing-migration-2019"]) cli("project", "add", name);
+    cli("project", "archive", "old-cli");
+    cli("project", "archive", "legacy-billing-migration-2019");
     // A type of the developer's own, for the Types screen.
     const phaseFile = join(home, "phase.txt");
     writeFileSync(phaseFile, "Read the diff of the pull request the task names.\n");
@@ -231,6 +406,7 @@ async function main() {
     create("Restyle the Settings screen.", "--type", "builder", "--title", "Settings in the new theme");
     create("A landing page for the project.", "--type", "builder", "--project", "website", "--title", "Landing page");
     create("Pick a font for the website.", "--type", "designer", "--project", "website", "--title", "Website typography", "--priority", "high");
+    create("Write the getting started page.", "--type", "builder", "--project", "docs-site", "--title", "Getting started");
     // Closed: two Done, two Dropped.
     for (const [title, drop] of [["Rename switch to attn", false], ["Self-host the fonts", false], ["A sidebar navigation", true], ["A switch for dark mode", true]]) {
       const id = create(`${title}.`, "--type", "builder", "--title", title);
@@ -412,6 +588,67 @@ async function main() {
       ];
     });
     const onPill = (page) => page.getByRole("button", { name: /withdraw approval of/i });
+    // Projects. The menu of a project's row, by its ⋯.
+    const menuOf = (name) => async (page) => {
+      await page.getByRole("button", { name: `Menu of ${name}` }).click();
+      await page.waitForTimeout(200);
+    };
+    const lastMenu = (table) => async (page) => {
+      await page.getByRole("table", { name: table }).locator("button[aria-label^='Menu of']").last().click();
+      await page.waitForTimeout(200);
+    };
+    const archiveRefused = async (page) => {
+      await menuOf("docs-site")(page);
+      await page.getByRole("button", { name: "Archive…" }).click();
+      await page.getByRole("button", { name: "Yes, archive" }).click();
+      await page.getByText("has 1 open task").first().waitFor();
+      await page.waitForTimeout(200);
+    };
+    const refusalKept = async (page) => {
+      await archiveRefused(page);
+      await page.getByRole("button", { name: "Cancel" }).click();
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(200);
+    };
+    const newProject = (typed) => async (page) => {
+      await page.getByRole("button", { name: "New project" }).click();
+      await page.getByLabel("Name").fill(typed);
+      if (typed.includes(" ") || /[A-Z]/.test(typed)) {
+        await page.getByRole("button", { name: "Add project" }).click();
+        await page.getByRole("alert").waitFor();
+      }
+      await page.waitForTimeout(200);
+    };
+    const projectScreens = [
+      ["projects", "/projects"],
+      ["projects-menu", "/projects", menuOf("website"), "window"],
+      ["projects-menu-last", "/projects", lastMenu("Archived projects"), "tall"],
+      ["projects-menu-last-active", "/projects", lastMenu("Active projects"), "tall"],
+      ["projects-menu-last-700", "/projects", lastMenu("Archived projects"), "tall", 700],
+      ["projects-menu-last-820", "/projects", lastMenu("Archived projects"), "tall", 820],
+      ["projects-archive", "/projects", async (page) => {
+        await menuOf("docs-site")(page);
+        await page.getByRole("button", { name: "Archive…" }).click();
+        await page.waitForTimeout(200);
+      }, "window"],
+      ["projects-archive-refused", "/projects", archiveRefused, "window"],
+      ["projects-refusal-kept", "/projects", refusalKept],
+      ["projects-refusal-kept-700", "/projects", refusalKept, undefined, 700],
+      ["projects-new", "/projects", newProject("mobile-web"), "window"],
+      ["projects-new-refused", "/projects", newProject("Mobile Web"), "window"],
+      ["projects-rename", "/projects", async (page) => {
+        await menuOf("website")(page);
+        await page.getByRole("button", { name: "Rename…" }).click();
+        await page.waitForTimeout(200);
+      }],
+      ["projects-focus", "/projects", async (page) => {
+        await page.getByRole("button", { name: "Menu of attn" }).focus({ focusVisible: true }).catch(() => {});
+        await page.getByRole("button", { name: "Menu of attn" }).evaluate((el) => el.focus({ focusVisible: true }));
+      }],
+      ["projects-1024", "/projects", undefined, undefined, 1024],
+      ["projects-820", "/projects", undefined, undefined, 820],
+      ["projects-700", "/projects", undefined, undefined, 700],
+    ];
     const screens = [
       ["board", "/"],
       ["board-marks", "/", marks],
@@ -540,7 +777,7 @@ async function main() {
       ["docs", "/docs"],
       ["doc", `/docs/${docId}`],
       ["doc-new", "/docs/new"],
-      ["projects", "/projects"],
+      ...projectScreens,
       ["status", "/status"],
       ["types", "/types"],
       ["type", "/types/reviewer"],
@@ -585,25 +822,36 @@ async function main() {
     ];
     mkdirSync(OUT, { recursive: true });
     browser = await chromium.launch();
-    const lows = [];
     let hovered = 0;
     let focused = 0;
     const unfocused = [];
     for (const scheme of ["light", "dark"]) {
       const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme, extraHTTPHeaders: { [PAGE_KEY_HEADER]: KEY } });
       const page = await context.newPage();
-      for (const [name, path, act, size] of screens) {
+      for (const [name, path, act, size, width] of screens) {
+        if (process.env.ATTN_SCREENSHOTS_ONLY !== undefined && !process.env.ATTN_SCREENSHOTS_ONLY.split(",").includes(name)) continue;
+        await page.setViewportSize({ width: width ?? WIDTH, height: HEIGHT });
         await page.goto(base + path);
         await page.waitForLoadState("networkidle").catch(() => {});
         await page.waitForTimeout(400);
         // "tall": the window made tall enough that the left column, which scrolls by itself when taller than the window, shows whole.
-        if (size === "tall") await page.setViewportSize({ width: WIDTH, height: TALL });
+        if (size === "tall") await page.setViewportSize({ width: width ?? WIDTH, height: TALL });
         const undo = act === undefined ? undefined : await act(page);
         await page.screenshot({ path: join(OUT, `${name}-${scheme}.png`), fullPage: size !== "window" });
-        if (size === "tall") await page.setViewportSize({ width: WIDTH, height: HEIGHT });
-        for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme}: ${low}`);
+        if (size === "tall") await page.setViewportSize({ width: width ?? WIDTH, height: HEIGHT });
+        const measures = MEASURED.some((prefix) => name.startsWith(prefix));
+        for (const low of await page.evaluate(lowContrast, { fields: measures })) lows.push(`${name}-${scheme}: ${low}`);
+        if (MEASURED.some((prefix) => name.startsWith(prefix))) await measureHoverAndFocus(page, name, scheme);
+        await countFields(page);
         await undo?.(page);
       }
+      // ATTN_SCREENSHOTS_ONLY=name,name: only those screens' pictures (for a picture of another build), none of the measures after them.
+      if (process.env.ATTN_SCREENSHOTS_ONLY !== undefined) {
+        await context.close();
+        continue;
+      }
+      await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+      await projectsChecks(page, base, scheme);
       // The contrast above is measured at rest: the filled buttons (primary, danger) are measured again under the pointer.
       for (const [name, path, open] of [
         ["attention", "/attention", async () => page.locator("textarea").first().fill("Yes.")],
@@ -743,6 +991,8 @@ async function main() {
       for (const low of await lockedPage.evaluate(lowContrast)) lows.push(`locked-${scheme}: ${low}`);
       await locked.close();
     }
+    console.log(`${measured} hover and focus states measured on the screens of ${MEASURED.join(", ")}; ${fieldsMeasured} field values and placeholders.`);
+    console.log(problems.length === 0 ? "Projects: no sideways scroll, nothing out of its card, menus inside the content, refusals moving nothing, focus where it should be." : `Projects problems:\n${problems.join("\n")}`);
     console.log(`Pictures of ${screens.length + 1} screens, light and dark, in ${OUT}`);
     console.log(`${hovered} filled buttons and Task page controls measured under the pointer; ${focused} Task page controls reached with Tab.`);
     console.log(unfocused.length === 0 ? "Every Task page control shows its keyboard focus." : `Controls without a visible focus:\n${unfocused.join("\n")}`);
