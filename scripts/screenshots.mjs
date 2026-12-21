@@ -427,6 +427,84 @@ async function main() {
       await act?.(page);
       return undo;
     };
+    // Attention, pictures only: two entries put into /api/asks in the browser beside the real asks (a question with two decisions,
+    // a hand-back with its open pull request and a doc), the ages spread over hours, in the order the daemon gives (priority, then
+    // oldest first). `change` alters the queue further; the action `extra` runs after it and may return what undoes it.
+    // The page is opened again at `url` once the queue is changed, since a pick the real queue lacks would be replaced in the address.
+    const DECIDE_ID = 40;
+    const HANDBACK_ID = 41;
+    const asksMarks = (extra, change) => async (page, url) => {
+      await page.route((u) => u.pathname === "/api/asks", async (route) => {
+        const response = await route.fetch();
+        const real = await response.json();
+        const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
+        const base = real.find((a) => a.label !== null) ?? {};
+        const decide = {
+          ...base, label: `${DECIDE_ID}-1`, taskId: DECIDE_ID, project: "attn", title: "Notify on new asks", kind: "question", priority: "high",
+          question: "Two things before I wire the notifications:\n\n- the sound, if any, when an ask arrives;\n- whether a hand-back notifies like a question.",
+          decisions: DECIDE, attachments: [], passedBy: null, recommendation: null, dismissal: null, pullRequests: [], docs: [],
+        };
+        const handback = {
+          ...base, label: `${HANDBACK_ID}-1`, taskId: HANDBACK_ID, project: "attn", title: "Doc list header scrolls away", kind: "handback", priority: "medium",
+          question: "Done: the doc list keeps its header in view while scrolling.\n\nPull request #263 is open; `npm run verify` passes (412 tests, 26 flows). Check it on Docs with more than 30 docs.",
+          decisions: [], attachments: [], passedBy: null, recommendation: null, dismissal: null, docs: [
+            { id: 900, title: "Findings", writtenBy: "agent", updatedAt: ago(17), body: "# Findings\n\nThe list's header is `position: sticky` inside the scrolling panel.\n\n- Checked with 40 docs, light and dark.\n- No change to the doc page.\n" },
+          ],
+          pullRequests: [{ url: "https://github.com/gara2000/attn/pull/263", number: 263, state: "open", head: "98b7b32c0ffee", approvedHead: null, approvedAt: null, queue: null }],
+        };
+        const minutes = { "Theme: light and dark, the header and the shared marks": 185, "Notify on new asks": 42, "Dev server port": 95, "Doc list header scrolls away": 12, "Attachment storage": 1440 };
+        const rank = { highest: 5, high: 4, medium: 3, low: 2, lowest: 1 };
+        let asks = [...real, decide, handback];
+        for (const a of asks) if (minutes[a.title] !== undefined) {
+          a.createdAt = ago(minutes[a.title]);
+          for (const d of a.docs) if (d.id !== 900) d.updatedAt = ago(minutes[a.title] + 5);
+        }
+        asks.sort((a, b) => rank[b.priority] - rank[a.priority] || Date.parse(a.createdAt) - Date.parse(b.createdAt));
+        if (change !== undefined) asks = change(asks) ?? asks;
+        await route.fulfill({ response, json: asks });
+      });
+      if (url === undefined) await page.reload();
+      else await page.goto(url);
+      await page.waitForLoadState("networkidle").catch(() => {});
+      await page.waitForTimeout(400);
+      const undo = await extra?.(page);
+      return async (after) => {
+        await undo?.(after);
+        await after.unrouteAll({ behavior: "ignoreErrors" });
+      };
+    };
+    const emptyAsks = async (page) => {
+      await page.route((u) => u.pathname === "/api/asks", (route) => route.fulfill({ json: [] }));
+      await page.reload();
+      await page.waitForLoadState("networkidle").catch(() => {});
+      return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
+    };
+    const LONG_DECISIONS = Array.from({ length: 6 }, (_, i) => ({
+      title: `Decision ${i + 1} on the notifications`,
+      options: [
+        { label: "The first way", detail: "A long detail that says what this option costs, what it changes on the page and in the daemon, and why it was offered first." },
+        { label: "The second way", detail: "Shorter." },
+        { label: "Neither" },
+      ],
+      recommended: 1,
+    }));
+    // The decision ask given six long decisions.
+    const longDecisions = (asks) => {
+      const a = asks.find((x) => x.label === `${DECIDE_ID}-1`);
+      if (a) a.decisions = LONG_DECISIONS;
+    };
+    // The picked entry's box: the only one not hidden.
+    const box = (page) => page.locator("[data-box]:not([hidden])");
+    // A window of another size for one picture, given back after it.
+    const sized = (width, height, act) => async (page, url) => {
+      await page.setViewportSize({ width, height });
+      await page.waitForTimeout(300);
+      const undo = await act?.(page, url);
+      return async (after) => {
+        await undo?.(after);
+        await after.setViewportSize({ width: WIDTH, height: HEIGHT });
+      };
+    };
     const screens = [
       ["board", "/"],
       ["board-marks", "/", marks],
@@ -470,7 +548,80 @@ async function main() {
         await page.getByText("Actions for attn#11").waitFor();
         await page.waitForTimeout(200);
       }, "window"],
-      ["attention", "/attention"],
+      // Attention, the two-pane inbox: the plan picked, its decision recommended (Accept all recommended the primary).
+      ["attention", "/attention", asksMarks()],
+      // One option of two chosen: Send the primary, disabled; Accept all recommended beside it; "1 of 2 chosen".
+      ["attention-decide-one", `/attention?ask=${DECIDE_ID}-1`, asksMarks((p) => box(p).getByText("No, they wait on the page").click())],
+      // Every decision chosen: Send enabled.
+      ["attention-decide-all", `/attention?ask=${DECIDE_ID}-1`, asksMarks(async (p) => {
+        await box(p).getByText("The system's default sound").click();
+        await box(p).getByText("No, they wait on the page").click();
+      })],
+      // A plain question, nothing typed: Send the primary and disabled, Approve beside it.
+      ["attention-question", `/attention?ask=${question}-1`, asksMarks()],
+      ["attention-question-typed", `/attention?ask=${question}-1`, asksMarks((p) => box(p).locator("textarea").fill("Take 4748, and say so in the daemon's log."))],
+      // Files picked, one refused.
+      ["attention-files", `/attention?ask=${question}-1`, asksMarks(async (p) => {
+        await box(p).locator("textarea").fill("Here is what I see.");
+        await box(p).locator("input[type=file]").setInputFiles([
+          { name: "ocelot.png", mimeType: "image/png", buffer: readFileSync(join(ROOT, "scripts", "fixtures", "ocelot.png")) },
+          { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("plain text, not a picture") },
+        ]);
+      })],
+      // A hand-back: its doc as a row, its pull request's row with the approval toggle, Approve the box's primary.
+      ["attention-handback", `/attention?ask=${HANDBACK_ID}-1`, asksMarks()],
+      ["attention-paused", `/attention?ask=paused-${paused}`, asksMarks()],
+      // Close task's confirmation: Cancel, focused first, then Close as Done.
+      ["attention-close", `/attention?ask=${HANDBACK_ID}-1`, asksMarks((p) => box(p).getByRole("button", { name: "Close task" }).click())],
+      // A slice's ask passed on by its lead: the lead's recommendation above the question.
+      ["attention-lead", `/attention?ask=${question}-1`, asksMarks(undefined, (asks) => {
+        const a = asks.find((x) => x.label === `${question}-1`);
+        if (a !== undefined) Object.assign(a, { passedBy: { id: plan, project: "attn" }, recommendation: "Take 4748: it is free on every machine I checked, and the log names it." });
+      })],
+      // Busy: Approve pressed on the hand-back, its request held in the browser: every control of its box disabled. Aborted after.
+      ["attention-busy", `/attention?ask=${HANDBACK_ID}-1`, asksMarks(async (p) => {
+        let held;
+        await p.route((u) => u.pathname === `/api/tasks/${HANDBACK_ID}/messages`, (route) => void (held = route));
+        await box(p).getByRole("button", { name: "Approve" }).click();
+        await p.waitForTimeout(300);
+        return async () => {
+          await held?.abort().catch(() => {});
+        };
+      })],
+      // Narrowed to plans: the count inside the pressed segment keeps its ground.
+      ["attention-filtered", "/attention?kind=plan", asksMarks()],
+      // Narrowed to a kind none of which waits.
+      ["attention-filtered-empty", "/attention?kind=plan", asksMarks(undefined, (asks) => asks.filter((a) => a.kind !== "plan" || a.label === null))],
+      ["attention-empty", "/attention", emptyAsks],
+      // The window narrower than 1024: one column, the list at most 18 rem, the text at most half the window, the box after it.
+      ["attention-narrow", `/attention?ask=${DECIDE_ID}-1`, sized(960, HEIGHT, asksMarks())],
+      // A low window at 1024 and 1440 wide (the card at its least, 36 rem, the box shrinking and scrolling), and a tall one.
+      ["attention-1024-600", `/attention?ask=${DECIDE_ID}-1`, sized(1024, 600, asksMarks()), "window"],
+      ["attention-1440-600", `/attention?ask=${DECIDE_ID}-1`, sized(WIDTH, 600, asksMarks()), "window"],
+      // The same, the box scrolled to its foot: its footer reached.
+      ["attention-1024-600-foot", `/attention?ask=${DECIDE_ID}-1`, sized(1024, 600, asksMarks((p) => box(p).getByRole("button", { name: "Close task" }).scrollIntoViewIfNeeded())), "window"],
+      // Six long decisions at 1024×600: the box scrolled to its foot, and the window wheeled to its end (the page's foot, no blank band).
+      ["attention-1024-600-long-foot", `/attention?ask=${DECIDE_ID}-1`, sized(1024, 600, asksMarks((p) => box(p).getByRole("button", { name: "Close task" }).scrollIntoViewIfNeeded(), longDecisions)), "window"],
+      ["attention-1024-600-long-end", `/attention?ask=${DECIDE_ID}-1`, sized(1024, 600, asksMarks(async (p) => {
+        await p.mouse.move(500, 60);
+        for (let i = 0; i < 30; i++) await p.mouse.wheel(0, 400);
+        await p.waitForTimeout(400);
+      }, longDecisions)), "window"],
+      ["attention-tall", `/attention?ask=${HANDBACK_ID}-1`, sized(WIDTH, 1200, asksMarks()), "window"],
+      // Hover and focus.
+      ["attention-hover-item", `/attention?ask=${HANDBACK_ID}-1`, asksMarks((p) => p.locator("[data-ask] button").nth(1).hover())],
+      ["attention-hover-toggle", `/attention?ask=${HANDBACK_ID}-1`, asksMarks((p) => p.locator(".approve-toggle").hover())],
+      ["attention-hover-close", `/attention?ask=${HANDBACK_ID}-1`, asksMarks((p) => box(p).getByRole("button", { name: "Close task" }).hover())],
+      ["attention-focus", `/attention?ask=${HANDBACK_ID}-1`, asksMarks(async (p) => {
+        await p.locator("[data-ask] button").nth(1).focus();
+        await p.keyboard.press("Tab");
+        await p.keyboard.press("Shift+Tab");
+      })],
+      ["attention-focus-toggle", `/attention?ask=${HANDBACK_ID}-1`, asksMarks(async (p) => {
+        await p.locator(".approve-toggle").focus();
+        await p.keyboard.press("Shift+Tab");
+        await p.keyboard.press("Tab");
+      })],
       ["task", `/tasks/${plan}`, enrich(plan), "tall"],
       ["task-cards", `/tasks/${plan}`, async (page) => {
         const undo = await cards(page);
@@ -596,8 +747,8 @@ async function main() {
       ["task-box-pausing", `/tasks/${doing}`, changed(doing, (t) => {
         t.situation = "pausing";
       })],
-      // Today's Attention with an option chosen under the plan: Send takes over from Accept all recommended.
-      ["attention-chosen", "/attention", (p) => p.getByText("Roomy").click()],
+      // Attention with an option chosen under the plan: Send takes over from Accept all recommended.
+      ["attention-chosen", "/attention", (p) => box(p).getByText("Roomy").click()],
       ["docs", "/docs"],
       ["doc", `/docs/${docId}`],
       ["doc-new", "/docs/new"],
@@ -650,6 +801,9 @@ async function main() {
     let hovered = 0;
     let focused = 0;
     const unfocused = [];
+    const sizes = [];
+    const unreachableAll = [];
+    let shortened = 0;
     for (const scheme of ["light", "dark"]) {
       const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme, extraHTTPHeaders: { [PAGE_KEY_HEADER]: KEY } });
       const page = await context.newPage();
@@ -659,7 +813,7 @@ async function main() {
         await page.waitForTimeout(400);
         // "tall": the window made tall enough that the left column, which scrolls by itself when taller than the window, shows whole.
         if (size === "tall") await page.setViewportSize({ width: WIDTH, height: TALL });
-        const undo = act === undefined ? undefined : await act(page);
+        const undo = act === undefined ? undefined : await act(page, base + path);
         // What the action changed settles first (a button's colours change with a short transition).
         if (act !== undefined) await page.waitForTimeout(250);
         await page.screenshot({ path: join(OUT, `${name}-${scheme}.png`), fullPage: size !== "window" });
@@ -669,7 +823,7 @@ async function main() {
       }
       // The contrast above is measured at rest: the filled buttons (primary, danger) are measured again under the pointer.
       for (const [name, path, open] of [
-        ["attention", "/attention", async () => page.locator("textarea").first().fill("Yes.")],
+        ["attention", "/attention", async () => box(page).locator("textarea").fill("Yes.")],
         ["new-task", "/", async () => {
           await page.getByRole("button", { name: "New task" }).click();
           const dialog = page.locator("dialog");
@@ -784,6 +938,197 @@ async function main() {
         }
         await undo?.(page);
       }
+      // Attention: every control of the header, the list and the pane measured under the pointer and walked with the keyboard
+      // from the kind's first segment, each needing a visible focus, on each kind of entry.
+      for (const [name, path, open] of [
+        ["attention", "/attention", async (url) => asksMarks()(page, url)],
+        ["attention-decide-one", `/attention?ask=${DECIDE_ID}-1`, async (url) => asksMarks((p) => box(p).getByText("No, they wait on the page").click())(page, url)],
+        ["attention-question-typed", `/attention?ask=${question}-1`, async (url) => asksMarks((p) => box(p).locator("textarea").fill("Take 4748."))(page, url)],
+        ["attention-handback", `/attention?ask=${HANDBACK_ID}-1`, async (url) => asksMarks()(page, url)],
+        ["attention-paused", `/attention?ask=paused-${paused}`, async (url) => asksMarks()(page, url)],
+        ["attention-close", `/attention?ask=${HANDBACK_ID}-1`, async (url) => asksMarks((p) => box(p).getByRole("button", { name: "Close task" }).click())(page, url)],
+        ["attention-filtered", "/attention?kind=plan", async (url) => asksMarks()(page, url)],
+      ]) {
+        const undo = await open(base + path);
+        await page.waitForTimeout(300);
+        const controls = page.locator("main section :is(a, button, textarea, input[type=radio], label.btn):visible");
+        for (let i = 0; i < (await controls.count()); i++) {
+          if (!(await controls.nth(i).hover({ timeout: 1500 }).then(() => true, () => false))) continue;
+          hovered++;
+          await page.waitForTimeout(150);
+          for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme} (hover on Attention control ${i}): ${low}`);
+        }
+        await page.mouse.move(0, 0);
+        const first = page.getByRole("group", { name: "Kind of ask" }).getByRole("button").first();
+        await first.focus();
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Tab");
+        for (let i = 0; i < 60; i++) {
+          const seen = await page.evaluate(() => {
+            const el = document.activeElement;
+            if (el === null || el.closest("main section") === null) return null;
+            const style = getComputedStyle(el);
+            // A file input is drawn by its label, which shows the focus.
+            const shown = el.matches("input[type=file]") ? getComputedStyle(el.closest("label")) : style;
+            const outlined = shown.outlineStyle !== "none" && parseFloat(shown.outlineWidth) > 0;
+            return { name: el.getAttribute("aria-label") ?? (el.textContent.trim() || el.getAttribute("name") || el.tagName).slice(0, 30), outline: outlined };
+          });
+          if (seen === null) break;
+          focused++;
+          if (!seen.outline) unfocused.push(`${name}-${scheme}: "${seen.name}" shows no focus outline`);
+          for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme} (focus on "${seen.name}"): ${low}`);
+          await page.keyboard.press("Tab");
+        }
+        await undo?.(page);
+      }
+      // Attention at several window sizes, on several boxes (two decisions; files picked, one refused; Close task's confirmation open;
+      // six decisions with long details): the list, the text and the box each whole or scrolling by itself, no sideways scroll, and every
+      // control of the box reachable (brought into view, it lies inside every box that clips it and inside the window). Then each action
+      // done twice (a radio, the comment, Next, Previous), measuring that neither the window nor a pane jumps.
+      const variants = [
+        ["two decisions", undefined, undefined],
+        ["files and a refusal", undefined, async (p) => box(p).locator("input[type=file]").setInputFiles([
+          { name: "ocelot.png", mimeType: "image/png", buffer: readFileSync(join(ROOT, "scripts", "fixtures", "ocelot.png")) },
+          { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("plain text, not a picture") },
+        ])],
+        ["the close confirmation", undefined, async (p) => box(p).getByRole("button", { name: "Close task" }).click()],
+        ["six long decisions", longDecisions, undefined],
+      ];
+      const reach = () => {
+        const clips = (el) => { const s = getComputedStyle(el); return s.overflowX !== "visible" || s.overflowY !== "visible"; };
+        const out = [];
+        const controls = [...document.querySelectorAll("[data-box]:not([hidden]) :is(button, textarea, input:not([type=file]), label.btn)")];
+        for (const el of controls) {
+          el.scrollIntoView({ block: "nearest", inline: "nearest" });
+          const r = el.getBoundingClientRect();
+          const name = (el.getAttribute("aria-label") ?? el.textContent.trim() ?? el.tagName).slice(0, 30) || el.tagName;
+          if (r.top < -1 || r.bottom > window.innerHeight + 1 || r.left < -1 || r.right > window.innerWidth + 1) out.push(`${name} outside the window`);
+          for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+            if (!clips(a)) continue;
+            const c = a.getBoundingClientRect();
+            if (r.top < c.top - 1 || r.bottom > c.bottom + 1 || r.left < c.left - 1 || r.right > c.right + 1) { out.push(`${name} clipped by ${a.tagName.toLowerCase()}.${[...a.classList].slice(0, 2).join(".")}`); break; }
+          }
+        }
+        return { controls: controls.length, unreachable: out };
+      };
+      const positions = () => page.evaluate(() => {
+        const pane = document.querySelector("[data-pane]");
+        return { window: Math.round(window.scrollY), most: Math.max(0, Math.round(document.documentElement.scrollHeight - window.innerHeight)), list: Math.round(document.querySelector("ol[aria-label='Asks waiting for you']").scrollTop), text: Math.round(pane.children[1].scrollTop), box: Math.round(pane.children[2].scrollTop) };
+      });
+      for (const [width, height] of [[1440, 900], [1440, 600], [1440, 400], [1024, 900], [1024, 600], [1024, 400], [960, 900], [960, 600], [960, 400]]) {
+        for (const [what, change, act] of variants) {
+          await page.setViewportSize({ width, height });
+          const undo = await asksMarks(act, change)(page, base + `/attention?ask=${DECIDE_ID}-1`);
+          await page.waitForTimeout(200);
+          const report = await page.evaluate(() => {
+            const scrolls = (el) => ["auto", "scroll"].includes(getComputedStyle(el).overflowY);
+            const list = document.querySelector("ol[aria-label='Asks waiting for you']");
+            const pane = document.querySelector("[data-pane]");
+            const problems = [];
+            for (const [name, el] of [["the list", list], ["the text", pane.children[1]], ["the box", pane.children[2]]]) {
+              if (el.scrollHeight > el.clientHeight + 1 && !scrolls(el)) problems.push(`${name} is clipped`);
+            }
+            if (document.documentElement.scrollWidth > window.innerWidth + 1) problems.push("the page scrolls sideways");
+            const boxEl = pane.children[2];
+            const paneH = pane.getBoundingClientRect().height;
+            return {
+              problems,
+              header: Math.round(pane.children[0].getBoundingClientRect().height),
+              text: Math.round(pane.children[1].getBoundingClientRect().height),
+              box: Math.round(boxEl.getBoundingClientRect().height),
+              share: Math.round((100 * boxEl.getBoundingClientRect().height) / paneH),
+              boxScrolls: boxEl.scrollHeight > boxEl.clientHeight + 1,
+              boxMore: Math.round(boxEl.scrollHeight - boxEl.clientHeight),
+            };
+          });
+          // The page no longer than its content: what a box scrolls out of view must not lengthen the page (a blank band below the
+          // card), and the window wheeled to its end still shows the page down to its foot. Then Tab onto every control, the window
+          // read after each, which must stay within the page's content.
+          const page_ = await page.evaluate(() => {
+            const main = document.querySelector("main");
+            const content = Math.max(window.innerHeight, Math.ceil(main.getBoundingClientRect().bottom + window.scrollY));
+            const length = document.documentElement.scrollHeight;
+            window.scrollTo(0, length);
+            const blank = Math.max(0, Math.round(window.innerHeight - main.getBoundingClientRect().bottom));
+            window.scrollTo(0, 0);
+            return { content, length, blank };
+          });
+          if (page_.length > page_.content + 1) report.problems.push(`the page is ${page_.length - page_.content} px longer than its content`);
+          if (page_.blank > 1) report.problems.push(`wheeled to its end, the window shows ${page_.blank} px of blank page`);
+          await page.getByRole("group", { name: "Kind of ask" }).getByRole("button").first().focus();
+          let tabbed = 0;
+          for (let i = 0; i < 80; i++) {
+            await page.keyboard.press("Tab");
+            const at = await page.evaluate((most) => {
+              const el = document.activeElement;
+              if (el === null || el.closest("main section") === null) return null;
+              return { y: Math.round(window.scrollY), over: window.scrollY > most + 1, name: (el.getAttribute("aria-label") ?? el.textContent.trim()).slice(0, 30) };
+            }, page_.content - height);
+            if (at === null) break;
+            tabbed++;
+            if (at.over) report.problems.push(`Tab onto "${at.name}" scrolls the window to ${at.y}, past the page's content`);
+          }
+          report.tabbed = tabbed;
+          await page.evaluate(() => window.scrollTo(0, 0));
+          const reached = await page.evaluate(reach);
+          report.problems.push(...reached.unreachable);
+          // Each action twice, from where it is in view: nothing jumps.
+          const jumps = [];
+          if (what !== "the close confirmation") {
+            const radio = () => box(page).locator("[data-decision='1'] input[type=radio]").first();
+            const comment = () => box(page).locator("textarea");
+            const steps = [
+              ["the first option", radio, async () => radio().click()],
+              ["the first option again", radio, async () => radio().click()],
+              ["the comment", comment, async () => comment().fill("a")],
+              ["the comment again", comment, async () => comment().fill("ab")],
+            ];
+            for (const [name, target, step] of steps) {
+              // Brought into view first, as a person scrolls to it: what is measured is the action alone.
+              await target().scrollIntoViewIfNeeded();
+              const before = await positions();
+              await step();
+              await page.waitForTimeout(100);
+              const after = await positions();
+              const { most: _b, ...was } = before;
+              const { most: _a, ...is } = after;
+              if (JSON.stringify(was) !== JSON.stringify(is)) jumps.push(`${name}: ${JSON.stringify(before)} → ${JSON.stringify(after)}`);
+            }
+            // Next and Previous twice each: the window stays (the text goes back to its top by design, and the list scrolls only to show
+            // the picked entry when it was out of its view).
+            for (const name of ["Next ask", "Next ask", "Previous ask", "Previous ask"]) {
+              await page.getByRole("button", { name }).scrollIntoViewIfNeeded();
+              const before = await positions();
+              await page.getByRole("button", { name }).click();
+              await page.waitForTimeout(100);
+              const after = await positions();
+              // A shorter entry makes the page shorter: the window then stands at its new end, which the browser does, not the page.
+              // Only in one column, where the page follows the entry's height; at 1024 and wider the card fixes it.
+            const clamped = width < 1024 && after.window === after.most && after.most < before.window;
+              if (before.window !== after.window && !clamped) jumps.push(`${name}: ${JSON.stringify(before)} → ${JSON.stringify(after)}`);
+              if (clamped) shortened++;
+            }
+          }
+          // Close task's confirmation opened, from where Close task is in view: the window does not move (unless the page got shorter).
+          if (what !== "the close confirmation") {
+            const close = box(page).getByRole("button", { name: "Close task" });
+            await close.scrollIntoViewIfNeeded();
+            const before = await positions();
+            await close.click();
+            await page.waitForTimeout(150);
+            const after = await positions();
+            // Only in one column, where the page follows the entry's height; at 1024 and wider the card fixes it.
+            const clamped = width < 1024 && after.window === after.most && after.most < before.window;
+            if (before.window !== after.window && !clamped) jumps.push(`Close task: ${JSON.stringify(before)} → ${JSON.stringify(after)}`);
+            await page.keyboard.press("Escape");
+          }
+          report.problems.push(...jumps);
+          if (report.problems.length > 0) unreachableAll.push(`${width}×${height} ${scheme}, ${what}: ${report.problems.join("; ")}`);
+          sizes.push(`${width}×${height} ${scheme}, ${what}: pane header ${report.header} px, text ${report.text} px, box ${report.box} px (${report.share}% of the pane)${report.boxScrolls ? ` scrolling ${report.boxMore} px` : ""}, page ${page_.length}/${page_.content} px, ${reached.controls} controls reachable, ${report.tabbed} reached by Tab${report.problems.length ? `; PROBLEMS: ${report.problems.join("; ")}` : ""}`);
+          await undo(page);
+        }
+      }
+      await page.setViewportSize({ width: WIDTH, height: HEIGHT });
       // A list opened from the keyboard: each choice reached with the arrows shows its focus.
       await page.goto(base + `/tasks/${plan}`);
       await page.waitForLoadState("networkidle").catch(() => {});
@@ -812,8 +1157,11 @@ async function main() {
       await locked.close();
     }
     console.log(`Pictures of ${screens.length + 1} screens, light and dark, in ${OUT}`);
-    console.log(`${hovered} filled buttons and Task page controls measured under the pointer; ${focused} Task page controls reached with Tab.`);
-    console.log(unfocused.length === 0 ? "Every Task page control shows its keyboard focus." : `Controls without a visible focus:\n${unfocused.join("\n")}`);
+    console.log(`${hovered} filled buttons, Task page and Attention controls measured under the pointer; ${focused} Task page and Attention controls reached with Tab.`);
+    console.log(unfocused.length === 0 ? "Every Task page and Attention control shows its keyboard focus." : `Controls without a visible focus:\n${unfocused.join("\n")}`);
+    console.log(`Attention at several window sizes:\n${sizes.join("\n")}`);
+    console.log(unreachableAll.length === 0 ? "Attention: every control of the box reachable at every size, and nothing jumps." : `Attention problems:\n${unreachableAll.join("\n")}`);
+    console.log(`Attention: ${shortened} picks made the page shorter, the window standing at its new end.`);
     console.log(lows.length === 0 ? "Every text meets WCAG AA contrast." : `Texts below WCAG AA contrast:\n${lows.join("\n")}`);
   } finally {
     await browser?.close();

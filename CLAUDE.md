@@ -239,6 +239,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The Task page's classes are `state-pill` (its state's pill, round) and `reveal` (Copy, shown with its row's hover or keyboard focus), and its tokens `--color-lead-soft` and `--color-lead-ink` (a lead's marks).
   Its left column's sections are `ctx-group` (a folding `<details>`, with `ctx-chevron` in its summary, turning when open), and a pull request's approval is `approve-toggle` (with `is-approved` once approved: the green pill that opens a confirmation, never withdraws by itself).
   Its right column's panel of what waits is `ask-panel` (edged in Attention's colour, with `ask-failed`, `ask-held` or `ask-lead` for another edge).
+  Attention's choice of kind uses `segmented` and `segment` with a `count-pill` in each, and the rule `.segment[aria-pressed="true"] .count-pill` keeps the pressed segment's count on `surface`.
   Screens and marks name its tokens (`bg-surface`, `text-ink-muted`, `bg-state-done`, …) and never a colour, a font or a shadow of their own; one the theme lacks is added there.
   Its bridge block maps Tailwind's `slate`, `sky` and `white` (and, in dark, mirrors the other scales) for the screens not yet converted, and goes when none names them.
 - Every route under `/api` of the page listener answers only a request carrying the page's key (`X-Attn-Key`, checked by `protection` in `src/daemon/page.ts`), `/api/events` alone left out, so it must never carry data.

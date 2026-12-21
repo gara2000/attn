@@ -154,7 +154,8 @@ test("the same task's next ask replaces its notification, a failure and all quie
   expect((await byTag("quiet"))[0]!.title).toBe("attn — all quiet");
   const all = await seen(page);
   await click(page, all.findIndex((n) => n.tag === "quiet"));
-  await expect(page).toHaveURL(`${daemon.url}/attention`);
+  // Attention opens on the one ask still waiting, the third of the task told twice above, and names it in the address.
+  await expect(page).toHaveURL(`${daemon.url}/attention?ask=${asking}-3`);
   const index = all.findIndex((n) => n.tag === `default#${failing}`);
   await click(page, index);
   await expect(page).toHaveURL(`${daemon.url}/tasks/${failing}`);

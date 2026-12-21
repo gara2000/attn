@@ -87,7 +87,8 @@ test("a slice's ask is with its lead in its own column, the lead's answer is the
   await expect(page.locator("[data-callout=attention] [data-field=recommendation]")).toContainText(RECOMMENDATION);
   await expect(page).toHaveTitle(/^\(1\) /);
   await page.goto(`${daemon.url}/attention`);
-  const entry = page.locator('[data-ask="2-2"]');
+  await page.locator('[data-ask="2-2"]').getByRole("button").click();
+  const entry = page.locator('[data-pane][data-open-ask="2-2"]');
   await expect(entry.locator("[data-field=recommendation]")).toHaveText(`Recommendation of lead default#1${RECOMMENDATION}`);
   await expect(entry).toContainText("The plan adds a table.");
 

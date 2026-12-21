@@ -767,11 +767,20 @@ A file gone from the disk is listed as missing, with no preview and no download.
 ### Answering from the page
 
 **Attention** in the sidebar opens the queue (`http://127.0.0.1:4747/attention`): every ask waiting for you and every task you paused, oldest first, across all projects.
-Each ask shows its task (`demo#12`, its title as on the board, a link to the task page), the ask's kind as a small label, how long ago it was asked, and the question rendered from Markdown.
+It is an inbox in two panes: the list at the left, and at the right the entry you picked, with its message box at the pane's foot.
+Each entry of the list shows its kind with an icon (Question, Plan, Hand-back, or Paused), its task (`demo#12`), its priority when not Medium, how long it has waited (`3 h`), its title as on the board, the first two lines of its question, and chips for what it carries (decisions, docs, pull requests, files).
+The pane shows the picked entry whole: its task (`demo#12 › ask 12-1`, a link to the task page), where it stands in the list (`2 of 5`) with **Previous ask** and **Next ask**, **Open task**, its title, kind, priority and how long ago it was asked (`asked 3 h ago`), then the question rendered from Markdown.
+The entry picked is in the address (`/attention?ask=12-1`, or `/attention?ask=paused-10` for a paused task), so a reload or a pasted address opens on it; opened without one, the first entry is picked and named there.
+It stays picked while the queue changes: an ask arriving later, even of a higher priority, does not take the pane.
+Picking does not add to the browser's history: Back leaves Attention, or undoes the last change of kind.
+When the picked entry leaves the queue (answered here or elsewhere, approved, closed), the one now at its place is picked, else the last.
+Each entry keeps its own box, so what you type, choose or attach under one ask stays while you read another.
+Below 1024 px wide the panes stack: the list, scrolling by itself, then the entry and its box.
 Under the question come the task's docs (its plan, its findings), newest first, each named with who last wrote it and when: a click opens it in the viewer over the queue, as on a task page (see Docs in the page, below), so you can read what the ask is about and answer without leaving the queue.
 An empty queue says "Nothing is waiting for you."
-Above the queue, four choices narrow it to one kind of ask, each with how many wait: **All (5)**, **Question (2)**, **Plan (2)**, **Handback (1)**, so you can take the quick ones in a row (every plan approval, say).
+Above the queue, a line counts what waits (`5 waiting for you: 2 questions, 2 plans, 1 hand-back`), and four choices narrow it to one kind of ask, each with how many wait: **All 5**, **Questions 2**, **Plans 2**, **Hand-backs 1** (read out as "All (5)", "Question (2)", "Plan (2)", "Handback (1)"), so you can take the quick ones in a row (every plan approval, say).
 The queue stays oldest first, the choice is kept in the address (`/attention?kind=plan`), and a kind with nothing waiting says so ("No plan is waiting for you.").
+Changing the kind picks the first entry of that kind.
 The count in the sidebar is always of the whole queue.
 A paused task shows `Paused by you` in place of a question, has no kind (it is under **All** only), and a box whose **Send** resumes its agent with your message, with **Close task** beside it; the task page has the same box.
 
@@ -785,7 +794,7 @@ Under each ask:
 - **Close task** closes the task as Done, as `attn task close` does, after you confirm (**Close as Done**, or **Cancel**).
   The confirmation shows **Cancel** first, with the focus on it, then **Close as Done**; Escape cancels too, and the focus goes back to Close task.
   The ask stays unanswered and the agent is not resumed.
-- On a hand-back, each open pull request of the task not yet approved is shown (`acme/fruit#8`, a link) with **Approve PR at abc1234**: what `attn task approve --pr 8` does, the same as the button on the task page (see Approving a pull request, below).
+- On a hand-back, each open pull request of the task not yet approved is a row under the question (`acme/fruit#8`, a link, and `Open, head abc1234`) with **Approve**, read out as "Approve acme/fruit#8 at abc1234": what `attn task approve --pr 8` does, the same toggle as on the task page (see Approving a pull request, below).
   Once every open pull request of the task is approved it waits to merge, not for you, and leaves the queue.
   A refusal, such as a head that moved since, is shown under the ask.
 
@@ -922,7 +931,7 @@ The list follows changes by itself: a doc written by an agent or from the comman
   **✕**, Escape or a click outside closes it, and the task page is where it was, scroll position included.
   The open doc is in the address (`/tasks/12?doc=4`, beside the board's choices): the browser's Back closes it, a reload keeps it open, and the address can be pasted; a number that is not a doc of that task shows the task page alone.
   **Edit** comes back to the task page with the doc open; **Delete**, once confirmed in the header, closes the viewer.
-- On the Attention queue, a waiting task's doc opens in the same viewer over the queue (`/attention?doc=4`, beside the chosen kind), closed the same ways; what you typed in a box stays, and **Edit** comes back to the queue with the doc open.
+- On the Attention queue, a waiting task's doc opens in the same viewer over the queue (`/attention?ask=12-1&doc=4`, beside the entry picked and the chosen kind), closed the same ways; what you typed in a box stays, and **Edit** comes back to the queue with the doc open.
 - **New doc** writes a project doc: a title, the text as Markdown in a plain box, and **Preview** to see it rendered before saving (the preview is made in the page; nothing is sent).
   **Save** opens the new doc.
 - **Edit** opens the same box with the doc's title and text, a doc an agent wrote included; saving makes you its last writer.
