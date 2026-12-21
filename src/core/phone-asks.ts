@@ -4,6 +4,7 @@
 // give and records each message as Telegram answers it.
 import type { DatabaseSync } from "node:sqlite";
 import { askById, attachmentsOfEntries, listDocs, listOpenAsks, listPullRequests, waitsForLead, type OpenAsk } from "./index.js";
+import type { Decision } from "./decisions.js";
 import { settingValue } from "./settings.js";
 
 /** The visible characters of a message, before its parts' marks (Telegram's limit is 4096, F6). */
@@ -25,12 +26,16 @@ export const ENDED_LINE: Record<PhoneEnded, string> = {
   gone: "↩️ No longer waiting for you.",
 };
 
-/** The edit of a message already sent: its text (HTML), its buttons gone. */
+/** The edit of a message already sent: its text (HTML), and its buttons (none given: they go). */
 export interface PhoneEdit {
   chatId: number;
   messageId: number;
   text: string;
+  buttons?: PhoneButton[][];
 }
+
+/** The longest message Telegram takes, in UTF-16 units of visible text (F6). */
+export const TELEGRAM_LIMIT = 4096;
 
 export function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -60,7 +65,9 @@ export function askHeading(ask: OpenAsk): string {
 }
 
 /** The line that invites an answer, last in an ask's last message: `where` says which message(s) a reply may go to. */
-export function inviteLine(kind: OpenAsk["kind"], where: "this message" | "any part"): string {
+export function inviteLine(kind: OpenAsk["kind"], where: "this message" | "any part", decisions = 0): string {
+  if (decisions > 1) return `Tap an option per decision, then Send; or reply to ${where} to answer in words.`;
+  if (decisions === 1) return `Tap an option to answer; or reply to ${where} to answer in words.`;
   const reply = `reply to ${where} to answer.`;
   return kind === "plan" || kind === "handback" ? `Approve, or ${reply}` : `Reply to ${where} to answer.`;
 }
@@ -75,9 +82,118 @@ export interface PhoneButton {
   data: string;
 }
 
-/** The buttons of an ask's last message: Approve for a plan and a hand-back, none for any other ask (until its options have theirs). */
-export function askButtons(ask: OpenAsk): PhoneButton[][] | undefined {
-  return ask.kind === "plan" || ask.kind === "handback" ? [[{ text: APPROVE_BUTTON, data: approveData(ask.id) }]] : undefined;
+// The buttons of an ask with decisions (ADR 0017, decision 7), their data at most 64 bytes:
+// `p:<ask>:<decision>:<option>` (both from 1), `ar:<ask>`, `cm:<ask>`, `sd:<ask>`.
+export const ALL_RECOMMENDED_BUTTON = "★ All recommended";
+export const COMMENT_BUTTON = "💬 Add a comment";
+export const SEND_BUTTON = "📨 Send";
+export const pickData = (askId: number, decision: number, option: number): string => `p:${askId}:${decision}:${option}`;
+export const allRecommendedData = (askId: number): string => `ar:${askId}`;
+export const commentData = (askId: number): string => `cm:${askId}`;
+export const sendData = (askId: number): string => `sd:${askId}`;
+
+/** What is staged on the phone for an ask with decisions: a pick per decision (null: none yet) and the comment. */
+export interface Staged {
+  picks: (number | null)[];
+  comment: string | null;
+}
+
+/** Nothing staged for these decisions. */
+export const noneStaged = (decisions: readonly Decision[]): Staged => ({ picks: decisions.map(() => null), comment: null });
+
+/** Whether every decision recommends an option: then "All recommended" is offered, as on the page. */
+export const allRecommend = (decisions: readonly Decision[]): boolean => decisions.length > 0 && decisions.every((d) => d.recommended !== undefined);
+
+/**
+ * What a row holds staged for its ask, checked against the ask's decisions: picks that do not fit
+ * them (another count, an option out of range) are treated as none, never trusted.
+ */
+export function stagedOf(row: Pick<PhoneAskRow, "picks" | "comment"> | undefined, ask: Pick<OpenAsk, "decisions">): Staged {
+  const none = noneStaged(ask.decisions);
+  if (row === undefined) return none;
+  const comment = row.comment !== null && row.comment.trim() !== "" ? row.comment : null;
+  const picks = row.picks;
+  const fits =
+    Array.isArray(picks) &&
+    picks.length === ask.decisions.length &&
+    picks.every((p, i) => p === null || (Number.isInteger(p) && p >= 1 && p <= ask.decisions[i]!.options.length));
+  return { picks: fits ? (picks as (number | null)[]) : none.picks, comment };
+}
+
+/** Whether anything is staged: a pick or a comment. */
+export const hasStaged = (staged: Staged): boolean => staged.comment !== null || staged.picks.some((p) => p !== null);
+
+/**
+ * The buttons of an ask's last message. With decisions: a row of its options per decision (the
+ * picked one marked `●`), then All recommended (only when every decision recommends one) and Add a
+ * comment, then Send when there are several decisions; Approve is not offered, as on the page.
+ * Without: Approve for a plan and a hand-back, none for any other ask.
+ */
+export function askButtons(ask: OpenAsk, staged: Staged = noneStaged(ask.decisions)): PhoneButton[][] | undefined {
+  if (ask.decisions.length === 0) return ask.kind === "plan" || ask.kind === "handback" ? [[{ text: APPROVE_BUTTON, data: approveData(ask.id) }]] : undefined;
+  const rows: PhoneButton[][] = ask.decisions.map((decision, i) =>
+    decision.options.map((option, j) => ({
+      text: buttonLabel(`${staged.picks[i] === j + 1 ? "● " : ""}${i + 1}.${j + 1} ${option.label}`),
+      data: pickData(ask.id, i + 1, j + 1),
+    })),
+  );
+  const quick: PhoneButton[] = [];
+  if (allRecommend(ask.decisions)) quick.push({ text: ALL_RECOMMENDED_BUTTON, data: allRecommendedData(ask.id) });
+  quick.push({ text: COMMENT_BUTTON, data: commentData(ask.id) });
+  rows.push(quick);
+  if (ask.decisions.length > 1) rows.push([{ text: SEND_BUTTON, data: sendData(ask.id) }]);
+  return rows;
+}
+
+/** Cuts a text to at most `units` UTF-16 units, with `…` when cut, never inside a surrogate pair. */
+export function cutUnits(text: string, units: number): string {
+  if (text.length <= units) return text;
+  if (units <= 0) return "";
+  let out = "";
+  for (const ch of text) {
+    if (out.length + ch.length > units - 1) break;
+    out += ch;
+  }
+  return out + "…";
+}
+
+/** Button labels are plain text, cut at 40 characters with `…` (ADR 0017, "The messages"). */
+export function buttonLabel(text: string): string {
+  const one = text.replace(/\s+/g, " ").trim();
+  return [...one].length <= 40 ? one : `${[...one].slice(0, 39).join("")}…`;
+}
+
+/** The longest line a mark adds under a message, with its blank line before it. */
+const MARK_LINE_ROOM = 2 + Math.max(...[...Object.values(ENDED_LINE), SENT_AGAIN_LINE].map((l) => l.length));
+
+/**
+ * The lines that show what is staged, within `room` UTF-16 units (with their line breaks):
+ * `Picked: 1 → <label> · 2 → none yet` for several decisions, or one decision once picked, and
+ * `Comment: <text>` when there is one. Labels and the comment are cut for display only, to fit
+ * the room left under Telegram's limit; the whole comment still reaches the task.
+ */
+export function stagedLines(decisions: readonly Decision[], staged: Staged, room: number): string[] {
+  const showPicked = decisions.length > 1 || staged.picks.some((p) => p !== null);
+  const comment = staged.comment === null ? null : staged.comment.replace(/\s+/g, " ").trim();
+  const pickedLine = (cut: number): string => {
+    if (!staged.picks.some((p) => p !== null)) return "Picked: none yet";
+    const parts = decisions.map((d, i) => {
+      const pick = staged.picks[i];
+      return `${i + 1} → ${pick === null || pick === undefined ? "none yet" : cutUnits(d.options[pick - 1]!.label, cut)}`;
+    });
+    return `Picked: ${parts.join(" · ")}`;
+  };
+  for (const cut of [40, 24, 12, 6, 1]) {
+    const lines = showPicked ? [pickedLine(cut)] : [];
+    const used = lines.reduce((n, l) => n + l.length + 1, 0);
+    if (comment === null) {
+      if (used <= room) return lines;
+      continue;
+    }
+    const left = room - used - "Comment: ".length - 1;
+    if (left >= Math.min(20, comment.length)) return [...lines, `Comment: ${cutUnits(comment, Math.min(left, 200))}`];
+  }
+  return showPicked ? [pickedLine(1)].filter((l) => l.length + 1 <= room) : [];
 }
 
 /** The plain text of an ask: heading, the lead's recommendation, the whole question, the decisions, the facts, and `invite` last when given. */
@@ -142,16 +258,23 @@ export function splitText(text: string, limit: number): string[] {
  * `PART_LIMIT` characters, else several marked `(1/3)`, the heading on the first and the facts on
  * the last.
  */
-export function askMessages(ask: OpenAsk, facts: AskFacts): string[] {
+export function askMessages(ask: OpenAsk, facts: AskFacts, staged: Staged = noneStaged(ask.decisions)): string[] {
   // The invitation is part of the text that is split, worded for one message (the longer wording): when
   // the ask is several parts its last part says `any part` instead, which is shorter, so no part grows
   // and the count of parts is the one the longer text gave.
-  const plain = askPlainText(ask, facts, inviteLine(ask.kind, "this message"));
+  const decisions = ask.decisions.length;
+  const one = inviteLine(ask.kind, "this message", decisions);
+  const plain = askPlainText(ask, facts, one);
   const chunks = plain.length <= PART_LIMIT ? [plain] : splitText(plain, PART_LIMIT - MARK_ROOM);
-  if (chunks.length > 1) {
-    const last = chunks.length - 1;
-    const one = inviteLine(ask.kind, "this message");
-    chunks[last] = chunks[last]!.endsWith(one) ? chunks[last]!.slice(0, -one.length) + inviteLine(ask.kind, "any part") : chunks[last]!;
+  const last = chunks.length - 1;
+  const invite = chunks.length > 1 ? inviteLine(ask.kind, "any part", decisions) : one;
+  if (chunks.length > 1 && chunks[last]!.endsWith(one)) chunks[last] = chunks[last]!.slice(0, -one.length) + invite;
+  // What is staged goes above the invitation of the last part, added after the split so that the
+  // count of parts never changes with a tap, and cut to fit what is left under Telegram's limit.
+  if (decisions > 0 && chunks[last]!.endsWith(invite)) {
+    const mark = chunks.length === 1 ? 0 : `(${chunks.length}/${chunks.length}) `.length;
+    const lines = stagedLines(ask.decisions, staged, TELEGRAM_LIMIT - mark - chunks[last]!.length - MARK_LINE_ROOM);
+    if (lines.length > 0) chunks[last] = chunks[last]!.slice(0, -invite.length) + lines.join("\n") + "\n" + invite;
   }
   return chunks.map((chunk, i) => {
     const body = i === 0 ? headed(chunk) : escapeHtml(chunk);
@@ -174,8 +297,8 @@ export function factsOf(db: DatabaseSync, ask: OpenAsk): AskFacts {
   };
 }
 
-export function messagesOfAsk(db: DatabaseSync, ask: OpenAsk): string[] {
-  return askMessages(ask, factsOf(db, ask));
+export function messagesOfAsk(db: DatabaseSync, ask: OpenAsk, staged?: Staged): string[] {
+  return askMessages(ask, factsOf(db, ask), staged);
 }
 
 /** One row of the table `phone_asks`. */
@@ -189,6 +312,21 @@ export interface PhoneAskRow {
   /** Telegram's ids of the parts sent so far, in order. */
   telegramIds: number[];
   ended: PhoneEnded | null;
+  /** The picks staged, as stored (read through `stagedOf`, which checks them against the ask). */
+  picks: unknown;
+  /** The comment staged. */
+  comment: string | null;
+  /** Telegram's id of the comment prompt last sent for this ask; -1 while its send is not recorded yet. */
+  commentPromptId: number | null;
+}
+
+function parsePicks(text: unknown): unknown {
+  if (typeof text !== "string") return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
 }
 
 function toRow(r: Record<string, unknown>): PhoneAskRow {
@@ -200,7 +338,31 @@ function toRow(r: Record<string, unknown>): PhoneAskRow {
     sentAt: r.sent_at as string | null,
     telegramIds: JSON.parse(r.telegram_message_ids as string) as number[],
     ended: r.ended as PhoneEnded | null,
+    picks: parsePicks(r.picks),
+    comment: r.comment as string | null,
+    commentPromptId: r.comment_prompt_message_id === null || r.comment_prompt_message_id === undefined ? null : Number(r.comment_prompt_message_id),
   };
+}
+
+/** Writes what is staged on a row. */
+export function setStaged(db: DatabaseSync, rowId: number, staged: Staged): void {
+  const picks = staged.picks.some((p) => p !== null) ? JSON.stringify(staged.picks) : null;
+  db.prepare("UPDATE phone_asks SET picks = ?, comment = ? WHERE id = ?").run(picks, staged.comment, rowId);
+}
+
+/** Forgets what is staged on a row and its comment prompt. */
+export function clearStaged(db: DatabaseSync, rowId: number): void {
+  db.prepare("UPDATE phone_asks SET picks = NULL, comment = NULL, comment_prompt_message_id = NULL WHERE id = ?").run(rowId);
+}
+
+/** A comment prompt is being sent for a row: its id is not known until Telegram answers (-1). */
+export function commentPromptPending(db: DatabaseSync, rowId: number): void {
+  db.prepare("UPDATE phone_asks SET comment_prompt_message_id = -1 WHERE id = ? AND ended IS NULL").run(rowId);
+}
+
+/** Records Telegram's id of a comment prompt sent for a row, still open. */
+export function recordCommentPrompt(db: DatabaseSync, rowId: number, telegramId: number): void {
+  db.prepare("UPDATE phone_asks SET comment_prompt_message_id = ? WHERE id = ? AND ended IS NULL").run(telegramId, rowId);
 }
 
 export function phoneAskRows(db: DatabaseSync): PhoneAskRow[] {
@@ -234,7 +396,10 @@ export function queueAskForPhone(db: DatabaseSync, askId: number, chat: number |
     return true;
   }
   if (row.ended === null) return false;
-  db.prepare("UPDATE phone_asks SET chat_id = ?, chosen_at = ?, sent_at = NULL, telegram_message_ids = '[]', ended = NULL, ended_at = NULL WHERE id = ?").run(
+  // An ask queued again after it ended starts clean: nothing staged, no comment prompt.
+  db.prepare(
+    "UPDATE phone_asks SET chat_id = ?, chosen_at = ?, sent_at = NULL, telegram_message_ids = '[]', ended = NULL, ended_at = NULL, picks = NULL, comment = NULL, comment_prompt_message_id = NULL WHERE id = ?",
+  ).run(
     chat,
     now.toISOString(),
     row.id,
@@ -247,7 +412,10 @@ export function queueAskForPhone(db: DatabaseSync, askId: number, chat: number |
  * the developer. A row of an ask that left `listOpenAsks` before any part was sent is dropped
  * unsent. `skip` says which rows Telegram refused and are left alone for now.
  */
-export function nextToSend(db: DatabaseSync, skip: (row: PhoneAskRow) => boolean = () => false): { row: PhoneAskRow; ask: OpenAsk; messages: string[] } | undefined {
+export function nextToSend(
+  db: DatabaseSync,
+  skip: (row: PhoneAskRow) => boolean = () => false,
+): { row: PhoneAskRow; ask: OpenAsk; messages: string[]; buttons: PhoneButton[][] | undefined } | undefined {
   const rows = (db.prepare("SELECT * FROM phone_asks WHERE sent_at IS NULL AND ended IS NULL ORDER BY chosen_at, id").all() as Record<string, unknown>[]).map(toRow);
   if (rows.length === 0) return undefined;
   const open = new Map(listOpenAsks(db).map((a) => [a.id, a]));
@@ -259,13 +427,15 @@ export function nextToSend(db: DatabaseSync, skip: (row: PhoneAskRow) => boolean
       continue;
     }
     if (skip(row)) continue;
-    const messages = messagesOfAsk(db, ask);
+    // A copy sent again (`/asks`) shows what is staged.
+    const staged = stagedOf(row, ask);
+    const messages = messagesOfAsk(db, ask, staged);
     // Every part is recorded already (the ask's text got shorter meanwhile): it is sent.
     if (row.telegramIds.length >= messages.length) {
       db.prepare("UPDATE phone_asks SET sent_at = ? WHERE id = ?").run(new Date().toISOString(), row.id);
       continue;
     }
-    return { row, ask, messages };
+    return { row, ask, messages, buttons: askButtons(ask, staged) };
   }
   return undefined;
 }
@@ -285,14 +455,37 @@ export function recordPartSent(db: DatabaseSync, rowId: number, index: number, t
   return true;
 }
 
-/** The last part sent of a row, edited with `line` under it. */
+/**
+ * The last part sent of a row, edited with `line` under it, showing what the row holds staged
+ * (the callers drop what was not sent first: a mark never shows picks that did not reach the task).
+ */
 export function editOf(db: DatabaseSync, row: PhoneAskRow, line: string): PhoneEdit | undefined {
   const last = row.telegramIds[row.telegramIds.length - 1];
   const ask = askById(db, row.messageId);
   if (last === undefined || ask === undefined) return undefined;
-  const parts = messagesOfAsk(db, ask);
+  const parts = messagesOfAsk(db, ask, stagedOf(row, ask));
   const text = parts[Math.min(row.telegramIds.length, parts.length) - 1]!;
   return { chatId: row.chatId, messageId: last, text: `${text}\n\n${line}` };
+}
+
+/**
+ * The last part of a row as it should show now, with its buttons and what is staged: built from
+ * the store at the moment it is sent, so a late edit never shows other picks, nor brings buttons
+ * back after the ask's mark. Undefined when the row is gone or ended, its ask no longer waits for
+ * the developer, or nothing of it was sent.
+ */
+export function refreshOf(db: DatabaseSync, rowId: number): PhoneEdit | undefined {
+  const r = db.prepare("SELECT * FROM phone_asks WHERE id = ? AND ended IS NULL").get(rowId) as Record<string, unknown> | undefined;
+  if (r === undefined) return undefined;
+  const row = toRow(r);
+  const last = row.telegramIds[row.telegramIds.length - 1];
+  const ask = listOpenAsks(db).find((a) => a.id === row.messageId);
+  if (last === undefined || ask === undefined) return undefined;
+  const staged = stagedOf(row, ask);
+  const parts = messagesOfAsk(db, ask, staged);
+  // Only the part that carries the buttons is refreshed: a row still being sent has none yet.
+  if (row.telegramIds.length < parts.length) return undefined;
+  return { chatId: row.chatId, messageId: last, text: parts[parts.length - 1]!, buttons: askButtons(ask, staged) };
 }
 
 /** A sent ask to mark, and how. */
@@ -335,7 +528,8 @@ export function pendingMarks(db: DatabaseSync): PhoneMark[] {
     const ask = askById(db, row.messageId);
     if (ask === undefined) continue;
     const reason = reasonOf(db, ask);
-    const edit = editOf(db, row, ENDED_LINE[reason]);
+    // Answered on the Mac, taken back or closed: what was staged on the phone was not sent, and is not shown.
+    const edit = editOf(db, { ...row, picks: null, comment: null }, ENDED_LINE[reason]);
     if (edit !== undefined) marks.push({ ...edit, rowId: row.id, reason });
   }
   return marks;

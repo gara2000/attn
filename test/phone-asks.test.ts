@@ -203,7 +203,8 @@ describe("the texts", () => {
         "   2.1 Last row",
         "   2.2 First row",
         "",
-        "Reply to this message to answer.",
+        "Picked: none yet",
+        "Tap an option per decision, then Send; or reply to this message to answer in words.",
       ].join("\n"),
     );
   });
@@ -265,7 +266,7 @@ describe("what is sent, and when", () => {
     await until(() => fake.sent.length === 1);
     await sleep(150);
     expect(bodies()).toEqual([
-      "<b>❓ Question · default#" + id + " Phone</b>\nPick one?\nWith a second line.\n\n1. Which\n   1.1 A\n   1.2 B ★\n\nDocs: Plan\nReply to this message to answer.",
+      "<b>❓ Question · default#" + id + " Phone</b>\nPick one?\nWith a second line.\n\n1. Which\n   1.1 A\n   1.2 B ★\n\nDocs: Plan\nTap an option to answer; or reply to this message to answer in words.",
     ]);
     expect(fake.messages[0].parse_mode).toBe("HTML");
     expect(phoneAskRows(db)[0]).toMatchObject({ telegramIds: [1], ended: null });

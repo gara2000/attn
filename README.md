@@ -1313,8 +1313,19 @@ How to answer, from the paired chat:
 - An ask already answered (at the desk, or from the phone), taken back by its lead, or whose task is closed refuses the answer and says why; nothing reaches the task.
 - An answer sent while the daemon was stopped is read when it starts again, if Telegram still holds it (24 hours) and the ask still waits.
 - A photo, a file or a voice message is refused: `Only text answers an ask here: files stay on the Mac.`
-- An ask with decisions is answered by text until its options have buttons.
+- An ask with decisions shows a button per option, `1.1 <label>`, one row per decision; it has no Approve, as on the page.
+  With one decision, a tap on an option answers at once.
+  With several, a tap picks an option (a second tap on it unpicks it), the message shows `Picked: 1 → <label> · 2 → none yet` and the picked button `● 1.1 <label>`, and nothing reaches the task until you tap **📨 Send**.
+  Send with no option picked is refused with the page's own words; a decision left unpicked is allowed only with a comment.
+- **💬 Add a comment** opens a reply to the bot's prompt (`Your comment for attn#323 (sent with the picks when you tap Send):`); your reply is kept, shown on the ask's message as `Comment: …`, and sent with the picks (with a single decision, add it before tapping the option).
+  A new comment replaces the earlier one.
+- **★ All recommended**, shown when every decision recommends an option, sends the recommended ones at once, with the comment if you added one.
+- The task receives the same text the page composes for the same picks and comment.
+- What you picked and your comment are kept by attn until you send them, across a restart of the daemon.
+- A reply to the ask's message while picks or a comment are staged answers it in words, and what was staged is dropped: the bot says `Answered in words: the picks were not sent.` (or that the comment was not sent).
+- A tap on an option of an ask already answered, taken back by its lead or whose task is closed is refused, saying why.
 - A 6-digit text is a pairing attempt while a code is pending, unless it replies to an ask's message.
+  A reply to a comment prompt is always that comment, 6 digits or a text beginning with `/` included.
 - If the daemon stops right after taking an answer, the ask's message may keep its Approve button; a tap on it is refused as already answered.
 
 Only the paired chat is listened to: any other chat gets no answer to anything, the right code while it is pending apart, and a group never pairs.

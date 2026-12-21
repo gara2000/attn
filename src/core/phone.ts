@@ -5,7 +5,7 @@
 import { randomInt } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { PhoneButton } from "./phone-asks.js";
-import { answerPlain, answerReply, failedUpdate, isBotCommand, notText, replyTarget, startsWithBotCommand, tapEffect } from "./phone-answers.js";
+import { answerPlain, answerReply, commentReply, failedUpdate, isBotCommand, notText, promptTarget, replyTarget, startsWithBotCommand, tapEffect } from "./phone-answers.js";
 import { forgetAllAsks, forgetChatAsks, NO_ASK_WAITS, openMessagesOf, resendOpenAsks, type PhoneEdit } from "./phone-asks.js";
 
 /** How long a pairing code stays valid. */
@@ -67,7 +67,8 @@ export interface TelegramUpdate {
     date?: number;
     chat: { id: number; type: string; first_name?: string };
     text?: string;
-    reply_to_message?: { message_id?: number };
+    /** The message replied to: its text and sender are read only to find a comment prompt whose id is not recorded yet. */
+    reply_to_message?: { message_id?: number; text?: string; from?: { is_bot?: boolean } };
   };
   callback_query?: {
     id: string;
@@ -82,12 +83,18 @@ export interface Reply {
   text: string;
   /** Inline buttons under the message, one array per row. */
   buttons?: PhoneButton[][];
+  /** Sent with ForceReply (a comment's prompt): the phone opens a reply to it. */
+  forceReply?: boolean;
+  /** The `phone_asks` row whose comment prompt this is: Telegram's id for it is recorded there once it answers. */
+  promptFor?: number;
 }
 
 /** A call to Telegram an update leads to besides its replies, made after the commit. */
 export type PhoneAction =
   | ({ kind: "edit" } & PhoneEdit)
   | { kind: "unbutton"; chatId: number; messageId: number }
+  /** The ask's last part edited to show what is staged, built from the store when it is made (`refreshOf`). */
+  | { kind: "refresh"; rowId: number }
   | { kind: "no-commands"; chatId: number };
 
 export function phonePairing(db: DatabaseSync): PhonePairing | undefined {
@@ -191,7 +198,7 @@ export interface UpdateEffect {
  * last read is over 6 days old and the next ids may be random, ADR 0017, "Receiving").
  * With no row (nothing set up, or `phone remove` meanwhile), nothing is written or answered.
  * What an update means: pairing attempts; from the paired chat a bot command (`/asks`, else the
- * help text), and the answers of src/core/phone-answers.ts (a reply, a plain text, a tap, a
+ * help text), a reply to a comment prompt (the comment kept), and the answers of src/core/phone-answers.ts (a reply, a plain text, a tap, a
  * message that is not text), which `tellTaskWithin` makes in this transaction.
  */
 export function handleUpdate(db: DatabaseSync, update: TelegramUpdate, now: Date = new Date(), trustId = true): UpdateEffect {
@@ -232,6 +239,13 @@ function effectOf(db: DatabaseSync, row: PhonePairing, update: TelegramUpdate, n
   // Only a private chat's messages are ever read; a group or a channel never pairs and gets nothing.
   if (message === undefined || message.chat.type !== "private") return none;
   const fromPaired = row.chatId !== null && row.chatId === message.chat.id;
+  // A reply to a comment prompt is that comment, looked up first: a comment may be 6 digits while a
+  // pairing code is pending, or begin with `/`; only a reply that is one bot command alone stays a command.
+  const prompt = fromPaired ? promptTarget(db, message.chat.id, message.reply_to_message) : undefined;
+  if (prompt !== undefined) {
+    if (typeof message.text !== "string") return notText(message.chat.id);
+    if (!isBotCommand(message.text)) return commentReply(db, message.chat.id, prompt, message.text);
+  }
   // Not text (a photo, a file, a voice message): said to the paired chat alone, and nothing reaches any task.
   if (typeof message.text !== "string") return fromPaired ? notText(message.chat.id) : none;
   // A reply to an ask's message answers that ask, a code-shaped text and a text beginning with `/` included;

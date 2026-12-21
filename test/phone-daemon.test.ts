@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTask, openDatabase, setSetting, tellTask } from "../src/core/index.js";
+import { composeAnswer, type Decision } from "../src/core/decisions.js";
 import { handleUpdate, recordBot, startPairing } from "../src/core/phone.js";
 import { phoneAskRows } from "../src/core/phone-asks.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
@@ -19,7 +20,7 @@ const PHONE = 111;
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
-const ENV_KEYS = ["ATTN_CLAUDE_BIN", "FAKE_AGENT_ASK", "ATTN_NOTIFY", "ATTN_NOTIFY_CMD", "FAKE_NOTIFIER_RECORD", "ATTN_TELEGRAM_API", "FAKE_AGENT_ASK_KIND"];
+const ENV_KEYS = ["ATTN_CLAUDE_BIN", "FAKE_AGENT_ASK", "ATTN_NOTIFY", "ATTN_NOTIFY_CMD", "FAKE_NOTIFIER_RECORD", "ATTN_TELEGRAM_API", "FAKE_AGENT_ASK_KIND", "FAKE_AGENT_ASK_DECISIONS"];
 
 type Fake = Awaited<ReturnType<typeof startFakeTelegram>>;
 let home: string;
@@ -243,5 +244,126 @@ describe("answering from the phone, through a daemon", () => {
     await until(() => fake.requests.filter((r: { method: string }) => r.method === "editMessageText").length >= 6, "six tries", 15_000);
     fake.allowMethod("editMessageText");
     await until(() => fake.edits.length === 1, "the mark");
+  });
+});
+
+// Picking an ask's choices from the phone (ADR 0017, decision 7, task 323).
+const DECISIONS: Decision[] = [
+  { title: "Button text", options: [{ label: "The option's label" }, { label: "Its number only" }], recommended: 1 },
+  { title: "Where Send goes", options: [{ label: "Last row" }, { label: "First row" }] },
+];
+type Button = { text: string; callback_data: string };
+const keyboardOf = (messageId: number): Button[][] => fake.current(messageId).keyboard;
+const button = (messageId: number, text: string): string => {
+  const found = keyboardOf(messageId).flat().find((b) => b.text === text || b.text.endsWith(text));
+  if (found === undefined) throw new Error(`no button ${text} in ${JSON.stringify(keyboardOf(messageId))}`);
+  return found.callback_data;
+};
+const editMethods = () => fake.requests.filter((r: { method: string }) => r.method === "editMessageText").length;
+
+describe("picking an ask's choices from the phone, through a daemon", () => {
+  beforeEach(() => {
+    process.env.FAKE_AGENT_ASK = "Which layout?";
+    process.env.FAKE_AGENT_ASK_DECISIONS = JSON.stringify(DECISIONS);
+  });
+
+  async function staged(): Promise<void> {
+    await startPhoneDaemon();
+    await until(() => fake.sent.length === 1, "the ask");
+    expect(fake.sent[0].text).toContain("Picked: none yet\nTap an option per decision, then Send; or reply to this message to answer in words.");
+    expect(keyboardOf(1).map((row) => row.map((b) => b.text))).toEqual([
+      ["1.1 The option's label", "1.2 Its number only"],
+      ["2.1 Last row", "2.2 First row"],
+      ["💬 Add a comment"],
+      ["📨 Send"],
+    ]);
+    fake.tap(1, button(1, "1.2 Its number only"));
+    await until(() => fake.current(1).text.includes("Picked: 1 → Its number only · 2 → none yet"), "the first pick shown");
+    expect(fake.callbackAnswers[0].text).toBe("Picked 1.2.");
+    fake.tap(1, button(1, "2.1 Last row"));
+    await until(() => fake.current(1).text.includes("Picked: 1 → Its number only · 2 → Last row"), "the second pick shown");
+    expect(keyboardOf(1)[1]![0]!.text).toBe("● 2.1 Last row");
+    expect(answers()).toEqual([]);
+  }
+
+  it("stages picks, takes a comment through its prompt, and sends them with Send as the page would", async () => {
+    await staged();
+    fake.tap(1, button(1, "💬 Add a comment"));
+    await until(() => texts().some((t) => t.startsWith("Your comment for default#1 ")), "the prompt");
+    const prompt = fake.messages[fake.messages.length - 1];
+    expect(prompt.text).toBe("Your comment for default#1 (sent with the picks when you tap Send):");
+    expect(prompt.reply_markup).toEqual({ force_reply: true });
+    await until(() => inDb((db) => phoneAskRows(db)[0]!.commentPromptId) === prompt.message_id, "the prompt's id recorded");
+    fake.push(phoneMessage("Keep the labels short", prompt.message_id));
+    await until(() => fake.current(1).text.includes("Comment: Keep the labels short"), "the comment shown");
+    expect(texts()).toContain("Comment kept for default#1: tap 📨 Send to send it with the picks.");
+    expect(answers()).toEqual([]);
+    fake.tap(1, button(1, "📨 Send"));
+    await until(() => answers().length === 1, "the answer");
+    expect(answers()).toEqual([composeAnswer(DECISIONS, [2, 1], "Keep the labels short")]);
+    await until(() => fake.current(1).text.includes("✔️ Answered from this phone."), "the mark");
+    expect(keyboardOf(1)).toEqual([]);
+    expect(fake.current(1).text).toContain("Picked: 1 → Its number only · 2 → Last row");
+    expect(lines.join("\n")).not.toContain("Keep the labels short");
+  });
+
+  it("keeps the picks across a restart: a tap on the original message sends exactly what was staged", async () => {
+    await staged();
+    await daemon!.stop();
+    daemon = undefined;
+    await startPhoneDaemon(false);
+    fake.tap(1, button(1, "📨 Send"));
+    await until(() => answers().length === 1, "the answer");
+    expect(answers()).toEqual([composeAnswer(DECISIONS, [2, 1])]);
+  });
+
+  it("shows the picks kept across a restart on the copy /asks sends", async () => {
+    await staged();
+    await daemon!.stop();
+    daemon = undefined;
+    await startPhoneDaemon(false);
+    const before = fake.sent.length;
+    fake.push(phoneMessage("/asks"));
+    await until(() => fake.sent.length === before + 1, "the copy");
+    const copy = fake.messages[fake.messages.length - 1];
+    expect(copy.text).toContain("Picked: 1 → Its number only · 2 → Last row");
+    expect(keyboardOf(copy.message_id)[0]![1]!.text).toBe("● 1.2 Its number only");
+    fake.tap(copy.message_id, button(copy.message_id, "📨 Send"));
+    await until(() => answers().length === 1, "the answer");
+    expect(answers()).toEqual([composeAnswer(DECISIONS, [2, 1])]);
+  });
+
+  it("never brings buttons back with a refresh that failed, once the ask is answered at the desk", async () => {
+    await staged();
+    fake.refuseMethod("editMessageText", 500);
+    const edits = editMethods();
+    fake.tap(1, button(1, "1.1 The option's label"));
+    // The refresh is refused and waits to be tried again; meanwhile the ask is answered at the desk.
+    await until(() => editMethods() > edits, "the refused refresh");
+    inDb((db) => void tellTask(db, 1, "Answered at the desk"));
+    fake.allowMethod("editMessageText");
+    await until(() => fake.current(1).text.includes("✔️ Answered on the Mac."), "the mark");
+    await new Promise((r) => setTimeout(r, 600));
+    expect(keyboardOf(1)).toEqual([]);
+    expect(fake.current(1).text).toContain("✔️ Answered on the Mac.");
+    // What was staged and not sent is not shown above the mark.
+    expect(fake.current(1).text).not.toContain("Picked: 1 →");
+  });
+
+  it("takes Telegram's 'message is not modified' as done, never tried again", async () => {
+    await staged();
+    fake.tap(1, button(1, "💬 Add a comment"));
+    await until(() => texts().some((t) => t.startsWith("Your comment for")), "the prompt");
+    const prompt = fake.messages[fake.messages.length - 1];
+    await until(() => inDb((db) => phoneAskRows(db)[0]!.commentPromptId) === prompt.message_id, "the prompt's id recorded");
+    fake.push(phoneMessage("Same words", prompt.message_id));
+    await until(() => fake.current(1).text.includes("Comment: Same words"), "the comment shown");
+    const edits = editMethods();
+    fake.push(phoneMessage("Same words", prompt.message_id));
+    await until(() => texts().filter((t) => t.startsWith("Comment kept")).length === 2, "the second confirmation");
+    await until(() => editMethods() === edits + 1, "the refused edit");
+    await new Promise((r) => setTimeout(r, 400));
+    expect(editMethods()).toBe(edits + 1);
+    expect(lines.join("\n")).not.toContain("could not be edited");
   });
 });

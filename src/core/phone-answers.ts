@@ -5,6 +5,7 @@
 // lost nor given twice). No network here: src/daemon/telegram.ts sends what these functions give.
 import type { DatabaseSync } from "node:sqlite";
 import { APPROVED } from "./approval.js";
+import type { Picks } from "./decisions.js";
 import {
   AskNotWaitingError,
   askById,
@@ -16,7 +17,24 @@ import {
   tellTaskWithin,
   type OpenAsk,
 } from "./index.js";
-import { editOf, ENDED_LINE, markEnded, NO_ASK_WAITS, reasonOf, rowOfAsk, rowOfTelegramMessage, sentOpenAsks, type PhoneAskRow } from "./phone-asks.js";
+import {
+  allRecommend,
+  buttonLabel,
+  clearStaged,
+  commentPromptPending,
+  editOf,
+  ENDED_LINE,
+  markEnded,
+  NO_ASK_WAITS,
+  phoneAskRows,
+  reasonOf,
+  rowOfAsk,
+  rowOfTelegramMessage,
+  sentOpenAsks,
+  setStaged,
+  stagedOf,
+  type PhoneAskRow,
+} from "./phone-asks.js";
 import type { PhonePairing, TelegramUpdate, UpdateEffect } from "./phone.js";
 
 /** How long a text kept for "Which ask is this for?" can still be sent (ADR 0017, decision 8). */
@@ -32,6 +50,19 @@ export const BUTTON_OUT_OF_DATE = "This button is out of date.";
 export const UPDATE_FAILED = "Something went wrong with that message: nothing was sent to any ask.";
 export const ASK_GONE = "That ask no longer exists. Nothing was sent.";
 export const NOT_APPROVABLE = "is not a plan or a hand-back: reply to its message to answer it.";
+// Picks from the phone (task 323). The ADR's own line (Q18):
+export const PICKS_NOT_SENT = "Answered in words: the picks were not sent.";
+// The texts the ADR does not give (listed in the pull request):
+export const COMMENT_NOT_SENT = "Answered in words: the comment was not sent.";
+export const PROMPT_OUT_OF_DATE = "That comment prompt is out of date: tap 💬 Add a comment again. Nothing was sent.";
+export const REPLY_WITH_COMMENT = "Reply with your comment.";
+/** The comment's prompt, sent with ForceReply: the ADR's line, and its variant for one decision, which has no Send. */
+export const commentPrompt = (label: string, several: boolean): string =>
+  several ? `Your comment for ${label} (sent with the picks when you tap Send):` : `Your comment for ${label} (sent with your pick when you tap an option):`;
+/** What every comment prompt begins with, before its task's label. */
+const PROMPT_START = "Your comment for ";
+export const commentKept = (label: string, several: boolean): string =>
+  several ? `Comment kept for ${label}: tap 📨 Send to send it with the picks.` : `Comment kept for ${label}: tap an option to send it with your pick.`;
 
 /** `attn#312`: the task's label in the bot's lines. */
 const taskLabel = (ask: Pick<OpenAsk, "taskProject" | "taskId">): string => `${ask.taskProject}#${ask.taskId}`;
@@ -62,18 +93,29 @@ const say = (chatId: number, text: string, extra: Partial<UpdateEffect> = {}): U
 const nothing = (): UpdateEffect => ({ replies: [], actions: [], log: [] });
 
 /**
- * Answers `ask` with `text`, as the page's answer: `tellTaskWithin` (refused, with its line, when
- * the ask no longer waits for the developer, whoever it is with), the ask's row ended as `phone`,
- * and its message edited after the commit. `tell` is what the bot says on success.
+ * Answers `ask` with a text or with picks, as the page's answer: `tellTaskWithin` (refused, with
+ * its line, when the ask no longer waits for the developer, whoever it is with), the ask's row
+ * ended as `phone`, and its message edited after the commit. `success` is what the bot says.
+ * A text drops what was staged on the phone, the bot saying so (ADR 0017, Q18); picks are kept on
+ * the row as sent, so the mark shows them. The mark is built after that: it never shows what was
+ * not sent. Every answer of the phone passes here: a reply, a plain text, a kept text, Approve, picks.
  */
-function answer(db: DatabaseSync, chatId: number, ask: OpenAsk, text: string, now: Date, success: string): UpdateEffect {
+function answer(db: DatabaseSync, chatId: number, ask: OpenAsk, message: string | { picks: Picks; comment: string | null }, now: Date, success: string): UpdateEffect {
   const row = rowOfAsk(db, ask.id);
   if (!listOpenAsks(db).some((a) => a.id === ask.id) || row === undefined || row.chatId !== chatId) return say(chatId, refusalLine(db, ask));
-  // The mark's text is read before the answer changes the task's state, from the ask as sent.
-  const mark = editOf(db, row, ENDED_LINE.phone);
+  const staged = stagedOf(row, ask);
+  let mark: ReturnType<typeof editOf>;
   db.exec("SAVEPOINT phone_answer");
   try {
-    tellTaskWithin(db, ask.taskId, text, { ask: askLabel(ask) });
+    if (typeof message === "string") clearStaged(db, row.id);
+    else {
+      const sent = message.picks === "recommended" ? ask.decisions.map((d) => d.recommended ?? null) : [...message.picks];
+      setStaged(db, row.id, { picks: sent, comment: message.comment });
+    }
+    // The mark's text is read before the answer changes the task's state, from the ask as sent and the row as now.
+    mark = editOf(db, rowOfAsk(db, ask.id)!, ENDED_LINE.phone);
+    if (typeof message === "string") tellTaskWithin(db, ask.taskId, message, { ask: askLabel(ask) });
+    else tellTaskWithin(db, ask.taskId, { picks: message.picks, comment: message.comment ?? undefined, ask: askLabel(ask) }, {});
     markEnded(db, row.id, "phone", now);
     db.exec("RELEASE phone_answer");
   } catch (err) {
@@ -82,8 +124,9 @@ function answer(db: DatabaseSync, chatId: number, ask: OpenAsk, text: string, no
     if (REFUSALS.some((c) => err instanceof c)) return say(chatId, (err as Error).message);
     throw err;
   }
+  const dropped = typeof message !== "string" ? [] : staged.picks.some((p) => p !== null) ? [PICKS_NOT_SENT] : staged.comment !== null ? [COMMENT_NOT_SENT] : [];
   return {
-    replies: [{ chatId, text: success }],
+    replies: [success, ...dropped].map((text) => ({ chatId, text })),
     actions: mark === undefined ? [] : [{ kind: "edit", ...mark }],
     log: [`Telegram: answer to ${askLabel(ask)} from the phone`],
   };
@@ -102,6 +145,48 @@ export function startsWithBotCommand(text: string): boolean {
 /** The row of the ask a message replies to, if the message it replies to is one of an ask's. */
 export function replyTarget(db: DatabaseSync, chatId: number, replyToMessageId: number | undefined): PhoneAskRow | undefined {
   return replyToMessageId === undefined ? undefined : rowOfTelegramMessage(db, chatId, replyToMessageId);
+}
+
+/**
+ * The comment prompt a message replies to: the row whose prompt it is, by its id; else, while a
+ * prompt's id is not recorded yet (between its send and its record, or a crash there), the one row
+ * of that task waiting for it, named by the prompt's own text from the bot. `stale` when it is a
+ * prompt of the bot that matches no row: it is refused, never taken as a plain text.
+ */
+export function promptTarget(
+  db: DatabaseSync,
+  chatId: number,
+  replyTo: { message_id?: number; text?: string; from?: { is_bot?: boolean } } | undefined,
+): PhoneAskRow | "stale" | undefined {
+  if (replyTo?.message_id === undefined) return undefined;
+  const rows = phoneAskRows(db).filter((r) => r.chatId === chatId);
+  const byId = rows.find((r) => r.commentPromptId === replyTo.message_id);
+  if (byId !== undefined) return byId;
+  if (replyTo.from?.is_bot !== true || typeof replyTo.text !== "string" || !replyTo.text.startsWith(PROMPT_START)) return undefined;
+  const label = /^(\S+)#(\d+) /.exec(replyTo.text.slice(PROMPT_START.length));
+  if (label === null) return "stale";
+  const waiting = rows.filter((r) => {
+    if (r.commentPromptId !== -1 || r.ended !== null) return false;
+    const ask = askById(db, r.messageId);
+    return ask !== undefined && ask.taskProject === label[1] && ask.taskId === Number(label[2]);
+  });
+  return waiting.length === 1 ? waiting[0]! : "stale";
+}
+
+/** A reply to a comment prompt: the comment is kept on the row (replacing an earlier one) and shown on the ask's message; nothing reaches the task. */
+export function commentReply(db: DatabaseSync, chatId: number, row: PhoneAskRow | "stale", text: string): UpdateEffect {
+  if (row === "stale") return say(chatId, PROMPT_OUT_OF_DATE);
+  const ask = askById(db, row.messageId);
+  if (ask === undefined) return say(chatId, PROMPT_OUT_OF_DATE);
+  if (row.ended !== null || !listOpenAsks(db).some((a) => a.id === ask.id)) return say(chatId, refusalLine(db, ask));
+  if (ask.decisions.length === 0) return say(chatId, PROMPT_OUT_OF_DATE);
+  const staged = stagedOf(row, ask);
+  setStaged(db, row.id, { picks: staged.picks, comment: text.trim() === "" ? staged.comment : text.trim() });
+  return {
+    replies: [{ chatId, text: commentKept(taskLabel(ask), ask.decisions.length > 1) }],
+    actions: [{ kind: "refresh", rowId: row.id }],
+    log: [`Telegram: a comment was kept for ${askLabel(ask)}`],
+  };
 }
 
 /** A reply to an ask's message (any part): that ask is answered, or refused saying why. */
@@ -123,11 +208,6 @@ export function answerPlain(db: DatabaseSync, chatId: number, text: string, now:
   };
 }
 
-/** Button labels are plain text, cut at 40 characters with `…`. */
-export function buttonLabel(text: string): string {
-  const one = text.replace(/\s+/g, " ").trim();
-  return [...one].length <= 40 ? one : `${[...one].slice(0, 39).join("")}…`;
-}
 
 /** `k:<ask id>:<when the text was kept, in ms>`: the button is bound to the text it was offered for. */
 export const keptData = (askId: number, keptMs: number): string => `k:${askId}:${keptMs}`;
@@ -149,9 +229,11 @@ export function failedUpdate(chatId: number | undefined, err: unknown): UpdateEf
 const forgetKept = (db: DatabaseSync): void => void db.prepare("UPDATE phone_pairing SET kept_text = NULL, kept_text_at = NULL WHERE id = 1").run();
 
 /**
- * A tap: Approve (`ok:<ask id>`) or one of "Which ask is this for?" (`k:<ask id>:<kept ms>`). Only
- * a tap on a message of the paired private chat means anything; any other is not answered at all,
- * not even with a toast. Every tap that does is acknowledged first, with its toast.
+ * A tap: Approve (`ok:<ask id>`), one of "Which ask is this for?" (`k:<ask id>:<kept ms>`), or one
+ * of an ask's decisions (`p:<ask>:<decision>:<option>`, `ar:<ask>` All recommended, `cm:<ask>` Add
+ * a comment, `sd:<ask>` Send). Only a tap on a message of the paired private chat means anything;
+ * any other is not answered at all, not even with a toast. Every tap that does is acknowledged
+ * first, with its toast.
  */
 export function tapEffect(db: DatabaseSync, row: PhonePairing, update: TelegramUpdate, now: Date): UpdateEffect {
   const tap = update.callback_query;
@@ -163,19 +245,53 @@ export function tapEffect(db: DatabaseSync, row: PhonePairing, update: TelegramU
   const data = typeof tap.data === "string" ? tap.data : "";
   const ok = /^ok:(\d+)$/.exec(data);
   const kept = /^k:(\d+):(\d+)$/.exec(data);
-  if (ok === null && kept === null) return toast(BUTTON_OUT_OF_DATE);
-  const ask = askById(db, Number((ok ?? kept)![1]));
+  const choice = /^(?:p:(\d+):(\d+):(\d+)|(ar|cm|sd):(\d+))$/.exec(data);
+  if (ok === null && kept === null && choice === null) return toast(BUTTON_OUT_OF_DATE);
+  const askId = Number(ok?.[1] ?? kept?.[1] ?? choice![1] ?? choice![5]);
+  const ask = askById(db, askId);
   const phoneRow = ask === undefined ? undefined : rowOfAsk(db, ask.id);
   if (ask === undefined || phoneRow === undefined || phoneRow.chatId !== chatId) return toast(BUTTON_OUT_OF_DATE);
   const open = listOpenAsks(db).some((a) => a.id === ask.id);
-  if (ok !== null) {
+  const sentOrNot = (effect: UpdateEffect): UpdateEffect => toast(effect.log.length > 0 ? `Sent to ${taskLabel(ask)}.` : "Not sent.", effect);
+  if (ok !== null || choice !== null) {
     // An ask that no longer waits is refused as that, whichever message was tapped (a part sent while the answer committed has no copy).
     if (!open) return toast("Not sent.", say(chatId, refusalLine(db, ask)));
     // The message tapped must be one of this ask's own, else it is an old copy.
     if (tapped === undefined || !phoneRow.telegramIds.includes(tapped)) return toast(COPY_OUT_OF_DATE, say(chatId, COPY_OUT_OF_DATE));
+  }
+  if (ok !== null) {
     if (ask.kind !== "plan" && ask.kind !== "handback") return toast("Not sent.", say(chatId, `${taskLabel(ask)} ${NOT_APPROVABLE}`));
-    const effect = answer(db, chatId, ask, APPROVED, now, sentLine(ask, false));
-    return toast(effect.log.length > 0 ? `Sent to ${taskLabel(ask)}.` : "Not sent.", effect);
+    return sentOrNot(answer(db, chatId, ask, APPROVED, now, sentLine(ask, false)));
+  }
+  if (choice !== null) {
+    const decisions = ask.decisions;
+    const several = decisions.length > 1;
+    const staged = stagedOf(phoneRow, ask);
+    if (decisions.length === 0) return toast(BUTTON_OUT_OF_DATE);
+    if (choice[1] !== undefined) {
+      const i = Number(choice[2]);
+      const j = Number(choice[3]);
+      if (i < 1 || i > decisions.length || j < 1 || j > decisions[i - 1]!.options.length) return toast(BUTTON_OUT_OF_DATE);
+      // One decision: its tap answers at once, with the comment added before it.
+      if (!several) return sentOrNot(answer(db, chatId, ask, { picks: [j], comment: staged.comment }, now, sentLine(ask, false)));
+      // Several: the pick is staged (a tap on the picked option unpicks it, as the page's group allows), and the message shows it.
+      const unpick = staged.picks[i - 1] === j;
+      setStaged(db, phoneRow.id, { picks: staged.picks.map((p, k) => (k === i - 1 ? (unpick ? null : j) : p)), comment: staged.comment });
+      return toast(`${unpick ? "Unpicked" : "Picked"} ${i}.${j}.`, { replies: [], actions: [{ kind: "refresh", rowId: phoneRow.id }], log: [] });
+    }
+    switch (choice[4]) {
+      case "ar":
+        if (!allRecommend(decisions)) return toast(BUTTON_OUT_OF_DATE);
+        return sentOrNot(answer(db, chatId, ask, { picks: "recommended", comment: staged.comment }, now, sentLine(ask, false)));
+      case "sd":
+        if (!several) return toast(BUTTON_OUT_OF_DATE);
+        // The picks and the comment go to the core as they are: its refusal (no option picked, a decision left without a comment) is said, nothing sent, the picks kept.
+        return sentOrNot(answer(db, chatId, ask, { picks: staged.picks, comment: staged.comment }, now, sentLine(ask, false)));
+      default:
+        // Add a comment: a prompt with ForceReply, whose id the daemon records once Telegram answers (-1 meanwhile).
+        commentPromptPending(db, phoneRow.id);
+        return toast(REPLY_WITH_COMMENT, { replies: [{ chatId, text: commentPrompt(taskLabel(ask), several), forceReply: true, promptFor: phoneRow.id }], actions: [], log: [] });
+    }
   }
   // A kept text: still the one this button was offered for, and not older than KEEP_MS.
   const keptMs = Number(kept![2]);

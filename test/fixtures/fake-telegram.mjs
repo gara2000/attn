@@ -13,6 +13,8 @@
 //   fake.tap(message, data, chat) queues a callback query: a tap on `message` (a message_id) of `chat` (default: the one sent to), carrying `data`
 //                                (a query id is made; `extra` fields of the callback query as a 4th argument)
 //   fake.edits                   every editMessageText / editMessageReplyMarkup accepted: { token, chat_id, message_id, text?, markup }
+//                                (an edit that changes neither the text nor the buttons is refused, 400 "message is not modified", as Telegram does)
+//   fake.current(message_id)     what a message shows now, after its edits: { text, keyboard } (keyboard: the inline_keyboard rows, [] for none)
 //   fake.commands                the command lists by chat id (setMyCommands with a chat scope); deleteMyCommands removes one
 //   fake.loseNextAnswer()        the next sendMessage is accepted and recorded but never answered (the connection is cut):
 //                                the window between Telegram's answer and the daemon's record
@@ -35,6 +37,12 @@ import { createServer } from "node:http";
 const MAX_TEXT = 4096;
 /** The most bytes of an inline button's callback data (Telegram's limit). */
 const MAX_DATA_BYTES = 64;
+
+// A message's buttons as Telegram keeps them: an empty keyboard is none.
+function keyboardOf(markup) {
+  const rows = markup && Array.isArray(markup.inline_keyboard) ? markup.inline_keyboard : [];
+  return rows.flat().length === 0 ? "" : JSON.stringify(rows);
+}
 
 // An inline keyboard Telegram would refuse: callback data over 64 bytes or empty.
 function badKeyboard(markup) {
@@ -63,6 +71,11 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
     messages: [],
     edits: [],
     callbackAnswers: [],
+    shown: new Map(),
+    current(message_id) {
+      const m = fake.shown.get(message_id);
+      return m && { text: m.text, keyboard: m.keyboard === "" ? [] : JSON.parse(m.keyboard) };
+    },
     tap(message_id, data, chat_id, extra = {}) {
       const id = `cb${nextId}`;
       const chat = chat_id ?? fake.messages.find((m) => m.message_id === message_id)?.chat_id;
@@ -155,6 +168,7 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
       const message_id = fake.messages.length + 1;
       fake.sent.push({ token, chat_id: params.chat_id, text });
       fake.messages.push({ token, chat_id: params.chat_id, text, message_id, parse_mode: params.parse_mode, reply_markup: params.reply_markup });
+      fake.shown.set(message_id, { text, keyboard: keyboardOf(params.reply_markup) });
       fake.sendTimes.push(Date.now());
       if (fake.holdAt === fake.messages.length) {
         fake.holdAt = undefined;
@@ -177,6 +191,13 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
         if (visible === 0 || visible > MAX_TEXT) return answer(400, { ok: false, error_code: 400, description: "Bad Request: message text is empty or too long" });
       }
       if (badKeyboard(params.reply_markup)) return answer(400, { ok: false, error_code: 400, description: "Bad Request: BUTTON_DATA_INVALID" });
+      // editMessageText without buttons removes them; editMessageReplyMarkup keeps the text.
+      const shown = fake.shown.get(params.message_id);
+      const next = { text: method === "editMessageText" ? String(params.text) : shown.text, keyboard: keyboardOf(params.reply_markup) };
+      if (next.text === shown.text && next.keyboard === shown.keyboard) {
+        return answer(400, { ok: false, error_code: 400, description: "Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message" });
+      }
+      fake.shown.set(params.message_id, next);
       fake.edits.push({ token, chat_id: params.chat_id, message_id: params.message_id, text: params.text, markup: params.reply_markup });
       return answer(200, { ok: true, result: true });
     }
