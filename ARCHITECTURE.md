@@ -303,6 +303,7 @@ Its screens:
 - `Daemon → Telegram's Bot API` (HTTPS to `api.telegram.org` or `ATTN_TELEGRAM_API`, through `src/daemon/telegram.ts`, only while a bot's token is kept; outbound only, nothing listens for the outside)
   - `getUpdates`, long-polled for what the phone sends (replies, plain texts, taps)
   - `sendMessage`, for the bot's replies and the asks (the last part of a plan or a hand-back with its Approve button, or of an ask with decisions with its options' buttons), and a comment's prompt with ForceReply
+  - `sendMessage` also sends the messages of the `/asks` list (a line and a button per open ask), and tells the chat when one of them was refused
   - `sendMessage` also sends a part of a doc the developer taps to read (HTML, escaped by the core), with its More button, and an ask whose keyboard with the doc buttons Telegram refuses once more without them, with a line saying so
   - `answerCallbackQuery`, for each tap
   - `editMessageText` and `editMessageReplyMarkup`, to mark the asks (an answer's mark is tried again a few times) and to show the picks and the comment staged on an ask's last part, with its buttons, built from the store when the edit is made; the edits go one at a time

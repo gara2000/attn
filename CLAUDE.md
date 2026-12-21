@@ -156,6 +156,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   `APPROVED` is `src/core/approval.ts`, which the page imports.
   An answer is `tellTaskWithin` (the rules of `tellTask`, which wraps it) inside `handleUpdate`'s transaction, which also records the update's id, so it is neither lost nor given twice; the row of its ask ends as `phone` there, and the message is edited after the commit.
   The asks on the phone (the table `phone_asks`, which asks are chosen, their messages and parts, the outbox and the marks) are `src/core/phone-asks.ts`, and nowhere else; an ask is chosen only by `queueAskForPhone`, called from `choose`'s destination in `createNotifier`, and the developer's asks are `listOpenAsks`'s.
+  `/asks` answers with a short list (`askListMessages` in `src/core/phone-asks.ts`: a line and a button `l:<ask>:<pairing's time, base 36>` per ask, no cap, in messages of at most `LIST_BUTTONS`), which sends no ask and answers none; a tap on a button is `tapEffect`'s and sends that one ask again through `resendAsk` there, and nowhere else.
   Only `phone.asks` (`phoneAsksOn`) governs the phone; `notify.enabled` and `notify.events` never do.
   `pair` alone needs the daemon, the only poller; the CLI calls Telegram itself for `getMe`, the test message and the line at `remove`.
   The token is the file `telegram.token` in the home (`telegramTokenPath`), never an argument, never in the store, `daemon.json`, a log, a route or any output; it is in the confined runs' `hidden` list beside `page.key`.
