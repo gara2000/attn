@@ -224,6 +224,8 @@ const isSettled = (err: unknown) => err instanceof TelegramError && err.kind ===
  * so it is done, never tried again. Matched by its description (not verified against the real
  * Telegram, ADR 0017 F12; the fake answers as Telegram is documented to).
  */
+/** A refusal that can be the keyboard's: any refused request but the ones known not to be (a message not modified). */
+const mayBeKeyboard = (err: unknown) => isSettled(err) && !isNotModified(err);
 const isNotModified = (err: unknown) => err instanceof TelegramError && err.kind === "refused-request" && /message is not modified/i.test(err.message);
 
 export interface TelegramLoopOptions {
@@ -424,7 +426,7 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
               await editMessageText(t, edit.chatId, edit.messageId, edit.text, { buttons: edit.buttons });
             } catch (err) {
               // The keyboard with the doc buttons refused: once more without them, saying so. Refused too, it was not the keyboard.
-              if (!isSettled(err) || edit.fallback === undefined) throw err;
+              if (!mayBeKeyboard(err) || edit.fallback === undefined) throw err;
               await editMessageText(t, edit.chatId, edit.messageId, edit.fallback.text, { buttons: edit.fallback.buttons });
             }
           }
@@ -647,7 +649,7 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
             } catch (err) {
               // The keyboard with the doc buttons refused (Telegram's own limit, unverified): once more without them, saying so.
               // Refused again, it was not the keyboard: handled as any refusal, with the ask's other buttons kept.
-              if (!lastPart || fallback === undefined || !isSettled(err)) throw err;
+              if (!lastPart || fallback === undefined || !mayBeKeyboard(err)) throw err;
               id = await sendMessage(t, row.chatId, fallback.text, { html: true, signal: asking.signal, buttons: fallback.buttons });
               say(`Telegram: ask ${askLabel(ask)} was sent without its doc buttons (the keyboard was refused)`);
             }

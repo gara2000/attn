@@ -468,6 +468,24 @@ describe("reading a doc from the phone, through a daemon", () => {
     expect(conversationSize()).toBe(before + 1);
   });
 
+  it("keeps the doc button on a refresh that changes nothing (a restart with a pick staged): not modified is not a refused keyboard", async () => {
+    process.env.FAKE_AGENT_ASK = "Which layout?";
+    process.env.FAKE_AGENT_ASK_DECISIONS = JSON.stringify(DECISIONS);
+    await startPhoneDaemon(true, withDoc);
+    await until(() => fake.sent.length === 1, "the ask");
+    fake.tap(1, button(1, "1.2 Its number only"));
+    await until(() => fake.current(1).text.includes("Picked: 1 → Its number only"), "the pick shown");
+    await daemon!.stop();
+    daemon = undefined;
+    const edits = editMethods();
+    await startPhoneDaemon(false);
+    await until(() => editMethods() > edits, "the refresh at start");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(editMethods()).toBe(edits + 1);
+    expect(keyboardOf(1).flat().map((b) => b.text)).toContain("📄 Plan");
+    expect(fake.current(1).text).not.toContain(DOCS_NOT_SHOWN);
+  });
+
   describe("when Telegram refuses the keyboard with the doc buttons", () => {
     beforeEach(() => {
       process.env.FAKE_AGENT_ASK = "Which layout?";

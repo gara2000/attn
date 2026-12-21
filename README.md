@@ -1336,8 +1336,10 @@ How to answer, from the paired chat:
   A doc can be read until the ask is answered, at the desk or on the phone, or leaves your queue, even before its message is marked; the buttons of its parts stay on the phone, and a tap on one says the ask no longer waits.
   The text of each doc you read passes through Telegram and is stored on its servers, as the asks do.
   A reply to a doc's part, like a reply to any message that is not an ask, is a plain text: with exactly one ask waiting it answers that ask.
+  A doc is read only by its button: there is no command for it, and a doc's title typed as a message is a plain text like any other, so with exactly one ask waiting it answers that ask.
   A doc added after an ask was sent has no button until its message is shown again (a pick, or `/asks`); a doc removed keeps its button, which says so.
-  If Telegram refuses an ask's keyboard with the doc buttons (its limit on a very large keyboard is not known), the ask is sent or edited without them and says `The docs' buttons could not be shown: read them on the Mac.`
+  If Telegram refuses an ask's keyboard with the doc buttons (its limit on a very large keyboard is not known, and not verified against the real Telegram), the ask is sent or edited once more without them and says `The docs' buttons could not be shown: read them on the Mac.`
+  Any refused request but a message not modified is tried that way, as the refusal's reason is not known.
   A part whose send fails after its tap's toast does not arrive; tap again.
 
 Only the paired chat is listened to: any other chat gets no answer to anything, the right code while it is pending apart, and a group never pairs.
