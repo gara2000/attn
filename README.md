@@ -1302,9 +1302,16 @@ What arrives on the phone:
 
 - Each ask that waits for you, as one message or, when it is long, several marked `(1/3)`: the task (`project#n name`), the kind of ask, the whole question, each decision with its options and the recommended one marked ★, how many files are attached (the files stay on the Mac), the names of the task's docs, and a hand-back's pull request links.
 - An ask that is with its task's lead is not sent, nor is a lead's own waiting; one the lead passes on is sent, saying so and giving the lead's recommendation.
-- Asks already open when you pair are not sent by themselves: `/asks` sends them.
+- Asks already open when you pair are not sent by themselves: `/asks` lists them, and a tap on one's button sends it.
 - An ask answered at the desk (the page or the CLI), taken back by its lead or no longer waiting for you is marked so on the phone and its buttons removed; the answer's text is not sent.
-- `/asks` sends the open asks again, the older copies marked `↓ Sent again below.`, or says `No ask waits for you.`; `/help`, `/start` and any other bot command from the paired chat get the help text.
+- `/asks` answers with a short list: one line per ask waiting for you (`project#n name`, its kind, the first line of its question, the line cut), oldest first, and one button per ask, or says `No ask waits for you.`
+  Nothing is sent in full by `/asks` itself, and a list answers no ask.
+  Tap an ask's button to have that ask sent again in full, with its buttons: its older copy, if any, loses its buttons and says `↓ Sent again below.`, and the other asks' messages stay as they are.
+  A long list comes as several messages marked `(1/2)`, at most 50 buttons each; if Telegram refuses one the bot says `The list could not be shown whole: send /asks again.`
+  The line is sent once and never retried: if Telegram is slowing the bot down the line may not arrive either, and only `daemon.log` says so.
+  A list's buttons stop working when the chat is paired again (`This button is out of date.`); after `attn phone remove` the bot ignores them.
+  A button of an ask that no longer waits for you says so and sends nothing.
+- `/help`, `/start` and any other bot command from the paired chat get the help text.
 - `attn config set phone.asks off` stops it for everything, `--project <name>` for that project alone; `attn phone status` says when it is off.
   Only `phone.asks` governs the phone: with `notify.enabled` off or `ask` out of `notify.events` the ask still arrives there, and `notify.command` runs as before.
 - Telegram unreachable never delays a task or its other notifications: the ask is sent once Telegram answers again, if it still waits for you.
@@ -1346,7 +1353,7 @@ How to answer, from the paired chat:
   The text of each doc you read passes through Telegram and is stored on its servers, as the asks do.
   A reply to a doc's part, like a reply to any message that is not an ask, is a plain text: with exactly one ask waiting it answers that ask.
   A doc is read only by its button: there is no command for it, and a doc's title typed as a message is a plain text like any other, so with exactly one ask waiting it answers that ask.
-  A doc added after an ask was sent has no button until its message is shown again (a pick, or `/asks`); a doc removed keeps its button, which says so.
+  A doc added after an ask was sent has no button until its message is shown again (a pick, or a tap on its button in the `/asks` list); a doc removed keeps its button, which says so.
   If Telegram refuses an ask's keyboard with the doc buttons (its limit on a very large keyboard is not known, and not verified against the real Telegram), the ask is sent or edited once more without them and says `The docs' buttons could not be shown: read them on the Mac.`
   Any refused request but a message not modified is tried that way, as the refusal's reason is not known.
   A part whose send fails after its tap's toast does not arrive; tap again.

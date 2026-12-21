@@ -1,0 +1,1 @@
+- 2026-12-21 — `/asks` answers with a short list, a line and a button per open ask, and a tap sends that ask in full (reversing Q13 of ADR 0017): sending every open ask in full overwhelmed the conversation when several were open.

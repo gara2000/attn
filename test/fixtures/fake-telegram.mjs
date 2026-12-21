@@ -20,7 +20,7 @@
 //                                the window between Telegram's answer and the daemon's record
 //   fake.delayNextAnswer(ms)     the next sendMessage is accepted and recorded at once but answered after `ms`
 //   fake.holdSend(n)             the n-th sendMessage accepted (counting from 1) is recorded but answered only when fake.release() is called
-//   fake.refuseMethod(name, status?)  that method alone answers 400 (or `status`) from now on; fake.allowMethod(name) undoes it
+//   fake.refuseMethod(name, status?, retryAfter?)  that method alone answers 400 (or `status`, with `retry_after` when given) from now on; fake.allowMethod(name) undoes it
 //   fake.maxButtons = n          a keyboard of more than n buttons is refused, 400 (a stand-in for a limit on a large keyboard, unverified; undefined: none)
 //   fake.sendTimes               the time (ms) of each sendMessage accepted, for the spacing
 //   fake.requests                every request: { token, method, params }
@@ -96,13 +96,15 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
       fake.held?.();
     },
     refused: new Map(),
+    refusedRetry: new Map(),
     maxButtons: undefined,
     sendTimes: [],
     delayNextAnswer(ms) {
       fake.delays.push(ms);
     },
-    refuseMethod(name, status = 400) {
+    refuseMethod(name, status = 400, retryAfter = undefined) {
       fake.refused.set(name, status);
+      fake.refusedRetry.set(name, retryAfter);
     },
     allowMethod(name) {
       fake.refused.delete(name);
@@ -159,7 +161,11 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
     if (fake.mode === "429") return answer(429, { ok: false, error_code: 429, description: `Too Many Requests: retry after ${fake.retryAfter}`, parameters: { retry_after: fake.retryAfter } });
     if (fake.mode === "409") return answer(409, { ok: false, error_code: 409, description: "Conflict: terminated by other getUpdates request" });
     if (fake.mode === "500") return answer(500, { ok: false, error_code: 500, description: "Internal Server Error" });
-    if (fake.refused.has(method)) return answer(fake.refused.get(method), { ok: false, error_code: fake.refused.get(method), description: "Bad Request: refused by the fake" });
+    if (fake.refused.has(method)) {
+      const status = fake.refused.get(method);
+      const after = fake.refusedRetry.get(method);
+      return answer(status, { ok: false, error_code: status, description: status === 429 ? `Too Many Requests: retry after ${after ?? 5}` : "Bad Request: refused by the fake", ...(after === undefined ? {} : { parameters: { retry_after: after } }) });
+    }
     const username = bots.get(token);
     if (username === undefined) return answer(401, { ok: false, error_code: 401, description: "Unauthorized" });
     if (method === "getMe") return answer(200, { ok: true, result: { id: 42, is_bot: true, first_name: "attn", username } });
