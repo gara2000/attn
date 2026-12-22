@@ -12,6 +12,7 @@ import {
   FileText,
   GitPullRequest,
   ListChecks,
+  Maximize2,
   MessageCircleQuestion,
   PackageCheck,
   Paperclip,
@@ -27,6 +28,9 @@ import { writer } from "./DocsView.js";
 import { DEFAULT_PRIORITY } from "../../src/core/priority.js";
 import { PriorityMark } from "./PriorityMark.js";
 import { DocLink, DocViewer } from "./DocViewer.js";
+
+/** The width of the fade at the edge of the docs' row that has more to scroll to, in rem; the segments are kept clear of it. */
+const FADE_REM = 1.5;
 
 /** What an entry of the queue is: its ask's kind (a lead's `waiting` never reaches the queue; drawn as a question), or a pause. */
 type Look = "question" | "plan" | "handback" | "paused";
@@ -124,7 +128,7 @@ type SetAddress = (changes: Record<string, string | null>, how: { replace: boole
  * The Attention screen, at `/attention`: a two-pane inbox, the asks and paused tasks waiting at the left, the one picked at the right
  * with its message box at the pane's foot. Kept current by the event stream like every other screen.
  * The kind shown is kept in the address (`?kind=plan`; none, or one that is not a kind, shows all), and so is the entry picked
- * (`?ask=<label>` or `?ask=paused-<task>`).
+ * (`?ask=<label>` or `?ask=paused-<task>`), and the doc read in the pane with it (`?read=<doc>`).
  */
 export function AttentionView() {
   const asks = useQuery(asksQuery);
@@ -149,8 +153,8 @@ export function AttentionView() {
   });
   return (
     <section>
-      {/* A kind is a history entry, as before; it clears the pick. */}
-      <Header asks={all} kind={kind} onKind={(k) => set({ kind: k ?? null, ask: null }, { replace: false })} />
+      {/* A kind is a history entry, as before; it clears the pick and the doc read. */}
+      <Header asks={all} kind={kind} onKind={(k) => set({ kind: k ?? null, ask: null, read: null }, { replace: false })} />
       {asks.data === undefined ? (
         asks.error === null ? (
           <p className="text-sm text-ink-muted">Loading…</p>
@@ -164,7 +168,7 @@ export function AttentionView() {
       ) : shown.length === 0 ? (
         <Empty text={KINDS.find((k) => k.kind === kind)!.none} />
       ) : (
-        <Inbox asks={shown} now={now} wanted={params.get("ask")} set={set} />
+        <Inbox asks={shown} now={now} wanted={params.get("ask")} read={params.get("read")} set={set} />
       )}
       {/* Every waiting entry's docs, whatever the kind shown: a doc in the address opens over the queue. */}
       <DocViewer docs={all.flatMap((w) => w.docs)} />
@@ -259,7 +263,20 @@ function Empty({ text }: { text: string }) {
  * - Focus: a pick keeps it where it is; Previous or Next becoming disabled under it gives it to the other; the picked entry leaving
  *   while the focus was in it (so on the page's body) gives it to the new entry's title.
  */
-function Inbox({ asks, now, wanted, set }: { asks: readonly WaitingSummary[]; now: number; wanted: string | null; set: SetAddress }) {
+function Inbox({
+  asks,
+  now,
+  wanted,
+  read,
+  set,
+}: {
+  asks: readonly WaitingSummary[];
+  now: number;
+  wanted: string | null;
+  /** `?read=`, or null: a doc of the picked entry's task read in the pane in place of the ask. */
+  read: string | null;
+  set: SetAddress;
+}) {
   // Where the picked entry was at the last render, for when it leaves: state, never read from a ref while rendering.
   const [place, setPlace] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -270,19 +287,34 @@ function Inbox({ asks, now, wanted, set }: { asks: readonly WaitingSummary[]; no
   const text = useRef<HTMLDivElement>(null);
   const prev = useRef<HTMLButtonElement>(null);
   const next = useRef<HTMLButtonElement>(null);
+  const askSegment = useRef<HTMLButtonElement>(null);
+  // Whether the focus last went to the segments or to the doc read (written by the pane's focus events, read in the effect).
+  const readFocus = useRef(false);
+  const docRow = useRef<HTMLDivElement>(null);
+  // Which side of the segments' row has more to scroll to: a fade says so on that side.
+  const [more, setMore] = useState({ before: false, after: false });
   const found = asks.findIndex((w) => keyOf(w) === wanted);
   const gone = wanted !== null && found === -1;
   const index = found !== -1 ? found : Math.min(wanted === null ? 0 : place, asks.length - 1);
   const w = asks[index]!;
   const key = keyOf(w);
+  const docs = newestFirst(w.docs);
+  const reading = docs.find((d) => String(d.id) === read);
   const pick = (to: WaitingSummary | undefined) => {
-    if (to !== undefined) set({ ask: keyOf(to) }, { replace: true });
+    if (to !== undefined) set({ ask: keyOf(to), read: null }, { replace: true });
   };
 
   useEffect(() => {
     if (index !== place) setPlace(index);
     // Pinned, or an `?ask=` gone replaced with the entry now at its place.
-    if (wanted !== key) set({ ask: key }, { replace: true });
+    const stale = read !== null && !w.docs.some((d) => String(d.id) === read);
+    // One change of the address, never two: each `set` starts from the address of this render.
+    if (wanted !== key || stale || (gone && read !== null)) {
+      set({ ask: key, ...((gone || stale) && { read: null }) }, { replace: true });
+    }
+    // A doc named in `?read=` that is not one of this task's (removed meanwhile, or never there): the ask shows, and the address
+    // never names it. The focus, if it was on that doc's segment (so on the page's body now), goes to the Ask segment.
+    if (stale && readFocus.current && (document.activeElement === null || document.activeElement === document.body)) askSegment.current?.focus();
     const left = gone && shownKeys.current.has(wanted);
     shownKeys.current = new Set(asks.map(keyOf));
     if (left && (document.activeElement === null || document.activeElement === document.body)) heading.current?.focus();
@@ -290,7 +322,7 @@ function Inbox({ asks, now, wanted, set }: { asks: readonly WaitingSummary[]; no
     if (document.activeElement === prev.current && index === 0) next.current?.focus();
     if (document.activeElement === next.current && index === asks.length - 1) prev.current?.focus();
   });
-  // On a change of pick (its key, not the entry's object, which every read of the queue renews): the text back to its top,
+  // On a change of pick or of doc read (its key, not the entry's object, which every read of the queue renews): the text back to its top,
   // the list scrolled only as far as needed to show the picked entry, and nothing else: `scrollIntoView` would scroll the window too.
   useEffect(() => {
     text.current?.scrollTo?.({ top: 0 });
@@ -302,9 +334,59 @@ function Inbox({ asks, now, wanted, set }: { asks: readonly WaitingSummary[]; no
       if (inner.top < outer.top) ol.scrollTop -= outer.top - inner.top;
       else if (inner.bottom > outer.bottom) ol.scrollTop += Math.min(inner.bottom - outer.bottom, inner.top - outer.top);
     }
-  }, [key]);
+  }, [key, reading?.id]);
+  // The segment pressed is brought wholly into the row, clear of the fades, whenever it changes or the docs are reordered (a load, a
+  // reload, Back, a refetch), and when the row is resized, unless the row was scrolled by hand since; a segment that takes the keyboard
+  // focus is brought in the same way. By the row's own scroll alone: `scrollIntoView` would scroll the window and the panes too.
+  const order = docs.map((d) => d.id).join(",");
+  useEffect(() => {
+    const row = docRow.current;
+    if (row === null) return;
+    // The hand: a wheel or a touch on the row (a scroll event alone cannot say who made it).
+    let byHand = false;
+    const hand = () => {
+      byHand = true;
+    };
+    const reveal = (el: HTMLElement) => {
+      const fade = parseFloat(getComputedStyle(row).fontSize) * FADE_REM;
+      const left = el.getBoundingClientRect().left - row.getBoundingClientRect().left + row.scrollLeft;
+      let to = row.scrollLeft;
+      if (left - fade < to) to = left - fade;
+      else if (left + el.offsetWidth + fade > to + row.clientWidth) to = left + el.offsetWidth + fade - row.clientWidth;
+      to = Math.max(0, Math.min(to, row.scrollWidth - row.clientWidth));
+      if (Math.abs(to - row.scrollLeft) > 0.5) {
+        row.scrollLeft = to;
+      }
+    };
+    const measure = () => setMore({ before: row.scrollLeft > 1, after: row.scrollLeft + row.clientWidth < row.scrollWidth - 1 });
+    const pressed = () => row.querySelector<HTMLElement>("[aria-pressed=true]");
+    const onFocus = (e: FocusEvent) => {
+      if (e.target instanceof HTMLElement && e.target.matches(".segment")) reveal(e.target);
+    };
+    const onResize = () => {
+      const p = pressed();
+      if (!byHand && p !== null) reveal(p);
+      measure();
+    };
+    const p = pressed();
+    if (p !== null) reveal(p);
+    measure();
+    row.addEventListener("scroll", measure, { passive: true });
+    row.addEventListener("wheel", hand, { passive: true });
+    row.addEventListener("touchstart", hand, { passive: true });
+    row.addEventListener("focusin", onFocus);
+    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(onResize) : null;
+    resize?.observe(row);
+    return () => {
+      row.removeEventListener("scroll", measure);
+      row.removeEventListener("wheel", hand);
+      row.removeEventListener("touchstart", hand);
+      row.removeEventListener("focusin", onFocus);
+      resize?.disconnect();
+    };
+  }, [key, reading?.id, order]);
 
-  const docs = newestFirst(w.docs);
+
   const look = lookOf(w);
   return (
     <div className="card relative grid grid-cols-1 overflow-hidden lg:h-[calc(100vh-10.5rem)] lg:min-h-[36rem] lg:grid-cols-[18rem_minmax(0,1fr)] xl:grid-cols-[23rem_minmax(0,1fr)]">
@@ -362,6 +444,9 @@ function Inbox({ asks, now, wanted, set }: { asks: readonly WaitingSummary[]; no
       <section
         aria-label={w.label === null ? `Paused task ${w.project}#${w.taskId}` : `Ask ${w.label} of ${w.project}#${w.taskId}`}
         data-pane
+        onFocus={(e) => {
+          readFocus.current = (e.target as HTMLElement).closest("[data-field=docs], [data-reading]") !== null;
+        }}
         {...(w.label === null ? { "data-open-paused": w.taskId } : { "data-open-ask": w.label })}
         className="flex min-h-0 min-w-0 flex-col"
       >
@@ -416,19 +501,76 @@ function Inbox({ asks, now, wanted, set }: { asks: readonly WaitingSummary[]; no
               {w.label === null ? "paused" : "asked"} {age(w.createdAt, now)} ago
             </time>
           </p>
+          {docs.length > 0 && (
+            <div role="group" aria-label="Read" data-field="docs" className="segmented mt-3 max-w-full">
+              {/* The row scrolls sideways when the docs do not fit, with no bar: a fade at the edge that has more says so (a mask on the
+                  scrolling row alone, so the frame stays whole). */}
+              <div
+                ref={docRow}
+                data-field="docs-row"
+                className="-mx-1 -my-1 flex min-w-0 gap-[2px] overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                style={{
+                  // The mask's alpha only (opaque black keeps, transparent fades): no colour is drawn.
+                  maskImage: `linear-gradient(to right, ${more.before ? `transparent, #000 ${FADE_REM}rem` : "#000, #000"}, ${more.after ? `#000 calc(100% - ${FADE_REM}rem), transparent` : "#000, #000"})`,
+                }}
+              >
+                <button
+                  ref={askSegment}
+                  type="button"
+                  className="segment shrink-0"
+                  aria-pressed={reading === undefined}
+                  onClick={() => set({ read: null }, { replace: true })}
+                >
+                  <MessageCircleQuestion aria-hidden="true" className="size-3.5" />
+                  {w.label === null ? "Paused" : "Ask"}
+                </button>
+                {docs.map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    className="segment shrink-0"
+                    data-doc={d.id}
+                    title={d.title}
+                    aria-pressed={reading?.id === d.id}
+                    onClick={() => set({ read: String(d.id) }, { replace: true })}
+                  >
+                    <FileText aria-hidden="true" className="size-3.5" />
+                    <span className="max-w-48 truncate">{d.title}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </header>
 
         <div ref={text} className="max-h-[50vh] overflow-y-auto overscroll-contain px-6 py-4 lg:max-h-none lg:min-h-32 lg:flex-1">
-          <div className="flex flex-col gap-4">
-            <div data-message={w.label === null ? "paused" : "question"}>
-              <Dismissal reason={w.dismissal} />
-              {w.label !== null && <Recommendation lead={w.passedBy} text={w.recommendation} />}
-              <Markdown text={textOf(w)} />
-              {w.label !== null && <Attachments attachments={w.attachments} />}
+          {reading === undefined ? (
+            <div className="flex flex-col gap-4">
+              <div data-message={w.label === null ? "paused" : "question"}>
+                <Dismissal reason={w.dismissal} />
+                {w.label !== null && <Recommendation lead={w.passedBy} text={w.recommendation} />}
+                <Markdown text={textOf(w)} />
+                {w.label !== null && <Attachments attachments={w.attachments} />}
+              </div>
+              <PullRequests w={w} />
             </div>
-            <Docs docs={docs} now={now} />
-            <PullRequests w={w} />
-          </div>
+          ) : (
+            <article data-reading={reading.id}>
+              <p className="mb-3 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                <span>
+                  <span data-field="written-by">{writer(reading.writtenBy)}</span>,{" "}
+                  <time dateTime={reading.updatedAt} title={new Date(reading.updatedAt).toLocaleString()}>
+                    {age(reading.updatedAt, now)} ago
+                  </time>
+                </span>
+                <DocLink doc={reading} className="btn btn-quiet ml-auto h-7 px-2 text-xs">
+                  <Maximize2 aria-hidden="true" className="size-3.5" />
+                  Open in the viewer
+                </DocLink>
+              </p>
+              <Markdown text={reading.body} />
+            </article>
+          )}
         </div>
 
         {/* Every entry's box stays mounted: what is typed, chosen or attached under one ask stays while others are read. */}
@@ -450,36 +592,6 @@ function Inbox({ asks, now, wanted, set }: { asks: readonly WaitingSummary[]; no
         </div>
       </section>
     </div>
-  );
-}
-
-/**
- * The task's docs under its ask, newest first, each named with who last wrote it and when, its title opening it in the viewer
- * over the queue. Nothing when it has none.
- */
-function Docs({ docs, now }: { docs: readonly TaskDocSummary[]; now: number }) {
-  if (docs.length === 0) return null;
-  return (
-    <ul data-field="docs" aria-label="Docs" className="flex flex-col gap-1.5">
-      {docs.map((doc) => (
-        <li
-          key={doc.id}
-          data-doc={doc.id}
-          className="flex items-center gap-2.5 rounded-(--radius-control) border border-line bg-surface px-3 py-2 text-sm"
-        >
-          <FileText aria-hidden="true" className="size-4 shrink-0 text-ink-muted" />
-          <DocLink doc={doc} className="min-w-0 truncate font-medium text-link hover:underline">
-            {doc.title}
-          </DocLink>{" "}
-          <span className="ml-auto shrink-0 text-xs text-ink-muted">
-            {writer(doc.writtenBy)} ·{" "}
-            <time dateTime={doc.updatedAt} title={new Date(doc.updatedAt).toLocaleString()}>
-              {age(doc.updatedAt, now)} ago
-            </time>
-          </span>
-        </li>
-      ))}
-    </ul>
   );
 }
 

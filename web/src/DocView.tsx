@@ -50,7 +50,7 @@ export function DeleteDoc({ doc, onDeleted }: { doc: { id: number; title: string
         </button>
       )}
       {remove.error !== null && (
-        <span role="alert" className="text-sm text-red-700">
+        <span role="alert" className="text-sm text-danger-ink">
           {remove.error.message}
         </span>
       )}

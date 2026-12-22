@@ -1234,6 +1234,144 @@ async function main() {
       const a = asks.find((x) => x.label === `${DECIDE_ID}-1`);
       if (a) a.decisions = LONG_DECISIONS;
     };
+    // A task's docs read in the pane (A3): the plan's task given eleven more docs (twelve with its own) with long titles (its segments scroll), and a doc of many lines.
+    const MANY_DOCS = Array.from({ length: 11 }, (_, i) => ({
+      id: 950 + i, title: ["Findings of the first round of the investigation", "Plan, second round", "Notes", "Decision", "Prototype", "Concepts", "Review of the pull request", "Questions left open", "Acceptance criteria", "Rollout", "Oldest notes"][i],
+      writtenBy: i % 3 === 0 ? "developer" : "agent", updatedAt: new Date(Date.now() - (20 + i * 37) * 60_000).toISOString(), body: `# ${i + 1}\n\nThe ninth doc of a task that writes many.\n`,
+    }));
+    const manyDocs = (asks) => {
+      const a = asks.find((x) => x.label === `${plan}-1`);
+      if (a) a.docs = [...a.docs, ...MANY_DOCS];
+    };
+    // Run by name with ATTN_SCREENSHOTS_ONLY=docs-row (the checks alone, on the pictures' sample data).
+    const docsRowChecks = async (page, base, scheme) => {
+    // Twelve docs, the oldest read, at each width: the pressed segment wholly inside the row (a doc is shown, its segment is seen) without
+    // the window or a pane moving; the row's fade on the sides that have more. And what the row costs the box in height.
+    for (const width of [1440, 1280, 1024, 700]) {
+      await page.setViewportSize({ width, height: HEIGHT });
+      const undo = await asksMarks(undefined, manyDocs)(page, base + `/attention?ask=${plan}-1&read=960`);
+      const seen = await page.evaluate(() => {
+        const row = document.querySelector("[data-field=docs-row]");
+        const pressed = row.querySelector("[aria-pressed=true]").getBoundingClientRect();
+        const frame = row.getBoundingClientRect();
+        return {
+          inside: pressed.left >= frame.left - 0.5 && pressed.right <= frame.right + 0.5, scrolls: row.scrollWidth > row.clientWidth,
+          name: row.querySelector("[aria-pressed=true]").textContent, y: window.scrollY, mask: getComputedStyle(row).maskImage,
+        };
+      });
+      const out = [];
+      if (!seen.inside) out.push(`the pressed segment "${seen.name}" is outside the row`);
+      if (seen.scrolls && !seen.mask.includes("rgba(0, 0, 0, 0)")) out.push("the row scrolls and shows no fade");
+      if (seen.y !== 0) out.push(`the window moved to ${seen.y}`);
+      docReport.push(`${width} ${scheme}: oldest of 12 docs read, row ${seen.scrolls ? "scrolls" : "fits"}${out.length ? `; PROBLEMS: ${out.join("; ")}` : ", its pressed segment wholly inside"}`);
+      docProblems += out.length;
+      await undo(page);
+    }
+    for (const [width, height] of [[1440, 600], [1024, 600], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      // The two-decision ask without a doc, then with one (the segments' row is 44 px of the pane's height).
+      for (const [label, change] of [["no doc", undefined], ["one doc", (asks) => { asks.find((x) => x.label === `${DECIDE_ID}-1`).docs = [MANY_DOCS[2]]; }]]) {
+        const undo = await asksMarks(undefined, change)(page, base + `/attention?ask=${DECIDE_ID}-1`);
+        const h = await page.evaluate(() => Math.round(document.querySelector("[data-box]:not([hidden])").parentElement.getBoundingClientRect().height));
+        docReport.push(`${width}×${height} ${scheme}: the box of the two-decision ask, ${label}: ${h} px`);
+        await undo(page);
+      }
+    }
+    await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+    // The keyboard on the row (twelve docs and three): each segment reached by Tab is wholly inside the row and clear of the fade (but
+    // at the row's ends), its 2 px focus ring (offset 2 px) whole on all four sides inside every ancestor that clips; then the row
+    // resized with the oldest read (the segment comes back into view) and, once scrolled by hand, left where the hand put it.
+    for (const [label, change, width] of [["12 docs", manyDocs, 1440], ["12 docs", manyDocs, 1024], ["12 docs", manyDocs, 700], ["3 docs", (asks) => { asks.find((x) => x.label === `${plan}-1`).docs.push(...MANY_DOCS.slice(0, 2)); }, 1024]]) {
+      await page.setViewportSize({ width, height: HEIGHT });
+      const undo = await asksMarks(undefined, change)(page, base + `/attention?ask=${plan}-1`);
+      const out = [];
+      const count = await page.locator("[data-field=docs-row] button").count();
+      await page.locator("[data-field=docs-row] button").first().focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      const window0 = await page.evaluate(() => window.scrollY);
+      for (let i = 0; i < count; i++) {
+        await page.waitForTimeout(60);
+        const seen = await page.evaluate(() => {
+          const el = document.activeElement;
+          const row = document.querySelector("[data-field=docs-row]");
+          if (el === null || !row.contains(el)) return null;
+          const r = el.getBoundingClientRect();
+          const frame = row.getBoundingClientRect();
+          const fade = 24;
+          const style = getComputedStyle(el);
+          const grow = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+          const ring = { top: r.top - grow, bottom: r.bottom + grow, left: r.left - grow, right: r.right + grow };
+          const problems = [];
+          if (style.outlineStyle === "none") problems.push("no focus ring");
+          const hasBefore = row.scrollLeft > 1;
+          const hasAfter = row.scrollLeft + row.clientWidth < row.scrollWidth - 1;
+          if (r.left < frame.left + (hasBefore ? fade : 0) - 0.5 || r.right > frame.right - (hasAfter ? fade : 0) + 0.5) problems.push("the segment is cut or under the fade");
+          for (let a = el.parentElement; a !== null && a !== document.body; a = a.parentElement) {
+            const o = getComputedStyle(a);
+            if (o.overflowX === "visible" && o.overflowY === "visible") continue;
+            const b = a.getBoundingClientRect();
+            const inner = { top: b.top + parseFloat(o.borderTopWidth), bottom: b.bottom - parseFloat(o.borderBottomWidth), left: b.left + parseFloat(o.borderLeftWidth), right: b.right - parseFloat(o.borderRightWidth) };
+            const cut = [];
+            if (ring.top < inner.top - 0.5) cut.push("top");
+            if (ring.bottom > inner.bottom + 0.5) cut.push("bottom");
+            if (ring.left < inner.left - 0.5) cut.push("left");
+            if (ring.right > inner.right + 0.5) cut.push("right");
+            if (cut.length) problems.push(`the focus ring is cut at its ${cut.join(", ")} by ${a.getAttribute("data-field") ?? a.tagName.toLowerCase()}`);
+          }
+          return { name: el.textContent.trim().slice(0, 24), problems };
+        });
+        if (seen === null) { out.push(`Tab ${i}: the focus left the row`); break; }
+        for (const p of seen.problems) out.push(`"${seen.name}": ${p}`);
+        await page.keyboard.press("Tab");
+      }
+      if ((await page.evaluate(() => window.scrollY)) !== window0) out.push("the window moved");
+      docReport.push(`keyboard on the row, ${label}, ${width} ${scheme}: ${count} segments${out.length ? `; PROBLEMS: ${[...new Set(out)].join("; ")}` : ", each whole, clear of the fade, its ring whole"}`);
+      docProblems += new Set(out).size;
+      await undo(page);
+    }
+    {
+      await page.setViewportSize({ width: 1440, height: HEIGHT });
+      const undo = await asksMarks(undefined, manyDocs)(page, base + `/attention?ask=${plan}-1&read=960`);
+      const out = [];
+      for (const width of [1024, 700, 1440]) {
+        await page.setViewportSize({ width, height: HEIGHT });
+        await page.waitForTimeout(250);
+        const inside = await page.evaluate(() => {
+          const row = document.querySelector("[data-field=docs-row]");
+          const p = row.querySelector("[aria-pressed=true]").getBoundingClientRect();
+          const f = row.getBoundingClientRect();
+          return p.left >= f.left - 0.5 && p.right <= f.right + 0.5 ? true : `segment ${Math.round(p.left)}..${Math.round(p.right)} in a row ${Math.round(f.left)}..${Math.round(f.right)}, scrollLeft ${Math.round(row.scrollLeft)}`;
+        });
+        if (inside !== true) out.push(`after a resize to ${width} the segment read is outside the row (${inside})`);
+      }
+      // Scrolled by hand to the start, then resized a little: the row stays where the hand left it.
+      const box = await page.locator("[data-field=docs-row]").boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      for (let i = 0; i < 8; i++) await page.mouse.wheel(-400, 0);
+      await page.waitForTimeout(300);
+      await page.setViewportSize({ width: 1400, height: HEIGHT });
+      await page.waitForTimeout(250);
+      if ((await page.locator("[data-field=docs-row]").evaluate((r) => r.scrollLeft)) > 1) out.push("a row scrolled by hand was moved by a resize");
+      docReport.push(`resize with the oldest read, ${scheme}: ${out.length ? `PROBLEMS: ${out.join("; ")}` : "the segment read stays inside the row; a row scrolled by hand stays"}`);
+      docProblems += out.length;
+      await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+      await undo(page);
+    }
+    };
+    const LONG_DOC = Array.from({ length: 60 }, (_, i) => `## Step ${i + 1}\n\nWhat the ${i + 1}th step changes in the page, and the test that proves it.\n\n- the list keeps its order\n- the box keeps its draft\n`).join("\n");
+    const longDoc = (asks) => {
+      const a = asks.find((x) => x.label === `${plan}-1`);
+      const d = a?.docs.find((x) => x.title === "Plan");
+      if (d) d.body = LONG_DOC;
+    };
+    // The Plan segment of the plan's ask, and the doc's viewer opened from it.
+    const readPlan = (p) => p.locator("[data-field=docs]").getByRole("button", { name: "Plan", exact: true }).click();
+    const viewPlan = async (p) => {
+      await readPlan(p);
+      await p.getByRole("link", { name: "Open in the viewer" }).click();
+      await p.waitForTimeout(300);
+    };
     // Projects named as the developer names theirs: 14 characters with three- and four-digit ids, High and Highest, 13 characters,
     // and 33 characters. Each entry of the queue takes one in turn (its id and label with it).
     const LONG_NAMES = [
@@ -1459,6 +1597,35 @@ async function main() {
         await p.keyboard.press("Shift+Tab");
         await p.keyboard.press("Tab");
       })],
+      // Attention, a doc read in the pane (A3): the plan with its box and its draft; the hand-back's doc; many docs; a long doc; a doc named
+      // in the address that is not the task's; one column; and the viewer over the queue, at three window heights, and over the Task page.
+      ["attention-doc", `/attention?ask=${plan}-1`, asksMarks(readPlan)],
+      ["attention-doc-typed", `/attention?ask=${plan}-1`, asksMarks(async (p) => { await readPlan(p); await box(p).locator("textarea").fill("Looks right, go ahead with the columns."); })],
+      ["attention-doc-handback", `/attention?ask=${HANDBACK_ID}-1`, asksMarks((p) => p.locator("[data-field=docs]").getByRole("button", { name: "Findings" }).click())],
+      ["attention-doc-many", `/attention?ask=${plan}-1`, asksMarks((p) => p.locator("[data-field=docs]").getByRole("button", { name: "Acceptance criteria" }).click(), manyDocs)],
+      // The oldest of twelve docs read (the row scrolls to show it), the row at its start, and mid-scroll; the fade says which side has more.
+      ["attention-doc-many-oldest", `/attention?ask=${plan}-1&read=960`, asksMarks(undefined, manyDocs)],
+      ["attention-doc-many-start", `/attention?ask=${plan}-1`, asksMarks(undefined, manyDocs)],
+      ["attention-doc-many-mid", `/attention?ask=${plan}-1`, asksMarks((p) => p.locator("[data-field=docs-row]").evaluate((r) => { r.scrollLeft = (r.scrollWidth - r.clientWidth) / 2; }), manyDocs)],
+      ["attention-doc-many-oldest-1024", `/attention?ask=${plan}-1&read=960`, sized(1024, HEIGHT, asksMarks(undefined, manyDocs)), "window"],
+      ["attention-doc-many-start-1024", `/attention?ask=${plan}-1`, sized(1024, HEIGHT, asksMarks(undefined, manyDocs)), "window"],
+      ["attention-doc-many-mid-1024", `/attention?ask=${plan}-1`, sized(1024, HEIGHT, asksMarks((p) => p.locator("[data-field=docs-row]").evaluate((r) => { r.scrollLeft = (r.scrollWidth - r.clientWidth) / 2; }), manyDocs)), "window"],
+      // The keyboard focus on a segment of a row of twelve docs: the first, the one in the middle, the last (its ring whole on four sides).
+      ...[["start", 0], ["mid", 6], ["end", 12]].map(([where, tabs]) => [`attention-doc-focus-${where}`, `/attention?ask=${plan}-1`, sized(1024, HEIGHT, asksMarks(async (p) => {
+        await p.locator("[data-field=docs-row] button").first().focus();
+        await p.keyboard.press("Shift+Tab");
+        await p.keyboard.press("Tab");
+        for (let i = 0; i < tabs; i++) await p.keyboard.press("Tab");
+        await p.waitForTimeout(200);
+      }, manyDocs)), "window"]),
+      ["attention-doc-long", `/attention?ask=${plan}-1`, asksMarks(readPlan, longDoc)],
+      ["attention-doc-gone", `/attention?ask=${plan}-1&read=999999`, asksMarks()],
+      ["attention-doc-narrow", `/attention?ask=${plan}-1`, sized(960, HEIGHT, asksMarks(readPlan))],
+      ["attention-viewer", `/attention?ask=${plan}-1`, asksMarks(viewPlan, longDoc), "window"],
+      ["attention-viewer-600", `/attention?ask=${plan}-1`, sized(WIDTH, 600, asksMarks(viewPlan, longDoc)), "window"],
+      ["attention-viewer-400", `/attention?ask=${plan}-1`, sized(WIDTH, 400, asksMarks(viewPlan, longDoc)), "window"],
+      ["attention-viewer-delete", `/attention?ask=${plan}-1`, asksMarks(async (p) => { await viewPlan(p); await p.locator("dialog[open]").getByRole("button", { name: "Delete" }).click(); }), "window"],
+      ["task-viewer", `/tasks/${plan}`, async (p) => { await enrich(plan)(p); await p.getByRole("link", { name: "Plan", exact: true }).first().click(); await p.waitForTimeout(300); }, "window"],
       ["task", `/tasks/${plan}`, enrich(plan), "tall"],
       ["task-cards", `/tasks/${plan}`, async (page) => {
         const undo = await cards(page);
@@ -1644,6 +1811,8 @@ async function main() {
     const headerReport = [];
     let headerProblems = 0;
     let lineProblems = 0;
+    const docReport = [];
+    let docProblems = 0;
     for (const scheme of ["light", "dark"]) {
       const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme, extraHTTPHeaders: { [PAGE_KEY_HEADER]: KEY } });
       const page = await context.newPage();
@@ -1668,6 +1837,7 @@ async function main() {
       }
       // ATTN_SCREENSHOTS_ONLY=name,name: only those screens' pictures (for a picture of another build), none of the measures after them.
       if (process.env.ATTN_SCREENSHOTS_ONLY !== undefined) {
+        if (process.env.ATTN_SCREENSHOTS_ONLY === "docs-row") await docsRowChecks(page, base, scheme);
         await context.close();
         continue;
       }
@@ -1802,10 +1972,15 @@ async function main() {
         ["attention-paused", `/attention?ask=paused-${paused}`, async (url) => asksMarks()(page, url)],
         ["attention-close", `/attention?ask=${HANDBACK_ID}-1`, async (url) => asksMarks((p) => box(p).getByRole("button", { name: "Close task" }).click())(page, url)],
         ["attention-filtered", "/attention?kind=plan", async (url) => asksMarks()(page, url)],
+        ["attention-doc", `/attention?ask=${plan}-1`, async (url) => asksMarks(readPlan)(page, url)],
+        ["attention-doc-typed", `/attention?ask=${plan}-1`, async (url) => asksMarks(async (p) => { await readPlan(p); await box(p).locator("textarea").fill("Looks right."); })(page, url)],
+        // The viewer is modal: only its own controls are reachable, hovered and walked with Tab from its first.
+        ["attention-viewer", `/attention?ask=${plan}-1`, async (url) => asksMarks(viewPlan)(page, url)],
       ]) {
         const undo = await open(base + path);
         await page.waitForTimeout(300);
-        const controls = page.locator("main section :is(a, button, textarea, input[type=radio], label.btn):visible");
+        const viewer = name.endsWith("viewer");
+        const controls = page.locator(viewer ? "dialog[open] :is(a, button):visible" : "main section :is(a, button, textarea, input[type=radio], label.btn):visible");
         for (let i = 0; i < (await controls.count()); i++) {
           if (!(await controls.nth(i).hover({ timeout: 1500 }).then(() => true, () => false))) continue;
           hovered++;
@@ -1813,11 +1988,11 @@ async function main() {
           for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme} (hover on Attention control ${i}): ${low}`);
         }
         await page.mouse.move(0, 0);
-        const first = page.getByRole("group", { name: "Kind of ask" }).getByRole("button").first();
+        const first = viewer ? page.locator("dialog[open] a, dialog[open] button").first() : page.getByRole("group", { name: "Kind of ask" }).getByRole("button").first();
         await first.focus();
         await page.keyboard.press("Shift+Tab");
         await page.keyboard.press("Tab");
-        for (let i = 0; i < 60; i++) {
+        for (let i = 0; i < (viewer ? 6 : 60); i++) {
           const seen = await page.evaluate(() => {
             const el = document.activeElement;
             if (el === null || el.closest("main section") === null) return null;
@@ -2025,6 +2200,7 @@ async function main() {
         }
       }
       await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+      await docsRowChecks(page, base, scheme);
       // A list opened from the keyboard: each choice reached with the arrows shows its focus.
       await page.goto(base + `/tasks/${plan}`);
       await page.waitForLoadState("networkidle").catch(() => {});
@@ -2065,6 +2241,8 @@ async function main() {
     console.log(`Attention's header, the count line:\n${headerReport.join("\n")}`);
     console.log(headerProblems === 0 ? "Attention's header: the count line never squeezed nor broken, at every width." : `Attention's header: ${headerProblems} problems in the count line.`);
     console.log(lineProblems === 0 ? "Attention's list: every first line whole, on one row, at every width." : `Attention's list: ${lineProblems} problems in the first lines.`);
+    console.log(`Attention's docs row:\n${docReport.join("\n")}`);
+    console.log(docProblems === 0 ? "Attention's docs row: the doc read is always in view in its row." : `Attention's docs row: ${docProblems} problems.`);
     console.log(lows.length === 0 ? "Every text meets WCAG AA contrast." : `Texts below WCAG AA contrast:\n${lows.join("\n")}`);
   } finally {
     await browser?.close();

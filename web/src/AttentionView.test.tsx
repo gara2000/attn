@@ -435,7 +435,7 @@ describe("the Attention screen", () => {
   });
   const viewer = () => document.querySelector<HTMLDialogElement>("dialog[data-viewer]")!;
 
-  it("names the task's docs under its ask, newest first, each opening in the viewer over the queue", async () => {
+  it("reads a task's docs in the pane, newest first, each opening in the viewer over the queue", async () => {
     asks = [
       ask(3, { kind: "plan", docs: [doc(11, "Plan", "## Acceptance criteria\n\n- It **works**", 10), doc(12, "Notes", "mine", 2, "developer")] }),
       ask(4),
@@ -444,15 +444,44 @@ describe("the Attention screen", () => {
     open("/attention?kind=plan");
     await waitFor(() => expect(shown()).toEqual(["3-1"]));
     const docs = pane("3-1").querySelector<HTMLElement>("[data-field=docs]")!;
-    expect(docs.querySelector("details")).toBeNull();
+    // The segments: Ask, then one per doc, newest first, the ask pressed.
+    expect([...docs.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Ask", "Notes", "Plan"]);
     expect([...docs.querySelectorAll("[data-doc]")].map((d) => d.getAttribute("data-doc"))).toEqual(["12", "11"]);
-    expect(docs.querySelector("[data-doc='12']")?.textContent).toBe("Notes you · 2 min ago");
-    expect(docs.querySelector("[data-doc='11']")?.textContent).toBe("Plan an agent · 10 min ago");
+    expect(within(docs).getByRole("button", { name: "Ask" }).getAttribute("aria-pressed")).toBe("true");
+    expect(pane("3-1").querySelector("[data-reading]")).toBeNull();
     expect(viewer().open).toBe(false);
     type("3-1", "half an answer");
 
-    fireEvent.click(within(docs).getByRole("link", { name: "Plan" }));
-    await waitFor(() => expect(address).toBe("/attention?kind=plan&ask=3-1&doc=11"));
+    // Reading a doc: in the pane, with its writer and age (what the doc's row used to name for every doc), in the address.
+    fireEvent.click(within(docs).getByRole("button", { name: "Plan" }));
+    await waitFor(() => expect(address).toBe("/attention?kind=plan&ask=3-1&read=11"));
+    const reading = pane("3-1").querySelector<HTMLElement>("[data-reading='11']")!;
+    expect(reading.querySelector("[data-field=written-by]")?.textContent).toBe("an agent");
+    expect(reading.querySelector("time")?.textContent).toBe("10 min ago");
+    expect(within(reading).getByRole("heading", { name: "Acceptance criteria" })).toBeTruthy();
+    expect(reading.querySelector("strong")?.textContent).toBe("works");
+    expect(within(docs).getByRole("button", { name: "Plan" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(docs).getByRole("button", { name: "Ask" }).getAttribute("aria-pressed")).toBe("false");
+    // The question is not shown while the doc is, the box and its draft are (the hint is the box's, unchanged).
+    expect(pane("3-1").querySelector("[data-message]")).toBeNull();
+    expect((within(box("3-1")).getByRole("textbox") as HTMLTextAreaElement).value).toBe("half an answer");
+    expect(within(box("3-1")).getByText("Answers the question above")).toBeTruthy();
+    expect(viewer().open).toBe(false);
+    // Another doc: its own writer and age.
+    fireEvent.click(within(docs).getByRole("button", { name: "Notes" }));
+    await waitFor(() => expect(address).toBe("/attention?kind=plan&ask=3-1&read=12"));
+    expect(pane("3-1").querySelector("[data-reading='12'] [data-field=written-by]")?.textContent).toBe("you");
+    expect(pane("3-1").querySelector("[data-reading='12'] time")?.textContent).toBe("2 min ago");
+    // Back to the ask.
+    fireEvent.click(within(docs).getByRole("button", { name: "Ask" }));
+    await waitFor(() => expect(address).toBe("/attention?kind=plan&ask=3-1"));
+    expect(pane("3-1").querySelector("[data-message]")).not.toBeNull();
+
+    // "Open in the viewer": the doc over the queue, `?doc=` beside `?read=`.
+    fireEvent.click(within(docs).getByRole("button", { name: "Plan" }));
+    await waitFor(() => expect(address).toBe("/attention?kind=plan&ask=3-1&read=11"));
+    fireEvent.click(within(pane("3-1")).getByRole("link", { name: "Open in the viewer" }));
+    await waitFor(() => expect(address).toBe("/attention?kind=plan&ask=3-1&read=11&doc=11"));
     expect(viewer().open).toBe(true);
     const inViewer = within(viewer());
     expect(inViewer.getByRole("heading", { level: 2, name: "Plan" }).closest("header")).not.toBeNull();
@@ -463,7 +492,7 @@ describe("the Attention screen", () => {
     expect(inViewer.getByRole("link", { name: "Edit" }).getAttribute("href")).toBe("/docs/11/edit");
     expect(inViewer.getByRole("button", { name: "Delete" })).toBeTruthy();
 
-    // ✕, Escape and a click outside each close it, back to the queue as it was.
+    // The X, Escape and a click outside each close it, back to the queue as it was (the doc still read).
     const close: (() => void)[] = [
       () => fireEvent.click(inViewer.getByRole("button", { name: "Close" })),
       () => fireEvent(viewer(), new Event("cancel", { cancelable: true })),
@@ -471,18 +500,79 @@ describe("the Attention screen", () => {
     ];
     for (const how of close) {
       if (!viewer().open) {
-        fireEvent.click(within(docs).getByRole("link", { name: "Notes" }));
+        fireEvent.click(within(pane("3-1")).getByRole("link", { name: "Open in the viewer" }));
         await waitFor(() => expect(viewer().open).toBe(true));
       }
       how();
       await waitFor(() => expect(viewer().open).toBe(false));
-      expect(address).toBe("/attention?kind=plan&ask=3-1");
+      expect(address).toBe("/attention?kind=plan&ask=3-1&read=11");
     }
     expect((within(box("3-1")).getByRole("textbox") as HTMLTextAreaElement).value).toBe("half an answer");
-    // A task without docs shows no part for them.
+    // A task without docs shows no segments.
     fireEvent.click(screen.getByRole("button", { name: "All (3)" }));
     await waitFor(() => expect(shown()).toEqual(["3-1", "4-1"]));
+    await waitFor(() => expect(address).toBe("/attention?ask=3-1"));
     expect(pane("4-1").querySelector("[data-field=docs]")).toBeNull();
+  });
+
+  it("names the doc read in the address, a paused task's too, and drops a doc that is not the picked task's", async () => {
+    asks = [ask(3, { docs: [doc(11, "Plan", "plan", 10)] }), ask(4, { docs: [doc(14, "Other", "other", 5)] }), paused(5, { docs: [doc(13, "Findings", "Found *it*", 1)] })];
+    open("/attention?ask=paused-5&read=13");
+    await waitFor(() => expect(pane("paused-5").querySelector("[data-reading='13']")).not.toBeNull());
+    expect(within(pane("paused-5")).getByRole("button", { name: "Paused" }).getAttribute("aria-pressed")).toBe("false");
+    expect(address).toBe("/attention?ask=paused-5&read=13");
+    // A pick clears the doc read.
+    fireEvent.click(item("3-1").querySelector("button")!);
+    await waitFor(() => expect(address).toBe("/attention?ask=3-1"));
+    expect(pane("3-1").querySelector("[data-reading]")).toBeNull();
+    cleanup();
+
+    // A doc of another task, or none: the ask shows and the address is made right, replacing the entry.
+    open("/attention?ask=3-1&read=14");
+    await waitFor(() => expect(address).toBe("/attention?ask=3-1"));
+    expect(pane("3-1").querySelector("[data-reading]")).toBeNull();
+    expect(pane("3-1").querySelector("[data-message]")).not.toBeNull();
+  });
+
+  it("keeps the text read in place when the queue is read again, and shows the ask, the focus on Ask, when that doc is removed", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollTo = scrolled as unknown as typeof Element.prototype.scrollTo;
+    asks = [ask(3, { kind: "plan", docs: [doc(11, "Plan", "plan", 10), doc(12, "Notes", "notes", 2)] })];
+    open("/attention?ask=3-1&read=11");
+    await waitFor(() => expect(pane("3-1").querySelector("[data-reading='11']")).not.toBeNull());
+    const calls = scrolled.mock.calls.length;
+    const text = pane("3-1").querySelector<HTMLElement>(".overflow-y-auto")!;
+    text.scrollTop = 120;
+    // The queue is read again (new objects, same ask and same doc): the text read is not sent back to its top.
+    asks = [ask(3, { kind: "plan", docs: [doc(11, "Plan", "plan, revised", 10), doc(12, "Notes", "notes", 2)] })];
+    changed();
+    await waitFor(() => expect(pane("3-1").querySelector("[data-reading='11']")?.textContent).toContain("plan, revised"));
+    expect(scrolled.mock.calls.length).toBe(calls);
+    expect(text.scrollTop).toBe(120);
+    expect(pane("3-1").querySelector("[data-reading='11']")?.textContent).toContain("plan, revised");
+    // Reading another doc does send it to its top.
+    fireEvent.click(within(pane("3-1")).getByRole("button", { name: "Notes" }));
+    await waitFor(() => expect(scrolled.mock.calls.length).toBe(calls + 1));
+    // The doc read is removed meanwhile, the focus being on its "Open in the viewer": the ask shows, the address loses `read`, the focus goes to Ask.
+    within(pane("3-1")).getByRole("link", { name: "Open in the viewer" }).focus();
+    asks = [ask(3, { kind: "plan", docs: [doc(11, "Plan", "plan", 11)] })];
+    changed();
+    await waitFor(() => expect(address).toBe("/attention?ask=3-1"));
+    expect(pane("3-1").querySelector("[data-reading]")).toBeNull();
+    expect(pane("3-1").querySelector("[data-message]")).not.toBeNull();
+    expect(document.activeElement).toBe(within(pane("3-1")).getByRole("button", { name: "Ask" }));
+    delete (Element.prototype as { scrollTo?: unknown }).scrollTo;
+  });
+
+  it("clears the doc read with a change of kind, and keeps the text read when the queue is read again", async () => {
+    asks = [ask(3, { kind: "plan", docs: [doc(11, "Plan", "plan", 10)] }), ask(4)];
+    open("/attention?ask=3-1&read=11");
+    await waitFor(() => expect(pane("3-1").querySelector("[data-reading='11']")).not.toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Question (1)" }));
+    await waitFor(() => expect(address).toBe("/attention?kind=question&ask=4-1"));
+    fireEvent.click(screen.getByRole("button", { name: "Plan (1)" }));
+    await waitFor(() => expect(address).toBe("/attention?kind=plan&ask=3-1"));
+    expect(pane("3-1").querySelector("[data-reading]")).toBeNull();
   });
 
   it("opens a doc named in the address over the queue, a paused task's too, and none that waits nowhere", async () => {
@@ -490,6 +580,8 @@ describe("the Attention screen", () => {
     open("/attention?doc=13");
     await waitFor(() => expect(viewer().open).toBe(true));
     expect(viewer().querySelector("em")?.textContent).toBe("it");
+    // The pin is written first (replacing); the viewer is closed after it, as a person's click is.
+    await waitFor(() => expect(address).toBe("/attention?doc=13&ask=3-1"));
     fireEvent.click(within(viewer()).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(address).toBe("/attention?ask=3-1"));
     expect(viewer().open).toBe(false);

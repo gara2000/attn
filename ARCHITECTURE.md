@@ -282,7 +282,7 @@ Its screens:
 - Attention (`/attention`, a two-pane inbox: every ask waiting and every paused task listed at the left, the one picked, `?ask=<label>` or `?ask=paused-<task>`, at the right with the box to answer or resume it; every entry's box stays mounted, all but the picked one's hidden, so what is typed under one is kept while another is read)
   An ask's attachments show under its question as on the task page (`attachments` of each ask in `GET /api/asks`).
   An ask passed on by a lead shows its recommendation above the question.
-  Each names its task's docs under it, opening in the same viewer as the task page's, over the queue (`GET /api/asks` gives them with their bodies).
+  The picked entry's task's docs are segments beside "Ask" in the pane, each read there with its writer and age (`?read=<doc>`), and open in the same viewer as the task page's, over the queue, from "Open in the viewer" (`GET /api/asks` gives them with their bodies).
 - Docs (`/docs?project=<name>`, a project's docs in two groups, its own (grouped by folder) and its tasks', a task doc linking to its task; a doc at `/docs/<number>`, written at `/docs/new` and `/docs/<number>/edit`)
 - Projects (`/projects`, every project, active then archived, each with its actions)
 - Status (`/status`)

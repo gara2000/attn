@@ -776,7 +776,10 @@ Picking does not add to the browser's history: Back leaves Attention, or undoes 
 When the picked entry leaves the queue (answered here or elsewhere, approved, closed), the one now at its place is picked, else the last.
 Each entry keeps its own box, so what you type, choose or attach under one ask stays while you read another.
 Below 1024 px wide the panes stack: the list, scrolling by itself, then the entry and its box.
-Under the question come the task's docs (its plan, its findings), newest first, each named with who last wrote it and when: a click opens it in the viewer over the queue, as on a task page (see Docs in the page, below), so you can read what the ask is about and answer without leaving the queue.
+When the task has docs (its plan, its findings), a row of segments under the title reads **Ask** (**Paused** for a paused task) and one segment per doc, newest first.
+A click on a doc reads it in the pane in place of the question, with who last wrote it and when (`an agent, 10 min ago`), and the box stays at the foot: you can read the plan and type the answer on one screen.
+The doc read is in the address (`/attention?ask=12-1&read=4`) and is dropped when you pick another entry or change the kind.
+**Open in the viewer** opens the same doc in the viewer over the queue, as on a task page (see Docs in the page, below).
 An empty queue says "Nothing is waiting for you."
 Above the queue, a line counts what waits (`5 waiting for you: 2 questions, 2 plans, 1 hand-back`), and four choices narrow it to one kind of ask, each with how many wait: **All 5**, **Questions 2**, **Plans 2**, **Hand-backs 1** (read out as "All (5)", "Question (2)", "Plan (2)", "Handback (1)"), so you can take the quick ones in a row (every plan approval, say).
 The queue stays oldest first, the choice is kept in the address (`/attention?kind=plan`), and a kind with nothing waiting says so ("No plan is waiting for you.").
@@ -927,11 +930,11 @@ The list follows changes by itself: a doc written by an agent or from the comman
 - A doc opens on its own page (`/docs/4`), rendered from Markdown like the task page: code blocks keep their alignment, HTML is shown as text, images from other sites do not show.
   A task doc names its task, with a link.
 - On a task page, a task's doc opens in a viewer over the page, about as wide as the reading column, the page dimmed behind it.
-  Its header stays in place while the text scrolls: the title, `doc 4 · last written by …, when`, **Edit**, **Delete** and **✕**.
-  **✕**, Escape or a click outside closes it, and the task page is where it was, scroll position included.
+  Its header stays in place while the text scrolls: the title, `doc 4 · last written by …, when`, **Edit** (with a pencil), **Delete** and an **X** named Close.
+  The **X**, Escape or a click outside closes it, and the task page is where it was, scroll position included.
   The open doc is in the address (`/tasks/12?doc=4`, beside the board's choices): the browser's Back closes it, a reload keeps it open, and the address can be pasted; a number that is not a doc of that task shows the task page alone.
   **Edit** comes back to the task page with the doc open; **Delete**, once confirmed in the header, closes the viewer.
-- On the Attention queue, a waiting task's doc opens in the same viewer over the queue (`/attention?ask=12-1&doc=4`, beside the entry picked and the chosen kind), closed the same ways; what you typed in a box stays, and **Edit** comes back to the queue with the doc open.
+- On the Attention queue, a waiting task's doc opens in the same viewer over the queue from **Open in the viewer** (`/attention?ask=12-1&read=4&doc=4`, beside the entry picked, the doc read and the chosen kind), closed the same ways; what you typed in a box stays, and **Edit** comes back to the queue with the doc open.
 - **New doc** writes a project doc: a title, the text as Markdown in a plain box, and **Preview** to see it rendered before saving (the preview is made in the page; nothing is sent).
   **Save** opens the new doc.
 - **Edit** opens the same box with the doc's title and text, a doc an agent wrote included; saving makes you its last writer.
