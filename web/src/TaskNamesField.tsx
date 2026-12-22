@@ -78,7 +78,9 @@ export function TaskNamesField(props: {
   useLayoutEffect(() => {
     const field = box.current;
     if (!listed || field === null) return;
-    const body = field.closest<HTMLElement>(".overflow-y-auto");
+    // The nearest ancestor that scrolls, found by its computed style: a class like `lg:overflow-y-auto` only applies at some widths.
+    let body: HTMLElement | null = field.parentElement;
+    while (body !== null && !/(auto|scroll)/.test(getComputedStyle(body).overflowY)) body = body.parentElement;
     const measure = () => {
       const at = field.getBoundingClientRect();
       const top = Math.max(body?.getBoundingClientRect().top ?? 0, 0);
@@ -176,7 +178,7 @@ export function TaskNamesField(props: {
           // The field keeps the focus, also while the list is scrolled.
           onMouseDown={(e) => e.preventDefault()}
           style={{ maxHeight: place.room }}
-          className={`absolute left-0 z-10 w-96 max-w-[80vw] overflow-y-auto popover py-1 text-sm text-ink ${place.above ? "bottom-full mb-1" : "top-full mt-1"}`}
+          className={`absolute left-0 z-10 w-96 max-w-full overflow-y-auto popover py-1 text-sm text-ink ${place.above ? "bottom-full mb-1" : "top-full mt-1"}`}
         >
           {options.map((t) => (
             <li
