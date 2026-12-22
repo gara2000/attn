@@ -46,6 +46,7 @@ test("settings are changed, reset and confirmed in the page at the user's and a 
   expect(sw("config", "get", "agents.max")).toBe("2 (user)\n");
 
   // A project: the user's model shows through, then one set here, then reset.
+  await page.getByRole("group", { name: "Level" }).getByRole("button", { name: "Project" }).click();
   await page.getByLabel("Project", { exact: true }).selectOption("demo");
   await expect(page.getByRole("heading", { name: "Project demo" })).toBeVisible();
   expect(page.url()).toBe(`${url}/settings?project=demo`);
@@ -61,7 +62,7 @@ test("settings are changed, reset and confirmed in the page at the user's and a 
 
   // Full permissions: the warning is asked first; cancelled, nothing is set; confirmed, it is.
   await row("permissions").getByRole("button", { name: "Change" }).click();
-  await row("permissions").getByLabel("New value of permissions").selectOption("full");
+  await row("permissions").getByLabel("New value of permissions").getByRole("button", { name: "full" }).click();
   await row("permissions").getByRole("button", { name: "Save" }).click();
   await expect(row("permissions").locator("[data-field=warning]")).toContainText("Full permissions:");
   await row("permissions").getByRole("group", { name: "Confirm permissions full" }).getByRole("button", { name: "Cancel" }).click();
@@ -74,7 +75,7 @@ test("settings are changed, reset and confirmed in the page at the user's and a 
   // A list: an entry added here, the user's shown with its origin.
   sw("config", "set", "permissions.hosts", "example.com");
   await expect(row("permissions.hosts").locator("[data-entry='example.com'] [data-field=origin]")).toHaveText("from User");
-  await row("permissions.hosts").getByRole("button", { name: "Add…" }).click();
+  await row("permissions.hosts").getByRole("button", { name: "Add", exact: true }).click();
   await row("permissions.hosts").getByLabel("Entry to add to permissions.hosts").fill("x.dev");
   await row("permissions.hosts").getByRole("button", { name: "Add", exact: true }).click();
   await expect(row("permissions.hosts").locator("[data-entry='x.dev'] [data-field=origin]")).toHaveText("set here");

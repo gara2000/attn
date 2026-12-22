@@ -182,7 +182,9 @@ describe("SettingsView", () => {
     await waitFor(() => expect(posts.at(-1)).toEqual({ path: "/api/settings", body: { key: "keep-awake", value: "off" } }));
 
     click("page.conversation-order", "Change");
-    fireEvent.change(within(setting("page.conversation-order")).getByRole("combobox"), { target: { value: "oldest" } });
+    // A choice is a segment per value (decision of #335): the one held is pressed.
+    expect(within(setting("page.conversation-order")).getByRole("button", { name: "newest" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(within(setting("page.conversation-order")).getByRole("button", { name: "oldest" }));
     click("page.conversation-order", "Save");
     await waitFor(() => expect(posts.at(-1)!.body).toEqual({ key: "page.conversation-order", value: "oldest" }));
 
@@ -219,7 +221,7 @@ describe("SettingsView", () => {
   it("asks before a value with a warning, sends nothing on cancel, and confirmed once confirmed", async () => {
     await renderView();
     click("permissions", "Change");
-    fireEvent.change(within(setting("permissions")).getByRole("combobox"), { target: { value: "full" } });
+    fireEvent.click(within(setting("permissions")).getByRole("button", { name: "full" }));
     click("permissions", "Save");
     const confirm = within(setting("permissions")).getByRole("group", { name: "Confirm permissions full" });
     expect(confirm.querySelector("[data-field=warning]")!.textContent).toBe(WARNING);
@@ -247,11 +249,13 @@ describe("SettingsView", () => {
     await renderView("/settings?project=demo");
     expect(screen.getByRole("heading", { name: "Project demo" })).toBeTruthy();
     const entries = within(setting("permissions.hosts")).getByRole("list", { name: "Entries of permissions.hosts" });
-    expect([...entries.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["x.devset hereRemove", "example.comfrom User"]);
+    expect([...entries.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["x.devset here", "example.comfrom User"]);
+    // Remove is a × named after its entry, on the entry set here only.
+    expect(within(entries).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Remove x.dev"]);
     expect(field("model", "origin")).toBe("from User");
     fireEvent.click(within(entries).getByRole("button", { name: "Remove x.dev" }));
     await waitFor(() => expect(posts).toEqual([{ path: "/api/settings/reset", body: { key: "permissions.hosts", project: "demo", entry: "x.dev" } }]));
-    click("permissions.hosts", "Add…");
+    click("permissions.hosts", "Add");
     fireEvent.change(within(setting("permissions.hosts")).getByRole("textbox", { name: "Entry to add to permissions.hosts" }), { target: { value: "y.dev" } });
     click("permissions.hosts", "Add");
     await waitFor(() => expect(posts.at(-1)).toEqual({ path: "/api/settings", body: { key: "permissions.hosts", value: "y.dev", project: "demo" } }));
@@ -318,7 +322,7 @@ describe("SettingsView", () => {
     expect(screen.queryByRole("button", { name: "Allow notifications in this browser" })).toBeNull();
   });
 
-  it("shows the notify options, edits the events as one comma-separated line, and leaves a variable's row read only", async () => {
+  it("shows the notify options, edits the events by their checkboxes, sent as one comma-separated line, and leaves a variable's row read only", async () => {
     const notify = (key: string, more: Partial<SettingRow>) => row(key, { group: "Notifications", ...more });
     answers[""] = [
       notify("notify.enabled", { kind: "onoff", value: false, shown: "off", origin: "set by ATTN_NOTIFY for this daemon", from: { kind: "variable", name: "ATTN_NOTIFY" }, readOnly: true }),
@@ -332,30 +336,103 @@ describe("SettingsView", () => {
     expect(field("notify.events", "value")).toBe("ask,failure");
     expect(field("notify.command", "value")).toBe("the system's notifier");
     click("notify.events", "Change");
-    const events = within(setting("notify.events")).getByRole("textbox", { name: "New value of notify.events" }) as HTMLInputElement;
-    expect(events.value).toBe("ask,failure");
-    fireEvent.change(events, { target: { value: "failure" } });
+    const events = within(setting("notify.events")).getByRole("group", { name: "New value of notify.events" });
+    expect(within(events).getAllByRole("checkbox").map((c) => (c as HTMLInputElement).checked)).toEqual([true, true, false]);
+    fireEvent.click(within(events).getByRole("checkbox", { name: "ask" }));
     click("notify.events", "Save");
     await waitFor(() => expect(posts).toEqual([{ path: "/api/settings", body: { key: "notify.events", value: "failure" } }]));
   });
 
   it("picks the level into the address", async () => {
     await renderView();
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "Repository" }).querySelectorAll("option")).toHaveLength(2));
-    fireEvent.change(screen.getByRole("combobox", { name: "Repository" }), { target: { value: "acme/demo" } });
+    // The level is three segments; pressing Repository picks the first repository seen, named in the select beside it.
+    await waitFor(() => expect((screen.getByRole("button", { name: "Repository" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Repository" }));
     await screen.findByRole("heading", { name: "Repository acme/demo" });
     expect(location).toBe("/settings?repo=acme%2Fdemo");
     await waitFor(() => expect(field("model", "origin")).toBe("set here"));
     click("model", "Change");
     click("model", "Save");
     await waitFor(() => expect(posts).toEqual([{ path: "/api/settings", body: { key: "model", value: "opus", repo: "acme/demo" } }]));
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "Project" }).querySelectorAll("option")).toHaveLength(3));
+    expect(screen.getByRole("combobox", { name: "Repository" })).toHaveProperty("value", "acme/demo");
+    fireEvent.click(screen.getByRole("button", { name: "Project" }));
+    await screen.findByRole("heading", { name: "Project default" });
+    expect(location).toBe("/settings?project=default");
+    expect([...screen.getByRole("combobox", { name: "Project" }).querySelectorAll("option")].map((o) => o.textContent)).toEqual(["default", "demo"]);
     fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "demo" } });
     await screen.findByRole("heading", { name: "Project demo" });
     expect(location).toBe("/settings?project=demo");
     fireEvent.click(screen.getByRole("button", { name: "User" }));
     await screen.findByRole("heading", { name: "User" });
     expect(location).toBe("/settings");
+  });
+
+  it("a level in the address but not listed shows in the select while picked", async () => {
+    answers["?project=gone"] = [row("model")];
+    answers["?repo=acme%2Fold"] = [row("model")];
+    await renderView("/settings?project=gone");
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Project" }).querySelectorAll("option")).toHaveLength(3));
+    const project = screen.getByRole("combobox", { name: "Project" }) as HTMLSelectElement;
+    expect(project.value).toBe("gone");
+    expect([...project.querySelectorAll("option")].map((o) => o.textContent)).toEqual(["gone", "default", "demo"]);
+    cleanup();
+    await renderView("/settings?repo=acme%2Fold");
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Repository" }).querySelectorAll("option")).toHaveLength(2));
+    const repo = screen.getByRole("combobox", { name: "Repository" }) as HTMLSelectElement;
+    expect(repo.value).toBe("acme/old");
+    expect([...repo.querySelectorAll("option")].map((o) => o.textContent)).toEqual(["acme/old", "acme/demo"]);
+    // Once another level is picked, the name the address gave is no longer offered.
+    fireEvent.click(screen.getByRole("button", { name: "Project" }));
+    await screen.findByRole("heading", { name: "Project default" });
+    fireEvent.click(screen.getByRole("button", { name: "Repository" }));
+    await screen.findByRole("heading", { name: "Repository acme/demo" });
+    expect([...screen.getByRole("combobox", { name: "Repository" }).querySelectorAll("option")].map((o) => o.textContent)).toEqual(["acme/demo"]);
+  });
+
+  it("the Repository segment is disabled while no repository is seen", async () => {
+    const base = fetch;
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => (path === "/api/repositories" ? Response.json([]) : base(path, init)));
+    await renderView();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Project" })).toBeTruthy());
+    const repo = screen.getByRole("button", { name: "Repository" }) as HTMLButtonElement;
+    expect(repo.disabled).toBe(true);
+    expect(repo.title).toBe("No repository seen yet: attn learns one when a task runs in it");
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.getByRole("button", { name: "User" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("the held segment has the focus when a choice is opened", async () => {
+    await renderView();
+    click("page.conversation-order", "Change");
+    await waitFor(() => expect(document.activeElement).toBe(within(setting("page.conversation-order")).getByRole("button", { name: "newest" })));
+    // The other kinds: the field of a text or a number, the switch of on/off.
+    click("model", "Change");
+    await waitFor(() => expect(document.activeElement).toBe(within(setting("model")).getByRole("textbox", { name: "New value of model" })));
+    click("keep-awake", "Change");
+    await waitFor(() => expect(document.activeElement).toBe(within(setting("keep-awake")).getByRole("switch")));
+  });
+
+  it("gives the focus back to the row's Change after Cancel and after Save, and to the warning's Cancel then the held segment", async () => {
+    await renderView();
+    const change = (key: string) => within(setting(key)).getByRole("button", { name: "Change" });
+    click("model", "Change");
+    click("model", "Cancel");
+    await waitFor(() => expect(document.activeElement).toBe(change("model")));
+    click("model", "Change");
+    click("model", "Save");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    await waitFor(() => expect(document.activeElement).toBe(change("model")));
+    // The warning asks with the focus on its Cancel, which comes first; cancelled, the focus is on the held segment again.
+    click("permissions", "Change");
+    fireEvent.click(within(setting("permissions")).getByRole("button", { name: "full" }));
+    click("permissions", "Save");
+    const confirm = within(setting("permissions")).getByRole("group", { name: "Confirm permissions full" });
+    expect(within(confirm).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel", "Yes, set permissions to full"]);
+    await waitFor(() => expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: "Cancel" })));
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(document.activeElement).toBe(within(setting("permissions")).getByRole("button", { name: "full" })));
+    click("permissions", "Cancel");
+    await waitFor(() => expect(document.activeElement).toBe(change("permissions")));
   });
 
   it("says when the level does not exist", async () => {

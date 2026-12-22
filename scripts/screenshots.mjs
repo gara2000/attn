@@ -192,6 +192,8 @@ const DOC = [
 // Measures taken beyond the pictures, which later screens reuse. A screen whose name starts with one of MEASURED has each control of its
 // `main` hovered and then focused with the keyboard's ring, and each state's texts, field values and focus ring measured.
 const MEASURED = ["projects"];
+// The Settings screens measured the same way: the full pages and the editors, not the same page again at another width.
+const SETTINGS_MEASURED = ["settings", "settings-project", "settings-repo", "settings-choice", "settings-multi", "settings-onoff", "settings-warn", "settings-refused", "settings-list-add"];
 const lows = [];
 const problems = [];
 let measured = 0;
@@ -335,6 +337,254 @@ async function projectsChecks(page, base, scheme) {
   await expect("after Escape in the menu", "Menu of website");
 }
 
+/**
+ * What the Settings screen must hold (checked in both schemes): no sideways scroll at each width with the sidebar open and collapsed, nothing poking out of
+ * its panels, the pinned bar's line from the sidebar to the window's edge, a panel's rows stacked when narrow, no jump of the page under the pinned bar at
+ * 900, 600 and 400 high (each action twice, by `window.scrollY`), and the focus after each editor closes.
+ */
+/** What the rows of "This browser" must hold: a label on one line and never over its value, a button's words on one line. */
+const browserRows = (page) =>
+  page.evaluate(() => {
+    const out = [];
+    // The lines an element's text runs over (its text alone: an icon beside the words is not a line).
+    const lines = (el) => {
+      const tops = new Set();
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const r of range.getClientRects()) if (r.width > 0) tops.add(Math.round(r.top / 4));
+      }
+      return tops.size;
+    };
+    const rows = document.querySelectorAll("main ul[aria-label='This browser'] > li");
+    if (rows.length !== 3) out.push(`${rows.length} rows, not 3`);
+    for (const li of rows) {
+      const label = li.querySelector("p");
+      const name = label.textContent.trim();
+      if (lines(label) > 1) out.push(`the label "${name}" is broken over ${lines(label)} lines`);
+      const words = document.createRange();
+      words.selectNodeContents(label);
+      const a = words.getBoundingClientRect();
+      for (const el of li.querySelectorAll(":scope > :not(p), :scope > :not(p) *")) {
+        const b = el.getBoundingClientRect();
+        if (b.width > 0 && a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) {
+          out.push(`the label "${name}" overlaps "${el.textContent.trim().slice(0, 30)}"`);
+          break;
+        }
+      }
+      for (const button of li.querySelectorAll("button")) if (lines(button) > 1) out.push(`the button "${button.textContent.trim()}" wraps over ${lines(button)} lines`);
+    }
+    return out;
+  });
+async function settingsChecks(page, base, scheme) {
+  const tag = `settings-${scheme}`;
+  const ready = (path) => page.goto(base + path).then(() => page.locator("[data-setting=model]").waitFor());
+  for (const width of [700, 820, 900, 1024, 1440, 1680]) {
+    for (const collapsed of [false, true]) {
+      for (const path of ["/settings", "/settings?project=attn"]) {
+        await page.setViewportSize({ width, height: HEIGHT });
+        await ready(path);
+        if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
+        await page.waitForTimeout(250);
+        const r = await page.evaluate(() => {
+          const out = [];
+          const doc = document.documentElement;
+          if (doc.scrollWidth > doc.clientWidth) out.push(`page scrolls sideways (${doc.scrollWidth} > ${doc.clientWidth})`);
+          const panels = document.querySelectorAll("main .card, main ul[aria-label='This browser']");
+          if (panels.length === 0) out.push("no panel found to check");
+          for (const panel of panels) {
+            const box = panel.getBoundingClientRect();
+            for (const el of panel.querySelectorAll("*")) {
+              const b = el.getBoundingClientRect();
+              if (b.width > 0 && (b.right > box.right + 1 || b.left < box.left - 1)) out.push(`<${el.tagName.toLowerCase()}> "${el.textContent.trim().slice(0, 20)}" pokes out of its panel`);
+            }
+          }
+          // The pinned bar's line runs from the sidebar to the window's edge.
+          const bar = document.querySelector("main .sticky").getBoundingClientRect();
+          const main = document.querySelector("main").getBoundingClientRect();
+          if (Math.abs(bar.left - main.left) > 1 || Math.abs(bar.right - doc.clientWidth) > 1) out.push(`the bar runs ${Math.round(bar.left)}..${Math.round(bar.right)}, not ${Math.round(main.left)}..${doc.clientWidth}`);
+          // Under 48 rem a row puts its key across, its value under it; from 48 rem, beside it.
+          const row = document.querySelector("[data-setting=model]");
+          const key = row.querySelector("p").getBoundingClientRect();
+          const value = row.querySelector("[data-field=value]").getBoundingClientRect();
+          const stacked = value.top >= key.bottom - 1;
+          if (stacked !== row.parentElement.getBoundingClientRect().width < 48 * 16) out.push(`a row is ${stacked ? "" : "not "}stacked in a panel ${Math.round(row.parentElement.getBoundingClientRect().width)} px wide`);
+          return out.slice(0, 5);
+        });
+        for (const m of r) problems.push(`${tag} ${width}${collapsed ? " collapsed" : ""} ${path}: ${m}`);
+        if (collapsed) await page.getByRole("button", { name: "Expand the sidebar" }).click();
+      }
+    }
+  }
+  // The rows of "This browser" in each state of the browser's permission (not asked has the widest button), at each width, the sidebar open and collapsed.
+  for (const state of ["blocked", "allowed", "not asked"]) {
+    const p = await page.context().newPage();
+    if (state !== "blocked")
+      await p.addInitScript((s) => Object.defineProperty(window.Notification, "permission", { get: () => s }), state === "allowed" ? "granted" : "default");
+    for (const width of [700, 820, 900, 1024, 1440]) {
+      for (const collapsed of [false, true]) {
+        await p.setViewportSize({ width, height: HEIGHT });
+        await p.goto(base + "/settings");
+        await p.getByTestId("notify-browser").waitFor();
+        if (collapsed) await p.getByRole("button", { name: "Collapse the sidebar" }).click();
+        await p.waitForTimeout(200);
+        const shown = await p.getByTestId("notify-browser").locator("[data-field=permission]").textContent();
+        if (shown !== state) problems.push(`${tag} This browser: the permission shows "${shown}", wanted "${state}"`);
+        for (const m of await browserRows(p)) problems.push(`${tag} ${width}${collapsed ? " collapsed" : ""} This browser (${state}): ${m}`);
+        if (collapsed) await p.getByRole("button", { name: "Expand the sidebar" }).click();
+      }
+    }
+    await p.close();
+  }
+  // Long names in the bar's select (a repository of 63 characters, a project of 32), answered by the browser: the page never scrolls sideways.
+  const longRepo = "acme-corporation-platform/customer-billing-and-invoicing-service";
+  const longProject = "quarterly-infrastructure-reviews";
+  await page.route((u) => u.pathname === "/api/repositories", async (route) => route.fulfill({ json: [...(await (await route.fetch()).json()), longRepo] }));
+  await page.route((u) => u.pathname === "/api/projects", async (route) => {
+    const r = await route.fetch();
+    const j = await r.json();
+    await route.fulfill({ response: r, json: [...j, { ...j[0], name: longProject, isDefault: false }] });
+  });
+  for (const width of [700, 820, 900]) {
+    for (const collapsed of [false, true]) {
+      for (const path of [`/settings?repo=${encodeURIComponent(longRepo)}`, `/settings?project=${longProject}`]) {
+        await page.setViewportSize({ width, height: HEIGHT });
+        await page.goto(base + path);
+        await page.locator("main select").waitFor();
+        if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
+        await page.waitForTimeout(250);
+        const wide = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+        if (wide[0] > wide[1]) problems.push(`${tag} ${width}${collapsed ? " collapsed" : ""} ${path}: a long name scrolls the page sideways (${wide[0]} > ${wide[1]})`);
+        if (collapsed) await page.getByRole("button", { name: "Expand the sidebar" }).click();
+      }
+    }
+  }
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  // The pinned bar does not make the page jump: each action twice, with the row just under the bar and with the row at the window's bottom. An editor opened
+  // at the bottom scrolls the page only as far as it needs to be whole in view (its bottom then at the window's), and Cancel or Save moves nothing.
+  for (const height of [900, 600, 400]) {
+    await page.setViewportSize({ width: WIDTH, height });
+    await ready("/settings");
+    const steps = [
+      ["Change of model", "model", "Change"],
+      ["Cancel", "model", "Cancel"],
+      ["Change of notify.events", "notify.events", "Change"],
+      ["Cancel", "notify.events", "Cancel"],
+      ["Change of plan.approval", "plan.approval", "Change"],
+      ["Save", "plan.approval", "Save"],
+    ];
+    for (const place of ["under the bar", "at the bottom"]) {
+      for (const round of [1, 2]) {
+        for (const [what, key, button] of steps) {
+          const row = page.locator(`[data-setting="${key}"]`);
+          if (button === "Change") {
+            await row.evaluate((el, bottom) => {
+              const r = el.getBoundingClientRect();
+              const bar = document.querySelector("main .sticky").getBoundingClientRect().height;
+              window.scrollTo(0, window.scrollY + (bottom ? r.bottom - window.innerHeight : r.top - bar - 8));
+            }, place === "at the bottom");
+            await page.waitForTimeout(150);
+          }
+          const before = await page.evaluate(() => window.scrollY);
+          await row.getByRole("button", { name: button, exact: true }).click();
+          await page.waitForTimeout(400);
+          const after = await page.evaluate(() => window.scrollY);
+          const where = `${tag} ${height} high, the row ${place}: ${what} (round ${round})`;
+          if (button === "Change") {
+            const box = await row.locator("form").evaluate((f) => {
+              const r = f.getBoundingClientRect();
+              return { top: r.top, bottom: r.bottom, bar: document.querySelector("main .sticky").getBoundingClientRect().bottom, height: window.innerHeight };
+            });
+            if (box.top < box.bar - 1 || box.bottom > box.height + 1) problems.push(`${where} leaves the editor out of view (${Math.round(box.top)}..${Math.round(box.bottom)})`);
+            if (after - before > 1 && Math.abs(box.bottom - box.height) > 2) problems.push(`${where} scrolled the page ${after - before} px, more than the editor needs (its bottom at ${Math.round(box.bottom)} of ${box.height})`);
+            if (before - after > 1) problems.push(`${where} scrolled the page up ${before - after} px`);
+            console.log(`  ${where}: scrolled ${after - before} px`);
+          } else if (Math.abs(after - before) > 1) problems.push(`${where} moved the page from ${before} to ${after}`);
+        }
+      }
+    }
+  }
+  // The keyboard, with where the focus is after each editor closes, read from document.activeElement.
+  await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+  await ready("/settings");
+  const expect = async (what, wanted) => {
+    const got = await active(page);
+    console.log(`  focus ${what}: ${got}`);
+    if (got !== wanted) problems.push(`${tag}: focus ${what} is "${got}", wanted "${wanted}"`);
+  };
+  const row = (key) => page.locator(`[data-setting="${key}"]`);
+  await page.getByRole("group", { name: "Level" }).getByRole("button", { name: "User" }).focus();
+  const order = [];
+  for (let i = 0; i < 4; i++) {
+    order.push(await active(page));
+    await page.keyboard.press("Tab");
+  }
+  console.log(`  Tab from User: ${order.join(" | ")}`);
+  if (order.join("|") !== "User|Repository|Project|Change") problems.push(`${tag}: Tab from User goes ${order.join(" | ")}`);
+  // A control the keyboard reaches while it is under the bar is brought just below it.
+  await row("agents.max").evaluate((el) => window.scrollTo(0, window.scrollY + el.getBoundingClientRect().top - 60));
+  await page.locator("[data-setting='usage.hold-at']").getByRole("button", { name: "Change" }).focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Shift+Tab");
+  await page.waitForTimeout(300);
+  const hidden = await page.evaluate(() => {
+    const r = document.activeElement.getBoundingClientRect();
+    return { name: document.activeElement.textContent.trim(), top: Math.round(r.top), bar: Math.round(document.querySelector("main .sticky").getBoundingClientRect().bottom) };
+  });
+  console.log(`  Shift+Tab under the bar: ${hidden.name} at ${hidden.top}, the bar ending at ${hidden.bar}`);
+  if (hidden.top < hidden.bar) problems.push(`${tag}: a control reached by the keyboard stays under the pinned bar (${JSON.stringify(hidden)})`);
+  await row("model").getByRole("button", { name: "Change" }).focus();
+  await page.keyboard.press("Enter");
+  await expect("after Change of model", "New value of model");
+  await page.keyboard.press("Tab");
+  await expect("by Tab", "Cancel");
+  await page.keyboard.press("Enter");
+  await expect("after Cancel", "Change");
+  await row("agents.max").getByRole("button", { name: "Change" }).focus();
+  await page.keyboard.press("Enter");
+  await expect("after Change of agents.max", "New value of agents.max");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(400);
+  await expect("after Save by Enter", "Change");
+  await row("plan.approval").getByRole("button", { name: "Change" }).focus();
+  await page.keyboard.press("Enter");
+  await expect("after Change of plan.approval", "when-needed");
+  await row("notify.events").getByRole("button", { name: "Change" }).focus();
+  await page.keyboard.press("Enter");
+  await expect("after Change of notify.events", "ask");
+  await row("review.comments").getByRole("button", { name: "Change" }).focus();
+  await page.keyboard.press("Enter");
+  await expect("after Change of review.comments", "New value of review.comments");
+  await row("permissions").getByRole("button", { name: "Change" }).focus();
+  await page.keyboard.press("Enter");
+  await expect("after Change of permissions", "confined");
+  await row("permissions").getByRole("button", { name: "full" }).focus();
+  await page.keyboard.press("Enter");
+  await row("permissions").getByRole("button", { name: "Save" }).focus();
+  await page.keyboard.press("Enter");
+  await expect("after Save of full", "Cancel");
+  await page.keyboard.press("Enter");
+  await expect("after the warning's Cancel", "full");
+  await row("permissions").getByRole("button", { name: "Cancel" }).focus();
+  await page.keyboard.press("Enter");
+  await expect("after the editor's Cancel", "Change");
+  await ready("/settings?project=attn");
+  await row("permissions.hosts").getByRole("button", { name: "Add" }).focus();
+  await page.keyboard.press("Enter");
+  await expect("after Add", "Entry to add to permissions.hosts");
+  await page.keyboard.type("files.pythonhosted.org");
+  await page.keyboard.press("Enter");
+  await page.locator("[data-entry='files.pythonhosted.org']").waitFor();
+  await page.waitForTimeout(300);
+  await expect("after Add by Enter", "Add");
+  await page.getByRole("button", { name: "Remove files.pythonhosted.org" }).focus();
+  await page.keyboard.press("Enter");
+  await page.locator("[data-entry='files.pythonhosted.org']").waitFor({ state: "detached" });
+  await page.waitForTimeout(300);
+  await expect("after Remove", "Add");
+}
+
 async function main() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "attn-screenshots-")));
   const work = join(home, "work");
@@ -353,6 +603,8 @@ async function main() {
     ATTN_GH_BIN: join(ROOT, "test", "fixtures", "fake-gh.mjs"),
     ATTN_NOTIFY: "off",
     ATTN_KEEP_AWAKE: "off",
+    // The sample's checkout has a GitHub remote, so that the repository acme/attn is seen; a fetch from it fails at once instead of reaching the network.
+    GIT_ALLOW_PROTOCOL: "file",
     FAKE_AGENT_RECORD: join(home, "agent-record.jsonl"),
     FAKE_AGENT_RUNS: JSON.stringify(RUNS),
   });
@@ -376,6 +628,8 @@ async function main() {
       await until(`task ${id} to settle`, async () => settled(await state(id)));
     };
 
+    // Before the runs: the repository acme/attn is seen when a task runs in it, for the Settings screen's Repository level.
+    git("remote", "add", "origin", "https://github.com/acme/attn.git");
     cli("project", "add", "attn");
     cli("project", "add", "website");
     // Projects: active and archived, one of each with a long name; docs-site has an open task, so its archiving is refused.
@@ -625,6 +879,69 @@ async function main() {
       }
       await page.waitForTimeout(200);
     };
+    // Settings at the user's level and two projects', one of each kind, lists with entries, for the Settings screens.
+    for (const a of [
+      ["model", "opus"], ["agents.max", "6"], ["notify.events", "ask,failure,hold"], ["plan.approval", "when-needed"],
+      ["permissions.hosts", "registry.npmjs.org"], ["permissions.hosts", "api.github.com"], ["permissions.read", "~/work/shared"],
+      ["model", "sonnet", "--project", "attn"], ["permissions.hosts", "pypi.org", "--project", "attn"], ["project.dir", work, "--project", "attn"],
+      ["lead.conversation-limit", "150000", "--project", "attn"], ["model", "haiku", "--project", "website"],
+    ]) cli("config", "set", ...a);
+    // A row's editor opened by its Change (or Add), then `act` inside the row.
+    const editor = (key, act, at) => async (page) => {
+      const row = page.locator(`[data-setting="${key}"]`);
+      if (at !== undefined) await row.scrollIntoViewIfNeeded();
+      await row.getByRole("button", { name: /^(Change|Add)$/ }).click();
+      await act?.(row, page);
+      await page.waitForTimeout(250);
+    };
+    const settingScreens = [
+      ["settings", "/settings"],
+      ["settings-project", "/settings?project=attn"],
+      ["settings-repo", "/settings?repo=acme%2Fattn"],
+      ["settings-choice", "/settings", editor("plan.approval"), "window"],
+      ["settings-multi", "/settings", editor("notify.events"), "window"],
+      ["settings-onoff", "/settings", editor("review.comments"), "window"],
+      ["settings-warn", "/settings", editor("permissions", async (row) => {
+        await row.getByRole("button", { name: "full" }).click();
+        await row.getByRole("button", { name: "Save" }).click();
+      }), "window"],
+      ["settings-refused", "/settings", editor("agents.max", async (row) => {
+        await row.getByLabel("New value of agents.max").fill("5000");
+        await row.getByRole("button", { name: "Save" }).click();
+        await row.getByRole("alert").waitFor();
+      }), "window"],
+      ["settings-list-add", "/settings?project=attn", editor("permissions.hosts", async (row) => {
+        await row.getByLabel("Entry to add to permissions.hosts").fill("files.pythonhosted.org");
+      }), "window"],
+      // Taken the size of the window: the bar stays pinned at the top of what is seen, the rows passing under it.
+      ["settings-scrolled", "/settings", async (page) => {
+        await page.evaluate(() => window.scrollTo(0, 700));
+        await page.waitForTimeout(300);
+      }, "window"],
+      ["settings-1680-scrolled", "/settings", async (page) => {
+        await page.evaluate(() => window.scrollTo(0, 700));
+        await page.waitForTimeout(300);
+      }, "window", 1680],
+      ["settings-focus", "/settings", async (page) => {
+        await page.getByRole("group", { name: "Level" }).getByRole("button", { name: "Project" }).evaluate((el) => el.focus({ focusVisible: true }));
+      }, "window"],
+      // The rows of "This browser", brought into view, at the widths where a panel is under 48 rem.
+      ...[700, 820, 1024].map((width) => [`settings-browser-${width}`, "/settings", async (page) => {
+        await page.getByRole("list", { name: "This browser" }).evaluate((el) => window.scrollTo(0, window.scrollY + el.getBoundingClientRect().top - 260));
+        await page.waitForTimeout(300);
+      }, "window", width]),
+      // An editor opened on the last row the window shows, 600 high: the page moves only as far as the editor needs to be whole in view.
+      ["settings-editor-bottom-600", "/settings", async (page) => {
+        await page.setViewportSize({ width: WIDTH, height: 600 });
+        const row = page.locator('[data-setting="notify.events"]');
+        await row.evaluate((el) => window.scrollTo(0, window.scrollY + el.getBoundingClientRect().bottom - window.innerHeight));
+        await page.waitForTimeout(200);
+        await row.getByRole("button", { name: "Change" }).click();
+        await page.waitForTimeout(400);
+      }, "window"],
+      ["settings-1024", "/settings", undefined, undefined, 1024],
+      ["settings-820", "/settings", undefined, undefined, 820],
+    ];
     const projectScreens = [
       ["projects", "/projects"],
       ["projects-menu", "/projects", menuOf("website"), "window"],
@@ -1257,7 +1574,7 @@ async function main() {
       ["types", "/types"],
       ["type", "/types/reviewer"],
       ["type-new", "/types/new"],
-      ["settings", "/settings"],
+      ...settingScreens,
       ["not-found", "/no-such-page"],
       // New task opened by a click, a little typed in it: the dialog, the project preset, the Create button still disabled for lack of a type.
       ["board-new-task", "/", async (page) => {
@@ -1325,9 +1642,9 @@ async function main() {
         if (act !== undefined) await page.waitForTimeout(250);
         await page.screenshot({ path: join(OUT, `${name}-${scheme}.png`), fullPage: size !== "window" });
         if (size === "tall") await page.setViewportSize({ width: width ?? WIDTH, height: HEIGHT });
-        const measures = MEASURED.some((prefix) => name.startsWith(prefix));
+        const measures = MEASURED.some((prefix) => name.startsWith(prefix)) || SETTINGS_MEASURED.includes(name);
         for (const low of await page.evaluate(lowContrast, { fields: measures })) lows.push(`${name}-${scheme}: ${low}`);
-        if (MEASURED.some((prefix) => name.startsWith(prefix))) await measureHoverAndFocus(page, name, scheme);
+        if (measures) await measureHoverAndFocus(page, name, scheme);
         await countFields(page);
         await undo?.(page);
       }
@@ -1339,6 +1656,7 @@ async function main() {
       }
       await page.setViewportSize({ width: WIDTH, height: HEIGHT });
       await projectsChecks(page, base, scheme);
+      await settingsChecks(page, base, scheme);
       // The contrast above is measured at rest: the filled buttons (primary, danger) are measured again under the pointer.
       for (const [name, path, open] of [
         ["attention", "/attention", async () => box(page).locator("textarea").fill("Yes.")],
@@ -1722,8 +2040,9 @@ async function main() {
       for (const low of await lockedPage.evaluate(lowContrast)) lows.push(`locked-${scheme}: ${low}`);
       await locked.close();
     }
-    console.log(`${measured} hover and focus states measured on the screens of ${MEASURED.join(", ")}; ${fieldsMeasured} field values and placeholders.`);
-    console.log(problems.length === 0 ? "Projects: no sideways scroll, nothing out of its card, menus inside the content, refusals moving nothing, focus where it should be." : `Projects problems:\n${problems.join("\n")}`);
+    console.log(`${measured} hover and focus states measured on the screens of ${MEASURED.join(", ")} and ${SETTINGS_MEASURED.join(", ")}; ${fieldsMeasured} field values and placeholders.`);
+    console.log(problems.length === 0 ? "Projects: no sideways scroll, nothing out of its card, menus inside the content, refusals moving nothing, focus where it should be." : `Projects and Settings problems:\n${problems.join("\n")}`);
+    if (problems.length === 0) console.log("Settings: no sideways scroll, nothing out of its panel, the bar's line across, rows stacked when narrow, no jump under the pinned bar, focus where it should be.");
     console.log(`Pictures of ${screens.length + 1} screens, light and dark, in ${OUT}`);
     console.log(`${hovered} filled buttons, Task page and Attention controls measured under the pointer; ${focused} Task page and Attention controls reached with Tab.`);
     console.log(unfocused.length === 0 ? "Every Task page and Attention control shows its keyboard focus." : `Controls without a visible focus:\n${unfocused.join("\n")}`);
