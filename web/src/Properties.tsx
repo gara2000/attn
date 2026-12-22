@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, ChevronDown, Copy, Pencil, type LucideIcon } from "lucide-react";
 import { bringIntoView, InView, useDismiss } from "./TaskActions.js";
 
@@ -27,8 +27,19 @@ export type Fact = {
  * A value that is a list opens on a click; a ✎ opens its form under its row.
  */
 export function Properties({ first, rest }: { first: Fact[]; rest: Fact[] }) {
+  // The ✎ of each row, and the row whose form was open: when the form closes, its ✎ takes the focus back.
+  const pencils = useRef<Record<string, HTMLButtonElement | null>>({});
+  const formOf = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const name = formOf.current;
+    if (name !== undefined && [...first, ...rest].some((f) => f.name === name && f.editor === undefined)) {
+      pencils.current[name]?.focus();
+      formOf.current = undefined;
+    }
+  });
   const row = (fact: Fact, hairline: boolean) => {
     const { name, icon: Icon, value, path, copy, edit, editor, choices, current, pick, busy } = fact;
+    if (editor !== undefined) formOf.current = name;
     return (
       <div key={name} className={`group/prop ${hairline ? "mt-1.5 border-t border-line pt-1.5" : ""}`}>
         <div className="grid min-h-8 grid-cols-[7rem_minmax(0,1fr)] items-center gap-x-2 rounded-(--radius-control) px-2 hover:bg-sunken">
@@ -51,6 +62,7 @@ export function Properties({ first, rest }: { first: Fact[]; rest: Fact[] }) {
             {edit !== undefined && editor === undefined && (
               <button
                 type="button"
+                ref={(el) => void (pencils.current[name] = el)}
                 aria-label={`Change the ${name.toLowerCase()}`}
                 title={`Change the ${name.toLowerCase()}`}
                 className="ml-auto grid size-6 shrink-0 place-items-center rounded-(--radius-control) text-ink-muted hover:bg-surface hover:text-ink-strong"
