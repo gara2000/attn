@@ -189,9 +189,73 @@ const DOC = [
   "Read [the architecture](https://example.invalid) first; run `npm run verify` before review.",
 ].join("\n");
 
+// The Docs screens: a title that wraps in the doc's bar and is cut in the tree, and a doc long enough to scroll.
+// A title of 200 characters with no space: it can break only anywhere.
+const LONG_WORD = "Measurements-of-the-confinement-profile-on-every-platform-the-daemon-supports-with-the-reason-for-each-path-it-opens-and-the-hosts-it-reaches-and-the-servers-it-starts-and-what-each-costs-at-start-up";
+const LONG_TITLE = "The confinement profile, measured on every platform the daemon supports, with the reason for each path it opens";
+
+const LONG_ADR = [
+  "# 0005 Web page stack",
+  "",
+  "Status: accepted, 2026-11-02. Supersedes nothing; amended by 0011 (the page key).",
+  "",
+  "## Context",
+  "",
+  "The daemon serves a page on the developer's machine. It shows the tasks, the asks and the docs, and lets the developer answer, approve and edit. It is used daily, for hours, beside a terminal and an editor. ".repeat(2),
+  "",
+  "Three constraints shaped the choice:",
+  "",
+  "1. Nothing is loaded from another host: the content security policy allows scripts and images from the page's own address only.",
+  "2. The page follows the store without a reload: the daemon sends a `changed` event and the page reads again.",
+  "3. One developer reads every line of it: the fewer moving parts, the better.",
+  "",
+  "## Decision",
+  "",
+  "- **React** for the components, with **React Router** for the addresses and **TanStack Query** for what is read from the daemon.",
+  "- **Tailwind 4** through `@tailwindcss/vite`, the theme as variables in `web/src/index.css`.",
+  "- Built by Vite into `dist/web`, served by the daemon from there.",
+  "",
+  "| Concern | Chosen | Rejected |",
+  "| --- | --- | --- |",
+  "| Components | React | Preact, Svelte |",
+  "| Data | TanStack Query | Redux, SWR |",
+  "| Styles | Tailwind | CSS modules, a component library |",
+  "",
+  "```",
+  "browser ──▶ /api/* (key) ──▶ daemon ──▶ store",
+  "   ▲                                  │",
+  "   └──────────── /api/events ◀────────┘",
+  "```",
+  "",
+  "## Consequences",
+  "",
+  "Every screen is a component in `web/src`, tested with jsdom beside it, and the flows run in Chromium through Playwright. A change of look is a change of `index.css` and of the screens' classes, never of the daemon. ".repeat(3),
+  "",
+  "### What it costs",
+  "",
+  "- A build step before the page can be served.",
+  "- Two typecheck configurations, one for `src/`, one for `web/`.",
+  "",
+  "### What it rules out",
+  "",
+  "> A second styling or state library, a component library, a font or an icon from a CDN.",
+  "",
+  "## Alternatives considered",
+  "",
+  "Server-rendered HTML from the daemon was the cheapest start, but every screen that follows the store would need its own refresh logic. A static page with plain scripts was rejected for the same reason. ".repeat(2),
+  "",
+  "## Notes",
+  "",
+  "- [x] The content security policy written and tested.",
+  "- [x] The page key checked on every `/api` route.",
+  "- [ ] The page's own fonts subset to Latin.",
+].join("\n");
+
 // Measures taken beyond the pictures, which later screens reuse. A screen whose name starts with one of MEASURED has each control of its
 // `main` hovered and then focused with the keyboard's ring, and each state's texts, field values and focus ring measured.
 const MEASURED = ["projects", "status"];
+// The Docs screens measured the same way: the tree, the list, a doc, a task's doc, Delete's popover open.
+const DOCS_MEASURED = ["docs", "docs-empty", "doc-long", "doc-task", "doc-delete", "doc-missing", "doc-narrow"];
 // The Settings screens measured the same way: the full pages and the editors, not the same page again at another width.
 const SETTINGS_MEASURED = ["settings", "settings-project", "settings-repo", "settings-choice", "settings-multi", "settings-onoff", "settings-warn", "settings-refused", "settings-list-add"];
 const lows = [];
@@ -851,13 +915,59 @@ async function main() {
     writeFileSync(docFile, DOC);
     cli("doc", "add", "--title", "Brief", "--project", "attn", "--folder", "design", "--file", docFile);
     cli("doc", "add", "--title", "Plan", "--task", String(plan), "--file", docFile);
-    const docId = Number(/(\d+)/.exec(cli("doc", "list", "--project", "attn"))[1]);
+    // Docs (the explorer): docs in folders, task docs, a long doc, a long title; website has none.
+    const SAMPLE = [
+      ["Glossary", null, null, "# Glossary\n\n- **Ask**: a question an agent puts to the developer.\n- **Slice**: a task a lead created."],
+      ["House rules", null, null, DOC],
+      ["0005 Web page stack", "adr", null, LONG_ADR],
+      ["0009 Approving pull requests", "adr", null, DOC],
+      ["0013 Confinement", "adr", null, DOC],
+      ["Theme tokens", "design", null, DOC],
+      ["Next stages", "roadmap", null, DOC],
+      [LONG_TITLE, "design", null, DOC],
+      [LONG_WORD, "design", null, DOC],
+      ["Findings", null, question, DOC],
+      ["Decision", null, paused, DOC],
+      ["Prototype", null, paused, DOC],
+    ];
+    for (const [title, folder, task, body] of SAMPLE) {
+      writeFileSync(docFile, body);
+      cli("doc", "add", "--title", title, ...(task === null ? ["--project", "attn"] : ["--task", String(task)]), ...(folder === null ? [] : ["--folder", folder]), "--file", docFile);
+    }
+    const docList = await api("/api/projects/attn/docs");
+    const docNumber = (title) => docList.find((d) => d.title === title).id;
+    const docId = docNumber("0005 Web page stack");
+    const taskDocId = docNumber("Plan");
 
     // A screen's action runs after it loads, before its picture, and may give back what undoes it.
     const collapse = async (page) => {
       await page.getByRole("button", { name: "Collapse the sidebar" }).click();
       await page.waitForTimeout(200);
       return (after) => after.getByRole("button", { name: "Expand the sidebar" }).click();
+    };
+    // The Docs screens' actions: a control pointed at, the keyboard's ring on a control (reached by Shift+Tab then Tab, so that it shows
+    // as the keyboard draws it), and the window at another width for the picture, put back after it.
+    const hover = (selector) => async (page) => {
+      await page.locator(selector).first().hover();
+      await page.waitForTimeout(200);
+    };
+    const tabTo = (locate) => async (page) => {
+      await locate(page).focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await page.waitForTimeout(200);
+    };
+    const width = (w) => async (page) => {
+      await page.setViewportSize({ width: w, height: HEIGHT });
+      await page.reload();
+      await page.waitForLoadState("networkidle").catch(() => {});
+      await page.waitForTimeout(400);
+      return (after) => after.setViewportSize({ width: WIDTH, height: HEIGHT });
+    };
+    const narrow = width(960);
+    const pressDelete = async (page) => {
+      await page.locator("article header").getByRole("button", { name: "Delete", exact: true }).click();
+      await page.waitForTimeout(200);
     };
     // Pictures only: every mark a card can carry, the sample data lacking most (a hold, a lead and its slices, a task with its lead,
     // full permissions, approvals in the merge queue, a dependency on a dropped task, a triage task seen again, a folder, models),
@@ -1753,9 +1863,56 @@ async function main() {
       })],
       // Attention with an option chosen under the plan: Send takes over from Accept all recommended.
       ["attention-chosen", "/attention", (p) => box(p).getByText("Roomy").click()],
-      ["docs", "/docs"],
-      ["doc", `/docs/${docId}`],
-      ["doc-new", "/docs/new"],
+      // Docs: the tree beside every Docs screen (ages and writers dressed in the browser, `dressDocs`).
+      ["docs", "/docs?project=attn"],
+      ["docs-empty", "/docs?project=website"],
+      ["doc-long", `/docs/${docId}`, undefined, "window"],
+      ["doc-long-full", `/docs/${docId}`],
+      ["doc-long-scrolled", `/docs/${docId}`, async (page) => { await page.evaluate(() => window.scrollTo(0, 1200)); await page.waitForTimeout(300); }, "window"],
+      ["doc-task", `/docs/${taskDocId}`, undefined, "window"],
+      ["doc-missing", "/docs/999", undefined, "window"],
+      ["doc-long-title", `/docs/${docNumber(LONG_TITLE)}`, undefined, "window"],
+      ["doc-edit", `/docs/${docNumber("Theme tokens")}/edit`, undefined, "window"],
+      ["doc-new", "/docs/new?project=attn", undefined, "window"],
+      ["doc-delete", `/docs/${docNumber("Theme tokens")}`, pressDelete, "window"],
+      ["doc-delete-long", `/docs/${docNumber(LONG_TITLE)}`, pressDelete, "window"],
+      // The longest titles at a low window, Delete's popover open: the bar scrolls with the text there, the popover where it fits.
+      ...[[1024, 400], [700, 400]].flatMap(([w, h]) => [LONG_TITLE, LONG_WORD].map((title, i) => [`doc-delete-${i === 0 ? "long" : "word"}-${w}x${h}`, `/docs/${docNumber(title)}`, async (page) => {
+        await page.setViewportSize({ width: w, height: h });
+        await page.reload();
+        await page.waitForLoadState("networkidle").catch(() => {});
+        await page.waitForTimeout(300);
+        await pressDelete(page);
+        return (after) => after.setViewportSize({ width: WIDTH, height: HEIGHT });
+      }, "window"])),
+      // The doc viewer over the task page, its Delete clicked: the confirmation shared with the Docs screen.
+      ["viewer-delete", `/tasks/${plan}?doc=${taskDocId}`, async (page) => {
+        await page.locator("dialog[data-viewer]").getByRole("button", { name: "Delete", exact: true }).click();
+        await page.waitForTimeout(200);
+      }, "window"],
+      ["docs-narrow", "/docs?project=attn", narrow, "window"],
+      ["doc-narrow", `/docs/${docId}`, narrow, "window"],
+      ["docs-hover-doc", `/docs/${docId}`, hover("[data-doc] a:not([aria-current])"), "window"],
+      ["docs-hover-folder", `/docs/${docId}`, hover("[data-folder] summary"), "window"],
+      ["docs-hover-task", `/docs/${docId}`, hover("a[data-field=task]"), "window"],
+      ["docs-hover-recent", "/docs?project=attn", hover('[aria-label="Written lately"] li'), "window"],
+      ["doc-hover-edit", `/docs/${docId}`, hover("article header a.btn"), "window"],
+      ["doc-hover-delete", `/docs/${docId}`, hover("article header button.btn-danger"), "window"],
+      ["docs-focus-select", `/docs/${docId}`, tabTo((p) => p.getByRole("combobox", { name: "Project" })), "window"],
+      ["docs-focus-new", `/docs/${docId}`, tabTo((p) => p.getByRole("link", { name: "New doc" })), "window"],
+      ["docs-focus-doc", `/docs/${docId}`, tabTo((p) => p.locator("[data-doc] a").first()), "window"],
+      ["docs-focus-folder", `/docs/${docId}`, tabTo((p) => p.locator("[data-folder] summary").first()), "window"],
+      ["docs-focus-task", `/docs/${docId}`, tabTo((p) => p.locator("a[data-field=task]").first()), "window"],
+      ["docs-focus-recent", "/docs?project=attn", tabTo((p) => p.getByRole("list", { name: "Written lately" }).getByRole("link").nth(1)), "window"],
+      ["doc-focus-edit", `/docs/${docId}`, tabTo((p) => p.locator("article header a.btn")), "window"],
+      ["doc-focus-cancel", `/docs/${docNumber("Theme tokens")}`, async (page) => {
+        await pressDelete(page);
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Tab");
+        await page.waitForTimeout(200);
+      }, "window"],
       ...projectScreens,
       ...statusScreens,
       ["types", "/types"],
@@ -1799,6 +1956,67 @@ async function main() {
       ["board-nav-collapsed", "/", collapse],
       ["task-nav-collapsed", `/tasks/${plan}`, collapse],
     ];
+    // Ages and writers put into the docs' answers in the browser, for the pictures only, on each scheme's context for the whole run,
+    // so that the Docs pictures do not all say "now" and "you".
+    const AGES = { Glossary: 4 * 1440, "House rules": 12 * 1440, "0005 Web page stack": 3 * 60, "0009 Approving pull requests": 2 * 1440, "0013 Confinement": 6 * 1440, Brief: 26 * 60, "Theme tokens": 40, "Next stages": 9 * 1440, [LONG_TITLE]: 3 * 1440, [LONG_WORD]: 5 * 1440, Plan: 12, Findings: 2 * 60, Decision: 25, Prototype: 27 };
+    const AGENT = new Set(["0005 Web page stack", "0013 Confinement", "Theme tokens", "Plan", "Findings", "Decision", "Prototype"]);
+    const dress = (d) => Object.assign(d, { updatedAt: new Date(Date.now() - (AGES[d.title] ?? 1) * 60_000).toISOString(), writtenBy: AGENT.has(d.title) ? "agent" : d.writtenBy });
+    const dressDocs = (context) =>
+      context.route((u) => /^\/api\/(projects\/[^/]+\/docs|docs\/\d+)$/.test(new URL(u).pathname), async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        const response = await route.fetch();
+        const json = await response.json();
+        if (Array.isArray(json)) {
+          json.forEach(dress);
+          json.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+        } else if ("body" in json) dress(json);
+        await route.fulfill({ response, json });
+      });
+    // What every Docs screen must hold, with a tree longer than the window (400 high): the page no taller than its content
+    // (nothing of the tree, its screen-reader words included, stretching it), the pinned tree wholly in the window, and
+    // Delete's popover wholly in the window without moving it.
+    const docsReport = [];
+    const docsChecks = async (page, base, scheme) => {
+      const paths = [["docs", "/docs?project=attn"], ["doc-short", `/docs/${docNumber("Glossary")}`], ["doc-task", `/docs/${taskDocId}`], ["doc-long", `/docs/${docId}`], ["doc-word", `/docs/${docNumber(LONG_WORD)}`], ["doc-missing", "/docs/999"], ["doc-new", "/docs/new?project=attn"], ["doc-edit", `/docs/${docNumber("Glossary")}/edit`]];
+      let checked = 0;
+      for (const [width, height] of [[1440, 900], [1440, 400], [1024, 400], [960, 400], [700, 400]]) {
+        await page.setViewportSize({ width, height });
+        for (const [name, path] of paths) {
+          await page.goto(base + path);
+          await page.waitForLoadState("networkidle").catch(() => {});
+          await page.waitForTimeout(200);
+          const found = await page.evaluate(() => {
+            const out = [];
+            const layout = document.querySelector("main > div");
+            const content = layout.getBoundingClientRect().bottom + window.scrollY;
+            const tall = document.documentElement.scrollHeight;
+            if (tall > Math.max(content, window.innerHeight) + 1) out.push(`page ${tall} px tall for ${Math.round(content)} of content`);
+            const pane = document.querySelector('aside[aria-label="Docs of the project"]');
+            if (getComputedStyle(pane).position === "sticky") {
+              const r = pane.getBoundingClientRect();
+              if (r.top < -0.5 || r.bottom > window.innerHeight + 0.5) out.push(`tree out of the window (${Math.round(r.top)}..${Math.round(r.bottom)})`);
+            }
+            if (document.documentElement.scrollWidth > document.documentElement.clientWidth) out.push("page scrolls sideways");
+            return out;
+          });
+          const trigger = page.locator("article header").getByRole("button", { name: "Delete", exact: true });
+          if (await trigger.count()) {
+            // Delete brought into view first (a narrow window has the tree above it), then measured: the popover itself moves nothing.
+            await trigger.scrollIntoViewIfNeeded();
+            const before = await page.evaluate(() => window.scrollY);
+            await trigger.click();
+            const box = await page.getByRole("group", { name: /^Delete / }).boundingBox();
+            if (box === null || box.y < -0.5 || box.y + box.height > height + 0.5 || box.x < -0.5 || box.x + box.width > width + 0.5) found.push(`Delete's popover out of the window ${JSON.stringify(box)}`);
+            if ((await page.evaluate(() => window.scrollY)) !== before) found.push("opening Delete's popover moved the window");
+            await page.keyboard.press("Escape");
+          }
+          checked++;
+          for (const m of found) docsReport.push(`${width}x${height} ${scheme} ${name}: ${m}`);
+        }
+      }
+      await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+      return checked;
+    };
     mkdirSync(OUT, { recursive: true });
     browser = await chromium.launch();
     let hovered = 0;
@@ -1816,6 +2034,7 @@ async function main() {
     for (const scheme of ["light", "dark"]) {
       const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme, extraHTTPHeaders: { [PAGE_KEY_HEADER]: KEY } });
       const page = await context.newPage();
+      await dressDocs(context);
       for (const [name, path, act, size, width] of screens) {
         if (process.env.ATTN_SCREENSHOTS_ONLY !== undefined && !process.env.ATTN_SCREENSHOTS_ONLY.split(",").includes(name)) continue;
         await page.setViewportSize({ width: width ?? WIDTH, height: HEIGHT });
@@ -1829,7 +2048,7 @@ async function main() {
         if (act !== undefined) await page.waitForTimeout(250);
         await page.screenshot({ path: join(OUT, `${name}-${scheme}.png`), fullPage: size !== "window" });
         if (size === "tall") await page.setViewportSize({ width: width ?? WIDTH, height: HEIGHT });
-        const measures = MEASURED.some((prefix) => name.startsWith(prefix)) || SETTINGS_MEASURED.includes(name);
+        const measures = MEASURED.some((prefix) => name.startsWith(prefix)) || SETTINGS_MEASURED.includes(name) || DOCS_MEASURED.includes(name);
         for (const low of await page.evaluate(lowContrast, { fields: measures })) lows.push(`${name}-${scheme}: ${low}`);
         if (measures) await measureHoverAndFocus(page, name, scheme);
         await countFields(page);
@@ -1838,10 +2057,12 @@ async function main() {
       // ATTN_SCREENSHOTS_ONLY=name,name: only those screens' pictures (for a picture of another build), none of the measures after them.
       if (process.env.ATTN_SCREENSHOTS_ONLY !== undefined) {
         if (process.env.ATTN_SCREENSHOTS_ONLY === "docs-row") await docsRowChecks(page, base, scheme);
+        if (process.env.ATTN_SCREENSHOTS_ONLY.split(",").includes("docs-checks")) await docsChecks(page, base, scheme);
         await context.close();
         continue;
       }
       await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+      await docsChecks(page, base, scheme);
       await projectsChecks(page, base, scheme);
       await settingsChecks(page, base, scheme);
       await statusChecks(page, base, scheme);
@@ -1855,6 +2076,8 @@ async function main() {
           await dialog.getByLabel("Directory").fill(ROOT);
           await dialog.getByLabel("Type").selectOption({ index: 1 });
         }],
+        // Docs: Delete doc in Delete's popover.
+        ["doc-delete", `/docs/${docNumber("Theme tokens")}`, async () => pressDelete(page)],
       ]) {
         await page.goto(base + path);
         await page.waitForLoadState("networkidle").catch(() => {});
@@ -2228,7 +2451,8 @@ async function main() {
       for (const low of await lockedPage.evaluate(lowContrast)) lows.push(`locked-${scheme}: ${low}`);
       await locked.close();
     }
-    console.log(`${measured} hover and focus states measured on the screens of ${MEASURED.join(", ")} and ${SETTINGS_MEASURED.join(", ")}; ${fieldsMeasured} field values and placeholders.`);
+    console.log(`${measured} hover and focus states measured on the screens of ${MEASURED.join(", ")}, ${SETTINGS_MEASURED.join(", ")} and ${DOCS_MEASURED.join(", ")}; ${fieldsMeasured} field values and placeholders.`);
+    console.log(docsReport.length === 0 ? "Docs: every screen no taller than its content, the tree wholly in the window, Delete's popover in the window without moving it, at 1440x900, 1440x400, 1024x400, 960x400 and 700x400." : `Docs problems:\n${docsReport.join("\n")}`);
     console.log(problems.length === 0 ? "Status: no sideways scroll, nothing out of its card, no jump when a lift is refused, the ring on Lift the hold.\nProjects: no sideways scroll, nothing out of its card, menus inside the content, refusals moving nothing, focus where it should be." : `Projects and Settings problems:\n${problems.join("\n")}`);
     if (problems.length === 0) console.log("Settings: no sideways scroll, nothing out of its panel, the bar's line across, rows stacked when narrow, no jump under the pinned bar, focus where it should be.");
     console.log(`Pictures of ${screens.length + 1} screens, light and dark, in ${OUT}`);

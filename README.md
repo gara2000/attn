@@ -901,7 +901,8 @@ attn doc edit 3 --no-folder                                         # take it ou
 - A folder is one name on a project doc: lower case letters, digits and dashes, up to 32, one level.
   There is no list of folders to manage: a folder exists while a doc is in it.
   A task doc has no folder; `--folder` with `--task` is refused.
-- A doc in a folder is shown everywhere as `<folder>/<title>`.
+- A doc in a folder is shown as `<folder>/<title>` by the command line and the agents' tools, and in the page wherever its folder is not already said: a doc's heading, **Written lately**, the tree's tooltip.
+  In the page's tree of docs it is named by its title alone, under its folder.
   Titles stay unique across the whole project, not per folder.
 - `doc list` shows a project's own docs with those in no folder first, then each folder in alphabetical order, then its tasks' docs.
   `doc show` names the folder with where the doc belongs.
@@ -922,24 +923,31 @@ Agents are told to put long material in a doc and keep their asks short, and to 
 
 ### Docs in the page
 
-**Docs** in the sidebar lists a project's docs (`http://127.0.0.1:4747/docs?project=demo`; without a project, the default project's) in two groups: **Project docs**, its own, grouped by folder as `attn doc list` orders them (those in no folder first, then each folder in alphabetical order, its docs shown as `adr/0001 Stack`), and **Task docs**, those of its tasks, each beside a link straight to its task (`demo#12` and the task's first line).
-Both are most recently written first, each with how long ago and whether you or an agent wrote it last.
-**Project** chooses another one.
-The list follows changes by itself: a doc written by an agent or from the command line appears within a few seconds.
+**Docs** in the sidebar shows a project's docs as a tree at the left of every Docs screen (`http://127.0.0.1:4747/docs?project=demo`; without a project, the default project's).
+At its top, **Project: demo** chooses another project, and the pencil beside it, named **New doc**, writes a project doc.
+**Project docs**, its own, come first with their count: those in no folder, then each folder in alphabetical order, as `attn doc list` orders them, each folder a row with its count that folds and unfolds.
+**Task docs** follow with their count: each task heads its docs as a link straight to it (`demo#12` and its title).
+Each doc is a row with its title, an icon for whether you or an agent wrote it last, and how long ago (the full date on hover), most recently written first; the doc you read is marked.
+The tree's foot counts them (`13 docs: 9 of the project in 3 folders, 4 written for 3 tasks`, or `No docs yet`).
+The tree stays in view and scrolls by itself while the doc scrolls; below 1024 pixels wide it comes first, above the doc.
+Before a doc is picked, the screen shows the five written last, each with its folder, its task and its age.
+The tree follows changes by itself: a doc written by an agent or from the command line appears within a few seconds.
 
-- A doc opens on its own page (`/docs/4`), rendered from Markdown like the task page: code blocks keep their alignment, HTML is shown as text, images from other sites do not show.
-  A task doc names its task, with a link.
+- A doc opens beside the tree on its own page (`/docs/4`), at its top, rendered from Markdown like the task page: code blocks keep their alignment, HTML is shown as text, images from other sites do not show.
+  A bar stays at the top while it scrolls: **Docs of demo** (a link), and for a task doc its task (a link), the doc's `<folder>/<title>`, **Edit** and **Delete**.
+  In a window under 500 pixels high the bar scrolls away with the text, so that a long title does not hide it.
+  Under it, a line says where it belongs, who wrote it last and how long ago (the full date on hover), and its number.
 - On a task page, a task's doc opens in a viewer over the page, about as wide as the reading column, the page dimmed behind it.
   Its header stays in place while the text scrolls: the title, `doc 4 · last written by …, when`, **Edit** (with a pencil), **Delete** and an **X** named Close.
   The **X**, Escape or a click outside closes it, and the task page is where it was, scroll position included.
   The open doc is in the address (`/tasks/12?doc=4`, beside the board's choices): the browser's Back closes it, a reload keeps it open, and the address can be pasted; a number that is not a doc of that task shows the task page alone.
-  **Edit** comes back to the task page with the doc open; **Delete**, once confirmed in the header, closes the viewer.
+  **Edit** comes back to the task page with the doc open; **Delete**, once confirmed in its popover, closes the viewer.
 - On the Attention queue, a waiting task's doc opens in the same viewer over the queue from **Open in the viewer** (`/attention?ask=12-1&read=4&doc=4`, beside the entry picked, the doc read and the chosen kind), closed the same ways; what you typed in a box stays, and **Edit** comes back to the queue with the doc open.
 - **New doc** writes a project doc: a title, the text as Markdown in a plain box, and **Preview** to see it rendered before saving (the preview is made in the page; nothing is sent).
   **Save** opens the new doc.
 - **Edit** opens the same box with the doc's title and text, a doc an agent wrote included; saving makes you its last writer.
   If the doc was written by anyone else after you opened it (an agent, the command line, another tab), the page says so, and **Save** is refused rather than overwriting it: your text stays in the box to copy.
-- **Delete** asks you to confirm (**Delete doc**, or **Cancel**), then deletes the doc for good.
+- **Delete** asks you to confirm in a small popover under it, on a doc's page and in the viewer alike (**Cancel**, focused, or **Delete doc**; Escape or a click outside cancels), then deletes the doc for good.
 
 The page refuses the same things as `attn doc` (an empty title or text, a title already taken in the same place, a project that is archived), in the same words, and keeps what you typed.
 Docs are added to tasks from the command line or by agents; the page edits and deletes them.
