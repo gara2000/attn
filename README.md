@@ -1709,6 +1709,7 @@ It only reads, and works with the daemon stopped.
 attn stats                     # tasks closed as done in the last 7 days, every project
 attn stats --days 30           # another period
 attn stats --project demo      # one project
+attn stats --lead 270          # a lead and its slices (see "A lead's figures" below)
 ```
 
 ```
@@ -1751,6 +1752,55 @@ Waiting on you includes time paused and time Failed before a retry.
 - **Answered by attn:** an ask attn answered itself (CI failed, a resolution of conflicts) was not waiting on you: it is in no count, and its time is in the agent's.
 - **Answered by a lead:** an ask a slice's lead answered was not waiting on you either: it is in no count, its time is in the agent's, and the line says how many there were.
   An ask the lead passed on waits on you from the moment it was passed, and a lead's own `waiting` asks are in no count.
+
+#### A lead's figures
+
+`attn stats --lead <task-id>` shows, for a lead task and its slices over their whole life, whether the lead is getting slow, without reading the store by hand.
+It takes no `--days` or `--project`, only reads, and works with the daemon stopped.
+
+```
+Lead default#1: lead the tags
+2 slices, 6 asks.
+
+With the lead (from a slice's ask to the lead's answer or its passing on)
+
+                     Asks  Median      90th percentile  Longest  Total       Under a hold
+2026-12-06           4     10 min      1 h              1 h      1 h 25 min  30 min
+2026-12-07           2     3 min       4 min            4 min    6 min       0 s
+All                  6     7 min 30 s  1 h              1 h      1 h 31 min  30 min
+All, holds left out  6     7 min 30 s  30 min           30 min   1 h 1 min
+
+With you (from the lead's passing an ask on to your answer)
+
+Asks  Median  90th percentile  Longest  Total
+2     25 min  30 min           30 min   50 min
+Passed on: 3. Still open: 1.
+
+Rounds per slice (asks, in brackets: sent back by the lead / corrected by you)
+
+Slice      State      Plan     Hand-back  Questions  Cost
+default#2  attention  2 (1/0)  2 (1/0)    0          ≈ $1.00  Slice A
+default#3  ready      1 (0/1)  -          1          ≈ $0.50  Slice B
+
+Cost (estimated, at API prices)
+
+Who       Cost     Tokens
+The lead  ≈ $3.00  2k out · 1.4k in · 30k cached
+2 slices  ≈ $1.50  4k out · 2.8k in · 60k cached
+The lead's share: 67%.
+```
+
+- **Slices:** the tasks the lead created, triage tasks left out.
+- **With the lead:** for each ask of a slice the lead answered or passed on, from the ask to that answer or pass, per local day of the ask and in all.
+  The 90th percentile is the nearest rank: of 10 asks, the 9th shortest.
+  **Under a hold** is the part of those waits inside a hold that stops agents (a limit reached, or a level 2 or 3 threshold), until the hold ended or was lifted; a level 1 threshold holds only tasks never started, so it is not counted.
+  An ask still with the lead, or one you or attn answered before the lead acted, is counted on a line of its own, not in the figures.
+- **With you:** for each ask the lead passed on, from the pass to your answer; one still open, or answered by attn itself, is counted apart.
+- **Rounds per slice:** a round is one ask of that kind.
+  The lead sent a round back when it answered it and the slice asked again in that phase: attn keeps no verdict, since a lead approves with the same tool.
+  You corrected a round when you answered it with anything but the Approve button's text.
+- **Cost:** the lead's estimate and tokens beside its slices' together, as in the section "Usage".
+- Where there is nothing to measure (no slice, no ask, nothing passed on, no usage), it says so in words instead of showing zeros.
 
 ### Your Claude usage
 
