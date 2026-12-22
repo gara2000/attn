@@ -1,10 +1,10 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { Pencil, X } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router";
 import type { TaskDocSummary } from "./api.js";
 import { DeleteDoc } from "./DocView.js";
 import { writer } from "./DocsView.js";
 import { Markdown } from "./Markdown.js";
-import { PLAIN } from "./MessageBox.js";
 
 /** The address with `doc` set to a doc's number, or taken out; the page's other choices stay as they are. */
 export function withDoc(search: string, doc: number | null): string {
@@ -27,8 +27,8 @@ export function DocLink({ doc, className, children }: { doc: { id: number }; cla
 
 /**
  * The doc named by `?doc=<n>` in the address, over the page in the browser's own modal `<dialog>`
- * (focus kept inside, the page dimmed behind and, by index.css, not scrolling). Its header stays while
- * the text scrolls. ✕, Escape and a click outside close it, as Back does; a `doc` that is not one of
+ * (focus kept inside, the page dimmed behind and, by index.css, not scrolling), in the dialog language of the New task form.
+ * Its header stays while the text scrolls. The X, Escape and a click outside close it, as Back does; a `doc` that is not one of
  * `docs` (the docs the page shows) shows nothing. Edit comes back to this page, the viewer open.
  */
 export function DocViewer({ docs }: { docs: TaskDocSummary[] }) {
@@ -60,7 +60,7 @@ export function DocViewer({ docs }: { docs: TaskDocSummary[] }) {
       ref={ref}
       aria-label={doc?.title ?? "Doc"}
       data-viewer
-      className="m-auto max-h-[90vh] w-[calc(100%-2rem)] max-w-4xl overflow-hidden rounded-lg border border-slate-300 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-900/50"
+      className="m-auto max-h-[90vh] w-[calc(100%-2rem)] max-w-4xl overflow-hidden rounded-(--radius-card) border border-line bg-raised p-0 text-ink shadow-raised backdrop:bg-ink-strong/50"
       onCancel={(e) => {
         e.preventDefault();
         close();
@@ -72,30 +72,27 @@ export function DocViewer({ docs }: { docs: TaskDocSummary[] }) {
     >
       {doc !== null && (
         <div className="flex max-h-[90vh] flex-col">
-          <header className="shrink-0 border-b border-slate-200 px-5 py-3">
+          <header className="shrink-0 border-b border-line px-6 pt-4 pb-3">
             <div className="flex items-start gap-3">
-              <h2 className="min-w-0 flex-1 break-words text-lg font-semibold">{doc.title}</h2>
+              <h2 className="min-w-0 flex-1 text-lg font-semibold tracking-tight break-words text-ink-strong">{doc.title}</h2>
               <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                 {/* Editing returns here: this page, viewer open, goes along with the link. */}
-                <Link
-                  className={PLAIN}
-                  to={`/docs/${doc.id}/edit`}
-                  state={{ back: `${location.pathname}${withDoc(location.search, doc.id)}` }}
-                >
+                <Link className="btn" to={`/docs/${doc.id}/edit`} state={{ back: `${location.pathname}${withDoc(location.search, doc.id)}` }}>
+                  <Pencil aria-hidden="true" className="size-3.5" />
                   Edit
                 </Link>
                 <DeleteDoc doc={doc} onDeleted={close} />
-                <button type="button" className={PLAIN} aria-label="Close" title="Close (Esc)" onClick={close}>
-                  ✕
+                <button type="button" className="btn btn-quiet size-7 p-0" aria-label="Close" title="Close (Esc)" onClick={close}>
+                  <X aria-hidden="true" className="size-4" />
                 </button>
               </div>
             </div>
-            <p className="mt-1 text-sm text-slate-500">
+            <p className="mt-1 text-[13px] text-ink-muted">
               doc {doc.id} · last written by <span data-field="written-by">{writer(doc.writtenBy)}</span>,{" "}
               <time dateTime={doc.updatedAt}>{new Date(doc.updatedAt).toLocaleString()}</time>
             </p>
           </header>
-          <div data-field="doc-body" className="min-h-0 overflow-y-auto overscroll-contain px-5 py-4">
+          <div data-field="doc-body" className="min-h-0 overflow-y-auto overscroll-contain px-6 py-5">
             <Markdown text={doc.body} />
           </div>
         </div>
