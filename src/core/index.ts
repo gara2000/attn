@@ -9,6 +9,7 @@ import { ATTACHMENT_NEEDS_TEXT, AttachmentError, checkAttachments, type Attachme
 import { env, newOrOld } from "./env.js";
 import { isDaemonProcess } from "./processes.js";
 import { versionString } from "../version.js";
+import { APPROVED } from "./approval.js";
 import { checkDecisions, composeAnswer, PicksError, type Decision, type Picks } from "./decisions.js";
 import { ADR_PREFIX, BRIEF_DOC, DECISION_DOC, deliverableName, FINDINGS_DOC, isLead, LEAD_TYPES, RENAMED_TYPES, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
 import type { MergeMethod } from "./settings.js";
@@ -6218,6 +6219,225 @@ export function usageSummary(db: DatabaseSync, options: { now?: Date; project?: 
         totalUsd: roundCost(costs.reduce((a, b) => a + b, 0)),
       }))
       .sort((a, b) => b.totalUsd - a.totalUsd || a.type.localeCompare(b.type)),
+  };
+}
+
+// ---- A lead's figures: how long its slices' asks wait with it and with the developer (task 351) ----
+
+/** The spread of some waits: how many, their median, 90th percentile (nearest rank), longest and total, in milliseconds. */
+export interface WaitFigures {
+  asks: number;
+  medianMs: number;
+  p90Ms: number;
+  longestMs: number;
+  totalMs: number;
+}
+
+/** The figures of some waits; null when there is none, so that nothing looks measured that was not. */
+function waitFigures(waits: number[]): WaitFigures | null {
+  if (waits.length === 0) return null;
+  const sorted = [...waits].sort((a, b) => a - b);
+  return {
+    asks: sorted.length,
+    medianMs: median(sorted),
+    p90Ms: sorted[Math.ceil(0.9 * sorted.length) - 1]!,
+    longestMs: sorted[sorted.length - 1]!,
+    totalMs: sorted.reduce((a, b) => a + b, 0),
+  };
+}
+
+/** A slice's rounds in one phase: its asks of that kind, how many its lead sent back and how many the developer corrected. */
+export interface PhaseRounds {
+  rounds: number;
+  sentBack: number;
+  corrected: number;
+}
+
+/** What `attn stats --lead` shows: every figure is made by `leadStats`, and nowhere else. */
+export interface LeadStats {
+  lead: { id: number; project: string; title: string };
+  /** The tasks it created, triage left out. */
+  slices: number;
+  /** Its slices' asks, of every kind. */
+  asks: number;
+  /** From a slice's ask to the lead's answer or its passing on; null when the slices never asked. */
+  withLead: {
+    /** Every ask the lead dealt with; null when it dealt with none yet. */
+    all: WaitFigures | null;
+    /** The part of `all.totalMs` inside a hold that stops runs (`limit`, `turns`, `stop`). */
+    heldMs: number;
+    /** The same asks, each less its time under a hold; null with `all`. */
+    withoutHolds: WaitFigures | null;
+    /** Per local day of the ask, the oldest first, each with its time under a hold. */
+    byDay: ({ day: string; heldMs: number } & WaitFigures)[];
+    /** Asks still with the lead now: neither answered nor passed on. */
+    open: number;
+    /** Asks the developer or attn answered before the lead acted. */
+    answeredElsewhere: number;
+  } | null;
+  /** From the lead's passing an ask on to the developer's answer; null when it passed none. */
+  withDeveloper: {
+    passed: number;
+    /** The asks passed on that the developer answered; null when none yet. */
+    answered: WaitFigures | null;
+    open: number;
+    /** Passed on, then answered by attn itself (`isAutomatic`): not counted. */
+    automatic: number;
+  } | null;
+  /** Per slice, the lowest number first. */
+  bySlice: {
+    id: number;
+    project: string;
+    title: string;
+    state: TaskState;
+    plan: PhaseRounds;
+    handback: PhaseRounds;
+    questions: number;
+    /** Its estimate; null when it has no row in `runs`. */
+    costUsd: number | null;
+  }[];
+  /** The lead's usage beside its slices'; null when neither has a row in `runs`. */
+  cost: { lead: UsageTotals | null; slices: UsageTotals | null; leadShare: number } | null;
+}
+
+/** A task asked for the figures of a lead that is not one. */
+export class NotALeadError extends Error {
+  constructor(task: Task) {
+    super(`${task.project}#${task.id} is not a lead task: only a lead has slices to measure.`);
+    this.name = "NotALeadError";
+  }
+}
+
+/**
+ * The figures of lead `leadId` and its slices (the tasks it created, not filed as triage), over
+ * their whole life. An ask is with the lead from its creation to the lead's answer (`answered_by`)
+ * or its passing on (`passed_at`); the part of it inside a hold that stops runs (kinds `limit`,
+ * `turns`, `stop`, to the earlier of `until` and `lifted_at`) is told apart. A passed ask is with the
+ * developer from its passing to their answer; one attn answered (`isAutomatic`) is not counted. A
+ * slice's round is one ask of a kind; the lead sent it back when it answered it and the slice asked
+ * again in that phase (the store keeps no verdict: a lead approves with the same tool); the developer
+ * corrected it when they answered with anything but `APPROVED`. It only reads.
+ */
+export function leadStats(db: DatabaseSync, leadId: number, options: { isAutomatic?: (answer: string) => boolean } = {}): LeadStats {
+  const isAutomatic = options.isAutomatic ?? (() => false);
+  const lead = getTask(db, leadId);
+  if (!isLead(lead.type)) throw new NotALeadError(lead);
+  const slices = db
+    .prepare(
+      `SELECT t.id, t.title, t.description, t.state, p.name AS project FROM tasks t JOIN projects p ON p.id = t.project_id
+       WHERE t.created_by = ? AND t.triage = 0 ORDER BY t.id`,
+    )
+    .all(leadId) as unknown as { id: number; title: string | null; description: string; state: TaskState; project: string }[];
+  const asks = db
+    .prepare(
+      `SELECT q.task_id, COALESCE(q.ask_kind, 'question') AS kind, q.created_at, q.passed_at,
+              d.created_at AS answered_at, d.answered_by, d.body AS answer
+       FROM messages q JOIN tasks s ON s.id = q.task_id LEFT JOIN messages d ON d.answers = q.id
+       WHERE s.created_by = ? AND s.triage = 0 AND q.kind = 'question' AND COALESCE(q.ask_kind, 'question') <> 'waiting'
+       ORDER BY q.id`,
+    )
+    .all(leadId) as unknown as {
+    task_id: number;
+    kind: Exclude<AskKind, "waiting">;
+    created_at: string;
+    passed_at: string | null;
+    answered_at: string | null;
+    answered_by: number | null;
+    answer: string | null;
+  }[];
+  const holds = (
+    db
+      .prepare(`SELECT since, until, lifted_at FROM holds WHERE kind IN ('limit', 'turns', 'stop')`)
+      .all() as unknown as { since: string; until: string; lifted_at: string | null }[]
+  ).map((h): [number, number] => [Date.parse(h.since), Math.min(Date.parse(h.until), h.lifted_at === null ? Infinity : Date.parse(h.lifted_at))]);
+  const heldIn = (span: [number, number]): number => span[1] - span[0] - coveredMs(without([span], holds));
+
+  const dealt: { day: string; ms: number; held: number }[] = [];
+  let open = 0;
+  let answeredElsewhere = 0;
+  const developerWaits: number[] = [];
+  let passed = 0;
+  let passedOpen = 0;
+  let automatic = 0;
+  for (const q of asks) {
+    const asked = Date.parse(q.created_at);
+    const leadEnd = q.passed_at ?? (q.answered_by === leadId ? q.answered_at : null);
+    if (leadEnd !== null) {
+      const span: [number, number] = [asked, Math.max(asked, Date.parse(leadEnd))];
+      dealt.push({ day: localDay(new Date(asked)), ms: span[1] - span[0], held: heldIn(span) });
+    } else if (q.answered_at === null) open++;
+    else answeredElsewhere++;
+    if (q.passed_at !== null) {
+      passed++;
+      if (q.answered_at === null) passedOpen++;
+      else if (q.answer !== null && isAutomatic(q.answer)) automatic++;
+      else developerWaits.push(Math.max(0, Date.parse(q.answered_at) - Date.parse(q.passed_at)));
+    }
+  }
+  const days = [...new Set(dealt.map((d) => d.day))].sort();
+
+  const corrected = (q: (typeof asks)[number]): boolean =>
+    q.answered_by === null && q.answer !== null && !isAutomatic(q.answer) && q.answer.trim() !== APPROVED;
+  const rounds = (sliceId: number, kind: "plan" | "handback"): PhaseRounds => {
+    const of = asks.filter((q) => q.task_id === sliceId && q.kind === kind);
+    return {
+      rounds: of.length,
+      sentBack: of.filter((q, i) => q.answered_by === leadId && i < of.length - 1).length,
+      corrected: of.filter(corrected).length,
+    };
+  };
+
+  const sliceIds = slices.map((s) => s.id);
+  const sliceCosts = new Map(
+    (
+      db
+        .prepare(`SELECT r.task_id, SUM(r.cost_usd) AS costUsd FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.created_by = ? AND t.triage = 0 GROUP BY r.task_id`)
+        .all(leadId) as unknown as { task_id: number; costUsd: number }[]
+    ).map((r) => [r.task_id, roundCost(r.costUsd)]),
+  );
+  const slicesRow = db
+    .prepare(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(r.input_tokens), 0) AS input, COALESCE(SUM(r.output_tokens), 0) AS output,
+              COALESCE(SUM(r.cache_read_tokens), 0) AS cacheRead, COALESCE(SUM(r.cache_write_tokens), 0) AS cacheWrite,
+              COALESCE(SUM(r.cost_usd), 0) AS costUsd
+       FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.created_by = ? AND t.triage = 0`,
+    )
+    .get(leadId) as unknown as { n: number } & UsageTotals;
+  const leadUsage = taskUsage(db, leadId) ?? null;
+  const { n: sliceRows, ...sliceSums } = slicesRow;
+  const slicesUsage = sliceRows === 0 ? null : { ...sliceSums, costUsd: roundCost(sliceSums.costUsd) };
+  const both = (leadUsage?.costUsd ?? 0) + (slicesUsage?.costUsd ?? 0);
+
+  return {
+    lead: { id: lead.id, project: lead.project, title: taskName(lead) },
+    slices: sliceIds.length,
+    asks: asks.length,
+    withLead:
+      asks.length === 0
+        ? null
+        : {
+            all: waitFigures(dealt.map((d) => d.ms)),
+            heldMs: dealt.reduce((a, d) => a + d.held, 0),
+            withoutHolds: waitFigures(dealt.map((d) => d.ms - d.held)),
+            byDay: days.map((day) => {
+              const of = dealt.filter((d) => d.day === day);
+              return { day, heldMs: of.reduce((a, d) => a + d.held, 0), ...waitFigures(of.map((d) => d.ms))! };
+            }),
+            open,
+            answeredElsewhere,
+          },
+    withDeveloper: passed === 0 ? null : { passed, answered: waitFigures(developerWaits), open: passedOpen, automatic },
+    bySlice: slices.map((s) => ({
+      id: s.id,
+      project: s.project,
+      title: taskName(s),
+      state: s.state,
+      plan: rounds(s.id, "plan"),
+      handback: rounds(s.id, "handback"),
+      questions: asks.filter((q) => q.task_id === s.id && q.kind === "question").length,
+      costUsd: sliceCosts.get(s.id) ?? null,
+    })),
+    cost: leadUsage === null && slicesUsage === null ? null : { lead: leadUsage, slices: slicesUsage, leadShare: both === 0 ? 0 : (leadUsage?.costUsd ?? 0) / both },
   };
 }
 

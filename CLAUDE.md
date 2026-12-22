@@ -173,6 +173,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Every estimate in it is worded by `costText` there, and the part of each model comes from `taskUsageByModel`.
   Never sum assistant lines' usage, nor `model_usage_since_last_result`.
   The fake agent emits `modelUsage` on its result lines, cumulative per session across resumes, when `FAKE_AGENT_USAGE` (or `usage` in a `FAKE_AGENT_RUNS` entry) gives a turn's growth.
+- A lead's figures (the waits of its slices' asks with it and with the developer, their time under a hold, the rounds per slice and phase, its cost beside its slices') are made by `leadStats` in `src/core/index.ts`, and nowhere else: `attn stats --lead <task-id>` only shows them (task 351).
+  A round sent back is one the lead answered and the slice followed by another of its kind; one corrected is answered by the developer with anything but `APPROVED`.
 - A run that ends on a limit of the Claude subscription (`api_error: "usage_limit_reached"`) is recognised only in `src/daemon/channel.ts` (`TurnResult.limit`), from the real lines kept in `test/fixtures/limit/` (the limit cannot be provoked, so `npm run check:claude` does not check it).
   The daemon then holds every start: the table `holds`, written and read only by `recordHold`, `activeHold`, `liftHold`, `holdTask` and `heldResumes` in `src/core/index.ts`; the wording of a hold is `heldLine` in `src/daemon/messages.ts`, and nowhere else.
   `attn usage --lift`, `POST /api/hold/lift` and the Status screen's button lift it.

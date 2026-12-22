@@ -1,0 +1,1 @@
+- 2026-12-22 — The Status screen is one column: the hold as a `warn` band with its button, the daemon as rows, the open tasks as chips with state icons under a count pill, and the Claude usage as a table (Limit, Used, Resets, Last seen), as the developer picked (Status A) in the doc `Decision` of ui-improvement#335.

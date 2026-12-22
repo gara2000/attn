@@ -61,7 +61,7 @@ test("the page shows the board and the status, and follows changes made from the
   await expect(page.getByText(version)).toBeVisible();
   await expect(page.getByText("No open tasks.")).toBeVisible();
   sw("task", "create", "--type", "investigator", "--backlog", "Another one");
-  await expect(page.getByRole("listitem")).toHaveText("backlog 1", { timeout: 30_000 });
+  await expect(page.getByRole("list", { name: "Open tasks" }).getByRole("listitem")).toHaveText("Backlog1", { timeout: 30_000 });
   expect(await kept()).toBe(true);
 
   // A screen's address can be opened directly.
