@@ -283,7 +283,7 @@ Its screens:
   An ask's attachments show under its question as on the task page (`attachments` of each ask in `GET /api/asks`).
   An ask passed on by a lead shows its recommendation above the question.
   The picked entry's task's docs are segments beside "Ask" in the pane, each read there with its writer and age (`?read=<doc>`), and open in the same viewer as the task page's, over the queue, from "Open in the viewer" (`GET /api/asks` gives them with their bodies).
-- Docs (`/docs?project=<name>`, a project's docs in two groups, its own (grouped by folder) and its tasks', a task doc linking to its task; a doc at `/docs/<number>`, written at `/docs/new` and `/docs/<number>/edit`)
+- Docs (`/docs?project=<name>`, a project's docs as a tree beside every Docs screen, its own (folders folding) and its tasks' (each task heading its docs, a link to it), and the five written last; a doc at `/docs/<number>`, written at `/docs/new` and `/docs/<number>/edit`, each beside the tree)
 - Projects (`/projects`, every project, active then archived, each with its actions)
 - Status (`/status`)
 - Types (`/types`: the built-in types read only and the developer's own; `/types/new` adds one and `/types/<name>` changes or removes it and shows the instructions its agent gets; the form shows the core's refusal as said and copies no rule)

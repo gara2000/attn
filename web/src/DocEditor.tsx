@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { BUTTON, PLAIN } from "./MessageBox.js";
 import { addDoc, docQuery, editDoc, isNotFound, type DocDetail } from "./api.js";
+import { DocsLayout } from "./DocsView.js";
 import { Markdown } from "./Markdown.js";
 
 /**
@@ -100,27 +101,31 @@ export function DocEditor(props: {
   );
 }
 
-/** The New doc screen, at `/docs/new?project=<name>`: a project doc. */
+/** The New doc screen, at `/docs/new?project=<name>`: a project doc, beside the project's tree (the default project's without a name). */
 export function NewDocView() {
   const [params] = useSearchParams();
   const project = params.get("project") ?? "";
   const navigate = useNavigate();
   const list = `/docs?project=${encodeURIComponent(project)}`;
   return (
-    <section>
-      <p className="mb-4 text-sm">
-        <Link className="text-sky-700 underline" to={list}>
-          ← Docs of {project}
-        </Link>
-      </p>
-      <DocEditor
-        heading={`New doc in ${project}`}
-        initial={{ title: "", body: "" }}
-        save={(title, body) => addDoc(project, title, body)}
-        onSaved={(doc) => void navigate(`/docs/${doc.id}`, { replace: true })}
-        cancelTo={list}
-      />
-    </section>
+    <DocsLayout>
+      {() => (
+        <section className="px-10 py-8">
+          <p className="mb-4 text-sm">
+            <Link className="text-sky-700 underline" to={list}>
+              ← Docs of {project}
+            </Link>
+          </p>
+          <DocEditor
+            heading={`New doc in ${project}`}
+            initial={{ title: "", body: "" }}
+            save={(title, body) => addDoc(project, title, body)}
+            onSaved={(doc) => void navigate(`/docs/${doc.id}`, { replace: true })}
+            cancelTo={list}
+          />
+        </section>
+      )}
+    </DocsLayout>
   );
 }
 
@@ -149,7 +154,7 @@ function EditDoc({ opened, current, back }: { opened: DocDetail; current: DocDet
   );
 }
 
-/** The edit screen, at `/docs/<number>/edit`. It returns where it was opened from (the task page passes it along), else to the doc. */
+/** The edit screen, at `/docs/<number>/edit`, beside the doc's project's tree. It returns where it was opened from (the task page passes it along), else to the doc. */
 export function EditDocView() {
   const { id = "" } = useParams();
   const { state } = useLocation() as { state: { back?: string } | null };
@@ -158,26 +163,30 @@ export function EditDocView() {
   if (opened === undefined && doc.data !== undefined) setOpened(doc.data);
   const back = state?.back ?? `/docs/${id}`;
   return (
-    <section>
-      <p className="mb-4 text-sm">
-        <Link className="text-sky-700 underline" to={back}>
-          ← Back
-        </Link>
-      </p>
-      {opened !== undefined ? (
-        <EditDoc opened={opened} current={doc.data ?? opened} back={back} />
-      ) : doc.error === null ? (
-        <p className="text-slate-500">Loading…</p>
-      ) : isNotFound(doc.error) ? (
-        <>
-          <h1 className="mb-2 text-xl font-semibold">No such doc</h1>
-          <p className="text-slate-600">
-            There is no doc numbered <span className="font-mono">{id}</span>.
+    <DocsLayout project={doc.data?.project} current={doc.data?.id} pending={doc.isPending} opening={Number(id)}>
+      {() => (
+        <section className="px-10 py-8">
+          <p className="mb-4 text-sm">
+            <Link className="text-sky-700 underline" to={back}>
+              ← Back
+            </Link>
           </p>
-        </>
-      ) : (
-        <p className="text-red-600">Could not read the doc: {doc.error.message}</p>
+          {opened !== undefined ? (
+            <EditDoc opened={opened} current={doc.data ?? opened} back={back} />
+          ) : doc.error === null ? (
+            <p className="text-slate-500">Loading…</p>
+          ) : isNotFound(doc.error) ? (
+            <>
+              <h1 className="mb-2 text-xl font-semibold">No such doc</h1>
+              <p className="text-slate-600">
+                There is no doc numbered <span className="font-mono">{id}</span>.
+              </p>
+            </>
+          ) : (
+            <p className="text-red-600">Could not read the doc: {doc.error.message}</p>
+          )}
+        </section>
       )}
-    </section>
+    </DocsLayout>
   );
 }

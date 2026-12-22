@@ -60,6 +60,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   `npm run screenshots -- --screen <name>[,<name>] [<directory>]` takes only those screens' pictures and runs only their measures (`board`, `task`, `attention`, `docs`, `projects`, `status`, `settings`, `types`), and its report names only what was measured.
   `ATTN_SCREENSHOTS_ONLY=<picture>,<picture>` takes only the pictures of those names (`board-menu`, `task-cards`, …), their contrast measured at rest, and runs no other measure.
   `ATTN_SCREENSHOTS_ONLY=docs-row` runs Attention's docs row checks alone, and takes no picture.
+  `docs-checks` among the names of `ATTN_SCREENSHOTS_ONLY` runs the Docs screens' checks beside those pictures.
 - Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball).
   Agents never run it: upgrading the installed copy is the developer's action.
   `attn --version` says which build is installed.
