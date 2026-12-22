@@ -1455,6 +1455,7 @@ It adds a note to the task at each step it reaches and for each slice it release
 5. It lists the decisions and asks the critical ones in rounds, as a designer does, then records each with why and what was rejected.
 6. It cuts the slices, each with a type, a model and what it depends on.
 7. It writes a contract per slice: acceptance criteria, "Test it yourself", out of scope, and the decisions its plan would need your approval for (a schema step, a dependency, a name you type or see, …), which it asks you now, once, naming each slice in a line.
+   Each acceptance criterion names the evidence that proves it: a test by name, a command and what it prints, or a picture of a named screen and state.
 8. It agrees with you what it may answer in your place; whatever is agreed, it never approves a pull request, closes a slice, widens the scope or reverses a recorded decision.
 9. It lists the unknowns; a blocking one becomes an `investigator` slice that runs first, the slices it blocks depending on it.
 10. It rehearses: under each contract, the questions that slice's agent is expected to ask, answered from the Brief; those it cannot answer it asks you now.
@@ -1487,6 +1488,7 @@ The lead reads the slice and its Brief, then:
 - a `question`: it answers from the Brief, citing the line, or on its own judgement when the choice stays inside the slice and is cheap to undo; otherwise it passes it on.
 - a `plan`: it approves a plan that fits the slice's contract, and passes on one that holds something the contract did not foresee.
 - a `handback`: it checks each acceptance criterion against the pull request; it sends the work back to the slice's agent when one is unmet or unproved, and otherwise passes it on with what it checked.
+  It checks by reading what the slice gives, never building or running the slice's work, and says so when it passes the work on.
 
 An answer of the lead's shows as `Answered by lead default#8` in `attn task show` and `attn ask show`, and the slice's agent is told it is its lead's answer, not yours.
 An ask passed on is in your queue from then, and you are notified then: `attn ask list`, `ask show` and `task show` print `Passed on by lead default#8, who recommends:` and its recommendation above the question.
