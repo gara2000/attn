@@ -27,11 +27,11 @@ test("the Status screen and attn usage show the limits an agent reported, the pa
 
   // An agent runs, and its output gives the three limits.
   daemon.sw("task", "create", "--type", "investigator", "Look at something");
-  const items = page.getByRole("list", { name: "Claude usage" }).getByRole("listitem");
-  await expect(items).toHaveCount(3, { timeout: 30_000 });
-  await expect(items.nth(0)).toContainText("5-hour36%");
-  await expect(items.nth(1)).toContainText("Weekly8%");
-  await expect(items.nth(2)).toContainText("Fable weekly7%");
+  const rows = page.getByRole("table", { name: "Claude usage" }).locator("tbody tr");
+  await expect(rows).toHaveCount(3, { timeout: 30_000 });
+  await expect(rows.nth(0)).toContainText("5-hour36%");
+  await expect(rows.nth(1)).toContainText("Weekly8%");
+  await expect(rows.nth(2)).toContainText("Fable weekly7%");
   await expect(page.getByRole("progressbar", { name: "5-hour used" })).toHaveAttribute("aria-valuenow", "36");
   expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
 

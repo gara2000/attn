@@ -31,7 +31,14 @@ describe("Status", () => {
     expect(document.querySelector("time")?.getAttribute("datetime")).toBe("2026-11-27T09:30:00.000Z");
     expect(screen.getByText(/up to 2 agents/)).toBeTruthy();
     const items = within(screen.getByRole("list", { name: "Open tasks" })).getAllByRole("listitem");
-    expect(items.map((li) => li.textContent)).toEqual(["backlog 3", "doing 1 of 2", "attention 2"]);
+    expect(items.map((li) => li.textContent)).toEqual(["Backlog3", "Doing1of 2", "Attention2"]);
+    expect(items.map((li) => li.dataset.state)).toEqual(["backlog", "doing", "attention"]);
+  });
+
+  it("the count pill is the sum of the counts", () => {
+    render(<Status status={status} />);
+    const heading = screen.getByRole("heading", { name: "Open tasks" });
+    expect(heading.nextElementSibling?.textContent).toBe("6");
   });
 
   it("says whether the Mac is kept awake", () => {
@@ -68,20 +75,23 @@ const usage: UsageResponse = [
 describe("Usage", () => {
   it("shows each limit's share used, when it resets and when it was last seen", () => {
     render(<Usage usage={usage} />);
-    const items = within(screen.getByRole("list", { name: "Claude usage" })).getAllByRole("listitem");
+    const items = within(screen.getByRole("table", { name: "Claude usage" })).getAllByRole("row").slice(1);
     expect(items).toHaveLength(3);
-    expect(items[0]!.textContent).toMatch(/^5-hour36%Resets .+, last seen .+$/);
+    const cells = (row: HTMLElement) => within(row).getAllByRole("cell").map((c) => c.textContent);
+    const shown = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    expect(cells(items[0]!)).toEqual(["5-hour", "36%", shown("2026-12-13T14:30:00.000Z"), shown("2026-12-13T12:00:00.000Z")]);
     expect(within(items[0]!).getByRole("progressbar", { name: "5-hour used" }).getAttribute("aria-valuenow")).toBe("36");
     expect([...items[0]!.querySelectorAll("time")].map((t) => t.getAttribute("datetime"))).toEqual(["2026-12-13T14:30:00.000Z", "2026-12-13T12:00:00.000Z"]);
-    expect(items[1]!.textContent).toMatch(/^Weekly0%Reset since last seen, last seen .+$/);
-    expect(items[2]!.textContent).toBe("Fable weeklynot seen yet");
+    expect(cells(items[1]!)).toEqual(["Weekly", "0%", "Reset since last seen", shown("2026-12-10T12:00:00.000Z")]);
+    expect(cells(items[2]!)).toEqual(["Fable weekly", "not seen yet", "–", "–"]);
     expect(within(items[2]!).queryByRole("progressbar")).toBeNull();
+    expect(within(screen.getByRole("table", { name: "Claude usage" })).getAllByRole("columnheader").map((h) => h.getAttribute("scope"))).toEqual(["col", "col", "col", "col"]);
   });
 
   it("says so when no agent has reported any, and never fills the bar past its end", () => {
     const { rerender } = render(<Usage usage={usage.map((l) => ({ ...l, ...NEVER }))} />);
     expect(screen.getByText(/No agent has reported your Claude usage yet/)).toBeTruthy();
-    expect(screen.queryByRole("list")).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
     rerender(<Usage usage={[{ ...usage[0]!, used: 1.04 }]} />);
     expect(screen.getByText("104%")).toBeTruthy();
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("100");
@@ -155,5 +165,48 @@ describe("StatusView", () => {
     const line = await screen.findByRole("status");
     expect(line.textContent).toContain("Held: 5-hour at 92%, starts after 06:00. No new task starts until then; answers, retries and agents at work go on.");
     expect(within(line).getByRole("button", { name: "Lift the hold" })).toBeTruthy();
+  });
+
+  it.each([
+    ["limit", "Held: 5-hour limit reached, resumes after 06:00", "No task starts or resumes until then; agents at work go on."],
+    ["threshold", "Held: 5-hour at 92%, starts after 06:00", "No new task starts until then; answers, retries and agents at work go on."],
+    ["turns", "Held: 5-hour at 100%, resumes after 06:00", "No task starts or resumes until then; agents at work finish their turn."],
+    ["stop", "Held: 5-hour at 100%, stopped until 06:00", "Agents at work are stopped, and no task starts or resumes until then."],
+])("says a hold of kind %s in its own sentence, with the same band and button", async (kind, text, sentence) => {
+    const hold = { key: "five_hour", kind, name: "5-hour", since: "2026-12-16T01:45:10.000Z", until: "2026-12-16T05:00:00.000Z", text };
+    const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0 };
+    const totals = { empty: true, today: { day: "2026-12-17", totals: zero, text: "" } };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === "/api/usage" ? usage : url === "/api/usage/totals" ? totals : url === "/api/hold" ? hold : status)));
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <StatusView />
+      </QueryClientProvider>,
+    );
+    const line = await screen.findByRole("status");
+    expect(line.getAttribute("data-hold")).toBe("five_hour");
+    expect(line.textContent).toContain(`${text}. ${sentence}`);
+    expect(within(line).getByRole("button", { name: "Lift the hold" })).toBeTruthy();
+  });
+
+  it("shows a refused lift inside the band, and keeps the hold", async () => {
+    const hold = { key: "five_hour", kind: "limit", name: "5-hour", since: "2026-12-16T01:45:10.000Z", until: "2026-12-16T05:00:00.000Z", text: "Held: 5-hour limit reached, resumes after 06:00" };
+    const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0 };
+    const totals = { empty: true, today: { day: "2026-12-17", totals: zero, text: "" } };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) =>
+        init?.method === "POST"
+          ? Response.json({ error: "the store is locked" }, { status: 500 })
+          : Response.json(url === "/api/usage" ? usage : url === "/api/usage/totals" ? totals : url === "/api/hold" ? hold : status),
+      ),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <StatusView />
+      </QueryClientProvider>,
+    );
+    const line = await screen.findByRole("status");
+    fireEvent.click(within(line).getByRole("button", { name: "Lift the hold" }));
+    expect(await within(line).findByText(/Could not lift the hold: .*locked/)).toBeTruthy();
   });
 });
