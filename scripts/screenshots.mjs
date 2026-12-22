@@ -455,7 +455,7 @@ async function projectsChecks(page, base, scheme) {
           await page.keyboard.press("Escape");
         }
       }
-      await page.getByRole("button", { name: "Expand the sidebar" }).click().catch(() => {});
+      if (collapsed) await page.getByRole("button", { name: "Expand the sidebar" }).click();
     }
     // A refusal kept under the row moves neither its links nor its ⋯.
     await page.setViewportSize({ width, height: HEIGHT });
