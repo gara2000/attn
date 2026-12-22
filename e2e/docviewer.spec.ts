@@ -140,16 +140,45 @@ test("on the Attention queue a doc opens in the same viewer over the queue, and 
   const entry = page.locator(`[data-pane][data-open-ask^="${id}-"]`);
   await expect(entry).toBeVisible();
   await entry.getByRole("textbox").fill("half an answer");
-  await entry.locator("[data-field=docs]").getByRole("link", { name: "Plan" }).click();
+  // The doc is read in the pane first, in the address as `?read=`; the viewer opens from "Open in the viewer".
+  await entry.locator("[data-field=docs]").getByRole("button", { name: "Plan" }).click();
+  await expect(page).toHaveURL(new RegExp(`/attention\\?ask=${id}-\\d+&read=${plan}$`));
+  await expect(entry.locator(`[data-reading="${plan}"]`)).toBeVisible();
+  await expect(viewer(page)).toBeHidden();
+  await entry.getByRole("link", { name: "Open in the viewer" }).click();
   await expect(viewer(page)).toBeVisible();
-  // The doc joins the ask picked in the address.
-  await expect(page).toHaveURL(new RegExp(`/attention\\?ask=${id}-\\d+&doc=${plan}$`));
+  // The viewer joins the ask picked and the doc read in the address.
+  await expect(page).toHaveURL(new RegExp(`/attention\\?ask=${id}-\\d+&read=${plan}&doc=${plan}$`));
   await viewer(page).locator("[data-field=doc-body]").evaluate((e) => e.scrollTo(0, e.scrollHeight));
   await expect(viewer(page).getByText("Step 150 of the plan.")).toBeInViewport();
   await expect(viewer(page).getByRole("heading", { level: 2, name: "Plan" })).toBeInViewport();
   await page.keyboard.press("Escape");
   await expect(viewer(page)).toBeHidden();
-  await expect(page).toHaveURL(new RegExp(`/attention\\?ask=${id}-\\d+$`));
+  await expect(page).toHaveURL(new RegExp(`/attention\\?ask=${id}-\\d+&read=${plan}$`));
   await expect(entry.getByRole("textbox")).toHaveValue("half an answer");
   expect(problems).toEqual([]);
+});
+
+test("the viewer opened from the pane keeps the focus in it, reaches every button at a low window, and gives the focus back", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 400 });
+  await page.goto(`${daemon.url}/attention`);
+  await page.locator(`[data-ask^="${id}-"]`).getByRole("button").click({ timeout: 30_000 });
+  const entry = page.locator(`[data-pane][data-open-ask^="${id}-"]`);
+  await entry.locator("[data-field=docs]").getByRole("button", { name: "Plan" }).click();
+  const open = entry.getByRole("link", { name: "Open in the viewer" });
+  await open.click();
+  await expect(viewer(page)).toBeVisible();
+  // Edit, Delete and Close are inside the window, whatever its height, and the text scrolls inside the dialog.
+  await expect(viewer(page).getByRole("link", { name: "Edit" })).toBeInViewport({ ratio: 1 });
+  for (const name of ["Delete", "Close"]) await expect(viewer(page).getByRole("button", { name })).toBeInViewport({ ratio: 1 });
+  const body = viewer(page).locator("[data-field=doc-body]");
+  expect(await body.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
+  // Tab never reaches the page behind: the focus is in the dialog, or leaves the page for the browser (the body), as in every modal dialog.
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => document.activeElement === document.body || document.activeElement?.closest("dialog[data-viewer]") != null)).toBe(true);
+  }
+  await page.keyboard.press("Escape");
+  await expect(viewer(page)).toBeHidden();
+  await expect(open).toBeFocused();
 });

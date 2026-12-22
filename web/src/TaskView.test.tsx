@@ -1656,10 +1656,14 @@ describe("TaskView", () => {
     expect(box.getByRole("heading", { level: 2, name: "Steps" }).closest("[data-field=doc-body]")).not.toBeNull();
     expect(box.getByRole("link", { name: "Edit" }).getAttribute("href")).toBe("/docs/4/edit");
     expect(box.getByRole("button", { name: "Delete" })).toBeTruthy();
-    expect(box.getByRole("button", { name: "Close" }).textContent).toBe("✕");
+    // An X icon named "Close", no longer the character ✕.
+    const close = box.getByRole("button", { name: "Close" });
+    expect(close.textContent).toBe("");
+    expect(close.querySelector("svg")).not.toBeNull();
+    expect(box.getByRole("link", { name: "Edit" }).querySelector("svg")).not.toBeNull();
   });
 
-  it("closes the viewer with ✕, Escape or a click outside, back to the address it came from", async () => {
+  it("closes the viewer with its X, Escape or a click outside, back to the address it came from", async () => {
     const view = renderAt("/tasks/12?project=demo", () => detail());
     await screen.findByRole("heading", { level: 1, name: "demo#12" });
     const close: (() => void)[] = [
