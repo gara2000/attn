@@ -3228,7 +3228,7 @@ ${NO_USAGE}`,
 
   it("refuses an unknown project and an argument", () => {
     expect(run("stats", "--project", "nope")).toMatchObject({ code: 1, out: "", err: "There is no project named nope.\n" });
-    expect(run("stats", "extra")).toEqual({ code: 1, out: "", err: "Usage: attn stats [--days <n>] [--project <name>]\n" });
+    expect(run("stats", "extra")).toEqual({ code: 1, out: "", err: "Usage: attn stats [--days <n>] [--project <name>]\n       attn stats --lead <task-id>\n" });
   });
 
   it("only reads: the store is the same after it", () => {
