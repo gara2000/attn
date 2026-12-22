@@ -4,6 +4,7 @@
 // threshold's hold (task 278) holds only tasks never started: answers and retries go on.
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { PauseCircle } from "lucide-react";
 import { Link } from "react-router";
 import { holdQuery, liftHold, type HoldResponse } from "./api.js";
 
@@ -22,8 +23,13 @@ export function HoldLine({ hold }: { hold: HoldResponse }) {
   });
   if (hold === null) return null;
   return (
-    <div data-hold={hold.key} role="status" className="mb-6 max-w-xl rounded border border-amber-300 bg-amber-50 px-3 py-2">
-      <p>
+    <div
+      data-hold={hold.key}
+      role="status"
+      className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-(--radius-card) border border-l-[3px] border-warn/40 border-l-warn bg-warn-soft px-4 py-3 text-warn-ink"
+    >
+      <PauseCircle aria-hidden="true" className="size-5 shrink-0" />
+      <p className="min-w-0 flex-1 text-sm">
         <span className="font-semibold">{hold.text}</span>.{" "}
         {hold.kind === "threshold"
           ? "No new task starts until then; answers, retries and agents at work go on."
@@ -33,15 +39,10 @@ export function HoldLine({ hold }: { hold: HoldResponse }) {
               ? "No task starts or resumes until then; agents at work finish their turn."
               : "No task starts or resumes until then; agents at work go on."}
       </p>
-      <button
-        type="button"
-        className="mt-2 rounded border border-amber-700 px-3 py-1 text-sm font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
-        disabled={lift.isPending}
-        onClick={() => lift.mutate()}
-      >
+      <button type="button" className="btn h-8" disabled={lift.isPending} onClick={() => lift.mutate()}>
         Lift the hold
       </button>
-      {error !== null ? <p className="mt-1 text-sm text-red-600">Could not lift the hold: {error}</p> : null}
+      {error !== null ? <p className="w-full text-[13px] font-semibold text-warn-ink">Could not lift the hold: {error}</p> : null}
     </div>
   );
 }

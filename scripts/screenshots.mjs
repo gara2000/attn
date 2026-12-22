@@ -191,7 +191,7 @@ const DOC = [
 
 // Measures taken beyond the pictures, which later screens reuse. A screen whose name starts with one of MEASURED has each control of its
 // `main` hovered and then focused with the keyboard's ring, and each state's texts, field values and focus ring measured.
-const MEASURED = ["projects"];
+const MEASURED = ["projects", "status"];
 // The Settings screens measured the same way: the full pages and the editors, not the same page again at another width.
 const SETTINGS_MEASURED = ["settings", "settings-project", "settings-repo", "settings-choice", "settings-multi", "settings-onoff", "settings-warn", "settings-refused", "settings-list-add"];
 const lows = [];
@@ -585,6 +585,180 @@ async function settingsChecks(page, base, scheme) {
   await expect("after Remove", "Add");
 }
 
+/**
+ * Status's data for the pictures, coherent: the hold ends when the 5-hour window resets, at the same minute everywhere; the counts carry a lead, a slice
+ * with its lead and an approved pull request (each counted once by `countOpenTasks`). `mode` is "near" (the threshold's hold), "limit" (the limit's, a build
+ * installed under the daemon, a limit never seen), "turns" or "stop" (task 345's holds), or "empty" (nothing to say). `options.liftFails`: Lift the hold is
+ * refused, and tried; `options.lifts`: Lift the hold lifts it, as the daemon does.
+ */
+const statusData = (mode, options = {}) => async (page) => {
+  const h = Date.now();
+  const fiveReset = new Date(h + (mode === "limit" ? 3_600_000 : 5_400_000));
+  const hhmm = fiveReset.toTimeString().slice(0, 5);
+  const seen = (ms) => new Date(h - ms).toISOString();
+  const longKey = "x".repeat(26) + "_unknown_limit_" + "y".repeat(11);
+  const limits = options.real
+    ? [
+        { key: "five_hour", name: "5-hour", used: 0, resetsAt: fiveReset.toISOString(), seenAt: seen(120_000), reset: false },
+        { key: "seven_day", name: "Weekly", used: 1.0, resetsAt: new Date(h + 3 * 86_400_000).toISOString(), seenAt: seen(120_000), reset: false },
+        { key: "seven_day_opus", name: "Opus weekly", used: 1.04, resetsAt: new Date(h + 3 * 86_400_000).toISOString(), seenAt: seen(120_000), reset: false },
+        { key: "seven_day_overage_included", name: "Fable weekly", used: null, resetsAt: null, seenAt: null, reset: false },
+        { key: longKey, name: longKey, used: 0.5, resetsAt: new Date(h + 86_400_000).toISOString(), seenAt: seen(60_000), reset: false },
+      ]
+    : mode === "empty"
+      ? [
+          { key: "five_hour", name: "5-hour", used: null, resetsAt: null, seenAt: null, reset: false },
+          { key: "seven_day", name: "Weekly", used: null, resetsAt: null, seenAt: null, reset: false },
+        ]
+      : mode === "near"
+        ? [
+            { key: "five_hour", name: "5-hour", used: 0.93, resetsAt: fiveReset.toISOString(), seenAt: seen(120_000), reset: false },
+            { key: "seven_day", name: "Weekly", used: 0.71, resetsAt: new Date(h + 3 * 86_400_000).toISOString(), seenAt: seen(120_000), reset: false },
+            { key: "seven_day_overage_included", name: "Fable weekly", used: 0.18, resetsAt: new Date(h + 3 * 86_400_000).toISOString(), seenAt: seen(3_600_000), reset: false },
+          ]
+        : [
+            { key: "five_hour", name: "5-hour", used: 1.0, resetsAt: fiveReset.toISOString(), seenAt: seen(60_000), reset: false },
+            { key: "seven_day", name: "Weekly", used: 0.44, resetsAt: new Date(h + 4 * 86_400_000).toISOString(), seenAt: seen(60_000), reset: false },
+            { key: "seven_day_overage_included", name: "Fable weekly", used: null, resetsAt: null, seenAt: null, reset: false },
+          ];
+  const base = { key: "five_hour", name: "5-hour", until: fiveReset.toISOString() };
+  const holds = {
+    near: { ...base, kind: "threshold", since: seen(600_000), text: `Held: 5-hour at 93%, starts after ${hhmm}` },
+    limit: { ...base, kind: "limit", since: seen(60_000), text: `Held: 5-hour limit reached, resumes after ${hhmm}` },
+    turns: { ...base, kind: "turns", since: seen(60_000), text: `Held: 5-hour at 100%, resumes after ${hhmm}` },
+    stop: { ...base, kind: "stop", since: seen(60_000), text: `Held: 5-hour at 100%, stopped until ${hhmm}` },
+    empty: null,
+  };
+  let lifted = false;
+  await page.route((u) => u.pathname === "/api/usage", (route) => route.fulfill({ json: limits }));
+  await page.route((u) => u.pathname === "/api/hold", (route) => route.fulfill({ json: lifted ? null : holds[mode] }));
+  if (options.liftFails) await page.route((u) => u.pathname === "/api/hold/lift", (route) => route.fulfill({ status: 500, json: { error: "the store is locked by another process" } }));
+  if (options.lifts)
+    await page.route((u) => u.pathname === "/api/hold/lift", (route) => {
+      lifted = true;
+      return route.fulfill({ json: null });
+    });
+  await page.route((u) => u.pathname === "/api/usage/totals", async (route) => {
+    const r = await route.fetch();
+    const j = await r.json();
+    if (mode !== "empty")
+      j.today = {
+        ...j.today,
+        totals: { ...j.today.totals, costUsd: mode === "near" ? 18.4 : 41.2, output: 120000 },
+        text: mode === "near" ? "about $18.40 at API prices: 2.1M tokens in, 120k out" : "about $41.20 at API prices: 5.3M tokens in, 310k out",
+      };
+    await route.fulfill({ response: r, json: j });
+  });
+  await page.route((u) => u.pathname === "/api/status", async (route) => {
+    const r = await route.fetch();
+    const j = await r.json();
+    if (mode === "empty") j.counts = [];
+    else if (options.real) {
+      j.counts = ["backlog", "ready", "doing", "attention", "with lead", "leading", "approved", "failed"].map((state) => ({ state, count: 1234 }));
+    } else {
+      // countOpenTasks' order: backlog, ready, doing, attention, with lead, leading, approved, failed.
+      const order = ["backlog", "ready", "doing", "attention", "with lead", "leading", "approved", "failed"];
+      for (const state of ["with lead", "leading", "approved"]) if (!j.counts.some((c) => c.state === state)) j.counts.push({ state, count: 1 });
+      j.counts.sort((x, y) => order.indexOf(x.state) - order.indexOf(y.state));
+    }
+    if (options.real) {
+      j.home = "/Users/firas.gara/work/agentic-workspace/switch-home/some-very-long-directory-name/another-long-directory-name/and-one-more-for-length/attn-data-home";
+      j.maxAgents = 10;
+      j.awake = { holding: false, agents: 0, unavailable: "off", offBy: "ATTN_KEEP_AWAKE=off" };
+      j.installed = "attn 0.2.0 (4c1e9aa)";
+    } else if (mode === "limit") {
+      j.installed = "attn 0.2.0 (4c1e9aa)";
+      j.awake = { holding: true, agents: 3 };
+    }
+    await route.fulfill({ response: r, json: j });
+  });
+  await page.reload();
+  await page.waitForLoadState("networkidle").catch(() => {});
+  await page.waitForTimeout(400);
+  if (options.liftFails) {
+    await page.getByRole("button", { name: "Lift the hold" }).click();
+    await page.waitForTimeout(600);
+  }
+  return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
+};
+
+/**
+ * What the Status screen must hold (checked in both schemes): no sideways scroll at 700, 820, 900, 1024 and 1440 wide with the sidebar open and collapsed,
+ * nothing poking out of its cards, the table's dates wrapping and not cut, the page not jumping when Lift the hold is refused (twice, at 900, 600 and 400
+ * high), and the keyboard: Tab reaches Lift the hold, Enter lifts it, and where the focus is afterwards (`document.activeElement`).
+ */
+async function statusChecks(page, base, scheme) {
+  const tag = `status-${scheme}`;
+  for (const width of [700, 820, 900, 1024, 1280, 1440]) {
+    for (const collapsed of [false, true]) {
+      await page.setViewportSize({ width, height: HEIGHT });
+      await page.goto(base + "/status");
+      await page.getByRole("heading", { name: "Daemon" }).waitFor();
+      const undo = await statusData("limit", { real: true })(page);
+      if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
+      await page.waitForTimeout(250);
+      const r = await page.evaluate(() => {
+        const out = [];
+        const doc = document.documentElement;
+        if (doc.scrollWidth > doc.clientWidth) out.push(`page scrolls sideways (${doc.scrollWidth} > ${doc.clientWidth})`);
+        const cards = document.querySelectorAll("main .rounded-\\(--radius-card\\), main .card");
+        if (cards.length < 2) out.push(`only ${cards.length} cards found to check`);
+        for (const card of cards) {
+          const box = card.getBoundingClientRect();
+          for (const el of card.querySelectorAll("*")) {
+            const b = el.getBoundingClientRect();
+            if (b.width > 0 && (b.right > box.right + 1 || b.left < box.left - 1)) out.push(`<${el.tagName.toLowerCase()}> "${el.textContent.trim().slice(0, 20)}" pokes out of its card`);
+          }
+        }
+        for (const td of document.querySelectorAll("table[aria-label='Claude usage'] td")) if (td.scrollWidth > td.clientWidth + 1) out.push(`a cell of the usage table is cut: "${td.textContent.trim().slice(0, 20)}"`);
+        return out.slice(0, 5);
+      });
+      for (const m of r) problems.push(`${tag} ${width}${collapsed ? " collapsed" : ""}: ${m}`);
+      await undo(page);
+      if (collapsed) await page.getByRole("button", { name: "Expand the sidebar" }).click();
+    }
+  }
+  // The chips read as two words each to a screen reader ("Backlog 1234"), by the accessibility tree.
+  await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+  await page.goto(base + "/status");
+  await page.getByRole("heading", { name: "Daemon" }).waitFor();
+  const undoReal = await statusData("near", { real: true })(page);
+  const tree = await page.getByRole("list", { name: "Open tasks" }).ariaSnapshot();
+  if (/[A-Za-z]\d{4}/.test(tree)) problems.push(`${tag}: a chip reads as one word to a screen reader:\n${tree}`);
+  await undoReal(page);
+  // A refused lift, twice, at each height: the page stands where it was.
+  for (const height of [900, 600, 400]) {
+    await page.setViewportSize({ width: WIDTH, height });
+    await page.goto(base + "/status");
+    await page.getByRole("heading", { name: "Daemon" }).waitFor();
+    const undo = await statusData("near", { liftFails: true })(page);
+    await page.evaluate(() => window.scrollTo(0, 40));
+    for (let i = 0; i < 2; i++) {
+      const before = await page.evaluate(() => window.scrollY);
+      await page.getByRole("button", { name: "Lift the hold" }).click();
+      await page.waitForTimeout(500);
+      const after = await page.evaluate(() => window.scrollY);
+      if (before !== after) problems.push(`${tag} ${height} high: the page jumped from ${before} to ${after} when a lift was refused`);
+    }
+    await undo(page);
+  }
+  // The keyboard: Tab reaches Lift the hold with a ring, Enter lifts it; where the focus stands then is reported.
+  await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+  await page.goto(base + "/status");
+  await page.getByRole("heading", { name: "Daemon" }).waitFor();
+  const undo = await statusData("limit", { lifts: true })(page);
+  await page.getByRole("button", { name: "Lift the hold" }).focus({ focusVisible: true });
+  const ring = await page.evaluate(() => {
+    const s = getComputedStyle(document.activeElement);
+    return s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0;
+  });
+  if (!ring) problems.push(`${tag}: Lift the hold shows no ring when focused`);
+  await page.keyboard.press("Enter");
+  await page.getByRole("status").filter({ hasText: "Held:" }).waitFor({ state: "detached", timeout: 5000 }).catch(() => problems.push(`${tag}: Enter on Lift the hold did not lift it`));
+  console.log(`Status (${scheme}): after Enter on Lift the hold, the focus is on ${await active(page)}.`);
+  await undo(page);
+}
+
 async function main() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "attn-screenshots-")));
   const work = join(home, "work");
@@ -971,6 +1145,19 @@ async function main() {
       ["projects-1024", "/projects", undefined, undefined, 1024],
       ["projects-820", "/projects", undefined, undefined, 820],
       ["projects-700", "/projects", undefined, undefined, 700],
+    ];
+    const statusScreens = [
+      ["status", "/status", statusData("near")],
+      ["status-limit", "/status", statusData("limit")],
+      ["status-turns", "/status", statusData("turns")],
+      ["status-stop", "/status", statusData("stop")],
+      ["status-liftfail", "/status", statusData("near", { liftFails: true })],
+      ["status-empty", "/status", statusData("empty")],
+      ["status-1024", "/status", statusData("near"), undefined, 1024],
+      ["status-820", "/status", statusData("limit"), undefined, 820],
+      ["status-700", "/status", statusData("limit"), undefined, 700],
+      ["status-700-real", "/status", statusData("limit", { real: true }), undefined, 700],
+      ["status-1440-real", "/status", statusData("near", { real: true })],
     ];
     // The open ask of a task changed in the browser (its decisions, its kind, its text), then `act`, for the message box's states.
     const asked = (id, fields, act) => async (page) => {
@@ -1570,7 +1757,7 @@ async function main() {
       ["doc", `/docs/${docId}`],
       ["doc-new", "/docs/new"],
       ...projectScreens,
-      ["status", "/status"],
+      ...statusScreens,
       ["types", "/types"],
       ["type", "/types/reviewer"],
       ["type-new", "/types/new"],
@@ -1657,6 +1844,7 @@ async function main() {
       await page.setViewportSize({ width: WIDTH, height: HEIGHT });
       await projectsChecks(page, base, scheme);
       await settingsChecks(page, base, scheme);
+      await statusChecks(page, base, scheme);
       // The contrast above is measured at rest: the filled buttons (primary, danger) are measured again under the pointer.
       for (const [name, path, open] of [
         ["attention", "/attention", async () => box(page).locator("textarea").fill("Yes.")],
@@ -2041,7 +2229,7 @@ async function main() {
       await locked.close();
     }
     console.log(`${measured} hover and focus states measured on the screens of ${MEASURED.join(", ")} and ${SETTINGS_MEASURED.join(", ")}; ${fieldsMeasured} field values and placeholders.`);
-    console.log(problems.length === 0 ? "Projects: no sideways scroll, nothing out of its card, menus inside the content, refusals moving nothing, focus where it should be." : `Projects and Settings problems:\n${problems.join("\n")}`);
+    console.log(problems.length === 0 ? "Status: no sideways scroll, nothing out of its card, no jump when a lift is refused, the ring on Lift the hold.\nProjects: no sideways scroll, nothing out of its card, menus inside the content, refusals moving nothing, focus where it should be." : `Projects and Settings problems:\n${problems.join("\n")}`);
     if (problems.length === 0) console.log("Settings: no sideways scroll, nothing out of its panel, the bar's line across, rows stacked when narrow, no jump under the pinned bar, focus where it should be.");
     console.log(`Pictures of ${screens.length + 1} screens, light and dark, in ${OUT}`);
     console.log(`${hovered} filled buttons, Task page and Attention controls measured under the pointer; ${focused} Task page and Attention controls reached with Tab.`);
