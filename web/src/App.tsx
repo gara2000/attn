@@ -8,6 +8,7 @@ import { BoardView } from "./BoardView.js";
 import { ConnectionMark } from "./ConnectionMark.js";
 import { EditDocView, NewDocView } from "./DocEditor.js";
 import { DocsView } from "./DocsView.js";
+import { MAIN_PADDING } from "./shell.js";
 import { DocView } from "./DocView.js";
 import { type Connection, useEvents } from "./events.js";
 import { useBrowserNotifications } from "./notifications.js";
@@ -226,7 +227,7 @@ export function App() {
   return (
     <div className="flex min-h-screen bg-canvas text-ink">
       <Sidebar connection={connection} waiting={asks.data ?? []} />
-      <main className="min-w-0 flex-1 px-8 py-6">
+      <main className={`min-w-0 flex-1 ${MAIN_PADDING}`}>
         <Routes>
           <Route path="/" element={<BoardView />} />
           <Route path="/attention" element={<AttentionView />} />

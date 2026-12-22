@@ -191,7 +191,7 @@ function open(at: string) {
 
 /** The doc titles listed in a group, in order. */
 const listed = (group = "Project docs") =>
-  [...(screen.queryByRole("region", { name: group })?.querySelectorAll("[data-doc]") ?? [])].map((li) => li.querySelector("a")?.textContent);
+  [...(screen.queryByRole("region", { name: group })?.querySelectorAll("[data-doc]") ?? [])].map((li) => li.querySelector("[data-field=title]")?.textContent);
 const requested = () => (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length;
 const titleBox = () => screen.getByRole("textbox", { name: "Title" });
 const textBox = () => screen.getByRole("textbox", { name: "Text (Markdown)" });
@@ -222,7 +222,8 @@ describe("the Docs screen", () => {
     await waitFor(() => expect(listed("Task docs")).toEqual(["Plan"]));
     const plan = screen.getByRole("region", { name: "Task docs" }).querySelector<HTMLElement>("[data-doc]")!;
     expect(within(plan).getByRole("link", { name: "Plan" }).getAttribute("href")).toBe("/docs/3");
-    const task = within(plan).getByRole("link", { name: "demo#12 Fruit" });
+    // One link per task, heading its group of docs.
+    const task = within(plan.closest<HTMLElement>("[data-task-group]")!).getByRole("link", { name: "demo#12 Fruit" });
     expect(task.getAttribute("href")).toBe("/tasks/12");
     expect(plan.querySelector("[data-field=written-by]")?.textContent).toBe("by an agent");
     fireEvent.click(task);
@@ -239,7 +240,7 @@ describe("the Docs screen", () => {
     expect(address()).toBe("/docs?project=default");
   });
 
-  it("groups a project's own docs by folder: no folder first, then folders in alphabetical order, each shown as folder/title", async () => {
+  it("groups a project's own docs by folder: no folder first, then folders in alphabetical order, each doc under its folder by its title", async () => {
     docs.push(
       doc({ id: 5, title: "Stages", folder: "roadmap", updatedAt: minutesAgo(1) }),
       doc({ id: 6, title: "0001 Stack", folder: "adr", updatedAt: minutesAgo(30) }),
@@ -247,10 +248,10 @@ describe("the Docs screen", () => {
     );
     open("/docs?project=demo");
     await waitFor(() =>
-      expect(listed()).toEqual(["Glossary", "House rules", "adr/0002 Data", "adr/0001 Stack", "roadmap/Stages"]),
+      expect(listed()).toEqual(["Glossary", "House rules", "0002 Data", "0001 Stack", "Stages"]),
     );
-    expect([...document.querySelectorAll("[data-folder]")].map((f) => f.querySelector("h3")?.textContent)).toEqual(["adr/", "roadmap/"]);
-    expect(listed("Folder adr")).toEqual(["adr/0002 Data", "adr/0001 Stack"]);
+    expect([...document.querySelectorAll("[data-folder]")].map((f) => f.querySelector("[data-field=folder]")?.textContent)).toEqual(["adr", "roadmap"]);
+    expect(listed("Folder adr")).toEqual(["0002 Data", "0001 Stack"]);
     expect(listed("Task docs")).toEqual(["Plan"]);
   });
 
@@ -263,6 +264,65 @@ describe("the Docs screen", () => {
   });
 });
 
+describe("the docs tree beside every Docs screen", () => {
+  const current = () => [...document.querySelectorAll("[data-doc] a[aria-current=page]")].map((a) => a.querySelector("[data-field=title]")?.textContent);
+
+  it("marks the doc open among its project's docs, on its page and beside its editor", async () => {
+    open("/docs/2");
+    await screen.findByRole("heading", { level: 1, name: "Glossary" });
+    await waitFor(() => expect(current()).toEqual(["Glossary"]));
+    expect(listed("Task docs")).toEqual(["Plan"]);
+    fireEvent.click(screen.getByRole("link", { name: "Edit" }));
+    await screen.findByRole("textbox", { name: "Title" });
+    expect(current()).toEqual(["Glossary"]);
+  });
+
+  it("names each doc by its title, with who wrote it and when as its description", async () => {
+    open("/docs?project=demo");
+    await waitFor(() => expect(listed()).toEqual(["Glossary", "House rules"]));
+    const link = within(screen.getByRole("region", { name: "Project docs" })).getByRole("link", { name: "Glossary" });
+    expect(link.getAttribute("href")).toBe("/docs/2");
+    expect(document.getElementById(link.getAttribute("aria-describedby")!)?.textContent).toBe("by an agent 5 min ago");
+  });
+
+  it("folds a folder by its heading", async () => {
+    docs.push(doc({ id: 6, title: "0001 Stack", folder: "adr" }));
+    open("/docs?project=demo");
+    await waitFor(() => expect(listed("Folder adr")).toEqual(["0001 Stack"]));
+    const folder = document.querySelector<HTMLDetailsElement>("[data-folder=adr] details")!;
+    expect(folder.open).toBe(true);
+    fireEvent.click(folder.querySelector("summary")!);
+    expect(folder.open).toBe(false);
+  });
+
+  it("counts the docs at the tree's foot, and says No docs yet for a project with none", async () => {
+    docs.push(doc({ id: 6, title: "0001 Stack", folder: "adr" }));
+    open("/docs?project=demo");
+    await waitFor(() => expect(document.querySelector("[data-field=doc-count]")?.textContent).toBe("4 docs: 3 of the project in 1 folder, 1 written for 1 task"));
+    docs = docs.filter((d) => d.project !== "default");
+    fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "default" } });
+    await waitFor(() => expect(document.querySelector("[data-field=doc-count]")?.textContent).toBe("No docs yet"));
+  });
+
+  it("shows the five docs written last beside the tree, before one is picked, each named whole on hover", async () => {
+    for (let i = 10; i < 16; i++) docs.push(doc({ id: i, title: `Note ${i}`, folder: i === 10 ? "notes" : null, updatedAt: minutesAgo(i) }));
+    open("/docs?project=demo");
+    const lately = await screen.findByRole("list", { name: "Written lately" });
+    await waitFor(() =>
+      expect(within(lately).getAllByRole("link").map((a) => a.textContent)).toEqual(["Glossary", "notes/Note 10", "Note 11", "Note 12", "Note 13"]),
+    );
+    expect(within(lately).getAllByRole("link").map((a) => a.getAttribute("title"))).toEqual(["Glossary", "notes/Note 10", "Note 11", "Note 12", "Note 13"]);
+    expect(lately.querySelector("[data-doc]")).toBeNull();
+  });
+
+  it("asks for no docs of an empty project name, showing the default project's tree", async () => {
+    open("/docs/new?project=");
+    await waitFor(() => expect(listed()).toEqual(["Elsewhere"]));
+    const asked = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([path]) => String(path));
+    expect(asked.some((path) => path.includes("/api/projects//docs"))).toBe(false);
+  });
+});
+
 describe("a doc's page", () => {
   it("renders the doc from Markdown, a script tag as harmless text, with who wrote it last and where it belongs", async () => {
     open("/docs/1");
@@ -271,22 +331,50 @@ describe("a doc's page", () => {
     expect(document.querySelector(".markdown strong")?.textContent).toBe("kind");
     expect(document.querySelector("script")).toBeNull();
     expect(document.querySelector(".markdown")?.textContent).toContain("<script>alert(1)</script>");
-    expect(document.querySelector("article header")?.textContent).toContain("project doc of demo");
-    expect(document.querySelector("[data-field=written-by]")?.textContent).toBe("you");
+    expect(document.querySelector("[data-field=doc-line]")?.textContent).toContain("Project doc of demo");
+    expect(document.querySelector("[data-field=doc-line] [data-field=written-by]")?.textContent).toBe("you");
   });
 
   it("shows a doc in a folder as folder/title and names its folder", async () => {
     docs.push(doc({ id: 6, title: "0001 Stack", folder: "adr" }));
     open("/docs/6");
     expect(await screen.findByRole("heading", { level: 1, name: "adr/0001 Stack" })).toBeTruthy();
-    expect(document.querySelector("article header")?.textContent).toContain("project doc of demo, folder adr");
+    expect(document.querySelector("[data-field=doc-line]")?.textContent).toContain("Project doc of demo, folder adr");
   });
 
   it("names a task doc's task, with a link to it", async () => {
     open("/docs/3");
     const link = await screen.findByRole("link", { name: "demo#12" });
     expect(link.getAttribute("href")).toBe("/tasks/12");
-    expect(document.querySelector("[data-field=written-by]")?.textContent).toBe("an agent");
+    expect(document.querySelector("[data-field=doc-line] [data-field=written-by]")?.textContent).toBe("an agent");
+  });
+
+  it("closes Delete's popover on Escape and on a click outside, the focus back on Delete, deleting nothing", async () => {
+    open("/docs/1");
+    await screen.findByRole("heading", { level: 1, name: "House rules" });
+    const trigger = screen.getByRole("button", { name: "Delete" });
+    press("Delete");
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Delete House rules" })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    press("Delete");
+    fireEvent.mouseDown(document.querySelector(".markdown")!);
+    expect(screen.queryByRole("group", { name: "Delete House rules" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(posts).toEqual([]);
+  });
+
+  it("shows a refused delete beside Delete, the focus back on Delete", async () => {
+    open("/docs/1");
+    await screen.findByRole("heading", { level: 1, name: "House rules" });
+    const trigger = screen.getByRole("button", { name: "Delete" });
+    press("Delete");
+    refuseNext = { status: 409, error: "Doc 1 is in use." };
+    fireEvent.click(within(screen.getByRole("group", { name: "Delete House rules" })).getByRole("button", { name: "Delete doc" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Doc 1 is in use.");
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(address()).toBe("/docs/1");
   });
 
   it("says No such doc for a number that is no doc", async () => {
@@ -299,6 +387,9 @@ describe("a doc's page", () => {
     await screen.findByRole("heading", { level: 1, name: "House rules" });
     press("Delete");
     const confirm = screen.getByRole("group", { name: "Delete House rules" });
+    // Cancel first, and focused; the filled Delete doc last.
+    expect(within(confirm).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel", "Delete doc"]);
+    expect(document.activeElement?.textContent).toBe("Cancel");
     expect(posts).toEqual([]);
     fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
     expect(posts).toEqual([]);
@@ -359,7 +450,7 @@ describe("writing a doc", () => {
     press("Save");
     await waitFor(() => expect(address()).toBe("/docs/2"));
     expect(posts).toEqual([{ path: "/api/docs/2/edit", body: { title: "Glossary", body: "- term", since } }]);
-    await waitFor(() => expect(document.querySelector("[data-field=written-by]")?.textContent).toBe("you"));
+    await waitFor(() => expect(document.querySelector("[data-field=doc-line] [data-field=written-by]")?.textContent).toBe("you"));
   });
 
   it("keeps what is being typed when the doc changes meanwhile, says so, and keeps the text when the save is refused", async () => {

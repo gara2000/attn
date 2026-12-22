@@ -1,22 +1,39 @@
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
-import { BUTTON, PLAIN } from "./MessageBox.js";
+import { ChevronRight, Pencil, Trash2 } from "lucide-react";
 import { deleteDoc, docQuery, isNotFound, type DocDetail } from "./api.js";
-import { docName, writer } from "./DocsView.js";
+import { agoText, DocsLayout, writer } from "./DocsView.js";
 import { Markdown } from "./Markdown.js";
 
 /** Where a doc lives in the page: its task's page, or its project's docs. */
 export const homeOf = (doc: Pick<DocDetail, "project" | "taskId">) =>
   doc.taskId === null ? `/docs?project=${encodeURIComponent(doc.project)}` : `/tasks/${doc.taskId}`;
 
+/** Where a popover may show: inside the `<dialog>` around it (which clips it), else the window. */
+function roomOf(element: HTMLElement): { top: number; bottom: number } {
+  const dialog = element.closest("dialog");
+  if (dialog === null) return { top: 0, bottom: window.innerHeight };
+  const box = dialog.getBoundingClientRect();
+  return { top: Math.max(box.top, 0), bottom: Math.min(box.bottom, window.innerHeight) };
+}
+
 /**
- * Delete a doc, after confirming in the page (as closing a task is confirmed, not
- * with the browser's dialog). A refusal is shown as said.
+ * Delete a doc, after confirming in a popover by the button (as a project's Delete is confirmed, not with the browser's
+ * dialog): the question (cut to four lines, the title being in the heading above), Cancel (focused) then Delete doc, filled
+ * in danger colour. It opens under Delete, or above it when it fits only there (a low window), and never moves the page.
+ * Cancel, Escape (wherever the focus is in it) and a click outside close it, the focus going back to Delete; Escape closes
+ * only the popover, not the doc viewer's dialog around it. A refusal is shown as said, beside Delete, the focus on Delete.
+ * Used by the doc's page and by the doc viewer.
  */
 export function DeleteDoc({ doc, onDeleted }: { doc: { id: number; title: string }; onDeleted?: () => void }) {
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
+  const [above, setAbove] = useState(false);
+  const root = useRef<HTMLSpanElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const popover = useRef<HTMLSpanElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
   const remove = useMutation({
     mutationFn: () => deleteDoc(doc.id),
     onSuccess: async () => {
@@ -24,33 +41,99 @@ export function DeleteDoc({ doc, onDeleted }: { doc: { id: number; title: string
       await queryClient.invalidateQueries();
     },
   });
+  const back = () => trigger.current?.focus({ preventScroll: true });
+  // Placed where it fits, then Cancel focused without scrolling anything (not `autoFocus`, which may move the page).
+  useLayoutEffect(() => {
+    if (!confirming) {
+      setAbove(false);
+      return;
+    }
+    const pop = popover.current;
+    const button = trigger.current;
+    if (pop === null || button === null) return;
+    const room = roomOf(pop);
+    const height = pop.getBoundingClientRect().height;
+    const under = button.getBoundingClientRect();
+    if (under.bottom + 4 + height > room.bottom && under.top - 4 - height >= room.top) setAbove(true);
+    cancel.current?.focus({ preventScroll: true });
+  }, [confirming]);
+  // A refusal: Delete is enabled again, and takes the focus back from the popover that went.
+  useEffect(() => {
+    if (remove.isError) back();
+  }, [remove.isError]);
+  useEffect(() => {
+    if (!confirming) return;
+    // Escape is caught before anything else hears it (the viewer's dialog would close on it), wherever the focus is.
+    const escape = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setConfirming(false);
+      back();
+    };
+    // A press outside closes it; the focus goes back to Delete unless the press gave it to something else.
+    const outside = (e: MouseEvent) => {
+      if (root.current?.contains(e.target as Node)) return;
+      setConfirming(false);
+      setTimeout(() => {
+        const now = document.activeElement;
+        if (now === null || now === document.body || now instanceof HTMLDialogElement) back();
+      }, 0);
+    };
+    document.addEventListener("keydown", escape, true);
+    document.addEventListener("mousedown", outside);
+    return () => {
+      document.removeEventListener("keydown", escape, true);
+      document.removeEventListener("mousedown", outside);
+    };
+  }, [confirming]);
+  const close = () => {
+    setConfirming(false);
+    back();
+  };
   return (
-    <span className="inline-flex flex-wrap items-center gap-2">
-      {confirming ? (
-        <span role="group" aria-label={`Delete ${doc.title}`} className="inline-flex flex-wrap items-center gap-2">
-          <span className="text-sm">Delete “{doc.title}” for good?</span>
-          <button
-            type="button"
-            className={`${BUTTON} btn-danger-fill`}
-            disabled={remove.isPending}
-            onClick={() => {
-              setConfirming(false);
-              remove.mutate();
-            }}
-          >
-            Delete doc
-          </button>
-          <button type="button" className={PLAIN} onClick={() => setConfirming(false)}>
-            Cancel
-          </button>
+    <span ref={root} className="relative inline-flex flex-wrap items-center gap-2">
+      <button
+        ref={trigger}
+        type="button"
+        className="btn btn-quiet btn-danger"
+        aria-expanded={confirming}
+        disabled={remove.isPending}
+        onClick={() => (confirming ? close() : setConfirming(true))}
+      >
+        <Trash2 aria-hidden="true" className="size-4" />
+        Delete
+      </button>
+      {confirming && (
+        <span
+          ref={popover}
+          role="group"
+          aria-label={`Delete ${doc.title}`}
+          // Focusable by a click (not by Tab), so that a click on its text keeps the focus, and Escape, inside it.
+          tabIndex={-1}
+          className={`popover absolute right-0 z-30 flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-3 p-3 text-left outline-none ${above ? "bottom-full mb-1" : "top-full mt-1"}`}
+        >
+          <span className="line-clamp-4 text-[13px] font-normal break-words text-ink">Delete “{doc.title}” for good?</span>
+          <span className="flex justify-end gap-2">
+            <button ref={cancel} type="button" className="btn btn-quiet h-8" onClick={close}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger-fill h-8"
+              disabled={remove.isPending}
+              onClick={() => {
+                setConfirming(false);
+                remove.mutate();
+              }}
+            >
+              Delete doc
+            </button>
+          </span>
         </span>
-      ) : (
-        <button type="button" className={PLAIN} disabled={remove.isPending} onClick={() => setConfirming(true)}>
-          Delete
-        </button>
       )}
       {remove.error !== null && (
-        <span role="alert" className="text-sm text-danger-ink">
+        <span role="alert" className="text-[13px] text-danger-ink">
           {remove.error.message}
         </span>
       )}
@@ -58,69 +141,103 @@ export function DeleteDoc({ doc, onDeleted }: { doc: { id: number; title: string
   );
 }
 
-/** One doc: its title, where it belongs, who wrote it last, its text rendered, and Edit and Delete. */
-export function Doc({ doc, onDeleted }: { doc: DocDetail; onDeleted?: () => void }) {
+/**
+ * One doc: a bar that stays at the top while the text scrolls (where it belongs, its title, Edit and Delete), except in a
+ * window under 500 px high, where a long title would leave little of the text: there it scrolls away with the text;
+ * then the line of where it belongs, who wrote it last and when, and its text rendered.
+ */
+export function Doc({ doc, now, onDeleted }: { doc: DocDetail; now: number; onDeleted?: () => void }) {
+  // Another doc picked in the tree opens at its top: the window, not the pane, scrolls the text.
+  // (scrollTop rather than scrollTo, which jsdom does not have.)
+  useEffect(() => {
+    (document.scrollingElement ?? document.documentElement).scrollTop = 0;
+  }, [doc.id]);
   return (
-    <article className="max-w-4xl">
-      <header className="mb-4">
-        <h1 className="break-words text-xl font-semibold">{docName(doc)}</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          doc {doc.id} ·{" "}
-          {doc.taskId === null ? (
-            <>
-              project doc of {doc.project}
-              {doc.folder !== null && <>, folder {doc.folder}</>}
-            </>
-          ) : (
-            <>
-              task doc of{" "}
-              <Link className="task-id text-sky-700 underline" to={`/tasks/${doc.taskId}`}>
-                {doc.project}#{doc.taskId}
-              </Link>
-            </>
-          )}{" "}
-          · last written by <span data-field="written-by">{writer(doc.writtenBy)}</span>,{" "}
-          <time dateTime={doc.updatedAt}>{new Date(doc.updatedAt).toLocaleString()}</time>
-        </p>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Link className={PLAIN} to={`/docs/${doc.id}/edit`}>
+    <article>
+      <header className="sticky top-0 z-10 flex [@media(height<500px)]:static flex-wrap items-center gap-x-4 gap-y-2 border-b border-line bg-canvas/95 px-10 py-3 backdrop-blur">
+        <div className="min-w-0 flex-1">
+          <nav aria-label="Where it belongs" className="flex items-center gap-1 text-xs text-ink-muted">
+            <Link className="hover:text-ink-strong hover:underline" to={`/docs?project=${encodeURIComponent(doc.project)}`}>
+              Docs of {doc.project}
+            </Link>
+            {doc.taskId !== null && (
+              <>
+                <ChevronRight aria-hidden="true" className="size-3" />
+                <Link className="task-id hover:text-ink-strong hover:underline" to={`/tasks/${doc.taskId}`}>
+                  {doc.project}#{doc.taskId}
+                </Link>
+              </>
+            )}
+          </nav>
+          {/* The heading names a doc in a folder `<folder>/<title>`, the folder muted; it wraps when long. */}
+          <h1 className="break-words text-lg font-semibold tracking-tight text-ink-strong">
+            {doc.folder !== null && <span className="font-normal text-ink-muted">{doc.folder}/</span>}
+            {doc.title}
+          </h1>
+        </div>
+        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
+          <Link className="btn" to={`/docs/${doc.id}/edit`}>
+            <Pencil aria-hidden="true" className="size-4" />
             Edit
           </Link>
           <DeleteDoc doc={doc} onDeleted={onDeleted} />
         </div>
       </header>
-      <Markdown text={doc.body} />
+      <div className="mx-auto max-w-[48rem] px-10 pb-16 pt-6">
+        <p data-field="doc-line" className="mb-6 text-sm text-ink-muted">
+          {doc.taskId === null ? (
+            <>
+              Project doc of {doc.project}
+              {doc.folder !== null && <>, folder {doc.folder}</>}
+            </>
+          ) : (
+            <>
+              Task doc of {doc.project}#{doc.taskId}
+            </>
+          )}
+          , last written by <span data-field="written-by">{writer(doc.writtenBy)}</span>{" "}
+          <time dateTime={doc.updatedAt} title={new Date(doc.updatedAt).toLocaleString()}>
+            {agoText(doc.updatedAt, now)}
+          </time>
+          , doc {doc.id}
+        </p>
+        <Markdown text={doc.body} />
+      </div>
     </article>
   );
 }
 
-/** The doc screen, at `/docs/<number>`. After a delete it goes back to where the doc lived. */
+/**
+ * The doc screen, at `/docs/<number>`, beside its project's tree. After a delete it goes back to where the doc lived.
+ * A number that is no doc shows "No such doc" beside the default project's tree (or the address's `?project=`).
+ */
 export function DocView() {
   const { id = "" } = useParams();
   const doc = useQuery(docQuery(id));
   const navigate = useNavigate();
   const back = doc.data === undefined ? "/docs" : homeOf(doc.data);
   return (
-    <section>
-      <p className="mb-4 text-sm">
-        <Link className="text-sky-700 underline" to={back}>
-          ← {doc.data === undefined ? "Docs" : doc.data.taskId === null ? `Docs of ${doc.data.project}` : `${doc.data.project}#${doc.data.taskId}`}
-        </Link>
-      </p>
-      {doc.data !== undefined ? (
-        <Doc doc={doc.data} onDeleted={() => void navigate(back, { replace: true })} />
-      ) : doc.error === null ? (
-        <p className="text-slate-500">Loading…</p>
-      ) : isNotFound(doc.error) ? (
-        <>
-          <h1 className="mb-2 text-xl font-semibold">No such doc</h1>
-          <p className="text-slate-600">
-            There is no doc numbered <span className="font-mono">{id}</span>.
-          </p>
-        </>
-      ) : (
-        <p className="text-red-600">Could not read the doc: {doc.error.message}</p>
-      )}
-    </section>
+    <DocsLayout project={doc.data?.project} current={doc.data?.id} pending={doc.isPending} opening={Number(id)}>
+      {(now) =>
+        doc.data !== undefined ? (
+          <Doc doc={doc.data} now={now} onDeleted={() => void navigate(back, { replace: true })} />
+        ) : (
+          <div className="px-10 py-8">
+            {doc.error === null ? (
+              <p className="text-ink-muted">Loading…</p>
+            ) : isNotFound(doc.error) ? (
+              <>
+                <h1 className="mb-2 text-2xl font-semibold tracking-tight text-ink-strong">No such doc</h1>
+                <p className="text-ink-muted">
+                  There is no doc numbered <span className="task-id">{id}</span>.
+                </p>
+              </>
+            ) : (
+              <p className="rounded-(--radius-card) bg-danger-soft px-3 py-2 text-danger-ink">Could not read the doc: {doc.error.message}</p>
+            )}
+          </div>
+        )
+      }
+    </DocsLayout>
   );
 }
