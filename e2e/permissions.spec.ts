@@ -24,7 +24,7 @@ test("full permissions set for a project after its warning mark that project's t
   await page.goto(`${url}/settings?project=demo`);
   await expect(page.getByRole("heading", { name: "Project demo" })).toBeVisible();
   await row.getByRole("button", { name: "Change" }).click();
-  await row.getByLabel("New value of permissions").selectOption("full");
+  await row.getByLabel("New value of permissions").getByRole("button", { name: "full" }).click();
   await row.getByRole("button", { name: "Save" }).click();
   // The warning, word for word the CLI's; cancelled, nothing is set.
   await expect(row.locator("[data-field=warning]")).toHaveText(FULL_PERMISSIONS_WARNING);

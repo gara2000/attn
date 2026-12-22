@@ -1,0 +1,1 @@
+- 2026-12-21 — The Settings screen puts its level (User, Repository, Project and a select of names) in a pinned bar and each group's options in a panel of rows with their editor under the row, a choice as segments and several choices as checkboxes, as the developer picked (Settings A) in the doc `Decision` of ui-improvement#335; its line states no rule of precedence.

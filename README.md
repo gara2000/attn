@@ -1163,11 +1163,12 @@ A project's settings are kept when it is renamed and removed with it.
 
 ### Settings in the page
 
-**Settings** in the sidebar opens `http://127.0.0.1:4747/settings`: what `attn config list` shows, for the level picked at the top.
-- **User** is yours; a repository is picked among those attn has seen (on tasks, in pull requests' links, with a setting); a project among the active ones.
+**Settings** in the sidebar opens `http://127.0.0.1:4747/settings`: what `attn config list` shows, for the level picked in the bar pinned at the top.
+- **User** is yours; **Repository** picks the first repository attn has seen (on tasks, in pull requests' links, with a setting), and the select beside it another; **Project** the first active project, and its select another.
+- **Repository** is disabled until attn has seen one.
 - The level is in the address: `/settings`, `/settings?repo=owner/repo`, `/settings?project=name`.
 
-Every option that can be set at that level is listed in its group, with its one line, the value that acts and where it comes from:
+Every option that can be set at that level is a row of its group's panel, with its one line, the value that acts and where it comes from; a group's heading says how many are set here:
 
 - `set here`
 - `from User`
@@ -1176,8 +1177,8 @@ Every option that can be set at that level is listed in its group, with its one 
 - `default`
 - `set by ATTN_MODEL for this daemon` (or `--max-agents`, or another option's variable): read only at the User level, until the daemon is restarted without it
 
-**Change** opens a field of the option's kind in place: a line of text, a whole number within its range, an on/off switch, or a choice.
-A list (`permissions.hosts`, `.read`, `.write`) shows every entry that acts with where it comes from; **Add…** adds one at this level, and **Remove** takes out one set here.
+**Change** opens a field of the option's kind under its row: a line of text, a whole number within its range, an on/off switch, a choice as buttons, or several choices as checkboxes.
+A list (`permissions.hosts`, `.read`, `.write`) shows every entry that acts with where it comes from; **Add** adds one at this level, and the **×** beside an entry set here takes it out.
 **Reset**, shown when a value is set at this level, removes it, as `attn config unset` does, so the level below shows through.
 A refused value is shown as `attn config set` says it, and what you typed stays.
 A value with a warning (`permissions` set to `full`) shows the warning and is set only once you confirm it; **Cancel** sets nothing.
@@ -1245,7 +1246,7 @@ To try a `notify.command` script by hand from a terminal: `ATTN_NOTIFY_EVENT=tes
 #### In the browser
 
 An open tab of the page can show the notifications itself, and a click on one brings that tab forward on the task's page (the Attention screen for `quiet`, the Settings screen for a test).
-To allow them, open Settings and click **Allow notifications in this browser** under Notifications, then Allow in the browser's prompt; the line beside it says whether this browser allows them, blocks them, has not been asked, or cannot show them.
+To allow them, open Settings and click **Allow notifications in this browser** under Notifications, then Allow in the browser's prompt; its row, **In this browser**, says whether this browser allows them, blocks them, has not been asked, or cannot show them.
 On macOS, System Settings › Notifications must also allow the browser (Google Chrome).
 Then, while a tab of the page is open (on any screen, in the background too), each notification is shown by it, with attn's icon, the same title and message, and no `osascript` banner beside it.
 A later notification of the same task replaces the earlier one, and with several tabs open only one of them shows it.
@@ -1264,7 +1265,7 @@ Tested with Chrome and Chromium; other browsers may differ.
 
 #### When nothing appears
 
-- The browser's permission: Settings › Notifications says `In this browser: allowed`; if blocked, allow notifications for the page in the browser's site settings.
+- The browser's permission: Settings › Notifications, the row **In this browser** says `allowed`; if blocked, allow notifications for the page in the browser's site settings.
 - The listening line under it says `Listening`; if it names no page key, open the address `attn status` prints; if the request fails, check that the daemon runs (`attn status`).
 - macOS's permission for that browser: System Settings › Notifications › Google Chrome (or your browser) must allow notifications, with a banner or alert style.
 - Focus: a Focus mode (Do Not Disturb) hides every banner, the browser's and Script Editor's alike.
