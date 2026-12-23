@@ -21,6 +21,7 @@ import {
   REMOVED_TEXT,
   startPairing,
   TEST_TEXT,
+  TOKEN_ACCEPTED_LOG,
   TOKEN_REFUSED_LOG,
   TOKEN_WRONG,
   UNPAIRED_TEXT,
@@ -261,6 +262,7 @@ describe("phone status's lines", () => {
     expect(phoneStatusLines(phonePairing(db), true, later(31))).toEqual([
       `Paired with the Telegram chat of Firas (@${BOT}) since 19 Dec 2026 15:53.`,
       "Telegram refused the token on 19 Dec 2026 16:03: run attn phone remove, then attn phone pair with a new token.",
+      "The daemon checks it again every 5 minutes: if Telegram accepts it, the phone works again by itself.",
     ]);
   });
 });
@@ -336,8 +338,10 @@ describe("the daemon's loop", () => {
     loop = undefined;
     watch.close();
   });
+  let states: string[] = [];
   const start = () => {
-    loop = startTelegram({ db, watch, home, say: (l) => lines.push(l), watchMs: 50, retryMs: 50, pollTimeoutS: 1 });
+    states = [];
+    loop = startTelegram({ db, watch, home, say: (l) => lines.push(l), watchMs: 50, retryMs: 50, pollTimeoutS: 1, onPhoneState: (s) => states.push(s) });
   };
 
   it("makes no call to Telegram with nothing set up", async () => {
@@ -377,7 +381,7 @@ describe("the daemon's loop", () => {
     expect(fake!.requests.length).toBe(count);
   });
 
-  it("a refused token stops the polling, is recorded and logged once, and is not polled again after a restart", async () => {
+  it("a refused token stops the polling, is recorded, logged and told once, and is only checked with getMe at the longest back-off, after a restart too", async () => {
     writeTelegramToken(home, TOKEN);
     recordBot(db, BOT);
     start();
@@ -386,13 +390,31 @@ describe("the daemon's loop", () => {
     await until(() => phonePairing(db)!.tokenRefusedAt !== null, 5000);
     await sleep(300);
     const count = fake!.requests.length;
-    await sleep(1000);
-    expect(fake!.requests.length).toBe(count);
+    // The longest back-off is 3 seconds with retryMs 50: two checks in 7 seconds, nothing else.
+    await sleep(7000);
+    const later = fake!.requests.slice(count).map((r: { method: string }) => r.method);
+    expect(later).toEqual(["getMe", "getMe"]);
     expect(lines.filter((l) => l === TOKEN_REFUSED_LOG)).toHaveLength(1);
+    expect(states).toEqual(["stopped"]);
     await loop!.close();
+    const before = fake!.requests.length;
     start();
     await sleep(1000);
-    expect(fake!.requests.length).toBe(count);
+    expect(fake!.requests.length).toBe(before);
+    expect(states).toEqual([]);
+  }, 15_000);
+
+  it("a 401 that is not Telegram's answer (a proxy's page) is an outage, never a refused token", async () => {
+    writeTelegramToken(home, TOKEN);
+    recordBot(db, BOT);
+    fake!.mode = "html401";
+    start();
+    await until(() => fake!.requests.length >= 3);
+    expect(phonePairing(db)!.tokenRefusedAt).toBeNull();
+    expect(lines).toContain("Telegram: unreachable (HTTP 401, not an answer of Telegram); retrying.");
+    expect(states).toEqual([]);
+    fake!.mode = undefined;
+    await until(() => lines.includes("Telegram: reachable again."));
   });
 
   it("a token refused for a while and then accepted again is polled again without phone remove and phone pair (task 355)", async () => {
@@ -409,7 +431,9 @@ describe("the daemon's loop", () => {
     await until(() => fake!.requests.filter((r: { method: string }) => r.method === "getUpdates").length > count, 8000);
     expect(phonePairing(db)!.tokenRefusedAt).toBeNull();
     expect(phonePairing(db)!.chatId).toBe(PHONE);
-  });
+    expect(lines.filter((l) => l === TOKEN_ACCEPTED_LOG)).toHaveLength(1);
+    expect(states).toEqual(["stopped", "working"]);
+  }, 15_000);
 
   it("trusts no stored id after a quiet week, at every poll: an update with a lower id after an empty poll is handled", async () => {
     // The fake's ids start at 1000; the store last read 5000, eight days ago (F5: the next ids may be random).

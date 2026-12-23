@@ -1218,7 +1218,7 @@ With a tab of the page open in a browser that allows them, that tab shows them i
 Set these where you run `attn start`:
 
 - `attn config set notify.enabled off` sends nothing (`on`, the default, sends).
-- `attn config set notify.events ask,failure` chooses which events notify, from `ask`, `failure`, `dismissal`, `merged`, `quiet` and `hold`; the default is `ask,failure,dismissal,hold`, and an unknown event is refused.
+- `attn config set notify.events ask,failure` chooses which events notify, from `ask`, `failure`, `dismissal`, `merged`, `quiet`, `hold` and `phone`; the default is `ask,failure,dismissal,hold,phone`, and an unknown event is refused.
 - `attn config set notify.command <program>` runs your program instead, with two arguments: the title and the message.
 - Each acts at the next notification, with no restart.
 - `ATTN_NOTIFY=off` and `ATTN_NOTIFY_CMD=<program>` replace the stored `notify.enabled` and `notify.command` for the daemon that has them, and `attn config list` says so; an `ATTN_NOTIFY` that is neither `on` nor `off` does nothing.
@@ -1373,7 +1373,9 @@ How to answer, from the paired chat:
 
 Only the paired chat is listened to: any other chat gets no answer to anything, the right code while it is pending apart, and a group never pairs.
 With no token kept, the daemon makes no call to Telegram at all.
-When Telegram refuses the token (revoked in BotFather with `/revoke`), the daemon stops calling it, says so once in `daemon.log`, and `attn phone status` says it: run `attn phone remove`, then `attn phone pair` with a new token.
+When Telegram refuses the token (revoked in BotFather with `/revoke`), the daemon stops polling and sending, says so once in `daemon.log`, notifies the event `phone` once, and `attn phone status` says it: run `attn phone remove`, then `attn phone pair` with a new token.
+The daemon checks a refused token again with `getMe` every 5 minutes: when Telegram accepts it again, the phone works again by itself, and the event `phone` notifies that too.
+A 401 or 404 that is not Telegram's own answer (a proxy's or a network's sign-in page) is an outage, retried, never a refused token.
 The token appears in no log, not in `daemon.json`, not in the settings and in no answer of the page.
 
 ### Keeping the Mac awake
