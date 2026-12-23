@@ -10,6 +10,8 @@ import { startAttn, type Attn } from "./attn.js";
 let daemon: Attn;
 let id: number;
 let plan: number;
+let note: number;
+let other: number;
 
 test.beforeAll(async () => {
   daemon = await startAttn({ FAKE_AGENT_ASK: "Is the plan right?" });
@@ -20,6 +22,10 @@ test.beforeAll(async () => {
     const body = Array.from({ length: 150 }, (_, i) => `Step ${i + 1} of the plan.`).join("\n\n");
     writeFileSync(join(dir, "plan.md"), `# Plan\n\n${body}`);
     plan = Number(/(\d+)/.exec(daemon.sw("doc", "add", "--task", String(id), "--title", "Plan", "--file", join(dir, "plan.md")))![1]);
+    // A doc of one line, on a task of its own: the viewer at its shortest.
+    other = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--type", "investigator", "--backlog", "A task with a short doc"))![1]);
+    writeFileSync(join(dir, "note.md"), "One line.");
+    note = Number(/(\d+)/.exec(daemon.sw("doc", "add", "--task", String(other), "--title", "Note", "--file", join(dir, "note.md")))![1]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -181,4 +187,42 @@ test("the viewer opened from the pane keeps the focus in it, reaches every butto
   await page.keyboard.press("Escape");
   await expect(viewer(page)).toBeHidden();
   await expect(open).toBeFocused();
+});
+
+test("Delete in the viewer asks in a popover: Cancel focused, Escape closes the popover alone, the focus back on Delete", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${daemon.url}/tasks/${other}?doc=${note}`);
+  await expect(viewer(page)).toBeVisible({ timeout: 30_000 });
+  const trigger = viewer(page).getByRole("button", { name: "Delete", exact: true });
+  await trigger.click();
+  const confirm = viewer(page).getByRole("group", { name: "Delete Note" });
+  await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
+  // Wholly inside the dialog, which clips what overflows it, even over a doc of one line.
+  const inside = await confirm.evaluate((e) => {
+    const box = e.getBoundingClientRect();
+    const dialog = e.closest("dialog")!.getBoundingClientRect();
+    return box.top >= dialog.top && box.bottom <= dialog.bottom && box.left >= dialog.left && box.right <= dialog.right;
+  });
+  expect(inside).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(confirm).toBeHidden();
+  await expect(viewer(page)).toBeVisible();
+  await expect(trigger).toBeFocused();
+  // A click on the popover's question keeps the focus in it: Escape still closes the popover alone.
+  await trigger.click();
+  await confirm.getByText(/for good\?/).click();
+  await page.keyboard.press("Escape");
+  await expect(confirm).toBeHidden();
+  await expect(viewer(page)).toBeVisible();
+  await expect(trigger).toBeFocused();
+  // A click outside the popover, in the dialog, cancels too, the focus back on Delete; then Escape closes the viewer, nothing deleted.
+  await trigger.click();
+  await expect(confirm).toBeVisible();
+  await viewer(page).locator("[data-field=doc-body]").click();
+  await expect(confirm).toBeHidden();
+  await expect(viewer(page)).toBeVisible();
+  await expect(trigger).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(viewer(page)).toBeHidden();
+  expect(daemon.sw("doc", "show", String(note))).toContain("One line.");
 });

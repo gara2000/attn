@@ -901,7 +901,8 @@ attn doc edit 3 --no-folder                                         # take it ou
 - A folder is one name on a project doc: lower case letters, digits and dashes, up to 32, one level.
   There is no list of folders to manage: a folder exists while a doc is in it.
   A task doc has no folder; `--folder` with `--task` is refused.
-- A doc in a folder is shown everywhere as `<folder>/<title>`.
+- A doc in a folder is shown as `<folder>/<title>` by the command line and the agents' tools, and in the page wherever its folder is not already said: a doc's heading, **Written lately**, the tree's tooltip.
+  In the page's tree of docs it is named by its title alone, under its folder.
   Titles stay unique across the whole project, not per folder.
 - `doc list` shows a project's own docs with those in no folder first, then each folder in alphabetical order, then its tasks' docs.
   `doc show` names the folder with where the doc belongs.
@@ -922,24 +923,31 @@ Agents are told to put long material in a doc and keep their asks short, and to 
 
 ### Docs in the page
 
-**Docs** in the sidebar lists a project's docs (`http://127.0.0.1:4747/docs?project=demo`; without a project, the default project's) in two groups: **Project docs**, its own, grouped by folder as `attn doc list` orders them (those in no folder first, then each folder in alphabetical order, its docs shown as `adr/0001 Stack`), and **Task docs**, those of its tasks, each beside a link straight to its task (`demo#12` and the task's first line).
-Both are most recently written first, each with how long ago and whether you or an agent wrote it last.
-**Project** chooses another one.
-The list follows changes by itself: a doc written by an agent or from the command line appears within a few seconds.
+**Docs** in the sidebar shows a project's docs as a tree at the left of every Docs screen (`http://127.0.0.1:4747/docs?project=demo`; without a project, the default project's).
+At its top, **Project: demo** chooses another project, and the pencil beside it, named **New doc**, writes a project doc.
+**Project docs**, its own, come first with their count: those in no folder, then each folder in alphabetical order, as `attn doc list` orders them, each folder a row with its count that folds and unfolds.
+**Task docs** follow with their count: each task heads its docs as a link straight to it (`demo#12` and its title).
+Each doc is a row with its title, an icon for whether you or an agent wrote it last, and how long ago (the full date on hover), most recently written first; the doc you read is marked.
+The tree's foot counts them (`13 docs: 9 of the project in 3 folders, 4 written for 3 tasks`, or `No docs yet`).
+The tree stays in view and scrolls by itself while the doc scrolls; below 1024 pixels wide it comes first, above the doc.
+Before a doc is picked, the screen shows the five written last, each with its folder, its task and its age.
+The tree follows changes by itself: a doc written by an agent or from the command line appears within a few seconds.
 
-- A doc opens on its own page (`/docs/4`), rendered from Markdown like the task page: code blocks keep their alignment, HTML is shown as text, images from other sites do not show.
-  A task doc names its task, with a link.
+- A doc opens beside the tree on its own page (`/docs/4`), at its top, rendered from Markdown like the task page: code blocks keep their alignment, HTML is shown as text, images from other sites do not show.
+  A bar stays at the top while it scrolls: **Docs of demo** (a link), and for a task doc its task (a link), the doc's `<folder>/<title>`, **Edit** and **Delete**.
+  In a window under 500 pixels high the bar scrolls away with the text, so that a long title does not hide it.
+  Under it, a line says where it belongs, who wrote it last and how long ago (the full date on hover), and its number.
 - On a task page, a task's doc opens in a viewer over the page, about as wide as the reading column, the page dimmed behind it.
   Its header stays in place while the text scrolls: the title, `doc 4 · last written by …, when`, **Edit** (with a pencil), **Delete** and an **X** named Close.
   The **X**, Escape or a click outside closes it, and the task page is where it was, scroll position included.
   The open doc is in the address (`/tasks/12?doc=4`, beside the board's choices): the browser's Back closes it, a reload keeps it open, and the address can be pasted; a number that is not a doc of that task shows the task page alone.
-  **Edit** comes back to the task page with the doc open; **Delete**, once confirmed in the header, closes the viewer.
+  **Edit** comes back to the task page with the doc open; **Delete**, once confirmed in its popover, closes the viewer.
 - On the Attention queue, a waiting task's doc opens in the same viewer over the queue from **Open in the viewer** (`/attention?ask=12-1&read=4&doc=4`, beside the entry picked, the doc read and the chosen kind), closed the same ways; what you typed in a box stays, and **Edit** comes back to the queue with the doc open.
 - **New doc** writes a project doc: a title, the text as Markdown in a plain box, and **Preview** to see it rendered before saving (the preview is made in the page; nothing is sent).
   **Save** opens the new doc.
 - **Edit** opens the same box with the doc's title and text, a doc an agent wrote included; saving makes you its last writer.
   If the doc was written by anyone else after you opened it (an agent, the command line, another tab), the page says so, and **Save** is refused rather than overwriting it: your text stays in the box to copy.
-- **Delete** asks you to confirm (**Delete doc**, or **Cancel**), then deletes the doc for good.
+- **Delete** asks you to confirm in a small popover under it, on a doc's page and in the viewer alike (**Cancel**, focused, or **Delete doc**; Escape or a click outside cancels), then deletes the doc for good.
 
 The page refuses the same things as `attn doc` (an empty title or text, a title already taken in the same place, a project that is archived), in the same words, and keeps what you typed.
 Docs are added to tasks from the command line or by agents; the page edits and deletes them.
@@ -1455,6 +1463,7 @@ It adds a note to the task at each step it reaches and for each slice it release
 5. It lists the decisions and asks the critical ones in rounds, as a designer does, then records each with why and what was rejected.
 6. It cuts the slices, each with a type, a model and what it depends on.
 7. It writes a contract per slice: acceptance criteria, "Test it yourself", out of scope, and the decisions its plan would need your approval for (a schema step, a dependency, a name you type or see, …), which it asks you now, once, naming each slice in a line.
+   Each acceptance criterion names the evidence that proves it: a test by name, a command and what it prints, or a picture of a named screen and state.
 8. It agrees with you what it may answer in your place; whatever is agreed, it never approves a pull request, closes a slice, widens the scope or reverses a recorded decision.
 9. It lists the unknowns; a blocking one becomes an `investigator` slice that runs first, the slices it blocks depending on it.
 10. It rehearses: under each contract, the questions that slice's agent is expected to ask, answered from the Brief; those it cannot answer it asks you now.
@@ -1487,6 +1496,7 @@ The lead reads the slice and its Brief, then:
 - a `question`: it answers from the Brief, citing the line, or on its own judgement when the choice stays inside the slice and is cheap to undo; otherwise it passes it on.
 - a `plan`: it approves a plan that fits the slice's contract, and passes on one that holds something the contract did not foresee.
 - a `handback`: it checks each acceptance criterion against the pull request; it sends the work back to the slice's agent when one is unmet or unproved, and otherwise passes it on with what it checked.
+  It checks by reading what the slice gives, never building or running the slice's work, and says so when it passes the work on.
 
 An answer of the lead's shows as `Answered by lead default#8` in `attn task show` and `attn ask show`, and the slice's agent is told it is its lead's answer, not yours.
 An ask passed on is in your queue from then, and you are notified then: `attn ask list`, `ask show` and `task show` print `Passed on by lead default#8, who recommends:` and its recommendation above the question.
@@ -1712,6 +1722,7 @@ It only reads, and works with the daemon stopped.
 attn stats                     # tasks closed as done in the last 7 days, every project
 attn stats --days 30           # another period
 attn stats --project demo      # one project
+attn stats --lead 270          # a lead and its slices (see "A lead's figures" below)
 ```
 
 ```
@@ -1754,6 +1765,55 @@ Waiting on you includes time paused and time Failed before a retry.
 - **Answered by attn:** an ask attn answered itself (CI failed, a resolution of conflicts) was not waiting on you: it is in no count, and its time is in the agent's.
 - **Answered by a lead:** an ask a slice's lead answered was not waiting on you either: it is in no count, its time is in the agent's, and the line says how many there were.
   An ask the lead passed on waits on you from the moment it was passed, and a lead's own `waiting` asks are in no count.
+
+#### A lead's figures
+
+`attn stats --lead <task-id>` shows, for a lead task and its slices over their whole life, whether the lead is getting slow, without reading the store by hand.
+It takes no `--days` or `--project`, only reads, and works with the daemon stopped.
+
+```
+Lead default#1: lead the tags
+2 slices, 6 asks.
+
+With the lead (from a slice's ask to the lead's answer or its passing on)
+
+                     Asks  Median      90th percentile  Longest  Total       Under a hold
+2026-12-06           4     10 min      1 h              1 h      1 h 25 min  30 min
+2026-12-07           2     3 min       4 min            4 min    6 min       0 s
+All                  6     7 min 30 s  1 h              1 h      1 h 31 min  30 min
+All, holds left out  6     7 min 30 s  30 min           30 min   1 h 1 min
+
+With you (from the lead's passing an ask on to your answer)
+
+Asks  Median  90th percentile  Longest  Total
+2     25 min  30 min           30 min   50 min
+Passed on: 3. Still open: 1.
+
+Rounds per slice (asks, in brackets: sent back by the lead / corrected by you)
+
+Slice      State      Plan     Hand-back  Questions  Cost
+default#2  attention  2 (1/0)  2 (1/0)    0          ≈ $1.00  Slice A
+default#3  ready      1 (0/1)  -          1          ≈ $0.50  Slice B
+
+Cost (estimated, at API prices)
+
+Who       Cost     Tokens
+The lead  ≈ $3.00  2k out · 1.4k in · 30k cached
+2 slices  ≈ $1.50  4k out · 2.8k in · 60k cached
+The lead's share: 67%.
+```
+
+- **Slices:** the tasks the lead created, triage tasks left out.
+- **With the lead:** for each ask of a slice the lead answered or passed on, from the ask to that answer or pass, per local day of the ask and in all.
+  The 90th percentile is the nearest rank: of 10 asks, the 9th shortest.
+  **Under a hold** is the part of those waits inside a hold that stops agents (a limit reached, or a level 2 or 3 threshold), until the hold ended or was lifted; a level 1 threshold holds only tasks never started, so it is not counted.
+  An ask still with the lead, or one you or attn answered before the lead acted, is counted on a line of its own, not in the figures.
+- **With you:** for each ask the lead passed on, from the pass to your answer; one still open, or answered by attn itself, is counted apart.
+- **Rounds per slice:** a round is one ask of that kind.
+  The lead sent a round back when it answered it and the slice asked again in that phase: attn keeps no verdict, since a lead approves with the same tool.
+  You corrected a round when you answered it with anything but the Approve button's text.
+- **Cost:** the lead's estimate and tokens beside its slices' together, as in the section "Usage".
+- Where there is nothing to measure (no slice, no ask, nothing passed on, no usage), it says so in words instead of showing zeros.
 
 ### Your Claude usage
 

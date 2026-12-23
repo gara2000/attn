@@ -76,6 +76,11 @@ import {
   taskUsage,
   usageText,
   usageSummary,
+  leadStats,
+  NotALeadError,
+  type LeadStats,
+  type WaitFigures,
+  type PhaseRounds,
   USAGE_DAYS,
   costText,
   tokensText,
@@ -434,6 +439,12 @@ const helpText = (types: string): string => `Usage:
                                   last <n> days (default 7) went: not started,
                                   the agent, waiting on you (by kind of ask),
                                   for every project or one. It only reads
+  attn stats --lead <task-id>   For a lead and its slices: how long their asks
+                                  waited with the lead (time under a usage hold
+                                  told apart) and with you, each slice's plan
+                                  and hand-back rounds (sent back by the lead,
+                                  corrected by you), and the lead's cost beside
+                                  its slices'. It only reads
   attn usage                    How much of your Claude subscription's limits is
                                   used (5-hour, weekly, Fable weekly) and when
                                   each resets, as your agents last reported it,
@@ -545,7 +556,7 @@ entry to the level's list and unset <key> <entry> removes one.
 For levels (usage.hold-at, usage.hold-at-weekly), set takes the numbers separated by
 commas, or one number with --level <n> to change that level alone.
 `;
-const STATS_USAGE = `Usage: attn stats [--days <n>] [--project <name>]\n`;
+const STATS_USAGE = `Usage: attn stats [--days <n>] [--project <name>]\n       attn stats --lead <task-id>\n`;
 
 /** The refusal of a command that opens the store when SWITCH_HOME is set without ATTN_HOME. */
 function oldHomeRefusal(): string {
@@ -668,6 +679,78 @@ function statsText(stats: FlowStats): string {
   text += `\n${medianWait}Asks per task: ${perTask}. Answered by attn, not counted: ${stats.automatic}.${stats.byLead > 0 ? ` Answered by a lead, not counted: ${stats.byLead}.` : ""}\n`;
   text += "Agent time includes queueing between runs and waiting for CI.\n";
   text += "Waiting on you includes time paused and time Failed before a retry.\n";
+  return text;
+}
+
+/** The figures of some waits as the cells of a row: asks, median, 90th percentile, longest, total. */
+function waitCells(w: WaitFigures): string[] {
+  return [String(w.asks), duration(w.medianMs), duration(w.p90Ms), duration(w.longestMs), duration(w.totalMs)];
+}
+
+/** A slice's rounds in one phase: `3 (2/1)`, sent back by the lead / corrected by you; `-` with none. */
+function roundsCell(r: PhaseRounds): string {
+  return r.rounds === 0 ? "-" : `${r.rounds} (${r.sentBack}/${r.corrected})`;
+}
+
+/** What `attn stats --lead <task-id>` prints: the sums of `leadStats`, nothing worked out here. */
+function leadStatsText(s: LeadStats): string {
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  let text = `Lead ${label(s.lead)}: ${oneLine(s.lead.title)}\n`;
+  if (s.slices === 0) return `${text}It has created no slice yet: nothing to measure.\n`;
+  text += `${plural(s.slices, "slice")}, ${plural(s.asks, "ask")}.\n\n`;
+  const head = ["Asks", "Median", "90th percentile", "Longest", "Total"];
+  text += "With the lead (from a slice's ask to the lead's answer or its passing on)\n\n";
+  const w = s.withLead;
+  if (w === null) text += "No slice has asked yet.\n";
+  else {
+    if (w.all === null) text += "The lead has dealt with no ask yet.\n";
+    else {
+      text += table([
+        ["", ...head, "Under a hold"],
+        ...w.byDay.map((d) => [d.day, ...waitCells(d), duration(d.heldMs)]),
+        ["All", ...waitCells(w.all), duration(w.heldMs)],
+        ["All, holds left out", ...waitCells(w.withoutHolds!), ""],
+      ]);
+    }
+    const lines = [
+      w.open > 0 ? `Still with the lead: ${w.open}.` : "",
+      w.answeredElsewhere > 0 ? `Answered by you or attn before the lead acted, not counted: ${w.answeredElsewhere}.` : "",
+    ].filter((l) => l !== "");
+    if (lines.length > 0) text += `${lines.join(" ")}\n`;
+  }
+  text += "\nWith you (from the lead's passing an ask on to your answer)\n\n";
+  const d = s.withDeveloper;
+  if (d === null) text += "The lead has passed no ask on to you.\n";
+  else {
+    text += d.answered === null ? "You have answered none of them yet.\n" : table([head, waitCells(d.answered)]);
+    const lines = [
+      `Passed on: ${d.passed}.`,
+      d.open > 0 ? `Still open: ${d.open}.` : "",
+      d.automatic > 0 ? `Answered by attn, not counted: ${d.automatic}.` : "",
+    ].filter((l) => l !== "");
+    text += `${lines.join(" ")}\n`;
+  }
+  text += "\nRounds per slice (asks, in brackets: sent back by the lead / corrected by you)\n\n";
+  text += table([
+    ["Slice", "State", "Plan", "Hand-back", "Questions", "Cost", ""],
+    ...s.bySlice.map((b) => [
+      label(b),
+      b.state,
+      roundsCell(b.plan),
+      roundsCell(b.handback),
+      String(b.questions),
+      b.costUsd === null ? "-" : costText(b.costUsd),
+      oneLine(b.title),
+    ]),
+  ]);
+  text += "\nCost (estimated, at API prices)\n\n";
+  const c = s.cost;
+  if (c === null) text += "No usage recorded yet for the lead or its slices.\n";
+  else {
+    const row = (who: string, u: UsageTotals | null) => [who, u === null ? "-" : costText(u.costUsd), u === null ? "none recorded" : tokensText(u)];
+    text += table([["Who", "Cost", "Tokens"], row("The lead", c.lead), row(plural(s.slices, "slice"), c.slices)]);
+    text += `The lead's share: ${Math.round(c.leadShare * 100)}%.\n`;
+  }
   return text;
 }
 
@@ -1227,6 +1310,7 @@ async function main(argv: string[]): Promise<number> {
   let taskOption: string | undefined;
   let maxAgentsOption: string | undefined;
   let daysOption: string | undefined;
+  let leadOption: string | undefined;
   let kindOption: string | undefined;
   let dependsOnOption: string | undefined;
   let noDependsOn: boolean;
@@ -1274,6 +1358,7 @@ async function main(argv: string[]): Promise<number> {
         task: { type: "string" },
         "max-agents": { type: "string" },
         days: { type: "string" },
+        lead: { type: "string" },
         kind: { type: "string" },
         "depends-on": { type: "string" },
         "no-depends-on": { type: "boolean" },
@@ -1320,6 +1405,7 @@ async function main(argv: string[]): Promise<number> {
     noOpen = parsed.values["no-open"] === true;
     fromLogs = parsed.values["from-logs"] === true;
     daysOption = parsed.values.days;
+    leadOption = parsed.values.lead;
     kindOption = parsed.values.kind;
     dependsOnOption = parsed.values["depends-on"];
     noDependsOn = parsed.values["no-depends-on"] === true;
@@ -2247,6 +2333,29 @@ async function main(argv: string[]): Promise<number> {
     if (rest.length > 0) {
       process.stderr.write(STATS_USAGE);
       return 1;
+    }
+    if (leadOption !== undefined) {
+      if (daysOption !== undefined || project !== undefined) {
+        process.stderr.write("--lead shows a lead's whole life, of its own project: it takes no --days or --project.\n");
+        return 1;
+      }
+      if (!/^[1-9]\d*$/.test(leadOption)) {
+        process.stderr.write(`--lead takes a task number, not "${leadOption}".\n`);
+        return 1;
+      }
+      const db = openDatabase();
+      try {
+        process.stdout.write(leadStatsText(leadStats(db, Number(leadOption), { isAutomatic: isAutomaticAnswer })));
+        return 0;
+      } catch (err) {
+        if (err instanceof NotALeadError || err instanceof UnknownTaskError) {
+          process.stderr.write(`${err.message}\n`);
+          return 1;
+        }
+        throw err;
+      } finally {
+        db.close();
+      }
     }
     if (daysOption !== undefined && !/^[1-9]\d{0,4}$/.test(daysOption)) {
       process.stderr.write(`--days must be a whole number of 1 or more, not "${daysOption}".\n`);
