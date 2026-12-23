@@ -491,56 +491,59 @@ function Inbox({
           <h2 ref={heading} tabIndex={-1} className="mt-1.5 text-lg font-semibold tracking-tight break-words text-ink-strong focus:outline-none">
             {w.title}
           </h2>
-          <p className="mt-1 flex flex-wrap items-center gap-2.5 text-[13px] text-ink-muted">
-            <span className="inline-flex items-center gap-1 font-medium text-ink" {...(w.label !== null && { title: KIND_TITLE[w.kind] })}>
-              <KindIcon look={look} className="size-3.5" />
-              {LOOK[look].name}
-            </span>
-            {w.priority !== DEFAULT_PRIORITY && <PriorityMark priority={w.priority} />}
-            <time dateTime={w.createdAt} title={new Date(w.createdAt).toLocaleString()}>
-              {w.label === null ? "paused" : "asked"} {age(w.createdAt, now)} ago
-            </time>
-          </p>
-          {docs.length > 0 && (
-            <div role="group" aria-label="Read" data-field="docs" className="segmented mt-3 max-w-full">
-              {/* The row scrolls sideways when the docs do not fit, with no bar: a fade at the edge that has more says so (a mask on the
-                  scrolling row alone, so the frame stays whole). */}
-              <div
-                ref={docRow}
-                data-field="docs-row"
-                className="-mx-1 -my-1 flex min-w-0 gap-[2px] overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                style={{
-                  // The mask's alpha only (opaque black keeps, transparent fades): no colour is drawn.
-                  maskImage: `linear-gradient(to right, ${more.before ? `transparent, #000 ${FADE_REM}rem` : "#000, #000"}, ${more.after ? `#000 calc(100% - ${FADE_REM}rem), transparent` : "#000, #000"})`,
-                }}
-              >
-                <button
-                  ref={askSegment}
-                  type="button"
-                  className="segment shrink-0"
-                  aria-pressed={reading === undefined}
-                  onClick={() => set({ read: null }, { replace: true })}
+          {/* One row: the kind, the priority and the age, then the docs row at its end, wrapping under them when it does not fit. */}
+          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-2">
+            <p className="flex flex-wrap items-center gap-2.5 text-[13px] text-ink-muted">
+              <span className="inline-flex items-center gap-1 font-medium text-ink" {...(w.label !== null && { title: KIND_TITLE[w.kind] })}>
+                <KindIcon look={look} className="size-3.5" />
+                {LOOK[look].name}
+              </span>
+              {w.priority !== DEFAULT_PRIORITY && <PriorityMark priority={w.priority} />}
+              <time dateTime={w.createdAt} title={new Date(w.createdAt).toLocaleString()}>
+                {w.label === null ? "paused" : "asked"} {age(w.createdAt, now)} ago
+              </time>
+            </p>
+            {docs.length > 0 && (
+              <div role="group" aria-label="Read" data-field="docs" className="segmented ml-auto max-w-full min-w-0">
+                {/* The row scrolls sideways when the docs do not fit, with no bar: a fade at the edge that has more says so (a mask on the
+                    scrolling row alone, so the frame stays whole). */}
+                <div
+                  ref={docRow}
+                  data-field="docs-row"
+                  className="-mx-1 -my-1 flex min-w-0 gap-[2px] overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  style={{
+                    // The mask's alpha only (opaque black keeps, transparent fades): no colour is drawn.
+                    maskImage: `linear-gradient(to right, ${more.before ? `transparent, #000 ${FADE_REM}rem` : "#000, #000"}, ${more.after ? `#000 calc(100% - ${FADE_REM}rem), transparent` : "#000, #000"})`,
+                  }}
                 >
-                  <MessageCircleQuestion aria-hidden="true" className="size-3.5" />
-                  {w.label === null ? "Paused" : "Ask"}
-                </button>
-                {docs.map((d) => (
                   <button
-                    key={d.id}
+                    ref={askSegment}
                     type="button"
                     className="segment shrink-0"
-                    data-doc={d.id}
-                    title={d.title}
-                    aria-pressed={reading?.id === d.id}
-                    onClick={() => set({ read: String(d.id) }, { replace: true })}
+                    aria-pressed={reading === undefined}
+                    onClick={() => set({ read: null }, { replace: true })}
                   >
-                    <FileText aria-hidden="true" className="size-3.5" />
-                    <span className="max-w-48 truncate">{d.title}</span>
+                    <MessageCircleQuestion aria-hidden="true" className="size-3.5" />
+                    {w.label === null ? "Paused" : "Ask"}
                   </button>
-                ))}
+                  {docs.map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      className="segment shrink-0"
+                      data-doc={d.id}
+                      title={d.title}
+                      aria-pressed={reading?.id === d.id}
+                      onClick={() => set({ read: String(d.id) }, { replace: true })}
+                    >
+                      <FileText aria-hidden="true" className="size-3.5" />
+                      <span className="max-w-48 truncate">{d.title}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </header>
 
         <div ref={text} className="max-h-[50vh] overflow-y-auto overscroll-contain px-6 py-4 lg:max-h-none lg:min-h-32 lg:flex-1">
@@ -574,11 +577,17 @@ function Inbox({
         </div>
 
         {/* Every entry's box stays mounted: what is typed, chosen or attached under one ask stays while others are read. */}
-        {/* At 1024 px and wider: at most 65% of the pane, and less when the header and the text's least 8 rem leave less (the card
-            at its least, a low window), the box then scrolling as a whole, so that its every control stays reachable.
+        {/* At 1024 px and wider: at most 65% of the pane, 40% when the ask has decisions (they would otherwise fill the box and leave
+            the ask a few lines), and less when the header and the text's least 8 rem leave less (the card at its least, a low
+            window). The box then scrolls, its row of buttons pinned at its bottom (`pinActions`), so that the answer stays in view.
             `relative`: the box's hidden file input (`sr-only`, absolutely placed) is held inside this scroll, not the page's, which
             would otherwise grow by what the box scrolls out of view. */}
-        <div className="relative shrink-0 border-t border-line bg-lane lg:max-h-[65%] lg:min-h-0 lg:shrink lg:overflow-y-auto lg:overscroll-contain">
+        <div
+          data-field="box-frame"
+          className={`relative shrink-0 border-t border-line bg-lane ${
+            w.label !== null && w.decisions.length > 0 ? "lg:max-h-[40%]" : "lg:max-h-[65%]"
+          } lg:min-h-0 lg:shrink lg:overflow-y-auto lg:overscroll-contain`}
+        >
           {asks.map((item) => (
             <div key={keyOf(item)} data-box data-box-of={keyOf(item)} hidden={item !== w} className="px-6 py-3">
               <MessageBox
@@ -586,6 +595,7 @@ function Inbox({
                 situation={item.label === null ? "paused" : "question"}
                 question={item.label === null ? undefined : item}
                 where="above"
+                pinActions
               />
             </div>
           ))}
